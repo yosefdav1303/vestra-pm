@@ -15,7 +15,9 @@ const run = (command, args) => {
   if (result.status !== 0) process.exit(result.status || 1);
 };
 
-run(process.execPath, [path.join(root, "node_modules", "tailwindcss", "lib", "cli.js"), "-c", "tailwind.config.cjs", "-i", "styles.css", "-o", path.join("web", "tailwind.css"), "--minify"]);
+// Renderer legacy dibekukan: CSS-nya disimpan sebagai snapshot di legacy/tailwind.css,
+// jadi Tailwind v3 tidak perlu ikut terpasang di project ini.
+fs.copyFileSync(path.join(legacy, "tailwind.css"), path.join(web, "tailwind.css"));
 run(process.execPath, [path.join(root, "node_modules", "esbuild", "bin", "esbuild"), "tools/lucide-entry.mjs", "--bundle", "--format=iife", "--minify", "--outfile=web/lucide.js"]);
 
 const html = fs

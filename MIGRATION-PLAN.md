@@ -228,18 +228,21 @@ Konvensi `src/renderer` + `src/shared` mengikuti Termul supaya kalau kamu suatu 
 ---
 
 ### Fase 2 — Design system & token
-**Estimasi: 1–1,5 hari**
+**Estimasi: 1–1,5 hari** · **Status: selesai**
 
-- [ ] Tailwind v4: `bun add -d tailwindcss @tailwindcss/vite`; `src/renderer/styles/globals.css` dengan `@import "tailwindcss";` + blok `@theme`.
-- [ ] Hapus `tailwind.config.cjs` dan `styles.css` lama.
-- [ ] Inisialisasi shadcn/ui (`bunx shadcn@latest init`, basis dark/neutral), lalu tambahkan komponen yang benar-benar dipakai:
-      `button, input, textarea, label, select, dialog, sheet, dropdown-menu, checkbox, tabs, badge, card, separator, scroll-area, tooltip, progress, command, sonner`.
-- [ ] Bundle font lokal: `bun add @fontsource-variable/dm-sans @fontsource-variable/manrope`, impor di `main.tsx`. (Jangan pertahankan Google Fonts — CSP memblokirnya.)
-- [ ] Petakan token lama (`--page`, `--ink`, `--muted`, `--line`, `--primary`) ke variabel shadcn (`--background`, `--foreground`, `--muted-foreground`, `--border`, `--primary`).
-- [ ] Pasang `sonner` sebagai toast tunggal; hapus kebutuhan `showToast` manual.
-- [ ] Pasang `framer-motion` hanya kalau animasi list/dialog memang dibutuhkan (opsional, jangan default).
+- [x] Tailwind v4: `tailwindcss@4` + `@tailwindcss/vite`; `src/renderer/styles/globals.css` dengan `@import "tailwindcss"` + `@theme inline`.
+- [x] Legacy dibekukan: CSS hasil build disimpan di `legacy/tailwind.css`, jadi Tailwind v3 dilepas tanpa memutus `legacy:dev`. `styles.css` dan `tailwind.config.cjs` dihapus.
+- [x] shadcn/ui (`components.json`, style new-york, base neutral) + 16 komponen:
+      `button, input, textarea, label, select, dialog, checkbox, badge, card, separator, scroll-area, tooltip, progress, tabs, dropdown-menu, sonner`.
+- [x] Bundle font lokal: `@fontsource-variable/dm-sans` + `manrope`, diimpor dari `globals.css` (Google Fonts dilepas).
+- [x] Token lama dipetakan ke variabel shadcn (`--background`, `--foreground`, `--muted-foreground`, `--border`, `--primary`) dengan palet neutral gelap.
+- [x] `sonner` dipasang sebagai toast tunggal lewat `components/ui/sonner.tsx`.
+- [x] `framer-motion` **sengaja ditunda** sampai ada animasi yang benar-benar butuh.
+- [x] Halaman bukti `app/style-lab.tsx` mencakup semua komponen di atas + status IPC.
 
-**Gate:** halaman percobaan menampilkan Button, Dialog, Select, Toast, semua pakai token yang sama; mode gelap konsisten.
+Catatan kompatibilitas: komponen shadcn terbaru ditulis untuk React 19 (`ref` sebagai prop). Karena project memakai React 18, `Button` dan `Badge` dibungkus `forwardRef`. Kalau nanti `shadcn add` dipakai lagi untuk komponen yang dipasang lewat `asChild`, pola yang sama perlu diterapkan.
+
+**Gate:** ✅ halaman style lab menampilkan Button, Dialog, Select, Toast, Tabs, dan Progress dengan token yang sama; `bun run typecheck` + `bun run build:web` bersih; bukti visual `.audit/fase2-style-lab.png`.
 
 ---
 
