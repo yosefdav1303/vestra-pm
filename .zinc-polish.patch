@@ -1,0 +1,11 @@
+*** Begin Patch
+*** Update File: index.html
+@@
+     [class~="bg-slate-50"],[class~="bg-slate-100"]{background:#27272a!important}
+     [class~="border-slate-100"],[class~="border-slate-200"]{border-color:rgba(255,255,255,.12)!important}
++    .board-column,.soft-button,.modal-field input,.modal-field select,.modal-field textarea{background:#27272a!important}
++    .board-task,.chat-bubble.assistant,.drawer-panel,.quick-menu,.modal-card{background:#18181b!important}
++    .chat-bubble.user,.nav-link[data-active="true"]{background:#27272a!important;color:#fafafa!important}
++    .task-row:hover,.note-item:hover,.file-row:hover,.nav-link:hover{background:#27272a!important}
+   </style>
+*** End Patch

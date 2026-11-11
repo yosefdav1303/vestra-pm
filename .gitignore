@@ -1,0 +1,11 @@
+node_modules/
+web/
+src-tauri/target/
+src-tauri/gen/
+.env
+.DS_Store
+
+# environment dumps and build logs (bisa berisi path/user info)
+.vsenv.txt
+.cargo-build.log
+.cargo-metadata.json

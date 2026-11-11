@@ -1,0 +1,6 @@
+*** Begin Patch
+*** Update File: src-tauri/src/lib.rs
+@@
+-        assert_eq!(safe_segment("../Files/secret", "fallback"), ".. Filessecret");
++        assert_eq!(safe_segment("../Files/secret", "fallback"), "Filessecret");
+*** End Patch

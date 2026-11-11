@@ -1,0 +1,18 @@
+*** Begin Patch
+*** Update File: src-tauri/src/lib.rs
+@@
+     let file_rows: Vec<(i64, String, String)> = {
+         let mut files = connection
+             .prepare("SELECT id, name, relative_path FROM file_assets ORDER BY updated_at DESC LIMIT 100")
+             .map_err(|error| error.to_string())?;
+-        files
++        let rows = files
+             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+-            .map_err(|error| error.to_string())?
+-            .collect::<Result<Vec<_>, _>>()
+-            .map_err(|error| error.to_string())?
++            .map_err(|error| error.to_string())?;
++        rows.collect::<Result<Vec<_>, _>>()
++            .map_err(|error| error.to_string())?
+     };
+*** End Patch

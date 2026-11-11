@@ -1,0 +1,29 @@
+*** Begin Patch
+*** Update File: index.html
+@@
+   <script>
+     (()=>{const invoke=window.__TAURI__?.core?.invoke;const input=document.querySelector("#file-input");if(typeof invoke!=="function"||!input)return;input.addEventListener("change",(event)=>{[...event.target.files].forEach(async(file)=>{if(file.size>50*1024*1024){window.vestraUi?.showToast?.(file.name+" is larger than the 50 MB MVP limit.");return}try{const bytes=Array.from(new Uint8Array(await file.arrayBuffer()));const asset=await invoke("import_file_bytes",{name:file.name,mimeType:file.type,bytes,folder:"Files"});window.vestraFiles=[...(window.vestraFiles||[]),asset];window.vestraUi?.showToast?.(file.name+" copied to the local Files folder.")}catch(error){window.vestraUi?.showToast?.(error?.toString?.()||"File import failed.")}})},true)})();
+   </script>
++  <script src="./desktop-runtime.js"></script>
+ </body>
+*** Update File: tools/prepare-web.mjs
+@@
+ const html = fs
+   .readFileSync(path.join(root, "index.html"), "utf8")
+@@
+ 
+ fs.writeFileSync(path.join(web, "index.html"), html);
++fs.copyFileSync(path.join(root, "desktop-runtime.js"), path.join(web, "desktop-runtime.js"));
+ console.log(`Prepared desktop renderer at ${web}`);
+*** Update File: tools/check-ui.mjs
+@@
+ const html = fs.readFileSync("index.html", "utf8");
++const desktopRuntime = fs.readFileSync("desktop-runtime.js", "utf8");
+ const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map((match) => match[1]).filter(Boolean);
+@@
+ for (const script of scripts) vm.compileFunction(script);
++vm.compileFunction(desktopRuntime);
+@@
+-console.log(`UI check passed: ${scripts.length} inline scripts, ${ids.length} unique ids, neutral shadcn/ui palette.`);
++console.log(`UI check passed: ${scripts.length} inline scripts plus desktop runtime, ${ids.length} unique ids, neutral shadcn/ui palette.`);
+*** End Patch

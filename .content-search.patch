@@ -1,0 +1,56 @@
+*** Begin Patch
+*** Update File: src-tauri/src/lib.rs
+@@
+-    let mut files = connection
+-        .prepare("SELECT id, name, relative_path FROM file_assets WHERE name LIKE ?1 OR relative_path LIKE ?1 ORDER BY updated_at DESC LIMIT 20")
+-        .map_err(|error| error.to_string())?;
+-    let file_rows = files
+-        .query_map(params![pattern.as_str()], |row| {
+-            Ok(SearchHit {
+-                entity_type: "file".to_string(),
+-                id: row.get(0)?,
+-                title: row.get(1)?,
+-                snippet: row.get(2)?,
+-            })
+-        })
+-        .map_err(|error| error.to_string())?;
+-    hits.extend(
+-        file_rows
+-            .collect::<Result<Vec<_>, _>>()
+-            .map_err(|error| error.to_string())?,
+-    );
++    let file_rows: Vec<(i64, String, String)> = {
++        let mut files = connection
++            .prepare("SELECT id, name, relative_path FROM file_assets ORDER BY updated_at DESC LIMIT 100")
++            .map_err(|error| error.to_string())?;
++        files
++            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
++            .map_err(|error| error.to_string())?
++            .collect::<Result<Vec<_>, _>>()
++            .map_err(|error| error.to_string())?
++    };
++    let query_lower = query.to_ascii_lowercase();
++    for (id, name, relative_path) in file_rows {
++        let name_match = name.to_ascii_lowercase().contains(&query_lower)
++            || relative_path.to_ascii_lowercase().contains(&query_lower);
++        let content_match = if name_match {
++            None
++        } else {
++            let path = file_asset_path(&workspace_root(&app)?, &relative_path).ok();
++            path.and_then(|path| fs::read(path).ok())
++                .map(|bytes| String::from_utf8_lossy(&bytes[..bytes.len().min(1024 * 1024)]).to_ascii_lowercase())
++                .filter(|content| content.contains(&query_lower))
++        };
++        if name_match || content_match.is_some() {
++            hits.push(SearchHit {
++                entity_type: "file".to_string(),
++                id,
++                title: name,
++                snippet: if name_match { relative_path } else { "Match found in local file content".to_string() },
++            });
++        }
++        if hits.iter().filter(|hit| hit.entity_type == "file").count() >= 20 {
++            break;
++        }
++    }
+*** End Patch

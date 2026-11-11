@@ -1,0 +1,18 @@
+*** Begin Patch
+*** Update File: index.html
+@@
+   </style>
++  <style>
++    .surface-card{background:#18181b!important}
++    #notes-section .bg-gradient-to-br{background:#18181b!important;background-image:none!important;border-color:rgba(255,255,255,.12)!important}
++    [class~="text-slate-900"]{color:#fafafa!important}
++    [class~="text-slate-800"]{color:#f4f4f5!important}
++    [class~="text-slate-700"]{color:#e4e4e7!important}
++    [class~="text-slate-600"]{color:#d4d4d8!important}
++    [class~="text-slate-500"]{color:#a1a1aa!important}
++    [class~="bg-white"]{background:#18181b!important}
++    [class~="bg-slate-50"],[class~="bg-slate-100"]{background:#27272a!important}
++    [class~="border-slate-100"],[class~="border-slate-200"]{border-color:rgba(255,255,255,.12)!important}
++  </style>
+ </head>
+*** End Patch

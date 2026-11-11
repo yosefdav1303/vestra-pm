@@ -1,0 +1,426 @@
+# Rencana Migrasi Tech Stack — Vestra ke Pola Termul
+
+**Status:** rencana, belum dieksekusi
+**Tanggal:** 11 November 2026
+**Dasar:** `package.json` + `README.md` repo [gnoviawan/termul](https://github.com/gnoviawan/termul) (v0.4.60), dan kode Vestra saat ini (`index.html`, `desktop-runtime.js`, `src-tauri/src/lib.rs`)
+
+---
+
+## 0. Ringkasan
+
+Vestra sekarang: **Tauri 2 + Rust + SQLite + vanilla JS satu file** (`desktop-runtime.js` 1.293 baris) dengan HTML 72 KB yang menampung semua layar.
+
+Target: **Tauri 2 + Rust + SQLite (tetap) + React 18 + TypeScript + Vite + Tailwind v4 + shadcn/ui + Zustand + TanStack Query + React Router**, dengan Biome, Vitest, dan Playwright.
+
+Perubahan besar bukan di backend, tetapi di renderer. Backend Rust/SQLite dipertahankan karena sudah benar untuk data relasional — Termul memakai `plugin-store` karena datanya konfigurasi, bukan relasi.
+
+| Keputusan | Pilihan | Alasan |
+|---|---|---|
+| Backend | **Tetap Rust + rusqlite** | Data Vestra relasional (notes↔tasks↔sprints). Sudah ada migrasi, backup, dan test. Rewrite = risiko tanpa manfaat. |
+| Strategi | **Strangler, parity per modul** | Legacy tetap bisa dijalankan sampai React mencapai parity. Tidak ada momen "app mati 2 minggu". |
+| Bahasa | **TypeScript strict** | Boundary IPC jadi aman; sekarang semuanya `any` implisit. |
+| Build | **Vite** (ganti esbuild+tailwind CLI manual) | HMR, code splitting, env, plugin ecosystem. |
+| Package manager | **Bun** (sudah terpasang 1.3.5) | Sama seperti Termul. npm tetap jalan sebagai fallback. |
+| Styling | **Tailwind v4 + shadcn/ui (Radix)** | Komponen aksesibel, bukan div ajaib. |
+| Data fetching | **TanStack Query di atas `invoke`** | Cache, invalidasi, loading/error state konsisten. |
+| UI state | **Zustand** | Hanya untuk state yang bukan milik server. |
+| Navigasi | **React Router** | Mengganti trik `display:none` + panel overlay. Ini perbaikan arsitektur, bukan sekadar ganti library. |
+| Lint/format | **Biome** | Satu tool, cepat, tanpa konfigurasi ESLint+Prettier. |
+
+**Yang TIDAK diambil dari Termul:** xterm/PTY, SSH/SFTP, panel Git, worktree, embedded browser, agent ACP, remote access/PWA server, FigCraft canvas. Semua itu tidak relevan dengan produk Vestra dan hanya akan menambah bobot.
+
+---
+
+## 1. Stack: sekarang vs target
+
+| Layer | Sekarang | Target |
+|---|---|---|
+| Runtime | Tauri 2 | Tauri 2 (tidak berubah) |
+| Backend | Rust, 1 file `lib.rs` 1.577 baris | Rust, dipecah per domain |
+| Database | SQLite via `rusqlite` (bundled) | Sama |
+| UI | HTML statis + DOM manipulation manual | React 18 + TypeScript |
+| Build | `prepare-web.mjs` (Tailwind CLI + esbuild lucide + replace string) | Vite 8 |
+| Styling | Tailwind 3 + CSS custom props | Tailwind 4 + shadcn/ui |
+| State | global `window.vestraDesktop.state` | TanStack Query + Zustand |
+| Routing | sembunyikan section, panel overlay | React Router |
+| Ikon | `lucide` UMD bundle | `lucide-react` |
+| Toast | fungsi `showToast` manual | `sonner` |
+| Font | Google Fonts CDN (diblokir CSP → fallback) | `@fontsource-variable` (offline) |
+| Test | `check-ui.mjs` (cek string) | Vitest + Testing Library + Playwright |
+| Lint | tidak ada | Biome |
+| Package manager | npm | Bun |
+
+Catatan font: CSP `default-src 'self'` membuat `fonts.googleapis.com` gagal dimuat, jadi aplikasi sekarang diam-diam memakai font fallback. Di target, font di-bundle lokal.
+
+---
+
+## 2. Prinsip migrasi
+
+1. **Backend adalah kontrak.** Perintah `invoke` yang sudah ada tidak diubah namanya. Kalau butuh field/command baru, tambah — jangan rename.
+2. **Parity dulu, fitur baru belakangan.** Migrasi tidak boleh mencampur "pindah stack" dengan "menambah fitur". Gap yang ditemukan di `FLOW.md` §11 dicatat, dikerjakan setelah cutover.
+3. **Satu modul harus lulus gate sebelum modul berikutnya dimulai.** Gate = checklist parity + test.
+4. **Legacy tetap hijau.** Sampai cutover, `npm run desktop:dev` harus tetap membangun app yang bisa dipakai.
+5. **Tidak ada data user yang hilang.** Skema SQLite tidak berubah. Kalau perlu kolom baru, lewat migrasi berversi yang sudah ada.
+6. **Satu arah, bukan dua arah.** Setelah sebuah modul pindah ke React, jangan tambah fitur ke versi legacy-nya.
+
+---
+
+## 3. Arsitektur target
+
+```mermaid
+flowchart TB
+    subgraph UI["src/renderer — React 18 + TypeScript"]
+        RT["React Router<br/>/overview /notes /scrum /files /inbox /archive /settings"]
+        PG["pages/"]
+        CP["components/ui<br/>shadcn + Radix"]
+        TQ["TanStack Query<br/>cache + invalidate"]
+        ZS["Zustand<br/>UI state saja"]
+        IPC["lib/ipc<br/>invoke bertipe + zod"]
+    end
+
+    RT --> PG
+    PG --> CP
+    PG --> TQ
+    PG --> ZS
+    TQ --> IPC
+    ZS -.->|hanya UI| PG
+
+    IPC -->|"invoke()"| TC["Tauri core"]
+    TC --> BE["src-tauri/src/commands/*<br/>error.rs, db/*"]
+    BE --> DB[("workspace.db")]
+    BE --> FS["Notes/ Projects/ Files/ Exports/"]
+```
+
+Pemisahan tanggung jawab yang menjadi inti perubahan:
+
+```mermaid
+flowchart LR
+    S["SQLite"] -->|"invoke list_*"| Q["TanStack Query cache"]
+    Q -->|"data"| V["Komponen"]
+    V -->|"mutasi invoke"| S
+    S -.->|"invalidateQueries"| Q
+    U["Klik, buka dialog,<br/>sidebar, filter"] --> Z["Zustand"]
+    Z -->|"state UI"| V
+```
+
+Aturan: **kalau data itu ada di SQLite, jangan simpan di Zustand.** Ini kesalahan yang paling sering terjadi saat migrasi dari pola `state` global seperti sekarang.
+
+---
+
+## 4. Struktur folder target
+
+```
+.
+├── index.html                     # entry Vite (root, minimal)
+├── vite.config.ts
+├── tsconfig.json / tsconfig.node.json
+├── biome.json
+├── package.json                   # scripts pakai bun
+├── src/
+│   ├── renderer/
+│   │   ├── main.tsx
+│   │   ├── app/
+│   │   │   ├── router.tsx
+│   │   │   ├── providers.tsx      # QueryClient, Theme, Toaster
+│   │   │   └── app-shell.tsx      # sidebar + topbar + outlet
+│   │   ├── pages/
+│   │   │   ├── overview/
+│   │   │   ├── notes/
+│   │   │   ├── projects/
+│   │   │   ├── scrum/
+│   │   │   ├── files/
+│   │   │   ├── inbox/
+│   │   │   ├── archive/
+│   │   │   ├── assistant/
+│   │   │   └── settings/
+│   │   ├── components/
+│   │   │   ├── ui/                # shadcn: button, dialog, select, ...
+│   │   │   └── <domain>/          # note-list, task-row, sprint-header, ...
+│   │   ├── stores/                # zustand: ui-store, draft-store
+│   │   ├── lib/
+│   │   │   ├── ipc/
+│   │   │   │   ├── client.ts      # invoke + normalisasi error
+│   │   │   │   ├── schemas.ts     # zod
+│   │   │   │   ├── notes.ts
+│   │   │   │   ├── tasks.ts
+│   │   │   │   ├── projects.ts
+│   │   │   │   ├── sprints.ts
+│   │   │   │   ├── files.ts
+│   │   │   │   ├── settings.ts
+│   │   │   │   └── workspace.ts
+│   │   │   ├── query/keys.ts
+│   │   │   └── utils.ts
+│   │   ├── styles/globals.css
+│   │   └── types/
+│   └── shared/                    # tipe yang dipakai lintas layer
+├── src-tauri/
+│   ├── tauri.conf.json            # konfigurasi bersama
+│   ├── tauri.conf.dev.json        # devUrl + CSP dev
+│   ├── tauri.conf.prod.json       # frontendDist ../dist
+│   └── src/
+│       ├── lib.rs                 # tipis: builder + state
+│       ├── error.rs               # AppError -> Serialize
+│       ├── db/
+│       │   ├── mod.rs             # open_workspace_database
+│       │   ├── migrations.rs
+│       │   └── models.rs
+│       └── commands/
+│           ├── workspace.rs notes.rs tasks.rs
+│           ├── projects.rs sprints.rs files.rs settings.rs
+├── tests/
+│   ├── unit/                      # vitest
+│   └── e2e/                       # playwright + mock IPC
+└── tools/run-tauri.mjs            # tetap dipakai (workaround linker Windows)
+```
+
+Konvensi `src/renderer` + `src/shared` mengikuti Termul supaya kalau kamu suatu saat membuka repo mereka, layout-nya familiar.
+
+---
+
+## 5. Fase kerja
+
+### Fase 0 — Baseline & jaring pengaman
+**Estimasi: 0,5 hari**
+
+- [ ] Buat git worktree `feat/react-migration` (repo ini belum git — lihat catatan di §10).
+- [ ] Simpan snapshot database contoh + 3 workspace fixture (kosong, terisi, banyak data) di `tests/fixtures/`.
+- [ ] Catat perilaku yang harus dipertahankan dari `FLOW.md` §10 sebagai daftar invariant.
+- [ ] Screenshot baseline semua layar ke `.audit/baseline/` untuk pembanding visual.
+- [ ] Pastikan `npm run desktop:dev` dan `npm run desktop:build` sukses dari kondisi bersih.
+
+**Gate:** app legacy berjalan, fixture siap.
+
+---
+
+### Fase 1 — Scaffold React + Vite
+**Estimasi: 0,5–1 hari**
+
+- [ ] `bun add react react-dom react-router-dom @tanstack/react-query zustand zod`
+- [ ] `bun add -d vite @vitejs/plugin-react-swc typescript @types/react @types/react-dom`
+- [ ] `bun add @tauri-apps/api @tauri-apps/plugin-dialog @tauri-apps/plugin-opener`
+- [ ] Buat `vite.config.ts`: `server.port = 1420`, `strictPort: true`, `clearScreen: false`, `envPrefix: ["VITE_", "TAURI_"]`.
+- [ ] `index.html` baru: hanya `<div id="root">` + `<script type="module" src="/src/renderer/main.tsx">`.
+- [ ] Halaman `/` sementara: tampilkan hasil `invoke("bootstrap_workspace")` (bukti IPC jalan dari React).
+- [ ] Pecah konfigurasi Tauri: `tauri.conf.json`, `tauri.conf.dev.json`, `tauri.conf.prod.json`.
+      `beforeDevCommand`: `bun run dev:web` → `devUrl: http://localhost:1420`.
+      `beforeBuildCommand`: `bun run build:web` → `frontendDist: ../dist`.
+- [ ] Tambah `devCsp` yang mengizinkan `ws://localhost:1420` untuk HMR, tanpa melonggarkan CSP produksi.
+- [ ] Scripts baru di `package.json`:
+
+```json
+{
+  "dev": "node tools/run-tauri.mjs dev --config src-tauri/tauri.conf.dev.json",
+  "dev:web": "vite",
+  "build": "node tools/run-tauri.mjs build --config src-tauri/tauri.conf.prod.json",
+  "build:web": "vite build",
+  "typecheck": "tsc --noEmit",
+  "check": "biome check .",
+  "test": "vitest run",
+  "test:e2e": "playwright test"
+}
+```
+
+- [ ] Simpan legacy sebagai `legacy/index.html` + `legacy/desktop-runtime.js` supaya masih bisa dibandingkan selama migrasi (bukan bagian dari build produksi).
+
+**Gate:** `bun run dev` membuka window Tauri berisi React, `invoke("bootstrap_workspace")` mengembalikan path database.
+
+---
+
+### Fase 2 — Design system & token
+**Estimasi: 1–1,5 hari**
+
+- [ ] Tailwind v4: `bun add -d tailwindcss @tailwindcss/vite`; `src/renderer/styles/globals.css` dengan `@import "tailwindcss";` + blok `@theme`.
+- [ ] Hapus `tailwind.config.cjs` dan `styles.css` lama.
+- [ ] Inisialisasi shadcn/ui (`bunx shadcn@latest init`, basis dark/neutral), lalu tambahkan komponen yang benar-benar dipakai:
+      `button, input, textarea, label, select, dialog, sheet, dropdown-menu, checkbox, tabs, badge, card, separator, scroll-area, tooltip, progress, command, sonner`.
+- [ ] Bundle font lokal: `bun add @fontsource-variable/dm-sans @fontsource-variable/manrope`, impor di `main.tsx`. (Jangan pertahankan Google Fonts — CSP memblokirnya.)
+- [ ] Petakan token lama (`--page`, `--ink`, `--muted`, `--line`, `--primary`) ke variabel shadcn (`--background`, `--foreground`, `--muted-foreground`, `--border`, `--primary`).
+- [ ] Pasang `sonner` sebagai toast tunggal; hapus kebutuhan `showToast` manual.
+- [ ] Pasang `framer-motion` hanya kalau animasi list/dialog memang dibutuhkan (opsional, jangan default).
+
+**Gate:** halaman percobaan menampilkan Button, Dialog, Select, Toast, semua pakai token yang sama; mode gelap konsisten.
+
+---
+
+### Fase 3 — Data layer bertipe
+**Estimasi: 1 hari** (fondasi, dipakai ulang oleh semua modul)
+
+- [ ] `lib/ipc/client.ts`: wrapper `invoke` yang mengubah `Result<T, String>` menjadi `AppError`, plus logging dev.
+- [ ] `lib/ipc/schemas.ts`: zod untuk `Note`, `Task`, `Project`, `Sprint`, `FileAsset`, `FilePreview`, `ProviderSettings`, `SearchHit`, `WorkspaceStatus`.
+      Gunakan `z.preprocess`/`transform` untuk memetakan `snake_case` Rust → `camelCase` TS **di boundary**, sehingga Rust tidak perlu diubah.
+- [ ] `lib/query/keys.ts`: satu sumber query key (`['notes']`, `['tasks']`, `['projects']`, `['sprints']`, `['files']`, `['provider']`, `['search', term]`).
+- [ ] Hooks per domain: `useNotes()`, `useCreateNote()`, `useUpdateNote()`, `useArchiveNote()`, `useConvertNoteToTask()`, `useTasks()`, `useSetTaskStatus()`, `useTriageTask()`, dan seterusnya.
+- [ ] Semua mutasi: `onSuccess` → `invalidateQueries` pada key terkait + toast. Ini menggantikan pola `loadWorkspace()` setiap aksi.
+- [ ] `QueryClient` default: `retry: false`, `staleTime: 0` (data lokal, invalidasi eksplisit lebih jujur).
+- [ ] Vitest: test client + schema dengan `invoke` di-mock.
+
+**Gate:** minimal 3 modul bisa membaca data lewat hook bertipe, tanpa `any`.
+
+---
+
+### Fase 4 — Shell & routing
+**Estimasi: 1 hari**
+
+- [ ] `app-shell.tsx`: sidebar (primary + secondary nav), topbar (breadcrumb, search, quick add, notifikasi, profil) — struktur visual sama seperti sekarang, tapi sebagai komponen.
+- [ ] Route: `/overview`, `/notes`, `/notes/:id`, `/projects`, `/projects/:id`, `/scrum`, `/files`, `/inbox`, `/archive`, `/assistant`, `/settings`.
+- [ ] Hapus trik `openModuleSection` (sembunyikan section) dan `openRuntimeView` (panel overlay). Setiap modul jadi halaman nyata.
+- [ ] `stores/ui-store.ts`: `sidebarCollapsed`, `commandPaletteOpen`, `quickAddOpen`, `activeTaskId`, `searchTerm`.
+- [ ] Command palette (`cmdk`) untuk `Ctrl+K`: pindah modul, buat note/task, cari workspace.
+- [ ] Quick add menjadi satu dialog dengan tiga tab: Note / Task / File.
+- [ ] Error boundary global + halaman fallback.
+
+**Gate:** semua nav item membuka route yang benar, deep link (`/notes/:id`) bisa dibuka langsung, `Ctrl+K` berfungsi.
+
+---
+
+### Fase 5 — Migrasi modul
+
+Urutan dipilih dari risiko terendah ke tertinggi. Satu modul = satu PR/commit besar.
+
+| # | Modul | Isi | Perintah IPC | Estimasi |
+|---|---|---|---|---|
+| 5.1 | **Overview** | focus card, progress, task hari ini, note terbaru, ringkasan sprint, recent files | `list_*` (dari cache) | 0,5 hari |
+| 5.2 | **Notes** | list, editor, create/edit/delete/archive, tag, preview, convert to task | `list_notes, create_note, update_note, delete_note, archive_note, convert_note_to_task` | 1–1,5 hari |
+| 5.3 | **Inbox & Archive** | daftar `needs_triage`, triage (pilih project + sprint), archive, dismiss, restore | `list_tasks, triage_task, archive_task, dismiss_task, restore_task` | 1 hari |
+| 5.4 | **Scrum** | board 3 kolom, drag & drop (pakai `@dnd-kit`), set status, sprint filter, progress | `set_task_status, list_sprints, create_sprint` | 1,5–2 hari |
+| 5.5 | **Files** | import, list, preview drawer, buka native, ask assistant | `list_file_assets, import_file_bytes, preview_file_asset, open_file_asset` | 1 hari |
+| 5.6 | **Search** | global search + hasil terkelompok | `search_workspace` | 0,5 hari |
+| 5.7 | **Settings & Storage** | provider form, test koneksi, kartu storage, export snapshot, export copy, restore, integrity check | `get_provider_settings, save_provider_settings, export_* , restore_workspace_backup, check_workspace_integrity, open_workspace_folder` | 1 hari |
+| 5.8 | **Assistant** | chat thread, grounding lokal, sumber bisa diklik, draft task, provider opsional | `search_workspace` + HTTP provider | 1–1,5 hari |
+
+Catatan per modul:
+
+- **5.3 Inbox** sekaligus memperbaiki temuan `FLOW.md` §11 #1: triage sekarang membuka pemilih project/sprint, bukan memakai `projects[0]`. Backend sudah mendukung (`triage_task` menerima `projectId` dan `sprintId`).
+- **5.4 Scrum** memakai `set_task_status` yang sudah punya validasi transisi di Rust. UI tidak perlu meniru aturan itu, cukup menampilkan error kalau ditolak.
+- **5.5 Files** — pertimbangkan memakai `plugin-dialog` (native file picker) + `register_file_asset` yang sudah ada di Rust tapi belum dipakai renderer. Ini menghindari membaca 50 MB ke memori renderer. Kalau ditunda, tetap pakai `import_file_bytes` seperti sekarang.
+- **5.8 Assistant** jangan tambah streaming di fase ini — itu fitur baru, bukan migrasi.
+
+**Gate per modul:** checklist parity (semua aksi di `FLOW.md` §3 berfungsi) + minimal 1 unit test + 1 e2e test + screenshot cocok dengan baseline.
+
+---
+
+### Fase 6 — Rapikan backend Rust
+**Estimasi: 1–1,5 hari** (bisa paralel dengan Fase 5)
+
+- [ ] Pecah `lib.rs` 1.577 baris menjadi `commands/*` + `db/*` + `error.rs`, pindahkan test yang ada (`transition_allowed`, `sha256_file`, `safe_segment`) tanpa mengubah perilaku.
+- [ ] `AppError` yang mengimplementasikan `Serialize` → pesan error konsisten untuk UI.
+- [ ] Command baru yang dibutuhkan React (belum ada di backend):
+      - `list_projects` sudah ada, tapi belum ada detail project → tambah `get_project(project_id)`, `update_project`, `archive_project`.
+      - `restore_note(note_id)` untuk menutup gap Archive note (`FLOW.md` §11).
+- [ ] Pastikan semua command tetap `snake_case` di serde; konversi ke camelCase dilakukan di zod.
+- [ ] `cargo test` tetap hijau.
+
+**Gate:** `cargo test` lulus, `cargo clippy` tanpa warning baru.
+
+---
+
+### Fase 7 — Test & CI
+**Estimasi: 1–2 hari** (berjalan sepanjang Fase 5, bukan di akhir)
+
+- [ ] Vitest: unit untuk `ipc/client`, `schemas`, `ui-store`, dan hook dengan `invoke` di-mock.
+- [ ] Testing Library: render `<NotesPage />` dengan `QueryClientProvider` + mock IPC.
+- [ ] Playwright: jalankan terhadap `vite dev` dengan harness `tests/e2e/mock-ipc.ts` yang mengisi `window.__TAURI_INTERNALS__`. Skenario minimal:
+      1. buat note → muncul di list
+      2. convert note → muncul di Inbox
+      3. triage task ke project + sprint → hilang dari Inbox, muncul di Scrum
+      4. ubah status task → progress berubah
+      5. import file → muncul di Files
+      6. search menemukan note
+      7. export snapshot mengembalikan path
+      8. assistant tanpa provider menjawab dari sumber lokal
+- [ ] Script CI lokal: `bun run check && bun run typecheck && bun run test && bun run build:web`.
+
+**Gate:** 8 skenario e2e hijau, `bun run check` bersih.
+
+---
+
+### Fase 8 — Cutover & pembersihan
+**Estimasi: 0,5 hari**
+
+- [ ] Flip `frontendDist` ke `../dist` (sudah sejak Fase 1, konfirmasi ulang di prod).
+- [ ] Hapus dari repo (setelah konfirmasi): `index.html` lama, `desktop-runtime.js`, `web/index.html`, `web/desktop-runtime.js`, `web/tailwind.css`, `web/lucide.js`, `web/darMode.css`, `web/theme-dark.css`, `web/dark-theme.css`, `web/scrum-dnd.*`, `web/scrum-keyboard.css`, `styles.css`, `tailwind.config.cjs`, `tools/prepare-web.mjs`, `tools/lucide-entry.mjs`, `tools/check-ui.mjs`.
+- [ ] Arsipkan (jangan hapus) 30+ file `.patch` di root ke `archive/patches/` — itu riwayat kerja kamu.
+- [ ] Hapus `package-lock.json` setelah `bun install` terbukti stabil; commit `bun.lock`.
+- [ ] Perbarui `README.md`: prerequisites (Bun 1.3+, Rust), commands baru, struktur folder.
+- [ ] Tambah `FLOW.md` §2 catatan bahwa navigasi sekarang router-based (bukan section hiding).
+- [ ] Bump versi `0.2.0` dan build installer uji.
+
+**Gate:** installer baru terpasang, database lama terbuka tanpa migrasi tambahan, semua data lama utuh.
+
+---
+
+## 6. Estimasi total
+
+| Fase | Estimasi |
+|---|---|
+| 0. Baseline | 0,5 hari |
+| 1. Scaffold | 0,5–1 hari |
+| 2. Design system | 1–1,5 hari |
+| 3. Data layer | 1 hari |
+| 4. Shell & routing | 1 hari |
+| 5. Modul (8 buah) | 7,5–9,5 hari |
+| 6. Backend tidy | 1–1,5 hari |
+| 7. Test & CI | 1–2 hari |
+| 8. Cutover | 0,5 hari |
+| **Total** | **±14–18 hari kerja efektif** |
+
+Ini estimasi untuk satu orang yang mengerjakan berurutan. Fase 6 dan 7 bisa tumpang tindih dengan Fase 5, jadi kalender bisa lebih pendek kalau dikerjakan paralel.
+
+---
+
+## 7. Risiko & mitigasi
+
+| Risiko | Dampak | Mitigasi |
+|---|---|---|
+| Migrasi melebar jadi redesign | Waktu 2× lipat | Parity-first. Perubahan visual hanya token & komponen, bukan layout baru. Screenshot baseline sebagai patokan. |
+| Data user rusak | Fatal | Skema tidak diubah di Fase 5. Semua percobaan pakai fixture + workspace salinan. Restore workspace tetap tersedia. |
+| Dua codebase jalan bersamaan | Bug diperbaiki di tempat yang salah | Aturan satu arah: setelah modul pindah, legacy dibekukan. Legacy hanya untuk fallback, tidak menerima fitur. |
+| Tailwind v3 → v4 mengubah nilai kelas | Tampilan bergeser | Pindahkan token dulu di Fase 2, verifikasi visual, baru pindahkan komponen. |
+| CSP memblokir sesuatu di dev (HMR ws) | Dev server tidak connect | `devCsp` terpisah di `tauri.conf.dev.json`; CSP produksi tidak dilonggarkan. |
+| shadcn/ui menambah banyak dependency Radix | Bundle membesar | Tambah komponen sesuai kebutuhan saja, cek ukuran bundle di tiap fase. |
+| Bun belum teruji di mesin lain | Build gagal di CI/komputer lain | `npm` tetap jalan sampai Fase 8; `bun.lock` baru jadi satu-satunya lockfile setelah stabil. |
+| `tools/run-tauri.mjs` bergantung pada path Visual Studio hardcoded | Build gagal kalau VS pindah versi | Sudah ada fallback `VSDEVCMD` env. Catat sebagai utang teknis, bukan bagian migrasi. |
+
+---
+
+## 8. Definition of Done
+
+Migrasi dianggap selesai kalau semua ini benar:
+
+1. `bun run dev` menjalankan app Tauri dengan HMR.
+2. `bun run build` menghasilkan installer NSIS + MSI yang bisa dipasang.
+3. Semua 8 modul di `FLOW.md` §3 berfungsi dengan perintah IPC yang sama.
+4. Invariant `FLOW.md` §10 tetap berlaku: SQLite satu-satunya sumber kebenaran, API key tidak dipersistensi, transisi status divalidasi backend.
+5. Workspace lama (database + folder) terbuka tanpa langkah migrasi manual.
+6. `bun run check`, `bun run typecheck`, `bun run test`, `bun run test:e2e` hijau.
+7. Tidak ada file legacy yang masih dirujuk build produksi.
+8. `README.md` mencerminkan perintah dan struktur baru.
+
+---
+
+## 9. Perubahan perintah harian
+
+| Tugas | Sebelum | Sesudah |
+|---|---|---|
+| Dev desktop | `npm run desktop:dev` | `bun run dev` |
+| Build installer | `npm run desktop:build` | `bun run build` |
+| Build renderer saja | `npm run prepare:web` | `bun run build:web` |
+| Cek UI | `npm run check:ui` | `bun run test` + `bun run typecheck` |
+| Lint/format | — | `bun run check` / `bun run check --write` |
+| Test e2e | — | `bun run test:e2e` |
+
+`tools/run-tauri.mjs` tetap dipakai di balik `bun run dev` / `bun run build` karena menangani `VsDevCmd` dan path `link.exe` di Windows.
+
+---
+
+## 10. Keputusan (disetujui 12 November 2026)
+
+| Keputusan | Hasil | Tanggal |
+|---|---|---|
+| Cakupan | **Parity dulu** — 8 modul yang ada dipindah apa adanya. `Projects` view dikerjakan terpisah setelah cutover. | 12 Nov 2026 |
+| Version control | **`git init` dulu**, commit baseline, kerja di branch `feat/react-migration`. | 12 Nov 2026 |
+| Package manager | **Bun** — `package-lock.json` diganti `bun.lock` di Fase 8 setelah stabil. | 12 Nov 2026 |
+
+Masih terbuka:
+
+1. **Nasib file `.patch`.** Rencana ini mengarsipkannya ke `archive/patches/`, bukan menghapus. Konfirmasi kalau kamu ingin perlakuan lain.

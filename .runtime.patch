@@ -1,0 +1,676 @@
+*** Begin Patch
+*** Add File: desktop-runtime.js
++(() => {
++  const invoke = window.__TAURI__?.core?.invoke;
++  if (typeof invoke !== "function") return;
++
++  const query = (selector) => document.querySelector(selector);
++  const state = {
++    notes: [],
++    tasks: [],
++    projects: [],
++    sprints: [],
++    files: [],
++    activeNote: null,
++    activeFile: null,
++    activeSprint: null,
++    entityKind: null,
++    loaded: false
++  };
++
++  const showToast = (message) => {
++    const toast = query("#toast");
++    if (!toast) return;
++    toast.textContent = message;
++    toast.hidden = false;
++    clearTimeout(showToast.timer);
++    showToast.timer = setTimeout(() => { toast.hidden = true; }, 2600);
++  };
++
++  const getValue = (selector) => query(selector)?.value?.trim() || "";
++  const getProperty = (value, snake, camel) => value?.[snake] ?? value?.[camel];
++  const formatSize = (bytes) => {
++    if (!Number.isFinite(Number(bytes))) return "—";
++    const size = Number(bytes);
++    if (size < 1024) return `${size} B`;
++    if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
++    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
++  };
++  const formatAge = (timestamp) => {
++    if (!timestamp) return "just now";
++    const date = new Date(Number(timestamp) * 1000);
++    return `Updated ${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
++  };
++  const extension = (name) => name.split(".").pop()?.toLowerCase() || "file";
++  const fileIcon = (name) => {
++    const type = extension(name);
++    if (["md", "markdown", "txt", "log"].includes(type)) return "file-code-2";
++    if (["csv", "xls", "xlsx"].includes(type)) return "table-2";
++    if (["jpg", "jpeg", "png", "gif"].includes(type)) return "image";
++    return "file-text";
++  };
++  const tagClass = (value) => {
++    const normalized = String(value || "").toLowerCase();
++    if (normalized.includes("work") || normalized.includes("research")) return "bg-indigo-50 text-indigo-600";
++    if (normalized.includes("personal")) return "bg-emerald-50 text-emerald-600";
++    return "bg-slate-100 text-slate-500";
++  };
++
++  const taskStatus = (task) => getProperty(task, "status", "status") || "todo";
++  const taskId = (task) => Number(getProperty(task, "id", "id"));
++  const taskSprintId = (task) => getProperty(task, "sprint_id", "sprintId");
++  const fileId = (file) => Number(getProperty(file, "id", "id"));
++
++  const selectNote = (note, button) => {
++    state.activeNote = note;
++    document.querySelectorAll("#notes-list .note-item").forEach((item) => { item.dataset.active = "false"; });
++    if (button) button.dataset.active = "true";
++    const title = query("#note-preview-title");
++    const meta = query("#note-preview-meta");
++    const body = query("#note-preview-body");
++    if (title) title.textContent = note.title;
++    if (meta) meta.textContent = `${note.folder || "Inbox"} · ${formatAge(note.updated_at)}`;
++    if (body) body.textContent = note.body;
++  };
++
++  const ensureNoteActions = () => {
++    const body = query("#note-preview-body");
++    if (!body || query("#note-runtime-actions")) return;
++    const actions = document.createElement("div");
++    actions.id = "note-runtime-actions";
++    actions.className = "mt-3 flex items-center gap-2";
++    actions.innerHTML = '<button id="note-edit" class="soft-button px-3 text-[10px] font-bold" type="button">Edit note</button><button id="note-delete" class="icon-button min-h-8 min-w-8" type="button" aria-label="Delete selected note"><i data-lucide="archive" class="h-4 w-4"></i></button>';
++    body.parentElement?.append(actions);
++    actions.querySelector("#note-edit")?.addEventListener("click", () => {
++      if (!state.activeNote) return;
++      const form = query("#note-form");
++      if (!form) return;
++      form.dataset.editId = String(state.activeNote.id);
++      query("#note-dialog-title").textContent = "Edit note";
++      query("#note-title").value = state.activeNote.title;
++      query("#note-folder").value = state.activeNote.folder || "Inbox";
++      query("#note-tags").value = state.activeNote.tags || "";
++      query("#note-body").value = state.activeNote.body;
++      query("#note-dialog").hidden = false;
++      document.body.style.overflow = "hidden";
++      query("#note-title")?.focus();
++    });
++    actions.querySelector("#note-delete")?.addEventListener("click", async () => {
++      if (!state.activeNote || !window.confirm(`Delete “${state.activeNote.title}”?`)) return;
++      try {
++        await invoke("delete_note", { noteId: Number(state.activeNote.id) });
++        state.activeNote = null;
++        await loadWorkspace();
++        showToast("Note deleted from the local workspace.");
++      } catch (error) {
++        showToast(String(error));
++      }
++    });
++    window.lucide?.createIcons({ attrs: { "stroke-width": 1.8 } });
++  };
++
++  const renderNotes = (notes) => {
++    const list = query("#notes-list");
++    if (!list) return;
++    list.replaceChildren();
++    if (!notes.length) {
++      const empty = document.createElement("div");
++      empty.className = "rounded-[12px] border border-dashed border-slate-200 p-4 text-[11px] font-semibold text-slate-400";
++      empty.textContent = "No saved notes yet. Use Quick add to capture one.";
++      list.append(empty);
++      return;
++    }
++    notes.slice(0, 12).forEach((note) => {
++      const button = document.createElement("button");
++      button.type = "button";
++      button.className = "note-item";
++      button.dataset.noteId = String(note.id);
++      button.dataset.active = "false";
++      const row = document.createElement("div");
++      row.className = "flex items-center justify-between gap-3";
++      const title = document.createElement("span");
++      title.className = "truncate text-[11px] font-bold text-slate-700";
++      title.textContent = note.title;
++      const time = document.createElement("span");
++      time.className = "shrink-0 text-[10px] font-medium text-slate-400";
++      time.textContent = formatAge(note.updated_at).replace("Updated ", "");
++      row.append(title, time);
++      const meta = document.createElement("div");
++      meta.className = "mt-1.5 flex items-center gap-1.5";
++      const tag = document.createElement("span");
++      tag.className = `tag ${tagClass(note.folder)}`;
++      tag.textContent = note.folder || "Inbox";
++      const preview = document.createElement("span");
++      preview.className = "truncate text-[10px] font-medium text-slate-400";
++      preview.textContent = note.body;
++      meta.append(tag, preview);
++      button.append(row, meta);
++      button.addEventListener("click", () => selectNote(note, button));
++      list.append(button);
++    });
++    selectNote(notes[0], list.querySelector(".note-item"));
++  };
++
++  const openNoteDialogForCreate = () => {
++    const form = query("#note-form");
++    if (!form) return;
++    delete form.dataset.editId;
++    query("#note-dialog-title").textContent = "New note";
++  };
++
++  const renderProgress = () => {
++    const visibleTasks = state.tasks.length ? state.tasks : [...document.querySelectorAll("#task-list .task-check")];
++    const completed = state.tasks.length
++      ? state.tasks.filter((task) => taskStatus(task) === "done").length
++      : visibleTasks.filter((task) => task.checked).length;
++    const total = state.tasks.length || visibleTasks.length;
++    const percentage = total ? Math.round((completed / total) * 100) : 0;
++    if (query("#task-complete")) query("#task-complete").textContent = String(completed);
++    if (query("#task-total")) query("#task-total").textContent = String(total);
++    if (query("#progress-value")) query("#progress-value").textContent = `${percentage}%`;
++    query("#progress-ring")?.style.setProperty("--progress", `${percentage}%`);
++  };
++
++  const renderTasks = () => {
++    const list = query("#task-list");
++    if (!list || !state.tasks.length) {
++      renderProgress();
++      return;
++    }
++    const visible = state.activeSprint === null
++      ? state.tasks
++      : state.tasks.filter((task) => Number(taskSprintId(task)) === state.activeSprint);
++    list.replaceChildren();
++    if (!visible.length) {
++      const empty = document.createElement("div");
++      empty.className = "col-span-2 rounded-[12px] border border-dashed border-slate-200 p-4 text-[11px] font-semibold text-slate-400";
++      empty.textContent = "No tasks in this sprint yet.";
++      list.append(empty);
++      renderProgress();
++      return;
++    }
++    visible.slice(0, 12).forEach((task) => {
++      const label = document.createElement("label");
++      label.className = "task-row sm:col-span-2";
++      const checkbox = document.createElement("input");
++      checkbox.className = "task-check";
++      checkbox.type = "checkbox";
++      checkbox.checked = taskStatus(task) === "done";
++      checkbox.dataset.taskId = String(taskId(task));
++      const title = document.createElement("span");
++      title.className = "min-w-0 truncate text-[12px] font-semibold text-slate-700";
++      title.textContent = task.title;
++      const badge = document.createElement("span");
++      badge.className = "ml-auto tag shrink-0 bg-slate-100 text-slate-500";
++      badge.textContent = task.priority || "medium";
++      label.append(checkbox, title, badge);
++      checkbox.addEventListener("change", async () => {
++        const nextStatus = checkbox.checked ? "done" : "todo";
++        try {
++          const saved = await invoke("set_task_status", { taskId: taskId(task), nextStatus });
++          Object.assign(task, saved);
++          renderProgress();
++        } catch (error) {
++          checkbox.checked = !checkbox.checked;
++          showToast(String(error));
++        }
++      });
++      list.append(label);
++    });
++    renderProgress();
++  };
++
++  const addSelectField = (formGrid, id, labelText) => {
++    if (query(`#${id}`)) return query(`#${id}`);
++    const label = document.createElement("label");
++    label.className = "modal-field";
++    const caption = document.createElement("span");
++    caption.textContent = labelText;
++    const select = document.createElement("select");
++    select.id = id;
++    select.className = "min-h-10 w-full rounded-[11px] border border-slate-200/20 bg-slate-900/40 px-3 text-xs text-slate-100 outline-none";
++    label.append(caption, select);
++    formGrid.append(label);
++    return select;
++  };
++
++  const hydrateTaskContext = () => {
++    const grid = query("#task-form .modal-grid");
++    if (!grid) return;
++    const projectSelect = addSelectField(grid, "task-project", "Project");
++    const sprintSelect = addSelectField(grid, "task-sprint", "Sprint");
++    projectSelect.replaceChildren(new Option("No project", ""));
++    state.projects.forEach((project) => projectSelect.append(new Option(project.name, String(project.id))));
++    sprintSelect.replaceChildren(new Option("Backlog", ""));
++    state.sprints.forEach((sprint) => sprintSelect.append(new Option(sprint.name, String(sprint.id))));
++  };
++
++  const renderSprints = () => {
++    const filter = query("#sprint-filter");
++    if (!filter || !state.sprints.length) return;
++    filter.replaceChildren(new Option("All sprint tasks", "all"));
++    state.sprints.forEach((sprint) => filter.append(new Option(sprint.name, String(sprint.id))));
++    filter.value = state.activeSprint === null ? "all" : String(state.activeSprint);
++    if (state.activeSprint === null) state.activeSprint = null;
++    const sprint = state.sprints.find((item) => Number(item.id) === state.activeSprint) || state.sprints[0];
++    if (sprint && state.activeSprint !== null) {
++      query("#sprint-summary").textContent = `${sprint.goal || "Sprint goal not set"} · ${sprint.status}`;
++    }
++    if (!filter.dataset.runtimeBound) {
++      filter.dataset.runtimeBound = "true";
++      filter.addEventListener("change", (event) => {
++        event.preventDefault();
++        event.stopImmediatePropagation();
++        state.activeSprint = event.target.value === "all" ? null : Number(event.target.value);
++        renderTasks();
++        const selected = state.sprints.find((item) => Number(item.id) === state.activeSprint);
++        if (selected) query("#sprint-summary").textContent = `${selected.goal || "Sprint goal not set"} · ${selected.status}`;
++      }, true);
++    }
++  };
++
++  const ensureEntityDialog = () => {
++    if (query("#entity-dialog")) return;
++    const dialog = document.createElement("div");
++    dialog.id = "entity-dialog";
++    dialog.className = "modal-backdrop";
++    dialog.hidden = true;
++    dialog.innerHTML = '<section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="entity-dialog-title"><div class="modal-head"><div><p class="eyebrow">Workspace planning</p><h2 id="entity-dialog-title">New project</h2><p id="entity-dialog-copy">Keep the next unit of work explicit.</p></div><button id="entity-close" class="icon-button" type="button" aria-label="Close dialog"><i data-lucide="x" class="h-4 w-4"></i></button></div><form id="entity-form" class="modal-form"><label class="modal-field"><span>Name</span><input id="entity-name" required autocomplete="off" /></label><label class="modal-field"><span id="entity-description-label">Description</span><textarea id="entity-description" placeholder="Add a clear outcome or goal..."></textarea></label><label id="entity-project-field" class="modal-field"><span>Project</span><select id="entity-project"></select></label><div class="modal-actions"><span class="text-[11px] font-medium text-slate-400">Local workspace</span><div class="modal-actions-group"><button id="entity-cancel" class="soft-button" type="button">Cancel</button><button class="primary-button" type="submit">Create</button></div></div></form></section>';
++    document.body.append(dialog);
++    const close = () => { dialog.hidden = true; document.body.style.overflow = ""; };
++    query("#entity-close").addEventListener("click", close);
++    query("#entity-cancel").addEventListener("click", close);
++    dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
++    query("#entity-form").addEventListener("submit", async (event) => {
++      event.preventDefault();
++      const name = getValue("#entity-name");
++      const description = getValue("#entity-description");
++      if (!name) return;
++      try {
++        if (state.entityKind === "project") {
++          await invoke("create_project", { name, description });
++          showToast("Project created in the local workspace.");
++        } else {
++          const projectId = getValue("#entity-project");
++          await invoke("create_sprint", { name, goal: description, projectId: projectId ? Number(projectId) : null });
++          showToast("Sprint created in the local workspace.");
++        }
++        close();
++        await loadWorkspace();
++      } catch (error) {
++        showToast(String(error));
++      }
++    });
++    window.lucide?.createIcons({ attrs: { "stroke-width": 1.8 } });
++  };
++
++  const openEntityDialog = (kind) => {
++    ensureEntityDialog();
++    state.entityKind = kind;
++    const project = kind === "project";
++    query("#entity-dialog-title").textContent = project ? "New project" : "New sprint";
++    query("#entity-dialog-copy").textContent = project ? "Give the work a home before adding tasks." : "Define the outcome before pulling tasks into the sprint.";
++    query("#entity-description-label").textContent = project ? "Description" : "Sprint goal";
++    query("#entity-project-field").hidden = project;
++    const projectSelect = query("#entity-project");
++    projectSelect.replaceChildren(new Option("No project", ""));
++    state.projects.forEach((item) => projectSelect.append(new Option(item.name, String(item.id))));
++    query("#entity-form").reset();
++    query("#entity-dialog").hidden = false;
++    document.body.style.overflow = "hidden";
++    query("#entity-name")?.focus();
++  };
++
++  const ensurePlanningActions = () => {
++    const filter = query("#sprint-filter");
++    if (!filter || query("#new-sprint-button")) return;
++    const host = filter.parentElement;
++    const sprintButton = document.createElement("button");
++    sprintButton.id = "new-sprint-button";
++    sprintButton.className = "soft-button px-2.5 text-[10px] font-bold";
++    sprintButton.type = "button";
++    sprintButton.textContent = "New sprint";
++    sprintButton.addEventListener("click", () => openEntityDialog("sprint"));
++    const projectButton = document.createElement("button");
++    projectButton.id = "new-project-button";
++    projectButton.className = "icon-button min-h-8 min-w-8";
++    projectButton.type = "button";
++    projectButton.setAttribute("aria-label", "Create project");
++    projectButton.innerHTML = '<i data-lucide="folder-plus" class="h-4 w-4"></i>';
++    projectButton.addEventListener("click", () => openEntityDialog("project"));
++    host?.append(sprintButton, projectButton);
++    window.lucide?.createIcons({ attrs: { "stroke-width": 1.8 } });
++  };
++
++  const ensurePreviewContent = () => {
++    const card = query("#file-drawer .space-y-5 > div:nth-child(2)");
++    if (!card) return null;
++    let preview = query("#drawer-preview-content");
++    if (!preview) {
++      preview = document.createElement("pre");
++      preview.id = "drawer-preview-content";
++      preview.className = "mt-4 max-h-64 overflow-auto whitespace-pre-wrap rounded-[10px] border border-slate-200/20 bg-slate-950/30 p-3 text-[11px] leading-5 text-slate-300";
++      card.append(preview);
++    }
++    return preview;
++  };
++
++  const closeFileDrawer = () => {
++    const drawer = query("#file-drawer");
++    if (drawer) drawer.hidden = true;
++    document.body.style.overflow = "";
++  };
++
++  const openFile = async (file) => {
++    state.activeFile = file;
++    const drawer = query("#file-drawer");
++    if (!drawer) return;
++    drawer.hidden = false;
++    document.body.style.overflow = "hidden";
++    query("#drawer-title").textContent = file.name;
++    query("#drawer-meta").textContent = `${extension(file.name).toUpperCase()} · ${formatSize(file.size_bytes)} · ${file.index_status || "queued"}`;
++    const preview = ensurePreviewContent();
++    if (preview) preview.textContent = "Loading local preview…";
++    try {
++      const result = await invoke("preview_file_asset", { fileId: fileId(file) });
++      if (preview) preview.textContent = result.text || result.message;
++    } catch (error) {
++      if (preview) preview.textContent = `Preview unavailable: ${String(error)}`;
++    }
++  };
++
++  const renderFiles = (files) => {
++    const list = query("#file-list");
++    if (!list || !files.length) return;
++    list.replaceChildren();
++    files.slice(0, 12).forEach((file) => {
++      const row = document.createElement("div");
++      row.className = "file-row";
++      row.dataset.searchable = `${file.name} ${file.folder || ""}`.toLowerCase();
++      const icon = document.createElement("div");
++      icon.className = "file-icon bg-slate-100 text-slate-500";
++      icon.innerHTML = `<i data-lucide="${fileIcon(file.name)}" class="h-4 w-4"></i>`;
++      const copy = document.createElement("div");
++      copy.className = "min-w-0";
++      const name = document.createElement("div");
++      name.className = "truncate text-[11px] font-bold text-slate-700";
++      name.textContent = file.name;
++      const meta = document.createElement("div");
++      meta.className = "mt-1 text-[10px] font-medium text-slate-400";
++      meta.textContent = `${extension(file.name).toUpperCase()} · ${formatSize(file.size_bytes)} · ${file.availability || "available"}`;
++      copy.append(name, meta);
++      const actions = document.createElement("div");
++      actions.className = "flex items-center gap-1";
++      const ask = document.createElement("button");
++      ask.className = "icon-button min-h-8 min-w-8";
++      ask.type = "button";
++      ask.setAttribute("aria-label", `Ask assistant about ${file.name}`);
++      ask.innerHTML = '<i data-lucide="sparkles" class="h-4 w-4"></i>';
++      ask.addEventListener("click", () => focusAssistant(`Summarize ${file.name}`));
++      const open = document.createElement("button");
++      open.className = "soft-button px-2.5 text-[10px] font-bold";
++      open.type = "button";
++      open.textContent = "Open";
++      open.addEventListener("click", () => openFile(file));
++      actions.append(ask, open);
++      row.append(icon, copy, actions);
++      list.append(row);
++    });
++    window.lucide?.createIcons({ attrs: { "stroke-width": 1.8 } });
++  };
++
++  const appendBubble = (kind, value) => {
++    const thread = query("#chat-thread");
++    if (!thread) return null;
++    const wrapper = document.createElement("div");
++    wrapper.className = kind === "user" ? "flex justify-end" : "flex justify-start";
++    const bubble = document.createElement("div");
++    bubble.className = `chat-bubble ${kind}`;
++    bubble.textContent = value;
++    wrapper.append(bubble);
++    thread.append(wrapper);
++    thread.scrollTop = thread.scrollHeight;
++    return bubble;
++  };
++
++  const findLocalHits = async (question) => {
++    const terms = [question, ...question.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 4).slice(0, 4)];
++    const hits = new Map();
++    for (const term of terms) {
++      const results = await invoke("search_workspace", { query: term });
++      results.forEach((result) => hits.set(`${result.entity_type}:${result.id}`, result));
++      if (hits.size >= 6) break;
++    }
++    return [...hits.values()].slice(0, 6);
++  };
++
++  const focusAssistant = (value) => {
++    const input = query("#chat-input");
++    if (!input) return;
++    input.value = value;
++    input.focus();
++    query("#assistant-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
++  };
++
++  const openTaskDraft = (question, hits) => {
++    const dialog = query("#task-dialog");
++    const form = query("#task-form");
++    if (!dialog || !form) return;
++    form.dataset.assistantDraft = "true";
++    query("#task-title").value = `Follow up: ${question}`.slice(0, 160);
++    query("#task-description").value = `Draft from Assistant. Sources: ${hits.map((hit) => hit.title).join(", ")}`;
++    dialog.hidden = false;
++    document.body.style.overflow = "hidden";
++    query("#task-title")?.focus();
++  };
++
++  const appendAssistantAnswer = (question, hits) => {
++    const bubble = appendBubble("assistant", hits.length
++      ? `I found ${hits.length} local source${hits.length === 1 ? "" : "s"}. This answer is grounded in your workspace; no external provider was called.`
++      : "I could not find enough local evidence for that question. Add a note or file, or configure an LLM provider in Settings before asking for a broader answer.");
++    if (!bubble) return;
++    if (hits.length) {
++      const sources = document.createElement("div");
++      sources.className = "mt-3 space-y-1.5";
++      hits.forEach((hit) => {
++        const source = document.createElement("button");
++        source.type = "button";
++        source.className = "block w-full truncate rounded-[8px] bg-slate-900/5 px-2 py-1.5 text-left text-[10px] font-semibold text-slate-500 hover:bg-slate-900/10";
++        source.textContent = `${hit.entity_type} · ${hit.title}`;
++        source.addEventListener("click", () => {
++          if (hit.entity_type === "note") {
++            const note = state.notes.find((item) => Number(item.id) === Number(hit.id));
++            if (note) selectNote(note, [...document.querySelectorAll("#notes-list .note-item")].find((item) => Number(item.dataset.noteId) === Number(hit.id)));
++            query("#notes-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
++          } else if (hit.entity_type === "file") {
++            const file = state.files.find((item) => fileId(item) === Number(hit.id));
++            if (file) openFile(file);
++          } else {
++            query("#scrum-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
++          }
++        });
++        sources.append(source);
++      });
++      const draft = document.createElement("button");
++      draft.type = "button";
++      draft.className = "mt-2 rounded-[8px] bg-slate-900 px-2.5 py-1.5 text-[10px] font-bold text-white";
++      draft.textContent = "Draft task from sources";
++      draft.addEventListener("click", () => openTaskDraft(question, hits));
++      sources.append(draft);
++      bubble.append(sources);
++    }
++  };
++
++  const handleChatSubmit = async (event) => {
++    event.preventDefault();
++    event.stopImmediatePropagation();
++    const input = query("#chat-input");
++    const question = input?.value?.trim();
++    if (!question) return;
++    appendBubble("user", question);
++    input.value = "";
++    try {
++      const hits = await findLocalHits(question);
++      appendAssistantAnswer(question, hits);
++    } catch (error) {
++      appendBubble("assistant", `Workspace search failed: ${String(error)}`);
++    }
++  };
++
++  const handleNoteSubmit = async (event) => {
++    event.preventDefault();
++    event.stopImmediatePropagation();
++    const form = event.target;
++    const payload = {
++      title: getValue("#note-title"),
++      folder: getValue("#note-folder"),
++      tags: getValue("#note-tags"),
++      body: getValue("#note-body")
++    };
++    if (!payload.title || !payload.body) return showToast("Title and body are required.");
++    try {
++      if (form.dataset.editId) {
++        await invoke("update_note", { noteId: Number(form.dataset.editId), ...payload });
++        showToast("Note updated in the local workspace.");
++      } else {
++        await invoke("create_note", payload);
++        showToast("Note saved in the local workspace.");
++      }
++      delete form.dataset.editId;
++      query("#note-cancel")?.click();
++      await loadWorkspace();
++    } catch (error) {
++      showToast(String(error));
++    }
++  };
++
++  const handleTaskSubmit = async (event) => {
++    event.preventDefault();
++    event.stopImmediatePropagation();
++    const payload = {
++      title: getValue("#task-title"),
++      description: getValue("#task-description"),
++      priority: getValue("#task-priority"),
++      projectId: getValue("#task-project") ? Number(getValue("#task-project")) : null,
++      sprintId: getValue("#task-sprint") ? Number(getValue("#task-sprint")) : null
++    };
++    if (!payload.title) return showToast("Task title is required.");
++    try {
++      await invoke("create_task", payload);
++      query("#task-cancel")?.click();
++      await loadWorkspace();
++      showToast("Task saved in the local workspace.");
++    } catch (error) {
++      showToast(String(error));
++    }
++  };
++
++  const importFiles = async (event) => {
++    event.preventDefault();
++    event.stopImmediatePropagation();
++    const files = [...event.target.files];
++    for (const file of files) {
++      if (file.size > 50 * 1024 * 1024) {
++        showToast(`${file.name} is larger than the 50 MB limit.`);
++        continue;
++      }
++      try {
++        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
++        await invoke("import_file_bytes", { name: file.name, mimeType: file.type, bytes, folder: "Files" });
++        showToast(`${file.name} copied to the local Files folder.`);
++      } catch (error) {
++        showToast(String(error));
++      }
++    }
++    event.target.value = "";
++    await loadWorkspace();
++  };
++
++  const loadWorkspace = async () => {
++    try {
++      await invoke("bootstrap_workspace");
++      const [notes, tasks, projects, sprints, files] = await Promise.all([
++        invoke("list_notes"),
++        invoke("list_tasks"),
++        invoke("list_projects"),
++        invoke("list_sprints"),
++        invoke("list_file_assets")
++      ]);
++      state.notes = notes;
++      state.tasks = tasks;
++      state.projects = projects;
++      state.sprints = sprints;
++      state.files = files;
++      state.loaded = true;
++      renderNotes(notes);
++      renderTasks();
++      renderSprints();
++      renderFiles(files);
++      hydrateTaskContext();
++      ensureNoteActions();
++      ensurePlanningActions();
++      const localBadge = document.querySelector(".sidebar-footer .text-emerald-500");
++      if (localBadge) localBadge.textContent = "SQLite ready";
++    } catch (error) {
++      console.error("Vestra workspace bootstrap failed", error);
++      showToast(`Workspace unavailable: ${String(error)}`);
++    }
++  };
++
++  document.addEventListener("submit", (event) => {
++    if (event.target?.id === "note-form") void handleNoteSubmit(event);
++    if (event.target?.id === "task-form") void handleTaskSubmit(event);
++    if (event.target?.id === "chat-form") void handleChatSubmit(event);
++  }, true);
++  query("#file-input")?.addEventListener("change", (event) => { void importFiles(event); }, true);
++  query("#note-form")?.addEventListener("reset", () => { delete query("#note-form").dataset.editId; }, true);
++  document.addEventListener("click", (event) => {
++    const target = event.target instanceof Element ? event.target : null;
++    if (!target) return;
++    const askFile = target.closest("[data-ask-file]");
++    if (askFile) {
++      event.preventDefault();
++      event.stopImmediatePropagation();
++      focusAssistant(`Summarize ${askFile.dataset.askFile}`);
++      return;
++    }
++    if (target.closest("#drawer-close")) {
++      closeFileDrawer();
++      return;
++    }
++    if (target.closest("#drawer-ask")) {
++      event.preventDefault();
++      event.stopImmediatePropagation();
++      if (state.activeFile) focusAssistant(`Summarize ${state.activeFile.name}`);
++    }
++    if (target.closest("[data-quick-action=\"New note\"]")) openNoteDialogForCreate();
++    if (target.closest("[data-prompt]")) focusAssistant(target.closest("[data-prompt]").dataset.prompt);
++  }, true);
++  const drawerOpen = query("#file-drawer")?.querySelector(".soft-button:last-child");
++  if (drawerOpen) {
++    drawerOpen.id = "drawer-open";
++    drawerOpen.removeAttribute("data-toast");
++    drawerOpen.addEventListener("click", async (event) => {
++      event.preventDefault();
++      if (!state.activeFile) return;
++      try {
++        await invoke("open_file_asset", { fileId: fileId(state.activeFile) });
++        showToast("Opened with the default desktop application.");
++      } catch (error) {
++        showToast(String(error));
++      }
++    });
++  }
++  query("#file-drawer")?.addEventListener("click", (event) => { if (event.target === query("#file-drawer")) closeFileDrawer(); });
++  query("#chat-input")?.addEventListener("keydown", (event) => {
++    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
++      event.preventDefault();
++      query("#chat-form")?.requestSubmit();
++    }
++  });
++
++  window.vestraDesktop = { ...(window.vestraDesktop || {}), invoke, state, reload: loadWorkspace };
++  window.vestraUi = { ...(window.vestraUi || {}), showToast, reload: loadWorkspace };
++  void loadWorkspace();
++})();
+*** End Patch

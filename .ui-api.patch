@@ -1,0 +1,6 @@
+*** Begin Patch
+*** Update File: index.html
+@@
+-      window.vestraUi={addNote,selectNote};refreshIcons();
++      window.vestraUi={addNote,selectNote,showToast,updateTaskProgress};refreshIcons();
+*** End Patch

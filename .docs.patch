@@ -1,0 +1,10 @@
+*** Begin Patch
+*** Update File: README.md
+@@
+-Yang sudah tersedia: bootstrap/migrasi SQLite lokal, persistence notes/tasks/projects/file metadata/provider metadata, local workspace search, task status update, task modal, dan import file ke folder workspace. SQLite ikut terkompilasi melalui Rust sehingga pengguna tidak perlu memasang database terpisah.
++Yang sudah tersedia: bootstrap/migrasi SQLite lokal, persistence notes/tasks/projects/file metadata/provider metadata, local workspace search lintas note/task/file/project, create/edit/delete note, task status dan sprint assignment, create project/sprint, task modal, import file ke folder workspace, text preview, dan open file dengan aplikasi desktop default. SQLite ikut terkompilasi melalui Rust sehingga pengguna tidak perlu memasang database terpisah.
+*** Update File: PRD.md
+@@
+-**Yang sudah berjalan pada desktop MVP:** bootstrap workspace lokal, migrasi SQLite, persistence notes/tasks/projects/file metadata/provider metadata, local workspace search, task status transition, task modal, dan import file ke folder workspace.
++**Yang sudah berjalan pada desktop MVP:** bootstrap workspace lokal, migrasi SQLite, persistence notes/tasks/projects/file metadata/provider metadata, local workspace search lintas entity, create/edit/delete note, task status dan sprint assignment, create project/sprint, task modal, import file ke folder workspace, text preview, open file dengan aplikasi desktop default, dan Assistant grounded lokal dengan citation/draft task.
+*** End Patch

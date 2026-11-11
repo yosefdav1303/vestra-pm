@@ -1,0 +1,1577 @@
+use rusqlite::backup::Backup;
+use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use serde::Serialize;
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager};
+
+const SCHEMA_VERSION: i64 = 3;
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceStatus {
+    pub root: String,
+    pub database: String,
+    pub folders: Vec<String>,
+    pub schema_version: i64,
+    pub has_provider: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Note {
+    pub id: i64,
+    pub title: String,
+    pub folder: String,
+    pub tags: String,
+    pub body: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Project {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub status: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Task {
+    pub id: i64,
+    pub title: String,
+    pub description: String,
+    pub status: String,
+    pub priority: String,
+    pub project_id: Option<i64>,
+    pub sprint_id: Option<i64>,
+    pub needs_triage: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Sprint {
+    pub id: i64,
+    pub project_id: Option<i64>,
+    pub name: String,
+    pub goal: String,
+    pub status: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FileAsset {
+    pub id: i64,
+    pub name: String,
+    pub relative_path: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub folder: String,
+    pub preview_status: String,
+    pub index_status: String,
+    pub availability: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FilePreview {
+    pub id: i64,
+    pub name: String,
+    pub relative_path: String,
+    pub mime_type: String,
+    pub text: Option<String>,
+    pub truncated: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProviderSettings {
+    pub kind: String,
+    pub name: String,
+    pub model: String,
+    pub url: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchHit {
+    pub entity_type: String,
+    pub id: i64,
+    pub title: String,
+    pub snippet: String,
+}
+
+fn workspace_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    Ok(app_data.join("workspace"))
+}
+
+fn database_path(root: &Path) -> PathBuf {
+    root.join(".vestra").join("workspace.db")
+}
+
+fn ensure_layout(root: &Path) -> Result<(), String> {
+    for folder in ["Notes", "Projects", "Files", "Exports", ".vestra"] {
+        fs::create_dir_all(root.join(folder)).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+fn open_database(path: &Path) -> Result<Connection, String> {
+    let mut connection = Connection::open(path).map_err(|error| error.to_string())?;
+    connection
+        .execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = WAL;
+             PRAGMA busy_timeout = 5000;
+             CREATE TABLE IF NOT EXISTS schema_migrations (
+                 version INTEGER PRIMARY KEY,
+                 applied_at INTEGER NOT NULL
+             );",
+        )
+        .map_err(|error| error.to_string())?;
+
+    let version: i64 = connection
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+
+    if version < SCHEMA_VERSION {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS workspace_meta (
+                     key TEXT PRIMARY KEY,
+                     value TEXT NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS notes (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     title TEXT NOT NULL,
+                     folder TEXT NOT NULL DEFAULT 'Inbox',
+                     tags TEXT NOT NULL DEFAULT '',
+                     body TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS projects (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     name TEXT NOT NULL,
+                     description TEXT NOT NULL DEFAULT '',
+                     status TEXT NOT NULL DEFAULT 'active',
+                     created_at INTEGER NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS sprints (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+                     name TEXT NOT NULL,
+                     goal TEXT NOT NULL DEFAULT '',
+                     status TEXT NOT NULL DEFAULT 'planned',
+                     starts_at INTEGER,
+                     ends_at INTEGER,
+                     created_at INTEGER NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS tasks (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     title TEXT NOT NULL,
+                     description TEXT NOT NULL DEFAULT '',
+                     status TEXT NOT NULL DEFAULT 'todo',
+                     priority TEXT NOT NULL DEFAULT 'medium',
+                     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+                     sprint_id INTEGER REFERENCES sprints(id) ON DELETE SET NULL,
+                     source_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL,
+                     needs_triage INTEGER NOT NULL DEFAULT 1,
+                     created_at INTEGER NOT NULL,
+                     updated_at INTEGER NOT NULL,
+                     completed_at INTEGER
+                 );
+                 CREATE TABLE IF NOT EXISTS file_assets (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     name TEXT NOT NULL,
+                     relative_path TEXT NOT NULL UNIQUE,
+                     mime_type TEXT NOT NULL DEFAULT '',
+                     size_bytes INTEGER NOT NULL DEFAULT 0,
+                     folder TEXT NOT NULL DEFAULT 'Files',
+                     preview_status TEXT NOT NULL DEFAULT 'unsupported',
+                     index_status TEXT NOT NULL DEFAULT 'queued',
+                     availability TEXT NOT NULL DEFAULT 'available',
+                     created_at INTEGER NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS settings (
+                     key TEXT PRIMARY KEY,
+                     value TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_notes_updated_at ON notes(updated_at DESC);
+                 CREATE INDEX IF NOT EXISTS idx_tasks_updated_at ON tasks(updated_at DESC);
+                 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_source_note_unique ON tasks(source_note_id) WHERE source_note_id IS NOT NULL;
+                 CREATE INDEX IF NOT EXISTS idx_files_updated_at ON file_assets(updated_at DESC);
+                 INSERT OR IGNORE INTO workspace_meta(key, value) VALUES ('workspace_name', 'Personal workspace');",
+            )
+            .map_err(|error| error.to_string())?;
+        if version < 2 {
+            transaction
+                .execute_batch(
+                    "ALTER TABLE tasks ADD COLUMN dismissed_at INTEGER;",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 3 {
+            transaction
+                .execute_batch(
+                    "DELETE FROM tasks WHERE source_note_id IS NOT NULL AND id NOT IN (SELECT MIN(id) FROM tasks WHERE source_note_id IS NOT NULL GROUP BY source_note_id); CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_source_note_unique ON tasks(source_note_id) WHERE source_note_id IS NOT NULL;",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
+                params![SCHEMA_VERSION, now_unix()],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction.commit().map_err(|error| error.to_string())?;
+    }
+
+    Ok(connection)
+}
+
+fn open_workspace_database(app: &AppHandle) -> Result<(PathBuf, Connection), String> {
+    let root = workspace_root(app)?;
+    ensure_layout(&root)?;
+    let path = database_path(&root);
+    let connection = open_database(&path)?;
+    Ok((root, connection))
+}
+
+fn has_provider(connection: &Connection) -> Result<bool, String> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM settings WHERE key = 'provider.kind')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())
+}
+
+fn read_setting(connection: &Connection, key: &str) -> Result<Option<String>, String> {
+    connection
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())
+}
+
+fn safe_segment(value: &str, fallback: &str) -> String {
+    let segment: String = value
+        .trim()
+        .chars()
+        .filter(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | ' ')
+        })
+        .collect();
+    let segment = segment.trim().trim_matches('.');
+    if segment.is_empty() {
+        fallback.to_string()
+    } else {
+        segment.to_string()
+    }
+}
+
+fn workspace_file_folder(value: &str) -> String {
+    match value.trim() {
+        "Notes" | "Projects" | "Files" | "Exports" => value.trim().to_string(),
+        _ => "Files".to_string(),
+    }
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[tauri::command]
+fn open_workspace_folder(app: AppHandle, folder: String) -> Result<String, String> {
+    let root = workspace_root(&app)?;
+    ensure_layout(&root)?;
+    let folder = workspace_file_folder(&folder);
+    let target = root.join(folder);
+    #[cfg(target_os = "windows")]
+    Command::new("explorer.exe")
+        .arg(&target)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    Command::new("open")
+        .arg(&target)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    Command::new("xdg-open")
+        .arg(&target)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    Ok(target.display().to_string())
+}
+
+#[tauri::command]
+fn export_workspace_backup(app: AppHandle) -> Result<String, String> {
+    let (root, source) = open_workspace_database(&app)?;
+    let export_dir = root.join("Exports");
+    fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
+    let base_name = format!("workspace-{}", now_unix());
+    let mut target_path = export_dir.join(format!("{base_name}.db"));
+    let mut suffix = 1;
+    while target_path.exists() {
+        target_path = export_dir.join(format!("{base_name}-{suffix}.db"));
+        suffix += 1;
+    }
+    let mut target = Connection::open(&target_path).map_err(|error| error.to_string())?;
+    {
+        let backup = Backup::new(&source, &mut target).map_err(|error| error.to_string())?;
+        backup
+            .run_to_completion(100, std::time::Duration::from_millis(10), None)
+            .map_err(|error| error.to_string())?;
+    }
+    let integrity: String = target
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if integrity != "ok" {
+        let _ = fs::remove_file(&target_path);
+        return Err(format!("Backup integrity check failed: {integrity}"));
+    }
+    Ok(target_path.display().to_string())
+}
+
+#[tauri::command]
+fn export_workspace_copy(app: AppHandle) -> Result<String, String> {
+    let (root, source) = open_workspace_database(&app)?;
+    let export_dir = root.join("Exports");
+    fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
+    let base_name = format!("Workspace-{}", now_unix());
+    let mut copy_root = export_dir.join(&base_name);
+    let mut suffix = 1;
+    while copy_root.exists() {
+        copy_root = export_dir.join(format!("{base_name}-{suffix}"));
+        suffix += 1;
+    }
+    ensure_layout(&copy_root)?;
+    let target_db = database_path(&copy_root);
+    let mut target = match Connection::open(&target_db) {
+        Ok(connection) => connection,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&copy_root);
+            return Err(error.to_string());
+        }
+    };
+    {
+        let backup = Backup::new(&source, &mut target).map_err(|error| error.to_string())?;
+        backup
+            .run_to_completion(100, std::time::Duration::from_millis(10), None)
+            .map_err(|error| error.to_string())?;
+    }
+    let files = source
+        .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
+        .map_err(|error| error.to_string())?
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let mut manifest = String::from("{\n  \"format\": \"vestra-workspace-copy-v1\",\n  \"database\": \".vestra/workspace.db\",\n  \"files\": [\n");
+    for (index, relative_path) in files.iter().enumerate() {
+        let relative = Path::new(&relative_path);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| matches!(component, Component::ParentDir))
+        {
+            let _ = fs::remove_dir_all(&copy_root);
+            return Err("Workspace file path is outside the export root".to_string());
+        }
+        let source_file = match file_asset_path(&root, relative_path) {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&copy_root);
+                return Err(error);
+            }
+        };
+        let target_file = copy_root.join(relative);
+        if let Some(parent) = target_file.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let size = match fs::metadata(&source_file) {
+            Ok(metadata) => metadata.len(),
+            Err(error) => {
+                let _ = fs::remove_dir_all(&copy_root);
+                return Err(error.to_string());
+            }
+        };
+        if let Err(error) = fs::copy(&source_file, &target_file) {
+            let _ = fs::remove_dir_all(&copy_root);
+            return Err(error.to_string());
+        }
+        let copied_size = match fs::metadata(&target_file) {
+            Ok(metadata) => metadata.len(),
+            Err(error) => {
+                let _ = fs::remove_dir_all(&copy_root);
+                return Err(error.to_string());
+            }
+        };
+        if copied_size != size {
+            let _ = fs::remove_dir_all(&copy_root);
+            return Err("Managed file changed while exporting workspace copy".to_string());
+        }
+        let checksum = match sha256_file(&target_file) {
+            Ok(checksum) => checksum,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&copy_root);
+                return Err(error);
+            }
+        };
+        let source_checksum = match sha256_file(&source_file) {
+            Ok(checksum) => checksum,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&copy_root);
+                return Err(error);
+            }
+        };
+        if checksum != source_checksum {
+            let _ = fs::remove_dir_all(&copy_root);
+            return Err("Managed file checksum changed while exporting workspace copy".to_string());
+        }
+        let escaped = relative_path.replace('\\', "/").replace('"', "\\\"");
+        manifest.push_str(&format!("    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}{}\n", if index + 1 == files.len() { "" } else { "," }));
+    }
+    manifest.push_str("  ]\n}\n");
+    if let Err(error) = fs::write(copy_root.join("manifest.json"), manifest) {
+        let _ = fs::remove_dir_all(&copy_root);
+        return Err(error.to_string());
+    }
+    let integrity: String = target
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if integrity != "ok" {
+        drop(target);
+        let _ = fs::remove_dir_all(&copy_root);
+        return Err(format!("Workspace copy integrity check failed: {integrity}"));
+    }
+    Ok(copy_root.display().to_string())
+}
+
+#[tauri::command]
+fn check_workspace_integrity(app: AppHandle) -> Result<String, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let result: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if result == "ok" {
+        Ok(result)
+    } else {
+        Err(format!("Workspace integrity check failed: {result}"))
+    }
+}
+
+#[tauri::command]
+fn restore_workspace_backup(app: AppHandle, bytes: Vec<u8>) -> Result<String, String> {
+    const MAX_BACKUP_BYTES: usize = 100 * 1024 * 1024;
+    if bytes.len() > MAX_BACKUP_BYTES {
+        return Err("Backup files larger than 100 MB are not supported".to_string());
+    }
+    let root = workspace_root(&app)?;
+    ensure_layout(&root)?;
+    let stamp = now_unix();
+    let base_name = format!("Restored-{stamp}");
+    let mut restore_root = root.join(&base_name);
+    let mut suffix = 1;
+    while restore_root.exists() {
+        restore_root = root.join(format!("{base_name}-{suffix}"));
+        suffix += 1;
+    }
+    ensure_layout(&restore_root)?;
+    let database = database_path(&restore_root);
+    fs::write(&database, bytes).map_err(|error| error.to_string())?;
+    let connection = match Connection::open(&database) {
+        Ok(connection) => connection,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&restore_root);
+            return Err(error.to_string());
+        }
+    };
+    let is_database: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if is_database == 0 {
+        drop(connection);
+        let _ = fs::remove_dir_all(&restore_root);
+        return Err("The selected file is not a Vestra workspace database".to_string());
+    }
+    let integrity: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if integrity != "ok" {
+        drop(connection);
+        let _ = fs::remove_dir_all(&restore_root);
+        return Err(format!("Restore integrity check failed: {integrity}"));
+    }
+    drop(connection);
+    Ok(restore_root.display().to_string())
+}
+
+fn file_asset_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
+    let relative = Path::new(relative_path);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err("File path is outside the workspace".to_string());
+    }
+    let canonical_root = fs::canonicalize(root).map_err(|error| error.to_string())?;
+    let target =
+        fs::canonicalize(canonical_root.join(relative)).map_err(|error| error.to_string())?;
+    if !target.starts_with(&canonical_root) {
+        return Err("File path is outside the workspace".to_string());
+    }
+    Ok(target)
+}
+
+#[tauri::command]
+fn bootstrap_workspace(app: AppHandle) -> Result<WorkspaceStatus, String> {
+    let (root, connection) = open_workspace_database(&app)?;
+    let database = database_path(&root);
+    Ok(WorkspaceStatus {
+        root: root.display().to_string(),
+        database: database.display().to_string(),
+        folders: ["Notes", "Projects", "Files", "Exports"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        schema_version: SCHEMA_VERSION,
+        has_provider: has_provider(&connection)?,
+    })
+}
+
+#[tauri::command]
+fn list_notes(app: AppHandle) -> Result<Vec<Note>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare("SELECT id, title, folder, tags, body, updated_at FROM notes ORDER BY updated_at DESC, id DESC")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(Note {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                folder: row.get(2)?,
+                tags: row.get(3)?,
+                body: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_note(
+    app: AppHandle,
+    title: String,
+    folder: String,
+    tags: String,
+    body: String,
+) -> Result<Note, String> {
+    let title = title.trim().to_string();
+    let body = body.trim().to_string();
+    if title.is_empty() || body.is_empty() {
+        return Err("A note needs a title and body".to_string());
+    }
+
+    let (_, connection) = open_workspace_database(&app)?;
+    let folder = if folder.trim().is_empty() {
+        "Inbox"
+    } else {
+        folder.trim()
+    };
+    let tags = tags.trim();
+    let updated_at = now_unix();
+    connection
+        .execute(
+            "INSERT INTO notes(title, folder, tags, body, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![title, folder, tags, body, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(Note {
+        id: connection.last_insert_rowid(),
+        title,
+        folder: folder.to_string(),
+        tags: tags.to_string(),
+        body,
+        updated_at,
+    })
+}
+
+#[tauri::command]
+fn update_note(
+    app: AppHandle,
+    note_id: i64,
+    title: String,
+    folder: String,
+    tags: String,
+    body: String,
+) -> Result<Note, String> {
+    let title = title.trim().to_string();
+    let body = body.trim().to_string();
+    if title.is_empty() || body.is_empty() {
+        return Err("A note needs a title and body".to_string());
+    }
+    let folder = if folder.trim().is_empty() {
+        "Inbox".to_string()
+    } else {
+        folder.trim().to_string()
+    };
+    let tags = tags.trim().to_string();
+    let updated_at = now_unix();
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
+            params![title, folder, tags, body, updated_at, note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    connection
+        .query_row(
+            "SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id = ?1",
+            params![note_id],
+            |row| {
+                Ok(Note {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    folder: row.get(2)?,
+                    tags: row.get(3)?,
+                    body: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn archive_note(app: AppHandle, note_id: i64) -> Result<Note, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "UPDATE notes SET folder = 'Archive', updated_at = ?1 WHERE id = ?2",
+            params![now_unix(), note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .query_row(
+            "SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id = ?1",
+            params![note_id],
+            |row| {
+                Ok(Note {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    folder: row.get(2)?,
+                    tags: row.get(3)?,
+                    body: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn convert_note_to_task(app: AppHandle, note_id: i64) -> Result<Task, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    if let Some(existing) = connection
+        .query_row(
+            "SELECT id FROM tasks WHERE source_note_id = ?1 ORDER BY id LIMIT 1",
+            params![note_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+    {
+        return connection
+            .query_row(
+                "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+                params![existing],
+                |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }),
+            )
+            .map_err(|error| error.to_string());
+    }
+    let (title, body): (String, String) = connection
+        .query_row("SELECT title, body FROM notes WHERE id = ?1", params![note_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|error| error.to_string())?;
+    let now = now_unix();
+    connection
+        .execute("INSERT INTO tasks(title, description, status, priority, needs_triage, source_note_id, created_at, updated_at) VALUES (?1, ?2, 'todo', 'medium', 1, ?3, ?4, ?4)", params![title, body, note_id, now])
+        .map_err(|error| error.to_string())?;
+    let task_id = connection.last_insert_rowid();
+    connection
+        .query_row("SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1", params![task_id], |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_note(app: AppHandle, note_id: i64) -> Result<(), String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute("DELETE FROM notes WHERE id = ?1", params![note_id])
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_projects(app: AppHandle) -> Result<Vec<Project>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare("SELECT id, name, description, status, updated_at FROM projects ORDER BY updated_at DESC, id DESC")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(Project {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                status: row.get(3)?,
+                updated_at: row.get(4)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_project(app: AppHandle, name: String, description: String) -> Result<Project, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("A project needs a name".to_string());
+    }
+    let description = description.trim().to_string();
+    let updated_at = now_unix();
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "INSERT INTO projects(name, description, status, created_at, updated_at) VALUES (?1, ?2, 'active', ?3, ?3)",
+            params![name, description, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(Project {
+        id: connection.last_insert_rowid(),
+        name,
+        description,
+        status: "active".to_string(),
+        updated_at,
+    })
+}
+
+#[tauri::command]
+fn list_tasks(app: AppHandle) -> Result<Vec<Task>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare("SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks ORDER BY updated_at DESC, id DESC")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(Task {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                description: row.get(2)?,
+                status: row.get(3)?,
+                priority: row.get(4)?,
+                project_id: row.get(5)?,
+                sprint_id: row.get(6)?,
+                needs_triage: row.get::<_, i64>(7)? != 0,
+                updated_at: row.get(8)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_task(
+    app: AppHandle,
+    title: String,
+    description: String,
+    priority: String,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+) -> Result<Task, String> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("A task needs a title".to_string());
+    }
+    let priority = match priority.trim() {
+        "low" | "medium" | "high" | "urgent" => priority.trim().to_string(),
+        _ => "medium".to_string(),
+    };
+    let description = description.trim().to_string();
+    let updated_at = now_unix();
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, 1, ?6, ?6)",
+            params![title, description, priority, project_id, sprint_id, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(Task {
+        id: connection.last_insert_rowid(),
+        title,
+        description,
+        status: "todo".to_string(),
+        priority,
+        project_id,
+        sprint_id,
+        needs_triage: true,
+        updated_at,
+    })
+}
+
+fn transition_allowed(current: &str, next: &str) -> bool {
+    match current {
+        "todo" => matches!(next, "in_progress" | "done" | "cancelled"),
+        "in_progress" => matches!(next, "blocked" | "done" | "cancelled"),
+        "blocked" => matches!(next, "in_progress" | "todo" | "cancelled"),
+        "done" => next == "todo",
+        "cancelled" => next == "todo",
+        _ => false,
+    }
+}
+
+#[tauri::command]
+fn set_task_status(app: AppHandle, task_id: i64, next_status: String) -> Result<Task, String> {
+    let next_status = next_status.trim().to_string();
+    let (_, connection) = open_workspace_database(&app)?;
+    let current_status: String = connection
+        .query_row(
+            "SELECT status FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if current_status != next_status && !transition_allowed(&current_status, &next_status) {
+        return Err(format!(
+            "Invalid task transition: {current_status} -> {next_status}"
+        ));
+    }
+    if !matches!(
+        next_status.as_str(),
+        "todo" | "in_progress" | "blocked" | "done" | "cancelled"
+    ) {
+        return Err("Unsupported task status".to_string());
+    }
+    let updated_at = now_unix();
+    let completed_at = if next_status == "done" {
+        Some(updated_at)
+    } else {
+        None
+    };
+    connection
+        .execute(
+            "UPDATE tasks SET status = ?1, updated_at = ?2, completed_at = ?3, needs_triage = 0 WHERE id = ?4",
+            params![next_status, updated_at, completed_at, task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .query_row(
+            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| {
+                Ok(Task {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    description: row.get(2)?,
+                    status: row.get(3)?,
+                    priority: row.get(4)?,
+                    project_id: row.get(5)?,
+                    sprint_id: row.get(6)?,
+                    needs_triage: row.get::<_, i64>(7)? != 0,
+                    updated_at: row.get(8)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_task_sprint(app: AppHandle, task_id: i64, sprint_id: Option<i64>) -> Result<Task, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    if let Some(sprint_id) = sprint_id {
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sprints WHERE id = ?1)",
+                params![sprint_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            return Err("Sprint not found".to_string());
+        }
+    }
+    let changed = connection
+        .execute(
+            "UPDATE tasks SET sprint_id = ?1, needs_triage = 0, updated_at = ?2 WHERE id = ?3",
+            params![sprint_id, now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Task not found".to_string());
+    }
+    connection
+        .query_row(
+            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| {
+                Ok(Task {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    description: row.get(2)?,
+                    status: row.get(3)?,
+                    priority: row.get(4)?,
+                    project_id: row.get(5)?,
+                    sprint_id: row.get(6)?,
+                    needs_triage: row.get::<_, i64>(7)? != 0,
+                    updated_at: row.get(8)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn triage_task(app: AppHandle, task_id: i64, project_id: Option<i64>, sprint_id: Option<i64>) -> Result<Task, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "UPDATE tasks SET project_id = ?1, sprint_id = ?2, needs_triage = 0, updated_at = ?3 WHERE id = ?4",
+            params![project_id, sprint_id, now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .query_row(
+            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| {
+                Ok(Task {
+                    id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)?
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn archive_task(app: AppHandle, task_id: i64) -> Result<Task, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "UPDATE tasks SET needs_triage = 0, status = 'cancelled', updated_at = ?1 WHERE id = ?2",
+            params![now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .query_row(
+            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }),
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn dismiss_task(app: AppHandle, task_id: i64) -> Result<Task, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "UPDATE tasks SET needs_triage = 0, dismissed_at = ?1, updated_at = ?1 WHERE id = ?2",
+            params![now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .query_row(
+            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }),
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn restore_task(app: AppHandle, task_id: i64) -> Result<Task, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "UPDATE tasks SET status = 'todo', needs_triage = 1, dismissed_at = NULL, updated_at = ?1 WHERE id = ?2",
+            params![now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .query_row(
+            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }),
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_sprints(app: AppHandle) -> Result<Vec<Sprint>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare("SELECT id, project_id, name, goal, status, updated_at FROM sprints ORDER BY updated_at DESC, id DESC")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(Sprint {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                name: row.get(2)?,
+                goal: row.get(3)?,
+                status: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_sprint(
+    app: AppHandle,
+    name: String,
+    goal: String,
+    project_id: Option<i64>,
+) -> Result<Sprint, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("A sprint needs a name".to_string());
+    }
+    let goal = goal.trim().to_string();
+    let updated_at = now_unix();
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "INSERT INTO sprints(project_id, name, goal, status, created_at, updated_at) VALUES (?1, ?2, ?3, 'planned', ?4, ?4)",
+            params![project_id, name, goal, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(Sprint {
+        id: connection.last_insert_rowid(),
+        project_id,
+        name,
+        goal,
+        status: "planned".to_string(),
+        updated_at,
+    })
+}
+
+#[tauri::command]
+fn list_file_assets(app: AppHandle) -> Result<Vec<FileAsset>, String> {
+    let (root, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare("SELECT id, name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, updated_at FROM file_assets ORDER BY updated_at DESC, id DESC")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            let relative_path: String = row.get(2)?;
+            let absolute_path = root.join(&relative_path);
+            let availability: String = if absolute_path.exists() {
+                row.get(8)?
+            } else {
+                "missing".to_string()
+            };
+            Ok(FileAsset {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                relative_path,
+                mime_type: row.get(3)?,
+                size_bytes: row.get(4)?,
+                folder: row.get(5)?,
+                preview_status: row.get(6)?,
+                index_status: row.get(7)?,
+                availability,
+                updated_at: row.get(9)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn preview_file_asset(app: AppHandle, file_id: i64) -> Result<FilePreview, String> {
+    const MAX_PREVIEW_BYTES: usize = 256 * 1024;
+    let (root, connection) = open_workspace_database(&app)?;
+    let (name, relative_path, mime_type): (String, String, String) = connection
+        .query_row(
+            "SELECT name, relative_path, mime_type FROM file_assets WHERE id = ?1",
+            params![file_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(|error| error.to_string())?;
+    let target = file_asset_path(&root, &relative_path)?;
+    let bytes = fs::read(&target).map_err(|error| error.to_string())?;
+    let extension = target
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let is_text = mime_type.starts_with("text/")
+        || matches!(
+            extension.as_str(),
+            "csv" | "json" | "log" | "md" | "markdown" | "txt"
+        );
+    if !is_text {
+        return Ok(FilePreview {
+            id: file_id,
+            name,
+            relative_path,
+            mime_type,
+            text: None,
+            truncated: false,
+            message: "No text preview is available for this format yet. Use Open externally."
+                .to_string(),
+        });
+    }
+    let truncated = bytes.len() > MAX_PREVIEW_BYTES;
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_PREVIEW_BYTES)]).to_string();
+    Ok(FilePreview {
+        id: file_id,
+        name,
+        relative_path,
+        mime_type,
+        text: Some(text),
+        truncated,
+        message: if truncated {
+            "Text preview truncated to 256 KB.".to_string()
+        } else {
+            "Text preview loaded from the local workspace.".to_string()
+        },
+    })
+}
+
+#[tauri::command]
+fn open_file_asset(app: AppHandle, file_id: i64) -> Result<String, String> {
+    let (root, connection) = open_workspace_database(&app)?;
+    let relative_path: String = connection
+        .query_row(
+            "SELECT relative_path FROM file_assets WHERE id = ?1",
+            params![file_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    let target = file_asset_path(&root, &relative_path)?;
+    #[cfg(target_os = "windows")]
+    Command::new("cmd.exe")
+        .args(["/C", "start", "", &target.to_string_lossy()])
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    Command::new("open")
+        .arg(&target)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    Command::new("xdg-open")
+        .arg(&target)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    Ok(target.display().to_string())
+}
+
+#[tauri::command]
+fn register_file_asset(
+    app: AppHandle,
+    source_path: String,
+    folder: String,
+) -> Result<FileAsset, String> {
+    let source = PathBuf::from(source_path.trim());
+    let metadata = fs::metadata(&source).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("The selected path is not a file".to_string());
+    }
+    let (root, connection) = open_workspace_database(&app)?;
+    let folder = workspace_file_folder(&folder);
+    let target_folder = root.join(&folder);
+    fs::create_dir_all(&target_folder).map_err(|error| error.to_string())?;
+    let name = source
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(|value| safe_segment(value, "file"))
+        .ok_or_else(|| "The selected file has no usable name".to_string())?;
+    let target = target_folder.join(&name);
+    if source != target {
+        fs::copy(&source, &target).map_err(|error| error.to_string())?;
+    }
+    let relative_path = target
+        .strip_prefix(&root)
+        .map_err(|error| error.to_string())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let updated_at = now_unix();
+    let mime_type = source
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| format!("application/x-{}", value.to_lowercase()))
+        .unwrap_or_default();
+    connection
+        .execute(
+            "INSERT INTO file_assets(name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'unsupported', 'queued', 'available', ?6, ?6) ON CONFLICT(relative_path) DO UPDATE SET size_bytes = excluded.size_bytes, updated_at = excluded.updated_at, availability = 'available'",
+            params![name, relative_path, mime_type, metadata.len() as i64, folder, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
+    let id: i64 = connection
+        .query_row(
+            "SELECT id FROM file_assets WHERE relative_path = ?1",
+            params![relative_path],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(FileAsset {
+        id,
+        name,
+        relative_path,
+        mime_type,
+        size_bytes: metadata.len() as i64,
+        folder,
+        preview_status: "unsupported".to_string(),
+        index_status: "queued".to_string(),
+        availability: "available".to_string(),
+        updated_at,
+    })
+}
+
+#[tauri::command]
+fn import_file_bytes(
+    app: AppHandle,
+    name: String,
+    mime_type: String,
+    bytes: Vec<u8>,
+    folder: String,
+) -> Result<FileAsset, String> {
+    const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err("Files larger than 50 MB are not imported in this MVP".to_string());
+    }
+    let (root, connection) = open_workspace_database(&app)?;
+    let folder = workspace_file_folder(&folder);
+    let name = safe_segment(&name, "file");
+    let target_folder = root.join(&folder);
+    fs::create_dir_all(&target_folder).map_err(|error| error.to_string())?;
+    let target = target_folder.join(&name);
+    fs::write(&target, &bytes).map_err(|error| error.to_string())?;
+    let relative_path = target
+        .strip_prefix(&root)
+        .map_err(|error| error.to_string())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let updated_at = now_unix();
+    let mime_type = mime_type.trim().to_string();
+    connection
+        .execute(
+            "INSERT INTO file_assets(name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'unsupported', 'queued', 'available', ?6, ?6) ON CONFLICT(relative_path) DO UPDATE SET size_bytes = excluded.size_bytes, mime_type = excluded.mime_type, updated_at = excluded.updated_at, availability = 'available'",
+            params![name, relative_path, mime_type, bytes.len() as i64, folder, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
+    let id: i64 = connection
+        .query_row(
+            "SELECT id FROM file_assets WHERE relative_path = ?1",
+            params![relative_path],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(FileAsset {
+        id,
+        name,
+        relative_path,
+        mime_type,
+        size_bytes: bytes.len() as i64,
+        folder,
+        preview_status: "unsupported".to_string(),
+        index_status: "queued".to_string(),
+        availability: "available".to_string(),
+        updated_at,
+    })
+}
+
+#[tauri::command]
+fn get_provider_settings(app: AppHandle) -> Result<Option<ProviderSettings>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let Some(kind) = read_setting(&connection, "provider.kind")? else {
+        return Ok(None);
+    };
+    Ok(Some(ProviderSettings {
+        kind,
+        name: read_setting(&connection, "provider.name")?.unwrap_or_default(),
+        model: read_setting(&connection, "provider.model")?.unwrap_or_default(),
+        url: read_setting(&connection, "provider.url")?.unwrap_or_default(),
+    }))
+}
+
+#[tauri::command]
+fn save_provider_settings(
+    app: AppHandle,
+    kind: String,
+    name: String,
+    model: String,
+    url: String,
+) -> Result<ProviderSettings, String> {
+    if !matches!(kind.trim(), "openai" | "anthropic" | "google" | "ollama") {
+        return Err("Unsupported provider type".to_string());
+    }
+    let settings = ProviderSettings {
+        kind: kind.trim().to_string(),
+        name: name.trim().to_string(),
+        model: model.trim().to_string(),
+        url: url.trim().to_string(),
+    };
+    let (_, connection) = open_workspace_database(&app)?;
+    let updated_at = now_unix();
+    for (key, value) in [
+        ("provider.kind", settings.kind.as_str()),
+        ("provider.name", settings.name.as_str()),
+        ("provider.model", settings.model.as_str()),
+        ("provider.url", settings.url.as_str()),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO settings(key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![key, value, updated_at],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(settings)
+}
+
+#[tauri::command]
+fn search_workspace(app: AppHandle, query: String) -> Result<Vec<SearchHit>, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pattern = format!("%{query}%");
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut hits = Vec::new();
+    let mut notes = connection
+        .prepare("SELECT id, title, substr(body, 1, 180) FROM notes WHERE title LIKE ?1 OR body LIKE ?1 OR tags LIKE ?1 ORDER BY updated_at DESC LIMIT 20")
+        .map_err(|error| error.to_string())?;
+    let note_rows = notes
+        .query_map(params![pattern.as_str()], |row| {
+            Ok(SearchHit {
+                entity_type: "note".to_string(),
+                id: row.get(0)?,
+                title: row.get(1)?,
+                snippet: row.get(2)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    hits.extend(
+        note_rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?,
+    );
+    let mut tasks = connection
+        .prepare("SELECT id, title, substr(description, 1, 180) FROM tasks WHERE title LIKE ?1 OR description LIKE ?1 ORDER BY updated_at DESC LIMIT 20")
+        .map_err(|error| error.to_string())?;
+    let task_rows = tasks
+        .query_map(params![pattern.as_str()], |row| {
+            Ok(SearchHit {
+                entity_type: "task".to_string(),
+                id: row.get(0)?,
+                title: row.get(1)?,
+                snippet: row.get(2)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    hits.extend(
+        task_rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?,
+    );
+    let file_rows: Vec<(i64, String, String)> = {
+        let mut files = connection
+            .prepare("SELECT id, name, relative_path FROM file_assets ORDER BY updated_at DESC LIMIT 100")
+            .map_err(|error| error.to_string())?;
+        let rows = files
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    let query_lower = query.to_ascii_lowercase();
+    for (id, name, relative_path) in file_rows {
+        let name_match = name.to_ascii_lowercase().contains(&query_lower)
+            || relative_path.to_ascii_lowercase().contains(&query_lower);
+        let content_match = if name_match {
+            None
+        } else {
+            let path = file_asset_path(&workspace_root(&app)?, &relative_path).ok();
+            path.and_then(|path| fs::read(path).ok())
+                .map(|bytes| {
+                    String::from_utf8_lossy(&bytes[..bytes.len().min(1024 * 1024)])
+                        .to_ascii_lowercase()
+                })
+                .filter(|content| content.contains(&query_lower))
+        };
+        if name_match || content_match.is_some() {
+            hits.push(SearchHit {
+                entity_type: "file".to_string(),
+                id,
+                title: name,
+                snippet: if name_match {
+                    relative_path
+                } else {
+                    "Match found in local file content".to_string()
+                },
+            });
+        }
+        if hits.iter().filter(|hit| hit.entity_type == "file").count() >= 20 {
+            break;
+        }
+    }
+    let mut projects = connection
+        .prepare("SELECT id, name, description FROM projects WHERE name LIKE ?1 OR description LIKE ?1 ORDER BY updated_at DESC LIMIT 20")
+        .map_err(|error| error.to_string())?;
+    let project_rows = projects
+        .query_map(params![pattern.as_str()], |row| {
+            Ok(SearchHit {
+                entity_type: "project".to_string(),
+                id: row.get(0)?,
+                title: row.get(1)?,
+                snippet: row.get(2)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    hits.extend(
+        project_rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?,
+    );
+    Ok(hits)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            bootstrap_workspace,
+            list_notes,
+            create_note,
+            update_note,
+            archive_note,
+            convert_note_to_task,
+            delete_note,
+            list_projects,
+            create_project,
+            list_tasks,
+            create_task,
+            set_task_status,
+            set_task_sprint,
+            triage_task,
+            archive_task,
+            dismiss_task,
+            restore_task,
+            list_sprints,
+            create_sprint,
+            list_file_assets,
+            register_file_asset,
+            import_file_bytes,
+            preview_file_asset,
+            open_file_asset,
+            open_workspace_folder,
+            export_workspace_backup,
+            export_workspace_copy,
+            check_workspace_integrity,
+            restore_workspace_backup,
+            get_provider_settings,
+            save_provider_settings,
+            search_workspace
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Vestra");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{safe_segment, sha256_file, transition_allowed};
+    use std::fs;
+
+    #[test]
+    fn safe_segment_rejects_path_traversal_characters() {
+        assert_eq!(safe_segment("../Files/secret", "fallback"), "Filessecret");
+        assert_eq!(safe_segment("...", "fallback"), "fallback");
+    }
+
+    #[test]
+    fn task_transitions_keep_done_reopen_explicit() {
+        assert!(transition_allowed("todo", "in_progress"));
+        assert!(transition_allowed("done", "todo"));
+        assert!(!transition_allowed("todo", "blocked"));
+    }
+
+    #[test]
+    fn file_folder_is_limited_to_workspace_roots() {
+        assert_eq!(workspace_file_folder("Projects"), "Projects");
+        assert_eq!(workspace_file_folder("../Secrets"), "Files");
+    }
+
+    #[test]
+    fn streaming_checksum_matches_known_payload() {
+        let path = std::env::temp_dir().join(format!("vestra-checksum-{}", now_unix()));
+        fs::write(&path, b"vestra checksum self-check").expect("write checksum fixture");
+        let checksum = sha256_file(&path).expect("hash checksum fixture");
+        fs::remove_file(&path).expect("remove checksum fixture");
+        assert_eq!(
+            checksum,
+            "72c06298b3fbfce217ac7133dda97aa4fd0bf72258d80ee2d2866ffe4d842149"
+        );
+    }
+}

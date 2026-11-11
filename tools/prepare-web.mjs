@@ -1,0 +1,29 @@
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const web = path.join(root, "web");
+
+fs.mkdirSync(web, { recursive: true });
+
+const run = (command, args) => {
+  const result = spawnSync(command, args, { cwd: root, stdio: "inherit", shell: false });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status || 1);
+};
+
+run(process.execPath, [path.join(root, "node_modules", "tailwindcss", "lib", "cli.js"), "-c", "tailwind.config.cjs", "-i", "styles.css", "-o", path.join("web", "tailwind.css"), "--minify"]);
+run(process.execPath, [path.join(root, "node_modules", "esbuild", "bin", "esbuild"), "tools/lucide-entry.mjs", "--bundle", "--format=iife", "--minify", "--outfile=web/lucide.js"]);
+
+const html = fs
+  .readFileSync(path.join(root, "index.html"), "utf8")
+  .replace('<script src="https://cdn.tailwindcss.com"></script>', '<link rel="stylesheet" href="./tailwind.css" />')
+  .replace('<script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js"></script>', '<script src="./lucide.js"></script>')
+  .replace(/\s*<link rel="preconnect"[^>]*>/g, "")
+  .replace(/\s*<link href="https:\/\/fonts\.googleapis\.com[^>]*>/g, "");
+
+fs.writeFileSync(path.join(web, "index.html"), html);
+fs.copyFileSync(path.join(root, "desktop-runtime.js"), path.join(web, "desktop-runtime.js"));
+console.log(`Prepared desktop renderer at ${web}`);

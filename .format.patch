@@ -1,0 +1,26 @@
+*** Begin Patch
+*** Update File: src-tauri/src/lib.rs
+@@
+-    let target = fs::canonicalize(canonical_root.join(relative)).map_err(|error| error.to_string())?;
++    let target =
++        fs::canonicalize(canonical_root.join(relative)).map_err(|error| error.to_string())?;
+@@
+-fn set_task_sprint(
+-    app: AppHandle,
+-    task_id: i64,
+-    sprint_id: Option<i64>,
+-) -> Result<Task, String> {
++fn set_task_sprint(app: AppHandle, task_id: i64, sprint_id: Option<i64>) -> Result<Task, String> {
+@@
+-    let is_text = mime_type.starts_with("text/")
+-        || matches!(extension.as_str(), "csv" | "json" | "log" | "md" | "markdown" | "txt");
++    let is_text = mime_type.starts_with("text/")
++        || matches!(
++            extension.as_str(),
++            "csv" | "json" | "log" | "md" | "markdown" | "txt"
++        );
+@@
+-            message: "No text preview is available for this format yet. Use Open externally.".to_string(),
++            message: "No text preview is available for this format yet. Use Open externally."
++                .to_string(),
+*** End Patch

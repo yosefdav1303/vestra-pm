@@ -1,0 +1,9 @@
+*** Begin Patch
+*** Update File: src-tauri/tauri.conf.json
+@@
+   "bundle": {
+     "active": true,
+     "targets": ["nsis", "msi"],
++    "icon": ["icons/icon.ico"],
+     "shortDescription": "Local-first productivity workspace",
+*** End Patch

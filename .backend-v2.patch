@@ -1,0 +1,299 @@
+*** Begin Patch
+*** Update File: src-tauri/src/lib.rs
+@@
+ use rusqlite::{params, Connection, OptionalExtension};
+ use serde::Serialize;
+ use std::fs;
+-use std::path::{Path, PathBuf};
++use std::path::{Component, Path, PathBuf};
++use std::process::Command;
+ use std::time::{SystemTime, UNIX_EPOCH};
+@@
+ pub struct FileAsset {
+@@
+     pub updated_at: i64,
+ }
++
++#[derive(Debug, Serialize)]
++pub struct FilePreview {
++    pub id: i64,
++    pub name: String,
++    pub relative_path: String,
++    pub mime_type: String,
++    pub text: Option<String>,
++    pub truncated: bool,
++    pub message: String,
++}
+@@
+ fn safe_segment(value: &str, fallback: &str) -> String {
+@@
+ }
++
++fn file_asset_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
++    let relative = Path::new(relative_path);
++    if relative.is_absolute()
++        || relative
++            .components()
++            .any(|component| matches!(component, Component::ParentDir))
++    {
++        return Err("File path is outside the workspace".to_string());
++    }
++    let canonical_root = fs::canonicalize(root).map_err(|error| error.to_string())?;
++    let target = fs::canonicalize(canonical_root.join(relative)).map_err(|error| error.to_string())?;
++    if !target.starts_with(&canonical_root) {
++        return Err("File path is outside the workspace".to_string());
++    }
++    Ok(target)
++}
+@@
+ fn create_note(
+@@
+ }
++
++#[tauri::command]
++fn update_note(
++    app: AppHandle,
++    note_id: i64,
++    title: String,
++    folder: String,
++    tags: String,
++    body: String,
++) -> Result<Note, String> {
++    let title = title.trim().to_string();
++    let body = body.trim().to_string();
++    if title.is_empty() || body.is_empty() {
++        return Err("A note needs a title and body".to_string());
++    }
++    let folder = if folder.trim().is_empty() {
++        "Inbox".to_string()
++    } else {
++        folder.trim().to_string()
++    };
++    let tags = tags.trim().to_string();
++    let updated_at = now_unix();
++    let (_, connection) = open_workspace_database(&app)?;
++    let changed = connection
++        .execute(
++            "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
++            params![title, folder, tags, body, updated_at, note_id],
++        )
++        .map_err(|error| error.to_string())?;
++    if changed == 0 {
++        return Err("Note not found".to_string());
++    }
++    connection
++        .query_row(
++            "SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id = ?1",
++            params![note_id],
++            |row| {
++                Ok(Note {
++                    id: row.get(0)?,
++                    title: row.get(1)?,
++                    folder: row.get(2)?,
++                    tags: row.get(3)?,
++                    body: row.get(4)?,
++                    updated_at: row.get(5)?,
++                })
++            },
++        )
++        .map_err(|error| error.to_string())
++}
++
++#[tauri::command]
++fn delete_note(app: AppHandle, note_id: i64) -> Result<(), String> {
++    let (_, connection) = open_workspace_database(&app)?;
++    let changed = connection
++        .execute("DELETE FROM notes WHERE id = ?1", params![note_id])
++        .map_err(|error| error.to_string())?;
++    if changed == 0 {
++        return Err("Note not found".to_string());
++    }
++    Ok(())
++}
+@@
+ fn set_task_status(app: AppHandle, task_id: i64, next_status: String) -> Result<Task, String> {
+@@
+ }
++
++#[tauri::command]
++fn set_task_sprint(
++    app: AppHandle,
++    task_id: i64,
++    sprint_id: Option<i64>,
++) -> Result<Task, String> {
++    let (_, connection) = open_workspace_database(&app)?;
++    if let Some(sprint_id) = sprint_id {
++        let exists: bool = connection
++            .query_row(
++                "SELECT EXISTS(SELECT 1 FROM sprints WHERE id = ?1)",
++                params![sprint_id],
++                |row| row.get(0),
++            )
++            .map_err(|error| error.to_string())?;
++        if !exists {
++            return Err("Sprint not found".to_string());
++        }
++    }
++    let changed = connection
++        .execute(
++            "UPDATE tasks SET sprint_id = ?1, needs_triage = 0, updated_at = ?2 WHERE id = ?3",
++            params![sprint_id, now_unix(), task_id],
++        )
++        .map_err(|error| error.to_string())?;
++    if changed == 0 {
++        return Err("Task not found".to_string());
++    }
++    connection
++        .query_row(
++            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
++            params![task_id],
++            |row| {
++                Ok(Task {
++                    id: row.get(0)?,
++                    title: row.get(1)?,
++                    description: row.get(2)?,
++                    status: row.get(3)?,
++                    priority: row.get(4)?,
++                    project_id: row.get(5)?,
++                    sprint_id: row.get(6)?,
++                    needs_triage: row.get::<_, i64>(7)? != 0,
++                    updated_at: row.get(8)?,
++                })
++            },
++        )
++        .map_err(|error| error.to_string())
++}
+@@
+ fn list_sprints(app: AppHandle) -> Result<Vec<Sprint>, String> {
+@@
+ }
++
++#[tauri::command]
++fn create_sprint(
++    app: AppHandle,
++    name: String,
++    goal: String,
++    project_id: Option<i64>,
++) -> Result<Sprint, String> {
++    let name = name.trim().to_string();
++    if name.is_empty() {
++        return Err("A sprint needs a name".to_string());
++    }
++    let goal = goal.trim().to_string();
++    let updated_at = now_unix();
++    let (_, connection) = open_workspace_database(&app)?;
++    connection
++        .execute(
++            "INSERT INTO sprints(project_id, name, goal, status, created_at, updated_at) VALUES (?1, ?2, ?3, 'planned', ?4, ?4)",
++            params![project_id, name, goal, updated_at],
++        )
++        .map_err(|error| error.to_string())?;
++    Ok(Sprint {
++        id: connection.last_insert_rowid(),
++        project_id,
++        name,
++        goal,
++        status: "planned".to_string(),
++        updated_at,
++    })
++}
+@@
+ fn list_file_assets(app: AppHandle) -> Result<Vec<FileAsset>, String> {
+@@
+ }
++
++#[tauri::command]
++fn preview_file_asset(app: AppHandle, file_id: i64) -> Result<FilePreview, String> {
++    const MAX_PREVIEW_BYTES: usize = 256 * 1024;
++    let (root, connection) = open_workspace_database(&app)?;
++    let (name, relative_path, mime_type): (String, String, String) = connection
++        .query_row(
++            "SELECT name, relative_path, mime_type FROM file_assets WHERE id = ?1",
++            params![file_id],
++            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
++        )
++        .map_err(|error| error.to_string())?;
++    let target = file_asset_path(&root, &relative_path)?;
++    let bytes = fs::read(&target).map_err(|error| error.to_string())?;
++    let extension = target
++        .extension()
++        .and_then(|value| value.to_str())
++        .unwrap_or_default()
++        .to_ascii_lowercase();
++    let is_text = mime_type.starts_with("text/")
++        || matches!(extension.as_str(), "csv" | "json" | "log" | "md" | "markdown" | "txt");
++    if !is_text {
++        return Ok(FilePreview {
++            id: file_id,
++            name,
++            relative_path,
++            mime_type,
++            text: None,
++            truncated: false,
++            message: "No text preview is available for this format yet. Use Open externally.".to_string(),
++        });
++    }
++    let truncated = bytes.len() > MAX_PREVIEW_BYTES;
++    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_PREVIEW_BYTES)]).to_string();
++    Ok(FilePreview {
++        id: file_id,
++        name,
++        relative_path,
++        mime_type,
++        text: Some(text),
++        truncated,
++        message: if truncated {
++            "Text preview truncated to 256 KB.".to_string()
++        } else {
++            "Text preview loaded from the local workspace.".to_string()
++        },
++    })
++}
++
++#[tauri::command]
++fn open_file_asset(app: AppHandle, file_id: i64) -> Result<String, String> {
++    let (root, connection) = open_workspace_database(&app)?;
++    let relative_path: String = connection
++        .query_row(
++            "SELECT relative_path FROM file_assets WHERE id = ?1",
++            params![file_id],
++            |row| row.get(0),
++        )
++        .map_err(|error| error.to_string())?;
++    let target = file_asset_path(&root, &relative_path)?;
++    #[cfg(target_os = "windows")]
++    Command::new("explorer.exe")
++        .arg(&target)
++        .spawn()
++        .map_err(|error| error.to_string())?;
++    #[cfg(target_os = "macos")]
++    Command::new("open")
++        .arg(&target)
++        .spawn()
++        .map_err(|error| error.to_string())?;
++    #[cfg(all(unix, not(target_os = "macos")))]
++    Command::new("xdg-open")
++        .arg(&target)
++        .spawn()
++        .map_err(|error| error.to_string())?;
++    Ok(target.display().to_string())
++}
+@@
+             list_notes,
+             create_note,
++            update_note,
++            delete_note,
+             list_projects,
+             create_project,
+             list_tasks,
+             create_task,
+             set_task_status,
++            set_task_sprint,
+             list_sprints,
++            create_sprint,
+             list_file_assets,
+             register_file_asset,
+             import_file_bytes,
++            preview_file_asset,
++            open_file_asset,
+*** End Patch

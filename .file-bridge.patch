@@ -1,0 +1,9 @@
+*** Begin Patch
+*** Update File: index.html
+@@
+-</body>
++  <script>
++    (()=>{const invoke=window.__TAURI__?.core?.invoke;const input=document.querySelector("#file-input");if(typeof invoke!=="function"||!input)return;input.addEventListener("change",(event)=>{[...event.target.files].forEach(async(file)=>{if(file.size>50*1024*1024){window.vestraUi?.showToast?.(file.name+" is larger than the 50 MB MVP limit.");return}try{const bytes=Array.from(new Uint8Array(await file.arrayBuffer()));const asset=await invoke("import_file_bytes",{name:file.name,mimeType:file.type,bytes,folder:"Files"});window.vestraFiles=[...(window.vestraFiles||[]),asset];window.vestraUi?.showToast?.(file.name+" copied to the local Files folder.")}catch(error){window.vestraUi?.showToast?.(error?.toString?.()||"File import failed.")}})},true)})();
++  </script>
++</body>
+*** End Patch

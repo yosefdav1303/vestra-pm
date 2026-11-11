@@ -1,0 +1,11 @@
+*** Begin Patch
+*** Update File: tools/lucide-entry.mjs
+@@
+   FileText,
++  FolderPlus,
+   FolderOpen,
+@@
+         FileText,
++        FolderPlus,
+         FolderOpen,
+*** End Patch

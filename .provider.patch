@@ -1,0 +1,169 @@
+*** Begin Patch
+*** Update File: desktop-runtime.js
+@@
+     activeFile: null,
+     activeSprint: null,
+     entityKind: null,
+-    loaded: false
++    loaded: false,
++    provider: null,
++    apiKey: "",
++    abortController: null
+@@
+   const getValue = (selector) => query(selector)?.value?.trim() || "";
+   const getProperty = (value, snake, camel) => value?.[snake] ?? value?.[camel];
++  const providerFields = () => ({
++    kind: getValue("#provider-kind"),
++    name: getValue("#provider-name") || "Unnamed provider",
++    model: getValue("#provider-model"),
++    url: getValue("#provider-url")
++  });
++  const providerUrl = (provider) => {
++    const url = new URL(provider.url);
++    if (!['http:', 'https:'].includes(url.protocol)) throw new Error("Provider URL must use HTTP or HTTPS.");
++    return url;
++  };
++  const providerReady = () => Boolean(state.provider?.model && state.provider?.url && (state.provider.kind === "ollama" || state.apiKey));
++  const setProviderStatus = (label, detail) => {
++    if (query("#provider-status-label")) query("#provider-status-label").textContent = label;
++    if (query("#provider-status-detail")) query("#provider-status-detail").textContent = detail;
++  };
++  const providerEndpoint = (provider) => {
++    const base = providerUrl(provider).toString().replace(/\/+$/, "");
++    if (provider.kind === "anthropic") return `${base.endsWith("/v1") ? base : `${base}/v1`}/messages`;
++    if (provider.kind === "google") return `${base}/models/${encodeURIComponent(provider.model)}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
++    if (provider.kind === "ollama") return `${base}/api/chat`;
++    return `${base}/chat/completions`;
++  };
++  const providerText = (data, kind) => {
++    if (kind === "anthropic") return data?.content?.map((item) => item.text).filter(Boolean).join("\n");
++    if (kind === "google") return data?.candidates?.[0]?.content?.parts?.map((item) => item.text).filter(Boolean).join("\n");
++    if (kind === "ollama") return data?.message?.content;
++    return data?.choices?.[0]?.message?.content;
++  };
++  const callProvider = async (question, hits) => {
++    if (!state.provider || !providerReady()) throw new Error("Configure a provider and API key in Settings first.");
++    state.abortController?.abort();
++    state.abortController = new AbortController();
++    const context = hits.length
++      ? hits.map((hit) => `[${hit.entity_type}] ${hit.title}\n${hit.snippet || "No snippet available."}`).join("\n\n")
++      : "No matching local source was found.";
++    const system = "You are Vestra Assistant. Answer clearly and briefly. Use the supplied workspace context when relevant. Never claim a task, note, or file action was saved. Say when evidence is insufficient.";
++    const provider = state.provider;
++    const headers = { "Content-Type": "application/json" };
++    let body;
++    if (provider.kind === "anthropic") {
++      headers["x-api-key"] = state.apiKey;
++      headers["anthropic-version"] = "2023-06-01";
++      body = { model: provider.model, max_tokens: 700, system, messages: [{ role: "user", content: `Workspace context:\n${context}\n\nQuestion: ${question}` }] };
++    } else if (provider.kind === "google") {
++      body = { contents: [{ role: "user", parts: [{ text: `${system}\n\nWorkspace context:\n${context}\n\nQuestion: ${question}` }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 700 } };
++    } else if (provider.kind === "ollama") {
++      body = { model: provider.model, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: `Workspace context:\n${context}\n\nQuestion: ${question}` }] };
++    } else {
++      headers.Authorization = `Bearer ${state.apiKey}`;
++      body = { model: provider.model, temperature: 0.2, messages: [{ role: "system", content: system }, { role: "user", content: `Workspace context:\n${context}\n\nQuestion: ${question}` }] };
++    }
++    const response = await fetch(providerEndpoint(provider), { method: "POST", headers, body: JSON.stringify(body), signal: state.abortController.signal });
++    const data = await response.json().catch(() => ({}));
++    if (!response.ok) throw new Error(data?.error?.message || data?.error || `Provider returned HTTP ${response.status}`);
++    const answer = providerText(data, provider.kind);
++    if (!answer) throw new Error("Provider returned no text response.");
++    return answer;
++  };
+@@
+-  const appendAssistantAnswer = (question, hits) => {
+-    const bubble = appendBubble("assistant", hits.length
++  const appendAssistantAnswer = (question, hits, answer) => {
++    const bubble = appendBubble("assistant", answer || (hits.length
+       ? `I found ${hits.length} local source${hits.length === 1 ? "" : "s"}. This answer is grounded in your workspace; no external provider was called.`
+-      : "I could not find enough local evidence for that question. Add a note or file, or configure an LLM provider in Settings before asking for a broader answer.");
++      : "I could not find enough local evidence for that question. Add a note or file, or configure an LLM provider in Settings before asking for a broader answer."));
+     if (!bubble) return;
++    bubble.style.whiteSpace = "pre-wrap";
+@@
+     appendBubble("user", question);
+     input.value = "";
+     try {
+       const hits = await findLocalHits(question);
+-      appendAssistantAnswer(question, hits);
++      const answer = providerReady() ? await callProvider(question, hits) : null;
++      appendAssistantAnswer(question, hits, answer);
+     } catch (error) {
+       appendBubble("assistant", `Workspace search failed: ${String(error)}`);
++    } finally {
++      state.abortController = null;
+     }
+   };
++
++  const handleProviderSubmit = async (event) => {
++    event.preventDefault();
++    event.stopImmediatePropagation();
++    const provider = providerFields();
++    const apiKey = getValue("#provider-key") || state.apiKey;
++    try {
++      providerUrl(provider);
++      if (!provider.model || !provider.url) throw new Error("Model and base URL are required.");
++      if (provider.kind !== "ollama" && !apiKey) throw new Error("API key is required for this session.");
++      state.provider = provider;
++      state.apiKey = apiKey;
++      await invoke("save_provider_settings", provider);
++      setProviderStatus("Provider ready for this session", `${provider.name} · ${provider.model} · API key stays in memory only`);
++      query("#settings-cancel")?.click();
++      showToast("Provider saved. Assistant can call it during this session.");
++    } catch (error) {
++      setProviderStatus("Provider configuration needs attention", String(error));
++      showToast(String(error));
++    }
++  };
++
++  const handleProviderTest = async (event) => {
++    event.preventDefault();
++    event.stopImmediatePropagation();
++    const provider = providerFields();
++    const apiKey = getValue("#provider-key") || state.apiKey;
++    try {
++      providerUrl(provider);
++      if (!provider.model || !provider.url) throw new Error("Model and base URL are required.");
++      if (provider.kind !== "ollama" && !apiKey) throw new Error("Enter an API key for this session before testing.");
++      state.provider = provider;
++      state.apiKey = apiKey;
++      setProviderStatus("Testing provider…", "A single test request will be sent to the configured endpoint.");
++      await callProvider("Reply with exactly READY.", []);
++      setProviderStatus("Provider connection verified", `${provider.name} · ${provider.model}`);
++      showToast("Provider responded successfully.");
++    } catch (error) {
++      setProviderStatus("Provider test failed", String(error));
++      showToast(String(error));
++    }
++  };
+@@
+       state.sprints = sprints;
+       state.files = files;
++      const storedProvider = await invoke("get_provider_settings");
++      if (storedProvider) {
++        state.provider = storedProvider;
++        query("#provider-kind").value = storedProvider.kind;
++        query("#provider-name").value = storedProvider.name;
++        query("#provider-model").value = storedProvider.model;
++        query("#provider-url").value = storedProvider.url;
++        setProviderStatus("Provider details loaded", "Enter the API key for this session to enable live Assistant responses.");
++      }
+@@
+   document.addEventListener("submit", (event) => {
+     if (event.target?.id === "note-form") void handleNoteSubmit(event);
+     if (event.target?.id === "task-form") void handleTaskSubmit(event);
+     if (event.target?.id === "chat-form") void handleChatSubmit(event);
++    if (event.target?.id === "provider-form") void handleProviderSubmit(event);
+   }, true);
+@@
+     if (target.closest("#drawer-ask")) {
+@@
+       if (state.activeFile) focusAssistant(`Summarize ${state.activeFile.name}`);
+     }
++    if (target.closest("#provider-test")) void handleProviderTest(event);
+*** Update File: src-tauri/tauri.conf.json
+@@
+-      "csp": "default-src 'self'; connect-src 'self' https:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
++      "csp": "default-src 'self'; connect-src 'self' https: http://localhost:11434 http://127.0.0.1:11434; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
+*** End Patch
