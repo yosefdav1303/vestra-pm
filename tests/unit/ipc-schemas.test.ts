@@ -1,0 +1,185 @@
+import { describe, expect, it } from "vitest";
+import {
+  fileAssetSchema,
+  noteSchema,
+  providerSettingsSchema,
+  searchHitSchema,
+  sprintSchema,
+  taskSchema,
+  workspaceStatusSchema
+} from "@/renderer/lib/ipc/schemas";
+
+describe("workspaceStatusSchema", () => {
+  it("memetakan snake_case Rust ke camelCase", () => {
+    const parsed = workspaceStatusSchema.parse({
+      root: "C:\\Vestra",
+      database: "C:\\Vestra\\workspace.db",
+      folders: ["Notes", "Files"],
+      schema_version: 3,
+      has_provider: true
+    });
+
+    expect(parsed).toEqual({
+      root: "C:\\Vestra",
+      database: "C:\\Vestra\\workspace.db",
+      folders: ["Notes", "Files"],
+      schemaVersion: 3,
+      hasProvider: true
+    });
+  });
+
+  it("menolak versi skema yang bukan bilangan bulat", () => {
+    expect(() =>
+      workspaceStatusSchema.parse({
+        root: "x",
+        database: "y",
+        folders: [],
+        schema_version: 3.5,
+        has_provider: false
+      })
+    ).toThrow();
+  });
+});
+
+describe("noteSchema", () => {
+  it("mengubah updated_at menjadi updatedAt", () => {
+    const parsed = noteSchema.parse({
+      id: 7,
+      title: "Rencana",
+      folder: "Notes",
+      tags: "plan,ux",
+      body: "Isi",
+      updated_at: 1_700_000_000
+    });
+
+    expect(parsed.updatedAt).toBe(1_700_000_000);
+    expect(parsed).not.toHaveProperty("updated_at");
+  });
+});
+
+describe("taskSchema", () => {
+  const wireTask = {
+    id: 12,
+    title: "Map onboarding",
+    description: "",
+    status: "in_progress",
+    priority: "high",
+    project_id: 2,
+    sprint_id: null,
+    needs_triage: false,
+    updated_at: 1_700_000_100
+  };
+
+  it("memetakan relasi dan status task", () => {
+    const parsed = taskSchema.parse(wireTask);
+
+    expect(parsed).toEqual({
+      id: 12,
+      title: "Map onboarding",
+      description: "",
+      status: "in_progress",
+      priority: "high",
+      projectId: 2,
+      sprintId: null,
+      needsTriage: false,
+      updatedAt: 1_700_000_100
+    });
+  });
+
+  it("menolak status yang tidak dikenal backend", () => {
+    expect(() =>
+      taskSchema.parse({ ...wireTask, status: "review" })
+    ).toThrow();
+  });
+
+  it("membiarkan priority bebas karena backend tidak memvalidasinya", () => {
+    expect(taskSchema.parse({ ...wireTask, priority: "p0" }).priority).toBe("p0");
+  });
+});
+
+describe("sprintSchema", () => {
+  it("menerima project_id null untuk sprint lintas project", () => {
+    const parsed = sprintSchema.parse({
+      id: 3,
+      project_id: null,
+      name: "Sprint 24",
+      goal: "Stabilkan onboarding",
+      status: "active",
+      updated_at: 1_700_000_200
+    });
+
+    expect(parsed.projectId).toBeNull();
+  });
+});
+
+describe("fileAssetSchema", () => {
+  it("memetakan metadata file ke bentuk camelCase", () => {
+    const parsed = fileAssetSchema.parse({
+      id: 5,
+      name: "brief.pdf",
+      relative_path: "Files/brief.pdf",
+      mime_type: "application/pdf",
+      size_bytes: 2048,
+      folder: "Files",
+      preview_status: "ready",
+      index_status: "pending",
+      availability: "available",
+      updated_at: 1_700_000_300
+    });
+
+    expect(parsed.relativePath).toBe("Files/brief.pdf");
+    expect(parsed.sizeBytes).toBe(2048);
+    expect(parsed.previewStatus).toBe("ready");
+  });
+});
+
+describe("providerSettingsSchema", () => {
+  it("menerima empat provider yang didukung backend", () => {
+    for (const kind of ["openai", "anthropic", "google", "ollama"]) {
+      expect(
+        providerSettingsSchema.parse({
+          kind,
+          name: "Provider",
+          model: "model",
+          url: "http://localhost"
+        }).kind
+      ).toBe(kind);
+    }
+  });
+
+  it("menolak provider di luar daftar", () => {
+    expect(() =>
+      providerSettingsSchema.parse({
+        kind: "mistral",
+        name: "x",
+        model: "y",
+        url: "z"
+      })
+    ).toThrow();
+  });
+});
+
+describe("searchHitSchema", () => {
+  it("memetakan entity_type ke entityType", () => {
+    const parsed = searchHitSchema.parse({
+      entity_type: "task",
+      id: 9,
+      title: "Triage inbox",
+      snippet: "…butuh project…"
+    });
+
+    expect(parsed.entityType).toBe("task");
+    expect(parsed).not.toHaveProperty("entity_type");
+  });
+
+  it("hanya menerima empat jenis entity", () => {
+    expect(() =>
+      searchHitSchema.parse({
+        entity_type: "sprint",
+        id: 1,
+        title: "x",
+        snippet: "y"
+      })
+    ).toThrow();
+  });
+});

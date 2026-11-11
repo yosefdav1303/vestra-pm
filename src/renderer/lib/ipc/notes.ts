@@ -1,0 +1,54 @@
+import { call, callParsed } from "./client";
+import {
+  type Note,
+  noteSchema,
+  notesSchema,
+  type Task,
+  taskSchema
+} from "./schemas";
+
+export type NoteInput = {
+  title: string;
+  folder: string;
+  tags: string;
+  body: string;
+};
+
+export function listNotes(): Promise<Note[]> {
+  return callParsed("list_notes", (value) => notesSchema.parse(value));
+}
+
+export function createNote(input: NoteInput): Promise<Note> {
+  return callParsed("create_note", (value) => noteSchema.parse(value), input);
+}
+
+export function updateNote(id: number, input: NoteInput): Promise<Note> {
+  return callParsed(
+    "update_note",
+    (value) => noteSchema.parse(value),
+    {
+      noteId: id,
+      ...input
+    }
+  );
+}
+
+export function archiveNote(id: number): Promise<Note> {
+  return callParsed(
+    "archive_note",
+    (value) => noteSchema.parse(value),
+    { noteId: id }
+  );
+}
+
+export function deleteNote(id: number): Promise<void> {
+  return call<void>("delete_note", { noteId: id });
+}
+
+export function convertNoteToTask(id: number): Promise<Task> {
+  return callParsed(
+    "convert_note_to_task",
+    (value) => taskSchema.parse(value),
+    { noteId: id }
+  );
+}

@@ -247,18 +247,22 @@ Catatan kompatibilitas: komponen shadcn terbaru ditulis untuk React 19 (`ref` se
 ---
 
 ### Fase 3 — Data layer bertipe
-**Estimasi: 1 hari** (fondasi, dipakai ulang oleh semua modul)
+**Estimasi: 1 hari** (fondasi, dipakai ulang oleh semua modul) · **Status: selesai**
 
-- [ ] `lib/ipc/client.ts`: wrapper `invoke` yang mengubah `Result<T, String>` menjadi `AppError`, plus logging dev.
-- [ ] `lib/ipc/schemas.ts`: zod untuk `Note`, `Task`, `Project`, `Sprint`, `FileAsset`, `FilePreview`, `ProviderSettings`, `SearchHit`, `WorkspaceStatus`.
-      Gunakan `z.preprocess`/`transform` untuk memetakan `snake_case` Rust → `camelCase` TS **di boundary**, sehingga Rust tidak perlu diubah.
-- [ ] `lib/query/keys.ts`: satu sumber query key (`['notes']`, `['tasks']`, `['projects']`, `['sprints']`, `['files']`, `['provider']`, `['search', term]`).
-- [ ] Hooks per domain: `useNotes()`, `useCreateNote()`, `useUpdateNote()`, `useArchiveNote()`, `useConvertNoteToTask()`, `useTasks()`, `useSetTaskStatus()`, `useTriageTask()`, dan seterusnya.
-- [ ] Semua mutasi: `onSuccess` → `invalidateQueries` pada key terkait + toast. Ini menggantikan pola `loadWorkspace()` setiap aksi.
-- [ ] `QueryClient` default: `retry: false`, `staleTime: 0` (data lokal, invalidasi eksplisit lebih jujur).
-- [ ] Vitest: test client + schema dengan `invoke` di-mock.
+- [x] `lib/ipc/client.ts`: `AppError` (menyimpan nama command), `isDesktop()`, `call()`, dan `callParsed(command, parse, args)` yang memvalidasi payload sebelum masuk React.
+- [x] `lib/ipc/schemas.ts`: zod untuk `Note`, `Task`, `Project`, `Sprint`, `FileAsset`, `FilePreview`, `ProviderSettings`, `SearchHit`, `WorkspaceStatus`.
+      Semua `snake_case` → `camelCase` dipetakan lewat `transform` **di boundary**; Rust tidak diubah.
+- [x] `lib/ipc/{workspace,notes,tasks,projects,sprints,files,settings,search}.ts`: satu fungsi per perintah IPC, tidak ada `invoke` yang tersebar di komponen.
+- [x] `lib/query/keys.ts`: satu sumber query key (`notes`, `tasks`, `projects`, `sprints`, `files`, `filePreview(id)`, `provider`, `search(term)`, `workspace`).
+- [x] Hooks per domain di `src/renderer/hooks/`: `use-workspace`, `use-notes`, `use-tasks`, `use-projects`, `use-sprints`, `use-files`, `use-settings`, `use-search`.
+- [x] Semua mutasi: `onSuccess` → `invalidateQueries` pada key terkait + toast `sonner`; `onError` → toast pesan Rust apa adanya.
+- [x] `QueryClient` default: `retry: false`, `staleTime: 0`.
+- [x] `import_file_bytes` tetap mengirim `number[]` (batas 50 MB dijaga di `files.ts`, sama seperti renderer legacy).
+- [x] Vitest + jsdom: `vitest.config.ts` (alias `@`, include `tests/unit/**/*.test.ts`), 18 test untuk `client` (mock `@tauri-apps/api/core`) dan seluruh schema. Script `test` / `test:watch` ditambahkan.
 
-**Gate:** minimal 3 modul bisa membaca data lewat hook bertipe, tanpa `any`.
+**Gate:** ✅ `useWorkspace`, `useNotes`, `useTasks`, dan `useProjects` membaca data nyata tanpa `any` — angka 0 di `.audit/fase3-data-layer.png` berasal dari workspace yang memang kosong (`–` akan muncul kalau query gagal). `bun run typecheck`, `bun run test` (18 lulus), dan `bun run build:web` bersih.
+
+Catatan: zod menambah ±90 KB ke bundle (405 → 496 KB). Kalau nanti perlu dikecilkan, `zod/mini` bisa dipertimbangkan; ditunda sampai code-splitting Fase 5 selesai.
 
 ---
 

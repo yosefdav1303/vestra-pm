@@ -1,5 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
 import type { ReactNode } from "react";
 import {
   ArrowUpRight,
@@ -57,20 +55,10 @@ import {
   TooltipContent,
   TooltipTrigger
 } from "@/renderer/components/ui/tooltip";
-
-type WorkspaceStatus = { schema_version: number; database: string };
-
-const isTauri = "__TAURI_INTERNALS__" in window;
-
-function useWorkspaceStatus() {
-  return useQuery({
-    queryKey: ["workspace", "bootstrap"],
-    queryFn: async () => {
-      if (!isTauri) return null;
-      return invoke<WorkspaceStatus>("bootstrap_workspace");
-    }
-  });
-}
+import { useNotes } from "@/renderer/hooks/use-notes";
+import { useProjects } from "@/renderer/hooks/use-projects";
+import { useTasks } from "@/renderer/hooks/use-tasks";
+import { useWorkspace } from "@/renderer/hooks/use-workspace";
 
 function Section({
   title,
@@ -93,21 +81,26 @@ function Section({
 }
 
 export function StyleLab() {
-  const status = useWorkspaceStatus();
+  const status = useWorkspace();
+  const notes = useNotes();
+  const tasks = useTasks();
+  const projects = useProjects();
+  const pendingTriage =
+    tasks.data?.filter((task) => task.needsTriage).length ?? 0;
 
   return (
     <main className="mx-auto w-full max-w-5xl px-7 py-10">
       <header className="mb-8">
         <p className="mb-2 text-[10.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-          Fase 2 · design system
+          Fase 3 · data layer
         </p>
         <h1 className="font-display text-[32px] font-extrabold leading-tight tracking-tight">
-          Token, komponen, dan font sudah lokal
+          Data SQLite sudah bertipe dan tercache
         </h1>
         <p className="mt-3 max-w-2xl text-[13px] leading-6 text-muted-foreground">
-          Halaman ini memakai komponen shadcn/ui yang sama dengan yang akan dipakai modul
-          berikutnya. Font DM Sans dan Manrope sekarang ikut bundel, tidak lagi bergantung pada
-          Google Fonts yang diblokir CSP.
+          Notes, tasks, dan projects dibaca lewat hook TanStack Query dengan schema zod di batas
+          IPC. Tidak ada lagi <span className="font-mono text-[11.5px]">any</span> yang menyelinap
+          dari Rust ke UI.
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Badge variant="outline" className="gap-1.5 font-medium">
@@ -117,7 +110,7 @@ export function StyleLab() {
             {status.isPending
               ? "menghubungi backend"
               : status.data
-                ? `SQLite v${status.data.schema_version}`
+                ? `SQLite v${status.data.schemaVersion}`
                 : "mode browser"}
           </Badge>
           <Badge variant="secondary" className="font-medium">
@@ -128,6 +121,27 @@ export function StyleLab() {
           </Badge>
         </div>
       </header>
+
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          { label: "Notes", value: notes.data?.length },
+          { label: "Tasks", value: tasks.data?.length },
+          { label: "Perlu triage", value: pendingTriage },
+          { label: "Projects", value: projects.data?.length }
+        ].map((item) => (
+          <div
+            key={item.label}
+            className="rounded-xl border border-border/70 bg-card/40 px-4 py-3"
+          >
+            <strong className="block font-display text-2xl font-extrabold leading-none tracking-tight">
+              {item.value ?? "–"}
+            </strong>
+            <span className="mt-1.5 block text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+              {item.label}
+            </span>
+          </div>
+        ))}
+      </div>
 
       <div className="grid items-start gap-4 md:grid-cols-2">
         <Section title="Button" description="Semua varian dan ukuran yang dipakai di aplikasi.">
