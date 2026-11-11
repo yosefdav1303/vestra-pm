@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const web = path.join(root, "web");
+const legacy = path.join(root, "legacy");
 
 fs.mkdirSync(web, { recursive: true });
 
@@ -18,12 +19,12 @@ run(process.execPath, [path.join(root, "node_modules", "tailwindcss", "lib", "cl
 run(process.execPath, [path.join(root, "node_modules", "esbuild", "bin", "esbuild"), "tools/lucide-entry.mjs", "--bundle", "--format=iife", "--minify", "--outfile=web/lucide.js"]);
 
 const html = fs
-  .readFileSync(path.join(root, "index.html"), "utf8")
+  .readFileSync(path.join(legacy, "index.html"), "utf8")
   .replace('<script src="https://cdn.tailwindcss.com"></script>', '<link rel="stylesheet" href="./tailwind.css" />')
   .replace('<script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js"></script>', '<script src="./lucide.js"></script>')
   .replace(/\s*<link rel="preconnect"[^>]*>/g, "")
   .replace(/\s*<link href="https:\/\/fonts\.googleapis\.com[^>]*>/g, "");
 
 fs.writeFileSync(path.join(web, "index.html"), html);
-fs.copyFileSync(path.join(root, "desktop-runtime.js"), path.join(web, "desktop-runtime.js"));
+fs.copyFileSync(path.join(legacy, "desktop-runtime.js"), path.join(web, "desktop-runtime.js"));
 console.log(`Prepared desktop renderer at ${web}`);

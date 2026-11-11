@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import vm from "node:vm";
 
-const html = fs.readFileSync("index.html", "utf8");
-const desktopRuntime = fs.readFileSync("desktop-runtime.js", "utf8");
+const html = fs.readFileSync("legacy/index.html", "utf8");
+const desktopRuntime = fs.readFileSync("legacy/desktop-runtime.js", "utf8");
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map((match) => match[1]).filter(Boolean);
 
 for (const script of scripts) vm.compileFunction(script);

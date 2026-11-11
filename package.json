@@ -4,19 +4,44 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "node tools/run-tauri.mjs dev --config src-tauri/tauri.conf.dev.json",
+    "dev:web": "vite",
+    "build": "node tools/run-tauri.mjs build --config src-tauri/tauri.conf.prod.json",
+    "build:web": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "legacy:dev": "node tools/run-tauri.mjs dev --config src-tauri/tauri.conf.legacy.json",
+    "legacy:build": "node tools/run-tauri.mjs build --config src-tauri/tauri.conf.legacy.json",
+    "legacy:prepare": "node tools/prepare-web.mjs",
+    "legacy:serve": "node tools/dev-server.mjs",
     "prepare:web": "node tools/prepare-web.mjs",
     "web:dev": "node tools/dev-server.mjs",
-    "desktop:dev": "node tools/run-tauri.mjs dev",
-    "desktop:build": "node tools/run-tauri.mjs build",
+    "desktop:dev": "node tools/run-tauri.mjs dev --config src-tauri/tauri.conf.legacy.json",
+    "desktop:build": "node tools/run-tauri.mjs build --config src-tauri/tauri.conf.legacy.json",
     "desktop:info": "node tools/run-tauri.mjs info",
     "check:ui": "node tools/check-ui.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.4",
+    "@types/node": "^26.6.6",
+    "@types/react": "18",
+    "@types/react-dom": "18",
+    "@vitejs/plugin-react": "^6.3.0",
     "esbuild": "^0.28.2",
-    "tailwindcss": "^3.4.17"
+    "tailwindcss": "^3.4.17",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
   },
   "dependencies": {
-    "lucide": "^1.46.0"
-  }
+    "@tanstack/react-query": "^5.107.1",
+    "@tauri-apps/api": "2.11.1",
+    "lucide": "^1.46.0",
+    "react": "18",
+    "react-dom": "18",
+    "react-router-dom": "6",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "trustedDependencies": [
+    "@swc/core"
+  ]
 }

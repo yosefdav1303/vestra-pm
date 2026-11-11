@@ -1,5 +1,5 @@
 module.exports = {
-  content: ["./index.html"],
+  content: ["./legacy/index.html"],
   theme: {
     extend: {}
   },

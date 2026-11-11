@@ -3,14 +3,8 @@
   "productName": "Vestra",
   "version": "0.1.0",
   "identifier": "com.vestra.productivity",
-  "build": {
-    "beforeDevCommand": "npm run prepare:web && npm run web:dev",
-    "beforeBuildCommand": "npm run prepare:web",
-    "devUrl": "http://127.0.0.1:1420",
-    "frontendDist": "../web"
-  },
   "app": {
-    "withGlobalTauri": true,
+    "withGlobalTauri": false,
     "windows": [
       {
         "label": "main",
