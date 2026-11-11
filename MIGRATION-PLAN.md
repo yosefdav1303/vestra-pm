@@ -180,32 +180,33 @@ Konvensi `src/renderer` + `src/shared` mengikuti Termul supaya kalau kamu suatu 
 ## 5. Fase kerja
 
 ### Fase 0 — Baseline & jaring pengaman
-**Estimasi: 0,5 hari**
+**Estimasi: 0,5 hari** · **Status: sebagian selesai**
 
-- [ ] Buat git worktree `feat/react-migration` (repo ini belum git — lihat catatan di §10).
+- [x] `git init` + baseline commit (`8114245`), branch `feat/react-migration`.
+- [x] `.gitignore` diperketat: `.vsenv.txt`, log build, `dist/`, `src-tauri/gen/`.
+- [x] Catat perilaku yang harus dipertahankan dari `FLOW.md` §10 sebagai daftar invariant.
 - [ ] Simpan snapshot database contoh + 3 workspace fixture (kosong, terisi, banyak data) di `tests/fixtures/`.
-- [ ] Catat perilaku yang harus dipertahankan dari `FLOW.md` §10 sebagai daftar invariant.
 - [ ] Screenshot baseline semua layar ke `.audit/baseline/` untuk pembanding visual.
-- [ ] Pastikan `npm run desktop:dev` dan `npm run desktop:build` sukses dari kondisi bersih.
+- [ ] Pastikan `bun run legacy:build` sukses dari kondisi bersih (dev sudah diverifikasi).
 
 **Gate:** app legacy berjalan, fixture siap.
 
 ---
 
 ### Fase 1 — Scaffold React + Vite
-**Estimasi: 0,5–1 hari**
+**Estimasi: 0,5–1 hari** · **Status: selesai (commit `4742325`)**
 
-- [ ] `bun add react react-dom react-router-dom @tanstack/react-query zustand zod`
-- [ ] `bun add -d vite @vitejs/plugin-react-swc typescript @types/react @types/react-dom`
-- [ ] `bun add @tauri-apps/api @tauri-apps/plugin-dialog @tauri-apps/plugin-opener`
-- [ ] Buat `vite.config.ts`: `server.port = 1420`, `strictPort: true`, `clearScreen: false`, `envPrefix: ["VITE_", "TAURI_"]`.
-- [ ] `index.html` baru: hanya `<div id="root">` + `<script type="module" src="/src/renderer/main.tsx">`.
-- [ ] Halaman `/` sementara: tampilkan hasil `invoke("bootstrap_workspace")` (bukti IPC jalan dari React).
-- [ ] Pecah konfigurasi Tauri: `tauri.conf.json`, `tauri.conf.dev.json`, `tauri.conf.prod.json`.
-      `beforeDevCommand`: `bun run dev:web` → `devUrl: http://localhost:1420`.
-      `beforeBuildCommand`: `bun run build:web` → `frontendDist: ../dist`.
-- [ ] Tambah `devCsp` yang mengizinkan `ws://localhost:1420` untuk HMR, tanpa melonggarkan CSP produksi.
-- [ ] Scripts baru di `package.json`:
+- [x] `bun add react@18 react-dom@18 react-router-dom@6 @tanstack/react-query zustand zod`
+- [x] `bun add -d vite @vitejs/plugin-react typescript @types/react@18 @types/react-dom@18 @types/node`
+- [x] `bun add @tauri-apps/api` — dipin **exact 2.11.1** agar cocok dengan crate `tauri 2.11.5` (Tauri menolak major/minor berbeda).
+- [x] Plugin Tauri (`dialog`, `opener`) **ditunda ke Fase 5.5**, karena paket JS tanpa crate Rust-nya belum berfungsi.
+- [x] Buat `vite.config.ts`: `server.port = 1420`, `strictPort: true`, `clearScreen: false`, `envPrefix: ["VITE_", "TAURI_"]`, alias `@`.
+- [x] `index.html` baru: hanya `<div id="root">` + `<script type="module" src="/src/renderer/main.tsx">`.
+- [x] Halaman bukti `bootstrap-proof.tsx`: membaca `bootstrap_workspace` + 5 `list_*` lewat TanStack Query.
+- [x] Renderer legacy dipindah ke `legacy/`; `prepare-web.mjs`, `check-ui.mjs`, dan `tailwind.config.cjs` disesuaikan.
+- [x] Pecah konfigurasi Tauri: `tauri.conf.json` (base), `.dev.json`, `.prod.json`, `.legacy.json`.
+- [x] `devCsp` mengizinkan `ws://localhost:1420` untuk HMR; CSP produksi tidak dilonggarkan.
+- [x] Scripts baru di `package.json`:
 
 ```json
 {
@@ -213,16 +214,16 @@ Konvensi `src/renderer` + `src/shared` mengikuti Termul supaya kalau kamu suatu 
   "dev:web": "vite",
   "build": "node tools/run-tauri.mjs build --config src-tauri/tauri.conf.prod.json",
   "build:web": "vite build",
-  "typecheck": "tsc --noEmit",
+  "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
   "check": "biome check .",
   "test": "vitest run",
   "test:e2e": "playwright test"
 }
 ```
 
-- [ ] Simpan legacy sebagai `legacy/index.html` + `legacy/desktop-runtime.js` supaya masih bisa dibandingkan selama migrasi (bukan bagian dari build produksi).
+- [x] Simpan legacy sebagai `legacy/index.html` + `legacy/desktop-runtime.js`, tetap bisa dijalankan via `bun run legacy:dev`.
 
-**Gate:** `bun run dev` membuka window Tauri berisi React, `invoke("bootstrap_workspace")` mengembalikan path database.
+**Gate:** ✅ `bun run dev` membuka window Tauri berisi React, `invoke("bootstrap_workspace")` mengembalikan path database — diverifikasi visual (`.audit/fase1-proof.png`) dan `bun run typecheck` + `bun run build:web` bersih.
 
 ---
 
