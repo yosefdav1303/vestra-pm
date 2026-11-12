@@ -1,0 +1,441 @@
+//! Integration test untuk command backend Vestra.
+//!
+//! Test ini membangun app Tauri sungguhan (runtime mock), lalu memanggil
+//! command lewat jalur IPC yang sama dengan aplikasi. Jadi yang diuji adalah
+//! SQL, aturan bisnis, dan serialisasi payload yang benar-benar dipakai
+//! pengguna — bukan tiruan.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use serde_json::{json, Value};
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::test::{mock_builder, mock_context, noop_assets, INVOKE_KEY};
+use tauri::webview::InvokeRequest;
+use tauri::{App, WebviewWindow, WebviewWindowBuilder};
+
+use super::*;
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+type MockApp = App<tauri::test::MockRuntime>;
+type MockWindow = WebviewWindow<tauri::test::MockRuntime>;
+
+struct TempWorkspace {
+    path: PathBuf,
+}
+
+impl TempWorkspace {
+    fn new() -> Self {
+        let unique = format!(
+            "vestra-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        );
+        let path = std::env::temp_dir().join(unique);
+        fs::create_dir_all(&path).expect("temp workspace");
+        Self { path }
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+struct Harness {
+    app: MockApp,
+    window: MockWindow,
+    _guard: MutexGuard<'static, ()>,
+    _dir: TempWorkspace,
+    root: PathBuf,
+}
+
+impl Harness {
+    fn new() -> Self {
+        // Env var itu global, jadi test diserialisasi agar tidak saling menimpa.
+        let guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+
+        let dir = TempWorkspace::new();
+        let root = dir.path.join("workspace");
+        fs::create_dir_all(&root).expect("workspace root");
+        std::env::set_var("VESTRA_WORKSPACE_ROOT", &root);
+
+        let app = app_builder(mock_builder())
+            .build(mock_context(noop_assets()))
+            .expect("mock tauri app");
+        let window = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("mock webview");
+
+        Self {
+            app,
+            window,
+            _guard: guard,
+            _dir: dir,
+            root,
+        }
+    }
+
+    fn call(&self, command: &str, args: Value) -> Result<Value, Value> {
+        let request = InvokeRequest {
+            cmd: command.to_string(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "http://tauri.localhost".parse().unwrap(),
+            body: InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+
+        tauri::test::get_ipc_response(&self.window, request).map(|body| match body {
+            tauri::ipc::InvokeResponseBody::Json(text) => {
+                serde_json::from_str(&text).unwrap_or(Value::String(text.clone()))
+            }
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => {
+                Value::String(String::from_utf8_lossy(&bytes).to_string())
+            }
+        })
+    }
+
+    fn ok(&self, command: &str, args: Value) -> Value {
+        match self.call(command, args) {
+            Ok(value) => value,
+            Err(error) => panic!("perintah `{command}` seharusnya berhasil, tapi: {error}"),
+        }
+    }
+
+    fn err(&self, command: &str, args: Value) -> Value {
+        match self.call(command, args) {
+            Ok(value) => panic!("perintah `{command}` seharusnya gagal, tapi berhasil: {value}"),
+            Err(error) => error,
+        }
+    }
+}
+
+#[test]
+fn bootstrap_membuat_workspace_dengan_skema_terbaru() {
+    let harness = Harness::new();
+    let status = harness.ok("bootstrap_workspace", json!({}));
+
+    assert_eq!(status["schema_version"], SCHEMA_VERSION);
+    assert!(status["root"].as_str().unwrap().contains("workspace"));
+    assert!(status["database"].as_str().unwrap().ends_with("workspace.db"));
+    assert!(status["has_provider"].as_bool().unwrap() == false);
+
+    let folders: Vec<&str> = status["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert!(folders.contains(&"Notes"));
+    assert!(folders.contains(&"Files"));
+    assert!(folders.contains(&"Exports"));
+
+    assert!(Path::new(status["database"].as_str().unwrap()).exists());
+}
+
+#[test]
+fn catatan_bisa_dibuat_diubah_dicari_dan_dihapus() {
+    let harness = Harness::new();
+
+    let created = harness.ok(
+        "create_note",
+        json!({ "title": "Keputusan arsitektur", "folder": "Work", "tags": "tag", "body": "Renderer dipisah" }),
+    );
+    let id = created["id"].as_i64().unwrap();
+    assert_eq!(created["folder"], "Work");
+
+    let notes = harness.ok("list_notes", json!({}));
+    assert_eq!(notes.as_array().unwrap().len(), 1);
+
+    let updated = harness.ok(
+        "update_note",
+        json!({ "noteId": id, "title": "Keputusan v2", "folder": "Research", "tags": "tag,x", "body": "Isi baru" }),
+    );
+    assert_eq!(updated["title"], "Keputusan v2");
+    assert_eq!(updated["folder"], "Research");
+
+    let hits = harness.ok("search_workspace", json!({ "query": "Keputusan" }));
+    let hits = hits.as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["entity_type"], "note");
+    assert_eq!(hits[0]["id"], id);
+
+    // Pencarian juga menyentuh isi, bukan hanya judul.
+    let body_hits = harness.ok("search_workspace", json!({ "query": "Isi baru" }));
+    assert_eq!(body_hits.as_array().unwrap().len(), 1);
+
+    // Kata yang sudah dihapus tidak boleh muncul lagi.
+    let stale = harness.ok("search_workspace", json!({ "query": "arsitektur" }));
+    assert!(stale.as_array().unwrap().is_empty());
+
+    harness.ok("delete_note", json!({ "noteId": id }));
+    assert!(harness.ok("list_notes", json!({})).as_array().unwrap().is_empty());
+}
+
+#[test]
+fn note_yang_diarsipkan_bisa_dikembalikan_ke_inbox() {
+    let harness = Harness::new();
+
+    let created = harness.ok(
+        "create_note",
+        json!({ "title": "Catatan lama", "folder": "Work", "tags": "", "body": "isi" }),
+    );
+    let id = created["id"].as_i64().unwrap();
+
+    let archived = harness.ok("archive_note", json!({ "noteId": id }));
+    assert_eq!(archived["folder"], "Archive");
+
+    let restored = harness.ok(
+        "update_note",
+        json!({ "noteId": id, "title": "Catatan lama", "folder": "Inbox", "tags": "", "body": "isi" }),
+    );
+    assert_eq!(restored["folder"], "Inbox");
+}
+
+#[test]
+fn note_yang_dikonversi_menjadi_task_masuk_antrean_triage() {
+    let harness = Harness::new();
+
+    let created = harness.ok(
+        "create_note",
+        json!({ "title": "Tindak lanjut", "folder": "Work", "tags": "", "body": "isi" }),
+    );
+    let id = created["id"].as_i64().unwrap();
+
+    let task = harness.ok("convert_note_to_task", json!({ "noteId": id }));
+    assert_eq!(task["title"], "Tindak lanjut");
+    assert_eq!(task["status"], "todo");
+    assert_eq!(task["needs_triage"], true);
+}
+
+#[test]
+fn transisi_status_mengikuti_aturan_backend() {
+    let harness = Harness::new();
+
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Kerjakan laporan", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let id = created["id"].as_i64().unwrap();
+
+    // todo -> blocked tidak boleh langsung.
+    harness.err("set_task_status", json!({ "taskId": id, "nextStatus": "blocked" }));
+
+    let in_progress = harness.ok("set_task_status", json!({ "taskId": id, "nextStatus": "in_progress" }));
+    assert_eq!(in_progress["status"], "in_progress");
+
+    let done = harness.ok("set_task_status", json!({ "taskId": id, "nextStatus": "done" }));
+    assert_eq!(done["status"], "done");
+
+    // done hanya bisa dibuka ke todo.
+    harness.err("set_task_status", json!({ "taskId": id, "nextStatus": "in_progress" }));
+
+    let reopened = harness.ok("set_task_status", json!({ "taskId": id, "nextStatus": "todo" }));
+    assert_eq!(reopened["status"], "todo");
+}
+
+#[test]
+fn triage_menugaskan_project_dan_sprint_lalu_mengosongkan_antrean() {
+    let harness = Harness::new();
+
+    let project = harness.ok(
+        "create_project",
+        json!({ "name": "Vestra", "description": "Project inti" }),
+    );
+    let project_id = project["id"].as_i64().unwrap();
+
+    let sprint = harness.ok(
+        "create_sprint",
+        json!({ "name": "Sprint 1", "goal": "Selesakan renderer", "projectId": project_id }),
+    );
+    let sprint_id = sprint["id"].as_i64().unwrap();
+
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Butuh konteks", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let task_id = created["id"].as_i64().unwrap();
+
+    let triaged = harness.ok(
+        "triage_task",
+        json!({ "taskId": task_id, "projectId": project_id, "sprintId": sprint_id }),
+    );
+    assert_eq!(triaged["needs_triage"], false);
+    assert_eq!(triaged["project_id"], project_id);
+    assert_eq!(triaged["sprint_id"], sprint_id);
+
+    assert_eq!(
+        harness.ok("list_projects", json!({})).as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        harness.ok("list_sprints", json!({})).as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn task_yang_diarsipkan_bisa_direstore_kembali_menjadi_todo() {
+    let harness = Harness::new();
+
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Dibuang", "description": "", "priority": "low", "projectId": null, "sprintId": null }),
+    );
+    let id = created["id"].as_i64().unwrap();
+
+    let archived = harness.ok("archive_task", json!({ "taskId": id }));
+    assert_eq!(archived["status"], "cancelled");
+
+    let restored = harness.ok("restore_task", json!({ "taskId": id }));
+    assert_eq!(restored["status"], "todo");
+    assert_eq!(restored["needs_triage"], true);
+}
+
+#[test]
+fn dismiss_menyembunyikan_task_tanpa_mengubah_status() {
+    let harness = Harness::new();
+
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Tidak relevan", "description": "", "priority": "low", "projectId": null, "sprintId": null }),
+    );
+    let id = created["id"].as_i64().unwrap();
+
+    let dismissed = harness.ok("dismiss_task", json!({ "taskId": id }));
+    assert_eq!(dismissed["needs_triage"], false);
+    assert_eq!(dismissed["status"], "todo");
+}
+
+#[test]
+fn file_impor_bisa_dipreview_dan_dibuka() {
+    let harness = Harness::new();
+
+    let asset = harness.ok(
+        "import_file_bytes",
+        json!({ "name": "catatan.txt", "mimeType": "text/plain", "bytes": [105, 115, 105], "folder": "Files" }),
+    );
+    let id = asset["id"].as_i64().unwrap();
+    assert_eq!(asset["name"], "catatan.txt");
+    assert_eq!(asset["folder"], "Files");
+    assert_eq!(asset["size_bytes"], 3);
+
+    let preview = harness.ok("preview_file_asset", json!({ "fileId": id }));
+    assert_eq!(preview["text"], "isi");
+    assert_eq!(preview["truncated"], false);
+
+    let path = harness.ok("open_file_asset", json!({ "fileId": id }));
+    assert!(Path::new(path.as_str().unwrap()).exists());
+
+    assert_eq!(
+        harness.ok("list_file_assets", json!({})).as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn impor_file_lebih_dari_50_mb_ditolak() {
+    let harness = Harness::new();
+
+    let error = harness.err(
+        "import_file_bytes",
+        json!({ "name": "besar.bin", "mimeType": "application/octet-stream", "bytes": vec![0_u8; 50 * 1024 * 1024 + 1], "folder": "Files" }),
+    );
+    assert!(
+        error.to_string().to_lowercase().contains("50"),
+        "error harus menyebut batas 50 MB: {error}"
+    );
+}
+
+#[test]
+fn backup_bisa_diekspor_dipulihkan_tanpa_menimpa_workspace_aktif() {
+    let harness = Harness::new();
+
+    harness.ok(
+        "create_note",
+        json!({ "title": "Ada di backup", "folder": "Work", "tags": "", "body": "isi" }),
+    );
+
+    let backup_path = harness.ok("export_workspace_backup", json!({}));
+    let backup_path = backup_path.as_str().unwrap();
+    assert!(Path::new(backup_path).exists());
+
+    let bytes = fs::read(backup_path).expect("baca backup");
+    let restored = harness.ok("restore_workspace_backup", json!({ "bytes": bytes }));
+    let restored = restored.as_str().unwrap();
+    assert!(restored.contains("Restored-"));
+    assert!(Path::new(restored).exists());
+
+    // Workspace aktif harus tetap utuh.
+    assert_eq!(
+        harness.ok("list_notes", json!({})).as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn salinan_workspace_membawa_manifest_dan_tidak_menimpa_asli() {
+    let harness = Harness::new();
+
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "dokumen.txt", "mimeType": "text/plain", "bytes": [104, 97, 108, 111], "folder": "Files" }),
+    );
+
+    let copy_path = harness.ok("export_workspace_copy", json!({}));
+    let copy_path = copy_path.as_str().unwrap();
+    assert!(Path::new(copy_path).join("manifest.json").exists());
+    // Database salinan disimpan di `.vestra/`, sama seperti workspace asli.
+    assert!(Path::new(copy_path).join(".vestra/workspace.db").exists());
+    assert!(Path::new(copy_path).join("Files/dokumen.txt").exists());
+}
+
+#[test]
+fn pemeriksaan_integritas_melaporkan_database_sehat() {
+    let harness = Harness::new();
+
+    let report = harness.ok("check_workspace_integrity", json!({}));
+    assert_eq!(report.as_str().unwrap(), "ok");
+}
+
+#[test]
+fn provider_disimpan_dan_terdeteksi_di_status_workspace() {
+    let harness = Harness::new();
+
+    assert!(harness.ok("get_provider_settings", json!({})).is_null());
+
+    let saved = harness.ok(
+        "save_provider_settings",
+        json!({ "kind": "ollama", "name": "Ollama", "model": "llama3.1", "url": "http://localhost:11434" }),
+    );
+    assert_eq!(saved["kind"], "ollama");
+
+    let status = harness.ok("bootstrap_workspace", json!({}));
+    assert_eq!(status["has_provider"], true);
+}
+
+#[test]
+fn register_file_asset_menyalin_file_ke_dalam_workspace() {
+    let harness = Harness::new();
+
+    let outside = harness.root.parent().unwrap().join("luar.txt");
+    fs::write(&outside, b"x").expect("tulis file luar");
+
+    let asset = harness.ok(
+        "register_file_asset",
+        json!({ "sourcePath": outside.to_string_lossy(), "folder": "Files" }),
+    );
+    assert_eq!(asset["name"], "luar.txt");
+
+    let relative = asset["relative_path"].as_str().unwrap();
+    assert!(relative.starts_with("Files/"));
+    assert!(harness.root.join(relative).exists());
+}

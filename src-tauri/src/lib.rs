@@ -7,11 +7,14 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 mod integrations;
 
-const SCHEMA_VERSION: i64 = 3;
+#[cfg(test)]
+mod backend_tests;
+
+pub const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -105,7 +108,15 @@ pub struct SearchHit {
     pub snippet: String,
 }
 
-fn workspace_root(app: &AppHandle) -> Result<PathBuf, String> {
+fn workspace_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    // `VESTRA_WORKSPACE_ROOT` memindahkan workspace ke folder pilihan sendiri.
+    // Dipakai juga oleh integration test supaya tiap test punya workspace sendiri.
+    if let Ok(custom) = std::env::var("VESTRA_WORKSPACE_ROOT") {
+        if !custom.trim().is_empty() {
+            return Ok(PathBuf::from(custom));
+        }
+    }
+
     let app_data = app
         .path()
         .app_data_dir()
@@ -255,7 +266,7 @@ fn open_database(path: &Path) -> Result<Connection, String> {
     Ok(connection)
 }
 
-fn open_workspace_database(app: &AppHandle) -> Result<(PathBuf, Connection), String> {
+fn open_workspace_database<R: Runtime>(app: &AppHandle<R>) -> Result<(PathBuf, Connection), String> {
     let root = workspace_root(app)?;
     ensure_layout(&root)?;
     let path = database_path(&root);
@@ -322,7 +333,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn open_workspace_folder(app: AppHandle, folder: String) -> Result<String, String> {
+fn open_workspace_folder<R: Runtime>(app: AppHandle<R>, folder: String) -> Result<String, String> {
     let root = workspace_root(&app)?;
     ensure_layout(&root)?;
     let folder = workspace_file_folder(&folder);
@@ -346,7 +357,7 @@ fn open_workspace_folder(app: AppHandle, folder: String) -> Result<String, Strin
 }
 
 #[tauri::command]
-fn export_workspace_backup(app: AppHandle) -> Result<String, String> {
+fn export_workspace_backup<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     let (root, source) = open_workspace_database(&app)?;
     let export_dir = root.join("Exports");
     fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
@@ -375,7 +386,7 @@ fn export_workspace_backup(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn export_workspace_copy(app: AppHandle) -> Result<String, String> {
+fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     let (root, source) = open_workspace_database(&app)?;
     let export_dir = root.join("Exports");
     fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
@@ -490,7 +501,7 @@ fn export_workspace_copy(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn check_workspace_integrity(app: AppHandle) -> Result<String, String> {
+fn check_workspace_integrity<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let result: String = connection
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
@@ -503,7 +514,7 @@ fn check_workspace_integrity(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn restore_workspace_backup(app: AppHandle, bytes: Vec<u8>) -> Result<String, String> {
+fn restore_workspace_backup<R: Runtime>(app: AppHandle<R>, bytes: Vec<u8>) -> Result<String, String> {
     const MAX_BACKUP_BYTES: usize = 100 * 1024 * 1024;
     if bytes.len() > MAX_BACKUP_BYTES {
         return Err("Backup files larger than 100 MB are not supported".to_string());
@@ -571,7 +582,7 @@ fn file_asset_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> 
 }
 
 #[tauri::command]
-fn bootstrap_workspace(app: AppHandle) -> Result<WorkspaceStatus, String> {
+fn bootstrap_workspace<R: Runtime>(app: AppHandle<R>) -> Result<WorkspaceStatus, String> {
     let (root, connection) = open_workspace_database(&app)?;
     let database = database_path(&root);
     Ok(WorkspaceStatus {
@@ -587,7 +598,7 @@ fn bootstrap_workspace(app: AppHandle) -> Result<WorkspaceStatus, String> {
 }
 
 #[tauri::command]
-fn list_notes(app: AppHandle) -> Result<Vec<Note>, String> {
+fn list_notes<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Note>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
         .prepare("SELECT id, title, folder, tags, body, updated_at FROM notes ORDER BY updated_at DESC, id DESC")
@@ -609,8 +620,8 @@ fn list_notes(app: AppHandle) -> Result<Vec<Note>, String> {
 }
 
 #[tauri::command]
-fn create_note(
-    app: AppHandle,
+fn create_note<R: Runtime>(
+    app: AppHandle<R>,
     title: String,
     folder: String,
     tags: String,
@@ -647,8 +658,8 @@ fn create_note(
 }
 
 #[tauri::command]
-fn update_note(
-    app: AppHandle,
+fn update_note<R: Runtime>(
+    app: AppHandle<R>,
     note_id: i64,
     title: String,
     folder: String,
@@ -696,7 +707,7 @@ fn update_note(
 }
 
 #[tauri::command]
-fn archive_note(app: AppHandle, note_id: i64) -> Result<Note, String> {
+fn archive_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, String> {
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
@@ -723,7 +734,7 @@ fn archive_note(app: AppHandle, note_id: i64) -> Result<Note, String> {
 }
 
 #[tauri::command]
-fn convert_note_to_task(app: AppHandle, note_id: i64) -> Result<Task, String> {
+fn convert_note_to_task<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     if let Some(existing) = connection
         .query_row(
@@ -756,7 +767,7 @@ fn convert_note_to_task(app: AppHandle, note_id: i64) -> Result<Task, String> {
 }
 
 #[tauri::command]
-fn delete_note(app: AppHandle, note_id: i64) -> Result<(), String> {
+fn delete_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
         .execute("DELETE FROM notes WHERE id = ?1", params![note_id])
@@ -768,7 +779,7 @@ fn delete_note(app: AppHandle, note_id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn list_projects(app: AppHandle) -> Result<Vec<Project>, String> {
+fn list_projects<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Project>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
         .prepare("SELECT id, name, description, status, updated_at FROM projects ORDER BY updated_at DESC, id DESC")
@@ -789,7 +800,7 @@ fn list_projects(app: AppHandle) -> Result<Vec<Project>, String> {
 }
 
 #[tauri::command]
-fn create_project(app: AppHandle, name: String, description: String) -> Result<Project, String> {
+fn create_project<R: Runtime>(app: AppHandle<R>, name: String, description: String) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("A project needs a name".to_string());
@@ -813,7 +824,7 @@ fn create_project(app: AppHandle, name: String, description: String) -> Result<P
 }
 
 #[tauri::command]
-fn list_tasks(app: AppHandle) -> Result<Vec<Task>, String> {
+fn list_tasks<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Task>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
         .prepare("SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks ORDER BY updated_at DESC, id DESC")
@@ -838,8 +849,8 @@ fn list_tasks(app: AppHandle) -> Result<Vec<Task>, String> {
 }
 
 #[tauri::command]
-fn create_task(
-    app: AppHandle,
+fn create_task<R: Runtime>(
+    app: AppHandle<R>,
     title: String,
     description: String,
     priority: String,
@@ -888,7 +899,7 @@ fn transition_allowed(current: &str, next: &str) -> bool {
 }
 
 #[tauri::command]
-fn set_task_status(app: AppHandle, task_id: i64, next_status: String) -> Result<Task, String> {
+fn set_task_status<R: Runtime>(app: AppHandle<R>, task_id: i64, next_status: String) -> Result<Task, String> {
     let next_status = next_status.trim().to_string();
     let (_, connection) = open_workspace_database(&app)?;
     let current_status: String = connection
@@ -943,7 +954,7 @@ fn set_task_status(app: AppHandle, task_id: i64, next_status: String) -> Result<
 }
 
 #[tauri::command]
-fn set_task_sprint(app: AppHandle, task_id: i64, sprint_id: Option<i64>) -> Result<Task, String> {
+fn set_task_sprint<R: Runtime>(app: AppHandle<R>, task_id: i64, sprint_id: Option<i64>) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     if let Some(sprint_id) = sprint_id {
         let exists: bool = connection
@@ -988,7 +999,7 @@ fn set_task_sprint(app: AppHandle, task_id: i64, sprint_id: Option<i64>) -> Resu
 }
 
 #[tauri::command]
-fn triage_task(app: AppHandle, task_id: i64, project_id: Option<i64>, sprint_id: Option<i64>) -> Result<Task, String> {
+fn triage_task<R: Runtime>(app: AppHandle<R>, task_id: i64, project_id: Option<i64>, sprint_id: Option<i64>) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
@@ -1010,7 +1021,7 @@ fn triage_task(app: AppHandle, task_id: i64, project_id: Option<i64>, sprint_id:
 }
 
 #[tauri::command]
-fn archive_task(app: AppHandle, task_id: i64) -> Result<Task, String> {
+fn archive_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
@@ -1028,7 +1039,7 @@ fn archive_task(app: AppHandle, task_id: i64) -> Result<Task, String> {
 }
 
 #[tauri::command]
-fn dismiss_task(app: AppHandle, task_id: i64) -> Result<Task, String> {
+fn dismiss_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
@@ -1046,7 +1057,7 @@ fn dismiss_task(app: AppHandle, task_id: i64) -> Result<Task, String> {
 }
 
 #[tauri::command]
-fn restore_task(app: AppHandle, task_id: i64) -> Result<Task, String> {
+fn restore_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
@@ -1064,7 +1075,7 @@ fn restore_task(app: AppHandle, task_id: i64) -> Result<Task, String> {
 }
 
 #[tauri::command]
-fn list_sprints(app: AppHandle) -> Result<Vec<Sprint>, String> {
+fn list_sprints<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Sprint>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
         .prepare("SELECT id, project_id, name, goal, status, updated_at FROM sprints ORDER BY updated_at DESC, id DESC")
@@ -1086,8 +1097,8 @@ fn list_sprints(app: AppHandle) -> Result<Vec<Sprint>, String> {
 }
 
 #[tauri::command]
-fn create_sprint(
-    app: AppHandle,
+fn create_sprint<R: Runtime>(
+    app: AppHandle<R>,
     name: String,
     goal: String,
     project_id: Option<i64>,
@@ -1116,7 +1127,7 @@ fn create_sprint(
 }
 
 #[tauri::command]
-fn list_file_assets(app: AppHandle) -> Result<Vec<FileAsset>, String> {
+fn list_file_assets<R: Runtime>(app: AppHandle<R>) -> Result<Vec<FileAsset>, String> {
     let (root, connection) = open_workspace_database(&app)?;
     let mut statement = connection
         .prepare("SELECT id, name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, updated_at FROM file_assets ORDER BY updated_at DESC, id DESC")
@@ -1149,7 +1160,7 @@ fn list_file_assets(app: AppHandle) -> Result<Vec<FileAsset>, String> {
 }
 
 #[tauri::command]
-fn preview_file_asset(app: AppHandle, file_id: i64) -> Result<FilePreview, String> {
+fn preview_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<FilePreview, String> {
     const MAX_PREVIEW_BYTES: usize = 256 * 1024;
     let (root, connection) = open_workspace_database(&app)?;
     let (name, relative_path, mime_type): (String, String, String) = connection
@@ -1201,7 +1212,7 @@ fn preview_file_asset(app: AppHandle, file_id: i64) -> Result<FilePreview, Strin
 }
 
 #[tauri::command]
-fn open_file_asset(app: AppHandle, file_id: i64) -> Result<String, String> {
+fn open_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<String, String> {
     let (root, connection) = open_workspace_database(&app)?;
     let relative_path: String = connection
         .query_row(
@@ -1230,8 +1241,8 @@ fn open_file_asset(app: AppHandle, file_id: i64) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn register_file_asset(
-    app: AppHandle,
+fn register_file_asset<R: Runtime>(
+    app: AppHandle<R>,
     source_path: String,
     folder: String,
 ) -> Result<FileAsset, String> {
@@ -1292,8 +1303,8 @@ fn register_file_asset(
 }
 
 #[tauri::command]
-fn import_file_bytes(
-    app: AppHandle,
+fn import_file_bytes<R: Runtime>(
+    app: AppHandle<R>,
     name: String,
     mime_type: String,
     bytes: Vec<u8>,
@@ -1345,7 +1356,7 @@ fn import_file_bytes(
 }
 
 #[tauri::command]
-fn get_provider_settings(app: AppHandle) -> Result<Option<ProviderSettings>, String> {
+fn get_provider_settings<R: Runtime>(app: AppHandle<R>) -> Result<Option<ProviderSettings>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let Some(kind) = read_setting(&connection, "provider.kind")? else {
         return Ok(None);
@@ -1359,8 +1370,8 @@ fn get_provider_settings(app: AppHandle) -> Result<Option<ProviderSettings>, Str
 }
 
 #[tauri::command]
-fn save_provider_settings(
-    app: AppHandle,
+fn save_provider_settings<R: Runtime>(
+    app: AppHandle<R>,
     kind: String,
     name: String,
     model: String,
@@ -1394,7 +1405,7 @@ fn save_provider_settings(
 }
 
 #[tauri::command]
-fn search_workspace(app: AppHandle, query: String) -> Result<Vec<SearchHit>, String> {
+fn search_workspace<R: Runtime>(app: AppHandle<R>, query: String) -> Result<Vec<SearchHit>, String> {
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
@@ -1500,52 +1511,57 @@ fn search_workspace(app: AppHandle, query: String) -> Result<Vec<SearchHit>, Str
     Ok(hits)
 }
 
+/// Satu sumber daftar perintah IPC. Dipakai aplikasi dan integration test,
+/// jadi command yang diuji sama persis dengan yang berjalan di produksi.
+fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder.invoke_handler(tauri::generate_handler![
+        bootstrap_workspace,
+        list_notes,
+        create_note,
+        update_note,
+        archive_note,
+        convert_note_to_task,
+        delete_note,
+        list_projects,
+        create_project,
+        list_tasks,
+        create_task,
+        set_task_status,
+        set_task_sprint,
+        triage_task,
+        archive_task,
+        dismiss_task,
+        restore_task,
+        list_sprints,
+        create_sprint,
+        list_file_assets,
+        register_file_asset,
+        import_file_bytes,
+        preview_file_asset,
+        open_file_asset,
+        open_workspace_folder,
+        export_workspace_backup,
+        export_workspace_copy,
+        check_workspace_integrity,
+        restore_workspace_backup,
+        get_provider_settings,
+        save_provider_settings,
+        search_workspace,
+        integrations::media_now_playing,
+        integrations::media_control,
+        integrations::web_search,
+        integrations::github_search,
+        integrations::open_external
+    ])
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    app_builder(tauri::Builder::default())
         .setup(|app| {
             create_notch_window(app.handle())?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            bootstrap_workspace,
-            list_notes,
-            create_note,
-            update_note,
-            archive_note,
-            convert_note_to_task,
-            delete_note,
-            list_projects,
-            create_project,
-            list_tasks,
-            create_task,
-            set_task_status,
-            set_task_sprint,
-            triage_task,
-            archive_task,
-            dismiss_task,
-            restore_task,
-            list_sprints,
-            create_sprint,
-            list_file_assets,
-            register_file_asset,
-            import_file_bytes,
-            preview_file_asset,
-            open_file_asset,
-            open_workspace_folder,
-            export_workspace_backup,
-            export_workspace_copy,
-            check_workspace_integrity,
-            restore_workspace_backup,
-            get_provider_settings,
-            save_provider_settings,
-            search_workspace,
-            integrations::media_now_playing,
-            integrations::media_control,
-            integrations::web_search,
-            integrations::github_search,
-            integrations::open_external
-        ])
         .run(tauri::generate_context!())
         .expect("error while running Vestra");
 }
