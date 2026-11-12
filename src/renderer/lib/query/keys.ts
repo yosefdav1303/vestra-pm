@@ -12,5 +12,5 @@ export const queryKeys = {
   files: ["files"] as const,
   filePreview: (id: number) => ["files", id, "preview"] as const,
   provider: ["provider"] as const,
-  search: (term: string) => ["search", term] as const
+  search: (term: string) => ["search", term] as const,
 };

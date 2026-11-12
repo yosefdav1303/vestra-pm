@@ -9,6 +9,8 @@
     "build": "node tools/run-tauri.mjs build --config src-tauri/tauri.conf.prod.json",
     "build:web": "vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "check": "biome check .",
+    "check:write": "biome check --write .",
     "test": "vitest run",
     "test:watch": "vitest",
     "legacy:dev": "node tools/run-tauri.mjs dev --config src-tauri/tauri.conf.legacy.json",
@@ -23,6 +25,7 @@
     "check:ui": "node tools/check-ui.mjs"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.7",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.11.4",
     "@types/node": "^26.6.6",

@@ -5,16 +5,21 @@ import {
   Globe,
   Loader2,
   Search,
-  Star
+  Star,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/renderer/components/ui/button";
 import { Input } from "@/renderer/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/renderer/components/ui/tabs";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/renderer/components/ui/tabs";
 import {
   useGithubSearch,
   useOpenExternal,
-  useWebSearch
+  useWebSearch,
 } from "@/renderer/hooks/use-discovery";
 import { formatCount } from "@/renderer/lib/format";
 
@@ -22,7 +27,11 @@ function relativeDate(value: string): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+  return date.toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 export function DiscoverPage() {
@@ -46,8 +55,9 @@ export function DiscoverPage() {
           Discover
         </h1>
         <p className="mt-1.5 max-w-2xl text-[12px] leading-6 text-muted-foreground">
-          Cari di web lewat Brave Search, atau temukan repository di Github. Hasil
-          dibuka di browser default, dan pencarian workspace tetap terpisah.
+          Cari di web lewat Brave Search, atau temukan repository di Github.
+          Hasil dibuka di browser default, dan pencarian workspace tetap
+          terpisah.
         </p>
       </header>
 
@@ -104,14 +114,16 @@ export function DiscoverPage() {
               body="Brave Search tidak mengembalikan hasil untuk kata kunci ini. Coba kata yang lebih umum."
             />
           ) : (
-            (web.data ?? []).map((result, index) => (
+            (web.data ?? []).map((result) => (
               <article
-                key={`${result.url}-${index}`}
+                key={result.url}
                 className="rounded-xl border border-border/70 bg-card/40 p-3.5"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-[12.5px] font-bold">{result.title}</p>
+                    <p className="truncate text-[12.5px] font-bold">
+                      {result.title}
+                    </p>
                     <p className="mt-0.5 truncate text-[10.5px] text-emerald-400/80">
                       {result.url}
                     </p>
@@ -160,7 +172,9 @@ export function DiscoverPage() {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-[12.5px] font-bold">{repo.fullName}</p>
+                    <p className="truncate text-[12.5px] font-bold">
+                      {repo.fullName}
+                    </p>
                     <p className="mt-1 line-clamp-2 text-[11.5px] leading-6 text-muted-foreground">
                       {repo.description || "Tanpa deskripsi."}
                     </p>
@@ -209,7 +223,9 @@ function ErrorBox({ message }: { message: string }) {
   return (
     <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-6 text-center">
       <p className="text-[12px] font-bold text-destructive">Pencarian gagal</p>
-      <p className="mt-1 text-[11.5px] leading-6 text-muted-foreground">{message}</p>
+      <p className="mt-1 text-[11.5px] leading-6 text-muted-foreground">
+        {message}
+      </p>
     </div>
   );
 }
@@ -217,7 +233,7 @@ function ErrorBox({ message }: { message: string }) {
 function Hint({
   icon: Icon,
   title,
-  body
+  body,
 }: {
   icon: typeof Compass;
   title: string;

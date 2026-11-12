@@ -10,7 +10,7 @@ export function formatAge(timestamp: number): string {
   const date = new Date(timestamp * 1000);
   return `Diperbarui ${date.toLocaleDateString("id-ID", {
     day: "numeric",
-    month: "short"
+    month: "short",
   })}`;
 }
 
@@ -38,7 +38,8 @@ export function fileKind(name: string, mimeType = ""): FileKind {
   const ext = fileExtension(name);
   if (["md", "markdown", "txt", "log", "json"].includes(ext)) return "text";
   if (["csv", "xls", "xlsx"].includes(ext)) return "sheet";
-  if (["jpg", "jpeg", "png", "gif", "webp", "svg"].includes(ext)) return "image";
+  if (["jpg", "jpeg", "png", "gif", "webp", "svg"].includes(ext))
+    return "image";
   if (ext === "pdf" || mimeType.includes("pdf")) return "pdf";
   return "other";
 }
@@ -48,7 +49,7 @@ export function todayLabel(): string {
     weekday: "long",
     day: "numeric",
     month: "long",
-    year: "numeric"
+    year: "numeric",
   });
 }
 

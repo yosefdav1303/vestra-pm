@@ -9,6 +9,6 @@ export function useSearch(term: string) {
   return useQuery({
     queryKey: queryKeys.search(query),
     queryFn: () => searchWorkspace(query),
-    enabled: query.length > 0
+    enabled: query.length > 0,
   });
 }

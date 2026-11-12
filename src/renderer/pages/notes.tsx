@@ -7,7 +7,7 @@ import {
   Plus,
   Search,
   SquareCheckBig,
-  Trash2
+  Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -20,7 +20,7 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
 } from "@/renderer/components/ui/select";
 import { Textarea } from "@/renderer/components/ui/textarea";
 import {
@@ -29,11 +29,11 @@ import {
   useCreateNote,
   useDeleteNote,
   useNotes,
-  useUpdateNote
+  useUpdateNote,
 } from "@/renderer/hooks/use-notes";
 import { formatRelative } from "@/renderer/lib/format";
-import { cn } from "@/renderer/lib/utils";
 import type { Note } from "@/renderer/lib/ipc/schemas";
+import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 const folders = ["Work", "Personal", "Research", "Inbox"];
@@ -63,7 +63,7 @@ export function NotesPage() {
           ? `${note.title} ${note.body} ${note.tags}`
               .toLowerCase()
               .includes(needle)
-          : true
+          : true,
       )
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [notes.data, term, folder]);
@@ -83,8 +83,8 @@ export function NotesPage() {
         title: draft.title.trim() || "Tanpa judul",
         folder: draft.folder,
         tags: draft.tags,
-        body: draft.body
-      }
+        body: draft.body,
+      },
     });
   };
 
@@ -94,7 +94,7 @@ export function NotesPage() {
       title: draft.title.trim() || "Tanpa judul",
       folder: draft.folder,
       tags: draft.tags,
-      body: draft.body
+      body: draft.body,
     });
     setParams({ note: String(created.id) });
   };
@@ -111,7 +111,12 @@ export function NotesPage() {
           </h1>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" className="h-9 text-[11.5px]" onClick={() => openQuickAdd("note")}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 text-[11.5px]"
+            onClick={() => openQuickAdd("note")}
+          >
             <Plus className="size-3.5" /> Quick add
           </Button>
           <Button
@@ -125,7 +130,7 @@ export function NotesPage() {
                 folder: "Work",
                 tags: "",
                 body: "",
-                updatedAt: 0
+                updatedAt: 0,
               });
             }}
           >
@@ -157,7 +162,7 @@ export function NotesPage() {
                     "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold transition-colors",
                     folder === item
                       ? "bg-foreground text-background"
-                      : "bg-secondary text-muted-foreground hover:text-foreground"
+                      : "bg-secondary text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {item === "all" ? "Semua" : item}
@@ -186,11 +191,13 @@ export function NotesPage() {
                       "w-full rounded-[10px] px-2.5 py-2 text-left transition-colors",
                       note.id === activeId
                         ? "bg-secondary"
-                        : "hover:bg-secondary/50"
+                        : "hover:bg-secondary/50",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[12px] font-bold">{note.title}</span>
+                      <span className="truncate text-[12px] font-bold">
+                        {note.title}
+                      </span>
                       <span className="shrink-0 text-[9.5px] text-muted-foreground">
                         {formatRelative(note.updatedAt)}
                       </span>
@@ -214,10 +221,12 @@ export function NotesPage() {
           {!draft ? (
             <div className="grid min-h-[320px] place-items-center px-6 text-center">
               <div>
-                <p className="font-display text-[18px] font-extrabold">Pilih satu note</p>
+                <p className="font-display text-[18px] font-extrabold">
+                  Pilih satu note
+                </p>
                 <p className="mt-1.5 max-w-sm text-[12px] leading-6 text-muted-foreground">
-                  Semua note tersimpan di SQLite lokal. Pilih dari daftar, atau buat
-                  note baru untuk mulai menulis.
+                  Semua note tersimpan di SQLite lokal. Pilih dari daftar, atau
+                  buat note baru untuk mulai menulis.
                 </p>
               </div>
             </div>
@@ -286,7 +295,9 @@ export function NotesPage() {
                   <Label htmlFor="note-folder">Folder</Label>
                   <Select
                     value={draft.folder || "Inbox"}
-                    onValueChange={(value) => setDraft({ ...draft, folder: value })}
+                    onValueChange={(value) =>
+                      setDraft({ ...draft, folder: value })
+                    }
                   >
                     <SelectTrigger id="note-folder" className="h-9 text-[12px]">
                       <SelectValue />
@@ -316,7 +327,9 @@ export function NotesPage() {
 
               <Textarea
                 value={draft.body}
-                onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+                onChange={(event) =>
+                  setDraft({ ...draft, body: event.target.value })
+                }
                 placeholder="Tulis konteks, keputusan, atau observasi…"
                 className="min-h-[300px] text-[13px] leading-7"
               />

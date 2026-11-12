@@ -3,11 +3,15 @@ import {
   NotebookTabs,
   RotateCcw,
   SquareCheckBig,
-  Trash2
+  Trash2,
 } from "lucide-react";
 import { Badge } from "@/renderer/components/ui/badge";
 import { Button } from "@/renderer/components/ui/button";
-import { useDeleteNote, useNotes, useUpdateNote } from "@/renderer/hooks/use-notes";
+import {
+  useDeleteNote,
+  useNotes,
+  useUpdateNote,
+} from "@/renderer/hooks/use-notes";
 import { useRestoreTask, useTasks } from "@/renderer/hooks/use-tasks";
 import { formatRelative } from "@/renderer/lib/format";
 
@@ -38,8 +42,8 @@ export function ArchivePage() {
           Archive
         </h1>
         <p className="mt-1.5 max-w-xl text-[12px] leading-6 text-muted-foreground">
-          {total} item diarsipkan. Note dikembalikan ke folder Inbox, task kembali
-          menjadi Todo dan masuk antrean triage.
+          {total} item diarsipkan. Note dikembalikan ke folder Inbox, task
+          kembali menjadi Todo dan masuk antrean triage.
         </p>
       </header>
 
@@ -76,7 +80,9 @@ export function ArchivePage() {
                     className="flex items-start gap-2 rounded-[10px] px-2 py-2 transition-colors hover:bg-secondary/40"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11.5px] font-bold">{note.title}</p>
+                      <p className="truncate text-[11.5px] font-bold">
+                        {note.title}
+                      </p>
                       <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
                         {note.body.slice(0, 70)}
                       </p>
@@ -96,8 +102,8 @@ export function ArchivePage() {
                               title: note.title,
                               folder: "Inbox",
                               tags: note.tags,
-                              body: note.body
-                            }
+                              body: note.body,
+                            },
                           })
                         }
                       >
@@ -142,7 +148,9 @@ export function ArchivePage() {
                     className="flex items-start gap-2 rounded-[10px] px-2 py-2 transition-colors hover:bg-secondary/40"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11.5px] font-bold">{task.title}</p>
+                      <p className="truncate text-[11.5px] font-bold">
+                        {task.title}
+                      </p>
                       {task.description ? (
                         <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
                           {task.description}

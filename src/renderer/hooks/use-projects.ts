@@ -6,7 +6,7 @@ import { queryKeys } from "@/renderer/lib/query/keys";
 export function useProjects() {
   return useQuery({
     queryKey: queryKeys.projects,
-    queryFn: listProjects
+    queryFn: listProjects,
   });
 }
 
@@ -16,7 +16,7 @@ export function useCreateProject() {
   return useMutation({
     mutationFn: ({
       name,
-      description
+      description,
     }: {
       name: string;
       description: string;
@@ -25,6 +25,6 @@ export function useCreateProject() {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects });
       toast.success(`Project "${project.name}" dibuat`);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }

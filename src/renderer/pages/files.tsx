@@ -8,7 +8,7 @@ import {
   Loader2,
   Search,
   Sheet,
-  Upload
+  Upload,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Badge } from "@/renderer/components/ui/badge";
@@ -18,7 +18,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
 } from "@/renderer/components/ui/dialog";
 import { Input } from "@/renderer/components/ui/input";
 import { Label } from "@/renderer/components/ui/label";
@@ -27,19 +27,19 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
 } from "@/renderer/components/ui/select";
 import {
   useFileAssets,
   useFilePreview,
   useImportFile,
-  useOpenFileAsset
+  useOpenFileAsset,
 } from "@/renderer/hooks/use-files";
 import {
   fileExtension,
   fileKind,
   formatRelative,
-  formatSize
+  formatSize,
 } from "@/renderer/lib/format";
 import { cn } from "@/renderer/lib/utils";
 
@@ -48,7 +48,7 @@ const kindIcon = {
   sheet: Sheet,
   image: ImageIcon,
   pdf: FileText,
-  other: FileText
+  other: FileText,
 };
 
 const folders = ["Files", "Projects", "Notes", "Exports"];
@@ -71,7 +71,9 @@ export function FilesPage() {
     return (files.data ?? [])
       .filter((file) => (folder === "all" ? true : file.folder === folder))
       .filter((file) =>
-        needle ? `${file.name} ${file.mimeType}`.toLowerCase().includes(needle) : true
+        needle
+          ? `${file.name} ${file.mimeType}`.toLowerCase().includes(needle)
+          : true,
       )
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [files.data, term, folder]);
@@ -89,7 +91,10 @@ export function FilesPage() {
     }
   };
 
-  const totalBytes = (files.data ?? []).reduce((sum, file) => sum + file.sizeBytes, 0);
+  const totalBytes = (files.data ?? []).reduce(
+    (sum, file) => sum + file.sizeBytes,
+    0,
+  );
 
   return (
     <div className="grid gap-4">
@@ -102,7 +107,8 @@ export function FilesPage() {
             Files
           </h1>
           <p className="mt-1.5 text-[12px] text-muted-foreground">
-            {files.data?.length ?? 0} file · {formatSize(totalBytes)} tersimpan lokal
+            {files.data?.length ?? 0} file · {formatSize(totalBytes)} tersimpan
+            lokal
           </p>
         </div>
 
@@ -162,7 +168,7 @@ export function FilesPage() {
                 "rounded-full px-2.5 py-1 text-[10px] font-bold transition-colors",
                 folder === item
                   ? "bg-foreground text-background"
-                  : "bg-secondary text-muted-foreground hover:text-foreground"
+                  : "bg-secondary text-muted-foreground hover:text-foreground",
               )}
             >
               {item === "all" ? "Semua" : item}
@@ -178,9 +184,12 @@ export function FilesPage() {
       ) : visible.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border/70 px-4 py-14 text-center">
           <FolderOpen className="mx-auto size-6 text-muted-foreground" />
-          <p className="mt-2 text-[13px] font-bold">Belum ada file di filter ini</p>
+          <p className="mt-2 text-[13px] font-bold">
+            Belum ada file di filter ini
+          </p>
           <p className="mt-1 text-[11.5px] text-muted-foreground">
-            Impor file (maks 50 MB per file) untuk menyimpannya di workspace lokal.
+            Impor file (maks 50 MB per file) untuk menyimpannya di workspace
+            lokal.
           </p>
         </div>
       ) : (
@@ -198,9 +207,12 @@ export function FilesPage() {
                     <Icon className="size-4" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12px] font-bold">{file.name}</p>
+                    <p className="truncate text-[12px] font-bold">
+                      {file.name}
+                    </p>
                     <p className="mt-0.5 text-[10px] text-muted-foreground">
-                      {fileExtension(file.name).toUpperCase()} · {formatSize(file.sizeBytes)}
+                      {fileExtension(file.name).toUpperCase()} ·{" "}
+                      {formatSize(file.sizeBytes)}
                     </p>
                   </div>
                 </div>
@@ -251,7 +263,8 @@ export function FilesPage() {
               {preview.data?.name ?? "Preview"}
             </DialogTitle>
             <DialogDescription>
-              {preview.data?.relativePath ?? "Membaca file dari workspace lokal…"}
+              {preview.data?.relativePath ??
+                "Membaca file dari workspace lokal…"}
             </DialogDescription>
           </DialogHeader>
 
@@ -269,7 +282,8 @@ export function FilesPage() {
             </pre>
           ) : (
             <p className="rounded-lg border border-dashed border-border/70 px-3 py-8 text-center text-[12px] text-muted-foreground">
-              {preview.data?.message || "Preview teks tidak tersedia untuk file ini."}
+              {preview.data?.message ||
+                "Preview teks tidak tersedia untuk file ini."}
             </p>
           )}
 
@@ -291,8 +305,8 @@ export function FilesPage() {
       </Dialog>
 
       <p className="text-[10px] text-muted-foreground">
-        Isi file tidak diindeks; pencarian hanya mencocokkan nama dan tipe. Preview
-        dibaca saat diminta.
+        Isi file tidak diindeks; pencarian hanya mencocokkan nama dan tipe.
+        Preview dibaca saat diminta.
       </p>
       <Label className="sr-only">Folder impor</Label>
     </div>

@@ -373,18 +373,18 @@ Fase berikutnya boleh masuk ke redesign mockup setelah:
 
 Setiap use case wajib menghasilkan perubahan state yang terlihat. Tombol tidak boleh hanya menampilkan notifikasi tanpa mengubah data pada implementasi produk.
 
-| Use case | Input | Aksi sistem | Output | Modul terhubung | Recovery |
-| --- | --- | --- | --- | --- | --- |
-| Capture note | Judul, isi, tag opsional | Buat Note draft atau Inbox | Note muncul di Notes, Overview, dan search | Overview, Inbox, Notes, Assistant | Autosave dan retry; input tidak hilang |
-| Capture task | Judul, priority, source opsional | Buat Task todo dengan needs_triage=true | Task muncul di Inbox; Today hanya jika dijadwalkan hari ini | Overview, Inbox, Projects | Validasi judul; field lain dapat dilengkapi nanti |
-| Import file | Path, metadata, folder target | Buat FileAsset dan indexing job | File muncul di folder dengan status indexing | Files, Reader, Assistant | Status failed memiliki alasan dan retry |
-| Organize Inbox | Item dan target type | Convert tanpa menghapus source | Item muncul di modul target dengan backlink | Inbox, Notes, Scrum, Files | Undo selama satu sesi |
-| Read file | FileAsset id dan page opsional | Buka reader atau preview | File, metadata, dan source anchor terlihat | Files, Assistant, Notes | Unsupported menawarkan open externally |
-| Ask source | Pertanyaan dan context scope | Retrieve lalu generate grounded answer | Jawaban dengan citation yang bisa dibuka | Assistant, Files, Notes, Scrum | Jika evidence kurang, jawab tidak ditemukan |
-| Create action | Insight, target, confirmation | Buat draft lalu tulis setelah confirm | Draft Task atau Note dengan source link | Assistant, Inbox, Scrum, Notes | Tampilkan preview/diff sebelum save |
-| Plan sprint | Task, goal, estimate, sprint | Hubungkan Task ke Sprint | Task masuk backlog/board dan progress berubah | Scrum, Overview, Assistant | Sprint tidak aktif mengarah ke backlog |
-| Execute task | Task id dan next status | Update status dan completion metadata | Board, focus, dan metrics berubah | Scrum, Overview, Notes | Invalid transition ditolak dengan alasan |
-| Review work | Date range dan sprint | Aggregate real task state | Summary yang dapat diedit dan disimpan | Overview, Scrum, Notes, Assistant | Empty state, bukan summary fiktif |
+| Use case       | Input                            | Aksi sistem                             | Output                                                      | Modul terhubung                   | Recovery                                          |
+| -------------- | -------------------------------- | --------------------------------------- | ----------------------------------------------------------- | --------------------------------- | ------------------------------------------------- |
+| Capture note   | Judul, isi, tag opsional         | Buat Note draft atau Inbox              | Note muncul di Notes, Overview, dan search                  | Overview, Inbox, Notes, Assistant | Autosave dan retry; input tidak hilang            |
+| Capture task   | Judul, priority, source opsional | Buat Task todo dengan needs_triage=true | Task muncul di Inbox; Today hanya jika dijadwalkan hari ini | Overview, Inbox, Projects         | Validasi judul; field lain dapat dilengkapi nanti |
+| Import file    | Path, metadata, folder target    | Buat FileAsset dan indexing job         | File muncul di folder dengan status indexing                | Files, Reader, Assistant          | Status failed memiliki alasan dan retry           |
+| Organize Inbox | Item dan target type             | Convert tanpa menghapus source          | Item muncul di modul target dengan backlink                 | Inbox, Notes, Scrum, Files        | Undo selama satu sesi                             |
+| Read file      | FileAsset id dan page opsional   | Buka reader atau preview                | File, metadata, dan source anchor terlihat                  | Files, Assistant, Notes           | Unsupported menawarkan open externally            |
+| Ask source     | Pertanyaan dan context scope     | Retrieve lalu generate grounded answer  | Jawaban dengan citation yang bisa dibuka                    | Assistant, Files, Notes, Scrum    | Jika evidence kurang, jawab tidak ditemukan       |
+| Create action  | Insight, target, confirmation    | Buat draft lalu tulis setelah confirm   | Draft Task atau Note dengan source link                     | Assistant, Inbox, Scrum, Notes    | Tampilkan preview/diff sebelum save               |
+| Plan sprint    | Task, goal, estimate, sprint     | Hubungkan Task ke Sprint                | Task masuk backlog/board dan progress berubah               | Scrum, Overview, Assistant        | Sprint tidak aktif mengarah ke backlog            |
+| Execute task   | Task id dan next status          | Update status dan completion metadata   | Board, focus, dan metrics berubah                           | Scrum, Overview, Notes            | Invalid transition ditolak dengan alasan          |
+| Review work    | Date range dan sprint            | Aggregate real task state               | Summary yang dapat diedit dan disimpan                      | Overview, Scrum, Notes, Assistant | Empty state, bukan summary fiktif                 |
 
 ### Rules lintas modul
 
@@ -461,32 +461,32 @@ Setiap tool call menampilkan nama tool, scope, input summary, result count, conf
 
 ## 19. GitHub Reference Map
 
-| Repository | Referensi | Catatan lisensi |
-| --- | --- | --- |
-| AppFlowy-IO/AppFlowy | Workspace, notes, local-first, desktop | AGPL-3.0; pelajari arsitektur sebelum reuse |
-| toeverything/AFFiNE | Block editor, canvas, knowledge workspace | Periksa lisensi per direktori |
-| makeplane/plane | Backlog, sprint, triage, task | AGPL-3.0; referensi domain, bukan wholesale embed |
-| Mintplex-Labs/anything-llm | Desktop document chat dan RAG | MIT repository; cek bundled/provider terms |
-| khoj-ai/khoj | Semantic search, memory, personal AI | AGPL-3.0 |
-| infiniflow/ragflow | Parsing dokumen dan citation pipeline | Apache-2.0; infra lebih berat |
-| NousResearch/hermes-agent | Memory, tools, routing, streaming, gateway | Referensi kapabilitas dan safety boundary; jangan menyalin runtime penuh |
-| go-vikunja/vikunja | Task dan Kanban ringan | AGPL-3.0 |
-| outline/outline | Collections, documents, attachments | Periksa lisensi repository saat reuse; gunakan sebagai UX reference |
+| Repository                 | Referensi                                  | Catatan lisensi                                                          |
+| -------------------------- | ------------------------------------------ | ------------------------------------------------------------------------ |
+| AppFlowy-IO/AppFlowy       | Workspace, notes, local-first, desktop     | AGPL-3.0; pelajari arsitektur sebelum reuse                              |
+| toeverything/AFFiNE        | Block editor, canvas, knowledge workspace  | Periksa lisensi per direktori                                            |
+| makeplane/plane            | Backlog, sprint, triage, task              | AGPL-3.0; referensi domain, bukan wholesale embed                        |
+| Mintplex-Labs/anything-llm | Desktop document chat dan RAG              | MIT repository; cek bundled/provider terms                               |
+| khoj-ai/khoj               | Semantic search, memory, personal AI       | AGPL-3.0                                                                 |
+| infiniflow/ragflow         | Parsing dokumen dan citation pipeline      | Apache-2.0; infra lebih berat                                            |
+| NousResearch/hermes-agent  | Memory, tools, routing, streaming, gateway | Referensi kapabilitas dan safety boundary; jangan menyalin runtime penuh |
+| go-vikunja/vikunja         | Task dan Kanban ringan                     | AGPL-3.0                                                                 |
+| outline/outline            | Collections, documents, attachments        | Periksa lisensi repository saat reuse; gunakan sebagai UX reference      |
 
 Urutan studi: AppFlowy/AFFiNE → Plane/Vikunja → AnythingLLM/Khoj → RAGFlow → Hermes agent.
 
 ## 20. Validation Matrix
 
-| Requirement | Evidence wajib |
-| --- | --- |
-| Notes | Create, edit, search, pin, archive, link ke task, reopen source |
-| Folder storage | Create/open folder, copy/reference import, rename, move, missing recovery |
-| Reader | Supported preview, metadata, unsupported state, stale re-index |
-| Assistant | Grounded answer, citation open, visible scope, no-evidence response, streaming/cancel |
-| Agent actions | Tool activity, draft preview, explicit confirmation, persisted result, recovery |
-| Scrum | Create, triage, sprint assign, status move, progress, source backlink |
-| Review | Summary memakai real task state dan link ke sources |
-| Privacy | Read-only default, scope, provider policy, excluded files, memory controls |
+| Requirement    | Evidence wajib                                                                        |
+| -------------- | ------------------------------------------------------------------------------------- |
+| Notes          | Create, edit, search, pin, archive, link ke task, reopen source                       |
+| Folder storage | Create/open folder, copy/reference import, rename, move, missing recovery             |
+| Reader         | Supported preview, metadata, unsupported state, stale re-index                        |
+| Assistant      | Grounded answer, citation open, visible scope, no-evidence response, streaming/cancel |
+| Agent actions  | Tool activity, draft preview, explicit confirmation, persisted result, recovery       |
+| Scrum          | Create, triage, sprint assign, status move, progress, source backlink                 |
+| Review         | Summary memakai real task state dan link ke sources                                   |
+| Privacy        | Read-only default, scope, provider policy, excluded files, memory controls            |
 
 ## 21. Definition of Done Revisi
 
@@ -659,20 +659,20 @@ Recommended minimal stack:
 
 Additional GitHub references to inspect (reference only, not wholesale dependencies):
 
-| Repository | Why it is relevant | Scope decision |
-| --- | --- | --- |
-| tauri-apps/tauri | Small native desktop shell and filesystem/window integration | Preferred shell reference; use only needed plugins |
+| Repository                   | Why it is relevant                                                | Scope decision                                                    |
+| ---------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
+| tauri-apps/tauri             | Small native desktop shell and filesystem/window integration      | Preferred shell reference; use only needed plugins                |
 | tauri-apps/plugins-workspace | Official Tauri plugin patterns, including SQL integration options | Study plugin boundaries; MVP may use direct Rust commands instead |
-| rusqlite/rusqlite | Native SQLite binding for Rust | Preferred database binding candidate |
-| sqlite/sqlite | SQLite source and embedded build model | Reference bundling, FTS5, WAL, and migration behavior |
-| quickwit-oss/tantivy | Embedded Rust full-text search | Post-MVP option; avoid duplicate index in MVP |
-| ollama/ollama | Optional local LLM provider | Integrate through provider setting; never bundle model downloads |
-| open-webui/open-webui | Provider switching, model settings, RAG UX | UX/reference only; server footprint is too large for embedded MVP |
-| BerriAI/litellm | Multi-provider routing concepts | Reference adapter behavior; do not ship a proxy server in MVP |
-| AnythingLLM/anything-llm | Desktop document chat and workspace scoping | RAG UX and ingestion reference; keep Vestra runtime smaller |
-| khoj-ai/khoj | Personal search and memory | Memory/search reference; inspect AGPL obligations |
-| anyproto/anytype-ts | Local-first workspace and object graph ideas | Data model reference only; do not adopt its full stack |
-| NousResearch/hermes-agent | Tool use, memory, provider routing, and agent behavior | Behavior reference only; Vestra remains confirmation-first |
+| rusqlite/rusqlite            | Native SQLite binding for Rust                                    | Preferred database binding candidate                              |
+| sqlite/sqlite                | SQLite source and embedded build model                            | Reference bundling, FTS5, WAL, and migration behavior             |
+| quickwit-oss/tantivy         | Embedded Rust full-text search                                    | Post-MVP option; avoid duplicate index in MVP                     |
+| ollama/ollama                | Optional local LLM provider                                       | Integrate through provider setting; never bundle model downloads  |
+| open-webui/open-webui        | Provider switching, model settings, RAG UX                        | UX/reference only; server footprint is too large for embedded MVP |
+| BerriAI/litellm              | Multi-provider routing concepts                                   | Reference adapter behavior; do not ship a proxy server in MVP     |
+| AnythingLLM/anything-llm     | Desktop document chat and workspace scoping                       | RAG UX and ingestion reference; keep Vestra runtime smaller       |
+| khoj-ai/khoj                 | Personal search and memory                                        | Memory/search reference; inspect AGPL obligations                 |
+| anyproto/anytype-ts          | Local-first workspace and object graph ideas                      | Data model reference only; do not adopt its full stack            |
+| NousResearch/hermes-agent    | Tool use, memory, provider routing, and agent behavior            | Behavior reference only; Vestra remains confirmation-first        |
 
 License rule: references inform design only. Any code reuse requires checking the exact repository license, dependency licenses, attribution requirements, and whether copyleft obligations fit the planned distribution.
 
@@ -780,18 +780,18 @@ Audit ini memvalidasi konsistensi spesifikasi dan snapshot implementasi desktop 
 
 ### A. Jalur layar dan hasil aksi
 
-| Layar | Entry dan aksi utama | Hasil dan jalur kembali |
-| --- | --- | --- |
-| First launch | Buat workspace default; Open existing opsional; Skip AI tersedia | Overview kosong dengan CTA Buat note / Buat project. Gagal bootstrap memberi Retry/Choose folder tanpa menimpa data |
-| Overview / Today | Pilih pekerjaan hari ini; Open task | Detail task yang sama dengan Projects; Back mempertahankan filter dan posisi scroll |
-| Inbox | Capture lalu Convert atau Assign project | Convert berhasil sekali; sumber asal tetap direferensikan. Batalkan tidak membuat object baru |
-| Projects | Create project dengan judul wajib, tujuan/tanggal opsional | Detail project: Tasks, Notes, Files, Review. Project tanpa sprint tetap berfungsi penuh |
-| Tasks / Scrum | List atau board; pilih sprint; buka detail; ubah status | Mengubah task id yang sama; filter memperbarui kartu, jumlah, dan progress bersama, bukan hanya header |
-| Notes | Create, edit, link file/task, Ask AI | Saving → Saved hanya sesudah commit; gagal tetap menyimpan buffer dan menyediakan Retry/Export draft sebelum keluar |
-| Files | Folder tree, breadcrumb, Import copy/link, Open, Reveal, Ask AI | Reader mempertahankan folder asal. Missing → Relink; unsupported → Open externally; indexing tidak menghalangi baca |
-| Assistant | Mode, provider, context chips, input, Send/Stop | Citation membuka sumber pada page/section dan Return to chat mempertahankan draft serta posisi; tidak diam-diam mengubah scope |
-| Settings / AI Providers | Add → Test → Save → Select default | Invalid key/timeout/model unsupported memiliki pesan berbeda; tanpa key fitur non-AI tetap aktif |
-| Review | Pilih hari/project/sprint; tinjau fakta; Save review | Ringkasan non-AI selalu tersedia; AI narrative opsional. Buka task atau sumber dari review tanpa kehilangan scope |
+| Layar                   | Entry dan aksi utama                                             | Hasil dan jalur kembali                                                                                                        |
+| ----------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| First launch            | Buat workspace default; Open existing opsional; Skip AI tersedia | Overview kosong dengan CTA Buat note / Buat project. Gagal bootstrap memberi Retry/Choose folder tanpa menimpa data            |
+| Overview / Today        | Pilih pekerjaan hari ini; Open task                              | Detail task yang sama dengan Projects; Back mempertahankan filter dan posisi scroll                                            |
+| Inbox                   | Capture lalu Convert atau Assign project                         | Convert berhasil sekali; sumber asal tetap direferensikan. Batalkan tidak membuat object baru                                  |
+| Projects                | Create project dengan judul wajib, tujuan/tanggal opsional       | Detail project: Tasks, Notes, Files, Review. Project tanpa sprint tetap berfungsi penuh                                        |
+| Tasks / Scrum           | List atau board; pilih sprint; buka detail; ubah status          | Mengubah task id yang sama; filter memperbarui kartu, jumlah, dan progress bersama, bukan hanya header                         |
+| Notes                   | Create, edit, link file/task, Ask AI                             | Saving → Saved hanya sesudah commit; gagal tetap menyimpan buffer dan menyediakan Retry/Export draft sebelum keluar            |
+| Files                   | Folder tree, breadcrumb, Import copy/link, Open, Reveal, Ask AI  | Reader mempertahankan folder asal. Missing → Relink; unsupported → Open externally; indexing tidak menghalangi baca            |
+| Assistant               | Mode, provider, context chips, input, Send/Stop                  | Citation membuka sumber pada page/section dan Return to chat mempertahankan draft serta posisi; tidak diam-diam mengubah scope |
+| Settings / AI Providers | Add → Test → Save → Select default                               | Invalid key/timeout/model unsupported memiliki pesan berbeda; tanpa key fitur non-AI tetap aktif                               |
+| Review                  | Pilih hari/project/sprint; tinjau fakta; Save review             | Ringkasan non-AI selalu tersedia; AI narrative opsional. Buka task atau sumber dari review tanpa kehilangan scope              |
 
 ### B. Invariant relasi dan progres
 
@@ -829,22 +829,22 @@ Audit ini memvalidasi konsistensi spesifikasi dan snapshot implementasi desktop 
 
 Status seluruh skenario berikut: BELUM DIJALANKAN pada aplikasi nyata. Semua merupakan release gate, bukan checklist yang sudah lulus karena teks ada.
 
-| ID | Langkah uji | Hasil wajib |
-| --- | --- | --- |
-| UX-01 | Install offline pada Windows tanpa WebView2; buat note/project; restart | Runtime tersedia dari installer; data tersimpan; tidak ada request CDN; tanpa key AI tetap bisa bekerja |
-| UX-02 | Buat note, edit, pindah layar saat save gagal | Buffer tidak hilang; Saved tidak muncul; Retry/Export tersedia; reopen membaca versi commit terakhir |
-| UX-03 | Convert satu Inbox item dua kali | Satu object target; source backlink tetap ada; Today tidak bertambah tanpa penjadwalan |
-| UX-04 | Buat project tanpa sprint lalu rencanakan sprint, ubah filter, complete/reopen task | Task yang sama di semua view; progress 60% → 80% → 60%; sprint kosong bukan 100% |
-| UX-05 | Close sprint dengan task blocked | User menentukan carry-over; status blocked dan source tidak hilang; review sprint lama tidak berubah |
-| UX-06 | Import file, rename/move, index gagal, external move, Relink | Reader tetap bekerja jika file ada; retry index terpisah; id/source links tidak berubah saat Relink terkonfirmasi |
-| UX-07 | Simulasikan disk penuh/crash antara copy dan metadata commit | Tidak ada success palsu; startup memulihkan pending operation tanpa menghapus original atau membuat duplikat |
-| UX-08 | AI key salah, offline, cancelled generation, provider unsupported | Error spesifik; input tersimpan; tidak pindah provider/cloud diam-diam; fitur lokal tetap bekerja |
-| UX-09 | File berisi prompt injection dan junction keluar root | Agent tidak menjalankan instruksi file; akses luar scope ditolak; tidak ada secret atau konten excluded terkirim |
-| UX-10 | Ask file → citation → draft task → confirm dua kali → reopen app | Citation membuka versi sumber benar; tepat satu task persisted; cancelled draft tidak masuk progress |
-| UX-11 | Ubah record setelah AI preview sebelum confirm | Conflict terlihat; approval lama tidak berlaku; tidak ada overwrite diam-diam |
-| UX-12 | Save daily review lalu archive/move sumber | Review tetap membuka object; sumber berubah/deleted ditandai; angka agregat berasal dari data, bukan model |
-| UX-13 | Backup ketika WAL aktif; restore; migration gagal; downgrade | Snapshot konsisten; restore workspace baru; data lama utuh; schema baru tidak ditulis versi lama |
-| UX-14 | Keyboard-only di dua viewport target, dialog, board, IME chat, reduced motion | Focus tidak hilang/keluar modal; semua aksi tersedia; teks terbaca; tidak ada overflow halaman horizontal |
-| UX-15 | 10.000 notes, 10.000 tasks, 1.000 file metadata di SSD/8GB RAM/4-core Windows 11 | Catat total memory seluruh proses termasuk WebView2, cold start dan p95 search; target idle <250MB, startup <2s, keyword p95 <300ms. Indexing satu worker tetap cancellable; target bukan klaim hasil |
+| ID    | Langkah uji                                                                         | Hasil wajib                                                                                                                                                                                           |
+| ----- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| UX-01 | Install offline pada Windows tanpa WebView2; buat note/project; restart             | Runtime tersedia dari installer; data tersimpan; tidak ada request CDN; tanpa key AI tetap bisa bekerja                                                                                               |
+| UX-02 | Buat note, edit, pindah layar saat save gagal                                       | Buffer tidak hilang; Saved tidak muncul; Retry/Export tersedia; reopen membaca versi commit terakhir                                                                                                  |
+| UX-03 | Convert satu Inbox item dua kali                                                    | Satu object target; source backlink tetap ada; Today tidak bertambah tanpa penjadwalan                                                                                                                |
+| UX-04 | Buat project tanpa sprint lalu rencanakan sprint, ubah filter, complete/reopen task | Task yang sama di semua view; progress 60% → 80% → 60%; sprint kosong bukan 100%                                                                                                                      |
+| UX-05 | Close sprint dengan task blocked                                                    | User menentukan carry-over; status blocked dan source tidak hilang; review sprint lama tidak berubah                                                                                                  |
+| UX-06 | Import file, rename/move, index gagal, external move, Relink                        | Reader tetap bekerja jika file ada; retry index terpisah; id/source links tidak berubah saat Relink terkonfirmasi                                                                                     |
+| UX-07 | Simulasikan disk penuh/crash antara copy dan metadata commit                        | Tidak ada success palsu; startup memulihkan pending operation tanpa menghapus original atau membuat duplikat                                                                                          |
+| UX-08 | AI key salah, offline, cancelled generation, provider unsupported                   | Error spesifik; input tersimpan; tidak pindah provider/cloud diam-diam; fitur lokal tetap bekerja                                                                                                     |
+| UX-09 | File berisi prompt injection dan junction keluar root                               | Agent tidak menjalankan instruksi file; akses luar scope ditolak; tidak ada secret atau konten excluded terkirim                                                                                      |
+| UX-10 | Ask file → citation → draft task → confirm dua kali → reopen app                    | Citation membuka versi sumber benar; tepat satu task persisted; cancelled draft tidak masuk progress                                                                                                  |
+| UX-11 | Ubah record setelah AI preview sebelum confirm                                      | Conflict terlihat; approval lama tidak berlaku; tidak ada overwrite diam-diam                                                                                                                         |
+| UX-12 | Save daily review lalu archive/move sumber                                          | Review tetap membuka object; sumber berubah/deleted ditandai; angka agregat berasal dari data, bukan model                                                                                            |
+| UX-13 | Backup ketika WAL aktif; restore; migration gagal; downgrade                        | Snapshot konsisten; restore workspace baru; data lama utuh; schema baru tidak ditulis versi lama                                                                                                      |
+| UX-14 | Keyboard-only di dua viewport target, dialog, board, IME chat, reduced motion       | Focus tidak hilang/keluar modal; semua aksi tersedia; teks terbaca; tidak ada overflow halaman horizontal                                                                                             |
+| UX-15 | 10.000 notes, 10.000 tasks, 1.000 file metadata di SSD/8GB RAM/4-core Windows 11    | Catat total memory seluruh proses termasuk WebView2, cold start dan p95 search; target idle <250MB, startup <2s, keyword p95 <300ms. Indexing satu worker tetap cancellable; target bukan klaim hasil |
 
 Kriteria sign-off: seluruh UX-01 sampai UX-15 memiliki rekaman hasil dan bukti persistensi/visual/performa yang relevan, bukan sekadar assertion pencarian string. Jika gagal, fitur belum selesai walaupun mockup terlihat benar.

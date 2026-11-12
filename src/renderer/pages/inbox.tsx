@@ -4,7 +4,7 @@ import {
   Inbox as InboxIcon,
   Loader2,
   Trash2,
-  X
+  X,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/renderer/components/ui/button";
@@ -13,15 +13,15 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
 } from "@/renderer/components/ui/select";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import {
   useArchiveTask,
   useDismissTask,
+  useTasks,
   useTriageTask,
-  useTasks
 } from "@/renderer/hooks/use-tasks";
 import { formatRelative } from "@/renderer/lib/format";
 import { useUiStore } from "@/renderer/stores/ui-store";
@@ -30,7 +30,7 @@ const priorityTone: Record<string, string> = {
   urgent: "bg-rose-500/15 text-rose-300",
   high: "bg-amber-500/15 text-amber-300",
   medium: "bg-sky-500/15 text-sky-300",
-  low: "bg-secondary text-muted-foreground"
+  low: "bg-secondary text-muted-foreground",
 };
 
 /**
@@ -46,7 +46,9 @@ export function InboxPage() {
   const dismiss = useDismissTask();
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
-  const [choices, setChoices] = useState<Record<number, { project: string; sprint: string }>>({});
+  const [choices, setChoices] = useState<
+    Record<number, { project: string; sprint: string }>
+  >({});
 
   const pending = (tasks.data ?? [])
     .filter((task) => task.needsTriage)
@@ -55,10 +57,13 @@ export function InboxPage() {
   const readChoice = (id: number) =>
     choices[id] ?? { project: "none", sprint: "none" };
 
-  const updateChoice = (id: number, patch: Partial<{ project: string; sprint: string }>) => {
+  const updateChoice = (
+    id: number,
+    patch: Partial<{ project: string; sprint: string }>,
+  ) => {
     setChoices((current) => ({
       ...current,
-      [id]: { ...readChoice(id), ...patch }
+      [id]: { ...readChoice(id), ...patch },
     }));
   };
 
@@ -73,8 +78,8 @@ export function InboxPage() {
             Inbox
           </h1>
           <p className="mt-1.5 max-w-xl text-[12px] leading-6 text-muted-foreground">
-            Item di sini belum punya konteks. Pilih project dan sprint supaya task
-            masuk ke board yang tepat.
+            Item di sini belum punya konteks. Pilih project dan sprint supaya
+            task masuk ke board yang tepat.
           </p>
         </div>
         <Button
@@ -92,7 +97,9 @@ export function InboxPage() {
           <InboxIcon className="size-4" />
         </div>
         <div>
-          <p className="text-[12px] font-bold">{pending.length} item menunggu triage</p>
+          <p className="text-[12px] font-bold">
+            {pending.length} item menunggu triage
+          </p>
           <p className="text-[10.5px] text-muted-foreground">
             Task baru dari Quick add dan note yang dikonversi masuk ke sini.
           </p>
@@ -123,7 +130,9 @@ export function InboxPage() {
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <p className="truncate text-[12.5px] font-bold">{task.title}</p>
+                      <p className="truncate text-[12.5px] font-bold">
+                        {task.title}
+                      </p>
                       <span
                         className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
                           priorityTone[task.priority] ?? priorityTone.low
@@ -138,7 +147,8 @@ export function InboxPage() {
                       </p>
                     ) : null}
                     <p className="mt-1 text-[9.5px] text-muted-foreground">
-                      {task.status.replace("_", " ")} · {formatRelative(task.updatedAt)}
+                      {task.status.replace("_", " ")} ·{" "}
+                      {formatRelative(task.updatedAt)}
                     </p>
                   </div>
 
@@ -169,7 +179,9 @@ export function InboxPage() {
                     </p>
                     <Select
                       value={choice.project}
-                      onValueChange={(value) => updateChoice(task.id, { project: value })}
+                      onValueChange={(value) =>
+                        updateChoice(task.id, { project: value })
+                      }
                     >
                       <SelectTrigger className="h-8 text-[11px]">
                         <SelectValue />
@@ -177,7 +189,10 @@ export function InboxPage() {
                       <SelectContent>
                         <SelectItem value="none">Tanpa project</SelectItem>
                         {projects.data?.map((project) => (
-                          <SelectItem key={project.id} value={String(project.id)}>
+                          <SelectItem
+                            key={project.id}
+                            value={String(project.id)}
+                          >
                             {project.name}
                           </SelectItem>
                         ))}
@@ -191,7 +206,9 @@ export function InboxPage() {
                     </p>
                     <Select
                       value={choice.sprint}
-                      onValueChange={(value) => updateChoice(task.id, { sprint: value })}
+                      onValueChange={(value) =>
+                        updateChoice(task.id, { sprint: value })
+                      }
                     >
                       <SelectTrigger className="h-8 text-[11px]">
                         <SelectValue />
@@ -215,9 +232,13 @@ export function InboxPage() {
                       triage.mutate({
                         id: task.id,
                         projectId:
-                          choice.project === "none" ? null : Number(choice.project),
+                          choice.project === "none"
+                            ? null
+                            : Number(choice.project),
                         sprintId:
-                          choice.sprint === "none" ? null : Number(choice.sprint)
+                          choice.sprint === "none"
+                            ? null
+                            : Number(choice.sprint),
                       })
                     }
                   >
@@ -236,8 +257,8 @@ export function InboxPage() {
       )}
 
       <p className="text-[10px] text-muted-foreground">
-        Arsipkan → status cancelled dan bisa dipulihkan dari Archive. Buang → hanya
-        mengisi dismissed_at, task tetap ada di board.
+        Arsipkan → status cancelled dan bisa dipulihkan dari Archive. Buang →
+        hanya mengisi dismissed_at, task tetap ada di board.
       </p>
     </div>
   );

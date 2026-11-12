@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AppError, call, callParsed, isDesktop } from "@/renderer/lib/ipc/client";
+import {
+  AppError,
+  call,
+  callParsed,
+  isDesktop,
+} from "@/renderer/lib/ipc/client";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
@@ -9,7 +14,7 @@ function setDesktop(active: boolean) {
   if (active) {
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       value: {},
-      configurable: true
+      configurable: true,
     });
     return;
   }
@@ -35,7 +40,7 @@ describe("call", () => {
     invokeMock.mockResolvedValue({ ok: true });
 
     const result = await call<{ ok: boolean }>("create_note", {
-      title: "Judul"
+      title: "Judul",
     });
 
     expect(result).toEqual({ ok: true });
@@ -50,7 +55,7 @@ describe("call", () => {
     await expect(failure).rejects.toBeInstanceOf(AppError);
     await expect(failure).rejects.toMatchObject({
       message: "Unsupported provider type",
-      command: "save_provider_settings"
+      command: "save_provider_settings",
     });
   });
 
@@ -59,7 +64,7 @@ describe("call", () => {
 
     await expect(call("list_notes")).rejects.toMatchObject({
       name: "AppError",
-      command: "list_notes"
+      command: "list_notes",
     });
     expect(invokeMock).not.toHaveBeenCalled();
   });
@@ -72,7 +77,7 @@ describe("callParsed", () => {
     const result = await callParsed(
       "get_note",
       (value) => (value as { title: string }).title,
-      { noteId: 1 }
+      { noteId: 1 },
     );
 
     expect(result).toBe("Catatan");

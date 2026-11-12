@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  type MediaAction,
   mediaControl,
   mediaNowPlaying,
-  type MediaAction
 } from "@/renderer/lib/ipc/integrations";
 
 export const mediaKeys = {
-  nowPlaying: ["media", "now-playing"] as const
+  nowPlaying: ["media", "now-playing"] as const,
 };
 
 /**
@@ -19,7 +19,7 @@ export function useNowPlaying(enabled = true) {
     queryFn: mediaNowPlaying,
     refetchInterval: enabled ? 3000 : false,
     retry: false,
-    enabled
+    enabled,
   });
 }
 
@@ -32,6 +32,6 @@ export function useMediaControl() {
       window.setTimeout(() => {
         queryClient.invalidateQueries({ queryKey: mediaKeys.nowPlaying });
       }, 400);
-    }
+    },
   });
 }

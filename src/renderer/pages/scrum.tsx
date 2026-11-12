@@ -5,7 +5,7 @@ import {
   FolderPlus,
   Loader2,
   Plus,
-  Target
+  Target,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Badge } from "@/renderer/components/ui/badge";
@@ -17,7 +17,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger
+  DialogTrigger,
 } from "@/renderer/components/ui/dialog";
 import { Input } from "@/renderer/components/ui/input";
 import { Label } from "@/renderer/components/ui/label";
@@ -26,7 +26,7 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
 } from "@/renderer/components/ui/select";
 import { Textarea } from "@/renderer/components/ui/textarea";
 import { useCreateProject, useProjects } from "@/renderer/hooks/use-projects";
@@ -34,7 +34,7 @@ import { useCreateSprint, useSprints } from "@/renderer/hooks/use-sprints";
 import {
   useSetTaskSprint,
   useSetTaskStatus,
-  useTasks
+  useTasks,
 } from "@/renderer/hooks/use-tasks";
 import type { TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
@@ -44,14 +44,14 @@ const columns: Array<{ status: TaskStatus; label: string; tone: string }> = [
   { status: "todo", label: "Todo", tone: "bg-sky-400" },
   { status: "in_progress", label: "In progress", tone: "bg-amber-400" },
   { status: "blocked", label: "Blocked", tone: "bg-rose-400" },
-  { status: "done", label: "Done", tone: "bg-emerald-400" }
+  { status: "done", label: "Done", tone: "bg-emerald-400" },
 ];
 
 const priorityTone: Record<string, string> = {
   urgent: "bg-rose-500/15 text-rose-300",
   high: "bg-amber-500/15 text-amber-300",
   medium: "bg-sky-500/15 text-sky-300",
-  low: "bg-secondary text-muted-foreground"
+  low: "bg-secondary text-muted-foreground",
 };
 
 /**
@@ -63,7 +63,7 @@ const allowed: Record<TaskStatus, TaskStatus[]> = {
   in_progress: ["done", "blocked", "cancelled"],
   blocked: ["in_progress", "todo", "cancelled"],
   done: ["todo"],
-  cancelled: ["todo"]
+  cancelled: ["todo"],
 };
 
 export function ScrumPage() {
@@ -82,7 +82,7 @@ export function ScrumPage() {
   const [sprintForm, setSprintForm] = useState({
     name: "",
     goal: "",
-    projectId: "none"
+    projectId: "none",
   });
   const [projectForm, setProjectForm] = useState({ name: "", description: "" });
 
@@ -93,16 +93,16 @@ export function ScrumPage() {
           ? true
           : sprintFilter === "none"
             ? task.sprintId === null
-            : task.sprintId === Number(sprintFilter)
+            : task.sprintId === Number(sprintFilter),
       ),
-    [tasks.data, sprintFilter]
+    [tasks.data, sprintFilter],
   );
 
   const total = scoped.filter((task) => task.status !== "cancelled").length;
   const done = scoped.filter((task) => task.status === "done").length;
   const percent = total ? Math.round((done / total) * 100) : 0;
   const currentSprint = (sprints.data ?? []).find(
-    (sprint) => sprint.id === Number(sprintFilter)
+    (sprint) => sprint.id === Number(sprintFilter),
   );
 
   const submitSprint = async () => {
@@ -110,7 +110,8 @@ export function ScrumPage() {
     await createSprint.mutateAsync({
       name: sprintForm.name.trim(),
       goal: sprintForm.goal.trim(),
-      projectId: sprintForm.projectId === "none" ? null : Number(sprintForm.projectId)
+      projectId:
+        sprintForm.projectId === "none" ? null : Number(sprintForm.projectId),
     });
     setSprintForm({ name: "", goal: "", projectId: "none" });
     setSprintOpen(false);
@@ -120,7 +121,7 @@ export function ScrumPage() {
     if (!projectForm.name.trim()) return;
     await createProject.mutateAsync({
       name: projectForm.name.trim(),
-      description: projectForm.description.trim()
+      description: projectForm.description.trim(),
     });
     setProjectForm({ name: "", description: "" });
     setProjectOpen(false);
@@ -251,7 +252,10 @@ export function ScrumPage() {
                     id="project-name"
                     value={projectForm.name}
                     onChange={(event) =>
-                      setProjectForm({ ...projectForm, name: event.target.value })
+                      setProjectForm({
+                        ...projectForm,
+                        name: event.target.value,
+                      })
                     }
                     placeholder="Vestra mobile"
                   />
@@ -262,7 +266,10 @@ export function ScrumPage() {
                     id="project-desc"
                     value={projectForm.description}
                     onChange={(event) =>
-                      setProjectForm({ ...projectForm, description: event.target.value })
+                      setProjectForm({
+                        ...projectForm,
+                        description: event.target.value,
+                      })
                     }
                     placeholder="Ruang lingkup singkat…"
                   />
@@ -339,7 +346,7 @@ export function ScrumPage() {
                 ) : (
                   items.map((task) => {
                     const project = (projects.data ?? []).find(
-                      (item) => item.id === task.projectId
+                      (item) => item.id === task.projectId,
                     );
                     return (
                       <article
@@ -353,7 +360,7 @@ export function ScrumPage() {
                           <span
                             className={cn(
                               "shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold",
-                              priorityTone[task.priority] ?? priorityTone.low
+                              priorityTone[task.priority] ?? priorityTone.low,
                             )}
                           >
                             {task.priority}
@@ -368,7 +375,10 @@ export function ScrumPage() {
 
                         <div className="mt-2 flex flex-wrap items-center gap-1">
                           {task.needsTriage ? (
-                            <Badge variant="outline" className="h-4 text-[8.5px]">
+                            <Badge
+                              variant="outline"
+                              className="h-4 text-[8.5px]"
+                            >
                               Inbox
                             </Badge>
                           ) : null}
@@ -387,7 +397,10 @@ export function ScrumPage() {
                                 key={next}
                                 type="button"
                                 onClick={() =>
-                                  setStatus.mutate({ id: task.id, nextStatus: next })
+                                  setStatus.mutate({
+                                    id: task.id,
+                                    nextStatus: next,
+                                  })
                                 }
                                 className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                               >
@@ -399,11 +412,14 @@ export function ScrumPage() {
 
                         {sprints.data?.length ? (
                           <Select
-                            value={task.sprintId ? String(task.sprintId) : "none"}
+                            value={
+                              task.sprintId ? String(task.sprintId) : "none"
+                            }
                             onValueChange={(value) =>
                               setSprint.mutate({
                                 id: task.id,
-                                sprintId: value === "none" ? null : Number(value)
+                                sprintId:
+                                  value === "none" ? null : Number(value),
                               })
                             }
                           >
@@ -413,7 +429,10 @@ export function ScrumPage() {
                             <SelectContent>
                               <SelectItem value="none">Tanpa sprint</SelectItem>
                               {sprints.data?.map((sprint) => (
-                                <SelectItem key={sprint.id} value={String(sprint.id)}>
+                                <SelectItem
+                                  key={sprint.id}
+                                  value={String(sprint.id)}
+                                >
                                   {sprint.name}
                                 </SelectItem>
                               ))}
@@ -432,8 +451,8 @@ export function ScrumPage() {
 
       <footer className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
         <CircleDot className="size-3" />
-        Transisi status divalidasi backend: todo → in_progress → done, dan done hanya
-        bisa dibuka ke todo.
+        Transisi status divalidasi backend: todo → in_progress → done, dan done
+        hanya bisa dibuka ke todo.
       </footer>
     </div>
   );

@@ -1,10 +1,10 @@
 import { call, callParsed } from "./client";
 import {
   type FileAsset,
-  fileAssetSchema,
   type FilePreview,
+  fileAssetSchema,
   filePreviewSchema,
-  filesSchema
+  filesSchema,
 } from "./schemas";
 
 export const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
@@ -17,7 +17,7 @@ export function previewFileAsset(id: number): Promise<FilePreview> {
   return callParsed(
     "preview_file_asset",
     (value) => filePreviewSchema.parse(value),
-    { fileId: id }
+    { fileId: id },
   );
 }
 
@@ -29,12 +29,12 @@ export function openFileAsset(id: number): Promise<string> {
 /** Mendaftarkan file yang sudah ada di disk tanpa menyalin byte ke renderer. */
 export function registerFileAsset(
   sourcePath: string,
-  folder: string
+  folder: string,
 ): Promise<FileAsset> {
   return callParsed(
     "register_file_asset",
     (value) => fileAssetSchema.parse(value),
-    { sourcePath, folder }
+    { sourcePath, folder },
   );
 }
 
@@ -46,25 +46,25 @@ export function importFileBytes(
   name: string,
   mimeType: string,
   bytes: number[],
-  folder: string
+  folder: string,
 ): Promise<FileAsset> {
   if (bytes.length > MAX_IMPORT_BYTES) {
     return Promise.reject(
-      new Error(`${name} melebihi batas 50 MB dan tidak diimpor.`)
+      new Error(`${name} melebihi batas 50 MB dan tidak diimpor.`),
     );
   }
 
   return callParsed(
     "import_file_bytes",
     (value) => fileAssetSchema.parse(value),
-    { name, mimeType, bytes, folder }
+    { name, mimeType, bytes, folder },
   );
 }
 
 /** Membaca `File` dari input/drag-drop lalu mengimpornya sebagai array byte. */
 export async function importFile(
   file: File,
-  folder: string
+  folder: string,
 ): Promise<FileAsset> {
   if (file.size > MAX_IMPORT_BYTES) {
     throw new Error(`${file.name} melebihi batas 50 MB dan tidak diimpor.`);

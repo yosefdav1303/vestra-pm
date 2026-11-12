@@ -1,6 +1,10 @@
-import { getCurrentWebviewWindow, WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LogicalSize } from "@tauri-apps/api/dpi";
 import { emit } from "@tauri-apps/api/event";
+import {
+  getCurrentWebviewWindow,
+  WebviewWindow,
+} from "@tauri-apps/api/webviewWindow";
 import {
   ArrowUpRight,
   ChevronDown,
@@ -11,15 +15,14 @@ import {
   Play,
   Search,
   SkipBack,
-  SkipForward
+  SkipForward,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
-import { searchWorkspace } from "@/renderer/lib/ipc/search";
-import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { useMediaControl, useNowPlaying } from "@/renderer/hooks/use-media";
+import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
+import type { SearchHit } from "@/renderer/lib/ipc/schemas";
+import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import { cn } from "@/renderer/lib/utils";
 import "./styles/globals.css";
 import "./styles/notch.css";
@@ -28,13 +31,13 @@ const COLLAPSED = 46;
 const EXPANDED = 312;
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } }
+  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
 
 function clock(): string {
   return new Date().toLocaleTimeString("id-ID", {
     hour: "2-digit",
-    minute: "2-digit"
+    minute: "2-digit",
   });
 }
 
@@ -117,17 +120,26 @@ function NotchApp() {
   }, [media?.title]);
 
   return (
+    // Hover adalah interaksi utama notch; seluruh kontrol di dalamnya sudah
+    // button/input sungguhan dengan gaya fokus sendiri.
+    // biome-ignore lint/a11y/noStaticElementInteractions: overlay pointer-driven, bukan elemen interaktif
     <div
       className={cn("notch-shell", expanded && "notch-shell--open")}
       onMouseEnter={() => setExpanded(true)}
       onMouseLeave={() => setExpanded(false)}
     >
       <div className="notch-bar" data-tauri-drag-region>
-        <div className="notch-art" style={{ background: accent }} data-tauri-drag-region>
+        <div
+          className="notch-art"
+          style={{ background: accent }}
+          data-tauri-drag-region
+        >
           {media ? (
             <Music4 className="size-3.5 text-white/90" />
           ) : (
-            <span className="font-display text-[11px] font-extrabold text-white/90">V</span>
+            <span className="font-display text-[11px] font-extrabold text-white/90">
+              V
+            </span>
           )}
         </div>
 
@@ -200,7 +212,10 @@ function NotchApp() {
 
       {media ? (
         <div className="notch-progress">
-          <div className="notch-progress-fill" style={{ width: `${progress(media)}%` }} />
+          <div
+            className="notch-progress-fill"
+            style={{ width: `${progress(media)}%` }}
+          />
         </div>
       ) : null}
 
@@ -262,8 +277,8 @@ function NotchApp() {
             </div>
           ) : (
             <p className="px-1 text-[10.5px] leading-5 text-white/45">
-              Putar musik di Spotify, lalu kontrol playback-nya dari sini. Vestra
-              membaca sesi media Windows (SMTC), tanpa login Spotify.
+              Putar musik di Spotify, lalu kontrol playback-nya dari sini.
+              Vestra membaca sesi media Windows (SMTC), tanpa login Spotify.
             </p>
           )}
 
@@ -275,7 +290,9 @@ function NotchApp() {
               placeholder="Cari workspace…"
               className="w-full bg-transparent text-[11.5px] text-white outline-none placeholder:text-white/30"
             />
-            {searching ? <Loader2 className="size-3 animate-spin text-white/40" /> : null}
+            {searching ? (
+              <Loader2 className="size-3 animate-spin text-white/40" />
+            ) : null}
           </div>
 
           <div className="notch-results">
@@ -301,7 +318,7 @@ function NotchApp() {
                           ? "/files"
                           : hit.entityType === "task"
                             ? "/scrum"
-                            : "/overview"
+                            : "/overview",
                     )
                   }
                 >
@@ -323,10 +340,11 @@ function NotchApp() {
 }
 
 const container = document.getElementById("notch-root");
-if (!container) throw new Error("Elemen #notch-root tidak ditemukan di notch.html");
+if (!container)
+  throw new Error("Elemen #notch-root tidak ditemukan di notch.html");
 
 createRoot(container).render(
   <QueryClientProvider client={queryClient}>
     <NotchApp />
-  </QueryClientProvider>
+  </QueryClientProvider>,
 );

@@ -6,6 +6,6 @@ import { queryKeys } from "@/renderer/lib/query/keys";
 export function useWorkspace() {
   return useQuery({
     queryKey: queryKeys.workspace,
-    queryFn: bootstrapWorkspace
+    queryFn: bootstrapWorkspace,
   });
 }

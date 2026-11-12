@@ -5,7 +5,7 @@ import {
   Settings2,
   Sparkles,
   SquareCheckBig,
-  User
+  User,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -17,14 +17,15 @@ import {
   callProvider,
   keywords,
   localAnswer,
-  providerReady
+  providerReady,
 } from "@/renderer/lib/assistant";
-import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
+import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 type Message = {
+  id: number;
   role: "user" | "assistant";
   text: string;
   sources?: SearchHit[];
@@ -34,7 +35,7 @@ const suggestions = [
   "Apa keputusan terakhir soal arsitektur?",
   "Task apa yang masih blocked?",
   "Ringkas note riset terbaru",
-  "File apa yang terkait sprint ini?"
+  "File apa yang terkait sprint ini?",
 ];
 
 export function AssistantPage() {
@@ -48,6 +49,7 @@ export function AssistantPage() {
   const [question, setQuestion] = useState(seed);
   const [busy, setBusy] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const nextMessageId = useRef(1);
 
   const ready = providerReady(provider.data ?? null, apiKey);
 
@@ -71,7 +73,10 @@ export function AssistantPage() {
 
     setSeed("");
     setQuestion("");
-    setMessages((current) => [...current, { role: "user", text: trimmed }]);
+    setMessages((current) => [
+      ...current,
+      { id: nextMessageId.current++, role: "user", text: trimmed },
+    ]);
     setBusy(true);
 
     try {
@@ -83,24 +88,30 @@ export function AssistantPage() {
 
       setMessages((current) => [
         ...current,
-        { role: "assistant", text: answer, sources: hits }
+        {
+          id: nextMessageId.current++,
+          role: "assistant",
+          text: answer,
+          sources: hits,
+        },
       ]);
     } catch (error) {
       setMessages((current) => [
         ...current,
         {
+          id: nextMessageId.current++,
           role: "assistant",
           text: `Gagal menjawab: ${
             error instanceof Error ? error.message : String(error)
-          }`
-        }
+          }`,
+        },
       ]);
     } finally {
       setBusy(false);
       requestAnimationFrame(() => {
         scroller.current?.scrollTo({
           top: scroller.current.scrollHeight,
-          behavior: "smooth"
+          behavior: "smooth",
         });
       });
     }
@@ -117,8 +128,9 @@ export function AssistantPage() {
             Assistant
           </h1>
           <p className="mt-1.5 max-w-2xl text-[12px] leading-6 text-muted-foreground">
-            Jawaban dibangun dari hasil <span className="font-bold">search_workspace</span>.
-            Tanpa provider, assistant hanya merangkum sumber lokal dan tidak mengarang.
+            Jawaban dibangun dari hasil{" "}
+            <span className="font-bold">search_workspace</span>. Tanpa provider,
+            assistant hanya merangkum sumber lokal dan tidak mengarang.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -127,7 +139,7 @@ export function AssistantPage() {
               "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold",
               ready
                 ? "bg-emerald-500/15 text-emerald-300"
-                : "bg-secondary text-muted-foreground"
+                : "bg-secondary text-muted-foreground",
             )}
           >
             <Sparkles className="size-3" />
@@ -135,7 +147,12 @@ export function AssistantPage() {
               ? `${provider.data?.name ?? "Provider"} aktif`
               : "Mode lokal"}
           </span>
-          <Button asChild variant="outline" size="sm" className="h-9 text-[11.5px]">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-9 text-[11.5px]"
+          >
             <Link to="/settings">
               <Settings2 className="size-3.5" /> Provider
             </Link>
@@ -144,13 +161,18 @@ export function AssistantPage() {
       </header>
 
       <section className="flex min-h-[420px] flex-col rounded-xl border border-border/70 bg-card/40">
-        <div ref={scroller} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        <div
+          ref={scroller}
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+        >
           {messages.length === 0 ? (
             <div className="grid gap-3">
               <div className="rounded-[12px] border border-border/60 bg-background/50 p-4">
                 <div className="flex items-center gap-2">
                   <Bot className="size-4 text-muted-foreground" />
-                  <p className="text-[12px] font-bold">Tanya soal workspace kamu</p>
+                  <p className="text-[12px] font-bold">
+                    Tanya soal workspace kamu
+                  </p>
                 </div>
                 <p className="mt-1.5 max-w-lg text-[11.5px] leading-6 text-muted-foreground">
                   {ready
@@ -173,12 +195,12 @@ export function AssistantPage() {
               </div>
             </div>
           ) : (
-            messages.map((message, index) => (
+            messages.map((message) => (
               <div
-                key={index}
+                key={message.id}
                 className={cn(
                   "flex gap-2.5",
-                  message.role === "user" ? "justify-end" : "justify-start"
+                  message.role === "user" ? "justify-end" : "justify-start",
                 )}
               >
                 {message.role === "assistant" ? (
@@ -192,7 +214,7 @@ export function AssistantPage() {
                     "max-w-[85%] rounded-[12px] px-3 py-2.5",
                     message.role === "user"
                       ? "bg-foreground text-background"
-                      : "border border-border/60 bg-background/60"
+                      : "border border-border/60 bg-background/60",
                   )}
                 >
                   <pre className="whitespace-pre-wrap font-sans text-[12px] leading-6">
@@ -230,11 +252,12 @@ export function AssistantPage() {
                             title: `Tindak lanjut: ${
                               message.sources?.[0]?.title ?? "sumber workspace"
                             }`,
-                            description: buildContext(message.sources ?? [])
+                            description: buildContext(message.sources ?? []),
                           })
                         }
                       >
-                        <SquareCheckBig className="size-3" /> Draft task dari sumber
+                        <SquareCheckBig className="size-3" /> Draft task dari
+                        sumber
                       </Button>
                     </div>
                   ) : null}
@@ -286,8 +309,8 @@ export function AssistantPage() {
             </Button>
           </div>
           <p className="mt-1.5 text-[9.5px] text-muted-foreground">
-            Enter mengirim, Shift+Enter menambah baris. Assistant tidak pernah menulis
-            ke database tanpa kamu menekan submit di dialog task.
+            Enter mengirim, Shift+Enter menambah baris. Assistant tidak pernah
+            menulis ke database tanpa kamu menekan submit di dialog task.
           </p>
         </div>
       </section>

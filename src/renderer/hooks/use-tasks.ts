@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import type { TaskStatus } from "@/renderer/lib/ipc/schemas";
 import {
   archiveTask,
   createTask,
@@ -8,16 +9,15 @@ import {
   restoreTask,
   setTaskSprint,
   setTaskStatus,
+  type TaskInput,
   triageTask,
-  type TaskInput
 } from "@/renderer/lib/ipc/tasks";
-import type { TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { queryKeys } from "@/renderer/lib/query/keys";
 
 export function useTasks() {
   return useQuery({
     queryKey: queryKeys.tasks,
-    queryFn: listTasks
+    queryFn: listTasks,
   });
 }
 
@@ -30,7 +30,7 @@ export function useCreateTask() {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success(`Task "${task.title}" dibuat`);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -38,17 +38,12 @@ export function useSetTaskStatus() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({
-      id,
-      nextStatus
-    }: {
-      id: number;
-      nextStatus: TaskStatus;
-    }) => setTaskStatus(id, nextStatus),
+    mutationFn: ({ id, nextStatus }: { id: number; nextStatus: TaskStatus }) =>
+      setTaskStatus(id, nextStatus),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -56,19 +51,14 @@ export function useSetTaskSprint() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({
-      id,
-      sprintId
-    }: {
-      id: number;
-      sprintId: number | null;
-    }) => setTaskSprint(id, sprintId),
+    mutationFn: ({ id, sprintId }: { id: number; sprintId: number | null }) =>
+      setTaskSprint(id, sprintId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       queryClient.invalidateQueries({ queryKey: queryKeys.sprints });
       toast.success("Sprint task diperbarui");
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -79,7 +69,7 @@ export function useTriageTask() {
     mutationFn: ({
       id,
       projectId,
-      sprintId
+      sprintId,
     }: {
       id: number;
       projectId: number | null;
@@ -89,7 +79,7 @@ export function useTriageTask() {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success("Task di-triage");
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -102,7 +92,7 @@ export function useArchiveTask() {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success("Task diarsipkan");
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -115,7 +105,7 @@ export function useDismissTask() {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success("Task dibatalkan");
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -128,6 +118,6 @@ export function useRestoreTask() {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success("Task dipulihkan");
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }

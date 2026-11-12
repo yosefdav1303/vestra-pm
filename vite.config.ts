@@ -10,8 +10,8 @@ export default defineConfig({
   clearScreen: false,
   resolve: {
     alias: {
-      "@": fileURLToPath(new URL("./src", import.meta.url))
-    }
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+    },
   },
   server: {
     port: 1420,
@@ -19,8 +19,8 @@ export default defineConfig({
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
     watch: {
-      ignored: ["**/src-tauri/**", "**/legacy/**"]
-    }
+      ignored: ["**/src-tauri/**", "**/legacy/**"],
+    },
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {
@@ -30,8 +30,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
-        notch: fileURLToPath(new URL("./notch.html", import.meta.url))
-      }
-    }
-  }
+        notch: fileURLToPath(new URL("./notch.html", import.meta.url)),
+      },
+    },
+  },
 });

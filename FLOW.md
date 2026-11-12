@@ -72,30 +72,30 @@ Konsekuensi yang perlu diingat saat mengubah UI:
 
 ## 3. Layar → perintah IPC
 
-| Layar / aksi | Perintah `invoke` | Efek di database |
-|---|---|---|
-| Startup | `bootstrap_workspace` | buka DB + migrasi + folder workspace |
-| Semua layar | `list_notes`, `list_tasks`, `list_projects`, `list_sprints`, `list_file_assets` | baca |
-| Notes — buat | `create_note` | `INSERT notes` |
-| Notes — edit | `update_note` | `UPDATE notes` |
-| Notes — arsip | `archive_note` | `UPDATE notes.folder = 'Archive'` |
-| Notes — hapus | `delete_note` | `DELETE notes` |
-| Notes — jadi task | `convert_note_to_task` | `INSERT tasks (needs_triage=1, source_note_id)` |
-| Notes — proyek | `create_project` | `INSERT projects` |
-| Scrum — sprint | `create_sprint` | `INSERT sprints` |
-| Scrum — status | `set_task_status` | `UPDATE tasks.status` + `completed_at` |
-| Quick add — task | `create_task` | `INSERT tasks (status='todo', needs_triage=1)` |
-| Inbox — rapikan | `triage_task` | `UPDATE tasks SET project_id, sprint_id, needs_triage=0` |
-| Inbox — arsip | `archive_task` | `UPDATE tasks SET status='cancelled', needs_triage=0` |
-| Inbox — buang | `dismiss_task` | `dismissed_at` diisi |
-| Archive — pulihkan | `restore_task` | `status='todo', needs_triage=1, dismissed_at=NULL` |
-| Files — impor | `import_file_bytes` | salin byte ke folder + `INSERT file_assets` (maks 50 MB) |
-| Files — pratinjau | `preview_file_asset` | baca file, ambil teks maks 256 KB |
-| Files — buka | `open_file_asset` | buka dengan aplikasi default Windows |
-| Search | `search_workspace` | query lintas notes/tasks/files/projects |
-| Settings — simpan | `save_provider_settings` | `INSERT/UPDATE settings` (tanpa API key) |
-| Settings — storage | `export_workspace_backup`, `export_workspace_copy`, `check_workspace_integrity`, `restore_workspace_backup`, `open_workspace_folder` | file di `Exports/` |
-| Assistant | `get_provider_settings` lalu HTTP ke provider | tidak menulis ke DB |
+| Layar / aksi       | Perintah `invoke`                                                                                                                    | Efek di database                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Startup            | `bootstrap_workspace`                                                                                                                | buka DB + migrasi + folder workspace                     |
+| Semua layar        | `list_notes`, `list_tasks`, `list_projects`, `list_sprints`, `list_file_assets`                                                      | baca                                                     |
+| Notes — buat       | `create_note`                                                                                                                        | `INSERT notes`                                           |
+| Notes — edit       | `update_note`                                                                                                                        | `UPDATE notes`                                           |
+| Notes — arsip      | `archive_note`                                                                                                                       | `UPDATE notes.folder = 'Archive'`                        |
+| Notes — hapus      | `delete_note`                                                                                                                        | `DELETE notes`                                           |
+| Notes — jadi task  | `convert_note_to_task`                                                                                                               | `INSERT tasks (needs_triage=1, source_note_id)`          |
+| Notes — proyek     | `create_project`                                                                                                                     | `INSERT projects`                                        |
+| Scrum — sprint     | `create_sprint`                                                                                                                      | `INSERT sprints`                                         |
+| Scrum — status     | `set_task_status`                                                                                                                    | `UPDATE tasks.status` + `completed_at`                   |
+| Quick add — task   | `create_task`                                                                                                                        | `INSERT tasks (status='todo', needs_triage=1)`           |
+| Inbox — rapikan    | `triage_task`                                                                                                                        | `UPDATE tasks SET project_id, sprint_id, needs_triage=0` |
+| Inbox — arsip      | `archive_task`                                                                                                                       | `UPDATE tasks SET status='cancelled', needs_triage=0`    |
+| Inbox — buang      | `dismiss_task`                                                                                                                       | `dismissed_at` diisi                                     |
+| Archive — pulihkan | `restore_task`                                                                                                                       | `status='todo', needs_triage=1, dismissed_at=NULL`       |
+| Files — impor      | `import_file_bytes`                                                                                                                  | salin byte ke folder + `INSERT file_assets` (maks 50 MB) |
+| Files — pratinjau  | `preview_file_asset`                                                                                                                 | baca file, ambil teks maks 256 KB                        |
+| Files — buka       | `open_file_asset`                                                                                                                    | buka dengan aplikasi default Windows                     |
+| Search             | `search_workspace`                                                                                                                   | query lintas notes/tasks/files/projects                  |
+| Settings — simpan  | `save_provider_settings`                                                                                                             | `INSERT/UPDATE settings` (tanpa API key)                 |
+| Settings — storage | `export_workspace_backup`, `export_workspace_copy`, `check_workspace_integrity`, `restore_workspace_backup`, `open_workspace_folder` | file di `Exports/`                                       |
+| Assistant          | `get_provider_settings` lalu HTTP ke provider                                                                                        | tidak menulis ke DB                                      |
 
 Perintah yang ada di backend tetapi **tidak dipanggil renderer**: `set_task_sprint`, `register_file_asset`.
 
@@ -289,13 +289,13 @@ Workspace aktif **tidak pernah** ditimpa oleh restore. Lokasi data: `<app data W
 
 Bagian ini melengkapi flow di atas; semuanya berasal dari kode, bukan asumsi.
 
-| Temuan | Bukti | Dampak |
-|---|---|---|
-| Inbox menaruh task ke `state.projects[0]` dan `state.activeSprint`, bukan pilihan pengguna | `desktop-runtime.js` handler `triage_task` | Triage tidak sesuai PRD 7.3 — pengguna tidak memilih project/sprint |
-| `set_task_sprint` tidak dipanggil renderer | hanya ada di `lib.rs` | Memindah task antar sprint belum ada jalurnya di UI |
-| `register_file_asset` tidak dipanggil renderer | hanya ada di `lib.rs` | Impor hanya lewat byte upload, bukan path |
-| Isi file tidak diindeks; pratinjau dibaca saat diminta | `preview_file_asset`, `MAX_PREVIEW_BYTES` | Pencarian tidak menemukan isi dokumen |
-| Tidak ada streaming jawaban provider | `callProvider` non-streaming | UX assistant menunggu respons penuh |
-| Tidak ada OS credential vault | `save_provider_settings` tanpa field key | Key hilang setiap restart |
-| Modul `Projects` di PRD tidak punya layar sendiri | nav hanya overview/notes/scrum/files/assistant/inbox/archive/settings | Project hanya bisa dibuat, belum ada halaman detail |
-| Note di Archive tidak bisa di-restore dari UI | `openRuntimeView("archive")` hanya menambah tombol Restore untuk `entry.task` | Satu-satunya jalan keluar adalah `update_note` dengan folder lain |
+| Temuan                                                                                     | Bukti                                                                         | Dampak                                                              |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Inbox menaruh task ke `state.projects[0]` dan `state.activeSprint`, bukan pilihan pengguna | `desktop-runtime.js` handler `triage_task`                                    | Triage tidak sesuai PRD 7.3 — pengguna tidak memilih project/sprint |
+| `set_task_sprint` tidak dipanggil renderer                                                 | hanya ada di `lib.rs`                                                         | Memindah task antar sprint belum ada jalurnya di UI                 |
+| `register_file_asset` tidak dipanggil renderer                                             | hanya ada di `lib.rs`                                                         | Impor hanya lewat byte upload, bukan path                           |
+| Isi file tidak diindeks; pratinjau dibaca saat diminta                                     | `preview_file_asset`, `MAX_PREVIEW_BYTES`                                     | Pencarian tidak menemukan isi dokumen                               |
+| Tidak ada streaming jawaban provider                                                       | `callProvider` non-streaming                                                  | UX assistant menunggu respons penuh                                 |
+| Tidak ada OS credential vault                                                              | `save_provider_settings` tanpa field key                                      | Key hilang setiap restart                                           |
+| Modul `Projects` di PRD tidak punya layar sendiri                                          | nav hanya overview/notes/scrum/files/assistant/inbox/archive/settings         | Project hanya bisa dibuat, belum ada halaman detail                 |
+| Note di Archive tidak bisa di-restore dari UI                                              | `openRuntimeView("archive")` hanya menambah tombol Restore untuk `entry.task` | Satu-satunya jalan keluar adalah `update_note` dengan folder lain   |

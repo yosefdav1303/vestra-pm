@@ -4,7 +4,7 @@ import {
   noteSchema,
   notesSchema,
   type Task,
-  taskSchema
+  taskSchema,
 } from "./schemas";
 
 export type NoteInput = {
@@ -23,22 +23,16 @@ export function createNote(input: NoteInput): Promise<Note> {
 }
 
 export function updateNote(id: number, input: NoteInput): Promise<Note> {
-  return callParsed(
-    "update_note",
-    (value) => noteSchema.parse(value),
-    {
-      noteId: id,
-      ...input
-    }
-  );
+  return callParsed("update_note", (value) => noteSchema.parse(value), {
+    noteId: id,
+    ...input,
+  });
 }
 
 export function archiveNote(id: number): Promise<Note> {
-  return callParsed(
-    "archive_note",
-    (value) => noteSchema.parse(value),
-    { noteId: id }
-  );
+  return callParsed("archive_note", (value) => noteSchema.parse(value), {
+    noteId: id,
+  });
 }
 
 export function deleteNote(id: number): Promise<void> {
@@ -49,6 +43,6 @@ export function convertNoteToTask(id: number): Promise<Task> {
   return callParsed(
     "convert_note_to_task",
     (value) => taskSchema.parse(value),
-    { noteId: id }
+    { noteId: id },
   );
 }

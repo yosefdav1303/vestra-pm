@@ -1,18 +1,26 @@
-import { Bell, ChevronsUpDown, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
-import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import {
+  Bell,
+  ChevronsUpDown,
+  MonitorPlay,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { navGroups, navItems, pageTitles } from "@/renderer/app/nav";
+import { CommandPalette } from "@/renderer/components/app/command-palette";
+import { QuickAdd } from "@/renderer/components/app/quick-add";
 import { Button } from "@/renderer/components/ui/button";
-import { cn } from "@/renderer/lib/utils";
 import { useNotes } from "@/renderer/hooks/use-notes";
 import { useTasks } from "@/renderer/hooks/use-tasks";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
 import { toggleNotchWindow } from "@/renderer/lib/notch-window";
+import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
-import { CommandPalette } from "@/renderer/components/app/command-palette";
-import { QuickAdd } from "@/renderer/components/app/quick-add";
 
 export function AppShell() {
   const collapsed = useUiStore((state) => state.sidebarCollapsed);
@@ -27,7 +35,8 @@ export function AppShell() {
   const [notchBusy, setNotchBusy] = useState(false);
 
   useEffect(() => {
-    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
+      return;
 
     const unlisten = listen<string>("vestra:navigate", (event) => {
       navigate(event.payload);
@@ -38,14 +47,18 @@ export function AppShell() {
     };
   }, [navigate]);
 
-  const activeNotes = notes.data?.filter((note) => note.folder !== "Archive").length ?? 0;
-  const triageCount = tasks.data?.filter((task) => task.needsTriage).length ?? 0;
+  const activeNotes =
+    notes.data?.filter((note) => note.folder !== "Archive").length ?? 0;
+  const triageCount =
+    tasks.data?.filter((task) => task.needsTriage).length ?? 0;
 
   const onToggleNotch = async () => {
     setNotchBusy(true);
     try {
       const state = await toggleNotchWindow();
-      toast.success(state === "shown" ? "Notch ditampilkan" : "Notch disembunyikan");
+      toast.success(
+        state === "shown" ? "Notch ditampilkan" : "Notch disembunyikan",
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -58,10 +71,15 @@ export function AppShell() {
       <aside
         className={cn(
           "sticky top-0 flex h-screen shrink-0 flex-col border-r border-border/60 bg-[#0b0b0d] px-3 py-4 transition-[width] duration-200",
-          collapsed ? "w-[74px]" : "w-[232px]"
+          collapsed ? "w-[74px]" : "w-[232px]",
         )}
       >
-        <div className={cn("mb-6 flex items-center gap-2.5", collapsed ? "justify-center" : "px-1.5")}>
+        <div
+          className={cn(
+            "mb-6 flex items-center gap-2.5",
+            collapsed ? "justify-center" : "px-1.5",
+          )}
+        >
           <div className="grid size-9 shrink-0 place-items-center rounded-[12px] bg-foreground font-display text-sm font-extrabold text-background">
             V
           </div>
@@ -86,9 +104,13 @@ export function AppShell() {
               VW
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[11px] font-bold">Local workspace</div>
+              <div className="truncate text-[11px] font-bold">
+                Local workspace
+              </div>
               <div className="truncate text-[10px] text-muted-foreground">
-                {workspace.data ? `SQLite v${workspace.data.schemaVersion}` : "menghubungkan…"}
+                {workspace.data
+                  ? `SQLite v${workspace.data.schemaVersion}`
+                  : "menghubungkan…"}
               </div>
             </div>
             <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
@@ -126,14 +148,16 @@ export function AppShell() {
                             collapsed && "justify-center px-0",
                             isActive
                               ? "bg-secondary text-foreground"
-                              : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+                              : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
                           )
                         }
                       >
                         <Icon className="size-[17px] shrink-0" />
                         {collapsed ? null : (
                           <>
-                            <span className="flex-1 truncate">{item.label}</span>
+                            <span className="flex-1 truncate">
+                              {item.label}
+                            </span>
                             {badge ? (
                               <span className="rounded-full bg-background px-1.5 py-0.5 text-[9.5px] font-bold text-muted-foreground">
                                 {badge}
@@ -153,8 +177,12 @@ export function AppShell() {
         {collapsed ? null : (
           <div className="mt-4 rounded-[12px] border border-border/70 bg-card/50 p-3">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-[10px] font-bold text-muted-foreground">Local storage</span>
-              <span className="text-[10px] font-bold text-emerald-400">SQLite</span>
+              <span className="text-[10px] font-bold text-muted-foreground">
+                Local storage
+              </span>
+              <span className="text-[10px] font-bold text-emerald-400">
+                SQLite
+              </span>
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
               <div className="h-full w-[42%] rounded-full bg-emerald-400" />
@@ -201,12 +229,18 @@ export function AppShell() {
               onClick={() => setCommandOpen(true)}
             >
               <Search className="size-4" />
-              <span className="flex-1 text-left text-[12px]">Cari workspace…</span>
+              <span className="flex-1 text-left text-[12px]">
+                Cari workspace…
+              </span>
               <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold">
                 Ctrl K
               </kbd>
             </Button>
-            <Button size="sm" className="h-9 gap-1.5 text-[12px] font-bold" onClick={() => openQuickAdd("note")}>
+            <Button
+              size="sm"
+              className="h-9 gap-1.5 text-[12px] font-bold"
+              onClick={() => openQuickAdd("note")}
+            >
               <Plus className="size-4" />
               <span className="hidden sm:inline">Quick add</span>
             </Button>
@@ -220,7 +254,12 @@ export function AppShell() {
             >
               <MonitorPlay className="size-4" />
             </Button>
-            <Button variant="outline" size="icon" className="size-9" aria-label="Notifikasi">
+            <Button
+              variant="outline"
+              size="icon"
+              className="size-9"
+              aria-label="Notifikasi"
+            >
               <Bell className="size-4" />
             </Button>
             <div className="grid size-9 place-items-center rounded-full bg-gradient-to-br from-amber-200 to-rose-300 text-[11px] font-bold text-rose-900">

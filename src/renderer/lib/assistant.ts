@@ -5,7 +5,7 @@ const SYSTEM_PROMPT =
 
 export function providerReady(
   provider: ProviderSettings | null,
-  apiKey: string
+  apiKey: string,
 ): boolean {
   if (!provider?.model || !provider.url) return false;
   return provider.kind === "ollama" || apiKey.length > 0;
@@ -63,7 +63,7 @@ export function buildContext(hits: SearchHit[]): string {
   return hits
     .map(
       (hit) =>
-        `[${hit.entityType}] ${hit.title}\n${hit.snippet || "No snippet available."}`
+        `[${hit.entityType}] ${hit.title}\n${hit.snippet || "No snippet available."}`,
     )
     .join("\n\n");
 }
@@ -72,14 +72,16 @@ export async function callProvider(
   provider: ProviderSettings,
   apiKey: string,
   question: string,
-  hits: SearchHit[]
+  hits: SearchHit[],
 ): Promise<string> {
   if (!providerReady(provider, apiKey)) {
     throw new Error("Konfigurasikan provider dan API key di Settings dulu.");
   }
 
   const context = buildContext(hits);
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
   let body: Record<string, unknown>;
 
   if (provider.kind === "anthropic") {
@@ -92,9 +94,9 @@ export async function callProvider(
       messages: [
         {
           role: "user",
-          content: `Workspace context:\n${context}\n\nQuestion: ${question}`
-        }
-      ]
+          content: `Workspace context:\n${context}\n\nQuestion: ${question}`,
+        },
+      ],
     };
   } else if (provider.kind === "google") {
     body = {
@@ -103,12 +105,12 @@ export async function callProvider(
           role: "user",
           parts: [
             {
-              text: `${SYSTEM_PROMPT}\n\nWorkspace context:\n${context}\n\nQuestion: ${question}`
-            }
-          ]
-        }
+              text: `${SYSTEM_PROMPT}\n\nWorkspace context:\n${context}\n\nQuestion: ${question}`,
+            },
+          ],
+        },
       ],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 700 }
+      generationConfig: { temperature: 0.2, maxOutputTokens: 700 },
     };
   } else if (provider.kind === "ollama") {
     body = {
@@ -118,9 +120,9 @@ export async function callProvider(
         { role: "system", content: SYSTEM_PROMPT },
         {
           role: "user",
-          content: `Workspace context:\n${context}\n\nQuestion: ${question}`
-        }
-      ]
+          content: `Workspace context:\n${context}\n\nQuestion: ${question}`,
+        },
+      ],
     };
   } else {
     headers.Authorization = `Bearer ${apiKey}`;
@@ -131,26 +133,26 @@ export async function callProvider(
         { role: "system", content: SYSTEM_PROMPT },
         {
           role: "user",
-          content: `Workspace context:\n${context}\n\nQuestion: ${question}`
-        }
-      ]
+          content: `Workspace context:\n${context}\n\nQuestion: ${question}`,
+        },
+      ],
     };
   }
 
   const response = await fetch(providerEndpoint(provider, apiKey), {
     method: "POST",
     headers,
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
     const record = data as { error?: { message?: string } | string };
     const message =
-      typeof record.error === "string"
-        ? record.error
-        : record.error?.message;
-    throw new Error(message || `Provider mengembalikan HTTP ${response.status}`);
+      typeof record.error === "string" ? record.error : record.error?.message;
+    throw new Error(
+      message || `Provider mengembalikan HTTP ${response.status}`,
+    );
   }
 
   const answer = providerText(data, provider.kind);
@@ -167,14 +169,14 @@ export function localAnswer(question: string, hits: SearchHit[]): string {
     .slice(0, 4)
     .map(
       (hit) =>
-        `• [${hit.entityType}] ${hit.title} — ${hit.snippet || "tanpa cuplikan"}`
+        `• [${hit.entityType}] ${hit.title} — ${hit.snippet || "tanpa cuplikan"}`,
     );
 
   return [
     "Dari workspace lokal:",
     ...lines,
     "",
-    "Ringkasan ini hanya memakai sumber di atas. Belum ada model yang dikonfigurasi, jadi tidak ada jawaban yang dikarang."
+    "Ringkasan ini hanya memakai sumber di atas. Belum ada model yang dikonfigurasi, jadi tidak ada jawaban yang dikarang.",
   ].join("\n");
 }
 

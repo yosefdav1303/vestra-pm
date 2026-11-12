@@ -40,11 +40,10 @@ export const useUiStore = create<UiState>((set) => ({
     set({
       quickAddOpen: true,
       quickAddTab: tab,
-      taskDraft: draft ?? null
+      taskDraft: draft ?? null,
     }),
-  closeQuickAdd: () =>
-    set({ quickAddOpen: false, taskDraft: null }),
+  closeQuickAdd: () => set({ quickAddOpen: false, taskDraft: null }),
   setQuickAddTab: (tab) => set({ quickAddTab: tab }),
   setAssistantSeed: (value) => set({ assistantSeed: value }),
-  setApiKey: (value) => set({ apiKey: value })
+  setApiKey: (value) => set({ apiKey: value }),
 }));

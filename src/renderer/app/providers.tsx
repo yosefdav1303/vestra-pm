@@ -8,9 +8,9 @@ const queryClient = new QueryClient({
     queries: {
       retry: false,
       staleTime: 0,
-      refetchOnWindowFocus: false
-    }
-  }
+      refetchOnWindowFocus: false,
+    },
+  },
 });
 
 export function Providers({ children }: { children: ReactNode }) {

@@ -6,14 +6,15 @@ import {
   CheckCircle2,
   ChevronRight,
   ChevronsUpDown,
+  createIcons,
   File,
   FileCode2,
   FileEdit,
   FilePlus2,
   FileText,
-  FolderPlus,
-  FolderOpen,
   Flame,
+  FolderOpen,
+  FolderPlus,
   GripVertical,
   Image,
   Inbox,
@@ -30,9 +31,8 @@ import {
   SquareCheckBig,
   Table2,
   Upload,
-  X
+  X,
 } from "lucide";
-import { createIcons } from "lucide";
 
 globalThis.lucide = {
   createIcons: () =>
@@ -69,7 +69,7 @@ globalThis.lucide = {
         SquareCheckBig,
         Table2,
         Upload,
-        X
-      }
-    })
+        X,
+      },
+    }),
 };

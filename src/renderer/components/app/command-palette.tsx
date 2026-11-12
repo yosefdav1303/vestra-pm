@@ -5,7 +5,7 @@ import { navItems } from "@/renderer/app/nav";
 import {
   Dialog,
   DialogContent,
-  DialogTitle
+  DialogTitle,
 } from "@/renderer/components/ui/dialog";
 import { useSearch } from "@/renderer/hooks/use-search";
 import { cn } from "@/renderer/lib/utils";
@@ -15,7 +15,7 @@ const entityRoute: Record<string, string> = {
   note: "/notes",
   task: "/scrum",
   file: "/files",
-  project: "/overview"
+  project: "/overview",
 };
 
 export function CommandPalette() {
@@ -42,7 +42,7 @@ export function CommandPalette() {
   }, [open]);
 
   const pages = navItems.filter((item) =>
-    item.label.toLowerCase().includes(term.trim().toLowerCase())
+    item.label.toLowerCase().includes(term.trim().toLowerCase()),
   );
 
   const go = (route: string, noteId?: number) => {
@@ -98,7 +98,9 @@ export function CommandPalette() {
                 Workspace
               </p>
               {search.isPending ? (
-                <p className="px-2.5 py-2 text-[12px] text-muted-foreground">Mencari…</p>
+                <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
+                  Mencari…
+                </p>
               ) : null}
               {search.error ? (
                 <p className="px-2.5 py-2 text-[12px] text-destructive">
@@ -117,11 +119,11 @@ export function CommandPalette() {
                   onClick={() =>
                     go(
                       entityRoute[hit.entityType] ?? "/overview",
-                      hit.entityType === "note" ? hit.id : undefined
+                      hit.entityType === "note" ? hit.id : undefined,
                     )
                   }
                   className={cn(
-                    "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-secondary"
+                    "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-secondary",
                   )}
                 >
                   {hit.entityType === "file" ? (

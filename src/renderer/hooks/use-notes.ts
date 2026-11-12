@@ -6,15 +6,15 @@ import {
   createNote,
   deleteNote,
   listNotes,
+  type NoteInput,
   updateNote,
-  type NoteInput
 } from "@/renderer/lib/ipc/notes";
 import { queryKeys } from "@/renderer/lib/query/keys";
 
 export function useNotes() {
   return useQuery({
     queryKey: queryKeys.notes,
-    queryFn: listNotes
+    queryFn: listNotes,
   });
 }
 
@@ -27,7 +27,7 @@ export function useCreateNote() {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
       toast.success(`Note "${note.title}" dibuat`);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -41,7 +41,7 @@ export function useUpdateNote() {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
       toast.success(`Note "${note.title}" diperbarui`);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -54,7 +54,7 @@ export function useArchiveNote() {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
       toast.success("Note dipindah ke Archive");
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -67,7 +67,7 @@ export function useDeleteNote() {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
       toast.success("Note dihapus");
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -81,6 +81,6 @@ export function useConvertNoteToTask() {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success(`Task "${task.title}" dibuat dari note`);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }

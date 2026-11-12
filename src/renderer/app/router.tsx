@@ -1,5 +1,4 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { AppShell } from "./app-shell";
 import { ArchivePage } from "@/renderer/pages/archive";
 import { AssistantPage } from "@/renderer/pages/assistant";
 import { DiscoverPage } from "@/renderer/pages/discover";
@@ -9,6 +8,7 @@ import { NotesPage } from "@/renderer/pages/notes";
 import { OverviewPage } from "@/renderer/pages/overview";
 import { ScrumPage } from "@/renderer/pages/scrum";
 import { SettingsPage } from "@/renderer/pages/settings";
+import { AppShell } from "./app-shell";
 
 export function AppRouter() {
   return (

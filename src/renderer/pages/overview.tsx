@@ -8,7 +8,7 @@ import {
   Inbox,
   NotebookTabs,
   Plus,
-  Sparkles
+  Sparkles,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Badge } from "@/renderer/components/ui/badge";
@@ -19,14 +19,19 @@ import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import { useSetTaskStatus, useTasks } from "@/renderer/hooks/use-tasks";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
-import { formatRelative, formatSize, greeting, todayLabel } from "@/renderer/lib/format";
+import {
+  formatRelative,
+  formatSize,
+  greeting,
+  todayLabel,
+} from "@/renderer/lib/format";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 const priorityTone: Record<string, string> = {
   urgent: "bg-rose-500/15 text-rose-300",
   high: "bg-amber-500/15 text-amber-300",
   medium: "bg-sky-500/15 text-sky-300",
-  low: "bg-secondary text-muted-foreground"
+  low: "bg-secondary text-muted-foreground",
 };
 
 export function OverviewPage() {
@@ -39,17 +44,26 @@ export function OverviewPage() {
   const setTaskStatus = useSetTaskStatus();
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
-  const activeTasks = (tasks.data ?? []).filter((task) => task.status !== "cancelled");
+  const activeTasks = (tasks.data ?? []).filter(
+    (task) => task.status !== "cancelled",
+  );
   const doneTasks = activeTasks.filter((task) => task.status === "done");
   const openTasks = activeTasks.filter((task) => task.status !== "done");
   const percent = activeTasks.length
     ? Math.round((doneTasks.length / activeTasks.length) * 100)
     : 0;
-  const triageCount = (tasks.data ?? []).filter((task) => task.needsTriage).length;
+  const triageCount = (tasks.data ?? []).filter(
+    (task) => task.needsTriage,
+  ).length;
 
   const focus = [...openTasks]
     .sort((a, b) => {
-      const rank: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+      const rank: Record<string, number> = {
+        urgent: 0,
+        high: 1,
+        medium: 2,
+        low: 3,
+      };
       return (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9);
     })
     .slice(0, 6);
@@ -88,7 +102,9 @@ export function OverviewPage() {
               {percent >= 60 ? "Ritme kerja terjaga" : "Mulai dari satu task"}
             </div>
             <div className="mt-0.5 text-[10px] text-muted-foreground">
-              {workspace.data ? `SQLite v${workspace.data.schemaVersion}` : "menghubungkan…"}
+              {workspace.data
+                ? `SQLite v${workspace.data.schemaVersion}`
+                : "menghubungkan…"}
             </div>
           </div>
         </div>
@@ -98,12 +114,14 @@ export function OverviewPage() {
         {[
           {
             label: "Notes",
-            value: (notes.data ?? []).filter((note) => note.folder !== "Archive").length,
-            icon: NotebookTabs
+            value: (notes.data ?? []).filter(
+              (note) => note.folder !== "Archive",
+            ).length,
+            icon: NotebookTabs,
           },
           { label: "Task terbuka", value: openTasks.length, icon: CircleDot },
           { label: "Perlu triage", value: triageCount, icon: Inbox },
-          { label: "Files", value: files.data?.length ?? 0, icon: FolderOpen }
+          { label: "Files", value: files.data?.length ?? 0, icon: FolderOpen },
         ].map((item) => {
           const Icon = item.icon;
           return (
@@ -133,7 +151,9 @@ export function OverviewPage() {
               <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
                 Fokus hari ini
               </p>
-              <h2 className="mt-1.5 text-[17px] font-extrabold">Beri ruang untuk kerja dalam.</h2>
+              <h2 className="mt-1.5 text-[17px] font-extrabold">
+                Beri ruang untuk kerja dalam.
+              </h2>
               <p className="mt-2 max-w-[190px] text-[11px] leading-5 text-muted-foreground">
                 {doneTasks.length} dari {activeTasks.length || 0} task selesai.
               </p>
@@ -141,7 +161,7 @@ export function OverviewPage() {
             <div
               className="relative grid size-[104px] shrink-0 place-items-center rounded-full"
               style={{
-                background: `conic-gradient(var(--foreground) ${percent}%, #3f3f46 0)`
+                background: `conic-gradient(var(--foreground) ${percent}%, #3f3f46 0)`,
               }}
             >
               <div className="absolute inset-2 rounded-full bg-card" />
@@ -172,9 +192,16 @@ export function OverviewPage() {
               <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
                 Focus list
               </p>
-              <h2 className="mt-1 text-[17px] font-extrabold">Prioritas hari ini</h2>
+              <h2 className="mt-1 text-[17px] font-extrabold">
+                Prioritas hari ini
+              </h2>
             </div>
-            <Button asChild size="sm" variant="outline" className="h-8 text-[10.5px] font-bold">
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="h-8 text-[10.5px] font-bold"
+            >
               <Link to="/scrum">
                 Kelola <ArrowUpRight className="size-3.5" />
               </Link>
@@ -199,7 +226,7 @@ export function OverviewPage() {
                     onChange={() =>
                       setTaskStatus.mutate({
                         id: task.id,
-                        nextStatus: task.status === "done" ? "todo" : "done"
+                        nextStatus: task.status === "done" ? "todo" : "done",
                       })
                     }
                   />
@@ -207,7 +234,10 @@ export function OverviewPage() {
                     {task.title}
                   </span>
                   {task.needsTriage ? (
-                    <Badge variant="outline" className="h-5 shrink-0 text-[9px]">
+                    <Badge
+                      variant="outline"
+                      className="h-5 shrink-0 text-[9px]"
+                    >
                       Inbox
                     </Badge>
                   ) : null}
@@ -234,7 +264,12 @@ export function OverviewPage() {
               </p>
               <h2 className="mt-1 text-[17px] font-extrabold">Notes terbaru</h2>
             </div>
-            <Button asChild size="sm" variant="outline" className="h-8 text-[10.5px] font-bold">
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="h-8 text-[10.5px] font-bold"
+            >
               <Link to="/notes">
                 Semua <ArrowUpRight className="size-3.5" />
               </Link>
@@ -253,7 +288,9 @@ export function OverviewPage() {
                   className="block rounded-[10px] px-2.5 py-2 transition-colors hover:bg-secondary/50"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <span className="truncate text-[11.5px] font-bold">{note.title}</span>
+                    <span className="truncate text-[11.5px] font-bold">
+                      {note.title}
+                    </span>
                     <span className="shrink-0 text-[10px] text-muted-foreground">
                       {formatRelative(note.updatedAt)}
                     </span>
@@ -280,7 +317,12 @@ export function OverviewPage() {
               </p>
               <h2 className="mt-1 text-[17px] font-extrabold">Sprint</h2>
             </div>
-            <Button asChild size="sm" variant="outline" className="h-8 text-[10.5px] font-bold">
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="h-8 text-[10.5px] font-bold"
+            >
               <Link to="/scrum">Board</Link>
             </Button>
           </div>
@@ -291,8 +333,12 @@ export function OverviewPage() {
           ) : (
             <div className="grid gap-3">
               {activeSprints.map((sprint) => {
-                const scoped = activeTasks.filter((task) => task.sprintId === sprint.id);
-                const done = scoped.filter((task) => task.status === "done").length;
+                const scoped = activeTasks.filter(
+                  (task) => task.sprintId === sprint.id,
+                );
+                const done = scoped.filter(
+                  (task) => task.status === "done",
+                ).length;
                 const sprintPercent = scoped.length
                   ? Math.round((done / scoped.length) * 100)
                   : 0;
@@ -300,7 +346,9 @@ export function OverviewPage() {
                   <div key={sprint.id}>
                     <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
                       <span className="truncate">{sprint.name}</span>
-                      <span className="shrink-0 text-muted-foreground">{sprintPercent}%</span>
+                      <span className="shrink-0 text-muted-foreground">
+                        {sprintPercent}%
+                      </span>
                     </div>
                     <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-secondary">
                       <div
@@ -309,7 +357,8 @@ export function OverviewPage() {
                       />
                     </div>
                     <p className="mt-1 text-[10px] text-muted-foreground">
-                      {done}/{scoped.length} task · {sprint.goal || "tanpa goal"}
+                      {done}/{scoped.length} task ·{" "}
+                      {sprint.goal || "tanpa goal"}
                     </p>
                   </div>
                 );
@@ -329,7 +378,8 @@ export function OverviewPage() {
             <Sparkles className="size-4 text-muted-foreground" />
           </div>
           <p className="text-[11.5px] leading-5 text-muted-foreground">
-            {projects.data?.length ?? 0} project · {triageCount} item menunggu konteks.
+            {projects.data?.length ?? 0} project · {triageCount} item menunggu
+            konteks.
           </p>
           <Button asChild size="sm" className="mt-4 w-full">
             <Link to="/assistant">Tanya assistant</Link>
@@ -343,11 +393,16 @@ export function OverviewPage() {
               </Link>
             </div>
             {recentFiles.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">Belum ada file.</p>
+              <p className="text-[11px] text-muted-foreground">
+                Belum ada file.
+              </p>
             ) : (
               <div className="space-y-1.5">
                 {recentFiles.map((file) => (
-                  <div key={file.id} className="flex items-center gap-2 text-[11px]">
+                  <div
+                    key={file.id}
+                    className="flex items-center gap-2 text-[11px]"
+                  >
                     <FileText className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate">{file.name}</span>
                     <span className="shrink-0 text-[9.5px] text-muted-foreground">

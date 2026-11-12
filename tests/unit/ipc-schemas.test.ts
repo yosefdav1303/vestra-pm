@@ -6,7 +6,7 @@ import {
   searchHitSchema,
   sprintSchema,
   taskSchema,
-  workspaceStatusSchema
+  workspaceStatusSchema,
 } from "@/renderer/lib/ipc/schemas";
 
 describe("workspaceStatusSchema", () => {
@@ -16,7 +16,7 @@ describe("workspaceStatusSchema", () => {
       database: "C:\\Vestra\\workspace.db",
       folders: ["Notes", "Files"],
       schema_version: 3,
-      has_provider: true
+      has_provider: true,
     });
 
     expect(parsed).toEqual({
@@ -24,7 +24,7 @@ describe("workspaceStatusSchema", () => {
       database: "C:\\Vestra\\workspace.db",
       folders: ["Notes", "Files"],
       schemaVersion: 3,
-      hasProvider: true
+      hasProvider: true,
     });
   });
 
@@ -35,8 +35,8 @@ describe("workspaceStatusSchema", () => {
         database: "y",
         folders: [],
         schema_version: 3.5,
-        has_provider: false
-      })
+        has_provider: false,
+      }),
     ).toThrow();
   });
 });
@@ -49,7 +49,7 @@ describe("noteSchema", () => {
       folder: "Notes",
       tags: "plan,ux",
       body: "Isi",
-      updated_at: 1_700_000_000
+      updated_at: 1_700_000_000,
     });
 
     expect(parsed.updatedAt).toBe(1_700_000_000);
@@ -67,7 +67,7 @@ describe("taskSchema", () => {
     project_id: 2,
     sprint_id: null,
     needs_triage: false,
-    updated_at: 1_700_000_100
+    updated_at: 1_700_000_100,
   };
 
   it("memetakan relasi dan status task", () => {
@@ -82,18 +82,18 @@ describe("taskSchema", () => {
       projectId: 2,
       sprintId: null,
       needsTriage: false,
-      updatedAt: 1_700_000_100
+      updatedAt: 1_700_000_100,
     });
   });
 
   it("menolak status yang tidak dikenal backend", () => {
-    expect(() =>
-      taskSchema.parse({ ...wireTask, status: "review" })
-    ).toThrow();
+    expect(() => taskSchema.parse({ ...wireTask, status: "review" })).toThrow();
   });
 
   it("membiarkan priority bebas karena backend tidak memvalidasinya", () => {
-    expect(taskSchema.parse({ ...wireTask, priority: "p0" }).priority).toBe("p0");
+    expect(taskSchema.parse({ ...wireTask, priority: "p0" }).priority).toBe(
+      "p0",
+    );
   });
 });
 
@@ -105,7 +105,7 @@ describe("sprintSchema", () => {
       name: "Sprint 24",
       goal: "Stabilkan onboarding",
       status: "active",
-      updated_at: 1_700_000_200
+      updated_at: 1_700_000_200,
     });
 
     expect(parsed.projectId).toBeNull();
@@ -124,7 +124,7 @@ describe("fileAssetSchema", () => {
       preview_status: "ready",
       index_status: "pending",
       availability: "available",
-      updated_at: 1_700_000_300
+      updated_at: 1_700_000_300,
     });
 
     expect(parsed.relativePath).toBe("Files/brief.pdf");
@@ -141,8 +141,8 @@ describe("providerSettingsSchema", () => {
           kind,
           name: "Provider",
           model: "model",
-          url: "http://localhost"
-        }).kind
+          url: "http://localhost",
+        }).kind,
       ).toBe(kind);
     }
   });
@@ -153,8 +153,8 @@ describe("providerSettingsSchema", () => {
         kind: "mistral",
         name: "x",
         model: "y",
-        url: "z"
-      })
+        url: "z",
+      }),
     ).toThrow();
   });
 });
@@ -165,7 +165,7 @@ describe("searchHitSchema", () => {
       entity_type: "task",
       id: 9,
       title: "Triage inbox",
-      snippet: "…butuh project…"
+      snippet: "…butuh project…",
     });
 
     expect(parsed.entityType).toBe("task");
@@ -178,8 +178,8 @@ describe("searchHitSchema", () => {
         entity_type: "sprint",
         id: 1,
         title: "x",
-        snippet: "y"
-      })
+        snippet: "y",
+      }),
     ).toThrow();
   });
 });

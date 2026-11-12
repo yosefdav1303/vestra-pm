@@ -6,7 +6,7 @@ import { queryKeys } from "@/renderer/lib/query/keys";
 export function useSprints() {
   return useQuery({
     queryKey: queryKeys.sprints,
-    queryFn: listSprints
+    queryFn: listSprints,
   });
 }
 
@@ -17,7 +17,7 @@ export function useCreateSprint() {
     mutationFn: ({
       name,
       goal,
-      projectId
+      projectId,
     }: {
       name: string;
       goal: string;
@@ -27,6 +27,6 @@ export function useCreateSprint() {
       queryClient.invalidateQueries({ queryKey: queryKeys.sprints });
       toast.success(`Sprint "${sprint.name}" dibuat`);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }

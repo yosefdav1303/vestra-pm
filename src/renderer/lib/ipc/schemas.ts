@@ -90,13 +90,15 @@ export const taskSchema = z
     needs_triage: z.boolean(),
     updated_at: int,
   })
-  .transform(({ project_id, sprint_id, needs_triage, updated_at, ...rest }) => ({
-    ...rest,
-    projectId: project_id,
-    sprintId: sprint_id,
-    needsTriage: needs_triage,
-    updatedAt: updated_at,
-  }));
+  .transform(
+    ({ project_id, sprint_id, needs_triage, updated_at, ...rest }) => ({
+      ...rest,
+      projectId: project_id,
+      sprintId: sprint_id,
+      needsTriage: needs_triage,
+      updatedAt: updated_at,
+    }),
+  );
 export type Task = z.infer<typeof taskSchema>;
 
 export const tasksSchema = z.array(taskSchema);
@@ -114,15 +116,25 @@ export const fileAssetSchema = z
     availability: z.string(),
     updated_at: int,
   })
-  .transform(({ relative_path, mime_type, size_bytes, preview_status, index_status, updated_at, ...rest }) => ({
-    ...rest,
-    relativePath: relative_path,
-    mimeType: mime_type,
-    sizeBytes: size_bytes,
-    previewStatus: preview_status,
-    indexStatus: index_status,
-    updatedAt: updated_at,
-  }));
+  .transform(
+    ({
+      relative_path,
+      mime_type,
+      size_bytes,
+      preview_status,
+      index_status,
+      updated_at,
+      ...rest
+    }) => ({
+      ...rest,
+      relativePath: relative_path,
+      mimeType: mime_type,
+      sizeBytes: size_bytes,
+      previewStatus: preview_status,
+      indexStatus: index_status,
+      updatedAt: updated_at,
+    }),
+  );
 export type FileAsset = z.infer<typeof fileAssetSchema>;
 
 export const filesSchema = z.array(fileAssetSchema);

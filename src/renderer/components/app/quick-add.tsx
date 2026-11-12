@@ -6,7 +6,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
 } from "@/renderer/components/ui/dialog";
 import { Input } from "@/renderer/components/ui/input";
 import { Label } from "@/renderer/components/ui/label";
@@ -15,15 +15,20 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
 } from "@/renderer/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/renderer/components/ui/tabs";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/renderer/components/ui/tabs";
 import { Textarea } from "@/renderer/components/ui/textarea";
-import { useCreateNote } from "@/renderer/hooks/use-notes";
-import { useCreateTask } from "@/renderer/hooks/use-tasks";
 import { useImportFile } from "@/renderer/hooks/use-files";
+import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
+import { useCreateTask } from "@/renderer/hooks/use-tasks";
 import type { QuickAddTab } from "@/renderer/stores/ui-store";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -46,14 +51,14 @@ export function QuickAdd() {
     title: "",
     folder: "Work",
     tags: "",
-    body: ""
+    body: "",
   });
   const [task, setTask] = useState({
     title: "",
     description: "",
     priority: "medium",
     projectId: "none",
-    sprintId: "none"
+    sprintId: "none",
   });
   const [fileFolder, setFileFolder] = useState("Files");
   const [uploading, setUploading] = useState(false);
@@ -66,7 +71,7 @@ export function QuickAdd() {
       description: taskDraft?.description ?? "",
       priority: "medium",
       projectId: "none",
-      sprintId: "none"
+      sprintId: "none",
     });
     setFileFolder("Files");
   }, [open, taskDraft]);
@@ -77,7 +82,7 @@ export function QuickAdd() {
       title: note.title.trim(),
       folder: note.folder,
       tags: note.tags.trim(),
-      body: note.body.trim()
+      body: note.body.trim(),
     });
     close();
   };
@@ -89,7 +94,7 @@ export function QuickAdd() {
       description: task.description.trim(),
       priority: task.priority,
       projectId: task.projectId === "none" ? null : Number(task.projectId),
-      sprintId: task.sprintId === "none" ? null : Number(task.sprintId)
+      sprintId: task.sprintId === "none" ? null : Number(task.sprintId),
     });
     close();
   };
@@ -117,7 +122,10 @@ export function QuickAdd() {
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs value={tab} onValueChange={(value) => setTab(value as QuickAddTab)}>
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setTab(value as QuickAddTab)}
+        >
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="note" className="gap-1.5 text-[12px]">
               <NotebookPen className="size-3.5" /> Note
@@ -136,7 +144,9 @@ export function QuickAdd() {
               <Input
                 id="qa-note-title"
                 value={note.title}
-                onChange={(event) => setNote({ ...note, title: event.target.value })}
+                onChange={(event) =>
+                  setNote({ ...note, title: event.target.value })
+                }
                 placeholder="Apa yang ada di pikiranmu?"
               />
             </div>
@@ -164,7 +174,9 @@ export function QuickAdd() {
                 <Input
                   id="qa-note-tags"
                   value={note.tags}
-                  onChange={(event) => setNote({ ...note, tags: event.target.value })}
+                  onChange={(event) =>
+                    setNote({ ...note, tags: event.target.value })
+                  }
                   placeholder="product, decision"
                 />
               </div>
@@ -174,16 +186,22 @@ export function QuickAdd() {
               <Textarea
                 id="qa-note-body"
                 value={note.body}
-                onChange={(event) => setNote({ ...note, body: event.target.value })}
+                onChange={(event) =>
+                  setNote({ ...note, body: event.target.value })
+                }
                 placeholder="Konteks, keputusan, atau observasi singkat…"
                 className="min-h-[120px]"
               />
             </div>
             <Button
               onClick={submitNote}
-              disabled={createNote.isPending || !note.title.trim() || !note.body.trim()}
+              disabled={
+                createNote.isPending || !note.title.trim() || !note.body.trim()
+              }
             >
-              {createNote.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
+              {createNote.isPending ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : null}
               Simpan note
             </Button>
           </TabsContent>
@@ -194,7 +212,9 @@ export function QuickAdd() {
               <Input
                 id="qa-task-title"
                 value={task.title}
-                onChange={(event) => setTask({ ...task, title: event.target.value })}
+                onChange={(event) =>
+                  setTask({ ...task, title: event.target.value })
+                }
                 placeholder="Apa yang perlu maju?"
               />
             </div>
@@ -203,7 +223,9 @@ export function QuickAdd() {
                 <Label htmlFor="qa-task-priority">Prioritas</Label>
                 <Select
                   value={task.priority}
-                  onValueChange={(value) => setTask({ ...task, priority: value })}
+                  onValueChange={(value) =>
+                    setTask({ ...task, priority: value })
+                  }
                 >
                   <SelectTrigger id="qa-task-priority">
                     <SelectValue />
@@ -220,7 +242,9 @@ export function QuickAdd() {
                 <Label htmlFor="qa-task-project">Project</Label>
                 <Select
                   value={task.projectId}
-                  onValueChange={(value) => setTask({ ...task, projectId: value })}
+                  onValueChange={(value) =>
+                    setTask({ ...task, projectId: value })
+                  }
                 >
                   <SelectTrigger id="qa-task-project">
                     <SelectValue />
@@ -239,7 +263,9 @@ export function QuickAdd() {
                 <Label htmlFor="qa-task-sprint">Sprint</Label>
                 <Select
                   value={task.sprintId}
-                  onValueChange={(value) => setTask({ ...task, sprintId: value })}
+                  onValueChange={(value) =>
+                    setTask({ ...task, sprintId: value })
+                  }
                 >
                   <SelectTrigger id="qa-task-sprint">
                     <SelectValue />
@@ -260,15 +286,22 @@ export function QuickAdd() {
               <Textarea
                 id="qa-task-description"
                 value={task.description}
-                onChange={(event) => setTask({ ...task, description: event.target.value })}
+                onChange={(event) =>
+                  setTask({ ...task, description: event.target.value })
+                }
                 placeholder="Definisi selesai, sumber, atau catatan…"
               />
             </div>
             <p className="text-[11px] text-muted-foreground">
               Task baru masuk Inbox dengan status Todo sampai kamu triage.
             </p>
-            <Button onClick={submitTask} disabled={createTask.isPending || !task.title.trim()}>
-              {createTask.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
+            <Button
+              onClick={submitTask}
+              disabled={createTask.isPending || !task.title.trim()}
+            >
+              {createTask.isPending ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : null}
               Buat task
             </Button>
           </TabsContent>

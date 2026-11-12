@@ -5,14 +5,14 @@ import {
   listFileAssets,
   openFileAsset,
   previewFileAsset,
-  registerFileAsset
+  registerFileAsset,
 } from "@/renderer/lib/ipc/files";
 import { queryKeys } from "@/renderer/lib/query/keys";
 
 export function useFileAssets() {
   return useQuery({
     queryKey: queryKeys.files,
-    queryFn: listFileAssets
+    queryFn: listFileAssets,
   });
 }
 
@@ -21,14 +21,14 @@ export function useFilePreview(id: number | null) {
   return useQuery({
     queryKey: queryKeys.filePreview(id ?? -1),
     queryFn: () => previewFileAsset(id as number),
-    enabled: id !== null
+    enabled: id !== null,
   });
 }
 
 export function useOpenFileAsset() {
   return useMutation({
     mutationFn: (id: number) => openFileAsset(id),
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -38,7 +38,7 @@ export function useRegisterFileAsset() {
   return useMutation({
     mutationFn: ({
       sourcePath,
-      folder
+      folder,
     }: {
       sourcePath: string;
       folder: string;
@@ -47,7 +47,7 @@ export function useRegisterFileAsset() {
       queryClient.invalidateQueries({ queryKey: queryKeys.files });
       toast.success(`${asset.name} didaftarkan`);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }
 
@@ -61,6 +61,6 @@ export function useImportFile() {
       queryClient.invalidateQueries({ queryKey: queryKeys.files });
       toast.success(`${asset.name} disalin ke folder ${asset.folder}`);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }

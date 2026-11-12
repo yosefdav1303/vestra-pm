@@ -10,14 +10,14 @@ export const mediaInfoSchema = z.object({
   source: z.string(),
   playing: z.boolean(),
   position: z.number(),
-  duration: z.number()
+  duration: z.number(),
 });
 export type MediaInfo = z.infer<typeof mediaInfoSchema>;
 
 /** `null` berarti tidak ada sesi media aktif (Spotify belum diputar). */
 export function mediaNowPlaying(): Promise<MediaInfo | null> {
   return callParsed("media_now_playing", (value) =>
-    mediaInfoSchema.nullable().parse(value)
+    mediaInfoSchema.nullable().parse(value),
   );
 }
 
@@ -32,18 +32,16 @@ export function mediaControl(action: MediaAction): Promise<void> {
 export const webResultSchema = z.object({
   title: z.string(),
   url: z.string(),
-  snippet: z.string()
+  snippet: z.string(),
 });
 export type WebResult = z.infer<typeof webResultSchema>;
 
 const webResultsSchema = z.array(webResultSchema);
 
 export function webSearch(query: string): Promise<WebResult[]> {
-  return callParsed(
-    "web_search",
-    (value) => webResultsSchema.parse(value),
-    { query }
-  );
+  return callParsed("web_search", (value) => webResultsSchema.parse(value), {
+    query,
+  });
 }
 
 /* ----------------------------------------------------------------- github */
@@ -55,13 +53,13 @@ export const githubRepoSchema = z
     html_url: z.string(),
     stars: z.number(),
     language: z.string(),
-    updated_at: z.string()
+    updated_at: z.string(),
   })
   .transform(({ full_name, html_url, updated_at, ...rest }) => ({
     ...rest,
     fullName: full_name,
     htmlUrl: html_url,
-    updatedAt: updated_at
+    updatedAt: updated_at,
   }));
 export type GithubRepo = z.infer<typeof githubRepoSchema>;
 
@@ -71,7 +69,7 @@ export function githubSearch(query: string): Promise<GithubRepo[]> {
   return callParsed(
     "github_search",
     (value) => githubReposSchema.parse(value),
-    { query }
+    { query },
   );
 }
 

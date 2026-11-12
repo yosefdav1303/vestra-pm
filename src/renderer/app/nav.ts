@@ -4,11 +4,11 @@ import {
   FolderOpen,
   Inbox,
   LayoutDashboard,
+  type LucideIcon,
   NotebookTabs,
   Settings2,
   Sparkles,
   SquareKanban,
-  type LucideIcon
 } from "lucide-react";
 
 export type NavItem = {
@@ -19,7 +19,12 @@ export type NavItem = {
 };
 
 export const navItems: NavItem[] = [
-  { to: "/overview", label: "Overview", icon: LayoutDashboard, group: "workspace" },
+  {
+    to: "/overview",
+    label: "Overview",
+    icon: LayoutDashboard,
+    group: "workspace",
+  },
   { to: "/notes", label: "Notes", icon: NotebookTabs, group: "workspace" },
   { to: "/scrum", label: "Scrum", icon: SquareKanban, group: "workspace" },
   { to: "/files", label: "Files", icon: FolderOpen, group: "workspace" },
@@ -27,13 +32,13 @@ export const navItems: NavItem[] = [
   { to: "/discover", label: "Discover", icon: Compass, group: "workspace" },
   { to: "/inbox", label: "Inbox", icon: Inbox, group: "library" },
   { to: "/archive", label: "Archive", icon: Archive, group: "library" },
-  { to: "/settings", label: "Settings", icon: Settings2, group: "system" }
+  { to: "/settings", label: "Settings", icon: Settings2, group: "system" },
 ];
 
 export const navGroups: Array<{ id: NavItem["group"]; label: string }> = [
   { id: "workspace", label: "Workspace" },
   { id: "library", label: "Library" },
-  { id: "system", label: "System" }
+  { id: "system", label: "System" },
 ];
 
 export const pageTitles: Record<string, string> = {
@@ -45,5 +50,5 @@ export const pageTitles: Record<string, string> = {
   "/discover": "Discover",
   "/inbox": "Inbox",
   "/archive": "Archive",
-  "/settings": "Settings"
+  "/settings": "Settings",
 };

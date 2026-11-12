@@ -15,5 +15,5 @@ createRoot(container).render(
         <AppRouter />
       </Providers>
     </ErrorBoundary>
-  </StrictMode>
+  </StrictMode>,
 );

@@ -5,6 +5,6 @@ export function searchWorkspace(query: string): Promise<SearchHit[]> {
   return callParsed(
     "search_workspace",
     (value) => searchHitsSchema.parse(value),
-    { query }
+    { query },
   );
 }

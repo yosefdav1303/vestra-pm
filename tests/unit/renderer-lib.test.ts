@@ -1,16 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { buildContext, keywords, localAnswer, providerReady } from "@/renderer/lib/assistant";
+import {
+  buildContext,
+  keywords,
+  localAnswer,
+  providerReady,
+} from "@/renderer/lib/assistant";
 import {
   fileExtension,
   fileKind,
   formatCount,
   formatRelative,
-  formatSize
+  formatSize,
 } from "@/renderer/lib/format";
 import {
   githubRepoSchema,
   mediaInfoSchema,
-  webResultSchema
+  webResultSchema,
 } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 
@@ -19,7 +24,7 @@ const hit = (overrides: Partial<SearchHit> = {}): SearchHit => ({
   id: 1,
   title: "Keputusan arsitektur",
   snippet: "Renderer dipisah dari backend",
-  ...overrides
+  ...overrides,
 });
 
 describe("format", () => {
@@ -57,16 +62,29 @@ describe("format", () => {
 describe("assistant grounding", () => {
   it("menolak provider tanpa model atau URL", () => {
     expect(
-      providerReady({ kind: "openai", name: "x", model: "", url: "https://x" }, "key")
+      providerReady(
+        { kind: "openai", name: "x", model: "", url: "https://x" },
+        "key",
+      ),
     ).toBe(false);
     expect(
-      providerReady({ kind: "openai", name: "x", model: "m", url: "" }, "key")
+      providerReady({ kind: "openai", name: "x", model: "m", url: "" }, "key"),
     ).toBe(false);
   });
 
   it("mewajibkan API key kecuali Ollama", () => {
-    const openai = { kind: "openai" as const, name: "x", model: "m", url: "https://x" };
-    const ollama = { kind: "ollama" as const, name: "x", model: "m", url: "http://l" };
+    const openai = {
+      kind: "openai" as const,
+      name: "x",
+      model: "m",
+      url: "https://x",
+    };
+    const ollama = {
+      kind: "ollama" as const,
+      name: "x",
+      model: "m",
+      url: "http://l",
+    };
 
     expect(providerReady(openai, "")).toBe(false);
     expect(providerReady(openai, "sk-1")).toBe(true);
@@ -75,7 +93,9 @@ describe("assistant grounding", () => {
 
   it("menyusun konteks dari sumber lokal", () => {
     expect(buildContext([])).toBe("No matching local source was found.");
-    expect(buildContext([hit({ snippet: "" })])).toContain("No snippet available.");
+    expect(buildContext([hit({ snippet: "" })])).toContain(
+      "No snippet available.",
+    );
     expect(buildContext([hit()])).toContain("[note] Keputusan arsitektur");
   });
 
@@ -83,7 +103,7 @@ describe("assistant grounding", () => {
     expect(keywords("Apa keputusan arsitektur terakhir?")).toEqual([
       "keputusan",
       "arsitektur",
-      "terakhir"
+      "terakhir",
     ]);
     expect(keywords("ini itu")).toEqual([]);
   });
@@ -106,7 +126,7 @@ describe("skema integrasi", () => {
       html_url: "https://github.com/tauri-apps/tauri",
       stars: 80000,
       language: "Rust",
-      updated_at: "2026-11-12T00:00:00Z"
+      updated_at: "2026-11-12T00:00:00Z",
     });
 
     expect(parsed.fullName).toBe("tauri-apps/tauri");
@@ -126,7 +146,7 @@ describe("skema integrasi", () => {
       source: "Spotify",
       playing: true,
       position: 12.5,
-      duration: 213
+      duration: 213,
     });
 
     expect(parsed.playing).toBe(true);

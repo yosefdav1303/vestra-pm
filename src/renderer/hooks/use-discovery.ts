@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import {
   githubSearch,
   openExternal,
-  webSearch
+  webSearch,
 } from "@/renderer/lib/ipc/integrations";
 
 export function useWebSearch(term: string) {
@@ -14,7 +14,7 @@ export function useWebSearch(term: string) {
     queryFn: () => webSearch(query),
     enabled: query.length >= 2,
     staleTime: 60_000,
-    retry: false
+    retry: false,
   });
 }
 
@@ -26,13 +26,13 @@ export function useGithubSearch(term: string) {
     queryFn: () => githubSearch(query),
     enabled: query.length >= 2,
     staleTime: 60_000,
-    retry: false
+    retry: false,
   });
 }
 
 export function useOpenExternal() {
   return useMutation({
     mutationFn: (url: string) => openExternal(url),
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 }

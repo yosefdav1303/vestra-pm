@@ -1,12 +1,9 @@
 import { call, callParsed } from "./client";
-import {
-  type WorkspaceStatus,
-  workspaceStatusSchema
-} from "./schemas";
+import { type WorkspaceStatus, workspaceStatusSchema } from "./schemas";
 
 export function bootstrapWorkspace(): Promise<WorkspaceStatus> {
   return callParsed("bootstrap_workspace", (value) =>
-    workspaceStatusSchema.parse(value)
+    workspaceStatusSchema.parse(value),
   );
 }
 

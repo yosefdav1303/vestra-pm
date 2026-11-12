@@ -4,17 +4,17 @@ Vestra adalah workspace produktivitas desktop local-first untuk notes, project t
 
 ## Tech stack
 
-| Layer | Teknologi |
-|---|---|
-| Runtime | Tauri 2 |
-| Backend | Rust + `rusqlite` (SQLite bundled) |
-| UI | React 18 + TypeScript strict |
-| Build | Vite 8 + Bun |
-| Styling | Tailwind CSS v4 + shadcn/ui (Radix) |
-| State | TanStack Query (data server) + Zustand (state UI) |
-| Routing | React Router 6 |
-| Validasi IPC | zod di boundary, `snake_case` → `camelCase` |
-| Test | Vitest + jsdom |
+| Layer        | Teknologi                                         |
+| ------------ | ------------------------------------------------- |
+| Runtime      | Tauri 2                                           |
+| Backend      | Rust + `rusqlite` (SQLite bundled)                |
+| UI           | React 18 + TypeScript strict                      |
+| Build        | Vite 8 + Bun                                      |
+| Styling      | Tailwind CSS v4 + shadcn/ui (Radix)               |
+| State        | TanStack Query (data server) + Zustand (state UI) |
+| Routing      | React Router 6                                    |
+| Validasi IPC | zod di boundary, `snake_case` → `camelCase`       |
+| Test         | Vitest + jsdom                                    |
 
 Renderer lama (`legacy/`) masih tersimpan sebagai referensi dan masih bisa dijalankan, tetapi **bukan** default. Build produksi tidak menyentuhnya.
 
@@ -22,7 +22,7 @@ Renderer lama (`legacy/`) masih tersimpan sebagai referensi dan masih bisa dijal
 
 - Bun 1.3+
 - Rust stable melalui `rustup`
-- Visual Studio Build Tools dengan workload *Desktop development with C++* dan Windows SDK
+- Visual Studio Build Tools dengan workload _Desktop development with C++_ dan Windows SDK
 - WebView2 Runtime
 
 ## Commands

@@ -9,7 +9,7 @@ import {
   KeyRound,
   Loader2,
   Save,
-  ShieldCheck
+  ShieldCheck,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -21,22 +21,22 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
 } from "@/renderer/components/ui/select";
 import {
   useProviderSettings,
-  useSaveProviderSettings
+  useSaveProviderSettings,
 } from "@/renderer/hooks/use-settings";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
+import { formatSize } from "@/renderer/lib/format";
+import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
 import {
   checkWorkspaceIntegrity,
   exportWorkspaceBackup,
   exportWorkspaceCopy,
   openWorkspaceFolder,
-  restoreWorkspaceBackup
+  restoreWorkspaceBackup,
 } from "@/renderer/lib/ipc/workspace";
-import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
-import { formatSize } from "@/renderer/lib/format";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 const providerPresets: Record<
@@ -46,19 +46,19 @@ const providerPresets: Record<
   openai: {
     name: "OpenAI",
     model: "gpt-4o-mini",
-    url: "https://api.openai.com/v1"
+    url: "https://api.openai.com/v1",
   },
   anthropic: {
     name: "Anthropic",
     model: "claude-sonnet-4-5",
-    url: "https://api.anthropic.com/v1"
+    url: "https://api.anthropic.com/v1",
   },
   google: {
     name: "Google",
     model: "gemini-2.0-flash",
-    url: "https://generativelanguage.googleapis.com/v1beta"
+    url: "https://generativelanguage.googleapis.com/v1beta",
   },
-  ollama: { name: "Ollama", model: "llama3.1", url: "http://localhost:11434" }
+  ollama: { name: "Ollama", model: "llama3.1", url: "http://localhost:11434" },
 };
 
 export function SettingsPage() {
@@ -73,7 +73,7 @@ export function SettingsPage() {
     kind: "openai",
     name: providerPresets.openai.name,
     model: providerPresets.openai.model,
-    url: providerPresets.openai.url
+    url: providerPresets.openai.url,
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [integrity, setIntegrity] = useState<string>("");
@@ -125,8 +125,8 @@ export function SettingsPage() {
           Settings
         </h1>
         <p className="mt-1.5 max-w-2xl text-[12px] leading-6 text-muted-foreground">
-          Provider AI hanya dipakai Assistant. API key hidup di memori sesi ini dan
-          tidak pernah ditulis ke SQLite atau localStorage.
+          Provider AI hanya dipakai Assistant. API key hidup di memori sesi ini
+          dan tidak pernah ditulis ke SQLite atau localStorage.
         </p>
       </header>
 
@@ -142,7 +142,9 @@ export function SettingsPage() {
               <Label htmlFor="provider-kind">Provider</Label>
               <Select
                 value={form.kind}
-                onValueChange={(value) => changeKind(value as ProviderSettings["kind"])}
+                onValueChange={(value) =>
+                  changeKind(value as ProviderSettings["kind"])
+                }
               >
                 <SelectTrigger id="provider-kind" className="h-9 text-[12px]">
                   <SelectValue />
@@ -163,7 +165,9 @@ export function SettingsPage() {
                 <Input
                   id="provider-model"
                   value={form.model}
-                  onChange={(event) => setForm({ ...form, model: event.target.value })}
+                  onChange={(event) =>
+                    setForm({ ...form, model: event.target.value })
+                  }
                   placeholder="gpt-4o-mini"
                   className="h-9 text-[12px]"
                 />
@@ -173,7 +177,9 @@ export function SettingsPage() {
                 <Input
                   id="provider-name"
                   value={form.name}
-                  onChange={(event) => setForm({ ...form, name: event.target.value })}
+                  onChange={(event) =>
+                    setForm({ ...form, name: event.target.value })
+                  }
                   placeholder="OpenAI"
                   className="h-9 text-[12px]"
                 />
@@ -185,7 +191,9 @@ export function SettingsPage() {
               <Input
                 id="provider-url"
                 value={form.url}
-                onChange={(event) => setForm({ ...form, url: event.target.value })}
+                onChange={(event) =>
+                  setForm({ ...form, url: event.target.value })
+                }
                 placeholder="https://api.openai.com/v1"
                 className="h-9 text-[12px]"
               />
@@ -205,14 +213,17 @@ export function SettingsPage() {
                 autoComplete="off"
               />
               <p className="text-[10px] text-muted-foreground">
-                Hilang saat aplikasi ditutup. Tidak ada credential vault di versi ini.
+                Hilang saat aplikasi ditutup. Tidak ada credential vault di
+                versi ini.
               </p>
             </div>
 
             <Button
               size="sm"
               className="h-9 text-[11.5px]"
-              disabled={save.isPending || !form.model.trim() || !form.url.trim()}
+              disabled={
+                save.isPending || !form.model.trim() || !form.url.trim()
+              }
               onClick={() => save.mutate(form)}
             >
               {save.isPending ? (
@@ -260,7 +271,8 @@ export function SettingsPage() {
                     </>
                   ) : (
                     <>
-                      <CircleAlert className="size-3.5 text-muted-foreground" /> belum
+                      <CircleAlert className="size-3.5 text-muted-foreground" />{" "}
+                      belum
                     </>
                   )}
                 </dd>
@@ -280,7 +292,9 @@ export function SettingsPage() {
                 variant="outline"
                 size="sm"
                 className="h-8 text-[10.5px]"
-                onClick={() => run("open", () => openWorkspaceFolder("Exports"))}
+                onClick={() =>
+                  run("open", () => openWorkspaceFolder("Exports"))
+                }
               >
                 <FolderOpen className="size-3.5" /> Exports
               </Button>
@@ -303,7 +317,9 @@ export function SettingsPage() {
           <section className="rounded-xl border border-border/70 bg-card/40 p-4">
             <div className="mb-3 flex items-center gap-2">
               <ShieldCheck className="size-4 text-muted-foreground" />
-              <h2 className="text-[13px] font-extrabold">Backup &amp; restore</h2>
+              <h2 className="text-[13px] font-extrabold">
+                Backup &amp; restore
+              </h2>
             </div>
 
             <div className="grid gap-2">
@@ -341,7 +357,10 @@ export function SettingsPage() {
                 className="h-9 justify-start text-[11px]"
                 disabled={busy !== null}
                 onClick={async () => {
-                  const message = await run("integrity", checkWorkspaceIntegrity);
+                  const message = await run(
+                    "integrity",
+                    checkWorkspaceIntegrity,
+                  );
                   if (message) setIntegrity(message);
                 }}
               >
@@ -378,8 +397,9 @@ export function SettingsPage() {
             ) : null}
 
             <p className="mt-2.5 text-[10px] leading-5 text-muted-foreground">
-              Restore tidak pernah menimpa workspace aktif; snapshot dipulihkan ke
-              folder <span className="font-bold">Restored-&lt;timestamp&gt;</span>.
+              Restore tidak pernah menimpa workspace aktif; snapshot dipulihkan
+              ke folder{" "}
+              <span className="font-bold">Restored-&lt;timestamp&gt;</span>.
             </p>
           </section>
         </div>
@@ -388,9 +408,10 @@ export function SettingsPage() {
       <section className="rounded-xl border border-border/70 bg-card/40 p-4">
         <h2 className="text-[13px] font-extrabold">Tentang build ini</h2>
         <p className="mt-1.5 text-[11.5px] leading-6 text-muted-foreground">
-          Renderer baru memakai React 18, TypeScript, Vite, Tailwind v4, shadcn/ui,
-          Zustand, TanStack Query, dan React Router. Backend tetap Rust + SQLite,
-          jadi semua data lama tetap terbaca. {formatSize(0) === "0 B" ? "" : ""}
+          Renderer baru memakai React 18, TypeScript, Vite, Tailwind v4,
+          shadcn/ui, Zustand, TanStack Query, dan React Router. Backend tetap
+          Rust + SQLite, jadi semua data lama tetap terbaca.{" "}
+          {formatSize(0) === "0 B" ? "" : ""}
         </p>
       </section>
     </div>

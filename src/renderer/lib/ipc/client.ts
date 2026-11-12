@@ -24,12 +24,12 @@ function describe(error: unknown): string {
 /** Panggil perintah Tauri dan ubah penolakan menjadi AppError. */
 export async function call<T>(
   command: string,
-  args?: Record<string, unknown>
+  args?: Record<string, unknown>,
 ): Promise<T> {
   if (!isDesktop()) {
     throw new AppError(
       `Perintah "${command}" hanya tersedia di aplikasi desktop. Jalankan \`bun run dev\`.`,
-      command
+      command,
     );
   }
 
@@ -48,7 +48,7 @@ export async function call<T>(
 export async function callParsed<T>(
   command: string,
   parse: (value: unknown) => T,
-  args?: Record<string, unknown>
+  args?: Record<string, unknown>,
 ): Promise<T> {
   const raw = await call<unknown>(command, args);
   try {
@@ -57,7 +57,7 @@ export async function callParsed<T>(
     throw new AppError(
       `Respons "${command}" tidak sesuai schema yang diharapkan.`,
       command,
-      error
+      error,
     );
   }
 }

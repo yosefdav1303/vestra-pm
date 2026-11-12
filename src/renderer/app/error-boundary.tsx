@@ -32,7 +32,9 @@ export class ErrorBoundary extends Component<Props, State> {
             {this.state.error.message}
           </p>
           <div className="mt-5 flex gap-2">
-            <Button onClick={() => this.setState({ error: null })}>Coba lagi</Button>
+            <Button onClick={() => this.setState({ error: null })}>
+              Coba lagi
+            </Button>
             <Button variant="outline" onClick={() => window.location.reload()}>
               Muat ulang
             </Button>
