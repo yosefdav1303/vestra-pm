@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, Runtime};
 
 mod integrations;
+mod system;
 
 #[cfg(test)]
 mod backend_tests;
@@ -1551,7 +1552,9 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         integrations::media_control,
         integrations::web_search,
         integrations::github_search,
-        integrations::open_external
+        integrations::open_external,
+        integrations::fetch_lyrics,
+        system::system_status
     ])
 }
 

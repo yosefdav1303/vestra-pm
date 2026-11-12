@@ -7,6 +7,8 @@ import {
 } from "@tauri-apps/api/webviewWindow";
 import {
   ArrowUpRight,
+  Battery,
+  BatteryCharging,
   ChevronDown,
   ChevronUp,
   Loader2,
@@ -16,14 +18,17 @@ import {
   Search,
   SkipBack,
   SkipForward,
+  Timer,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useMediaControl, useNowPlaying } from "@/renderer/hooks/use-media";
 import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
+import { fetchLyrics, systemStatus } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import { cn } from "@/renderer/lib/utils";
+import { focusRemaining, useFocusStore } from "@/renderer/stores/focus-store";
 import "./styles/globals.css";
 import "./styles/notch.css";
 
@@ -62,11 +67,63 @@ function NotchApp() {
   const now = useNowPlaying(true);
   const control = useMediaControl();
   const media = now.data ?? null;
+  const focus = useFocusStore();
+  const [system, setSystem] = useState<Awaited<
+    ReturnType<typeof systemStatus>
+  > | null>(null);
+  const [lyrics, setLyrics] = useState<Awaited<ReturnType<typeof fetchLyrics>>>(
+    [],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    systemStatus()
+      .then((value) => {
+        if (!cancelled) setSystem(value);
+      })
+      .catch(() => {
+        if (!cancelled) setSystem(null);
+      });
+    const timer = window.setInterval(() => {
+      systemStatus()
+        .then((value) => {
+          if (!cancelled) setSystem(value);
+        })
+        .catch(() => undefined);
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!media?.artist || !media.title) {
+      setLyrics([]);
+      return;
+    }
+    let cancelled = false;
+    fetchLyrics(media.artist, media.title, media.duration)
+      .then((value) => {
+        if (!cancelled) setLyrics(value);
+      })
+      .catch(() => {
+        if (!cancelled) setLyrics([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [media?.artist, media?.title, media?.duration]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setTime(clock()), 15_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(focus.tick, 1_000);
+    return () => window.clearInterval(timer);
+  }, [focus.tick]);
 
   /** Jendela notch ikut membesar ke bawah agar panel tidak terpotong. */
   useEffect(() => {
@@ -282,6 +339,53 @@ function NotchApp() {
             </p>
           )}
 
+          <div className="notch-tools">
+            <button
+              type="button"
+              className="notch-tool"
+              aria-label={
+                focus.running ? "Jeda timer fokus" : "Mulai timer fokus"
+              }
+              onClick={focus.toggle}
+            >
+              <Timer className="size-3.5" />
+              <span>
+                {Math.floor(focusRemaining(focus) / 60)
+                  .toString()
+                  .padStart(2, "0")}
+                :{(focusRemaining(focus) % 60).toString().padStart(2, "0")}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="notch-tool"
+              aria-label="Lewati fase timer"
+              onClick={focus.skip}
+            >
+              {system?.charging ? (
+                <BatteryCharging className="size-3.5" />
+              ) : (
+                <Battery className="size-3.5" />
+              )}
+              <span>
+                {system?.battery_percent == null
+                  ? "--"
+                  : `${system.battery_percent}%`}
+              </span>
+            </button>
+          </div>
+
+          {media && lyrics.length > 0 ? (
+            <div className="notch-lyrics" role="status" aria-label="Lirik lagu">
+              {lyrics
+                .filter((line) => line.time <= media.position + 1)
+                .slice(-1)
+                .map((line) => (
+                  <p key={`${line.time}-${line.text}`}>{line.text}</p>
+                ))}
+            </div>
+          ) : null}
+
           <div className="notch-search">
             <Search className="size-3.5 shrink-0 text-white/40" />
             <input
@@ -339,12 +443,25 @@ function NotchApp() {
   );
 }
 
+const NOTCH_ROOT_KEY = "__vestraNotchRoot";
+
+type RootContainer = HTMLElement & {
+  [NOTCH_ROOT_KEY]?: ReturnType<typeof createRoot>;
+};
+
+export function renderNotch(container: HTMLElement): void {
+  const rootContainer = container as RootContainer;
+  const root = rootContainer[NOTCH_ROOT_KEY] ?? createRoot(container);
+  rootContainer[NOTCH_ROOT_KEY] = root;
+  root.render(
+    <QueryClientProvider client={queryClient}>
+      <NotchApp />
+    </QueryClientProvider>,
+  );
+}
+
 const container = document.getElementById("notch-root");
 if (!container)
   throw new Error("Elemen #notch-root tidak ditemukan di notch.html");
 
-createRoot(container).render(
-  <QueryClientProvider client={queryClient}>
-    <NotchApp />
-  </QueryClientProvider>,
-);
+renderNotch(container);

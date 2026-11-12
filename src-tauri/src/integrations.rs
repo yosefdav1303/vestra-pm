@@ -416,6 +416,119 @@ pub async fn open_external(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/* ------------------------------------------------------------------ lirik */
+
+#[derive(Debug, Serialize)]
+pub struct LyricLine {
+    /// Detik sejak lagu mulai.
+    pub time: f64,
+    pub text: String,
+}
+
+/// Mengambil lirik tersinkron dari LRCLIB (lrclib.net).
+///
+/// Hanya judul, artis, dan durasi yang dikirim. Kalau lagunya tidak ada di
+/// LRCLIB, hasilnya kosong — bukan error, supaya notch tidak menunjukkan
+/// pesan merah untuk lagu yang memang tidak punya lirik.
+#[tauri::command]
+pub async fn fetch_lyrics(
+    artist: String,
+    title: String,
+    duration: Option<f64>,
+) -> Result<Vec<LyricLine>, String> {
+    let artist = artist.trim();
+    let title = title.trim();
+    if artist.is_empty() || title.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut url = format!(
+        "https://lrclib.net/api/get?artist_name={}&track_name={}",
+        percent_encode(artist),
+        percent_encode(title)
+    );
+    if let Some(seconds) = duration {
+        if seconds > 0.0 {
+            url.push_str(&format!("&duration={}", seconds.round() as i64));
+        }
+    }
+
+    let client = http_client()?;
+    let response = client
+        .get(url)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|error| format!("Gagal mengambil lirik: {error}"))?;
+
+    if response.status().as_u16() == 404 {
+        return Ok(Vec::new());
+    }
+    if !response.status().is_success() {
+        return Err(format!(
+            "LRCLIB mengembalikan HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+
+    let payload: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("Respons lirik tidak valid: {error}"))?;
+    let synced = payload
+        .get("syncedLyrics")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+
+    Ok(parse_lrc(synced))
+}
+
+/// Mengubah format LRC menjadi daftar baris bertimecode.
+///
+/// Format LRC: `[mm:ss.xx] teks`. Satu baris boleh punya beberapa timecode,
+/// dan tag metadata seperti `[ar:Artist]` diabaikan.
+fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
+    let stamp = Regex::new(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+        .expect("valid lrc regex");
+    let mut lines: Vec<LyricLine> = Vec::new();
+
+    for raw in lrc.lines() {
+        let stamps: Vec<regex::Captures> = stamp.captures_iter(raw).collect();
+        if stamps.is_empty() {
+            continue;
+        }
+
+        let last = stamps.last().expect("stamps tidak kosong");
+        let text = last
+            .get(0)
+            .map(|matched| raw[matched.end()..].trim().to_string())
+            .unwrap_or_default();
+
+        for capture in &stamps {
+            let minutes: f64 = capture[1].parse().unwrap_or(0.0);
+            let seconds: f64 = capture[2].parse().unwrap_or(0.0);
+            let fraction: f64 = match capture.get(3).map(|value| value.as_str()) {
+                Some(value) if !value.is_empty() => {
+                    format!("0.{value}").parse().unwrap_or(0.0)
+                }
+                _ => 0.0,
+            };
+
+            lines.push(LyricLine {
+                time: minutes * 60.0 + seconds + fraction,
+                text: text.clone(),
+            });
+        }
+    }
+
+    lines.sort_by(|left, right| {
+        left.time
+            .partial_cmp(&right.time)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,5 +560,33 @@ mod tests {
     #[test]
     fn percent_decode_handles_utf8() {
         assert_eq!(percent_decode("caf%C3%A9+bar"), "café bar");
+    }
+
+    #[test]
+    fn lrc_diparse_urut_waktu_dan_mengabaikan_metadata() {
+        let lrc = "[ar:Queen]\n[ti:Love of My Life]\n[00:12.50]First line\n[00:15.00]Second line\n[00:20]Third line\n";
+        let lines = parse_lrc(lrc);
+
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].time, 12.5);
+        assert_eq!(lines[0].text, "First line");
+        assert_eq!(lines[1].time, 15.0);
+        assert_eq!(lines[2].time, 20.0);
+        assert_eq!(lines[2].text, "Third line");
+    }
+
+    #[test]
+    fn lrc_menampung_lebih_dari_satu_timecode_dalam_satu_baris() {
+        let lines = parse_lrc("[00:10.00][01:10.00] refrain\n");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].time, 10.0);
+        assert_eq!(lines[1].time, 70.0);
+        assert_eq!(lines[1].text, "refrain");
+    }
+
+    #[test]
+    fn lrc_kosong_memberi_hasil_kosong() {
+        assert!(parse_lrc("").is_empty());
+        assert!(parse_lrc("bukan lirik").is_empty());
     }
 }

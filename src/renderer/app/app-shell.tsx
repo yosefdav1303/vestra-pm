@@ -38,12 +38,14 @@ export function AppShell() {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
       return;
 
+    let active = true;
     const unlisten = listen<string>("vestra:navigate", (event) => {
-      navigate(event.payload);
-    });
+      if (active) navigate(event.payload);
+    }).catch(() => undefined);
 
     return () => {
-      unlisten.then((stop) => stop()).catch(() => undefined);
+      active = false;
+      unlisten.then((stop) => stop?.()).catch(() => undefined);
     };
   }, [navigate]);
 

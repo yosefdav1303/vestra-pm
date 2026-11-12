@@ -12,7 +12,9 @@ import { AppShell } from "./app-shell";
 
 export function AppRouter() {
   return (
-    <BrowserRouter>
+    <BrowserRouter
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
       <Routes>
         <Route element={<AppShell />}>
           <Route index element={<Navigate to="/overview" replace />} />

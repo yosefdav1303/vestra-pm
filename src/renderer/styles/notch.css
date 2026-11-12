@@ -219,6 +219,47 @@ body.notch-body {
   gap: 10px;
 }
 
+.notch-tools {
+  display: flex;
+  gap: 6px;
+}
+
+.notch-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.notch-tool:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.notch-lyrics {
+  min-height: 24px;
+  padding: 5px 8px;
+  border-left: 2px solid rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.notch-lyrics p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .notch-search {
   display: flex;
   align-items: center;
