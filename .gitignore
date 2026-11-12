@@ -12,3 +12,7 @@ src-tauri/gen/
 .cargo-metadata.json
 .dev-react.log
 .dev-react.pid
+
+# build logs
+.build-prod.log
+.dev-react.log

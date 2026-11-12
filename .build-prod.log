@@ -1,6 +1,0 @@
-$ node tools/run-tauri.mjs build --config src-tauri/tauri.conf.prod.json
-**********************************************************************
-** Visual Studio 2022 Developer Command Prompt v17.14.40
-** Copyright (c) 2025 Microsoft Corporation
-**********************************************************************
-        Info Looking up installed tauri packages to check mismatched versions...
