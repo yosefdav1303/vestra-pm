@@ -224,6 +224,7 @@ Konvensi `src/renderer` + `src/shared` mengikuti Termul supaya kalau kamu suatu 
 ```
 
 - [x] Simpan legacy sebagai `legacy/index.html` + `legacy/desktop-runtime.js`, tetap bisa dijalankan via `bun run legacy:dev`.
+- [x] **Biome 2.6.7** dipasang sebagai linter + formatter (`biome.json`, preset recommended, `noExplicitAny: error`, `tailwindDirectives`). `bun run check` bersih; 85 file diformat sekali di awal, lalu perbaikan lint nyata (key React, a11y).
 
 **Gate:** ✅ `bun run dev` membuka window Tauri berisi React, `invoke("bootstrap_workspace")` mengembalikan path database — diverifikasi visual (`.audit/fase1-proof.png`) dan `bun run typecheck` + `bun run build:web` bersih.
 
