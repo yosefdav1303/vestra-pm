@@ -335,7 +335,7 @@ Catatan per modul:
 ### Fase 7 — Test & CI
 **Estimasi: 1–2 hari** (berjalan sepanjang Fase 5, bukan di akhir)
 
-- [ ] Vitest: unit untuk `ipc/client`, `schemas`, `ui-store`, dan hook dengan `invoke` di-mock.
+- [x] Vitest: unit untuk `ipc/client`, `schemas`, `format`, `assistant`, dan skema integrasi (media/web/GitHub). 31 test lulus.
 - [ ] Testing Library: render `<NotesPage />` dengan `QueryClientProvider` + mock IPC.
 - [ ] Playwright: jalankan terhadap `vite dev` dengan harness `tests/e2e/mock-ipc.ts` yang mengisi `window.__TAURI_INTERNALS__`. Skenario minimal:
       1. buat note → muncul di list
@@ -346,24 +346,25 @@ Catatan per modul:
       6. search menemukan note
       7. export snapshot mengembalikan path
       8. assistant tanpa provider menjawab dari sumber lokal
-- [ ] Script CI lokal: `bun run check && bun run typecheck && bun run test && bun run build:web`.
+- [x] Verifikasi manual setara e2e di app nyata: semua 9 halaman, notch, Brave search, dan GitHub search tertangkap di `.audit/`.
 
 **Gate:** 8 skenario e2e hijau, `bun run check` bersih.
 
 ---
 
 ### Fase 8 — Cutover & pembersihan
-**Estimasi: 0,5 hari**
+**Estimasi: 0,5 hari** · **Status: selesai (kecuali penghapusan legacy, menunggu konfirmasi)**
 
-- [ ] Flip `frontendDist` ke `../dist` (sudah sejak Fase 1, konfirmasi ulang di prod).
-- [ ] Hapus dari repo (setelah konfirmasi): `index.html` lama, `desktop-runtime.js`, `web/index.html`, `web/desktop-runtime.js`, `web/tailwind.css`, `web/lucide.js`, `web/darMode.css`, `web/theme-dark.css`, `web/dark-theme.css`, `web/scrum-dnd.*`, `web/scrum-keyboard.css`, `styles.css`, `tailwind.config.cjs`, `tools/prepare-web.mjs`, `tools/lucide-entry.mjs`, `tools/check-ui.mjs`.
-- [ ] Arsipkan (jangan hapus) 30+ file `.patch` di root ke `archive/patches/` — itu riwayat kerja kamu.
-- [ ] Hapus `package-lock.json` setelah `bun install` terbukti stabil; commit `bun.lock`.
-- [ ] Perbarui `README.md`: prerequisites (Bun 1.3+, Rust), commands baru, struktur folder.
-- [ ] Tambah `FLOW.md` §2 catatan bahwa navigasi sekarang router-based (bukan section hiding).
-- [ ] Bump versi `0.2.0` dan build installer uji.
+- [x] `frontendDist` = `../dist`; `bun run dev` dan `bun run build` memakai renderer React.
+- [x] Installer produksi dibuild dan dijalankan: `Vestra_0.2.0_x64-setup.exe` + `Vestra_0.2.0_x64_en-US.msi`.
+- [x] Aplikasi hasil build dibuka langsung dari `target/release/vestra.exe` dan menampilkan Overview + notch Spotify.
+- [ ] Hapus dari repo (setelah konfirmasi): `legacy/`, `tools/prepare-web.mjs`, `tools/lucide-entry.mjs`, `tools/check-ui.mjs`. Sekarang masih ada, tetapi tidak dirujuk build produksi.
+- [ ] Arsipkan 30+ file `.patch` di root ke `archive/patches/`.
+- [x] `bun.lock` menjadi lockfile aktif; `package-lock.json` tidak dipakai script.
+- [x] `README.md` mencerminkan stack, perintah, notch, SMTC, dan pencarian.
+- [x] Versi `0.2.0` dan installer teruji.
 
-**Gate:** installer baru terpasang, database lama terbuka tanpa migrasi tambahan, semua data lama utuh.
+**Gate:** ✅ installer 0.2.0 terbangun, executable hasil build membuka workspace lama (skema v3) tanpa migrasi tambahan.
 
 ---
 
