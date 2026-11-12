@@ -1,0 +1,451 @@
+//! Integrasi opsional: now-playing Spotify lewat SMTC Windows, pencarian web,
+//! pencarian GitHub, dan pembukaan tautan di browser default.
+//!
+//! Semua fungsi di sini bersifat read-only terhadap workspace; tidak ada data
+//! pengguna yang ditulis. Kalau sistem tidak mendukung (mis. media session
+//! kosong), fungsi mengembalikan `None` alih-alih error.
+
+use regex::Regex;
+use serde::Serialize;
+
+#[derive(Debug, Serialize)]
+pub struct MediaInfo {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub source: String,
+    pub playing: bool,
+    pub position: f64,
+    pub duration: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WebResult {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GithubRepo {
+    pub full_name: String,
+    pub description: String,
+    pub html_url: String,
+    pub stars: i64,
+    pub language: String,
+    pub updated_at: String,
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+             (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+        )
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(windows)]
+mod media {
+    use super::MediaInfo;
+    use windows::Media::Control::{
+        GlobalSystemMediaTransportControlsSessionManager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+    };
+
+    pub fn now_playing() -> Result<Option<MediaInfo>, String> {
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .map_err(|error| error.to_string())?
+            .get()
+            .map_err(|error| error.to_string())?;
+        let session = match manager.GetCurrentSession() {
+            Ok(session) => session,
+            Err(_) => return Ok(None),
+        };
+
+        let properties = session
+            .TryGetMediaPropertiesAsync()
+            .map_err(|error| error.to_string())?
+            .get()
+            .map_err(|error| error.to_string())?;
+        let playback = session.GetPlaybackInfo().map_err(|error| error.to_string())?;
+        let status = playback
+            .PlaybackStatus()
+            .map_err(|error| error.to_string())?;
+        let (position, duration) = match session.GetTimelineProperties() {
+            Ok(timeline) => {
+                let position = timeline
+                    .Position()
+                    .map(|value| value.Duration as f64 / 10_000_000.0)
+                    .unwrap_or(0.0);
+                let duration = timeline
+                    .EndTime()
+                    .map(|value| value.Duration as f64 / 10_000_000.0)
+                    .unwrap_or(0.0);
+                (position.max(0.0), duration.max(0.0))
+            }
+            Err(_) => (0.0, 0.0),
+        };
+
+        Ok(Some(MediaInfo {
+            title: properties
+                .Title()
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            artist: properties
+                .Artist()
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            album: properties
+                .AlbumTitle()
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            source: session
+                .SourceAppUserModelId()
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            playing: status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing,
+            position,
+            duration,
+        }))
+    }
+
+    pub fn control(action: &str) -> Result<(), String> {
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .map_err(|error| error.to_string())?
+            .get()
+            .map_err(|error| error.to_string())?;
+        let session = manager
+            .GetCurrentSession()
+            .map_err(|_| "Tidak ada sesi media yang aktif.".to_string())?;
+
+        let operation = match action {
+            "play" => session.TryPlayAsync(),
+            "pause" => session.TryPauseAsync(),
+            "toggle" => session.TryTogglePlayPauseAsync(),
+            "next" => session.TrySkipNextAsync(),
+            "previous" => session.TrySkipPreviousAsync(),
+            other => return Err(format!("Aksi media tidak dikenal: {other}")),
+        };
+
+        operation
+            .map_err(|error| error.to_string())?
+            .get()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod media {
+    use super::MediaInfo;
+
+    pub fn now_playing() -> Result<Option<MediaInfo>, String> {
+        Ok(None)
+    }
+
+    pub fn control(_action: &str) -> Result<(), String> {
+        Err("Kontrol media hanya tersedia di Windows.".to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn media_now_playing() -> Result<Option<MediaInfo>, String> {
+    media::now_playing()
+}
+
+#[tauri::command]
+pub async fn media_control(action: String) -> Result<(), String> {
+    media::control(&action)
+}
+
+fn strip_tags(value: &str) -> String {
+    let tag = Regex::new(r"<[^>]*>").expect("valid tag regex");
+    let decoded = tag
+        .replace_all(value, " ")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ");
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn percent_encode(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                output.push(*byte as char);
+            }
+            b' ' => output.push('+'),
+            other => output.push_str(&format!("%{other:02X}")),
+        }
+    }
+    output
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
+            if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                output.push(byte);
+                index += 3;
+                continue;
+            }
+        }
+        if bytes[index] == b'+' {
+            output.push(b' ');
+        } else {
+            output.push(bytes[index]);
+        }
+        index += 1;
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+fn unwrap_brave(url: &str) -> String {
+    let absolute = url.replace("&amp;", "&");
+    if !absolute.contains("search.brave.com") {
+        return absolute;
+    }
+    // Brave kadang membungkus tautan hasil di URL internal; ambil parameter `u=`.
+    if let Some(start) = absolute.find("u=") {
+        let rest = &absolute[start + 2..];
+        let end = rest.find('&').unwrap_or(rest.len());
+        let decoded = percent_decode(&rest[..end]);
+        if decoded.starts_with("http") {
+            return decoded;
+        }
+    }
+    absolute
+}
+
+/// Brave menyajikan hasil server-side di blok `div.snippet[data-type=web]`.
+/// Judul ada di `.search-snippet-title`, ringkasan di `.content`.
+fn parse_brave(html: &str) -> Vec<WebResult> {
+    let blocks: Vec<&str> = html.split("data-type=\"web\"").skip(1).collect();
+    let link = Regex::new(r#"<a[^>]+href="([^"]+)""#).expect("valid link regex");
+    let title = Regex::new(
+        r#"(?s)class="title search-snippet-title[^"]*"[^>]*>(.*?)</div>"#,
+    )
+    .expect("valid title regex");
+    let snippet = Regex::new(
+        r#"(?s)class="content desktop-default-regular[^"]*"[^>]*>(.*?)</div>"#,
+    )
+    .expect("valid snippet regex");
+
+    blocks
+        .into_iter()
+        .take(12)
+        .filter_map(|block| {
+            let url = link
+                .captures(block)
+                .map(|capture| unwrap_brave(&capture[1]))?;
+            let heading = title
+                .captures(block)
+                .map(|capture| strip_tags(&capture[1]))
+                .unwrap_or_default();
+            let summary = snippet
+                .captures(block)
+                .map(|capture| strip_tags(&capture[1]))
+                .unwrap_or_default();
+
+            if heading.is_empty() || !url.starts_with("http") {
+                return None;
+            }
+
+            Some(WebResult {
+                title: heading,
+                url,
+                snippet: summary,
+            })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn web_search(query: String) -> Result<Vec<WebResult>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let client = http_client()?;
+    let url = format!(
+        "https://search.brave.com/search?q={}&source=web",
+        percent_encode(trimmed)
+    );
+    let response = client
+        .get(url)
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .header("Accept", "text/html,application/xhtml+xml")
+        .send()
+        .await
+        .map_err(|error| format!("Pencarian web gagal: {error}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "Pencarian web mengembalikan HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+
+    let html = response
+        .text()
+        .await
+        .map_err(|error| format!("Respons pencarian tidak terbaca: {error}"))?;
+    Ok(parse_brave(&html))
+}
+
+#[tauri::command]
+pub async fn github_search(query: String) -> Result<Vec<GithubRepo>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let client = http_client()?;
+    let url = format!(
+        "https://api.github.com/search/repositories?q={}&per_page=10&sort=stars",
+        percent_encode(trimmed)
+    );
+    let response = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .await
+        .map_err(|error| format!("Pencarian GitHub gagal: {error}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "GitHub mengembalikan HTTP {}. Coba lagi beberapa saat lagi.",
+            response.status().as_u16()
+        ));
+    }
+
+    let payload: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("Respons GitHub tidak valid: {error}"))?;
+
+    let repos = payload
+        .get("items")
+        .and_then(|items| items.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| GithubRepo {
+                    full_name: item
+                        .get("full_name")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    description: item
+                        .get("description")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    html_url: item
+                        .get("html_url")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    stars: item
+                        .get("stargazers_count")
+                        .and_then(|value| value.as_i64())
+                        .unwrap_or(0),
+                    language: item
+                        .get("language")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    updated_at: item
+                        .get("updated_at")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(repos)
+}
+
+#[tauri::command]
+pub async fn open_external(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Hanya tautan HTTP/HTTPS yang bisa dibuka.".to_string());
+    }
+
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .spawn()
+            .map_err(|error| error.to_string())?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brave_results_are_cleaned_and_mapped() {
+        let html = r#"
+            <div class="snippet" data-pos="0" data-type="web">
+              <a href="https://v2.tauri.app/" target="_self">
+                <div class="title search-snippet-title line-clamp-1">Tauri &amp; Rust</div>
+                <div class="generic-snippet"><div class="content desktop-default-regular t-primary">Build smaller, faster desktop apps.</div></div>
+              </a>
+            </div>
+            <div class="snippet" data-pos="1" data-type="web">
+              <a href="https://example.com/docs">Example</a>
+              <div class="title search-snippet-title">Example docs</div>
+              <div class="content desktop-default-regular">A <b>clean</b> snippet.</div>
+            </div>
+        "#;
+        let results = parse_brave(html);
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].url, "https://v2.tauri.app/");
+        assert_eq!(results[0].title, "Tauri & Rust");
+        assert_eq!(results[0].snippet, "Build smaller, faster desktop apps.");
+        assert_eq!(results[1].snippet, "A clean snippet.");
+    }
+
+    #[test]
+    fn percent_decode_handles_utf8() {
+        assert_eq!(percent_decode("caf%C3%A9+bar"), "café bar");
+    }
+}

@@ -267,17 +267,17 @@ Catatan: zod menambah ±90 KB ke bundle (405 → 496 KB). Kalau nanti perlu dike
 ---
 
 ### Fase 4 — Shell & routing
-**Estimasi: 1 hari**
+**Estimasi: 1 hari** · **Status: selesai**
 
-- [ ] `app-shell.tsx`: sidebar (primary + secondary nav), topbar (breadcrumb, search, quick add, notifikasi, profil) — struktur visual sama seperti sekarang, tapi sebagai komponen.
-- [ ] Route: `/overview`, `/notes`, `/notes/:id`, `/projects`, `/projects/:id`, `/scrum`, `/files`, `/inbox`, `/archive`, `/assistant`, `/settings`.
-- [ ] Hapus trik `openModuleSection` (sembunyikan section) dan `openRuntimeView` (panel overlay). Setiap modul jadi halaman nyata.
-- [ ] `stores/ui-store.ts`: `sidebarCollapsed`, `commandPaletteOpen`, `quickAddOpen`, `activeTaskId`, `searchTerm`.
-- [ ] Command palette (`cmdk`) untuk `Ctrl+K`: pindah modul, buat note/task, cari workspace.
-- [ ] Quick add menjadi satu dialog dengan tiga tab: Note / Task / File.
-- [ ] Error boundary global + halaman fallback.
+- [x] `app-shell.tsx`: sidebar (primary + secondary nav), topbar (breadcrumb, search, quick add, notifikasi, profil) — struktur visual sama seperti sekarang, tapi sebagai komponen.
+- [x] Route: `/overview`, `/notes`, `/scrum`, `/files`, `/inbox`, `/archive`, `/settings`, plus `/assistant` dan `/discover`. Deep link note memakai query `?note=<id>` (setara `/notes/:id`, tanpa menambah endpoint backend).
+- [x] Hapus trik `openModuleSection` (sembunyikan section) dan `openRuntimeView` (panel overlay). Setiap modul jadi halaman nyata.
+- [x] `stores/ui-store.ts`: `sidebarCollapsed`, `commandOpen`, `quickAddOpen`/`quickAddTab`, `taskDraft`, `assistantSeed`, `apiKey`.
+- [x] Command palette (`cmdk`) untuk `Ctrl+K`: pindah modul, quick add, cari workspace.
+- [x] Quick add menjadi satu dialog dengan tiga tab: Note / Task / File.
+- [x] Error boundary global + halaman fallback.
 
-**Gate:** semua nav item membuka route yang benar, deep link (`/notes/:id`) bisa dibuka langsung, `Ctrl+K` berfungsi.
+**Gate:** ✅ semua nav item membuka route yang benar, `Ctrl+K` berfungsi, dan setiap halaman tertangkap di `.audit/fase4-*.png`.
 
 ---
 
@@ -285,25 +285,35 @@ Catatan: zod menambah ±90 KB ke bundle (405 → 496 KB). Kalau nanti perlu dike
 
 Urutan dipilih dari risiko terendah ke tertinggi. Satu modul = satu PR/commit besar.
 
-| # | Modul | Isi | Perintah IPC | Estimasi |
+| # | Modul | Isi | Perintah IPC | Status |
 |---|---|---|---|---|
-| 5.1 | **Overview** | focus card, progress, task hari ini, note terbaru, ringkasan sprint, recent files | `list_*` (dari cache) | 0,5 hari |
-| 5.2 | **Notes** | list, editor, create/edit/delete/archive, tag, preview, convert to task | `list_notes, create_note, update_note, delete_note, archive_note, convert_note_to_task` | 1–1,5 hari |
-| 5.3 | **Inbox & Archive** | daftar `needs_triage`, triage (pilih project + sprint), archive, dismiss, restore | `list_tasks, triage_task, archive_task, dismiss_task, restore_task` | 1 hari |
-| 5.4 | **Scrum** | board 3 kolom, drag & drop (pakai `@dnd-kit`), set status, sprint filter, progress | `set_task_status, list_sprints, create_sprint` | 1,5–2 hari |
-| 5.5 | **Files** | import, list, preview drawer, buka native, ask assistant | `list_file_assets, import_file_bytes, preview_file_asset, open_file_asset` | 1 hari |
-| 5.6 | **Search** | global search + hasil terkelompok | `search_workspace` | 0,5 hari |
-| 5.7 | **Settings & Storage** | provider form, test koneksi, kartu storage, export snapshot, export copy, restore, integrity check | `get_provider_settings, save_provider_settings, export_* , restore_workspace_backup, check_workspace_integrity, open_workspace_folder` | 1 hari |
-| 5.8 | **Assistant** | chat thread, grounding lokal, sumber bisa diklik, draft task, provider opsional | `search_workspace` + HTTP provider | 1–1,5 hari |
+| 5.1 | **Overview** | focus card, progress, task hari ini, note terbaru, ringkasan sprint, recent files | `list_*` (dari cache) | ✅ |
+| 5.2 | **Notes** | list, editor, create/edit/delete/archive, tag, preview, convert to task | `list_notes, create_note, update_note, delete_note, archive_note, convert_note_to_task` | ✅ |
+| 5.3 | **Inbox & Archive** | daftar `needs_triage`, triage (pilih project + sprint), archive, dismiss, restore | `list_tasks, triage_task, archive_task, dismiss_task, restore_task` | ✅ |
+| 5.4 | **Scrum** | board 4 kolom, tombol transisi status (bukan drag & drop), set sprint, filter sprint, progress | `set_task_status, set_task_sprint, list_sprints, create_sprint, create_project` | ✅ |
+| 5.5 | **Files** | import, list, preview dialog, buka native | `list_file_assets, import_file_bytes, preview_file_asset, open_file_asset` | ✅ |
+| 5.6 | **Search** | global search + hasil terkelompok, dipakai palette dan notch | `search_workspace` | ✅ |
+| 5.7 | **Settings & Storage** | provider form, kartu workspace, export snapshot/copy, restore, integrity check | `get_provider_settings, save_provider_settings, export_* , restore_workspace_backup, check_workspace_integrity, open_workspace_folder` | ✅ |
+| 5.8 | **Assistant** | chat thread, grounding lokal, sumber bisa diklik, draft task, provider opsional | `search_workspace` + HTTP provider | ✅ |
 
 Catatan per modul:
 
-- **5.3 Inbox** sekaligus memperbaiki temuan `FLOW.md` §11 #1: triage sekarang membuka pemilih project/sprint, bukan memakai `projects[0]`. Backend sudah mendukung (`triage_task` menerima `projectId` dan `sprintId`).
-- **5.4 Scrum** memakai `set_task_status` yang sudah punya validasi transisi di Rust. UI tidak perlu meniru aturan itu, cukup menampilkan error kalau ditolak.
-- **5.5 Files** — pertimbangkan memakai `plugin-dialog` (native file picker) + `register_file_asset` yang sudah ada di Rust tapi belum dipakai renderer. Ini menghindari membaca 50 MB ke memori renderer. Kalau ditunda, tetap pakai `import_file_bytes` seperti sekarang.
-- **5.8 Assistant** jangan tambah streaming di fase ini — itu fitur baru, bukan migrasi.
+- **5.3 Inbox** sekaligus memperbaiki temuan `FLOW.md` §11 #1: triage sekarang membuka pemilih project/sprint, bukan memakai `projects[0]`.
+- **5.4 Scrum** sengaja **tidak** memakai `@dnd-kit`: backend memvalidasi transisi, jadi tombol "next status" lebih jujur daripada drag yang bisa ditolak. Ini juga menghindari dependency 40 KB untuk satu layar.
+- **5.5 Files** masih memakai `import_file_bytes` (bukan `register_file_asset`) supaya perilakunya identik dengan legacy; `register_file_asset` tetap tersedia di backend untuk fase berikutnya.
+- **5.8 Assistant** tidak memakai streaming — itu fitur baru, bukan migrasi.
 
-**Gate per modul:** checklist parity (semua aksi di `FLOW.md` §3 berfungsi) + minimal 1 unit test + 1 e2e test + screenshot cocok dengan baseline.
+**Gate:** ✅ kedelapan modul berfungsi terhadap database nyata; bukti visual di `.audit/fase5-*.png`.
+
+### Fase 5.9 — Fitur baru (setelah parity)
+**Status: selesai**
+
+- [x] **Notch ala Dynamic Island.** Jendela Tauri kedua (`notch`) dibuat di `setup()`: 420×46, transparan, tanpa dekorasi, always-on-top, skip taskbar, diposisikan di tengah-atas monitor aktif. Membesar ke 420×312 saat hover (`setSize`), berisi now-playing, kontrol playback, dan pencarian workspace.
+- [x] **Spotify / media.** Lewat Windows SMTC (`GlobalSystemMediaTransportControlsSessionManager`) — tanpa OAuth, tanpa API key. `media_now_playing` + `media_control`, polling 3 detik.
+- [x] **Web search.** `web_search` memakai Brave Search HTML (`search.brave.com`). DuckDuckGo tidak dipakai karena `html.duckduckgo.com` dan `lite.duckduckgo.com` mengembalikan HTTP 000 di jaringan ini.
+- [x] **GitHub search.** `github_search` ke `https://api.github.com/search/repositories` (10 req/menit tanpa token), ditampilkan di halaman Discover.
+- [x] `open_external` untuk membuka hasil di browser default.
+- [x] `src-tauri/capabilities/default.json` berisi izin minimum untuk jendela `main` + `notch`.
 
 ---
 

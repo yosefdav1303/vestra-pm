@@ -9,6 +9,8 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
+mod integrations;
+
 const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Serialize)]
@@ -1501,6 +1503,10 @@ fn search_workspace(app: AppHandle, query: String) -> Result<Vec<SearchHit>, Str
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            create_notch_window(app.handle())?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             bootstrap_workspace,
             list_notes,
@@ -1533,15 +1539,56 @@ pub fn run() {
             restore_workspace_backup,
             get_provider_settings,
             save_provider_settings,
-            search_workspace
+            search_workspace,
+            integrations::media_now_playing,
+            integrations::media_control,
+            integrations::web_search,
+            integrations::github_search,
+            integrations::open_external
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vestra");
 }
 
+/// Notch bergaya Dynamic Island: jendela transparan tanpa dekorasi di tengah atas.
+/// Dibuat dari Rust supaya posisinya selalu dihitung dari ukuran monitor aktif.
+fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::{PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+
+    if app.get_webview_window("notch").is_some() {
+        return Ok(());
+    }
+
+    let window = WebviewWindowBuilder::new(app, "notch", WebviewUrl::App("notch.html".into()))
+        .title("Vestra Notch")
+        .inner_size(420.0, 46.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .shadow(false)
+        .focused(false)
+        .visible(true)
+        .build()?;
+
+    if let Some(monitor) = window.current_monitor()? {
+        let size = monitor.size();
+        let scale = monitor.scale_factor();
+        let width = (420.0 * scale) as i32;
+        let x = ((size.width as i32 - width) / 2).max(0);
+        let y = (6.0 * scale) as i32;
+        window.set_position(PhysicalPosition::new(x, y))?;
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{safe_segment, sha256_file, transition_allowed};
+    use super::{now_unix, safe_segment, sha256_file, transition_allowed, workspace_file_folder};
     use std::fs;
 
     #[test]

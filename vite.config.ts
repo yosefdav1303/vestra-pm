@@ -26,6 +26,12 @@ export default defineConfig({
   build: {
     target: "chrome105",
     minify: "esbuild",
-    sourcemap: false
+    sourcemap: false,
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        notch: fileURLToPath(new URL("./notch.html", import.meta.url))
+      }
+    }
   }
 });

@@ -90,3 +90,13 @@
     margin: 0;
   }
 }
+
+/* Baris chip yang bisa digeser horizontal tanpa memunculkan scrollbar. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
