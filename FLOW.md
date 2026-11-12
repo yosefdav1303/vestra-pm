@@ -43,6 +43,8 @@ Kalau `bootstrap_workspace` gagal, `loadWorkspace()` menangkap error dan menampi
 
 ## 2. Navigasi
 
+> **Catatan (renderer React, sejak Fase 4):** navigasi sekarang memakai React Router. Setiap modul adalah route nyata (`/overview`, `/notes`, `/scrum`, `/files`, `/assistant`, `/discover`, `/inbox`, `/archive`, `/settings`), jadi tidak ada lagi `display:none`, panel overlay yang dibangun ulang, atau `stopImmediatePropagation()`. Deep link bisa dibuka langsung, dan notch mengirim event `vestra:navigate` untuk pindah halaman. Diagram di bawah menggambarkan renderer **legacy** dan dipertahankan sebagai referensi perilaku.
+
 Navigasi **bukan routing**. Semua modul berada di satu halaman `main`; berpindah layar berarti menyembunyikan elemen lain.
 
 ```mermaid
