@@ -2,6 +2,7 @@ import {
   Archive,
   ArrowRight,
   CalendarPlus,
+  CircleDot,
   FolderPlus,
   Loader2,
   Plus,
@@ -78,6 +79,10 @@ export function ScrumPage() {
   const createSprint = useCreateSprint();
   const createProject = useCreateProject();
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
+  const [dragging, setDragging] = useState<{
+    id: number;
+    status: TaskStatus;
+  } | null>(null);
 
   const [sprintFilter, setSprintFilter] = useState("all");
   const [sprintOpen, setSprintOpen] = useState(false);
@@ -91,15 +96,13 @@ export function ScrumPage() {
 
   const scoped = useMemo(
     () =>
-      (tasks.data ?? [])
-        .filter((task) => !task.needsTriage)
-        .filter((task) =>
-          sprintFilter === "all"
-            ? true
-            : sprintFilter === "none"
-              ? task.sprintId === null
-              : task.sprintId === Number(sprintFilter),
-        ),
+      (tasks.data ?? []).filter((task) =>
+        sprintFilter === "all"
+          ? true
+          : sprintFilter === "none"
+            ? task.sprintId === null
+            : task.sprintId === Number(sprintFilter),
+      ),
     [tasks.data, sprintFilter],
   );
 
@@ -139,10 +142,13 @@ export function ScrumPage() {
     <div className="grid gap-4">
       <header className="flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
         <div>
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Team rhythm
+          </p>
           <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
-            Task board
+            Scrum board
           </h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
+          <p className="mt-1.5 text-[12px] text-muted-foreground">
             {currentSprint?.goal
               ? `Goal: ${currentSprint.goal}`
               : `${done}/${total} task selesai di filter ini.`}
@@ -309,7 +315,7 @@ export function ScrumPage() {
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between text-xs font-bold">
             <span className="truncate">
-              {currentSprint?.name ?? "Progres board"}
+              {currentSprint?.name ?? "Progres keseluruhan"}
             </span>
             <span className="text-muted-foreground">{percent}%</span>
           </div>
@@ -344,9 +350,40 @@ export function ScrumPage() {
               (task) => task.status === column.status,
             );
             return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah drop target drag-and-drop, interaksi keyboard tersedia lewat tombol transisi
               <div
                 key={column.status}
-                className="flex min-h-[220px] flex-col rounded-xl border border-border/70 bg-card/30"
+                onDragOver={(event) => {
+                  if (
+                    dragging &&
+                    column.status !== dragging.status &&
+                    allowed[dragging.status].includes(column.status)
+                  ) {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                  }
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  if (
+                    dragging &&
+                    column.status !== dragging.status &&
+                    allowed[dragging.status].includes(column.status)
+                  ) {
+                    setStatus.mutate({
+                      id: dragging.id,
+                      nextStatus: column.status,
+                    });
+                  }
+                  setDragging(null);
+                }}
+                className={cn(
+                  "flex min-h-[220px] flex-col rounded-xl border border-border/70 bg-card/30 transition-opacity",
+                  dragging &&
+                    column.status !== dragging.status &&
+                    !allowed[dragging.status].includes(column.status) &&
+                    "opacity-40",
+                )}
               >
                 <div className="flex items-center justify-between border-b border-border/50 px-3 py-2.5">
                   <div className="flex items-center gap-2">
@@ -359,6 +396,13 @@ export function ScrumPage() {
                 </div>
 
                 <div className="flex-1 space-y-2 p-2">
+                  {dragging &&
+                  column.status !== dragging.status &&
+                  allowed[dragging.status].includes(column.status) ? (
+                    <div className="rounded-[10px] border border-dashed border-foreground/40 bg-secondary/40 px-2.5 py-3 text-center text-xs font-bold text-muted-foreground">
+                      Lepas di sini
+                    </div>
+                  ) : null}
                   {items.length === 0 ? (
                     <p className="px-2 py-6 text-center text-xs text-muted-foreground">
                       Kosong
@@ -371,7 +415,20 @@ export function ScrumPage() {
                       return (
                         <article
                           key={task.id}
-                          className="rounded-[10px] border border-border/60 bg-background/60 p-2.5"
+                          draggable
+                          onDragStart={(event) => {
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData(
+                              "text/plain",
+                              String(task.id),
+                            );
+                            setDragging({ id: task.id, status: task.status });
+                          }}
+                          onDragEnd={() => setDragging(null)}
+                          className={cn(
+                            "cursor-grab rounded-[10px] border border-border/60 bg-background/60 p-2.5 transition-opacity active:cursor-grabbing",
+                            dragging?.id === task.id && "rotate-1 opacity-50",
+                          )}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <p className="text-xs font-semibold leading-5">
@@ -395,7 +452,7 @@ export function ScrumPage() {
 
                           <div className="mt-2 flex flex-wrap items-center gap-1">
                             {task.needsTriage ? (
-                              <Badge variant="outline" className="h-4 text-xs">
+                              <Badge variant="outline" className="h-5 text-xs">
                                 Inbox
                               </Badge>
                             ) : null}
@@ -499,6 +556,13 @@ export function ScrumPage() {
           })}
         </div>
       </section>
+
+      <footer className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <CircleDot className="size-3" />
+        Drag kartu antar kolom atau gunakan tombol transisi. Transisi status
+        divalidasi backend: todo → in_progress → done, dan done hanya bisa
+        dibuka ke todo — kolom yang tidak valid diredupkan saat drag.
+      </footer>
     </div>
   );
 }
