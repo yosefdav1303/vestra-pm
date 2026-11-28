@@ -84,7 +84,7 @@ body.notch-opaque #notch-root {
   background: #000;
 }
 
-body.notch-opaque .notch-bar {
+body.notch-opaque .notch-shell:not(.notch-shell--open) .notch-bar {
   height: 100%;
 }
 
