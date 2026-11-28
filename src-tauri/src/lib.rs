@@ -1756,6 +1756,19 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     app_builder(tauri::Builder::default())
+        .on_window_event(|window, event| {
+            if window.label() != "main"
+                || !matches!(
+                    event,
+                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+                )
+            {
+                return;
+            }
+            if let Some(notch) = window.app_handle().get_webview_window("notch") {
+                let _ = notch.close();
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running Vestra");
 }
@@ -1764,7 +1777,7 @@ pub fn run() {
 async fn toggle_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     if let Some(window) = app.get_webview_window("notch") {
         if window.is_visible().map_err(|error| error.to_string())? {
-            window.close().map_err(|error| error.to_string())?;
+            window.hide().map_err(|error| error.to_string())?;
             return Ok("hidden".to_string());
         }
         window.show().map_err(|error| error.to_string())?;
