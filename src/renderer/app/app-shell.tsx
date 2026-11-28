@@ -107,7 +107,7 @@ export function AppShell() {
             <div className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-secondary text-[10px] font-bold">
               VW
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
               <div className="truncate text-[11px] font-bold">
                 Local workspace
               </div>
@@ -273,7 +273,7 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="flex w-full min-w-0 flex-col gap-3.5 px-[22px] pb-[22px] pt-[18px]">
+        <main className="flex w-full min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto px-[22px] pb-[22px] pt-[18px]">
           <Outlet />
         </main>
       </div>

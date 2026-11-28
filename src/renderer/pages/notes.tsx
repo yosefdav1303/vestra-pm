@@ -83,17 +83,24 @@ export function NotesPage() {
   }, [notes.data, term, folder]);
 
   useEffect(() => {
-    // activeId 0 berarti tidak ada note dipilih. Draft baru (id 0) jangan
-    // ditimpa — klik "Note baru" mengosongkan params lebih dulu. Sebaliknya
-    // note yang sedang terbuka harus ditutup saat seleksi dikosongkan.
-    if (!activeId) {
-      setDraft((current) => (current && current.id === 0 ? current : null));
-      return;
-    }
-    // Jangan timpa ketikan yang belum tersimpan saat daftar note me-refresh.
-    if (dirtyRef.current === activeId) return;
-    const found = (notes.data ?? []).find((note) => note.id === activeId);
-    setDraft(found ?? null);
+    setDraft((current) => {
+      // Draft baru (id 0) tidak pernah ditimpa efek ini — navigasi React
+      // Router dan refresh query bisa tiba dalam urutan apa pun, jadi pose
+      // "sedang membuat" harus bertahan sampai disimpan atau diganti lewat
+      // aksi eksplisit (klik note lain).
+      if (current && current.id === 0) return current;
+      if (!activeId) {
+        // Seleksi dikosongkan: flush edit pending lalu tutup.
+        if (current?.id && dirtyRef.current === current.id) {
+          window.clearTimeout(timerRef.current);
+          void persistRef.current(current, versionRef.current);
+        }
+        return null;
+      }
+      // Jangan timpa ketikan yang belum tersimpan saat daftar note me-refresh.
+      if (dirtyRef.current === activeId) return current;
+      return (notes.data ?? []).find((note) => note.id === activeId) ?? null;
+    });
   }, [activeId, notes.data]);
 
   const persist = useCallback(
@@ -192,6 +199,8 @@ export function NotesPage() {
 
   const select = (note: Note) => {
     flushDirty();
+    // Draft baru yang belum disimpan digantikan oleh note yang dipilih.
+    if (draftRef.current?.id === 0) setDraft(null);
     setParams({ note: String(note.id) });
   };
 
