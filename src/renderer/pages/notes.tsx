@@ -63,6 +63,7 @@ export function NotesPage() {
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const draftRef = useRef<Note | null>(null);
   const dirtyRef = useRef<number | null>(null);
+  const versionRef = useRef(0);
   const timerRef = useRef<number | undefined>(undefined);
   draftRef.current = draft;
 
@@ -96,7 +97,7 @@ export function NotesPage() {
   }, [activeId, notes.data]);
 
   const persist = useCallback(
-    async (note: Note) => {
+    async (note: Note, version: number) => {
       if (!note.id) return;
       setSaving(true);
       try {
@@ -109,7 +110,12 @@ export function NotesPage() {
             body: note.body,
           },
         });
-        if (dirtyRef.current === note.id) dirtyRef.current = null;
+        // Hanya bersihkan dirty bila tidak ada ketikan baru selama save —
+        // kalau user lanjut mengetik, versi sudah naik dan refresh daftar
+        // tidak boleh menimpa ketikan itu.
+        if (dirtyRef.current === note.id && versionRef.current === version) {
+          dirtyRef.current = null;
+        }
         setSavedAt(Date.now());
       } finally {
         setSaving(false);
@@ -123,13 +129,14 @@ export function NotesPage() {
       window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {
         const latest = draftRef.current;
-        if (latest?.id === note.id) void persist(latest);
+        if (latest?.id === note.id) void persist(latest, versionRef.current);
       }, AUTOSAVE_MS);
     },
     [persist],
   );
 
   const edit = (next: Note) => {
+    versionRef.current += 1;
     setDraft(next);
     if (next.id) {
       dirtyRef.current = next.id;
@@ -137,7 +144,21 @@ export function NotesPage() {
     }
   };
 
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+  const cancelPending = () => {
+    window.clearTimeout(timerRef.current);
+    dirtyRef.current = null;
+  };
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(timerRef.current);
+      const latest = draftRef.current;
+      if (latest?.id && dirtyRef.current === latest.id) {
+        void persist(latest, versionRef.current);
+      }
+    },
+    [persist],
+  );
 
   // Ctrl/Cmd+S menyimpan seketika.
   useEffect(() => {
@@ -147,7 +168,7 @@ export function NotesPage() {
         if (latest?.id) {
           event.preventDefault();
           window.clearTimeout(timerRef.current);
-          void persist(latest);
+          void persist(latest, versionRef.current);
         }
       }
     };
@@ -159,7 +180,7 @@ export function NotesPage() {
     const latest = draftRef.current;
     if (latest?.id && dirtyRef.current === latest.id) {
       window.clearTimeout(timerRef.current);
-      void persist(latest);
+      void persist(latest, versionRef.current);
     }
   };
 
@@ -171,7 +192,7 @@ export function NotesPage() {
   const save = async () => {
     if (!draft) return;
     window.clearTimeout(timerRef.current);
-    await persist(draft);
+    await persist(draft, versionRef.current);
   };
 
   const addNote = async () => {
@@ -209,6 +230,7 @@ export function NotesPage() {
             size="sm"
             className="h-8 text-[10.5px]"
             onClick={() => {
+              flushDirty();
               setParams({});
               setDraft({
                 id: 0,
@@ -337,7 +359,10 @@ export function NotesPage() {
                         variant="outline"
                         size="sm"
                         className="h-7 text-[10px]"
-                        onClick={() => archiveNote.mutate(draft.id)}
+                        onClick={() => {
+                          cancelPending();
+                          archiveNote.mutate(draft.id);
+                        }}
                       >
                         <Archive className="size-3" /> Arsip
                       </Button>
@@ -347,6 +372,7 @@ export function NotesPage() {
                         className="size-7"
                         aria-label="Hapus note"
                         onClick={() => {
+                          cancelPending();
                           deleteNote.mutate(draft.id);
                           setParams({});
                           setDraft(null);
