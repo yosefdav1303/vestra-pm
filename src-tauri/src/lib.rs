@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::PhysicalPosition;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 mod integrations;
 mod system;
@@ -1782,9 +1782,13 @@ fn toggle_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<String, String> 
     if let Some(window) = app.get_webview_window("notch") {
         if window.is_visible().map_err(|error| error.to_string())? {
             window.hide().map_err(|error| error.to_string())?;
+            app.emit("notch-visibility", false)
+                .map_err(|error| error.to_string())?;
             return Ok("hidden".to_string());
         }
         window.show().map_err(|error| error.to_string())?;
+        app.emit("notch-visibility", true)
+            .map_err(|error| error.to_string())?;
         return Ok("shown".to_string());
     }
 

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   ArrowUpRight,
@@ -119,6 +119,16 @@ function NotchApp() {
   const [noteText, setNoteText] = useState(
     () => localStorage.getItem("vestra-notch-note-draft") ?? "",
   );
+  const [windowVisible, setWindowVisible] = useState(false);
+
+  useEffect(() => {
+    const unlisten = listen<boolean>("notch-visibility", (event) => {
+      setWindowVisible(event.payload);
+    });
+    return () => {
+      void unlisten.then((cleanup) => cleanup());
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -143,7 +153,7 @@ function NotchApp() {
   }, []);
 
   useEffect(() => {
-    if (!media?.artist || !media.title) {
+    if (!windowVisible || !media?.artist || !media.title) {
       setLyrics([]);
       return;
     }
@@ -167,7 +177,7 @@ function NotchApp() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [media?.artist, media?.title, media?.duration]);
+  }, [windowVisible, media?.artist, media?.title, media?.duration]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setTime(clock()), 15_000);
