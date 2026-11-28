@@ -1,8 +1,0 @@
-*** Begin Patch
-*** Update File: index.html
-@@
-     .chat-bubble.user,.nav-link[data-active="true"]{background:#27272a!important;color:#fafafa!important}
-     .task-row:hover,.note-item:hover,.file-row:hover,.nav-link:hover{background:#27272a!important}
-+    @media (prefers-reduced-motion: reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}button:active,[role="button"]:active{transform:none!important}}
-   </style>
-*** End Patch

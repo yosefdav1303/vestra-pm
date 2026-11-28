@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, Runtime};
+use tauri::PhysicalPosition;
 
 mod integrations;
 mod system;
@@ -1554,6 +1555,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         integrations::github_search,
         integrations::open_external,
         integrations::fetch_lyrics,
+        resize_notch,
         system::system_status
     ])
 }
@@ -1571,6 +1573,27 @@ pub fn run() {
 
 /// Notch bergaya Dynamic Island: jendela transparan tanpa dekorasi di tengah atas.
 /// Dibuat dari Rust supaya posisinya selalu dihitung dari ukuran monitor aktif.
+#[tauri::command]
+fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Result<(), String> {
+    let window = app
+        .get_webview_window("notch")
+        .ok_or_else(|| "Notch window tidak ditemukan".to_string())?;
+    window
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|error| error.to_string())?;
+    if let Some(monitor) = window.current_monitor().map_err(|error| error.to_string())? {
+        let scale = monitor.scale_factor();
+        let physical_width = (width * scale).round() as i32;
+        let monitor_size = monitor.size();
+        let monitor_position = monitor.position();
+        let x = monitor_position.x + ((monitor_size.width as i32 - physical_width) / 2);
+        window
+            .set_position(PhysicalPosition::new(x, monitor_position.y))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
     use tauri::{PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
@@ -1580,7 +1603,7 @@ fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
 
     let window = WebviewWindowBuilder::new(app, "notch", WebviewUrl::App("notch.html".into()))
         .title("Vestra Notch")
-        .inner_size(420.0, 46.0)
+        .inner_size(118.0, 34.0)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1593,12 +1616,13 @@ fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
         .visible(true)
         .build()?;
 
+    window.center()?;
     if let Some(monitor) = window.current_monitor()? {
-        let size = monitor.size();
+        let position = monitor.position();
         let scale = monitor.scale_factor();
-        let width = (420.0 * scale) as i32;
-        let x = ((size.width as i32 - width) / 2).max(0);
-        let y = (6.0 * scale) as i32;
+        let width = (118.0 * scale) as i32;
+        let x = position.x + ((monitor.size().width as i32 - width) / 2).max(0);
+        let y = position.y;
         window.set_position(PhysicalPosition::new(x, y))?;
     }
 

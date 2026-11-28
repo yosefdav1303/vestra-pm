@@ -17,7 +17,7 @@ body,
 body.notch-body {
   background: transparent;
   font-family: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
-  color: #fff;
+  color: #e6e9f5;
   user-select: none;
   cursor: default;
 }
@@ -25,9 +25,10 @@ body.notch-body {
 .notch-shell {
   display: flex;
   flex-direction: column;
-  width: 420px;
+  align-items: center;
+  width: 118px;
   box-sizing: border-box;
-  padding: 6px 10px;
+  padding: 0;
   animation: notch-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -36,6 +37,8 @@ body.notch-body {
   area transparan di bawah panel yang membuat jendela lain tembus terlihat.
 */
 .notch-shell--open {
+  align-items: stretch;
+  width: 380px;
   height: 100%;
 }
 
@@ -53,20 +56,26 @@ body.notch-body {
 .notch-bar {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 9px;
-  height: 34px;
-  padding: 0 10px 0 4px;
-  border-radius: 17px;
-  background: #0a0a0c;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  transition: border-radius 180ms ease;
+  width: 118px;
+  height: 26px;
+  padding: 0 8px;
+  margin: 0 auto;
+  border-radius: 0 0 16px 16px;
+  background: #000000;
+  border: 1px solid #1e2747;
+  border-top: 0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  transition:
+    width 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 180ms ease;
 }
 
 .notch-shell--open .notch-bar {
+  width: 380px;
   border-radius: 17px 17px 0 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
   border-bottom-color: transparent;
 }
 
@@ -142,7 +151,7 @@ body.notch-body {
 
 .notch-btn:hover {
   background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  color: #e6e9f5;
 }
 
 .notch-btn:active {
@@ -151,7 +160,7 @@ body.notch-body {
 
 .notch-btn--primary {
   background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  color: #e6e9f5;
 }
 
 .notch-btn--primary:hover {
@@ -162,6 +171,70 @@ body.notch-body {
   width: 30px;
   height: 30px;
   border-radius: 10px;
+}
+
+.notch-camera {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #050507;
+  box-shadow: inset 0 0 0 2px #27272b;
+}
+
+.notch-reminders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.notch-reminder-header,
+.notch-reminder-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.notch-lyrics-muted {
+  color: rgba(255, 255, 255, 0.35);
+}
+.notch-reminder-header span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: rgba(255, 255, 255, 0.9);
+}
+.notch-reminder-add {
+  display: flex;
+  gap: 5px;
+}
+.notch-reminder-add input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: rgba(0, 0, 0, 0.25);
+  color: white;
+  border-radius: 6px;
+  padding: 5px 7px;
+  font-size: 10px;
+}
+.notch-reminder-add button,
+.notch-reminder-row button {
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+}
+.notch-empty {
+  margin: 0;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.35);
 }
 
 .notch-clock {
@@ -202,6 +275,32 @@ body.notch-body {
   animation: panel-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.notch-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 4px;
+}
+.notch-page-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.78);
+}
+.notch-page-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+.notch-page-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
 @keyframes panel-in {
   from {
     opacity: 0;
@@ -241,7 +340,19 @@ body.notch-body {
 
 .notch-tool:hover {
   background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  color: #e6e9f5;
+}
+
+.notch-shell:not(.notch-shell--open):has(.notch-lyric-ticker) .notch-bar {
+  width: 260px;
+}
+
+.notch-lyric-ticker {
+  display: block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .notch-lyrics {
@@ -258,6 +369,37 @@ body.notch-body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.notch-quick-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.notch-quick-note textarea {
+  min-height: 54px;
+  resize: vertical;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 8px;
+  background: #111114;
+  color: #e6e9f5;
+  font: inherit;
+  font-size: 11px;
+}
+.notch-quick-note button {
+  align-self: flex-end;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 9px;
+  background: #e8e8ea;
+  color: #09090b;
+  font-size: 10px;
+  cursor: pointer;
+}
+.notch-quick-note button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .notch-search {

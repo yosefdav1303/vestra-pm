@@ -74,6 +74,9 @@ mod media {
         let status = playback
             .PlaybackStatus()
             .map_err(|error| error.to_string())?;
+        if status != GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing {
+            return Ok(None);
+        }
         let (position, duration) = match session.GetTimelineProperties() {
             Ok(timeline) => {
                 let position = timeline
@@ -479,8 +482,30 @@ pub async fn fetch_lyrics(
         .get("syncedLyrics")
         .and_then(|value| value.as_str())
         .unwrap_or_default();
+    if !synced.trim().is_empty() {
+        return Ok(parse_lrc(synced));
+    }
 
-    Ok(parse_lrc(synced))
+    let plain = payload
+        .get("plainLyrics")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let lines: Vec<String> = plain
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect();
+    let total = duration.unwrap_or_default().max(0.0);
+    let step = if lines.len() > 1 { total / lines.len() as f64 } else { 0.0 };
+    Ok(lines
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| LyricLine {
+            time: index as f64 * step,
+            text,
+        })
+        .collect())
 }
 
 /// Mengubah format LRC menjadi daftar baris bertimecode.

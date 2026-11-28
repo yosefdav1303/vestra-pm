@@ -1,6 +1,0 @@
-*** Begin Patch
-*** Update File: tools/run-tauri.mjs
-@@
--const result = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", command], { cwd: root, stdio: "inherit" });
-+const result = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/c", command], { cwd: root, stdio: "inherit" });
-*** End Patch

@@ -1,6 +1,0 @@
-*** Begin Patch
-*** Update File: src-tauri/src/lib.rs
-@@
--            let availability = if absolute_path.exists() { row.get(8)? } else { Ok("missing".to_string())? };
-+            let availability: String = if absolute_path.exists() { row.get(8)? } else { "missing".to_string() };
-*** End Patch

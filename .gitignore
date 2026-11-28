@@ -16,3 +16,10 @@ src-tauri/gen/
 # build logs
 .build-prod.log
 .dev-react.log
+
+# artefak patch sementara dari proses apply otomatis
+.*.patch
+*.patch
+
+# artefak QA (screenshot capture, HTML scrape, skrip mock)
+.audit/
