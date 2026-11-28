@@ -360,7 +360,7 @@ export function ScrumPage() {
                 dragging &&
                   column.status !== dragging.status &&
                   !allowed[dragging.status].includes(column.status) &&
-                  "opacity-40",
+                  "opacity-35",
               )}
             >
               <div className="flex items-center justify-between border-b border-border/50 px-3 py-2.5">
@@ -377,8 +377,8 @@ export function ScrumPage() {
                 {dragging &&
                 column.status !== dragging.status &&
                 allowed[dragging.status].includes(column.status) ? (
-                  <div className="rounded-[10px] border border-dashed border-foreground/40 bg-secondary/40 px-2.5 py-3 text-center text-[10px] font-bold text-muted-foreground">
-                    Lepas di sini
+                  <div className="mb-2 grid h-[58px] place-items-center rounded-[10px] border-[1.5px] border-dashed border-foreground/25 text-[10.5px] text-muted-foreground">
+                    lepas di sini
                   </div>
                 ) : null}
                 {items.length === 0 ? (
@@ -405,7 +405,8 @@ export function ScrumPage() {
                         onDragEnd={() => setDragging(null)}
                         className={cn(
                           "cursor-grab rounded-[10px] border border-border/60 bg-background/60 p-2.5 transition-opacity active:cursor-grabbing",
-                          dragging?.id === task.id && "rotate-1 opacity-50",
+                          dragging?.id === task.id &&
+                            "border-dashed border-foreground/30 opacity-60",
                         )}
                       >
                         <div className="flex items-start justify-between gap-2">

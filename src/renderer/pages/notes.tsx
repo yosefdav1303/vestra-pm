@@ -1,6 +1,5 @@
 import {
   Archive,
-  ArrowUpRight,
   FilePlus2,
   Filter,
   Loader2,
@@ -9,10 +8,9 @@ import {
   SquareCheckBig,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { BlockEditor } from "@/renderer/components/app/block-editor";
-import { Badge } from "@/renderer/components/ui/badge";
 import { Button } from "@/renderer/components/ui/button";
 import { Input } from "@/renderer/components/ui/input";
 import { Label } from "@/renderer/components/ui/label";
@@ -38,6 +36,14 @@ import { useUiStore } from "@/renderer/stores/ui-store";
 
 const folders = ["Work", "Personal", "Research", "Inbox"];
 
+const AUTOSAVE_MS = 800;
+
+function formatClock(date: Date): string {
+  return `${String(date.getHours()).padStart(2, "0")}.${String(
+    date.getMinutes(),
+  ).padStart(2, "0")}`;
+}
+
 export function NotesPage() {
   const notes = useNotes();
   const createNote = useCreateNote();
@@ -52,6 +58,13 @@ export function NotesPage() {
   const [folder, setFolder] = useState("all");
   const activeId = Number(params.get("note") ?? 0);
   const [draft, setDraft] = useState<Note | null>(null);
+
+  const [saving, setSaving] = useState(false);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const draftRef = useRef<Note | null>(null);
+  const dirtyRef = useRef<number | null>(null);
+  const timerRef = useRef<number | undefined>(undefined);
+  draftRef.current = draft;
 
   const visible = useMemo(() => {
     const needle = term.trim().toLowerCase();
@@ -76,23 +89,89 @@ export function NotesPage() {
       setDraft((current) => (current && current.id === 0 ? current : null));
       return;
     }
+    // Jangan timpa ketikan yang belum tersimpan saat daftar note me-refresh.
+    if (dirtyRef.current === activeId) return;
     const found = (notes.data ?? []).find((note) => note.id === activeId);
     setDraft(found ?? null);
   }, [activeId, notes.data]);
 
-  const select = (note: Note) => setParams({ note: String(note.id) });
+  const persist = useCallback(
+    async (note: Note) => {
+      if (!note.id) return;
+      setSaving(true);
+      try {
+        await updateNote.mutateAsync({
+          id: note.id,
+          input: {
+            title: note.title.trim() || "Tanpa judul",
+            folder: note.folder,
+            tags: note.tags,
+            body: note.body,
+          },
+        });
+        if (dirtyRef.current === note.id) dirtyRef.current = null;
+        setSavedAt(Date.now());
+      } finally {
+        setSaving(false);
+      }
+    },
+    [updateNote],
+  );
+
+  const scheduleAutosave = useCallback(
+    (note: Note) => {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        const latest = draftRef.current;
+        if (latest?.id === note.id) void persist(latest);
+      }, AUTOSAVE_MS);
+    },
+    [persist],
+  );
+
+  const edit = (next: Note) => {
+    setDraft(next);
+    if (next.id) {
+      dirtyRef.current = next.id;
+      scheduleAutosave(next);
+    }
+  };
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+
+  // Ctrl/Cmd+S menyimpan seketika.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "s") {
+        const latest = draftRef.current;
+        if (latest?.id) {
+          event.preventDefault();
+          window.clearTimeout(timerRef.current);
+          void persist(latest);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [persist]);
+
+  const flushDirty = () => {
+    const latest = draftRef.current;
+    if (latest?.id && dirtyRef.current === latest.id) {
+      window.clearTimeout(timerRef.current);
+      void persist(latest);
+    }
+  };
+
+  const select = (note: Note) => {
+    flushDirty();
+    setParams({ note: String(note.id) });
+  };
 
   const save = async () => {
     if (!draft) return;
-    await updateNote.mutateAsync({
-      id: draft.id,
-      input: {
-        title: draft.title.trim() || "Tanpa judul",
-        folder: draft.folder,
-        tags: draft.tags,
-        body: draft.body,
-      },
-    });
+    window.clearTimeout(timerRef.current);
+    await persist(draft);
   };
 
   const addNote = async () => {
@@ -107,7 +186,7 @@ export function NotesPage() {
   };
 
   return (
-    <div className="grid gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
@@ -121,14 +200,14 @@ export function NotesPage() {
           <Button
             variant="outline"
             size="sm"
-            className="h-9 text-[11.5px]"
+            className="h-8 text-[10.5px]"
             onClick={() => openQuickAdd("note")}
           >
             <Plus className="size-3.5" /> Quick add
           </Button>
           <Button
             size="sm"
-            className="h-9 text-[11.5px]"
+            className="h-8 text-[10.5px]"
             onClick={() => {
               setParams({});
               setDraft({
@@ -146,27 +225,27 @@ export function NotesPage() {
         </div>
       </header>
 
-      <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-        <aside className="flex max-h-[calc(100vh-190px)] min-h-[300px] flex-col rounded-xl border border-border/70 bg-card/40">
-          <div className="border-b border-border/60 p-3">
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-xl border border-border/70 lg:grid-cols-[250px_minmax(0,1fr)]">
+        <aside className="flex min-h-[240px] flex-col border-b border-border/60 lg:border-b-0 lg:border-r">
+          <div className="border-b border-border/60 p-2.5">
             <div className="relative">
               <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={term}
                 onChange={(event) => setTerm(event.target.value)}
                 placeholder="Cari note…"
-                className="h-9 pl-8 text-[12px]"
+                className="h-8 pl-8 text-[11.5px]"
               />
             </div>
-            <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-              <Filter className="size-3.5 shrink-0 text-muted-foreground" />
+            <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
+              <Filter className="size-3 shrink-0 text-muted-foreground" />
               {["all", ...folders].map((item) => (
                 <button
                   key={item}
                   type="button"
                   onClick={() => setFolder(item)}
                   className={cn(
-                    "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold transition-colors",
+                    "shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-bold transition-colors",
                     folder === item
                       ? "bg-foreground text-background"
                       : "bg-secondary text-muted-foreground hover:text-foreground",
@@ -180,11 +259,11 @@ export function NotesPage() {
 
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {notes.isPending ? (
-              <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">
+              <p className="px-3 py-6 text-center text-[11.5px] text-muted-foreground">
                 Memuat note…
               </p>
             ) : visible.length === 0 ? (
-              <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">
+              <p className="px-3 py-6 text-center text-[11.5px] text-muted-foreground">
                 Tidak ada note di filter ini.
               </p>
             ) : (
@@ -195,27 +274,18 @@ export function NotesPage() {
                     type="button"
                     onClick={() => select(note)}
                     className={cn(
-                      "w-full rounded-[10px] px-2.5 py-2 text-left transition-colors",
+                      "w-full rounded-lg px-2.5 py-2 text-left transition-colors",
                       note.id === activeId
                         ? "bg-secondary"
                         : "hover:bg-secondary/50",
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[12px] font-bold">
-                        {note.title}
-                      </span>
-                      <span className="shrink-0 text-[9.5px] text-muted-foreground">
-                        {formatRelative(note.updatedAt)}
-                      </span>
+                    <div className="truncate text-[11.5px] font-bold">
+                      {note.title}
                     </div>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <span className="rounded-full bg-background px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
-                        {note.folder || "Inbox"}
-                      </span>
-                      <span className="truncate text-[10px] text-muted-foreground">
-                        {note.body.slice(0, 52)}
-                      </span>
+                    <div className="mt-0.5 truncate text-[9.5px] text-muted-foreground">
+                      {note.folder || "Inbox"} ·{" "}
+                      {formatRelative(note.updatedAt)}
                     </div>
                   </button>
                 ))}
@@ -224,9 +294,9 @@ export function NotesPage() {
           </div>
         </aside>
 
-        <section className="rounded-xl border border-border/70 bg-card/40 p-4">
+        <section className="flex min-h-0 flex-col gap-2.5 overflow-y-auto p-3.5">
           {!draft ? (
-            <div className="grid min-h-[320px] place-items-center px-6 text-center">
+            <div className="grid min-h-[320px] flex-1 place-items-center px-6 text-center">
               <div>
                 <p className="font-display text-[18px] font-extrabold">
                   Pilih satu note
@@ -238,42 +308,43 @@ export function NotesPage() {
               </div>
             </div>
           ) : (
-            <div className="grid gap-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="outline" className="h-5 text-[9.5px]">
-                    {draft.id ? `#${draft.id}` : "baru"}
-                  </Badge>
-                  {draft.updatedAt ? (
-                    <span className="text-[10.5px] text-muted-foreground">
-                      Diperbarui {formatRelative(draft.updatedAt)}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-1.5">
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+                  {draft.folder || "Inbox"}
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  {draft.id ? `#${draft.id}` : "baru"}
+                </span>
+                {draft.updatedAt ? (
+                  <span className="text-[10px] text-muted-foreground">
+                    · Diperbarui {formatRelative(draft.updatedAt)}
+                  </span>
+                ) : null}
+                <div className="ml-auto flex items-center gap-1.5">
                   {draft.id ? (
                     <>
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 text-[10.5px]"
+                        className="h-7 text-[10px]"
                         disabled={convert.isPending}
                         onClick={() => convert.mutate(draft.id)}
                       >
-                        <SquareCheckBig className="size-3.5" /> Jadi task
+                        <SquareCheckBig className="size-3" /> Jadi task
                       </Button>
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 text-[10.5px]"
+                        className="h-7 text-[10px]"
                         onClick={() => archiveNote.mutate(draft.id)}
                       >
-                        <Archive className="size-3.5" /> Arsip
+                        <Archive className="size-3" /> Arsip
                       </Button>
                       <Button
                         variant="outline"
                         size="icon"
-                        className="size-8"
+                        className="size-7"
                         aria-label="Hapus note"
                         onClick={() => {
                           deleteNote.mutate(draft.id);
@@ -281,7 +352,7 @@ export function NotesPage() {
                           setDraft(null);
                         }}
                       >
-                        <Trash2 className="size-3.5" />
+                        <Trash2 className="size-3" />
                       </Button>
                     </>
                   ) : null}
@@ -291,22 +362,28 @@ export function NotesPage() {
               <Input
                 value={draft.title}
                 onChange={(event) =>
-                  setDraft({ ...draft, title: event.target.value })
+                  edit({ ...draft, title: event.target.value })
                 }
                 placeholder="Judul note"
                 className="h-auto border-0 bg-transparent px-0 font-display text-[22px] font-extrabold shadow-none focus-visible:ring-0"
               />
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="grid gap-1.5">
-                  <Label htmlFor="note-folder">Folder</Label>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="grid gap-1">
+                  <Label
+                    htmlFor="note-folder"
+                    className="text-[9.5px] uppercase tracking-[0.1em]"
+                  >
+                    Folder
+                  </Label>
                   <Select
                     value={draft.folder || "Inbox"}
-                    onValueChange={(value) =>
-                      setDraft({ ...draft, folder: value })
-                    }
+                    onValueChange={(value) => edit({ ...draft, folder: value })}
                   >
-                    <SelectTrigger id="note-folder" className="h-9 text-[12px]">
+                    <SelectTrigger
+                      id="note-folder"
+                      className="h-8 text-[11.5px]"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -318,80 +395,91 @@ export function NotesPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="note-tags">Tags</Label>
+                <div className="grid gap-1">
+                  <Label
+                    htmlFor="note-tags"
+                    className="text-[9.5px] uppercase tracking-[0.1em]"
+                  >
+                    Tags
+                  </Label>
                   <Input
                     id="note-tags"
                     value={draft.tags}
                     onChange={(event) =>
-                      setDraft({ ...draft, tags: event.target.value })
+                      edit({ ...draft, tags: event.target.value })
                     }
-                    placeholder="product, decision"
-                    className="h-9 text-[12px]"
+                    placeholder="pricing, strategy"
+                    className="h-8 text-[11.5px]"
                   />
                 </div>
               </div>
 
-              <BlockEditor
-                value={draft.body}
-                onChange={(body) => setDraft({ ...draft, body })}
-                placeholder="Tulis konteks, keputusan, atau observasi…"
-                className="min-h-[300px]"
-              />
+              <div className="min-h-0 flex-1 rounded-[9px] border border-border/70 bg-background/60">
+                <BlockEditor
+                  value={draft.body}
+                  onChange={(body) => edit({ ...draft, body })}
+                  placeholder="Tulis konteks, keputusan, atau observasi…"
+                  className="min-h-[260px] border-0"
+                />
+              </div>
 
               <div className="flex items-center justify-between gap-3">
-                <p className="text-[10.5px] text-muted-foreground">
-                  Perubahan hanya tersimpan saat kamu menekan simpan.
-                </p>
                 {draft.id ? (
-                  <Button
-                    size="sm"
-                    className="h-9 text-[11.5px]"
-                    disabled={updateNote.isPending}
-                    onClick={save}
-                  >
-                    {updateNote.isPending ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : null}
-                    Simpan note
-                  </Button>
+                  <span className="flex items-center gap-1.5 text-[10.5px] font-semibold text-muted-foreground">
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        saving ? "bg-amber-400" : "bg-emerald-400",
+                      )}
+                    />
+                    {saving
+                      ? "menyimpan…"
+                      : savedAt
+                        ? `tersimpan ${formatClock(new Date(savedAt))}`
+                        : "otomatis tersimpan"}
+                    <span className="text-muted-foreground/60">
+                      autosave {AUTOSAVE_MS}ms
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-[10.5px] text-muted-foreground">
+                    Note baru disimpan saat kamu menekan buat note.
+                  </span>
+                )}
+                {draft.id ? (
+                  <div className="flex items-center gap-1.5">
+                    <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
+                      Ctrl S
+                    </kbd>
+                    <Button
+                      size="sm"
+                      className="h-7 text-[10.5px]"
+                      disabled={saving}
+                      onClick={save}
+                    >
+                      {saving ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : null}
+                      Simpan
+                    </Button>
+                  </div>
                 ) : (
                   <Button
                     size="sm"
-                    className="h-9 text-[11.5px]"
+                    className="h-8 text-[10.5px]"
                     disabled={createNote.isPending || !draft.title.trim()}
                     onClick={addNote}
                   >
                     {createNote.isPending ? (
-                      <Loader2 className="size-3.5 animate-spin" />
+                      <Loader2 className="size-3 animate-spin" />
                     ) : (
-                      <Plus className="size-3.5" />
+                      <Plus className="size-3" />
                     )}
                     Buat note
                   </Button>
                 )}
               </div>
-
-              {draft.tags ? (
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5">
-                  {draft.tags
-                    .split(",")
-                    .map((tag) => tag.trim())
-                    .filter(Boolean)
-                    .map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-full bg-secondary px-2 py-0.5 text-[9.5px] font-bold text-muted-foreground"
-                      >
-                        #{tag}
-                      </span>
-                    ))}
-                  <span className="ml-auto flex items-center gap-1 text-[9.5px] text-muted-foreground">
-                    <ArrowUpRight className="size-3" /> tersimpan lokal
-                  </span>
-                </div>
-              ) : null}
-            </div>
+            </>
           )}
         </section>
       </div>
