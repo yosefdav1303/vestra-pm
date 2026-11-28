@@ -50,6 +50,8 @@ export function InboxPage() {
   const pending = (tasks.data ?? [])
     .filter((task) => task.needsTriage)
     .sort((a, b) => b.updatedAt - a.updatedAt);
+  const lookupsReady =
+    projects.data !== undefined && sprints.data !== undefined;
 
   const readChoice = (task: (typeof pending)[number]) =>
     choices[task.id] ?? {
@@ -248,7 +250,7 @@ export function InboxPage() {
                   <Button
                     size="sm"
                     className="h-8 text-xs"
-                    disabled={triage.isPending || !canTriage}
+                    disabled={triage.isPending || !lookupsReady || !canTriage}
                     onClick={() =>
                       triage.mutate({
                         id: task.id,
