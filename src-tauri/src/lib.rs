@@ -1756,6 +1756,10 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     app_builder(tauri::Builder::default())
+        .setup(|app| {
+            create_notch_window(app.handle())?;
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if window.label() != "main"
                 || !matches!(
@@ -1774,7 +1778,7 @@ pub fn run() {
 }
 
 #[tauri::command]
-async fn toggle_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+fn toggle_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     if let Some(window) = app.get_webview_window("notch") {
         if window.is_visible().map_err(|error| error.to_string())? {
             window.hide().map_err(|error| error.to_string())?;
@@ -1784,12 +1788,7 @@ async fn toggle_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<String, St
         return Ok("shown".to_string());
     }
 
-    create_notch_window(&app).map_err(|error| error.to_string())?;
-    let window = app
-        .get_webview_window("notch")
-        .ok_or_else(|| "Notch window tidak ditemukan".to_string())?;
-    window.show().map_err(|error| error.to_string())?;
-    Ok("shown".to_string())
+    Err("Notch window tidak ditemukan".to_string())
 }
 
 /// Notch bergaya Dynamic Island: jendela transparan tanpa dekorasi di tengah atas.
