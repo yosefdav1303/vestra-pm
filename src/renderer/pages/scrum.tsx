@@ -1,4 +1,5 @@
 import {
+  Archive,
   ArrowRight,
   CalendarPlus,
   FolderPlus,
@@ -32,6 +33,7 @@ import { Textarea } from "@/renderer/components/ui/textarea";
 import { useCreateProject, useProjects } from "@/renderer/hooks/use-projects";
 import { useCreateSprint, useSprints } from "@/renderer/hooks/use-sprints";
 import {
+  useArchiveTask,
   useSetTaskSprint,
   useSetTaskStatus,
   useTasks,
@@ -71,6 +73,7 @@ export function ScrumPage() {
   const sprints = useSprints();
   const projects = useProjects();
   const setStatus = useSetTaskStatus();
+  const archiveTask = useArchiveTask();
   const setSprint = useSetTaskSprint();
   const createSprint = useCreateSprint();
   const createProject = useCreateProject();
@@ -422,6 +425,21 @@ export function ScrumPage() {
                                   <ArrowRight className="size-2.5" />
                                 </button>
                               ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (
+                                  window.confirm(
+                                    `Arsipkan task "${task.title}"? Task bisa dipulihkan dari Archive.`,
+                                  )
+                                ) {
+                                  archiveTask.mutate(task.id);
+                                }
+                              }}
+                              className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-bold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                            >
+                              <Archive className="size-2.5" /> Arsipkan
+                            </button>
                           </div>
 
                           {sprints.data?.length ? (
