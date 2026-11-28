@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import {
+  getCurrentWebviewWindow,
+  WebviewWindow,
+} from "@tauri-apps/api/webviewWindow";
 import {
   ArrowUpRight,
   Battery,
@@ -122,7 +125,7 @@ function NotchApp() {
   const [windowVisible, setWindowVisible] = useState(false);
 
   useEffect(() => {
-    void WebviewWindow.getCurrentWindow()
+    void getCurrentWebviewWindow()
       .isVisible()
       .then(setWindowVisible)
       .catch(() => undefined);
