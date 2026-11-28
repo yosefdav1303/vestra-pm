@@ -54,6 +54,12 @@ function timestampFromInput(value: string) {
     : null;
 }
 
+function dayEnd(startSeconds: number) {
+  const end = new Date(startSeconds * 1000);
+  end.setDate(end.getDate() + 1);
+  return Math.floor(end.getTime() / 1000);
+}
+
 function validDateInput(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const timestamp = timestampFromInput(value);
@@ -101,15 +107,26 @@ function DateTextInput({
   );
 }
 
-function TaskChip({ task }: { task: Task }) {
+function TaskChip({
+  task,
+  selected,
+  onSelect,
+}: {
+  task: Task;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   return (
-    <div
+    <button
+      type="button"
       className={cn(
-        "rounded-lg px-2 py-1.5 text-xs font-bold",
+        "w-full rounded-lg px-2 py-1.5 text-left text-xs font-bold",
         priorityTone[task.priority] ?? priorityTone.low,
         task.status === "done" && "opacity-55 line-through",
+        selected && "ring-2 ring-foreground/70",
       )}
       title={task.description || task.title}
+      onClick={onSelect}
     >
       <div className="flex items-center gap-1.5">
         {task.recurrence !== "none" ? (
@@ -117,7 +134,7 @@ function TaskChip({ task }: { task: Task }) {
         ) : null}
         <span className="truncate">{task.title}</span>
       </div>
-    </div>
+    </button>
   );
 }
 
@@ -163,18 +180,22 @@ function ScheduleControls({ task }: { task: Task }) {
 export function CalendarPage() {
   const tasks = useTasks();
   const [offset, setOffset] = useState(0);
+  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const start = weekStart(offset);
   const days = Array.from({ length: 7 }, (_, index) => addDays(start, index));
   const activeTasks = useMemo(
     () =>
       (tasks.data ?? []).filter(
-        (task) => task.status !== "cancelled" && !task.needsTriage,
+        (task) =>
+          task.status !== "cancelled" &&
+          (!task.needsTriage || task.dueAt !== null),
       ),
     [tasks.data],
   );
   const unscheduled = activeTasks.filter(
     (task) => !task.dueAt && task.status !== "done",
   );
+  const selectedTask = activeTasks.find((task) => task.id === selectedTaskId);
   const end = addDays(start, 7);
   const endLabel = addDays(end, -1).toLocaleDateString("id-ID", {
     day: "numeric",
@@ -246,7 +267,7 @@ export function CalendarPage() {
           <div className="grid min-h-[520px] grid-cols-7">
             {days.map((day) => {
               const from = Math.floor(startOfDay(day).getTime() / 1000);
-              const to = from + 86_400;
+              const to = dayEnd(from);
               const dayTasks = activeTasks
                 .filter(
                   (task) =>
@@ -272,7 +293,12 @@ export function CalendarPage() {
                   ) : (
                     <div className="grid gap-1.5">
                       {dayTasks.map((task) => (
-                        <TaskChip key={task.id} task={task} />
+                        <TaskChip
+                          key={task.id}
+                          task={task}
+                          selected={task.id === selectedTaskId}
+                          onSelect={() => setSelectedTaskId(task.id)}
+                        />
                       ))}
                     </div>
                   )}
@@ -295,9 +321,27 @@ export function CalendarPage() {
             </Badge>
           </div>
           <p className="mt-2 text-xs leading-5 text-muted-foreground">
-            Pilih tanggal untuk menjadwalkan. Recurring dibuat ulang otomatis
-            saat task selesai.
+            Klik task di kalender atau pilih tanggal untuk menjadwalkan.
+            Recurring dibuat ulang otomatis saat task selesai.
           </p>
+          {selectedTask ? (
+            <div className="mt-3 rounded-lg border border-foreground/25 bg-secondary/35 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-bold">
+                  {selectedTask.title}
+                </span>
+                <span
+                  className={cn(
+                    "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                    priorityTone[selectedTask.priority] ?? priorityTone.low,
+                  )}
+                >
+                  {selectedTask.priority}
+                </span>
+              </div>
+              <ScheduleControls task={selectedTask} />
+            </div>
+          ) : null}
           <div className="mt-3 grid gap-2">
             {unscheduled.length === 0 ? (
               <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-sm text-muted-foreground">

@@ -53,6 +53,19 @@ function startOfToday() {
   return Math.floor(date.getTime() / 1000);
 }
 
+function nextDayStart(startSeconds: number) {
+  const end = new Date(startSeconds * 1000);
+  end.setDate(end.getDate() + 1);
+  return Math.floor(end.getTime() / 1000);
+}
+
+function hasDailyTag(tags: string, key: string) {
+  return tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .includes(`daily:${key}`);
+}
+
 function TaskRow({ task }: { task: Task }) {
   const setStatus = useSetTaskStatus();
   return (
@@ -139,7 +152,7 @@ export function TodayPage() {
     month: "long",
     year: "numeric",
   });
-  const note = (notes.data ?? []).find((item) => item.tags === `daily:${key}`);
+  const note = (notes.data ?? []).find((item) => hasDailyTag(item.tags, key));
 
   useEffect(() => {
     setDailyBody(note?.body ?? "");
@@ -147,7 +160,9 @@ export function TodayPage() {
 
   const visibleTasks = useMemo(() => {
     const active = (tasks.data ?? []).filter(
-      (task) => task.status !== "cancelled" && !task.needsTriage,
+      (task) =>
+        !["cancelled", "done"].includes(task.status) &&
+        (!task.needsTriage || task.dueAt !== null),
     );
     return active.filter((task) => {
       if (view === "blocked") return task.status === "blocked";
@@ -155,12 +170,12 @@ export function TodayPage() {
         return task.priority === "urgent" || task.priority === "high";
       if (view === "recurring") return task.recurrence !== "none";
       if (view === "unscheduled") return !task.dueAt;
-      return task.status !== "done";
+      return true;
     });
   }, [tasks.data, view]);
 
   const start = startOfToday();
-  const end = start + 86_400;
+  const end = nextDayStart(start);
   const sortTasks = (items: Task[]) =>
     [...items].sort(
       (a, b) =>
