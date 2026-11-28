@@ -117,6 +117,10 @@ export function NotesPage() {
           dirtyRef.current = null;
         }
         setSavedAt(Date.now());
+      } catch {
+        // Save gagal (mis. validasi server): draft tetap dirty dan tidak
+        // di-retry otomatis — percobaan berikutnya terjadi saat user mengedit
+        // lagi atau menekan Ctrl+S, bukan dalam loop tak berujung.
       } finally {
         setSaving(false);
       }
@@ -149,15 +153,17 @@ export function NotesPage() {
     dirtyRef.current = null;
   };
 
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
   useEffect(
     () => () => {
       window.clearTimeout(timerRef.current);
       const latest = draftRef.current;
       if (latest?.id && dirtyRef.current === latest.id) {
-        void persist(latest, versionRef.current);
+        void persistRef.current(latest, versionRef.current);
       }
     },
-    [persist],
+    [],
   );
 
   // Ctrl/Cmd+S menyimpan seketika.
