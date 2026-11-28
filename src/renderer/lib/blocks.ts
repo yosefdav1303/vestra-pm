@@ -76,7 +76,7 @@ export function detectShortcut(
   if (todoOpen) return { type: "todo", checked: false, text: todoOpen[1] };
   const todoDone = /^- \[x\] (.*)$/i.exec(text);
   if (todoDone) return { type: "todo", checked: true, text: todoDone[1] };
-  if (currentType === "text" && text.startsWith("- ") && text.length > 2) {
+  if (currentType === "text" && text.startsWith("- ")) {
     return { type: "bullet", text: text.slice(2) };
   }
   return null;

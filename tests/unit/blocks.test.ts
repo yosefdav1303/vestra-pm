@@ -115,6 +115,21 @@ describe("detectShortcut", () => {
     });
   });
 
+  it("mengonversi '- ' langsung menjadi bullet kosong (mencegah dash ganda)", () => {
+    // Regresi: sebelumnya '- ' baru dikonversi setelah karakter ketiga,
+    // tapi parseLine sudah menganggapnya bullet — membuat dash tersimpan ganda.
+    expect(detectShortcut("text", "- ")).toEqual({ type: "bullet", text: "" });
+    expect(detectShortcut("text", "- item")).toEqual({ type: "bullet", text: "item" });
+  });
+
+  it("state ketik bertahap stabil terhadap round trip", () => {
+    // simulasi mengetik '- ' lalu 'x': tiap langkah serialize->parse harus konsisten
+    const step1 = detectShortcut("text", "- ");
+    expect(step1).not.toBeNull();
+    const roundTrip = parseBlocks(serializeBlocks([step1!]));
+    expect(roundTrip[0]).toEqual(step1);
+  });
+
   it("tidak mengonversi blok non-text non-bullet", () => {
     expect(detectShortcut("h1", "# lagi")).toBeNull();
   });
