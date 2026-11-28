@@ -1103,7 +1103,7 @@ fn set_task_status<R: Runtime>(
     next_status: String,
 ) -> Result<Task, String> {
     let next_status = next_status.trim().to_string();
-    let (_, connection) = open_workspace_database(&app)?;
+    let (_, mut connection) = open_workspace_database(&app)?;
     let current = connection
         .query_row(
             "SELECT status, title, description, priority, project_id, sprint_id, needs_triage, due_at, recurrence FROM tasks WHERE id = ?1",
@@ -1135,13 +1135,17 @@ fn set_task_status<R: Runtime>(
     ) {
         return Err("Unsupported task status".to_string());
     }
+
     let updated_at = now_unix();
     let completed_at = if next_status == "done" {
         Some(updated_at)
     } else {
         None
     };
-    connection
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    transaction
         .execute(
             "UPDATE tasks SET status = ?1, updated_at = ?2, completed_at = ?3 WHERE id = ?4",
             params![next_status, updated_at, completed_at, task_id],
@@ -1160,24 +1164,69 @@ fn set_task_status<R: Runtime>(
         while next_due <= updated_at {
             next_due += interval;
         }
-        connection
-            .execute(
-                "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, due_at, recurrence, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        let existing_successor = transaction
+            .query_row(
+                "SELECT id FROM tasks
+                 WHERE id != ?1
+                   AND status NOT IN ('done', 'cancelled')
+                   AND recurrence = ?2
+                   AND title = ?3
+                   AND COALESCE(project_id, -1) = COALESCE(?4, -1)
+                   AND COALESCE(sprint_id, -1) = COALESCE(?5, -1)
+                 ORDER BY id LIMIT 1",
                 params![
-                    current.title,
-                    current.description,
-                    current.priority,
+                    task_id,
+                    current.recurrence.as_str(),
+                    current.title.as_str(),
                     current.project_id,
-                    current.sprint_id,
-                    current.needs_triage,
-                    next_due,
-                    current.recurrence,
-                    updated_at
+                    current.sprint_id
                 ],
+                |row| row.get::<_, i64>(0),
             )
+            .optional()
             .map_err(|error| error.to_string())?;
-        let recurring_task_id = connection.last_insert_rowid();
-        connection
+        let recurring_task_id = if let Some(successor_id) = existing_successor {
+            transaction
+                .execute(
+                    "UPDATE tasks
+                     SET title = ?1, description = ?2, priority = ?3, project_id = ?4,
+                         sprint_id = ?5, needs_triage = ?6, due_at = ?7, recurrence = ?8, updated_at = ?9
+                     WHERE id = ?10",
+                    params![
+                        current.title,
+                        current.description,
+                        current.priority,
+                        current.project_id,
+                        current.sprint_id,
+                        current.needs_triage,
+                        next_due,
+                        current.recurrence,
+                        updated_at,
+                        successor_id
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+            successor_id
+        } else {
+            transaction
+                .execute(
+                    "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, due_at, recurrence, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+                    params![
+                        current.title,
+                        current.description,
+                        current.priority,
+                        current.project_id,
+                        current.sprint_id,
+                        current.needs_triage,
+                        next_due,
+                        current.recurrence,
+                        updated_at
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+            transaction.last_insert_rowid()
+        };
+        transaction
             .execute(
                 "INSERT OR IGNORE INTO note_task_links(note_id, task_id, created_at)
                  SELECT note_id, ?1, ?2 FROM note_task_links WHERE task_id = ?3",
@@ -1185,13 +1234,15 @@ fn set_task_status<R: Runtime>(
             )
             .map_err(|error| error.to_string())?;
     }
-    connection
+    let task = transaction
         .query_row(
             "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_at, recurrence FROM tasks WHERE id = ?1",
             params![task_id],
             task_from_row,
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(task)
 }
 
 #[tauri::command]
@@ -1406,12 +1457,11 @@ fn list_note_backlinks<R: Runtime>(
             |row| row.get(0),
         )
         .map_err(|error| error.to_string())?;
-    let pattern = format!("%{title}%");
     let mut note_statement = connection
-        .prepare("SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id != ?1 AND title != '' AND body LIKE ?2 ORDER BY updated_at DESC LIMIT 12")
+        .prepare("SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id != ?1 AND title != '' AND instr(body, ?2) > 0 ORDER BY updated_at DESC LIMIT 12")
         .map_err(|error| error.to_string())?;
     let note_rows = note_statement
-        .query_map(params![note_id, pattern], |row| {
+        .query_map(params![note_id, title], |row| {
             Ok(Note {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -1453,7 +1503,9 @@ fn get_or_create_daily_note<R: Runtime>(
     let (_, connection) = open_workspace_database(&app)?;
     if let Some(note) = connection
         .query_row(
-            "SELECT id, title, folder, tags, body, updated_at FROM notes WHERE tags = ?1 ORDER BY id LIMIT 1",
+            "SELECT id, title, folder, tags, body, updated_at FROM notes
+             WHERE (',' || replace(tags, ' ', '') || ',') LIKE '%,' || ?1 || ',%'
+             ORDER BY id LIMIT 1",
             params![tag],
             |row| {
                 Ok(Note {

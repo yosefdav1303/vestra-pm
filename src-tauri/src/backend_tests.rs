@@ -736,3 +736,89 @@ fn recurring_mingguan_dan_overdue_dijadwalkan_ke_masa_depan() {
         .expect("next weekly occurrence");
     assert_eq!(next_weekly["due_at"], now + 604_800);
 }
+
+#[test]
+fn recurring_yang_dibuka_ulang_tidak_membuat_successor_ganda() {
+    let harness = Harness::new();
+    let now = now_unix();
+
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Minum air", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": now, "recurrence": "daily" }),
+    );
+    let task_id = created["id"].as_i64().unwrap();
+
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "done" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "todo" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "done" }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    let active_successors = tasks
+        .iter()
+        .filter(|task| task["id"].as_i64().unwrap() != task_id && task["status"] == "todo")
+        .count();
+    assert_eq!(active_successors, 1);
+}
+
+#[test]
+fn daily_note_tetap_ditemukan_saat_tag_tambahan_disimpan() {
+    let harness = Harness::new();
+    let created = harness.ok(
+        "get_or_create_daily_note",
+        json!({ "dateKey": "2026-11-29", "title": "29 November 2026" }),
+    );
+    let id = created["id"].as_i64().unwrap();
+
+    harness.ok(
+        "update_note",
+        json!({ "noteId": id, "title": "29 November 2026", "folder": "Daily", "tags": "daily:2026-11-29, work", "body": "agenda" }),
+    );
+
+    let reopened = harness.ok(
+        "get_or_create_daily_note",
+        json!({ "dateKey": "2026-11-29", "title": "29 November 2026" }),
+    );
+    assert_eq!(reopened["id"], id);
+    assert_eq!(
+        harness
+            .ok("list_notes", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn backlink_memakai_kecocokan_literal_bukan_wildcard_sql() {
+    let harness = Harness::new();
+    let source = harness.ok(
+        "create_note",
+        json!({ "title": "100%_selesai", "folder": "Work", "tags": "", "body": "sumber" }),
+    );
+    let source_id = source["id"].as_i64().unwrap();
+    harness.ok(
+        "create_note",
+        json!({ "title": "mention literal", "folder": "Work", "tags": "", "body": "lihat 100%_selesai" }),
+    );
+    harness.ok(
+        "create_note",
+        json!({ "title": "mirip tapi bukan mention", "folder": "Work", "tags": "", "body": "lihat 100abcXselesai" }),
+    );
+
+    let backlinks = harness.ok("list_note_backlinks", json!({ "noteId": source_id }));
+    let notes = backlinks["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["title"], "mention literal");
+}
