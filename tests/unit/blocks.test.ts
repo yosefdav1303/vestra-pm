@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import {
+  detectShortcut,
+  lineFor,
+  parseBlocks,
+  parseLine,
+  serializeBlocks,
+} from "@/renderer/lib/blocks";
+
+describe("parseLine", () => {
+  it("mengenali heading levels", () => {
+    expect(parseLine("# Judul")).toEqual({ type: "h1", text: "Judul" });
+    expect(parseLine("## Sub")).toEqual({ type: "h2", text: "Sub" });
+    expect(parseLine("### Kecil")).toEqual({ type: "h3", text: "Kecil" });
+  });
+
+  it("mengenali todo open dan done", () => {
+    expect(parseLine("- [ ] belum")).toEqual({
+      type: "todo",
+      checked: false,
+      text: "belum",
+    });
+    expect(parseLine("- [x] sudah")).toEqual({
+      type: "todo",
+      checked: true,
+      text: "sudah",
+    });
+    expect(parseLine("- [X] sudah")).toEqual({
+      type: "todo",
+      checked: true,
+      text: "sudah",
+    });
+  });
+
+  it("mengenali bullet dan quote", () => {
+    expect(parseLine("- item")).toEqual({ type: "bullet", text: "item" });
+    expect(parseLine("> kutipan")).toEqual({ type: "quote", text: "kutipan" });
+  });
+
+  it("baris biasa menjadi text", () => {
+    expect(parseLine("halo dunia")).toEqual({
+      type: "text",
+      text: "halo dunia",
+    });
+    expect(parseLine("")).toEqual({ type: "text", text: "" });
+  });
+});
+
+describe("round trip", () => {
+  it("serialize(parse(body)) lossless untuk dokumen campuran", () => {
+    const body = [
+      "# Sprint Planning",
+      "",
+      "Minggu ini fokus migrasi.",
+      "## Goals",
+      "- [x] Migrasi Open Bill",
+      "- [ ] SIT noise reduction",
+      "- riset printer",
+      "> catatan penting",
+    ].join("\n");
+    expect(serializeBlocks(parseBlocks(body))).toBe(body);
+  });
+
+  it("body kosong menjadi nol blok", () => {
+    expect(parseBlocks("")).toEqual([]);
+  });
+});
+
+describe("lineFor", () => {
+  it("menulis prefix sesuai tipe", () => {
+    expect(lineFor({ type: "h1", text: "A" })).toBe("# A");
+    expect(lineFor({ type: "todo", text: "B", checked: true })).toBe("- [x] B");
+    expect(lineFor({ type: "todo", text: "B", checked: false })).toBe(
+      "- [ ] B",
+    );
+    expect(lineFor({ type: "bullet", text: "C" })).toBe("- C");
+    expect(lineFor({ type: "quote", text: "D" })).toBe("> D");
+    expect(lineFor({ type: "text", text: "E" })).toBe("E");
+  });
+});
+
+describe("detectShortcut", () => {
+  it("mengonversi heading dari blok text", () => {
+    expect(detectShortcut("text", "# Halo")).toEqual({
+      type: "h1",
+      text: "Halo",
+    });
+    expect(detectShortcut("text", "## Halo")).toEqual({
+      type: "h2",
+      text: "Halo",
+    });
+    expect(detectShortcut("text", "### Halo")).toEqual({
+      type: "h3",
+      text: "Halo",
+    });
+  });
+
+  it("mengonversi todo lewat [] dan - [ ]", () => {
+    expect(detectShortcut("bullet", "[ ] belum")).toEqual({
+      type: "todo",
+      checked: false,
+      text: "belum",
+    });
+    expect(detectShortcut("text", "- [ ] belum")).toEqual({
+      type: "todo",
+      checked: false,
+      text: "belum",
+    });
+  });
+
+  it("mengonversi bullet dari text", () => {
+    expect(detectShortcut("text", "- item")).toEqual({
+      type: "bullet",
+      text: "item",
+    });
+  });
+
+  it("mengonversi '- ' langsung menjadi bullet kosong (mencegah dash ganda)", () => {
+    // Regresi: sebelumnya '- ' baru dikonversi setelah karakter ketiga,
+    // tapi parseLine sudah menganggapnya bullet — membuat dash tersimpan ganda.
+    expect(detectShortcut("text", "- ")).toEqual({ type: "bullet", text: "" });
+    expect(detectShortcut("text", "- item")).toEqual({ type: "bullet", text: "item" });
+  });
+
+  it("state ketik bertahap stabil terhadap round trip", () => {
+    // simulasi mengetik '- ' lalu 'x': tiap langkah serialize->parse harus konsisten
+    const step1 = detectShortcut("text", "- ");
+    expect(step1).not.toBeNull();
+    const roundTrip = parseBlocks(serializeBlocks([step1!]));
+    expect(roundTrip[0]).toEqual(step1);
+  });
+
+  it("tidak mengonversi blok non-text non-bullet", () => {
+    expect(detectShortcut("h1", "# lagi")).toBeNull();
+  });
+
+  it("tidak mengonversi text biasa", () => {
+    expect(detectShortcut("text", "halo")).toBeNull();
+  });
+});

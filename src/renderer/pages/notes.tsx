@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { BlockEditor } from "@/renderer/components/app/block-editor";
 import { Badge } from "@/renderer/components/ui/badge";
 import { Button } from "@/renderer/components/ui/button";
 import { Input } from "@/renderer/components/ui/input";
@@ -22,7 +23,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/renderer/components/ui/select";
-import { Textarea } from "@/renderer/components/ui/textarea";
 import {
   useArchiveNote,
   useConvertNoteToTask,
@@ -69,6 +69,13 @@ export function NotesPage() {
   }, [notes.data, term, folder]);
 
   useEffect(() => {
+    // activeId 0 berarti tidak ada note dipilih. Draft baru (id 0) jangan
+    // ditimpa — klik "Note baru" mengosongkan params lebih dulu. Sebaliknya
+    // note yang sedang terbuka harus ditutup saat seleksi dikosongkan.
+    if (!activeId) {
+      setDraft((current) => (current && current.id === 0 ? current : null));
+      return;
+    }
     const found = (notes.data ?? []).find((note) => note.id === activeId);
     setDraft(found ?? null);
   }, [activeId, notes.data]);
@@ -325,13 +332,11 @@ export function NotesPage() {
                 </div>
               </div>
 
-              <Textarea
+              <BlockEditor
                 value={draft.body}
-                onChange={(event) =>
-                  setDraft({ ...draft, body: event.target.value })
-                }
+                onChange={(body) => setDraft({ ...draft, body })}
                 placeholder="Tulis konteks, keputusan, atau observasi…"
-                className="min-h-[300px] text-[13px] leading-7"
+                className="min-h-[300px]"
               />
 
               <div className="flex items-center justify-between gap-3">

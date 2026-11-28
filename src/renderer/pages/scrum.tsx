@@ -75,6 +75,10 @@ export function ScrumPage() {
   const createSprint = useCreateSprint();
   const createProject = useCreateProject();
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
+  const [dragging, setDragging] = useState<{
+    id: number;
+    status: TaskStatus;
+  } | null>(null);
 
   const [sprintFilter, setSprintFilter] = useState("all");
   const [sprintOpen, setSprintOpen] = useState(false);
@@ -324,9 +328,40 @@ export function ScrumPage() {
         {columns.map((column) => {
           const items = scoped.filter((task) => task.status === column.status);
           return (
+            // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah drop target drag-and-drop, interaksi keyboard tersedia lewat tombol transisi
             <div
               key={column.status}
-              className="flex min-h-[220px] flex-col rounded-xl border border-border/70 bg-card/30"
+              onDragOver={(event) => {
+                if (
+                  dragging &&
+                  column.status !== dragging.status &&
+                  allowed[dragging.status].includes(column.status)
+                ) {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                }
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (
+                  dragging &&
+                  column.status !== dragging.status &&
+                  allowed[dragging.status].includes(column.status)
+                ) {
+                  setStatus.mutate({
+                    id: dragging.id,
+                    nextStatus: column.status,
+                  });
+                }
+                setDragging(null);
+              }}
+              className={cn(
+                "flex min-h-[220px] flex-col rounded-xl border border-border/70 bg-card/30 transition-opacity",
+                dragging &&
+                  column.status !== dragging.status &&
+                  !allowed[dragging.status].includes(column.status) &&
+                  "opacity-40",
+              )}
             >
               <div className="flex items-center justify-between border-b border-border/50 px-3 py-2.5">
                 <div className="flex items-center gap-2">
@@ -339,6 +374,13 @@ export function ScrumPage() {
               </div>
 
               <div className="flex-1 space-y-2 p-2">
+                {dragging &&
+                column.status !== dragging.status &&
+                allowed[dragging.status].includes(column.status) ? (
+                  <div className="rounded-[10px] border border-dashed border-foreground/40 bg-secondary/40 px-2.5 py-3 text-center text-[10px] font-bold text-muted-foreground">
+                    Lepas di sini
+                  </div>
+                ) : null}
                 {items.length === 0 ? (
                   <p className="px-2 py-6 text-center text-[11px] text-muted-foreground">
                     Kosong
@@ -351,7 +393,20 @@ export function ScrumPage() {
                     return (
                       <article
                         key={task.id}
-                        className="rounded-[10px] border border-border/60 bg-background/60 p-2.5"
+                        draggable
+                        onDragStart={(event) => {
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData(
+                            "text/plain",
+                            String(task.id),
+                          );
+                          setDragging({ id: task.id, status: task.status });
+                        }}
+                        onDragEnd={() => setDragging(null)}
+                        className={cn(
+                          "cursor-grab rounded-[10px] border border-border/60 bg-background/60 p-2.5 transition-opacity active:cursor-grabbing",
+                          dragging?.id === task.id && "rotate-1 opacity-50",
+                        )}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <p className="text-[11.5px] font-semibold leading-5">
@@ -451,8 +506,9 @@ export function ScrumPage() {
 
       <footer className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
         <CircleDot className="size-3" />
-        Transisi status divalidasi backend: todo → in_progress → done, dan done
-        hanya bisa dibuka ke todo.
+        Drag kartu antar kolom atau gunakan tombol transisi. Transisi status
+        divalidasi backend: todo → in_progress → done, dan done hanya bisa
+        dibuka ke todo — kolom yang tidak valid diredupkan saat drag.
       </footer>
     </div>
   );
