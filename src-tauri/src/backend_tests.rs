@@ -350,6 +350,47 @@ fn task_dengan_konteks_saat_dibuat_tidak_masuk_antrean_triage() {
 }
 
 #[test]
+fn triage_menolak_sprint_yang_tidak_cocok_dengan_project() {
+    let harness = Harness::new();
+
+    let project = harness.ok(
+        "create_project",
+        json!({ "name": "Project A", "description": "" }),
+    );
+    let other_project = harness.ok(
+        "create_project",
+        json!({ "name": "Project B", "description": "" }),
+    );
+    let sprint = harness.ok(
+        "create_sprint",
+        json!({ "name": "Sprint A", "goal": "", "projectId": project["id"] }),
+    );
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Legacy mismatch", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+
+    let error = harness.err(
+        "triage_task",
+        json!({ "taskId": task["id"], "projectId": other_project["id"], "sprintId": sprint["id"] }),
+    );
+    assert!(error
+        .as_str()
+        .unwrap_or_default()
+        .contains("different project"));
+
+    let still_pending = harness
+        .ok("list_tasks", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == task["id"])
+        .unwrap()
+        .clone();
+    assert_eq!(still_pending["needs_triage"], true);
+}
+
+#[test]
 fn project_yang_diarsipkan_bisa_dikembalikan() {
     let harness = Harness::new();
 

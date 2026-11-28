@@ -669,7 +669,9 @@ function NotchApp() {
                           : hit.entityType === "file"
                             ? "/files"
                             : hit.entityType === "task"
-                              ? "/scrum"
+                              ? hit.needsTriage
+                                ? "/inbox"
+                                : "/scrum"
                               : "/overview",
                       )
                     }

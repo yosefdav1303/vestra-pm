@@ -170,10 +170,12 @@ export const searchHitSchema = z
     id: int,
     title: z.string(),
     snippet: z.string(),
+    needs_triage: z.boolean(),
   })
-  .transform(({ entity_type, ...rest }) => ({
+  .transform(({ entity_type, needs_triage, ...rest }) => ({
     ...rest,
     entityType: entity_type,
+    needsTriage: needs_triage,
   }));
 export type SearchHit = z.infer<typeof searchHitSchema>;
 

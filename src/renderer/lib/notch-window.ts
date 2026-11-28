@@ -1,23 +1,6 @@
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { isDesktop } from "./ipc/client";
+import { call } from "./ipc/client";
 
-/**
- * Notch dibuat dari Rust saat startup. Fungsi ini hanya menampilkan atau
- * menyembunyikannya, tanpa membuat jendela baru.
- */
+/** Notch dibuat lazy dari Rust, lalu ditutup permanen saat disembunyikan. */
 export async function toggleNotchWindow(): Promise<"shown" | "hidden"> {
-  if (!isDesktop()) {
-    throw new Error("Notch hanya tersedia di aplikasi desktop.");
-  }
-
-  const window = await WebviewWindow.getByLabel("notch");
-  if (!window) throw new Error("Jendela notch tidak ditemukan.");
-
-  if (await window.isVisible()) {
-    await window.hide();
-    return "hidden";
-  }
-
-  await window.show();
-  return "shown";
+  return call<"shown" | "hidden">("toggle_notch_window");
 }

@@ -166,6 +166,7 @@ describe("searchHitSchema", () => {
       id: 9,
       title: "Triage inbox",
       snippet: "…butuh project…",
+      needs_triage: true,
     });
 
     expect(parsed.entityType).toBe("task");

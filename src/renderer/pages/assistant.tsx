@@ -225,7 +225,9 @@ export function AssistantPage() {
                                 ? `/notes?note=${hit.id}`
                                 : hit.entityType === "file"
                                   ? "/files"
-                                  : "/scrum"
+                                  : hit.entityType === "task" && hit.needsTriage
+                                    ? "/inbox"
+                                    : "/scrum"
                             }
                             className="truncate rounded px-1 py-0.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
                           >

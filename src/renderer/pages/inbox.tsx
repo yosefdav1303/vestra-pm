@@ -126,8 +126,13 @@ export function InboxPage() {
                 : sprint.projectId === null ||
                   sprint.projectId === Number(choice.project),
             );
+            const effectiveSprint = visibleSprints.some(
+              (sprint) => String(sprint.id) === choice.sprint,
+            )
+              ? choice.sprint
+              : "none";
             const canTriage =
-              choice.project !== "none" || choice.sprint !== "none";
+              choice.project !== "none" || effectiveSprint !== "none";
             return (
               <article
                 key={task.id}
@@ -213,7 +218,7 @@ export function InboxPage() {
                       Sprint
                     </p>
                     <Select
-                      value={choice.sprint}
+                      value={effectiveSprint}
                       onValueChange={(value) => {
                         const sprint = (sprints.data ?? []).find(
                           (item) => String(item.id) === value,
@@ -252,9 +257,9 @@ export function InboxPage() {
                             ? null
                             : Number(choice.project),
                         sprintId:
-                          choice.sprint === "none"
+                          effectiveSprint === "none"
                             ? null
-                            : Number(choice.sprint),
+                            : Number(effectiveSprint),
                       })
                     }
                   >

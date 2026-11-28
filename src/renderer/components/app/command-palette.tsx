@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/renderer/components/ui/dialog";
 import { useSearch } from "@/renderer/hooks/use-search";
+import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -16,6 +17,12 @@ const entityRoute: Record<string, string> = {
   task: "/scrum",
   file: "/files",
   project: "/projects",
+};
+
+const hitRoute = (hit: SearchHit) => {
+  if (hit.entityType === "note") return `/notes?note=${hit.id}`;
+  if (hit.entityType === "task" && hit.needsTriage) return "/inbox";
+  return entityRoute[hit.entityType] ?? "/overview";
 };
 
 export function CommandPalette() {
@@ -116,12 +123,7 @@ export function CommandPalette() {
                 <button
                   key={`${hit.entityType}-${hit.id}`}
                   type="button"
-                  onClick={() =>
-                    go(
-                      entityRoute[hit.entityType] ?? "/overview",
-                      hit.entityType === "note" ? hit.id : undefined,
-                    )
-                  }
+                  onClick={() => go(hitRoute(hit))}
                   className={cn(
                     "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-secondary",
                   )}

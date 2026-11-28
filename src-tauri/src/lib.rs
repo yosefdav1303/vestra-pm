@@ -108,6 +108,7 @@ pub struct SearchHit {
     pub id: i64,
     pub title: String,
     pub snippet: String,
+    pub needs_triage: bool,
 }
 
 fn workspace_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
@@ -1156,6 +1157,32 @@ fn triage_task<R: Runtime>(
     sprint_id: Option<i64>,
 ) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
+    if let Some(project_id) = project_id {
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+                params![project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            return Err("Project not found".to_string());
+        }
+    }
+    if let Some(sprint_id) = sprint_id {
+        let sprint_project: Option<i64> = connection
+            .query_row(
+                "SELECT project_id FROM sprints WHERE id = ?1",
+                params![sprint_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if let (Some(project_id), Some(sprint_project_id)) = (project_id, sprint_project) {
+            if sprint_project_id != project_id {
+                return Err("Sprint belongs to a different project".to_string());
+            }
+        }
+    }
     connection
         .execute(
             "UPDATE tasks SET project_id = ?1, sprint_id = ?2, needs_triage = 0, updated_at = ?3 WHERE id = ?4",
@@ -1583,6 +1610,7 @@ fn search_workspace<R: Runtime>(
                 id: row.get(0)?,
                 title: row.get(1)?,
                 snippet: row.get(2)?,
+                needs_triage: false,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -1592,7 +1620,7 @@ fn search_workspace<R: Runtime>(
             .map_err(|error| error.to_string())?,
     );
     let mut tasks = connection
-        .prepare("SELECT id, title, substr(description, 1, 180) FROM tasks WHERE title LIKE ?1 OR description LIKE ?1 ORDER BY updated_at DESC LIMIT 20")
+        .prepare("SELECT id, title, substr(description, 1, 180), needs_triage FROM tasks WHERE title LIKE ?1 OR description LIKE ?1 ORDER BY updated_at DESC LIMIT 20")
         .map_err(|error| error.to_string())?;
     let task_rows = tasks
         .query_map(params![pattern.as_str()], |row| {
@@ -1601,6 +1629,7 @@ fn search_workspace<R: Runtime>(
                 id: row.get(0)?,
                 title: row.get(1)?,
                 snippet: row.get(2)?,
+                needs_triage: row.get::<_, i64>(3)? != 0,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -1644,6 +1673,7 @@ fn search_workspace<R: Runtime>(
                 } else {
                     "Match found in local file content".to_string()
                 },
+                needs_triage: false,
             });
         }
         if hits.iter().filter(|hit| hit.entity_type == "file").count() >= 20 {
@@ -1660,6 +1690,7 @@ fn search_workspace<R: Runtime>(
                 id: row.get(0)?,
                 title: row.get(1)?,
                 snippet: row.get(2)?,
+                needs_triage: false,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -1716,6 +1747,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         integrations::github_search,
         integrations::open_external,
         integrations::fetch_lyrics,
+        toggle_notch_window,
         resize_notch,
         system::system_status
     ])
@@ -1724,12 +1756,27 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     app_builder(tauri::Builder::default())
-        .setup(|app| {
-            create_notch_window(app.handle())?;
-            Ok(())
-        })
         .run(tauri::generate_context!())
         .expect("error while running Vestra");
+}
+
+#[tauri::command]
+fn toggle_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+    if let Some(window) = app.get_webview_window("notch") {
+        if window.is_visible().map_err(|error| error.to_string())? {
+            window.close().map_err(|error| error.to_string())?;
+            return Ok("hidden".to_string());
+        }
+        window.show().map_err(|error| error.to_string())?;
+        return Ok("shown".to_string());
+    }
+
+    create_notch_window(&app).map_err(|error| error.to_string())?;
+    let window = app
+        .get_webview_window("notch")
+        .ok_or_else(|| "Notch window tidak ditemukan".to_string())?;
+    window.show().map_err(|error| error.to_string())?;
+    Ok("shown".to_string())
 }
 
 /// Notch bergaya Dynamic Island: jendela transparan tanpa dekorasi di tengah atas.
@@ -1758,7 +1805,7 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     Ok(())
 }
 
-fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
+fn create_notch_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     use tauri::{PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
     if app.get_webview_window("notch").is_some() {
