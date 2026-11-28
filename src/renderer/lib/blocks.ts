@@ -34,7 +34,8 @@ export function serializeBlocks(blocks: Block[]): string {
   return blocks.map(lineFor).join("\n");
 }
 
-export function parseLine(line: string): Block {
+export function parseLine(rawLine: string): Block {
+  const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
   if (line.startsWith("### ")) return { type: "h3", text: line.slice(4) };
   if (line.startsWith("## ")) return { type: "h2", text: line.slice(3) };
   if (line.startsWith("# ")) return { type: "h1", text: line.slice(2) };
@@ -74,7 +75,7 @@ export function detectShortcut(
   }
   const todoOpen = /^\[\s?\] (.*)$/.exec(text) ?? /^- \[ \] (.*)$/.exec(text);
   if (todoOpen) return { type: "todo", checked: false, text: todoOpen[1] };
-  const todoDone = /^- \[x\] (.*)$/i.exec(text);
+  const todoDone = /^\[x\] (.*)$/i.exec(text) ?? /^- \[x\] (.*)$/i.exec(text);
   if (todoDone) return { type: "todo", checked: true, text: todoDone[1] };
   if (currentType === "text" && text.startsWith("- ")) {
     return { type: "bullet", text: text.slice(2) };
