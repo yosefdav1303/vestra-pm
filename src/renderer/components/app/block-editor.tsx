@@ -4,6 +4,7 @@ import {
   type Block,
   detectShortcut,
   parseBlocks,
+  parseLine,
   serializeBlocks,
 } from "@/renderer/lib/blocks";
 import { cn } from "@/renderer/lib/utils";
@@ -37,7 +38,10 @@ export function BlockEditor({
   placeholder,
   className,
 }: BlockEditorProps) {
-  const blocks = useMemo(() => parseBlocks(value), [value]);
+  const blocks = useMemo(() => {
+    const parsed = parseBlocks(value);
+    return parsed.length > 0 ? parsed : [{ type: "text" as const, text: "" }];
+  }, [value]);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const inputRefs = useRef(new Map<number, HTMLInputElement>());
@@ -130,100 +134,119 @@ export function BlockEditor({
         className,
       )}
     >
-      {blocks.length === 0 ? (
-        <button
-          type="button"
-          onClick={addTrailingBlock}
-          className="block w-full cursor-text py-1 text-left text-[13px] leading-7 text-muted-foreground"
-        >
-          {placeholder ?? "Tulis sesuatu…"}
-        </button>
-      ) : (
-        blocks.map((block, index) => {
-          const isEditing = editing === index;
-          return (
-            <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: blok adalah baris teks posisional
-              key={index}
-              className={cn(
-                "group flex items-start gap-1.5 rounded px-1 py-0.5",
-                block.type === "h1" && "mt-2",
-                (block.type === "h2" || block.type === "h3") && "mt-1.5",
-                block.type === "quote" && "border-l-2 border-border pl-2",
-              )}
-            >
-              <GripVertical className="mt-1.5 size-3.5 shrink-0 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground/50" />
+      {blocks.map((block, index) => {
+        const isEditing = editing === index;
+        return (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: blok adalah baris teks posisional
+            key={index}
+            className={cn(
+              "group flex items-start gap-1.5 rounded px-1 py-0.5",
+              block.type === "h1" && "mt-2",
+              (block.type === "h2" || block.type === "h3") && "mt-1.5",
+              block.type === "quote" && "border-l-2 border-border pl-2",
+            )}
+          >
+            <GripVertical className="mt-1.5 size-3.5 shrink-0 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground/50" />
 
-              {block.type === "todo" ? (
-                <button
-                  type="button"
-                  aria-label={block.checked ? "Belum selesai" : "Selesai"}
-                  onClick={() => toggleTodo(index)}
-                  className={cn(
-                    "mt-1 grid size-4 shrink-0 place-items-center rounded border transition-colors",
-                    block.checked
-                      ? "border-emerald-500 bg-emerald-500 text-background"
-                      : "border-muted-foreground/50 hover:border-foreground",
-                  )}
-                >
-                  {block.checked ? <Check className="size-3" /> : null}
-                </button>
-              ) : block.type === "bullet" ? (
-                <span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-foreground/70" />
-              ) : null}
+            {block.type === "todo" ? (
+              <button
+                type="button"
+                aria-label={block.checked ? "Belum selesai" : "Selesai"}
+                onClick={() => toggleTodo(index)}
+                className={cn(
+                  "mt-1 grid size-4 shrink-0 place-items-center rounded border transition-colors",
+                  block.checked
+                    ? "border-emerald-500 bg-emerald-500 text-background"
+                    : "border-muted-foreground/50 hover:border-foreground",
+                )}
+              >
+                {block.checked ? <Check className="size-3" /> : null}
+              </button>
+            ) : block.type === "bullet" ? (
+              <span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-foreground/70" />
+            ) : null}
 
-              {isEditing ? (
-                <input
-                  ref={(node) => {
-                    if (node) inputRefs.current.set(index, node);
-                    else inputRefs.current.delete(index);
-                  }}
-                  value={editText}
-                  onChange={(event) => handleChange(index, event.target.value)}
-                  onBlur={() => {
-                    flushEdit(index);
+            {isEditing ? (
+              <input
+                ref={(node) => {
+                  if (node) inputRefs.current.set(index, node);
+                  else inputRefs.current.delete(index);
+                }}
+                value={editText}
+                onChange={(event) => handleChange(index, event.target.value)}
+                onBlur={() => {
+                  flushEdit(index);
+                  setEditing(null);
+                }}
+                onPaste={(event) => {
+                  const pasted = event.clipboardData.getData("text/plain");
+                  if (!pasted.includes("\n")) return;
+                  event.preventDefault();
+                  const input = event.currentTarget;
+                  const start = input.selectionStart ?? editText.length;
+                  const end = input.selectionEnd ?? editText.length;
+                  const before = editText.slice(0, start);
+                  const after = editText.slice(end);
+                  const lines = pasted.split("\n");
+                  const next = applyEdit(index, before + lines[0]);
+                  const inserted = lines
+                    .slice(1)
+                    .map((line) => parseLine(line));
+                  if (inserted.length > 0) {
+                    const last = inserted[inserted.length - 1];
+                    inserted[inserted.length - 1] = {
+                      ...last,
+                      text: last.text + after,
+                    };
+                  }
+                  next.splice(index + 1, 0, ...inserted);
+                  commit(next);
+                  const target = index + inserted.length;
+                  setEditing(target);
+                  setEditText(next[target]?.text ?? "");
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    insertAfter(index);
+                  } else if (event.key === "Backspace" && editText === "") {
+                    event.preventDefault();
+                    removeAt(index);
+                  } else if (event.key === "Escape") {
                     setEditing(null);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      insertAfter(index);
-                    } else if (event.key === "Backspace" && editText === "") {
-                      event.preventDefault();
-                      removeAt(index);
-                    } else if (event.key === "Escape") {
-                      setEditing(null);
-                    }
-                  }}
-                  placeholder={block.type === "todo" ? "To-do" : "Ketik blok…"}
-                  className={cn(
-                    "w-full bg-transparent leading-7 outline-none placeholder:text-muted-foreground/50",
-                    textSize[block.type],
-                  )}
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => startEdit(index)}
-                  className={cn(
-                    "w-full cursor-text text-left leading-7",
-                    textSize[block.type],
-                    block.type === "todo" &&
-                      block.checked &&
-                      "text-muted-foreground line-through",
-                    !block.text && "text-muted-foreground/50",
-                  )}
-                >
-                  {block.text ||
-                    (block.type === "todo"
-                      ? "To-do kosong"
+                  }
+                }}
+                placeholder={block.type === "todo" ? "To-do" : "Ketik blok…"}
+                className={cn(
+                  "w-full bg-transparent leading-7 outline-none placeholder:text-muted-foreground/50",
+                  textSize[block.type],
+                )}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => startEdit(index)}
+                className={cn(
+                  "w-full cursor-text text-left leading-7",
+                  textSize[block.type],
+                  block.type === "todo" &&
+                    block.checked &&
+                    "text-muted-foreground line-through",
+                  !block.text && "text-muted-foreground/50",
+                )}
+              >
+                {block.text ||
+                  (block.type === "todo"
+                    ? "To-do kosong"
+                    : index === 0 && blocks.length === 1 && placeholder
+                      ? placeholder
                       : "Ketik untuk mengisi…")}
-                </button>
-              )}
-            </div>
-          );
-        })
-      )}
+              </button>
+            )}
+          </div>
+        );
+      })}
 
       {blocks.length > 0 ? (
         <button
