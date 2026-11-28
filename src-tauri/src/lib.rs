@@ -1761,7 +1761,7 @@ pub fn run() {
 }
 
 #[tauri::command]
-fn toggle_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+async fn toggle_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     if let Some(window) = app.get_webview_window("notch") {
         if window.is_visible().map_err(|error| error.to_string())? {
             window.close().map_err(|error| error.to_string())?;
