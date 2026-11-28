@@ -48,12 +48,16 @@ export function BlockEditor({
 
   const commit = (next: Block[]) => onChange(serializeBlocks(next));
 
+  const caretTarget = useRef<number | null>(null);
+
   useEffect(() => {
     if (editing === null) return;
     const input = inputRefs.current.get(editing);
     if (input) {
       input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
+      const caret = caretTarget.current ?? input.value.length;
+      caretTarget.current = null;
+      input.setSelectionRange(caret, caret);
     }
   }, [editing]);
 
@@ -188,21 +192,27 @@ export function BlockEditor({
                   const end = input.selectionEnd ?? editText.length;
                   const before = editText.slice(0, start);
                   const after = editText.slice(end);
-                  const lines = pasted.split("\n");
+                  const lines = pasted.split(/\r?\n/);
                   const next = applyEdit(index, before + lines[0]);
                   const inserted = lines
                     .slice(1)
                     .map((line) => parseLine(line));
                   if (inserted.length > 0) {
-                    const last = inserted[inserted.length - 1];
-                    inserted[inserted.length - 1] = {
-                      ...last,
-                      text: last.text + after,
-                    };
+                    // Gabungkan sisa teks lalu parse ulang, agar prefix markdown
+                    // yang terbentuk tidak tersimpan sebagai teks literal.
+                    const lastIndex = inserted.length - 1;
+                    const combined = inserted[lastIndex].text + after;
+                    inserted[lastIndex] = parseLine(combined);
                   }
                   next.splice(index + 1, 0, ...inserted);
                   commit(next);
                   const target = index + inserted.length;
+                  // Caret tepat setelah konten yang ditempel, sebelum teks
+                  // yang dipertahankan di ujung blok.
+                  caretTarget.current = Math.max(
+                    0,
+                    (next[target]?.text ?? "").length - after.length,
+                  );
                   setEditing(target);
                   setEditText(next[target]?.text ?? "");
                 }}
