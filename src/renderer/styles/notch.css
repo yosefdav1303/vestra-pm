@@ -26,7 +26,7 @@ body.notch-body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 118px;
+  width: 100%;
   box-sizing: border-box;
   padding: 0;
   animation: notch-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -38,7 +38,7 @@ body.notch-body {
 */
 .notch-shell--open {
   align-items: stretch;
-  width: 380px;
+  width: 100%;
   height: 100%;
 }
 
@@ -58,8 +58,8 @@ body.notch-body {
   align-items: center;
   justify-content: center;
   gap: 9px;
-  width: 118px;
-  height: 26px;
+  width: 100%;
+  height: 28px;
   padding: 0 8px;
   margin: 0 auto;
   border-radius: 0 0 16px 16px;
@@ -73,7 +73,7 @@ body.notch-body {
 }
 
 .notch-shell--open .notch-bar {
-  width: 380px;
+  width: 100%;
   border-radius: 17px 17px 0 0;
   border-top: 1px solid rgba(255, 255, 255, 0.09);
   border-bottom-color: transparent;
@@ -83,7 +83,7 @@ body.notch-body {
   display: grid;
   place-items: center;
   width: 26px;
-  height: 26px;
+  height: 28px;
   border-radius: 9px;
   flex-shrink: 0;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
@@ -275,11 +275,87 @@ body.notch-body {
   animation: panel-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.notch-pages {
+.notch-overview {
+  display: grid;
+  grid-template-columns: 1.1fr 0.78fr 1.35fr 0.9fr;
+  gap: 6px;
+}
+
+.notch-mini-card {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 2px 4px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  color: rgba(255, 255, 255, 0.72);
+  text-align: left;
+}
+
+.notch-mini-card span {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.notch-mini-card strong {
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.9);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notch-mini-card small {
+  overflow: hidden;
+  font-size: 8.5px;
+  color: rgba(255, 255, 255, 0.38);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notch-mini-card--button {
+  cursor: pointer;
+  font: inherit;
+}
+
+.notch-mini-card--button:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.075);
+}
+
+.notch-pages {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  padding: 0 0 2px;
+}
+
+.notch-tab {
+  min-width: 0;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+  color: rgba(255, 255, 255, 0.48);
+  cursor: pointer;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.notch-tab:hover {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.notch-tab--active {
+  border-color: rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.11);
+  color: rgba(255, 255, 255, 0.92);
 }
 .notch-page-label {
   font-size: 10px;
@@ -290,7 +366,7 @@ body.notch-body {
   display: grid;
   place-items: center;
   width: 28px;
-  height: 26px;
+  height: 28px;
   border: 0;
   border-radius: 7px;
   color: rgba(255, 255, 255, 0.7);
@@ -344,7 +420,18 @@ body.notch-body {
 }
 
 .notch-shell:not(.notch-shell--open):has(.notch-lyric-ticker) .notch-bar {
-  width: 260px;
+  width: 100%;
+}
+
+.notch-open-button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.notch-open-button:hover {
+  color: rgba(255, 255, 255, 0.75);
 }
 
 .notch-lyric-ticker {

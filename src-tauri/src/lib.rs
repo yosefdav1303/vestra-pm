@@ -826,6 +826,74 @@ fn create_project<R: Runtime>(app: AppHandle<R>, name: String, description: Stri
 }
 
 #[tauri::command]
+fn update_project<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: i64,
+    name: String,
+    description: String,
+) -> Result<Project, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("A project needs a name".to_string());
+    }
+    let description = description.trim().to_string();
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE projects SET name = ?1, description = ?2, updated_at = ?3 WHERE id = ?4",
+            params![name, description, now_unix(), project_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Project not found".to_string());
+    }
+    connection
+        .query_row(
+            "SELECT id, name, description, status, updated_at FROM projects WHERE id = ?1",
+            params![project_id],
+            |row| {
+                Ok(Project {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    status: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Project, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE projects SET status = 'archived', updated_at = ?1 WHERE id = ?2",
+            params![now_unix(), project_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Project not found".to_string());
+    }
+    connection
+        .query_row(
+            "SELECT id, name, description, status, updated_at FROM projects WHERE id = ?1",
+            params![project_id],
+            |row| {
+                Ok(Project {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    status: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn list_tasks<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Task>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
@@ -1526,6 +1594,8 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         delete_note,
         list_projects,
         create_project,
+        update_project,
+        archive_project,
         list_tasks,
         create_task,
         set_task_status,
@@ -1603,7 +1673,7 @@ fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
 
     let window = WebviewWindowBuilder::new(app, "notch", WebviewUrl::App("notch.html".into()))
         .title("Vestra Notch")
-        .inner_size(118.0, 34.0)
+        .inner_size(148.0, 36.0)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1620,7 +1690,7 @@ fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(monitor) = window.current_monitor()? {
         let position = monitor.position();
         let scale = monitor.scale_factor();
-        let width = (118.0 * scale) as i32;
+        let width = (148.0 * scale) as i32;
         let x = position.x + ((monitor.size().width as i32 - width) / 2).max(0);
         let y = position.y;
         window.set_position(PhysicalPosition::new(x, y))?;

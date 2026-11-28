@@ -77,7 +77,7 @@ export function QuickAdd() {
   }, [open, taskDraft]);
 
   const submitNote = async () => {
-    if (!note.title.trim() || !note.body.trim()) return;
+    if (!note.title.trim()) return;
     await createNote.mutateAsync({
       title: note.title.trim(),
       folder: note.folder,
@@ -195,9 +195,7 @@ export function QuickAdd() {
             </div>
             <Button
               onClick={submitNote}
-              disabled={
-                createNote.isPending || !note.title.trim() || !note.body.trim()
-              }
+              disabled={createNote.isPending || !note.title.trim()}
             >
               {createNote.isPending ? (
                 <Loader2 className="size-4 animate-spin" />

@@ -6,6 +6,7 @@ import { FilesPage } from "@/renderer/pages/files";
 import { InboxPage } from "@/renderer/pages/inbox";
 import { NotesPage } from "@/renderer/pages/notes";
 import { OverviewPage } from "@/renderer/pages/overview";
+import { ProjectsPage } from "@/renderer/pages/projects";
 import { ScrumPage } from "@/renderer/pages/scrum";
 import { SettingsPage } from "@/renderer/pages/settings";
 import { AppShell } from "./app-shell";
@@ -21,6 +22,7 @@ export function AppRouter() {
           <Route path="/overview" element={<OverviewPage />} />
           <Route path="/notes" element={<NotesPage />} />
           <Route path="/scrum" element={<ScrumPage />} />
+          <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/files" element={<FilesPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
           <Route path="/discover" element={<DiscoverPage />} />

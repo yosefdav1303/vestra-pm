@@ -1,5 +1,6 @@
 import {
   Archive,
+  Briefcase,
   Compass,
   FolderOpen,
   Inbox,
@@ -27,6 +28,7 @@ export const navItems: NavItem[] = [
   },
   { to: "/notes", label: "Notes", icon: NotebookTabs, group: "workspace" },
   { to: "/scrum", label: "Scrum", icon: SquareKanban, group: "workspace" },
+  { to: "/projects", label: "Projects", icon: Briefcase, group: "workspace" },
   { to: "/files", label: "Files", icon: FolderOpen, group: "workspace" },
   { to: "/assistant", label: "Assistant", icon: Sparkles, group: "workspace" },
   { to: "/discover", label: "Discover", icon: Compass, group: "workspace" },
@@ -45,6 +47,7 @@ export const pageTitles: Record<string, string> = {
   "/overview": "Overview",
   "/notes": "Notes",
   "/scrum": "Scrum",
+  "/projects": "Projects",
   "/files": "Files",
   "/assistant": "Assistant",
   "/discover": "Discover",

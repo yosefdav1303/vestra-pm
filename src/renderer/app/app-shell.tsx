@@ -100,6 +100,8 @@ export function AppShell() {
         {collapsed ? null : (
           <button
             type="button"
+            aria-label="Buka workspace settings"
+            onClick={() => navigate("/settings")}
             className="mb-5 flex w-full items-center gap-2.5 rounded-[12px] border border-border/70 bg-card/50 p-2.5 text-left transition-colors hover:border-border hover:bg-card"
           >
             <div className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-secondary text-[10px] font-bold">
@@ -261,6 +263,7 @@ export function AppShell() {
               size="icon"
               className="size-9"
               aria-label="Notifikasi"
+              onClick={() => navigate("/inbox")}
             >
               <Bell className="size-4" />
             </Button>

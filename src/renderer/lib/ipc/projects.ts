@@ -14,3 +14,18 @@ export function createProject(
     description,
   });
 }
+
+export function updateProject(
+  id: number,
+  input: { name: string; description: string },
+): Promise<Project> {
+  return callParsed("update_project", (v) => projectSchema.parse(v), {
+    projectId: id,
+    ...input,
+  });
+}
+export function archiveProject(id: number): Promise<Project> {
+  return callParsed("archive_project", (v) => projectSchema.parse(v), {
+    projectId: id,
+  });
+}

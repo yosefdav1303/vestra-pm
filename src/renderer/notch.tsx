@@ -7,8 +7,6 @@ import {
   Battery,
   BatteryCharging,
   Bell,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   Loader2,
   Music4,
@@ -34,9 +32,9 @@ import { focusRemaining, useFocusStore } from "@/renderer/stores/focus-store";
 import "./styles/globals.css";
 import "./styles/notch.css";
 
-export const COLLAPSED_NOTCH = { width: 118, height: 34 } as const;
-export const LYRIC_NOTCH = { width: 260, height: 34 } as const;
-export const EXPANDED_NOTCH = { width: 380, height: 360 } as const;
+export const COLLAPSED_NOTCH = { width: 148, height: 36 } as const;
+export const LYRIC_NOTCH = { width: 280, height: 36 } as const;
+export const EXPANDED_NOTCH = { width: 420, height: 390 } as const;
 
 export function collapsedNotchSize(hasLyrics: boolean) {
   return hasLyrics ? LYRIC_NOTCH : COLLAPSED_NOTCH;
@@ -68,6 +66,14 @@ function clock(): string {
   return new Date().toLocaleTimeString("id-ID", {
     hour: "2-digit",
     minute: "2-digit",
+  });
+}
+
+function longDate(): string {
+  return new Date().toLocaleDateString("id-ID", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
   });
 }
 
@@ -182,16 +188,15 @@ function NotchApp() {
     return () => window.clearInterval(timer);
   }, [focus.tick]);
 
-  /** Jendela notch ikut membesar ke bawah agar panel tidak terpotong. */
+  /** Resize hanya saat mode ukuran berubah, bukan setiap posisi media bergerak. */
+  const hasLyrics = Boolean(activeMedia && lyrics.length > 0);
   useEffect(() => {
-    const size = expanded
-      ? EXPANDED_NOTCH
-      : collapsedNotchSize(Boolean(activeMedia && lyrics.length > 0));
+    const size = expanded ? EXPANDED_NOTCH : collapsedNotchSize(hasLyrics);
     void invoke("resize_notch", {
       width: size.width,
       height: size.height,
     }).catch(() => undefined);
-  }, [expanded, activeMedia, lyrics.length]);
+  }, [expanded, hasLyrics]);
 
   useEffect(() => {
     const value = term.trim();
@@ -273,6 +278,7 @@ function NotchApp() {
   }, [media?.title]);
   const lyricIndex = activeLyricIndex(lyricPosition, lyrics);
   const activeLyric = lyrics[lyricIndex]?.text;
+  const focusSeconds = focusRemaining(focus);
 
   return (
     // Hover adalah interaksi utama notch; seluruh kontrol di dalamnya sudah
@@ -283,13 +289,9 @@ function NotchApp() {
       onMouseEnter={() => setExpanded(true)}
       onMouseLeave={() => setExpanded(false)}
     >
-      <div className="notch-bar" data-tauri-drag-region>
+      <div className="notch-bar">
         {expanded ? (
-          <div
-            className="notch-art"
-            style={{ background: accent }}
-            data-tauri-drag-region
-          >
+          <div className="notch-art" style={{ background: accent }}>
             {activeMedia ? <Music4 className="size-3.5 text-white/90" /> : null}
           </div>
         ) : null}
@@ -297,7 +299,7 @@ function NotchApp() {
         {expanded ? (
           <>
             {activeMedia ? (
-              <div className="notch-meta" data-tauri-drag-region>
+              <div className="notch-meta">
                 <p className="notch-title">
                   {activeMedia.title || "Tanpa judul"}
                 </p>
@@ -307,7 +309,7 @@ function NotchApp() {
                 </p>
               </div>
             ) : (
-              <div className="notch-meta" data-tauri-drag-region>
+              <div className="notch-meta">
                 <p className="notch-title">Vestra</p>
                 <p className="notch-sub">Tidak ada media</p>
               </div>
@@ -346,16 +348,25 @@ function NotchApp() {
                 </>
               ) : null}
               <span className="notch-clock">{time}</span>
-              <ChevronUp className="size-3.5 text-white/50" />
+              <button
+                type="button"
+                aria-label="Tutup notch"
+                className="notch-btn"
+                onClick={() => setExpanded(false)}
+              >
+                <ChevronUp className="size-3.5" />
+              </button>
             </div>
           </>
         ) : (
-          <span
-            className="notch-clock notch-lyric-ticker"
-            title={activeLyric ?? undefined}
+          <button
+            type="button"
+            className="notch-clock notch-lyric-ticker notch-open-button"
+            title={activeLyric ?? "Buka notch"}
+            onClick={() => setExpanded(true)}
           >
             {activeMedia && activeLyric ? activeLyric : time}
-          </span>
+          </button>
         )}
       </div>
 
@@ -370,28 +381,63 @@ function NotchApp() {
 
       {expanded ? (
         <div className="notch-panel" data-page={page}>
+          <div className="notch-overview">
+            <div className="notch-mini-card">
+              <span>Jam</span>
+              <strong>{time}</strong>
+              <small>{longDate()}</small>
+            </div>
+            <div className="notch-mini-card">
+              <span>Baterai</span>
+              <strong>
+                {system?.battery_percent == null
+                  ? "--"
+                  : `${system.battery_percent}%`}
+              </strong>
+              <small>{system?.charging ? "sedang cas" : "status sistem"}</small>
+            </div>
+            <div className="notch-mini-card">
+              <span>Media</span>
+              <strong>
+                {media ? media.title || "Tanpa judul" : "Tidak ada"}
+              </strong>
+              <small>
+                {media
+                  ? media.artist || "Artis tidak diketahui"
+                  : "media Windows"}
+              </small>
+            </div>
+            <button
+              type="button"
+              className="notch-mini-card notch-mini-card--button"
+              onClick={focus.toggle}
+            >
+              <span>Fokus</span>
+              <strong>
+                {Math.floor(focusSeconds / 60)
+                  .toString()
+                  .padStart(2, "0")}
+                :{(focusSeconds % 60).toString().padStart(2, "0")}
+              </strong>
+              <small>{focus.running ? "klik untuk jeda" : "klik mulai"}</small>
+            </button>
+          </div>
           <div className="notch-pages" role="tablist" aria-label="Fitur notch">
-            <button
-              type="button"
-              aria-label="Fitur sebelumnya"
-              className="notch-page-btn"
-              onClick={() => setPage((value) => Math.max(0, value - 1))}
-              disabled={page === 0}
-            >
-              <ChevronLeft className="size-3.5" />
-            </button>
-            <span className="notch-page-label">
-              {["Media", "Fokus", "Cari", "Pengingat"][page]}
-            </span>
-            <button
-              type="button"
-              aria-label="Fitur berikutnya"
-              className="notch-page-btn"
-              onClick={() => setPage((value) => Math.min(3, value + 1))}
-              disabled={page === 3}
-            >
-              <ChevronRight className="size-3.5" />
-            </button>
+            {["Media", "Fokus", "Cari", "Ingat"].map((label, index) => (
+              <button
+                key={label}
+                type="button"
+                role="tab"
+                aria-selected={page === index}
+                className={cn(
+                  "notch-tab",
+                  page === index && "notch-tab--active",
+                )}
+                onClick={() => setPage(index)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
           {page === 0 && media ? (
             <div className="notch-now">
@@ -449,8 +495,9 @@ function NotchApp() {
             </div>
           ) : page === 0 ? (
             <p className="px-1 text-[10.5px] leading-5 text-white/45">
-              Putar musik di Spotify, lalu kontrol playback-nya dari sini.
-              Vestra membaca sesi media Windows (SMTC), tanpa login Spotify.
+              Tidak ada media aktif. Ringkasan jam, baterai, media, dan fokus
+              tetap tersedia di atas; putar musik untuk membuka kontrol playback
+              dan lirik di tab ini.
             </p>
           ) : null}
 

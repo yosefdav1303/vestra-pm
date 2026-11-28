@@ -15,7 +15,7 @@ const entityRoute: Record<string, string> = {
   note: "/notes",
   task: "/scrum",
   file: "/files",
-  project: "/overview",
+  project: "/projects",
 };
 
 export function CommandPalette() {
