@@ -20,10 +20,10 @@ const textSize: Record<Block["type"], string> = {
   h1: "text-[21px] font-extrabold tracking-tight",
   h2: "text-[17px] font-bold tracking-tight",
   h3: "text-[14.5px] font-bold",
-  todo: "text-[13px]",
-  bullet: "text-[13px]",
-  quote: "text-[13px] italic text-muted-foreground",
-  text: "text-[13px]",
+  todo: "text-sm",
+  bullet: "text-sm",
+  quote: "text-sm italic text-muted-foreground",
+  text: "text-sm",
 };
 
 /**
@@ -262,7 +262,7 @@ export function BlockEditor({
         <button
           type="button"
           onClick={addTrailingBlock}
-          className="block h-6 w-full cursor-text text-left text-[11px] text-muted-foreground/0 transition-colors hover:text-muted-foreground/70"
+          className="block h-6 w-full cursor-text text-left text-xs text-muted-foreground/0 transition-colors hover:text-muted-foreground/70"
         >
           + blok baru — coba “# ”, “- ”, “[] ”, atau “&gt; ”
         </button>

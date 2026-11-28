@@ -1,6 +1,8 @@
 import { call, callParsed } from "./client";
 import {
   type Note,
+  type NoteBacklinks,
+  noteBacklinksSchema,
   noteSchema,
   notesSchema,
   type Task,
@@ -44,5 +46,31 @@ export function convertNoteToTask(id: number): Promise<Task> {
     "convert_note_to_task",
     (value) => taskSchema.parse(value),
     { noteId: id },
+  );
+}
+
+export function listNoteBacklinks(noteId: number): Promise<NoteBacklinks> {
+  return callParsed(
+    "list_note_backlinks",
+    (value) => noteBacklinksSchema.parse(value),
+    { noteId },
+  );
+}
+
+export function linkNoteTask(noteId: number, taskId: number): Promise<void> {
+  return call<void>("link_note_task", { noteId, taskId });
+}
+
+export function getOrCreateDailyNote(
+  dateKey: string,
+  title: string,
+): Promise<Note> {
+  return callParsed(
+    "get_or_create_daily_note",
+    (value) => noteSchema.parse(value),
+    {
+      dateKey,
+      title,
+    },
   );
 }

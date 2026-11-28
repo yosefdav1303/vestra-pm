@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { emit, listen } from "@tauri-apps/api/event";
+import {
+  getCurrentWebviewWindow,
+  WebviewWindow,
+} from "@tauri-apps/api/webviewWindow";
 import {
   ArrowUpRight,
   Battery,
@@ -113,8 +116,26 @@ function NotchApp() {
   const [reminders, setReminders] = useState<{ id: number; text: string }[]>(
     [],
   );
-  const [reminderText, setReminderText] = useState("");
-  const [noteText, setNoteText] = useState("");
+  const [reminderText, setReminderText] = useState(
+    () => localStorage.getItem("vestra-notch-reminder-draft") ?? "",
+  );
+  const [noteText, setNoteText] = useState(
+    () => localStorage.getItem("vestra-notch-note-draft") ?? "",
+  );
+  const [windowVisible, setWindowVisible] = useState(false);
+
+  useEffect(() => {
+    void getCurrentWebviewWindow()
+      .isVisible()
+      .then(setWindowVisible)
+      .catch(() => undefined);
+    const unlisten = listen<boolean>("notch-visibility", (event) => {
+      setWindowVisible(event.payload);
+    });
+    return () => {
+      void unlisten.then((cleanup) => cleanup());
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -139,7 +160,7 @@ function NotchApp() {
   }, []);
 
   useEffect(() => {
-    if (!media?.artist || !media.title) {
+    if (!windowVisible || !media?.artist || !media.title) {
       setLyrics([]);
       return;
     }
@@ -163,7 +184,7 @@ function NotchApp() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [media?.artist, media?.title, media?.duration]);
+  }, [windowVisible, media?.artist, media?.title, media?.duration]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setTime(clock()), 15_000);
@@ -245,6 +266,14 @@ function NotchApp() {
       setReminders([]);
     }
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem("vestra-notch-reminder-draft", reminderText);
+  }, [reminderText]);
+
+  useEffect(() => {
+    localStorage.setItem("vestra-notch-note-draft", noteText);
+  }, [noteText]);
 
   const saveReminders = (next: { id: number; text: string }[]) => {
     setReminders(next);
@@ -669,7 +698,9 @@ function NotchApp() {
                           : hit.entityType === "file"
                             ? "/files"
                             : hit.entityType === "task"
-                              ? "/scrum"
+                              ? hit.needsTriage
+                                ? "/inbox"
+                                : "/scrum"
                               : "/overview",
                       )
                     }
@@ -710,6 +741,9 @@ export function renderNotch(container: HTMLElement): void {
 }
 
 if (typeof document !== "undefined") {
+  if (navigator.userAgent.includes("Linux")) {
+    document.body.classList.add("notch-opaque");
+  }
   const container = document.getElementById("notch-root");
   if (container) renderNotch(container);
 }

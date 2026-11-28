@@ -12,6 +12,7 @@
       "!legacy",
       "!src-tauri/target",
       "!.audit",
+      "!design",
       "!node_modules"
     ]
   },

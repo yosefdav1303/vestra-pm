@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{json, Value};
 use tauri::ipc::{CallbackFn, InvokeBody};
-use tauri::test::{mock_builder, mock_context, noop_assets, INVOKE_KEY};
+use tauri::test::{mock_builder, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
 use tauri::{App, WebviewWindow, WebviewWindowBuilder};
 
@@ -49,7 +49,7 @@ impl Drop for TempWorkspace {
 }
 
 struct Harness {
-    app: MockApp,
+    _app: MockApp,
     window: MockWindow,
     _guard: MutexGuard<'static, ()>,
     _dir: TempWorkspace,
@@ -67,14 +67,14 @@ impl Harness {
         std::env::set_var("VESTRA_WORKSPACE_ROOT", &root);
 
         let app = app_builder(mock_builder())
-            .build(mock_context(noop_assets()))
+            .build(tauri::generate_context!())
             .expect("mock tauri app");
         let window = WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .expect("mock webview");
 
         Self {
-            app,
+            _app: app,
             window,
             _guard: guard,
             _dir: dir,
@@ -87,7 +87,13 @@ impl Harness {
             cmd: command.to_string(),
             callback: CallbackFn(0),
             error: CallbackFn(1),
-            url: "http://tauri.localhost".parse().unwrap(),
+            url: if cfg!(any(windows, target_os = "android")) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
             body: InvokeBody::Json(args),
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),
@@ -125,8 +131,11 @@ fn bootstrap_membuat_workspace_dengan_skema_terbaru() {
 
     assert_eq!(status["schema_version"], SCHEMA_VERSION);
     assert!(status["root"].as_str().unwrap().contains("workspace"));
-    assert!(status["database"].as_str().unwrap().ends_with("workspace.db"));
-    assert!(status["has_provider"].as_bool().unwrap() == false);
+    assert!(status["database"]
+        .as_str()
+        .unwrap()
+        .ends_with("workspace.db"));
+    assert!(!status["has_provider"].as_bool().unwrap());
 
     let folders: Vec<&str> = status["folders"]
         .as_array()
@@ -177,7 +186,11 @@ fn catatan_bisa_dibuat_diubah_dicari_dan_dihapus() {
     assert!(stale.as_array().unwrap().is_empty());
 
     harness.ok("delete_note", json!({ "noteId": id }));
-    assert!(harness.ok("list_notes", json!({})).as_array().unwrap().is_empty());
+    assert!(harness
+        .ok("list_notes", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -227,18 +240,34 @@ fn transisi_status_mengikuti_aturan_backend() {
     let id = created["id"].as_i64().unwrap();
 
     // todo -> blocked tidak boleh langsung.
-    harness.err("set_task_status", json!({ "taskId": id, "nextStatus": "blocked" }));
+    harness.err(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "blocked" }),
+    );
 
-    let in_progress = harness.ok("set_task_status", json!({ "taskId": id, "nextStatus": "in_progress" }));
+    let in_progress = harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "in_progress" }),
+    );
     assert_eq!(in_progress["status"], "in_progress");
+    assert_eq!(in_progress["needs_triage"], true);
 
-    let done = harness.ok("set_task_status", json!({ "taskId": id, "nextStatus": "done" }));
+    let done = harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "done" }),
+    );
     assert_eq!(done["status"], "done");
 
     // done hanya bisa dibuka ke todo.
-    harness.err("set_task_status", json!({ "taskId": id, "nextStatus": "in_progress" }));
+    harness.err(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "in_progress" }),
+    );
 
-    let reopened = harness.ok("set_task_status", json!({ "taskId": id, "nextStatus": "todo" }));
+    let reopened = harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "todo" }),
+    );
     assert_eq!(reopened["status"], "todo");
 }
 
@@ -273,13 +302,110 @@ fn triage_menugaskan_project_dan_sprint_lalu_mengosongkan_antrean() {
     assert_eq!(triaged["sprint_id"], sprint_id);
 
     assert_eq!(
-        harness.ok("list_projects", json!({})).as_array().unwrap().len(),
+        harness
+            .ok("list_projects", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
     assert_eq!(
-        harness.ok("list_sprints", json!({})).as_array().unwrap().len(),
+        harness
+            .ok("list_sprints", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
+}
+
+#[test]
+fn task_dengan_konteks_saat_dibuat_tidak_masuk_antrean_triage() {
+    let harness = Harness::new();
+
+    let project = harness.ok(
+        "create_project",
+        json!({ "name": "Vestra", "description": "Project inti" }),
+    );
+    let project_id = project["id"].as_i64().unwrap();
+    let sprint = harness.ok(
+        "create_sprint",
+        json!({ "name": "Sprint 1", "goal": "Selesaikan renderer", "projectId": project_id }),
+    );
+    let sprint_id = sprint["id"].as_i64().unwrap();
+
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Langsung ke board", "description": "", "priority": "high", "projectId": project_id, "sprintId": sprint_id }),
+    );
+    assert_eq!(task["needs_triage"], false);
+    assert_eq!(task["project_id"], project_id);
+    assert_eq!(task["sprint_id"], sprint_id);
+
+    let without_context = harness.ok(
+        "create_task",
+        json!({ "title": "Masih mentah", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    assert_eq!(without_context["needs_triage"], true);
+}
+
+#[test]
+fn triage_menolak_sprint_yang_tidak_cocok_dengan_project() {
+    let harness = Harness::new();
+
+    let project = harness.ok(
+        "create_project",
+        json!({ "name": "Project A", "description": "" }),
+    );
+    let other_project = harness.ok(
+        "create_project",
+        json!({ "name": "Project B", "description": "" }),
+    );
+    let sprint = harness.ok(
+        "create_sprint",
+        json!({ "name": "Sprint A", "goal": "", "projectId": project["id"] }),
+    );
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Legacy mismatch", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+
+    let error = harness.err(
+        "triage_task",
+        json!({ "taskId": task["id"], "projectId": other_project["id"], "sprintId": sprint["id"] }),
+    );
+    assert!(error
+        .as_str()
+        .unwrap_or_default()
+        .contains("different project"));
+
+    let still_pending = harness
+        .ok("list_tasks", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == task["id"])
+        .unwrap()
+        .clone();
+    assert_eq!(still_pending["needs_triage"], true);
+}
+
+#[test]
+fn project_yang_diarsipkan_bisa_dikembalikan() {
+    let harness = Harness::new();
+
+    let project = harness.ok(
+        "create_project",
+        json!({ "name": "Vestra", "description": "Project inti" }),
+    );
+    let id = project["id"].as_i64().unwrap();
+
+    let archived = harness.ok("archive_project", json!({ "projectId": id }));
+    assert_eq!(archived["status"], "archived");
+
+    let restored = harness.ok("restore_project", json!({ "projectId": id }));
+    assert_eq!(restored["status"], "active");
+    assert_eq!(restored["id"], id);
 }
 
 #[test]
@@ -336,7 +462,11 @@ fn file_impor_bisa_dipreview_dan_dibuka() {
     assert!(Path::new(path.as_str().unwrap()).exists());
 
     assert_eq!(
-        harness.ok("list_file_assets", json!({})).as_array().unwrap().len(),
+        harness
+            .ok("list_file_assets", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
 }
@@ -376,7 +506,11 @@ fn backup_bisa_diekspor_dipulihkan_tanpa_menimpa_workspace_aktif() {
 
     // Workspace aktif harus tetap utuh.
     assert_eq!(
-        harness.ok("list_notes", json!({})).as_array().unwrap().len(),
+        harness
+            .ok("list_notes", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
 }
@@ -438,4 +572,312 @@ fn register_file_asset_menyalin_file_ke_dalam_workspace() {
     let relative = asset["relative_path"].as_str().unwrap();
     assert!(relative.starts_with("Files/"));
     assert!(harness.root.join(relative).exists());
+}
+
+#[test]
+fn task_deadline_dan_recurring_tersimpan_lalu_dibuat_ulang_saat_selesai() {
+    let harness = Harness::new();
+    let now = now_unix();
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Backup workspace", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": now, "recurrence": "daily" }),
+    );
+    assert_eq!(created["due_at"], now);
+    assert_eq!(created["recurrence"], "daily");
+
+    let id = created["id"].as_i64().unwrap();
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().any(|task| {
+        task["status"] == "todo" && task["recurrence"] == "daily" && task["due_at"] == now + 86_400
+    }));
+}
+
+#[test]
+fn update_schedule_bisa_mengubah_deadline_dan_recurring() {
+    let harness = Harness::new();
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Review board", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let id = created["id"].as_i64().unwrap();
+    let due = now_unix() + 86_400;
+    let updated = harness.ok(
+        "update_task_schedule",
+        json!({ "taskId": id, "dueAt": due, "recurrence": "weekly" }),
+    );
+    assert_eq!(updated["due_at"], due);
+    assert_eq!(updated["recurrence"], "weekly");
+}
+
+#[test]
+fn note_task_link_dan_backlinks_bisa_dibaca() {
+    let harness = Harness::new();
+    let note = harness.ok(
+        "create_note",
+        json!({ "title": "Riset onboarding", "folder": "Research", "tags": "", "body": "Konteks utama" }),
+    );
+    let note_id = note["id"].as_i64().unwrap();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Pole UI", "description": "", "priority": "high", "projectId": null, "sprintId": null }),
+    );
+    let task_id = task["id"].as_i64().unwrap();
+    harness.ok(
+        "link_note_task",
+        json!({ "noteId": note_id, "taskId": task_id }),
+    );
+    harness.ok(
+        "create_note",
+        json!({ "title": "Daily log", "folder": "Daily", "tags": "", "body": "Hari ini membahas Riset onboarding" }),
+    );
+
+    let backlinks = harness.ok("list_note_backlinks", json!({ "noteId": note_id }));
+    assert_eq!(backlinks["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(backlinks["tasks"][0]["id"], task_id);
+    assert_eq!(backlinks["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(backlinks["notes"][0]["title"], "Daily log");
+}
+
+#[test]
+fn daily_note_idempotent_untuk_tanggal_yang_sama() {
+    let harness = Harness::new();
+    let first = harness.ok(
+        "get_or_create_daily_note",
+        json!({ "dateKey": "2026-11-30", "title": "30 November 2026" }),
+    );
+    let second = harness.ok(
+        "get_or_create_daily_note",
+        json!({ "dateKey": "2026-11-30", "title": "30 November 2026" }),
+    );
+    assert_eq!(first["id"], second["id"]);
+    assert_eq!(first["folder"], "Daily");
+    assert_eq!(first["tags"], "daily:2026-11-30");
+    assert_eq!(
+        harness
+            .ok("list_notes", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn recurring_tidak_menduplikasi_saat_done_diulang_dan_membawa_link_note() {
+    let harness = Harness::new();
+    let note = harness.ok(
+        "create_note",
+        json!({ "title": "Konteks backup", "folder": "Work", "tags": "", "body": "isi" }),
+    );
+    let note_id = note["id"].as_i64().unwrap();
+    let now = now_unix();
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Backup terjadwal", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": now, "recurrence": "daily" }),
+    );
+    let task_id = created["id"].as_i64().unwrap();
+    harness.ok(
+        "link_note_task",
+        json!({ "noteId": note_id, "taskId": task_id }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "done" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "done" }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    assert_eq!(tasks.as_array().unwrap().len(), 2);
+    let backlinks = harness.ok("list_note_backlinks", json!({ "noteId": note_id }));
+    assert_eq!(backlinks["tasks"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn recurring_mingguan_dan_overdue_dijadwalkan_ke_masa_depan() {
+    let harness = Harness::new();
+    let overdue = now_unix() - (3 * 86_400);
+    let daily = harness.ok(
+        "create_task",
+        json!({ "title": "Daily overdue", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": overdue, "recurrence": "daily" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": daily["id"], "nextStatus": "done" }),
+    );
+    let now = now_unix();
+    let weekly = harness.ok(
+        "create_task",
+        json!({ "title": "Weekly review", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": now, "recurrence": "weekly" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": weekly["id"], "nextStatus": "done" }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    let next_daily = tasks
+        .iter()
+        .find(|task| task["title"] == "Daily overdue" && task["status"] == "todo")
+        .expect("next daily occurrence");
+    assert!(next_daily["due_at"].as_i64().unwrap() > now_unix());
+    let next_weekly = tasks
+        .iter()
+        .find(|task| task["title"] == "Weekly review" && task["status"] == "todo")
+        .expect("next weekly occurrence");
+    assert_eq!(next_weekly["due_at"], now + 604_800);
+}
+
+#[test]
+fn recurring_yang_dibuka_ulang_tidak_membuat_successor_ganda() {
+    let harness = Harness::new();
+    let now = now_unix();
+
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Minum air", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": now, "recurrence": "daily" }),
+    );
+    let task_id = created["id"].as_i64().unwrap();
+
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "done" }),
+    );
+    let tasks_after_first_done = harness.ok("list_tasks", json!({}));
+    let successor_id = tasks_after_first_done
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["id"].as_i64().unwrap() != task_id)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let rescheduled_due = now + 10 * 86_400;
+    harness.ok(
+        "update_task_schedule",
+        json!({ "taskId": successor_id, "dueAt": rescheduled_due, "recurrence": "daily" }),
+    );
+
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "todo" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "done" }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    let successors: Vec<&Value> = tasks
+        .iter()
+        .filter(|task| task["id"].as_i64().unwrap() != task_id && task["status"] == "todo")
+        .collect();
+    assert_eq!(successors.len(), 1);
+    assert_eq!(successors[0]["due_at"].as_i64().unwrap(), rescheduled_due);
+}
+
+#[test]
+fn daily_note_tetap_ditemukan_saat_tag_tambahan_disimpan() {
+    let harness = Harness::new();
+    let created = harness.ok(
+        "get_or_create_daily_note",
+        json!({ "dateKey": "2026-11-29", "title": "29 November 2026" }),
+    );
+    let id = created["id"].as_i64().unwrap();
+
+    harness.ok(
+        "update_note",
+        json!({ "noteId": id, "title": "29 November 2026", "folder": "Daily", "tags": "daily:2026-11-29, work", "body": "agenda" }),
+    );
+
+    let reopened = harness.ok(
+        "get_or_create_daily_note",
+        json!({ "dateKey": "2026-11-29", "title": "29 November 2026" }),
+    );
+    assert_eq!(reopened["id"], id);
+    assert_eq!(
+        harness
+            .ok("list_notes", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn backlink_memakai_kecocokan_literal_bukan_wildcard_sql() {
+    let harness = Harness::new();
+    let source = harness.ok(
+        "create_note",
+        json!({ "title": "100%_selesai", "folder": "Work", "tags": "", "body": "sumber" }),
+    );
+    let source_id = source["id"].as_i64().unwrap();
+    harness.ok(
+        "create_note",
+        json!({ "title": "mention literal", "folder": "Work", "tags": "", "body": "lihat 100%_selesai" }),
+    );
+    harness.ok(
+        "create_note",
+        json!({ "title": "mention beda kapital", "folder": "Work", "tags": "", "body": "lihat 100%_SELESAI" }),
+    );
+    harness.ok(
+        "create_note",
+        json!({ "title": "mirip tapi bukan mention", "folder": "Work", "tags": "", "body": "lihat 100abcXselesai" }),
+    );
+
+    let backlinks = harness.ok("list_note_backlinks", json!({ "noteId": source_id }));
+    let notes = backlinks["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 2);
+    assert!(notes.iter().any(|note| note["title"] == "mention literal"));
+    assert!(notes
+        .iter()
+        .any(|note| note["title"] == "mention beda kapital"));
+}
+
+#[test]
+fn migrasi_v5_membersihkan_flag_triage_pada_task_yang_sudah_punya_konteks() {
+    let dir = TempWorkspace::new();
+    let database = dir.path.join("workspace.db");
+    let now = now_unix();
+    {
+        let connection = open_database(&database).expect("initial database");
+        connection
+            .execute(
+                "INSERT INTO projects(name, description, status, created_at, updated_at) VALUES ('Vestra', '', 'active', ?1, ?1)",
+                params![now],
+            )
+            .unwrap();
+        let project_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, due_at, recurrence, created_at, updated_at) VALUES ('Legacy assigned', '', 'todo', 'medium', ?1, NULL, 1, NULL, 'none', ?2, ?2)",
+                params![project_id, now],
+            )
+            .unwrap();
+        connection
+            .execute_batch("DELETE FROM schema_migrations; INSERT INTO schema_migrations(version, applied_at) VALUES (4, 1);")
+            .unwrap();
+    }
+
+    let connection = open_database(&database).expect("migrated database");
+    let needs_triage: i64 = connection
+        .query_row(
+            "SELECT needs_triage FROM tasks WHERE title = 'Legacy assigned'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(needs_triage, 0);
 }

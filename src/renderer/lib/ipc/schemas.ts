@@ -89,19 +89,28 @@ export const taskSchema = z
     sprint_id: int.nullable(),
     needs_triage: z.boolean(),
     updated_at: int,
+    due_at: int.nullable(),
+    recurrence: z.enum(["none", "daily", "weekly"]),
   })
   .transform(
-    ({ project_id, sprint_id, needs_triage, updated_at, ...rest }) => ({
+    ({ project_id, sprint_id, needs_triage, updated_at, due_at, ...rest }) => ({
       ...rest,
       projectId: project_id,
       sprintId: sprint_id,
       needsTriage: needs_triage,
       updatedAt: updated_at,
+      dueAt: due_at,
     }),
   );
 export type Task = z.infer<typeof taskSchema>;
 
 export const tasksSchema = z.array(taskSchema);
+
+export const noteBacklinksSchema = z.object({
+  notes: notesSchema,
+  tasks: tasksSchema,
+});
+export type NoteBacklinks = z.infer<typeof noteBacklinksSchema>;
 
 export const fileAssetSchema = z
   .object({
@@ -170,10 +179,12 @@ export const searchHitSchema = z
     id: int,
     title: z.string(),
     snippet: z.string(),
+    needs_triage: z.boolean(),
   })
-  .transform(({ entity_type, ...rest }) => ({
+  .transform(({ entity_type, needs_triage, ...rest }) => ({
     ...rest,
     entityType: entity_type,
+    needsTriage: needs_triage,
   }));
 export type SearchHit = z.infer<typeof searchHitSchema>;
 

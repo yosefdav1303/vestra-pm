@@ -1,5 +1,6 @@
 import { FileUp, Loader2, NotebookPen, SquareCheckBig } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/renderer/components/ui/button";
 import {
   Dialog,
@@ -34,6 +35,16 @@ import { useUiStore } from "@/renderer/stores/ui-store";
 
 const noteFolders = ["Work", "Personal", "Research", "Inbox"];
 
+function validTaskDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return false;
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}` === value;
+}
+
 export function QuickAdd() {
   const open = useUiStore((state) => state.quickAddOpen);
   const close = useUiStore((state) => state.closeQuickAdd);
@@ -59,9 +70,17 @@ export function QuickAdd() {
     priority: "medium",
     projectId: "none",
     sprintId: "none",
+    dueDate: "",
+    recurrence: "none",
   });
   const [fileFolder, setFileFolder] = useState("Files");
   const [uploading, setUploading] = useState(false);
+  const visibleSprints = (sprints.data ?? []).filter((sprint) =>
+    task.projectId === "none"
+      ? true
+      : sprint.projectId === null ||
+        sprint.projectId === Number(task.projectId),
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -72,6 +91,8 @@ export function QuickAdd() {
       priority: "medium",
       projectId: "none",
       sprintId: "none",
+      dueDate: "",
+      recurrence: "none",
     });
     setFileFolder("Files");
   }, [open, taskDraft]);
@@ -89,12 +110,20 @@ export function QuickAdd() {
 
   const submitTask = async () => {
     if (!task.title.trim()) return;
+    if (task.dueDate && !validTaskDate(task.dueDate)) {
+      toast.error("Format deadline harus tanggal valid YYYY-MM-DD");
+      return;
+    }
     await createTask.mutateAsync({
       title: task.title.trim(),
       description: task.description.trim(),
       priority: task.priority,
       projectId: task.projectId === "none" ? null : Number(task.projectId),
       sprintId: task.sprintId === "none" ? null : Number(task.sprintId),
+      dueAt: task.dueDate
+        ? Math.floor(new Date(`${task.dueDate}T12:00:00`).getTime() / 1000)
+        : null,
+      recurrence: task.recurrence as "none" | "daily" | "weekly",
     });
     close();
   };
@@ -127,13 +156,13 @@ export function QuickAdd() {
           onValueChange={(value) => setTab(value as QuickAddTab)}
         >
           <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="note" className="gap-1.5 text-[12px]">
+            <TabsTrigger value="note" className="gap-1.5 text-sm">
               <NotebookPen className="size-3.5" /> Note
             </TabsTrigger>
-            <TabsTrigger value="task" className="gap-1.5 text-[12px]">
+            <TabsTrigger value="task" className="gap-1.5 text-sm">
               <SquareCheckBig className="size-3.5" /> Task
             </TabsTrigger>
-            <TabsTrigger value="file" className="gap-1.5 text-[12px]">
+            <TabsTrigger value="file" className="gap-1.5 text-sm">
               <FileUp className="size-3.5" /> File
             </TabsTrigger>
           </TabsList>
@@ -241,7 +270,20 @@ export function QuickAdd() {
                 <Select
                   value={task.projectId}
                   onValueChange={(value) =>
-                    setTask({ ...task, projectId: value })
+                    setTask((current) => ({
+                      ...current,
+                      projectId: value,
+                      sprintId:
+                        value === "none" ||
+                        (sprints.data ?? []).some(
+                          (sprint) =>
+                            String(sprint.id) === current.sprintId &&
+                            (sprint.projectId === null ||
+                              sprint.projectId === Number(value)),
+                        )
+                          ? current.sprintId
+                          : "none",
+                    }))
                   }
                 >
                   <SelectTrigger id="qa-task-project">
@@ -262,7 +304,18 @@ export function QuickAdd() {
                 <Select
                   value={task.sprintId}
                   onValueChange={(value) =>
-                    setTask({ ...task, sprintId: value })
+                    setTask((current) => {
+                      const sprint = (sprints.data ?? []).find(
+                        (item) => String(item.id) === value,
+                      );
+                      return {
+                        ...current,
+                        sprintId: value,
+                        projectId: sprint?.projectId
+                          ? String(sprint.projectId)
+                          : current.projectId,
+                      };
+                    })
                   }
                 >
                   <SelectTrigger id="qa-task-sprint">
@@ -270,7 +323,7 @@ export function QuickAdd() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Tanpa sprint</SelectItem>
-                    {sprints.data?.map((sprint) => (
+                    {visibleSprints.map((sprint) => (
                       <SelectItem key={sprint.id} value={String(sprint.id)}>
                         {sprint.name}
                       </SelectItem>
@@ -279,6 +332,42 @@ export function QuickAdd() {
                 </Select>
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="qa-task-due">Deadline</Label>
+                <Input
+                  id="qa-task-due"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="YYYY-MM-DD"
+                  value={task.dueDate}
+                  onChange={(event) =>
+                    setTask({ ...task, dueDate: event.target.value })
+                  }
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="qa-task-recurrence">Recurring</Label>
+                <Select
+                  value={task.recurrence}
+                  onValueChange={(value) =>
+                    setTask({ ...task, recurrence: value })
+                  }
+                >
+                  <SelectTrigger id="qa-task-recurrence">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Tidak berulang</SelectItem>
+                    <SelectItem value="daily">Harian</SelectItem>
+                    <SelectItem value="weekly">Mingguan</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Deadline memakai format tanggal ISO, contoh 2026-12-01.
+            </p>
             <div className="grid gap-1.5">
               <Label htmlFor="qa-task-description">Deskripsi</Label>
               <Textarea
@@ -290,8 +379,9 @@ export function QuickAdd() {
                 placeholder="Definisi selesai, sumber, atau catatan…"
               />
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              Task baru masuk Inbox dengan status Todo sampai kamu triage.
+            <p className="text-xs text-muted-foreground">
+              Tanpa project atau sprint, task masuk Inbox. Kalau salah satu
+              sudah dipilih, task langsung tampil di Board.
             </p>
             <Button
               onClick={submitTask}
@@ -338,7 +428,7 @@ export function QuickAdd() {
               ) : (
                 <FileUp className="size-5" />
               )}
-              <span className="text-[12px]">
+              <span className="text-sm">
                 {uploading ? "Mengimpor…" : "Pilih file (maks 50 MB per file)"}
               </span>
             </Button>

@@ -1,6 +1,7 @@
 import {
   Archive,
   Briefcase,
+  CalendarDays,
   Compass,
   FolderOpen,
   Inbox,
@@ -20,20 +21,21 @@ export type NavItem = {
 };
 
 export const navItems: NavItem[] = [
+  { to: "/today", label: "Today", icon: LayoutDashboard, group: "workspace" },
   {
-    to: "/overview",
-    label: "Overview",
-    icon: LayoutDashboard,
+    to: "/calendar",
+    label: "Calendar",
+    icon: CalendarDays,
     group: "workspace",
   },
+  { to: "/inbox", label: "Inbox", icon: Inbox, group: "workspace" },
   { to: "/notes", label: "Notes", icon: NotebookTabs, group: "workspace" },
-  { to: "/scrum", label: "Scrum", icon: SquareKanban, group: "workspace" },
   { to: "/projects", label: "Projects", icon: Briefcase, group: "workspace" },
+  { to: "/scrum", label: "Board", icon: SquareKanban, group: "workspace" },
   { to: "/files", label: "Files", icon: FolderOpen, group: "workspace" },
   { to: "/assistant", label: "Assistant", icon: Sparkles, group: "workspace" },
-  { to: "/discover", label: "Discover", icon: Compass, group: "workspace" },
-  { to: "/inbox", label: "Inbox", icon: Inbox, group: "library" },
   { to: "/archive", label: "Archive", icon: Archive, group: "library" },
+  { to: "/discover", label: "Discover", icon: Compass, group: "library" },
   { to: "/settings", label: "Settings", icon: Settings2, group: "system" },
 ];
 
@@ -44,9 +46,11 @@ export const navGroups: Array<{ id: NavItem["group"]; label: string }> = [
 ];
 
 export const pageTitles: Record<string, string> = {
+  "/today": "Today",
+  "/calendar": "Calendar",
   "/overview": "Overview",
   "/notes": "Notes",
-  "/scrum": "Scrum",
+  "/scrum": "Board",
   "/projects": "Projects",
   "/files": "Files",
   "/assistant": "Assistant",

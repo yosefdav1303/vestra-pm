@@ -6,6 +6,7 @@ export const queryKeys = {
   workspace: ["workspace"] as const,
   notes: ["notes"] as const,
   note: (id: number) => ["notes", id] as const,
+  noteBacklinks: (id: number) => ["notes", id, "backlinks"] as const,
   tasks: ["tasks"] as const,
   projects: ["projects"] as const,
   sprints: ["sprints"] as const,

@@ -5,6 +5,9 @@ import {
   convertNoteToTask,
   createNote,
   deleteNote,
+  getOrCreateDailyNote,
+  linkNoteTask,
+  listNoteBacklinks,
   listNotes,
   type NoteInput,
   updateNote,
@@ -80,6 +83,43 @@ export function useConvertNoteToTask() {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success(`Task "${task.title}" dibuat dari note`);
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useNoteBacklinks(noteId: number) {
+  return useQuery({
+    queryKey: queryKeys.noteBacklinks(noteId),
+    queryFn: () => listNoteBacklinks(noteId),
+    enabled: noteId > 0,
+  });
+}
+
+export function useLinkNoteTask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ noteId, taskId }: { noteId: number; taskId: number }) =>
+      linkNoteTask(noteId, taskId),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.noteBacklinks(variables.noteId),
+      });
+      toast.success("Task dihubungkan ke note");
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useDailyNote() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ dateKey, title }: { dateKey: string; title: string }) =>
+      getOrCreateDailyNote(dateKey, title),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.notes });
     },
     onError: (error) => toast.error(error.message),
   });

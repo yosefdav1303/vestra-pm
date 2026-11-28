@@ -33,6 +33,7 @@ fn nomor_versi_konsisten_di_tiga_file() {
     assert_eq!(package_version, cargo_version, "package.json beda versi");
 }
 
+#[allow(clippy::assertions_on_constants)]
 #[test]
 fn skema_database_tersedia_sebagai_konstanta_publik() {
     // Renderer meng,andalkan skema ini lewat bootstrap_workspace.

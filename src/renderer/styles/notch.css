@@ -79,6 +79,11 @@ body.notch-body {
   border-bottom-color: transparent;
 }
 
+body.notch-opaque,
+body.notch-opaque #notch-root {
+  background: #000;
+}
+
 .notch-art {
   display: grid;
   place-items: center;
@@ -537,4 +542,8 @@ body.notch-body {
   .notch-panel {
     animation: none;
   }
+}
+
+body.notch-opaque .notch-shell:not(.notch-shell--open) .notch-bar {
+  height: 100%;
 }

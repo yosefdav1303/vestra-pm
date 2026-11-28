@@ -1,8 +1,8 @@
 import {
   Archive,
-  ArrowUpRight,
   FilePlus2,
   Filter,
+  Link2,
   Loader2,
   Plus,
   Search,
@@ -28,15 +28,17 @@ import {
   useConvertNoteToTask,
   useCreateNote,
   useDeleteNote,
+  useLinkNoteTask,
+  useNoteBacklinks,
   useNotes,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
+import { useTasks } from "@/renderer/hooks/use-tasks";
 import { formatRelative } from "@/renderer/lib/format";
 import type { Note } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
-import { useUiStore } from "@/renderer/stores/ui-store";
 
-const folders = ["Work", "Personal", "Research", "Inbox"];
+const folders = ["Work", "Personal", "Research", "Inbox", "Daily"];
 
 export function NotesPage() {
   const notes = useNotes();
@@ -45,13 +47,16 @@ export function NotesPage() {
   const archiveNote = useArchiveNote();
   const deleteNote = useDeleteNote();
   const convert = useConvertNoteToTask();
-  const openQuickAdd = useUiStore((state) => state.openQuickAdd);
+  const tasks = useTasks();
+  const linkTask = useLinkNoteTask();
   const [params, setParams] = useSearchParams();
+  const [linkTaskId, setLinkTaskId] = useState("none");
 
   const [term, setTerm] = useState("");
   const [folder, setFolder] = useState("all");
   const activeId = Number(params.get("note") ?? 0);
   const [draft, setDraft] = useState<Note | null>(null);
+  const backlinks = useNoteBacklinks(draft?.id ?? 0);
 
   const visible = useMemo(() => {
     const needle = term.trim().toLowerCase();
@@ -110,25 +115,14 @@ export function NotesPage() {
     <div className="grid gap-4">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Knowledge base
-          </p>
           <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
             Notes
           </h1>
         </div>
         <div className="flex items-center gap-2">
           <Button
-            variant="outline"
             size="sm"
-            className="h-9 text-[11.5px]"
-            onClick={() => openQuickAdd("note")}
-          >
-            <Plus className="size-3.5" /> Quick add
-          </Button>
-          <Button
-            size="sm"
-            className="h-9 text-[11.5px]"
+            className="h-9 text-xs"
             onClick={() => {
               setParams({});
               setDraft({
@@ -155,7 +149,7 @@ export function NotesPage() {
                 value={term}
                 onChange={(event) => setTerm(event.target.value)}
                 placeholder="Cari note…"
-                className="h-9 pl-8 text-[12px]"
+                className="h-9 pl-8 text-sm"
               />
             </div>
             <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
@@ -166,7 +160,7 @@ export function NotesPage() {
                   type="button"
                   onClick={() => setFolder(item)}
                   className={cn(
-                    "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold transition-colors",
+                    "shrink-0 rounded-full px-2.5 py-1 text-xs font-bold transition-colors",
                     folder === item
                       ? "bg-foreground text-background"
                       : "bg-secondary text-muted-foreground hover:text-foreground",
@@ -180,11 +174,11 @@ export function NotesPage() {
 
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {notes.isPending ? (
-              <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">
                 Memuat note…
               </p>
             ) : visible.length === 0 ? (
-              <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">
                 Tidak ada note di filter ini.
               </p>
             ) : (
@@ -202,18 +196,18 @@ export function NotesPage() {
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[12px] font-bold">
+                      <span className="truncate text-sm font-bold">
                         {note.title}
                       </span>
-                      <span className="shrink-0 text-[9.5px] text-muted-foreground">
+                      <span className="shrink-0 text-xs text-muted-foreground">
                         {formatRelative(note.updatedAt)}
                       </span>
                     </div>
                     <div className="mt-1 flex items-center gap-1.5">
-                      <span className="rounded-full bg-background px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
+                      <span className="rounded-full bg-background px-1.5 py-0.5 text-xs font-bold text-muted-foreground">
                         {note.folder || "Inbox"}
                       </span>
-                      <span className="truncate text-[10px] text-muted-foreground">
+                      <span className="truncate text-xs text-muted-foreground">
                         {note.body.slice(0, 52)}
                       </span>
                     </div>
@@ -231,7 +225,7 @@ export function NotesPage() {
                 <p className="font-display text-[18px] font-extrabold">
                   Pilih satu note
                 </p>
-                <p className="mt-1.5 max-w-sm text-[12px] leading-6 text-muted-foreground">
+                <p className="mt-1.5 max-w-sm text-sm leading-6 text-muted-foreground">
                   Semua note tersimpan di SQLite lokal. Pilih dari daftar, atau
                   buat note baru untuk mulai menulis.
                 </p>
@@ -241,11 +235,11 @@ export function NotesPage() {
             <div className="grid gap-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="outline" className="h-5 text-[9.5px]">
+                  <Badge variant="outline" className="h-5 text-xs">
                     {draft.id ? `#${draft.id}` : "baru"}
                   </Badge>
                   {draft.updatedAt ? (
-                    <span className="text-[10.5px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       Diperbarui {formatRelative(draft.updatedAt)}
                     </span>
                   ) : null}
@@ -256,7 +250,7 @@ export function NotesPage() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 text-[10.5px]"
+                        className="h-8 text-xs"
                         disabled={convert.isPending}
                         onClick={() => convert.mutate(draft.id)}
                       >
@@ -265,7 +259,7 @@ export function NotesPage() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 text-[10.5px]"
+                        className="h-8 text-xs"
                         onClick={() => archiveNote.mutate(draft.id)}
                       >
                         <Archive className="size-3.5" /> Arsip
@@ -276,9 +270,15 @@ export function NotesPage() {
                         className="size-8"
                         aria-label="Hapus note"
                         onClick={() => {
-                          deleteNote.mutate(draft.id);
-                          setParams({});
-                          setDraft(null);
+                          if (
+                            window.confirm(
+                              `Hapus permanen note "${draft.title || "Tanpa judul"}"?`,
+                            )
+                          ) {
+                            deleteNote.mutate(draft.id);
+                            setParams({});
+                            setDraft(null);
+                          }
                         }}
                       >
                         <Trash2 className="size-3.5" />
@@ -306,7 +306,7 @@ export function NotesPage() {
                       setDraft({ ...draft, folder: value })
                     }
                   >
-                    <SelectTrigger id="note-folder" className="h-9 text-[12px]">
+                    <SelectTrigger id="note-folder" className="h-9 text-sm">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -327,7 +327,7 @@ export function NotesPage() {
                       setDraft({ ...draft, tags: event.target.value })
                     }
                     placeholder="product, decision"
-                    className="h-9 text-[12px]"
+                    className="h-9 text-sm"
                   />
                 </div>
               </div>
@@ -340,13 +340,13 @@ export function NotesPage() {
               />
 
               <div className="flex items-center justify-between gap-3">
-                <p className="text-[10.5px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Perubahan hanya tersimpan saat kamu menekan simpan.
                 </p>
                 {draft.id ? (
                   <Button
                     size="sm"
-                    className="h-9 text-[11.5px]"
+                    className="h-9 text-xs"
                     disabled={updateNote.isPending}
                     onClick={save}
                   >
@@ -358,7 +358,7 @@ export function NotesPage() {
                 ) : (
                   <Button
                     size="sm"
-                    className="h-9 text-[11.5px]"
+                    className="h-9 text-xs"
                     disabled={createNote.isPending || !draft.title.trim()}
                     onClick={addNote}
                   >
@@ -381,14 +381,111 @@ export function NotesPage() {
                     .map((tag) => (
                       <span
                         key={tag}
-                        className="rounded-full bg-secondary px-2 py-0.5 text-[9.5px] font-bold text-muted-foreground"
+                        className="rounded-full bg-secondary px-2 py-0.5 text-xs font-bold text-muted-foreground"
                       >
                         #{tag}
                       </span>
                     ))}
-                  <span className="ml-auto flex items-center gap-1 text-[9.5px] text-muted-foreground">
-                    <ArrowUpRight className="size-3" /> tersimpan lokal
-                  </span>
+                </div>
+              ) : null}
+
+              {draft.id ? (
+                <div className="grid gap-3 border-t border-border/60 pt-3 lg:grid-cols-2">
+                  <section>
+                    <div className="mb-2 flex items-center gap-2">
+                      <Link2 className="size-3.5 text-muted-foreground" />
+                      <h3 className="text-sm font-extrabold">Linked tasks</h3>
+                    </div>
+                    <div className="grid gap-1.5">
+                      {(backlinks.data?.tasks ?? []).length === 0 ? (
+                        <p className="rounded-lg border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground">
+                          Belum ada task yang terhubung.
+                        </p>
+                      ) : (
+                        backlinks.data?.tasks.map((task) => (
+                          <div
+                            key={task.id}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-secondary/50 px-2.5 py-2"
+                          >
+                            <span className="min-w-0 truncate text-xs font-bold">
+                              {task.title}
+                            </span>
+                            <Badge
+                              variant="outline"
+                              className="h-5 shrink-0 text-xs"
+                            >
+                              {task.status.replace("_", " ")}
+                            </Badge>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                    <div className="mt-2 flex gap-1.5">
+                      <Select value={linkTaskId} onValueChange={setLinkTaskId}>
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue placeholder="Pilih task" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Pilih task</SelectItem>
+                          {(tasks.data ?? [])
+                            .filter((task) => task.status !== "cancelled")
+                            .map((task) => (
+                              <SelectItem key={task.id} value={String(task.id)}>
+                                {task.title} · {task.status.replace("_", " ")}
+                                {task.dueAt
+                                  ? ` · ${new Date(task.dueAt * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}`
+                                  : ""}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 shrink-0 text-xs"
+                        disabled={linkTaskId === "none" || linkTask.isPending}
+                        onClick={() => {
+                          linkTask.mutate({
+                            noteId: draft.id,
+                            taskId: Number(linkTaskId),
+                          });
+                          setLinkTaskId("none");
+                        }}
+                      >
+                        Hubungkan
+                      </Button>
+                    </div>
+                  </section>
+
+                  <section>
+                    <div className="mb-2 flex items-center gap-2">
+                      <Search className="size-3.5 text-muted-foreground" />
+                      <h3 className="text-sm font-extrabold">Backlinks</h3>
+                    </div>
+                    {(backlinks.data?.notes ?? []).length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground">
+                        Belum ada note lain yang menyebut judul note ini.
+                      </p>
+                    ) : (
+                      <div className="grid gap-1.5">
+                        {backlinks.data?.notes.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => select(item)}
+                            className="rounded-lg bg-secondary/50 px-2.5 py-2 text-left transition-colors hover:bg-secondary"
+                          >
+                            <span className="block truncate text-xs font-bold">
+                              {item.title}
+                            </span>
+                            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                              {item.body.slice(0, 90)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </section>
                 </div>
               ) : null}
             </div>

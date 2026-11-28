@@ -24,6 +24,7 @@ const hit = (overrides: Partial<SearchHit> = {}): SearchHit => ({
   id: 1,
   title: "Keputusan arsitektur",
   snippet: "Renderer dipisah dari backend",
+  needsTriage: false,
   ...overrides,
 });
 

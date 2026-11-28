@@ -1,0 +1,51 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><link rel="stylesheet" href="../base.css"><title>Future Calendar</title><style>
+.legend{display:flex;gap:14px;font-size:10.5px;color:var(--muted-foreground)}.legend span{display:flex;align-items:center;gap:5px}.sw{width:8px;height:8px;border-radius:3px;display:inline-block}.sw.high{background:var(--prio-high-fg)}.sw.med{background:var(--prio-medium-fg)}.sw.rec{background:var(--ok)}.sw.sprint{background:var(--foreground)}.calendar-wrap{display:grid;grid-template-columns:1fr 250px;gap:12px;flex:1;min-height:0}.week{display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:34px 1fr;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:color-mix(in oklab,var(--card) 28%,transparent)}.day{display:flex;align-items:center;justify-content:center;border-right:1px solid var(--border);font-size:10.5px;font-weight:800;color:var(--muted-foreground);background:color-mix(in oklab,var(--secondary) 55%,transparent)}.cell{border-right:1px solid var(--border);padding:9px;display:flex;flex-direction:column;gap:7px;min-width:0}.cell.today{background:color-mix(in oklab,var(--secondary) 34%,transparent);box-shadow:inset 0 2px 0 var(--foreground)}.cell.dim{opacity:.42}.cell b{font-size:10px;color:var(--muted-foreground)}.ev{border-radius:7px;padding:5px 6px;font-size:10px;font-weight:800;line-height:1.2}.ev.high{background:var(--prio-high-bg);color:var(--prio-high-fg)}.ev.med{background:var(--prio-medium-bg);color:var(--prio-medium-fg)}.ev.rec{background:var(--ok-bg);color:var(--ok)}.ev.sprint{background:var(--primary);color:var(--primary-foreground)}.empty{font-size:10px;color:var(--muted-foreground)}.sidecard{border:1px solid var(--border);border-radius:12px;background:color-mix(in oklab,var(--card) 40%,transparent);padding:13px;overflow:hidden}.mini-task{display:flex;gap:8px;padding:8px 4px;border-bottom:1px solid var(--border)}.mini-task b{display:block;font-size:11px}.mini-task small{font-size:9.5px;color:var(--muted-foreground)}.drop-hint{margin:12px 0;border:1px dashed var(--input);border-radius:9px;padding:10px;font-size:10.5px;text-align:center;color:var(--muted-foreground)}.stripe{border-top:1px solid var(--border);margin:10px 0 12px}.rec-row{display:flex;justify-content:space-between;font-size:10.5px;padding:7px 0;border-bottom:1px solid var(--border)}
+</style></head><body><div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Workspace lokal</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item TODAY"><span>▦</span> Today <span class="nav-dot"></span></div>
+      <div class="nav-item NOTES"><span>▤</span> Notes</div>
+      <div class="nav-item BOARD"><span>◫</span> Board</div>
+      <div class="nav-item active"><span>◷</span> Calendar</div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+<main class="main">
+<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+  <div><p class="eyebrow">November 2026</p><h1 class="h1 display">Calendar</h1><p class="muted" style="font-size:12px;margin:6px 0 0">Deadline, recurring task, dan sprint milestone dalam satu view.</p></div>
+  <div style="display:flex;gap:8px;align-items:center"><div class="tabs"><span class="tab">Month</span><span class="tab active">Week</span><span class="tab">Agenda</span></div><button class="btn btn-sm btn-primary">＋ Task</button></div>
+</div>
+<div class="legend"><span><i class="sw high"></i>high</span><span><i class="sw med"></i>medium</span><span><i class="sw rec"></i>recurring</span><span><i class="sw sprint"></i>sprint</span></div>
+<div class="calendar-wrap">
+  <div class="week">
+    <div class="day head">Sen 30</div><div class="day">Sel 1</div><div class="day">Rab 2</div><div class="day">Kam 3</div><div class="day">Jum 4</div><div class="day muted">Sab 5</div><div class="day muted">Min 6</div>
+    <div class="cell today"><b>09.30</b><span class="ev med">Review board</span><span class="ev rec">↻ Backup workspace</span><span class="ev high">Triage Inbox</span></div>
+    <div class="cell"><b>10.00</b><span class="ev med">Draft release notes</span><span class="ev rec">↻ Update board</span></div>
+    <div class="cell"><b>14.00</b><span class="ev high">Pole UI calendar</span></div>
+    <div class="cell"><b>—</b><span class="empty">No deadline</span></div>
+    <div class="cell"><b>16.00</b><span class="ev sprint">Sprint review</span><span class="ev med">Retro prep</span></div>
+    <div class="cell dim"><b></b><span class="empty">Rest</span></div>
+    <div class="cell dim"><b></b><span class="empty">Rest</span></div>
+  </div>
+  <aside class="sidecard">
+    <p class="eyebrow">Unscheduled</p><h2 class="h2" style="margin:4px 0 10px">Perlu tanggal</h2>
+    <div class="mini-task"><span class="cb"></span><div><b>Riset kompetitor</b><small>high · Sprint UX-1</small></div></div>
+    <div class="mini-task"><span class="cb"></span><div><b>Rapikan backlog</b><small>medium</small></div></div>
+    <div class="mini-task"><span class="cb"></span><div><b>Evaluasi AI provider</b><small>low</small></div></div>
+    <div class="drop-hint">Drag task ke tanggal untuk menjadwalkan</div>
+    <div class="stripe"></div>
+    <p class="eyebrow">Recurring</p>
+    <div class="rec-row"><span>↻ Backup workspace</span><b>daily</b></div>
+    <div class="rec-row"><span>↻ Update board</span><b>weekly</b></div>
+  </aside>
+</div>
+</main></div></body></html>

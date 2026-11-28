@@ -24,6 +24,11 @@ export function updateProject(
     ...input,
   });
 }
+export function restoreProject(id: number): Promise<Project> {
+  return callParsed("restore_project", (v) => projectSchema.parse(v), {
+    projectId: id,
+  });
+}
 export function archiveProject(id: number): Promise<Project> {
   return callParsed("archive_project", (v) => projectSchema.parse(v), {
     projectId: id,
