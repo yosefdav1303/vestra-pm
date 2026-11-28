@@ -96,13 +96,15 @@ export function ScrumPage() {
 
   const scoped = useMemo(
     () =>
-      (tasks.data ?? []).filter((task) =>
-        sprintFilter === "all"
-          ? true
-          : sprintFilter === "none"
-            ? task.sprintId === null
-            : task.sprintId === Number(sprintFilter),
-      ),
+      (tasks.data ?? [])
+        .filter((task) => !task.needsTriage)
+        .filter((task) =>
+          sprintFilter === "all"
+            ? true
+            : sprintFilter === "none"
+              ? task.sprintId === null
+              : task.sprintId === Number(sprintFilter),
+        ),
     [tasks.data, sprintFilter],
   );
 
