@@ -1829,7 +1829,7 @@ fn create_notch_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .title("Vestra Notch")
         .inner_size(148.0, 36.0)
         .decorations(false)
-        .transparent(true)
+        .transparent(!cfg!(target_os = "linux"))
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(false)
