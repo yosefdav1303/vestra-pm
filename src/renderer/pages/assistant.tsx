@@ -121,22 +121,19 @@ export function AssistantPage() {
     <div className="grid gap-4">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Context engine
-          </p>
           <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
             Assistant
           </h1>
-          <p className="mt-1.5 max-w-2xl text-[12px] leading-6 text-muted-foreground">
-            Jawaban dibangun dari hasil{" "}
-            <span className="font-bold">search_workspace</span>. Tanpa provider,
-            assistant hanya merangkum sumber lokal dan tidak mengarang.
+          <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted-foreground">
+            Jawaban memakai note, task, project, dan file lokal sebagai sumber.
+            Tanpa provider, assistant hanya merangkum sumber yang ditemukan dan
+            tidak mengarang.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <span
             className={cn(
-              "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold",
+              "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold",
               ready
                 ? "bg-emerald-500/15 text-emerald-300"
                 : "bg-secondary text-muted-foreground",
@@ -147,12 +144,7 @@ export function AssistantPage() {
               ? `${provider.data?.name ?? "Provider"} aktif`
               : "Mode lokal"}
           </span>
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="h-9 text-[11.5px]"
-          >
+          <Button asChild variant="outline" size="sm" className="h-9 text-xs">
             <Link to="/settings">
               <Settings2 className="size-3.5" /> Provider
             </Link>
@@ -170,11 +162,9 @@ export function AssistantPage() {
               <div className="rounded-[12px] border border-border/60 bg-background/50 p-4">
                 <div className="flex items-center gap-2">
                   <Bot className="size-4 text-muted-foreground" />
-                  <p className="text-[12px] font-bold">
-                    Tanya soal workspace kamu
-                  </p>
+                  <p className="text-sm font-bold">Tanya soal workspace kamu</p>
                 </div>
-                <p className="mt-1.5 max-w-lg text-[11.5px] leading-6 text-muted-foreground">
+                <p className="mt-1.5 max-w-lg text-xs leading-6 text-muted-foreground">
                   {ready
                     ? "Provider sudah siap, jadi jawaban datang dari model dengan konteks lokal."
                     : "Belum ada provider siap. Assistant akan merangkum hasil pencarian lokal saja."}
@@ -187,7 +177,7 @@ export function AssistantPage() {
                     key={suggestion}
                     type="button"
                     onClick={() => ask(suggestion)}
-                    className="rounded-[10px] border border-border/60 px-3 py-2 text-left text-[11.5px] text-muted-foreground transition-colors hover:border-border hover:bg-secondary/50 hover:text-foreground"
+                    className="rounded-[10px] border border-border/60 px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-border hover:bg-secondary/50 hover:text-foreground"
                   >
                     {suggestion}
                   </button>
@@ -217,13 +207,13 @@ export function AssistantPage() {
                       : "border border-border/60 bg-background/60",
                   )}
                 >
-                  <pre className="whitespace-pre-wrap font-sans text-[12px] leading-6">
+                  <pre className="whitespace-pre-wrap font-sans text-sm leading-6">
                     {message.text}
                   </pre>
 
                   {message.sources?.length ? (
                     <div className="mt-2.5 border-t border-border/50 pt-2">
-                      <p className="mb-1 text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                      <p className="mb-1 text-xs font-bold uppercase tracking-[0.1em] text-muted-foreground">
                         Sumber
                       </p>
                       <div className="grid gap-0.5">
@@ -237,7 +227,7 @@ export function AssistantPage() {
                                   ? "/files"
                                   : "/scrum"
                             }
-                            className="truncate rounded px-1 py-0.5 text-[10.5px] text-muted-foreground hover:bg-secondary hover:text-foreground"
+                            className="truncate rounded px-1 py-0.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
                           >
                             [{hit.entityType}] {hit.title}
                           </Link>
@@ -246,7 +236,7 @@ export function AssistantPage() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="mt-2 h-7 text-[10px]"
+                        className="mt-2 h-7 text-xs"
                         onClick={() =>
                           openQuickAdd("task", {
                             title: `Tindak lanjut: ${
@@ -273,7 +263,7 @@ export function AssistantPage() {
           )}
 
           {busy ? (
-            <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin" />
               Mencari sumber lokal{ready ? " dan memanggil provider…" : "…"}
             </div>
@@ -292,7 +282,7 @@ export function AssistantPage() {
                 }
               }}
               placeholder="Tanya sesuatu tentang note, task, atau file…"
-              className="min-h-[44px] resize-none text-[12px]"
+              className="min-h-[44px] resize-none text-sm"
             />
             <Button
               size="icon"
@@ -308,7 +298,7 @@ export function AssistantPage() {
               )}
             </Button>
           </div>
-          <p className="mt-1.5 text-[9.5px] text-muted-foreground">
+          <p className="mt-1.5 text-xs text-muted-foreground">
             Enter mengirim, Shift+Enter menambah baris. Assistant tidak pernah
             menulis ke database tanpa kamu menekan submit di dialog task.
           </p>

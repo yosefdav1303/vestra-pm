@@ -35,13 +35,10 @@ export function ArchivePage() {
   return (
     <div className="grid gap-4">
       <header>
-        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-          Recovery
-        </p>
         <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
           Archive
         </h1>
-        <p className="mt-1.5 max-w-xl text-[12px] leading-6 text-muted-foreground">
+        <p className="mt-1.5 max-w-xl text-sm leading-6 text-muted-foreground">
           {total} item diarsipkan. Note dikembalikan ke folder Inbox, task
           kembali menjadi Todo dan masuk antrean triage.
         </p>
@@ -50,8 +47,8 @@ export function ArchivePage() {
       {total === 0 ? (
         <div className="rounded-xl border border-dashed border-border/70 px-4 py-14 text-center">
           <ArchiveIcon className="mx-auto size-6 text-muted-foreground" />
-          <p className="mt-2 text-[13px] font-bold">Archive kosong</p>
-          <p className="mt-1 text-[11.5px] text-muted-foreground">
+          <p className="mt-2 text-sm font-bold">Archive kosong</p>
+          <p className="mt-1 text-xs text-muted-foreground">
             Note dan task yang diarsipkan akan muncul di sini.
           </p>
         </div>
@@ -61,15 +58,15 @@ export function ArchivePage() {
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <NotebookTabs className="size-4 text-muted-foreground" />
-                <h2 className="text-[13px] font-extrabold">Notes</h2>
+                <h2 className="text-sm font-extrabold">Notes</h2>
               </div>
-              <Badge variant="outline" className="text-[9.5px]">
+              <Badge variant="outline" className="text-xs">
                 {archivedNotes.length}
               </Badge>
             </div>
 
             {archivedNotes.length === 0 ? (
-              <p className="px-2 py-6 text-center text-[11.5px] text-muted-foreground">
+              <p className="px-2 py-6 text-center text-xs text-muted-foreground">
                 Tidak ada note diarsipkan.
               </p>
             ) : (
@@ -80,13 +77,11 @@ export function ArchivePage() {
                     className="flex items-start gap-2 rounded-[10px] px-2 py-2 transition-colors hover:bg-secondary/40"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11.5px] font-bold">
-                        {note.title}
-                      </p>
-                      <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
+                      <p className="truncate text-xs font-bold">{note.title}</p>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
                         {note.body.slice(0, 70)}
                       </p>
-                      <p className="mt-0.5 text-[9.5px] text-muted-foreground">
+                      <p className="mt-0.5 text-xs text-muted-foreground">
                         {formatRelative(note.updatedAt)}
                       </p>
                     </div>
@@ -94,7 +89,7 @@ export function ArchivePage() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-7 text-[9.5px]"
+                        className="h-7 text-xs"
                         onClick={() =>
                           updateNote.mutate({
                             id: note.id,
@@ -114,7 +109,15 @@ export function ArchivePage() {
                         size="icon"
                         className="size-7"
                         aria-label="Hapus note"
-                        onClick={() => deleteNote.mutate(note.id)}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Hapus permanen note "${note.title || "Tanpa judul"}"?`,
+                            )
+                          ) {
+                            deleteNote.mutate(note.id);
+                          }
+                        }}
                       >
                         <Trash2 className="size-3" />
                       </Button>
@@ -129,15 +132,15 @@ export function ArchivePage() {
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <SquareCheckBig className="size-4 text-muted-foreground" />
-                <h2 className="text-[13px] font-extrabold">Tasks</h2>
+                <h2 className="text-sm font-extrabold">Tasks</h2>
               </div>
-              <Badge variant="outline" className="text-[9.5px]">
+              <Badge variant="outline" className="text-xs">
                 {archivedTasks.length}
               </Badge>
             </div>
 
             {archivedTasks.length === 0 ? (
-              <p className="px-2 py-6 text-center text-[11.5px] text-muted-foreground">
+              <p className="px-2 py-6 text-center text-xs text-muted-foreground">
                 Tidak ada task dibatalkan.
               </p>
             ) : (
@@ -148,22 +151,20 @@ export function ArchivePage() {
                     className="flex items-start gap-2 rounded-[10px] px-2 py-2 transition-colors hover:bg-secondary/40"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11.5px] font-bold">
-                        {task.title}
-                      </p>
+                      <p className="truncate text-xs font-bold">{task.title}</p>
                       {task.description ? (
-                        <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
                           {task.description}
                         </p>
                       ) : null}
-                      <p className="mt-0.5 text-[9.5px] text-muted-foreground">
+                      <p className="mt-0.5 text-xs text-muted-foreground">
                         cancelled · {formatRelative(task.updatedAt)}
                       </p>
                     </div>
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-7 shrink-0 text-[9.5px]"
+                      className="h-7 shrink-0 text-xs"
                       disabled={restoreTask.isPending}
                       onClick={() => restoreTask.mutate(task.id)}
                     >

@@ -1,6 +1,5 @@
 import {
   Archive,
-  ArrowUpRight,
   FilePlus2,
   Filter,
   Loader2,
@@ -34,7 +33,6 @@ import {
 import { formatRelative } from "@/renderer/lib/format";
 import type { Note } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
-import { useUiStore } from "@/renderer/stores/ui-store";
 
 const folders = ["Work", "Personal", "Research", "Inbox"];
 
@@ -45,7 +43,6 @@ export function NotesPage() {
   const archiveNote = useArchiveNote();
   const deleteNote = useDeleteNote();
   const convert = useConvertNoteToTask();
-  const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const [params, setParams] = useSearchParams();
 
   const [term, setTerm] = useState("");
@@ -103,25 +100,14 @@ export function NotesPage() {
     <div className="grid gap-4">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Knowledge base
-          </p>
           <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
             Notes
           </h1>
         </div>
         <div className="flex items-center gap-2">
           <Button
-            variant="outline"
             size="sm"
-            className="h-9 text-[11.5px]"
-            onClick={() => openQuickAdd("note")}
-          >
-            <Plus className="size-3.5" /> Quick add
-          </Button>
-          <Button
-            size="sm"
-            className="h-9 text-[11.5px]"
+            className="h-9 text-xs"
             onClick={() => {
               setParams({});
               setDraft({
@@ -148,7 +134,7 @@ export function NotesPage() {
                 value={term}
                 onChange={(event) => setTerm(event.target.value)}
                 placeholder="Cari note…"
-                className="h-9 pl-8 text-[12px]"
+                className="h-9 pl-8 text-sm"
               />
             </div>
             <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
@@ -159,7 +145,7 @@ export function NotesPage() {
                   type="button"
                   onClick={() => setFolder(item)}
                   className={cn(
-                    "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold transition-colors",
+                    "shrink-0 rounded-full px-2.5 py-1 text-xs font-bold transition-colors",
                     folder === item
                       ? "bg-foreground text-background"
                       : "bg-secondary text-muted-foreground hover:text-foreground",
@@ -173,11 +159,11 @@ export function NotesPage() {
 
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {notes.isPending ? (
-              <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">
                 Memuat note…
               </p>
             ) : visible.length === 0 ? (
-              <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">
                 Tidak ada note di filter ini.
               </p>
             ) : (
@@ -195,18 +181,18 @@ export function NotesPage() {
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[12px] font-bold">
+                      <span className="truncate text-sm font-bold">
                         {note.title}
                       </span>
-                      <span className="shrink-0 text-[9.5px] text-muted-foreground">
+                      <span className="shrink-0 text-xs text-muted-foreground">
                         {formatRelative(note.updatedAt)}
                       </span>
                     </div>
                     <div className="mt-1 flex items-center gap-1.5">
-                      <span className="rounded-full bg-background px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
+                      <span className="rounded-full bg-background px-1.5 py-0.5 text-xs font-bold text-muted-foreground">
                         {note.folder || "Inbox"}
                       </span>
-                      <span className="truncate text-[10px] text-muted-foreground">
+                      <span className="truncate text-xs text-muted-foreground">
                         {note.body.slice(0, 52)}
                       </span>
                     </div>
@@ -224,7 +210,7 @@ export function NotesPage() {
                 <p className="font-display text-[18px] font-extrabold">
                   Pilih satu note
                 </p>
-                <p className="mt-1.5 max-w-sm text-[12px] leading-6 text-muted-foreground">
+                <p className="mt-1.5 max-w-sm text-sm leading-6 text-muted-foreground">
                   Semua note tersimpan di SQLite lokal. Pilih dari daftar, atau
                   buat note baru untuk mulai menulis.
                 </p>
@@ -234,11 +220,11 @@ export function NotesPage() {
             <div className="grid gap-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="outline" className="h-5 text-[9.5px]">
+                  <Badge variant="outline" className="h-5 text-xs">
                     {draft.id ? `#${draft.id}` : "baru"}
                   </Badge>
                   {draft.updatedAt ? (
-                    <span className="text-[10.5px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       Diperbarui {formatRelative(draft.updatedAt)}
                     </span>
                   ) : null}
@@ -249,7 +235,7 @@ export function NotesPage() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 text-[10.5px]"
+                        className="h-8 text-xs"
                         disabled={convert.isPending}
                         onClick={() => convert.mutate(draft.id)}
                       >
@@ -258,7 +244,7 @@ export function NotesPage() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 text-[10.5px]"
+                        className="h-8 text-xs"
                         onClick={() => archiveNote.mutate(draft.id)}
                       >
                         <Archive className="size-3.5" /> Arsip
@@ -269,9 +255,15 @@ export function NotesPage() {
                         className="size-8"
                         aria-label="Hapus note"
                         onClick={() => {
-                          deleteNote.mutate(draft.id);
-                          setParams({});
-                          setDraft(null);
+                          if (
+                            window.confirm(
+                              `Hapus permanen note "${draft.title || "Tanpa judul"}"?`,
+                            )
+                          ) {
+                            deleteNote.mutate(draft.id);
+                            setParams({});
+                            setDraft(null);
+                          }
                         }}
                       >
                         <Trash2 className="size-3.5" />
@@ -299,7 +291,7 @@ export function NotesPage() {
                       setDraft({ ...draft, folder: value })
                     }
                   >
-                    <SelectTrigger id="note-folder" className="h-9 text-[12px]">
+                    <SelectTrigger id="note-folder" className="h-9 text-sm">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -320,7 +312,7 @@ export function NotesPage() {
                       setDraft({ ...draft, tags: event.target.value })
                     }
                     placeholder="product, decision"
-                    className="h-9 text-[12px]"
+                    className="h-9 text-sm"
                   />
                 </div>
               </div>
@@ -331,17 +323,17 @@ export function NotesPage() {
                   setDraft({ ...draft, body: event.target.value })
                 }
                 placeholder="Tulis konteks, keputusan, atau observasi…"
-                className="min-h-[300px] text-[13px] leading-7"
+                className="min-h-[300px] text-sm leading-7"
               />
 
               <div className="flex items-center justify-between gap-3">
-                <p className="text-[10.5px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Perubahan hanya tersimpan saat kamu menekan simpan.
                 </p>
                 {draft.id ? (
                   <Button
                     size="sm"
-                    className="h-9 text-[11.5px]"
+                    className="h-9 text-xs"
                     disabled={updateNote.isPending}
                     onClick={save}
                   >
@@ -353,7 +345,7 @@ export function NotesPage() {
                 ) : (
                   <Button
                     size="sm"
-                    className="h-9 text-[11.5px]"
+                    className="h-9 text-xs"
                     disabled={createNote.isPending || !draft.title.trim()}
                     onClick={addNote}
                   >
@@ -376,14 +368,11 @@ export function NotesPage() {
                     .map((tag) => (
                       <span
                         key={tag}
-                        className="rounded-full bg-secondary px-2 py-0.5 text-[9.5px] font-bold text-muted-foreground"
+                        className="rounded-full bg-secondary px-2 py-0.5 text-xs font-bold text-muted-foreground"
                       >
                         #{tag}
                       </span>
                     ))}
-                  <span className="ml-auto flex items-center gap-1 text-[9.5px] text-muted-foreground">
-                    <ArrowUpRight className="size-3" /> tersimpan lokal
-                  </span>
                 </div>
               ) : null}
             </div>

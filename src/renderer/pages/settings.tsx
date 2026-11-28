@@ -118,13 +118,10 @@ export function SettingsPage() {
   return (
     <div className="grid gap-4">
       <header>
-        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-          System
-        </p>
         <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
           Settings
         </h1>
-        <p className="mt-1.5 max-w-2xl text-[12px] leading-6 text-muted-foreground">
+        <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted-foreground">
           Provider AI hanya dipakai Assistant. API key hidup di memori sesi ini
           dan tidak pernah ditulis ke SQLite atau localStorage.
         </p>
@@ -134,7 +131,7 @@ export function SettingsPage() {
         <section className="rounded-xl border border-border/70 bg-card/40 p-4">
           <div className="mb-3 flex items-center gap-2">
             <KeyRound className="size-4 text-muted-foreground" />
-            <h2 className="text-[13px] font-extrabold">AI provider</h2>
+            <h2 className="text-sm font-extrabold">AI provider</h2>
           </div>
 
           <div className="grid gap-3">
@@ -146,7 +143,7 @@ export function SettingsPage() {
                   changeKind(value as ProviderSettings["kind"])
                 }
               >
-                <SelectTrigger id="provider-kind" className="h-9 text-[12px]">
+                <SelectTrigger id="provider-kind" className="h-9 text-sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -169,7 +166,7 @@ export function SettingsPage() {
                     setForm({ ...form, model: event.target.value })
                   }
                   placeholder="gpt-4o-mini"
-                  className="h-9 text-[12px]"
+                  className="h-9 text-sm"
                 />
               </div>
               <div className="grid gap-1.5">
@@ -181,7 +178,7 @@ export function SettingsPage() {
                     setForm({ ...form, name: event.target.value })
                   }
                   placeholder="OpenAI"
-                  className="h-9 text-[12px]"
+                  className="h-9 text-sm"
                 />
               </div>
             </div>
@@ -195,7 +192,7 @@ export function SettingsPage() {
                   setForm({ ...form, url: event.target.value })
                 }
                 placeholder="https://api.openai.com/v1"
-                className="h-9 text-[12px]"
+                className="h-9 text-sm"
               />
             </div>
 
@@ -209,10 +206,10 @@ export function SettingsPage() {
                 value={apiKey}
                 onChange={(event) => setApiKey(event.target.value)}
                 placeholder="Hanya disimpan di memori"
-                className="h-9 text-[12px]"
+                className="h-9 text-sm"
                 autoComplete="off"
               />
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Hilang saat aplikasi ditutup. Tidak ada credential vault di
                 versi ini.
               </p>
@@ -220,7 +217,7 @@ export function SettingsPage() {
 
             <Button
               size="sm"
-              className="h-9 text-[11.5px]"
+              className="h-9 text-xs"
               disabled={
                 save.isPending || !form.model.trim() || !form.url.trim()
               }
@@ -240,10 +237,10 @@ export function SettingsPage() {
           <section className="rounded-xl border border-border/70 bg-card/40 p-4">
             <div className="mb-3 flex items-center gap-2">
               <Database className="size-4 text-muted-foreground" />
-              <h2 className="text-[13px] font-extrabold">Workspace</h2>
+              <h2 className="text-sm font-extrabold">Workspace</h2>
             </div>
 
-            <dl className="grid gap-2 text-[11.5px]">
+            <dl className="grid gap-2 text-xs">
               <div className="flex items-start justify-between gap-3">
                 <dt className="text-muted-foreground">Root</dt>
                 <dd className="max-w-[65%] break-all text-right font-medium">
@@ -283,7 +280,7 @@ export function SettingsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-8 text-[10.5px]"
+                className="h-8 text-xs"
                 onClick={() => run("open", () => openWorkspaceFolder(""))}
               >
                 <FolderOpen className="size-3.5" /> Buka folder
@@ -291,7 +288,7 @@ export function SettingsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-8 text-[10.5px]"
+                className="h-8 text-xs"
                 onClick={() =>
                   run("open", () => openWorkspaceFolder("Exports"))
                 }
@@ -305,7 +302,7 @@ export function SettingsPage() {
                 {workspace.data.folders.map((folder) => (
                   <span
                     key={folder}
-                    className="rounded-full bg-secondary px-2 py-0.5 text-[9.5px] font-bold text-muted-foreground"
+                    className="rounded-full bg-secondary px-2 py-0.5 text-xs font-bold text-muted-foreground"
                   >
                     {folder}
                   </span>
@@ -317,16 +314,14 @@ export function SettingsPage() {
           <section className="rounded-xl border border-border/70 bg-card/40 p-4">
             <div className="mb-3 flex items-center gap-2">
               <ShieldCheck className="size-4 text-muted-foreground" />
-              <h2 className="text-[13px] font-extrabold">
-                Backup &amp; restore
-              </h2>
+              <h2 className="text-sm font-extrabold">Backup &amp; restore</h2>
             </div>
 
             <div className="grid gap-2">
               <Button
                 variant="outline"
                 size="sm"
-                className="h-9 justify-start text-[11px]"
+                className="h-9 justify-start text-xs"
                 disabled={busy !== null}
                 onClick={() =>
                   run("backup", async () => {
@@ -340,7 +335,7 @@ export function SettingsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-9 justify-start text-[11px]"
+                className="h-9 justify-start text-xs"
                 disabled={busy !== null}
                 onClick={() =>
                   run("copy", async () => {
@@ -354,7 +349,7 @@ export function SettingsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-9 justify-start text-[11px]"
+                className="h-9 justify-start text-xs"
                 disabled={busy !== null}
                 onClick={async () => {
                   const message = await run(
@@ -377,7 +372,7 @@ export function SettingsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-9 justify-start text-[11px]"
+                className="h-9 justify-start text-xs"
                 disabled={busy !== null}
                 onClick={() => restoreInput.current?.click()}
               >
@@ -391,12 +386,12 @@ export function SettingsPage() {
             </div>
 
             {integrity ? (
-              <pre className="mt-2.5 max-h-24 overflow-auto whitespace-pre-wrap rounded-lg border border-border/60 bg-background/60 p-2 text-[10px] leading-5 text-muted-foreground">
+              <pre className="mt-2.5 max-h-24 overflow-auto whitespace-pre-wrap rounded-lg border border-border/60 bg-background/60 p-2 text-xs leading-5 text-muted-foreground">
                 {integrity}
               </pre>
             ) : null}
 
-            <p className="mt-2.5 text-[10px] leading-5 text-muted-foreground">
+            <p className="mt-2.5 text-xs leading-5 text-muted-foreground">
               Restore tidak pernah menimpa workspace aktif; snapshot dipulihkan
               ke folder{" "}
               <span className="font-bold">Restored-&lt;timestamp&gt;</span>.
@@ -406,8 +401,8 @@ export function SettingsPage() {
       </div>
 
       <section className="rounded-xl border border-border/70 bg-card/40 p-4">
-        <h2 className="text-[13px] font-extrabold">Tentang build ini</h2>
-        <p className="mt-1.5 text-[11.5px] leading-6 text-muted-foreground">
+        <h2 className="text-sm font-extrabold">Tentang build ini</h2>
+        <p className="mt-1.5 text-xs leading-6 text-muted-foreground">
           Renderer baru memakai React 18, TypeScript, Vite, Tailwind v4,
           shadcn/ui, Zustand, TanStack Query, dan React Router. Backend tetap
           Rust + SQLite, jadi semua data lama tetap terbaca.{" "}

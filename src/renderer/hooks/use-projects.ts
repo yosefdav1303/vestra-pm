@@ -4,6 +4,7 @@ import {
   archiveProject,
   createProject,
   listProjects,
+  restoreProject,
   updateProject,
 } from "@/renderer/lib/ipc/projects";
 import { queryKeys } from "@/renderer/lib/query/keys";
@@ -58,6 +59,18 @@ export function useArchiveProject() {
     onSuccess: (project) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects });
       toast.success(`Project "${project.name}" diarsipkan`);
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useRestoreProject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => restoreProject(id),
+    onSuccess: (project) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects });
+      toast.success(`Project "${project.name}" dikembalikan`);
     },
     onError: (error) => toast.error(error.message),
   });

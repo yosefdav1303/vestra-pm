@@ -1,5 +1,6 @@
 import {
   Archive,
+  ArchiveRestore,
   Briefcase,
   Loader2,
   Pencil,
@@ -24,6 +25,7 @@ import {
   useArchiveProject,
   useCreateProject,
   useProjects,
+  useRestoreProject,
   useUpdateProject,
 } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
@@ -38,12 +40,16 @@ export function ProjectsPage() {
   const createProject = useCreateProject();
   const updateProject = useUpdateProject();
   const archiveProject = useArchiveProject();
+  const restoreProject = useRestoreProject();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
   const [form, setForm] = useState({ name: "", description: "" });
 
   const active = (projects.data ?? []).filter(
     (project) => project.status !== "archived",
+  );
+  const archived = (projects.data ?? []).filter(
+    (project) => project.status === "archived",
   );
 
   const openCreate = () => {
@@ -80,23 +86,20 @@ export function ProjectsPage() {
     <div className="grid gap-4">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Delivery map
-          </p>
           <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
             Projects
           </h1>
-          <p className="mt-1.5 text-[12px] text-muted-foreground">
+          <p className="mt-1.5 text-sm text-muted-foreground">
             Kelola tujuan besar, lalu hubungkan task dan sprint dari board.
           </p>
         </div>
-        <Button size="sm" className="h-9 text-[11.5px]" onClick={openCreate}>
+        <Button size="sm" className="h-9 text-xs" onClick={openCreate}>
           <Plus className="size-3.5" /> Project baru
         </Button>
       </header>
 
       {projects.isPending ? (
-        <p className="rounded-xl border border-border/70 bg-card/40 px-4 py-8 text-center text-[12px] text-muted-foreground">
+        <p className="rounded-xl border border-border/70 bg-card/40 px-4 py-8 text-center text-sm text-muted-foreground">
           Memuat project…
         </p>
       ) : active.length === 0 ? (
@@ -106,7 +109,7 @@ export function ProjectsPage() {
             <h2 className="mt-3 font-display text-[18px] font-extrabold">
               Belum ada project
             </h2>
-            <p className="mx-auto mt-1.5 max-w-sm text-[12px] leading-6 text-muted-foreground">
+            <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-muted-foreground">
               Project membantu mengelompokkan task, sprint, dan prioritas. Buat
               project pertama untuk mulai merapikan workspace.
             </p>
@@ -140,14 +143,11 @@ export function ProjectsPage() {
                       <h2 className="truncate text-[15px] font-extrabold">
                         {project.name}
                       </h2>
-                      <Badge
-                        variant="outline"
-                        className="h-5 shrink-0 text-[9px]"
-                      >
+                      <Badge variant="outline" className="h-5 shrink-0 text-xs">
                         {project.status}
                       </Badge>
                     </div>
-                    <p className="mt-1.5 line-clamp-2 min-h-8 text-[11.5px] leading-4 text-muted-foreground">
+                    <p className="mt-1.5 line-clamp-2 min-h-8 text-xs leading-4 text-muted-foreground">
                       {project.description || "Belum ada deskripsi."}
                     </p>
                   </div>
@@ -167,7 +167,15 @@ export function ProjectsPage() {
                       className="size-8"
                       aria-label={`Arsipkan ${project.name}`}
                       disabled={archiveProject.isPending}
-                      onClick={() => archiveProject.mutate(project.id)}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Arsipkan project "${project.name}"? Project disembunyikan dari daftar aktif, tetapi bisa dikembalikan.`,
+                          )
+                        ) {
+                          archiveProject.mutate(project.id);
+                        }
+                      }}
                     >
                       <Archive className="size-3.5" />
                     </Button>
@@ -175,7 +183,7 @@ export function ProjectsPage() {
                 </div>
 
                 <div className="mt-auto pt-4">
-                  <div className="flex items-center justify-between text-[10.5px] font-bold">
+                  <div className="flex items-center justify-between text-xs font-bold">
                     <span className="flex items-center gap-1.5">
                       <Target className="size-3 text-muted-foreground" />
                       {done}/{scoped.length} task
@@ -188,7 +196,7 @@ export function ProjectsPage() {
                       style={{ width: `${percent}%` }}
                     />
                   </div>
-                  <div className="mt-2.5 flex items-center justify-between text-[10px] text-muted-foreground">
+                  <div className="mt-2.5 flex items-center justify-between text-xs text-muted-foreground">
                     <span>{sprintCount} sprint</span>
                     <span>update {formatRelative(project.updatedAt)}</span>
                   </div>
@@ -198,6 +206,36 @@ export function ProjectsPage() {
           })}
         </section>
       )}
+
+      {archived.length > 0 ? (
+        <section className="rounded-xl border border-border/70 bg-card/30 p-4">
+          <h2 className="text-sm font-extrabold">Project diarsipkan</h2>
+          <div className="mt-3 grid gap-2">
+            {archived.map((project) => (
+              <div
+                key={project.id}
+                className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold">{project.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    update {formatRelative(project.updatedAt)}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 shrink-0 text-xs"
+                  disabled={restoreProject.isPending}
+                  onClick={() => restoreProject.mutate(project.id)}
+                >
+                  <ArchiveRestore className="size-3.5" /> Kembalikan
+                </Button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">

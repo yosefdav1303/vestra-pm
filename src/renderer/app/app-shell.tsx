@@ -1,7 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
 import {
-  Bell,
-  ChevronsUpDown,
   MonitorPlay,
   PanelLeftClose,
   PanelLeftOpen,
@@ -33,6 +31,7 @@ export function AppShell() {
   const notes = useNotes();
   const tasks = useTasks();
   const [notchBusy, setNotchBusy] = useState(false);
+  const [notchVisible, setNotchVisible] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
@@ -58,6 +57,7 @@ export function AppShell() {
     setNotchBusy(true);
     try {
       const state = await toggleNotchWindow();
+      setNotchVisible(state === "shown");
       toast.success(
         state === "shown" ? "Notch ditampilkan" : "Notch disembunyikan",
       );
@@ -90,8 +90,8 @@ export function AppShell() {
               <div className="font-display text-[15px] font-extrabold tracking-[-0.04em]">
                 vestra
               </div>
-              <div className="text-[10px] font-semibold text-muted-foreground">
-                productivity OS
+              <div className="text-xs font-semibold text-muted-foreground">
+                workspace lokal
               </div>
             </div>
           )}
@@ -104,20 +104,17 @@ export function AppShell() {
             onClick={() => navigate("/settings")}
             className="mb-5 flex w-full items-center gap-2.5 rounded-[12px] border border-border/70 bg-card/50 p-2.5 text-left transition-colors hover:border-border hover:bg-card"
           >
-            <div className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-secondary text-[10px] font-bold">
+            <div className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-secondary text-xs font-bold">
               VW
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[11px] font-bold">
-                Local workspace
-              </div>
-              <div className="truncate text-[10px] text-muted-foreground">
+              <div className="truncate text-xs font-bold">Workspace lokal</div>
+              <div className="truncate text-xs text-muted-foreground">
                 {workspace.data
                   ? `SQLite v${workspace.data.schemaVersion}`
                   : "menghubungkan…"}
               </div>
             </div>
-            <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
           </button>
         )}
 
@@ -128,7 +125,7 @@ export function AppShell() {
             return (
               <div key={group.id}>
                 {collapsed ? null : (
-                  <div className="mb-1.5 px-2 text-[9.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  <div className="mb-1.5 px-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
                     {group.label}
                   </div>
                 )}
@@ -148,7 +145,7 @@ export function AppShell() {
                         title={collapsed ? item.label : undefined}
                         className={({ isActive }) =>
                           cn(
-                            "flex min-h-[38px] items-center gap-2.5 rounded-[10px] px-2.5 text-[12.5px] font-semibold transition-colors",
+                            "flex min-h-[38px] items-center gap-2.5 rounded-[10px] px-2.5 text-sm font-semibold transition-colors",
                             collapsed && "justify-center px-0",
                             isActive
                               ? "bg-secondary text-foreground"
@@ -163,7 +160,7 @@ export function AppShell() {
                               {item.label}
                             </span>
                             {badge ? (
-                              <span className="rounded-full bg-background px-1.5 py-0.5 text-[9.5px] font-bold text-muted-foreground">
+                              <span className="rounded-full bg-background px-1.5 py-0.5 text-xs font-bold text-muted-foreground">
                                 {badge}
                               </span>
                             ) : null}
@@ -178,30 +175,10 @@ export function AppShell() {
           })}
         </nav>
 
-        {collapsed ? null : (
-          <div className="mt-4 rounded-[12px] border border-border/70 bg-card/50 p-3">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-[10px] font-bold text-muted-foreground">
-                Local storage
-              </span>
-              <span className="text-[10px] font-bold text-emerald-400">
-                SQLite
-              </span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
-              <div className="h-full w-[42%] rounded-full bg-emerald-400" />
-            </div>
-            <div className="mt-1.5 flex justify-between text-[10px] text-muted-foreground">
-              <span>Workspace</span>
-              <span>Lokal</span>
-            </div>
-          </div>
-        )}
-
         <button
           type="button"
           onClick={toggleSidebar}
-          className="mt-3 flex min-h-[34px] items-center justify-center gap-2 rounded-[9px] text-[11px] font-semibold text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+          className="mt-3 flex min-h-[34px] items-center justify-center gap-2 rounded-[9px] text-xs font-semibold text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
           aria-label={collapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
         >
           {collapsed ? (
@@ -217,7 +194,7 @@ export function AppShell() {
 
       <div className="min-w-0 flex-1">
         <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-border/50 bg-background/85 px-7 py-3 backdrop-blur-xl">
-          <div className="flex min-w-0 items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-muted-foreground">
             <span className="hidden truncate sm:inline">Local workspace</span>
             <span className="hidden text-muted-foreground/50 sm:inline">/</span>
             <span className="truncate text-foreground">
@@ -233,16 +210,14 @@ export function AppShell() {
               onClick={() => setCommandOpen(true)}
             >
               <Search className="size-4" />
-              <span className="flex-1 text-left text-[12px]">
-                Cari workspace…
-              </span>
-              <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold">
+              <span className="flex-1 text-left text-sm">Cari workspace…</span>
+              <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-xs font-bold">
                 Ctrl K
               </kbd>
             </Button>
             <Button
               size="sm"
-              className="h-9 gap-1.5 text-[12px] font-bold"
+              className="h-9 gap-1.5 text-sm font-bold"
               onClick={() => openQuickAdd("note")}
             >
               <Plus className="size-4" />
@@ -252,24 +227,14 @@ export function AppShell() {
               variant="outline"
               size="icon"
               className="size-9"
-              aria-label="Tampilkan notch"
+              aria-label={
+                notchVisible ? "Sembunyikan notch" : "Tampilkan notch"
+              }
               disabled={notchBusy}
               onClick={onToggleNotch}
             >
               <MonitorPlay className="size-4" />
             </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              className="size-9"
-              aria-label="Notifikasi"
-              onClick={() => navigate("/inbox")}
-            >
-              <Bell className="size-4" />
-            </Button>
-            <div className="grid size-9 place-items-center rounded-full bg-gradient-to-br from-amber-200 to-rose-300 text-[11px] font-bold text-rose-900">
-              V
-            </div>
           </div>
         </header>
 

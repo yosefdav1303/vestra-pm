@@ -1,14 +1,14 @@
 use rusqlite::backup::Backup;
 use rusqlite::{params, Connection, OptionalExtension};
-use sha2::{Digest, Sha256};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, Runtime};
 use tauri::PhysicalPosition;
+use tauri::{AppHandle, Manager, Runtime};
 
 mod integrations;
 mod system;
@@ -244,9 +244,7 @@ fn open_database(path: &Path) -> Result<Connection, String> {
             .map_err(|error| error.to_string())?;
         if version < 2 {
             transaction
-                .execute_batch(
-                    "ALTER TABLE tasks ADD COLUMN dismissed_at INTEGER;",
-                )
+                .execute_batch("ALTER TABLE tasks ADD COLUMN dismissed_at INTEGER;")
                 .map_err(|error| error.to_string())?;
         }
         if version < 3 {
@@ -268,7 +266,9 @@ fn open_database(path: &Path) -> Result<Connection, String> {
     Ok(connection)
 }
 
-fn open_workspace_database<R: Runtime>(app: &AppHandle<R>) -> Result<(PathBuf, Connection), String> {
+fn open_workspace_database<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<(PathBuf, Connection), String> {
     let root = workspace_root(app)?;
     ensure_layout(&root)?;
     let path = database_path(&root);
@@ -484,7 +484,10 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
             return Err("Managed file checksum changed while exporting workspace copy".to_string());
         }
         let escaped = relative_path.replace('\\', "/").replace('"', "\\\"");
-        manifest.push_str(&format!("    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}{}\n", if index + 1 == files.len() { "" } else { "," }));
+        manifest.push_str(&format!(
+            "    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}{}\n",
+            if index + 1 == files.len() { "" } else { "," }
+        ));
     }
     manifest.push_str("  ]\n}\n");
     if let Err(error) = fs::write(copy_root.join("manifest.json"), manifest) {
@@ -497,7 +500,9 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
     if integrity != "ok" {
         drop(target);
         let _ = fs::remove_dir_all(&copy_root);
-        return Err(format!("Workspace copy integrity check failed: {integrity}"));
+        return Err(format!(
+            "Workspace copy integrity check failed: {integrity}"
+        ));
     }
     Ok(copy_root.display().to_string())
 }
@@ -516,7 +521,10 @@ fn check_workspace_integrity<R: Runtime>(app: AppHandle<R>) -> Result<String, St
 }
 
 #[tauri::command]
-fn restore_workspace_backup<R: Runtime>(app: AppHandle<R>, bytes: Vec<u8>) -> Result<String, String> {
+fn restore_workspace_backup<R: Runtime>(
+    app: AppHandle<R>,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
     const MAX_BACKUP_BYTES: usize = 100 * 1024 * 1024;
     if bytes.len() > MAX_BACKUP_BYTES {
         return Err("Backup files larger than 100 MB are not supported".to_string());
@@ -756,7 +764,11 @@ fn convert_note_to_task<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<T
             .map_err(|error| error.to_string());
     }
     let (title, body): (String, String) = connection
-        .query_row("SELECT title, body FROM notes WHERE id = ?1", params![note_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_row(
+            "SELECT title, body FROM notes WHERE id = ?1",
+            params![note_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .map_err(|error| error.to_string())?;
     let now = now_unix();
     connection
@@ -802,7 +814,11 @@ fn list_projects<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Project>, String> 
 }
 
 #[tauri::command]
-fn create_project<R: Runtime>(app: AppHandle<R>, name: String, description: String) -> Result<Project, String> {
+fn create_project<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    description: String,
+) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("A project needs a name".to_string());
@@ -894,6 +910,35 @@ fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Pro
 }
 
 #[tauri::command]
+fn restore_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Project, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE projects SET status = 'active', updated_at = ?1 WHERE id = ?2 AND status = 'archived'",
+            params![now_unix(), project_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Archived project not found".to_string());
+    }
+    connection
+        .query_row(
+            "SELECT id, name, description, status, updated_at FROM projects WHERE id = ?1",
+            params![project_id],
+            |row| {
+                Ok(Project {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    status: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn list_tasks<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Task>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
@@ -938,10 +983,37 @@ fn create_task<R: Runtime>(
     let description = description.trim().to_string();
     let updated_at = now_unix();
     let (_, connection) = open_workspace_database(&app)?;
+    if let Some(project_id) = project_id {
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+                params![project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            return Err("Project not found".to_string());
+        }
+    }
+    if let Some(sprint_id) = sprint_id {
+        let sprint_project: Option<i64> = connection
+            .query_row(
+                "SELECT project_id FROM sprints WHERE id = ?1",
+                params![sprint_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if let (Some(project_id), Some(sprint_project_id)) = (project_id, sprint_project) {
+            if sprint_project_id != project_id {
+                return Err("Sprint belongs to a different project".to_string());
+            }
+        }
+    }
+    let needs_triage = project_id.is_none() && sprint_id.is_none();
     connection
         .execute(
-            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, 1, ?6, ?6)",
-            params![title, description, priority, project_id, sprint_id, updated_at],
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?7)",
+            params![title, description, priority, project_id, sprint_id, needs_triage, updated_at],
         )
         .map_err(|error| error.to_string())?;
     Ok(Task {
@@ -952,7 +1024,7 @@ fn create_task<R: Runtime>(
         priority,
         project_id,
         sprint_id,
-        needs_triage: true,
+        needs_triage,
         updated_at,
     })
 }
@@ -969,7 +1041,11 @@ fn transition_allowed(current: &str, next: &str) -> bool {
 }
 
 #[tauri::command]
-fn set_task_status<R: Runtime>(app: AppHandle<R>, task_id: i64, next_status: String) -> Result<Task, String> {
+fn set_task_status<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    next_status: String,
+) -> Result<Task, String> {
     let next_status = next_status.trim().to_string();
     let (_, connection) = open_workspace_database(&app)?;
     let current_status: String = connection
@@ -998,7 +1074,7 @@ fn set_task_status<R: Runtime>(app: AppHandle<R>, task_id: i64, next_status: Str
     };
     connection
         .execute(
-            "UPDATE tasks SET status = ?1, updated_at = ?2, completed_at = ?3, needs_triage = 0 WHERE id = ?4",
+            "UPDATE tasks SET status = ?1, updated_at = ?2, completed_at = ?3 WHERE id = ?4",
             params![next_status, updated_at, completed_at, task_id],
         )
         .map_err(|error| error.to_string())?;
@@ -1024,7 +1100,11 @@ fn set_task_status<R: Runtime>(app: AppHandle<R>, task_id: i64, next_status: Str
 }
 
 #[tauri::command]
-fn set_task_sprint<R: Runtime>(app: AppHandle<R>, task_id: i64, sprint_id: Option<i64>) -> Result<Task, String> {
+fn set_task_sprint<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    sprint_id: Option<i64>,
+) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     if let Some(sprint_id) = sprint_id {
         let exists: bool = connection
@@ -1069,7 +1149,12 @@ fn set_task_sprint<R: Runtime>(app: AppHandle<R>, task_id: i64, sprint_id: Optio
 }
 
 #[tauri::command]
-fn triage_task<R: Runtime>(app: AppHandle<R>, task_id: i64, project_id: Option<i64>, sprint_id: Option<i64>) -> Result<Task, String> {
+fn triage_task<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
@@ -1426,7 +1511,9 @@ fn import_file_bytes<R: Runtime>(
 }
 
 #[tauri::command]
-fn get_provider_settings<R: Runtime>(app: AppHandle<R>) -> Result<Option<ProviderSettings>, String> {
+fn get_provider_settings<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Option<ProviderSettings>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let Some(kind) = read_setting(&connection, "provider.kind")? else {
         return Ok(None);
@@ -1475,7 +1562,10 @@ fn save_provider_settings<R: Runtime>(
 }
 
 #[tauri::command]
-fn search_workspace<R: Runtime>(app: AppHandle<R>, query: String) -> Result<Vec<SearchHit>, String> {
+fn search_workspace<R: Runtime>(
+    app: AppHandle<R>,
+    query: String,
+) -> Result<Vec<SearchHit>, String> {
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
@@ -1596,6 +1686,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         create_project,
         update_project,
         archive_project,
+        restore_project,
         list_tasks,
         create_task,
         set_task_status,
@@ -1651,7 +1742,10 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     window
         .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|error| error.to_string())?;
-    if let Some(monitor) = window.current_monitor().map_err(|error| error.to_string())? {
+    if let Some(monitor) = window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+    {
         let scale = monitor.scale_factor();
         let physical_width = (width * scale).round() as i32;
         let monitor_size = monitor.size();
@@ -1683,7 +1777,7 @@ fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
         .minimizable(false)
         .shadow(false)
         .focused(false)
-        .visible(true)
+        .visible(false)
         .build()?;
 
     window.center()?;

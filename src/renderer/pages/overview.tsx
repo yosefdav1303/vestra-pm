@@ -1,9 +1,7 @@
 import {
   ArrowUpRight,
-  Check,
   CircleDot,
   FileText,
-  Flame,
   FolderOpen,
   Inbox,
   NotebookTabs,
@@ -18,7 +16,6 @@ import { useNotes } from "@/renderer/hooks/use-notes";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import { useSetTaskStatus, useTasks } from "@/renderer/hooks/use-tasks";
-import { useWorkspace } from "@/renderer/hooks/use-workspace";
 import {
   formatRelative,
   formatSize,
@@ -35,7 +32,6 @@ const priorityTone: Record<string, string> = {
 };
 
 export function OverviewPage() {
-  const workspace = useWorkspace();
   const notes = useNotes();
   const tasks = useTasks();
   const sprints = useSprints();
@@ -45,7 +41,7 @@ export function OverviewPage() {
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
   const activeTasks = (tasks.data ?? []).filter(
-    (task) => task.status !== "cancelled",
+    (task) => task.status !== "cancelled" && !task.needsTriage,
   );
   const doneTasks = activeTasks.filter((task) => task.status === "done");
   const openTasks = activeTasks.filter((task) => task.status !== "done");
@@ -83,28 +79,26 @@ export function OverviewPage() {
     <div className="grid gap-5">
       <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
             {todayLabel()}
           </p>
           <h1 className="mt-1.5 font-display text-[clamp(26px,3vw,36px)] font-extrabold leading-tight tracking-tight">
             {greeting()}
           </h1>
-          <p className="mt-2 max-w-xl text-[13px] leading-6 text-muted-foreground">
-            Workspace lokal untuk note, sprint, file, dan ide di antaranya.
+          <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
+            Ringkasan notes, task, sprint, dan file lokal Anda.
           </p>
         </div>
         <div className="flex items-center gap-3 rounded-[14px] border border-border/70 bg-card/40 px-3.5 py-3">
           <div className="grid size-9 place-items-center rounded-[11px] bg-amber-500/15 text-amber-300">
-            <Flame className="size-4" />
+            <CircleDot className="size-4" />
           </div>
           <div>
-            <div className="text-[11px] font-bold">
-              {percent >= 60 ? "Ritme kerja terjaga" : "Mulai dari satu task"}
+            <div className="text-xs font-bold">
+              {doneTasks.length}/{activeTasks.length} task selesai
             </div>
-            <div className="mt-0.5 text-[10px] text-muted-foreground">
-              {workspace.data
-                ? `SQLite v${workspace.data.schemaVersion}`
-                : "menghubungkan…"}
+            <div className="mt-0.5 text-xs text-muted-foreground">
+              {openTasks.length} task terbuka di board
             </div>
           </div>
         </div>
@@ -135,7 +129,7 @@ export function OverviewPage() {
                 </strong>
                 <Icon className="size-4 text-muted-foreground" />
               </div>
-              <span className="mt-2 block text-[9.5px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+              <span className="mt-2 block text-xs font-bold uppercase tracking-[0.1em] text-muted-foreground">
                 {item.label}
               </span>
             </div>
@@ -145,17 +139,17 @@ export function OverviewPage() {
 
       <section className="grid gap-5 xl:grid-cols-12">
         <article className="relative overflow-hidden rounded-xl border border-border/70 bg-card/40 p-5 xl:col-span-4">
-          <div className="absolute -right-16 -top-16 size-48 rounded-full bg-secondary/60 blur-3xl" />
           <div className="relative flex items-start justify-between gap-4">
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
                 Fokus hari ini
               </p>
               <h2 className="mt-1.5 text-[17px] font-extrabold">
-                Beri ruang untuk kerja dalam.
+                Progres task board
               </h2>
-              <p className="mt-2 max-w-[190px] text-[11px] leading-5 text-muted-foreground">
+              <p className="mt-2 max-w-[190px] text-xs leading-5 text-muted-foreground">
                 {doneTasks.length} dari {activeTasks.length || 0} task selesai.
+                Task di Inbox tidak dihitung.
               </p>
             </div>
             <div
@@ -169,7 +163,7 @@ export function OverviewPage() {
                 <div className="font-display text-[19px] font-extrabold leading-none">
                   {percent}%
                 </div>
-                <div className="mt-1 text-[8.5px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                <div className="mt-1 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">
                   fokus
                 </div>
               </div>
@@ -189,7 +183,7 @@ export function OverviewPage() {
         <article className="rounded-xl border border-border/70 bg-card/40 p-5 xl:col-span-8">
           <div className="mb-3.5 flex items-start justify-between gap-3">
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
                 Focus list
               </p>
               <h2 className="mt-1 text-[17px] font-extrabold">
@@ -200,7 +194,7 @@ export function OverviewPage() {
               asChild
               size="sm"
               variant="outline"
-              className="h-8 text-[10.5px] font-bold"
+              className="h-8 text-xs font-bold"
             >
               <Link to="/scrum">
                 Kelola <ArrowUpRight className="size-3.5" />
@@ -209,7 +203,7 @@ export function OverviewPage() {
           </div>
 
           {focus.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-[12px] text-muted-foreground">
+            <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-sm text-muted-foreground">
               Belum ada task terbuka. Quick add → Task untuk mulai.
             </p>
           ) : (
@@ -230,19 +224,16 @@ export function OverviewPage() {
                       })
                     }
                   />
-                  <span className="min-w-0 flex-1 truncate text-[12px] font-semibold">
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold">
                     {task.title}
                   </span>
                   {task.needsTriage ? (
-                    <Badge
-                      variant="outline"
-                      className="h-5 shrink-0 text-[9px]"
-                    >
+                    <Badge variant="outline" className="h-5 shrink-0 text-xs">
                       Inbox
                     </Badge>
                   ) : null}
                   <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-bold ${
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${
                       priorityTone[task.priority] ?? priorityTone.low
                     }`}
                   >
@@ -259,7 +250,7 @@ export function OverviewPage() {
         <article className="rounded-xl border border-border/70 bg-card/40 p-5 xl:col-span-5">
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
                 Knowledge base
               </p>
               <h2 className="mt-1 text-[17px] font-extrabold">Notes terbaru</h2>
@@ -268,7 +259,7 @@ export function OverviewPage() {
               asChild
               size="sm"
               variant="outline"
-              className="h-8 text-[10.5px] font-bold"
+              className="h-8 text-xs font-bold"
             >
               <Link to="/notes">
                 Semua <ArrowUpRight className="size-3.5" />
@@ -276,7 +267,7 @@ export function OverviewPage() {
             </Button>
           </div>
           {recentNotes.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-[12px] text-muted-foreground">
+            <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-sm text-muted-foreground">
               Belum ada note.
             </p>
           ) : (
@@ -288,18 +279,18 @@ export function OverviewPage() {
                   className="block rounded-[10px] px-2.5 py-2 transition-colors hover:bg-secondary/50"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <span className="truncate text-[11.5px] font-bold">
+                    <span className="truncate text-xs font-bold">
                       {note.title}
                     </span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground">
+                    <span className="shrink-0 text-xs text-muted-foreground">
                       {formatRelative(note.updatedAt)}
                     </span>
                   </div>
                   <div className="mt-1 flex items-center gap-1.5">
-                    <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5 text-xs font-bold text-muted-foreground">
                       {note.folder || "Inbox"}
                     </span>
-                    <span className="truncate text-[10px] text-muted-foreground">
+                    <span className="truncate text-xs text-muted-foreground">
                       {note.body.slice(0, 64)}
                     </span>
                   </div>
@@ -312,7 +303,7 @@ export function OverviewPage() {
         <article className="rounded-xl border border-border/70 bg-card/40 p-5 xl:col-span-4">
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
                 Team rhythm
               </p>
               <h2 className="mt-1 text-[17px] font-extrabold">Sprint</h2>
@@ -321,13 +312,13 @@ export function OverviewPage() {
               asChild
               size="sm"
               variant="outline"
-              className="h-8 text-[10.5px] font-bold"
+              className="h-8 text-xs font-bold"
             >
               <Link to="/scrum">Board</Link>
             </Button>
           </div>
           {activeSprints.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-[12px] text-muted-foreground">
+            <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-sm text-muted-foreground">
               Belum ada sprint. Buat di halaman Scrum.
             </p>
           ) : (
@@ -344,7 +335,7 @@ export function OverviewPage() {
                   : 0;
                 return (
                   <div key={sprint.id}>
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
                       <span className="truncate">{sprint.name}</span>
                       <span className="shrink-0 text-muted-foreground">
                         {sprintPercent}%
@@ -356,7 +347,7 @@ export function OverviewPage() {
                         style={{ width: `${sprintPercent}%` }}
                       />
                     </div>
-                    <p className="mt-1 text-[10px] text-muted-foreground">
+                    <p className="mt-1 text-xs text-muted-foreground">
                       {done}/{scoped.length} task ·{" "}
                       {sprint.goal || "tanpa goal"}
                     </p>
@@ -370,14 +361,11 @@ export function OverviewPage() {
         <article className="rounded-xl border border-border/70 bg-card/40 p-5 xl:col-span-3">
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                Terhubung
-              </p>
               <h2 className="mt-1 text-[17px] font-extrabold">Assistant</h2>
             </div>
             <Sparkles className="size-4 text-muted-foreground" />
           </div>
-          <p className="text-[11.5px] leading-5 text-muted-foreground">
+          <p className="text-xs leading-5 text-muted-foreground">
             {projects.data?.length ?? 0} project · {triageCount} item menunggu
             konteks.
           </p>
@@ -386,26 +374,24 @@ export function OverviewPage() {
           </Button>
 
           <div className="mt-5 border-t border-border/60 pt-4">
-            <div className="mb-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+            <div className="mb-2 flex items-center justify-between text-xs font-bold uppercase tracking-[0.1em] text-muted-foreground">
               <span>File terbaru</span>
               <Link to="/files" className="text-foreground">
                 Semua
               </Link>
             </div>
             {recentFiles.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">
-                Belum ada file.
-              </p>
+              <p className="text-xs text-muted-foreground">Belum ada file.</p>
             ) : (
               <div className="space-y-1.5">
                 {recentFiles.map((file) => (
                   <div
                     key={file.id}
-                    className="flex items-center gap-2 text-[11px]"
+                    className="flex items-center gap-2 text-xs"
                   >
                     <FileText className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate">{file.name}</span>
-                    <span className="shrink-0 text-[9.5px] text-muted-foreground">
+                    <span className="shrink-0 text-xs text-muted-foreground">
                       {formatSize(file.sizeBytes)}
                     </span>
                   </div>
@@ -415,13 +401,6 @@ export function OverviewPage() {
           </div>
         </article>
       </section>
-
-      <footer className="flex flex-col justify-between gap-2 py-2 text-[10px] text-muted-foreground sm:flex-row">
-        <span>Vestra · Local-first by design</span>
-        <span className="flex items-center gap-1.5">
-          <Check className="size-3 text-emerald-400" /> SQLite workspace
-        </span>
-      </footer>
     </div>
   );
 }

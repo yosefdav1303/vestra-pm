@@ -62,6 +62,12 @@ export function QuickAdd() {
   });
   const [fileFolder, setFileFolder] = useState("Files");
   const [uploading, setUploading] = useState(false);
+  const visibleSprints = (sprints.data ?? []).filter((sprint) =>
+    task.projectId === "none"
+      ? true
+      : sprint.projectId === null ||
+        sprint.projectId === Number(task.projectId),
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -127,13 +133,13 @@ export function QuickAdd() {
           onValueChange={(value) => setTab(value as QuickAddTab)}
         >
           <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="note" className="gap-1.5 text-[12px]">
+            <TabsTrigger value="note" className="gap-1.5 text-sm">
               <NotebookPen className="size-3.5" /> Note
             </TabsTrigger>
-            <TabsTrigger value="task" className="gap-1.5 text-[12px]">
+            <TabsTrigger value="task" className="gap-1.5 text-sm">
               <SquareCheckBig className="size-3.5" /> Task
             </TabsTrigger>
-            <TabsTrigger value="file" className="gap-1.5 text-[12px]">
+            <TabsTrigger value="file" className="gap-1.5 text-sm">
               <FileUp className="size-3.5" /> File
             </TabsTrigger>
           </TabsList>
@@ -241,7 +247,20 @@ export function QuickAdd() {
                 <Select
                   value={task.projectId}
                   onValueChange={(value) =>
-                    setTask({ ...task, projectId: value })
+                    setTask((current) => ({
+                      ...current,
+                      projectId: value,
+                      sprintId:
+                        value === "none" ||
+                        (sprints.data ?? []).some(
+                          (sprint) =>
+                            String(sprint.id) === current.sprintId &&
+                            (sprint.projectId === null ||
+                              sprint.projectId === Number(value)),
+                        )
+                          ? current.sprintId
+                          : "none",
+                    }))
                   }
                 >
                   <SelectTrigger id="qa-task-project">
@@ -262,7 +281,18 @@ export function QuickAdd() {
                 <Select
                   value={task.sprintId}
                   onValueChange={(value) =>
-                    setTask({ ...task, sprintId: value })
+                    setTask((current) => {
+                      const sprint = (sprints.data ?? []).find(
+                        (item) => String(item.id) === value,
+                      );
+                      return {
+                        ...current,
+                        sprintId: value,
+                        projectId: sprint?.projectId
+                          ? String(sprint.projectId)
+                          : current.projectId,
+                      };
+                    })
                   }
                 >
                   <SelectTrigger id="qa-task-sprint">
@@ -270,7 +300,7 @@ export function QuickAdd() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Tanpa sprint</SelectItem>
-                    {sprints.data?.map((sprint) => (
+                    {visibleSprints.map((sprint) => (
                       <SelectItem key={sprint.id} value={String(sprint.id)}>
                         {sprint.name}
                       </SelectItem>
@@ -290,8 +320,9 @@ export function QuickAdd() {
                 placeholder="Definisi selesai, sumber, atau catatan…"
               />
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              Task baru masuk Inbox dengan status Todo sampai kamu triage.
+            <p className="text-xs text-muted-foreground">
+              Tanpa project atau sprint, task masuk Inbox. Kalau salah satu
+              sudah dipilih, task langsung tampil di Board.
             </p>
             <Button
               onClick={submitTask}
@@ -338,7 +369,7 @@ export function QuickAdd() {
               ) : (
                 <FileUp className="size-5" />
               )}
-              <span className="text-[12px]">
+              <span className="text-sm">
                 {uploading ? "Mengimpor…" : "Pilih file (maks 50 MB per file)"}
               </span>
             </Button>
