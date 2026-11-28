@@ -107,7 +107,7 @@ export function AppShell() {
             <div className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-secondary text-[10px] font-bold">
               VW
             </div>
-            <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
+            <div className="min-w-0 flex-1">
               <div className="truncate text-[11px] font-bold">
                 Local workspace
               </div>
@@ -215,7 +215,7 @@ export function AppShell() {
         </button>
       </aside>
 
-      <div className="min-w-0 flex-1">
+      <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
         <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-border/50 bg-background/85 px-7 py-3 backdrop-blur-xl">
           <div className="flex min-w-0 items-center gap-2 text-[11px] font-semibold text-muted-foreground">
             <span className="hidden truncate sm:inline">Local workspace</span>

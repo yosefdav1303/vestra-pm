@@ -64,6 +64,7 @@ export function NotesPage() {
   const draftRef = useRef<Note | null>(null);
   const dirtyRef = useRef<number | null>(null);
   const versionRef = useRef(0);
+  const previousOpenRef = useRef(0);
   const timerRef = useRef<number | undefined>(undefined);
   draftRef.current = draft;
 
@@ -88,7 +89,13 @@ export function NotesPage() {
       // Router dan refresh query bisa tiba dalam urutan apa pun, jadi pose
       // "sedang membuat" harus bertahan sampai disimpan atau diganti lewat
       // aksi eksplisit (klik note lain).
-      if (current && current.id === 0) return current;
+      if (current && current.id === 0) {
+        // Draft baru tetap dilindungi saat tidak ada note dipilih, dan saat
+        // efek berjalan sesaat dengan note lama yang masih aktif (navigasi
+        // React Router selesai asinkron — refresh query bisa tiba di celah
+        // itu). Navigasi nyata ke note lain tetap menggantikan draft.
+        if (!activeId || activeId === previousOpenRef.current) return current;
+      }
       if (!activeId) {
         // Seleksi dikosongkan: flush edit pending lalu tutup.
         if (current?.id && dirtyRef.current === current.id) {
@@ -218,6 +225,7 @@ export function NotesPage() {
       tags: draft.tags,
       body: draft.body,
     });
+    setDraft(created);
     setParams({ note: String(created.id) });
   };
 
@@ -246,6 +254,7 @@ export function NotesPage() {
             className="h-8 text-[10.5px]"
             onClick={() => {
               flushDirty();
+              previousOpenRef.current = activeId;
               setParams({});
               setDraft({
                 id: 0,
