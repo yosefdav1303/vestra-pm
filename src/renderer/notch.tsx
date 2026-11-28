@@ -113,8 +113,12 @@ function NotchApp() {
   const [reminders, setReminders] = useState<{ id: number; text: string }[]>(
     [],
   );
-  const [reminderText, setReminderText] = useState("");
-  const [noteText, setNoteText] = useState("");
+  const [reminderText, setReminderText] = useState(
+    () => localStorage.getItem("vestra-notch-reminder-draft") ?? "",
+  );
+  const [noteText, setNoteText] = useState(
+    () => localStorage.getItem("vestra-notch-note-draft") ?? "",
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -245,6 +249,14 @@ function NotchApp() {
       setReminders([]);
     }
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem("vestra-notch-reminder-draft", reminderText);
+  }, [reminderText]);
+
+  useEffect(() => {
+    localStorage.setItem("vestra-notch-note-draft", noteText);
+  }, [noteText]);
 
   const saveReminders = (next: { id: number; text: string }[]) => {
     setReminders(next);
