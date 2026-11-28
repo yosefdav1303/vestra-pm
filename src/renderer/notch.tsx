@@ -122,6 +122,10 @@ function NotchApp() {
   const [windowVisible, setWindowVisible] = useState(false);
 
   useEffect(() => {
+    void WebviewWindow.getCurrentWindow()
+      .isVisible()
+      .then(setWindowVisible)
+      .catch(() => undefined);
     const unlisten = listen<boolean>("notch-visibility", (event) => {
       setWindowVisible(event.payload);
     });
