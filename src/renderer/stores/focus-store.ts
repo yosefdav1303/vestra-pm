@@ -103,15 +103,22 @@ export const useFocusStore = create<FocusState>((set, get) => ({
   tick: () => {
     const current = get();
     if (!current.running || current.endsAt === null) return;
-    if (Date.now() < current.endsAt) return;
 
-    const phase: FocusPhase = current.phase === "focus" ? "break" : "focus";
-    set({
-      ...current,
-      phase,
-      endsAt: Date.now() + durationFor(phase) * 1000,
-      rounds: current.rounds + (current.phase === "focus" ? 1 : 0),
-    });
+    const now = Date.now();
+    let phase = current.phase;
+    let endsAt = current.endsAt;
+    let rounds = current.rounds;
+
+    while (endsAt !== null && now >= endsAt) {
+      const completed = phase;
+      phase = completed === "focus" ? "break" : "focus";
+      rounds += completed === "focus" ? 1 : 0;
+      endsAt += durationFor(phase) * 1000;
+    }
+
+    if (phase !== current.phase || endsAt !== current.endsAt) {
+      set({ ...current, phase, endsAt, rounds });
+    }
   },
 }));
 
