@@ -16,7 +16,7 @@ mod system;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -304,6 +304,14 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                      );
                      INSERT OR IGNORE INTO note_task_links(note_id, task_id, created_at)
                          SELECT source_note_id, id, created_at FROM tasks WHERE source_note_id IS NOT NULL;",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 5 {
+            transaction
+                .execute_batch(
+                    "UPDATE tasks SET needs_triage = 0
+                     WHERE project_id IS NOT NULL OR sprint_id IS NOT NULL;",
                 )
                 .map_err(|error| error.to_string())?;
         }

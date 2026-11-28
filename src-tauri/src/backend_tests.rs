@@ -845,3 +845,39 @@ fn backlink_memakai_kecocokan_literal_bukan_wildcard_sql() {
         .iter()
         .any(|note| note["title"] == "mention beda kapital"));
 }
+
+#[test]
+fn migrasi_v5_membersihkan_flag_triage_pada_task_yang_sudah_punya_konteks() {
+    let dir = TempWorkspace::new();
+    let database = dir.path.join("workspace.db");
+    let now = now_unix();
+    {
+        let connection = open_database(&database).expect("initial database");
+        connection
+            .execute(
+                "INSERT INTO projects(name, description, status, created_at, updated_at) VALUES ('Vestra', '', 'active', ?1, ?1)",
+                params![now],
+            )
+            .unwrap();
+        let project_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, due_at, recurrence, created_at, updated_at) VALUES ('Legacy assigned', '', 'todo', 'medium', ?1, NULL, 1, NULL, 'none', ?2, ?2)",
+                params![project_id, now],
+            )
+            .unwrap();
+        connection
+            .execute_batch("DELETE FROM schema_migrations; INSERT INTO schema_migrations(version, applied_at) VALUES (4, 1);")
+            .unwrap();
+    }
+
+    let connection = open_database(&database).expect("migrated database");
+    let needs_triage: i64 = connection
+        .query_row(
+            "SELECT needs_triage FROM tasks WHERE title = 'Legacy assigned'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(needs_triage, 0);
+}
