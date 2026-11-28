@@ -69,6 +69,9 @@ export function NotesPage() {
   }, [notes.data, term, folder]);
 
   useEffect(() => {
+    // activeId 0 berarti tidak ada note dipilih — jangan timpa draft note baru
+    // yang sedang ditulis (klik "Note baru" mengosongkan params lebih dulu).
+    if (!activeId) return;
     const found = (notes.data ?? []).find((note) => note.id === activeId);
     setDraft(found ?? null);
   }, [activeId, notes.data]);
