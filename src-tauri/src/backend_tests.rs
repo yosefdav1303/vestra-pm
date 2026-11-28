@@ -752,6 +752,21 @@ fn recurring_yang_dibuka_ulang_tidak_membuat_successor_ganda() {
         "set_task_status",
         json!({ "taskId": task_id, "nextStatus": "done" }),
     );
+    let tasks_after_first_done = harness.ok("list_tasks", json!({}));
+    let successor_id = tasks_after_first_done
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["id"].as_i64().unwrap() != task_id)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let rescheduled_due = now + 10 * 86_400;
+    harness.ok(
+        "update_task_schedule",
+        json!({ "taskId": successor_id, "dueAt": rescheduled_due, "recurrence": "daily" }),
+    );
+
     harness.ok(
         "set_task_status",
         json!({ "taskId": task_id, "nextStatus": "todo" }),
@@ -764,11 +779,12 @@ fn recurring_yang_dibuka_ulang_tidak_membuat_successor_ganda() {
     let tasks = harness.ok("list_tasks", json!({}));
     let tasks = tasks.as_array().unwrap();
     assert_eq!(tasks.len(), 2);
-    let active_successors = tasks
+    let successors: Vec<&Value> = tasks
         .iter()
         .filter(|task| task["id"].as_i64().unwrap() != task_id && task["status"] == "todo")
-        .count();
-    assert_eq!(active_successors, 1);
+        .collect();
+    assert_eq!(successors.len(), 1);
+    assert_eq!(successors[0]["due_at"].as_i64().unwrap(), rescheduled_due);
 }
 
 #[test]
@@ -814,11 +830,18 @@ fn backlink_memakai_kecocokan_literal_bukan_wildcard_sql() {
     );
     harness.ok(
         "create_note",
+        json!({ "title": "mention beda kapital", "folder": "Work", "tags": "", "body": "lihat 100%_SELESAI" }),
+    );
+    harness.ok(
+        "create_note",
         json!({ "title": "mirip tapi bukan mention", "folder": "Work", "tags": "", "body": "lihat 100abcXselesai" }),
     );
 
     let backlinks = harness.ok("list_note_backlinks", json!({ "noteId": source_id }));
     let notes = backlinks["notes"].as_array().unwrap();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0]["title"], "mention literal");
+    assert_eq!(notes.len(), 2);
+    assert!(notes.iter().any(|note| note["title"] == "mention literal"));
+    assert!(notes
+        .iter()
+        .any(|note| note["title"] == "mention beda kapital"));
 }

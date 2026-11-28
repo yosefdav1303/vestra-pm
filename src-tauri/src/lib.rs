@@ -1190,8 +1190,8 @@ fn set_task_status<R: Runtime>(
                 .execute(
                     "UPDATE tasks
                      SET title = ?1, description = ?2, priority = ?3, project_id = ?4,
-                         sprint_id = ?5, needs_triage = ?6, due_at = ?7, recurrence = ?8, updated_at = ?9
-                     WHERE id = ?10",
+                         sprint_id = ?5, needs_triage = ?6, recurrence = ?7, updated_at = ?8
+                     WHERE id = ?9",
                     params![
                         current.title,
                         current.description,
@@ -1199,7 +1199,6 @@ fn set_task_status<R: Runtime>(
                         current.project_id,
                         current.sprint_id,
                         current.needs_triage,
-                        next_due,
                         current.recurrence,
                         updated_at,
                         successor_id
@@ -1457,11 +1456,16 @@ fn list_note_backlinks<R: Runtime>(
             |row| row.get(0),
         )
         .map_err(|error| error.to_string())?;
+    let escaped_title = title
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("%{escaped_title}%");
     let mut note_statement = connection
-        .prepare("SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id != ?1 AND title != '' AND instr(body, ?2) > 0 ORDER BY updated_at DESC LIMIT 12")
+        .prepare("SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id != ?1 AND title != '' AND body LIKE ?2 ESCAPE '\\' ORDER BY updated_at DESC LIMIT 12")
         .map_err(|error| error.to_string())?;
     let note_rows = note_statement
-        .query_map(params![note_id, title], |row| {
+        .query_map(params![note_id, pattern], |row| {
             Ok(Note {
                 id: row.get(0)?,
                 title: row.get(1)?,
