@@ -23,3 +23,6 @@ src-tauri/gen/
 
 # artefak QA (screenshot capture, HTML scrape, skrip mock)
 .audit/
+
+# konfigurasi lokal editor (rules/skills Cursor)
+.cursor/
