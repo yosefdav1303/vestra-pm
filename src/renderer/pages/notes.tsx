@@ -340,7 +340,7 @@ export function NotesPage() {
           </div>
         </aside>
 
-        <section className="flex min-h-0 flex-col gap-2.5 overflow-y-auto p-3.5">
+        <section className="flex min-h-0 flex-col gap-2.5 overflow-hidden p-3.5">
           {!draft ? (
             <div className="grid min-h-[320px] flex-1 place-items-center px-6 text-center">
               <div>
@@ -464,7 +464,7 @@ export function NotesPage() {
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 rounded-[9px] border border-border/70 bg-background/60">
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-[9px] border border-border/70 bg-background/60">
                 <BlockEditor
                   value={draft.body}
                   onChange={(body) => edit({ ...draft, body })}
