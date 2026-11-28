@@ -734,6 +734,9 @@ export function renderNotch(container: HTMLElement): void {
 }
 
 if (typeof document !== "undefined") {
+  if (navigator.userAgent.includes("Linux")) {
+    document.body.classList.add("notch-opaque");
+  }
   const container = document.getElementById("notch-root");
   if (container) renderNotch(container);
 }

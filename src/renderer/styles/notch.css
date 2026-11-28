@@ -22,6 +22,15 @@ body.notch-body {
   cursor: default;
 }
 
+body.notch-opaque,
+body.notch-opaque #notch-root {
+  background: #000;
+}
+
+body.notch-opaque .notch-bar {
+  height: 100%;
+}
+
 .notch-shell {
   display: flex;
   flex-direction: column;
