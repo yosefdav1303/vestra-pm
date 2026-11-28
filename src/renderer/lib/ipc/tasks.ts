@@ -7,6 +7,8 @@ export type TaskInput = {
   priority: string;
   projectId: number | null;
   sprintId: number | null;
+  dueAt?: number | null;
+  recurrence?: "none" | "daily" | "weekly";
 };
 
 export function listTasks(): Promise<Task[]> {
@@ -65,4 +67,20 @@ export function restoreTask(id: number): Promise<Task> {
   return callParsed("restore_task", (value) => taskSchema.parse(value), {
     taskId: id,
   });
+}
+
+export function updateTaskSchedule(
+  id: number,
+  dueAt: number | null,
+  recurrence: "none" | "daily" | "weekly",
+): Promise<Task> {
+  return callParsed(
+    "update_task_schedule",
+    (value) => taskSchema.parse(value),
+    {
+      taskId: id,
+      dueAt,
+      recurrence,
+    },
+  );
 }

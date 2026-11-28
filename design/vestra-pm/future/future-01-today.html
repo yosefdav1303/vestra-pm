@@ -1,0 +1,53 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><link rel="stylesheet" href="../base.css"><title>Future Today</title><style>
+.panel{border:1px solid var(--border);border-radius:10px;background:color-mix(in oklab,var(--card) 40%,transparent);padding:13px 14px}.panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px}.today-grid{display:grid;grid-template-columns:1.45fr .75fr;gap:12px;flex:1;min-height:0}.note-lines{font-size:12px;line-height:1.7;color:var(--foreground)}.note-lines p{margin:0 0 8px}.linked{display:flex;gap:6px;align-items:center;border-top:1px solid var(--border);padding-top:10px;font-size:10.5px}.weekbars{height:150px;display:flex;align-items:end;gap:10px;padding:10px 2px}.weekbars div{flex:1;display:grid;gap:6px;text-align:center;font-size:10px;color:var(--muted-foreground)}.weekbars i{display:block;width:100%;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,var(--foreground),oklch(0.45 0 0))}
+</style></head><body><div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Workspace lokal</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item active"><span>▦</span> Today <span class="nav-dot"></span></div>
+      <div class="nav-item NOTES"><span>▤</span> Notes</div>
+      <div class="nav-item BOARD"><span>◫</span> Board</div>
+      <div class="nav-item CAL"><span>◷</span> Calendar</div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+<main class="main">
+<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+  <div><p class="eyebrow">Senin, 30 November 2026</p><h1 class="h1 display">Hari ini</h1><p class="muted" style="font-size:12px;margin:6px 0 0">4 task terjadwal · 1 overdue · 2 recurring aktif</p></div>
+  <div style="display:flex;gap:8px"><button class="btn btn-sm">⚡ Quick add</button><button class="btn btn-sm btn-primary">＋ Task</button></div>
+</div>
+<div style="display:flex;gap:7px;align-items:center">
+  <span class="chip ok" style="height:26px;padding:0 10px">Hari ini</span><span class="chip tag-neutral" style="height:26px;padding:0 10px">Blocked</span><span class="chip tag-neutral" style="height:26px;padding:0 10px">Urgent minggu ini</span><span class="chip tag-neutral" style="height:26px;padding:0 10px">Tanpa sprint</span><span class="chip tag-neutral" style="height:26px;padding:0 10px">Recurring</span><span class="muted" style="font-size:10px;margin-left:auto">Saved views · tersimpan lokal</span>
+</div>
+<section class="panel">
+  <div class="panel-head"><div><p class="eyebrow">Fokus</p><h2 class="h2" style="margin-top:4px">Urutan kerja yang jelas</h2></div><span class="muted" style="font-size:10.5px">berbasis deadline + priority</span></div>
+  <div class="focus-grid">
+    <div class="focus-col over"><div class="focus-col-head"><span>● Terlambat</span><span>1</span></div><div class="focus-item"><span class="cb"></span><span class="t">Review copy onboarding v2</span></div><div style="font-size:9.5px;color:var(--due-over-fg);padding-left:23px">kemarin · high</div></div>
+    <div class="focus-col today"><div class="focus-col-head"><span>● Hari ini</span><span>3</span></div><div class="focus-item"><span class="cb"></span><span class="t">Triage 3 item Inbox</span><span class="chip prio-medium" style="height:16px;font-size:8.5px">med</span></div><div class="focus-item"><span class="cb"></span><span class="t">Update sprint board</span><span class="chip tag-neutral" style="height:16px;font-size:8.5px">↻ weekly</span></div><div class="focus-item"><span class="cb"></span><span class="t">Backup workspace</span><span class="chip tag-neutral" style="height:16px;font-size:8.5px">↻ daily</span></div></div>
+    <div class="focus-col next"><div class="focus-col-head"><span>● Berikutnya</span><span>3</span></div><div class="focus-item"><span class="cb"></span><span class="t">Draft release notes</span><span class="muted" style="font-size:9.5px">besok</span></div><div class="focus-item"><span class="cb"></span><span class="t">Pole UI calendar</span><span class="muted" style="font-size:9.5px">2 Des</span></div><div class="focus-item"><span class="cb"></span><span class="t">Retro sprint</span><span class="muted" style="font-size:9.5px">5 Des</span></div></div>
+  </div>
+</section>
+<div class="today-grid">
+  <section class="panel">
+    <div class="panel-head"><div><p class="eyebrow">Daily note</p><h2 class="h2" style="margin-top:4px">30 November</h2></div><button class="btn btn-sm">Template</button></div>
+    <div class="note-lines">
+      <p><b>Agenda</b></p><p>• 09.30 review sprint board</p><p>• 13.00 riset fitur local-first</p><p>• 16.00 backup + cleanup inbox</p>
+      <p><b>Catatan cepat</b></p><p>Ide: recurring task jangan masuk Inbox kalau sudah punya project default.</p>
+    </div>
+    <div class="linked"><span>Terhubung:</span><span class="chip tag-neutral">Update sprint board</span><span class="chip tag-neutral">Backup workspace</span></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><div><p class="eyebrow">Ritme</p><h2 class="h2" style="margin-top:4px">Minggu ini</h2></div></div>
+    <div class="weekbars"><div><span>Sen</span><i style="height:117px"></i></div><div><span>Sel</span><i style="height:63px"></i></div><div><span>Rab</span><i style="height:90px"></i></div><div><span>Kam</span><i style="height:51px"></i></div><div><span>Jum</span><i style="height:105px"></i></div><div><span>Sab</span><i style="height:24px"></i></div><div><span>Min</span><i style="height:18px"></i></div></div>
+    <p class="muted" style="font-size:11px;line-height:1.6">Fokus terbaik pagi hari. Recurring task otomatis muncul di Today, bukan menambah noise di Inbox.</p>
+  </section>
+</div>
+</main></div></body></html>

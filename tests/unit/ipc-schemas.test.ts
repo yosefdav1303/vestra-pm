@@ -68,6 +68,8 @@ describe("taskSchema", () => {
     sprint_id: null,
     needs_triage: false,
     updated_at: 1_700_000_100,
+    due_at: 1_700_086_400,
+    recurrence: "weekly",
   };
 
   it("memetakan relasi dan status task", () => {
@@ -83,6 +85,8 @@ describe("taskSchema", () => {
       sprintId: null,
       needsTriage: false,
       updatedAt: 1_700_000_100,
+      dueAt: 1_700_086_400,
+      recurrence: "weekly",
     });
   });
 

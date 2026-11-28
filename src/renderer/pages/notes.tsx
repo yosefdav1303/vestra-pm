@@ -2,6 +2,7 @@ import {
   Archive,
   FilePlus2,
   Filter,
+  Link2,
   Loader2,
   Plus,
   Search,
@@ -27,14 +28,17 @@ import {
   useConvertNoteToTask,
   useCreateNote,
   useDeleteNote,
+  useLinkNoteTask,
+  useNoteBacklinks,
   useNotes,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
+import { useTasks } from "@/renderer/hooks/use-tasks";
 import { formatRelative } from "@/renderer/lib/format";
 import type { Note } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
 
-const folders = ["Work", "Personal", "Research", "Inbox"];
+const folders = ["Work", "Personal", "Research", "Inbox", "Daily"];
 
 export function NotesPage() {
   const notes = useNotes();
@@ -43,12 +47,16 @@ export function NotesPage() {
   const archiveNote = useArchiveNote();
   const deleteNote = useDeleteNote();
   const convert = useConvertNoteToTask();
+  const tasks = useTasks();
+  const linkTask = useLinkNoteTask();
   const [params, setParams] = useSearchParams();
+  const [linkTaskId, setLinkTaskId] = useState("none");
 
   const [term, setTerm] = useState("");
   const [folder, setFolder] = useState("all");
   const activeId = Number(params.get("note") ?? 0);
   const [draft, setDraft] = useState<Note | null>(null);
+  const backlinks = useNoteBacklinks(draft?.id ?? 0);
 
   const visible = useMemo(() => {
     const needle = term.trim().toLowerCase();
@@ -373,6 +381,106 @@ export function NotesPage() {
                         #{tag}
                       </span>
                     ))}
+                </div>
+              ) : null}
+
+              {draft.id ? (
+                <div className="grid gap-3 border-t border-border/60 pt-3 lg:grid-cols-2">
+                  <section>
+                    <div className="mb-2 flex items-center gap-2">
+                      <Link2 className="size-3.5 text-muted-foreground" />
+                      <h3 className="text-sm font-extrabold">Linked tasks</h3>
+                    </div>
+                    <div className="grid gap-1.5">
+                      {(backlinks.data?.tasks ?? []).length === 0 ? (
+                        <p className="rounded-lg border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground">
+                          Belum ada task yang terhubung.
+                        </p>
+                      ) : (
+                        backlinks.data?.tasks.map((task) => (
+                          <div
+                            key={task.id}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-secondary/50 px-2.5 py-2"
+                          >
+                            <span className="min-w-0 truncate text-xs font-bold">
+                              {task.title}
+                            </span>
+                            <Badge
+                              variant="outline"
+                              className="h-5 shrink-0 text-xs"
+                            >
+                              {task.status.replace("_", " ")}
+                            </Badge>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                    <div className="mt-2 flex gap-1.5">
+                      <Select value={linkTaskId} onValueChange={setLinkTaskId}>
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue placeholder="Pilih task" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Pilih task</SelectItem>
+                          {(tasks.data ?? [])
+                            .filter((task) => task.status !== "cancelled")
+                            .map((task) => (
+                              <SelectItem key={task.id} value={String(task.id)}>
+                                {task.title} · {task.status.replace("_", " ")}
+                                {task.dueAt
+                                  ? ` · ${new Date(task.dueAt * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}`
+                                  : ""}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 shrink-0 text-xs"
+                        disabled={linkTaskId === "none" || linkTask.isPending}
+                        onClick={() => {
+                          linkTask.mutate({
+                            noteId: draft.id,
+                            taskId: Number(linkTaskId),
+                          });
+                          setLinkTaskId("none");
+                        }}
+                      >
+                        Hubungkan
+                      </Button>
+                    </div>
+                  </section>
+
+                  <section>
+                    <div className="mb-2 flex items-center gap-2">
+                      <Search className="size-3.5 text-muted-foreground" />
+                      <h3 className="text-sm font-extrabold">Backlinks</h3>
+                    </div>
+                    {(backlinks.data?.notes ?? []).length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground">
+                        Belum ada note lain yang menyebut judul note ini.
+                      </p>
+                    ) : (
+                      <div className="grid gap-1.5">
+                        {backlinks.data?.notes.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => select(item)}
+                            className="rounded-lg bg-secondary/50 px-2.5 py-2 text-left transition-colors hover:bg-secondary"
+                          >
+                            <span className="block truncate text-xs font-bold">
+                              {item.title}
+                            </span>
+                            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                              {item.body.slice(0, 90)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </section>
                 </div>
               ) : null}
             </div>

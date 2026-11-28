@@ -11,6 +11,7 @@ import {
   setTaskStatus,
   type TaskInput,
   triageTask,
+  updateTaskSchedule,
 } from "@/renderer/lib/ipc/tasks";
 import { queryKeys } from "@/renderer/lib/query/keys";
 
@@ -117,6 +118,26 @@ export function useRestoreTask() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success("Task dipulihkan");
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useUpdateTaskSchedule() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      dueAt,
+      recurrence,
+    }: {
+      id: number;
+      dueAt: number | null;
+      recurrence: "none" | "daily" | "weekly";
+    }) => updateTaskSchedule(id, dueAt, recurrence),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
     },
     onError: (error) => toast.error(error.message),
   });

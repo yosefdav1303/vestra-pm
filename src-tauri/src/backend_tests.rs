@@ -135,7 +135,7 @@ fn bootstrap_membuat_workspace_dengan_skema_terbaru() {
         .as_str()
         .unwrap()
         .ends_with("workspace.db"));
-    assert!(status["has_provider"].as_bool().unwrap() == false);
+    assert!(!status["has_provider"].as_bool().unwrap());
 
     let folders: Vec<&str> = status["folders"]
         .as_array()
@@ -572,4 +572,167 @@ fn register_file_asset_menyalin_file_ke_dalam_workspace() {
     let relative = asset["relative_path"].as_str().unwrap();
     assert!(relative.starts_with("Files/"));
     assert!(harness.root.join(relative).exists());
+}
+
+#[test]
+fn task_deadline_dan_recurring_tersimpan_lalu_dibuat_ulang_saat_selesai() {
+    let harness = Harness::new();
+    let now = now_unix();
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Backup workspace", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": now, "recurrence": "daily" }),
+    );
+    assert_eq!(created["due_at"], now);
+    assert_eq!(created["recurrence"], "daily");
+
+    let id = created["id"].as_i64().unwrap();
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().any(|task| {
+        task["status"] == "todo" && task["recurrence"] == "daily" && task["due_at"] == now + 86_400
+    }));
+}
+
+#[test]
+fn update_schedule_bisa_mengubah_deadline_dan_recurring() {
+    let harness = Harness::new();
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Review board", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let id = created["id"].as_i64().unwrap();
+    let due = now_unix() + 86_400;
+    let updated = harness.ok(
+        "update_task_schedule",
+        json!({ "taskId": id, "dueAt": due, "recurrence": "weekly" }),
+    );
+    assert_eq!(updated["due_at"], due);
+    assert_eq!(updated["recurrence"], "weekly");
+}
+
+#[test]
+fn note_task_link_dan_backlinks_bisa_dibaca() {
+    let harness = Harness::new();
+    let note = harness.ok(
+        "create_note",
+        json!({ "title": "Riset onboarding", "folder": "Research", "tags": "", "body": "Konteks utama" }),
+    );
+    let note_id = note["id"].as_i64().unwrap();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Pole UI", "description": "", "priority": "high", "projectId": null, "sprintId": null }),
+    );
+    let task_id = task["id"].as_i64().unwrap();
+    harness.ok(
+        "link_note_task",
+        json!({ "noteId": note_id, "taskId": task_id }),
+    );
+    harness.ok(
+        "create_note",
+        json!({ "title": "Daily log", "folder": "Daily", "tags": "", "body": "Hari ini membahas Riset onboarding" }),
+    );
+
+    let backlinks = harness.ok("list_note_backlinks", json!({ "noteId": note_id }));
+    assert_eq!(backlinks["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(backlinks["tasks"][0]["id"], task_id);
+    assert_eq!(backlinks["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(backlinks["notes"][0]["title"], "Daily log");
+}
+
+#[test]
+fn daily_note_idempotent_untuk_tanggal_yang_sama() {
+    let harness = Harness::new();
+    let first = harness.ok(
+        "get_or_create_daily_note",
+        json!({ "dateKey": "2026-11-30", "title": "30 November 2026" }),
+    );
+    let second = harness.ok(
+        "get_or_create_daily_note",
+        json!({ "dateKey": "2026-11-30", "title": "30 November 2026" }),
+    );
+    assert_eq!(first["id"], second["id"]);
+    assert_eq!(first["folder"], "Daily");
+    assert_eq!(first["tags"], "daily:2026-11-30");
+    assert_eq!(
+        harness
+            .ok("list_notes", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn recurring_tidak_menduplikasi_saat_done_diulang_dan_membawa_link_note() {
+    let harness = Harness::new();
+    let note = harness.ok(
+        "create_note",
+        json!({ "title": "Konteks backup", "folder": "Work", "tags": "", "body": "isi" }),
+    );
+    let note_id = note["id"].as_i64().unwrap();
+    let now = now_unix();
+    let created = harness.ok(
+        "create_task",
+        json!({ "title": "Backup terjadwal", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": now, "recurrence": "daily" }),
+    );
+    let task_id = created["id"].as_i64().unwrap();
+    harness.ok(
+        "link_note_task",
+        json!({ "noteId": note_id, "taskId": task_id }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "done" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task_id, "nextStatus": "done" }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    assert_eq!(tasks.as_array().unwrap().len(), 2);
+    let backlinks = harness.ok("list_note_backlinks", json!({ "noteId": note_id }));
+    assert_eq!(backlinks["tasks"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn recurring_mingguan_dan_overdue_dijadwalkan_ke_masa_depan() {
+    let harness = Harness::new();
+    let overdue = now_unix() - (3 * 86_400);
+    let daily = harness.ok(
+        "create_task",
+        json!({ "title": "Daily overdue", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": overdue, "recurrence": "daily" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": daily["id"], "nextStatus": "done" }),
+    );
+    let now = now_unix();
+    let weekly = harness.ok(
+        "create_task",
+        json!({ "title": "Weekly review", "description": "", "priority": "medium", "projectId": null, "sprintId": null, "dueAt": now, "recurrence": "weekly" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": weekly["id"], "nextStatus": "done" }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    let next_daily = tasks
+        .iter()
+        .find(|task| task["title"] == "Daily overdue" && task["status"] == "todo")
+        .expect("next daily occurrence");
+    assert!(next_daily["due_at"].as_i64().unwrap() > now_unix());
+    let next_weekly = tasks
+        .iter()
+        .find(|task| task["title"] == "Weekly review" && task["status"] == "todo")
+        .expect("next weekly occurrence");
+    assert_eq!(next_weekly["due_at"], now + 604_800);
 }

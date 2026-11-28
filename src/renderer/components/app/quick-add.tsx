@@ -1,5 +1,6 @@
 import { FileUp, Loader2, NotebookPen, SquareCheckBig } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/renderer/components/ui/button";
 import {
   Dialog,
@@ -34,6 +35,16 @@ import { useUiStore } from "@/renderer/stores/ui-store";
 
 const noteFolders = ["Work", "Personal", "Research", "Inbox"];
 
+function validTaskDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return false;
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}` === value;
+}
+
 export function QuickAdd() {
   const open = useUiStore((state) => state.quickAddOpen);
   const close = useUiStore((state) => state.closeQuickAdd);
@@ -59,6 +70,8 @@ export function QuickAdd() {
     priority: "medium",
     projectId: "none",
     sprintId: "none",
+    dueDate: "",
+    recurrence: "none",
   });
   const [fileFolder, setFileFolder] = useState("Files");
   const [uploading, setUploading] = useState(false);
@@ -78,6 +91,8 @@ export function QuickAdd() {
       priority: "medium",
       projectId: "none",
       sprintId: "none",
+      dueDate: "",
+      recurrence: "none",
     });
     setFileFolder("Files");
   }, [open, taskDraft]);
@@ -95,12 +110,20 @@ export function QuickAdd() {
 
   const submitTask = async () => {
     if (!task.title.trim()) return;
+    if (task.dueDate && !validTaskDate(task.dueDate)) {
+      toast.error("Format deadline harus tanggal valid YYYY-MM-DD");
+      return;
+    }
     await createTask.mutateAsync({
       title: task.title.trim(),
       description: task.description.trim(),
       priority: task.priority,
       projectId: task.projectId === "none" ? null : Number(task.projectId),
       sprintId: task.sprintId === "none" ? null : Number(task.sprintId),
+      dueAt: task.dueDate
+        ? Math.floor(new Date(`${task.dueDate}T12:00:00`).getTime() / 1000)
+        : null,
+      recurrence: task.recurrence as "none" | "daily" | "weekly",
     });
     close();
   };
@@ -309,6 +332,42 @@ export function QuickAdd() {
                 </Select>
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="qa-task-due">Deadline</Label>
+                <Input
+                  id="qa-task-due"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="YYYY-MM-DD"
+                  value={task.dueDate}
+                  onChange={(event) =>
+                    setTask({ ...task, dueDate: event.target.value })
+                  }
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="qa-task-recurrence">Recurring</Label>
+                <Select
+                  value={task.recurrence}
+                  onValueChange={(value) =>
+                    setTask({ ...task, recurrence: value })
+                  }
+                >
+                  <SelectTrigger id="qa-task-recurrence">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Tidak berulang</SelectItem>
+                    <SelectItem value="daily">Harian</SelectItem>
+                    <SelectItem value="weekly">Mingguan</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Deadline memakai format tanggal ISO, contoh 2026-12-01.
+            </p>
             <div className="grid gap-1.5">
               <Label htmlFor="qa-task-description">Deskripsi</Label>
               <Textarea

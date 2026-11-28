@@ -1,6 +1,7 @@
 import {
   Archive,
   Briefcase,
+  CalendarDays,
   Compass,
   FolderOpen,
   Inbox,
@@ -20,10 +21,11 @@ export type NavItem = {
 };
 
 export const navItems: NavItem[] = [
+  { to: "/today", label: "Today", icon: LayoutDashboard, group: "workspace" },
   {
-    to: "/overview",
-    label: "Overview",
-    icon: LayoutDashboard,
+    to: "/calendar",
+    label: "Calendar",
+    icon: CalendarDays,
     group: "workspace",
   },
   { to: "/inbox", label: "Inbox", icon: Inbox, group: "workspace" },
@@ -44,6 +46,8 @@ export const navGroups: Array<{ id: NavItem["group"]; label: string }> = [
 ];
 
 export const pageTitles: Record<string, string> = {
+  "/today": "Today",
+  "/calendar": "Calendar",
   "/overview": "Overview",
   "/notes": "Notes",
   "/scrum": "Board",

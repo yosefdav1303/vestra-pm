@@ -404,6 +404,22 @@ export function ScrumPage() {
                                 {project.name}
                               </span>
                             ) : null}
+                            {task.dueAt ? (
+                              <span className="rounded-full bg-amber-500/10 px-1.5 py-0.5 text-xs font-bold text-amber-300">
+                                {new Date(task.dueAt * 1000).toLocaleDateString(
+                                  "id-ID",
+                                  {
+                                    day: "numeric",
+                                    month: "short",
+                                  },
+                                )}
+                              </span>
+                            ) : null}
+                            {task.recurrence !== "none" ? (
+                              <span className="rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-xs font-bold text-emerald-300">
+                                ↻ {task.recurrence}
+                              </span>
+                            ) : null}
                           </div>
 
                           <div className="mt-2 flex items-center gap-1 border-t border-border/40 pt-1.5">

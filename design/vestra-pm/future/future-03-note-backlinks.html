@@ -1,0 +1,56 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><link rel="stylesheet" href="../base.css"><title>Future Notes</title><style>
+.note-layout{display:grid;grid-template-columns:220px 1fr 250px;gap:12px;flex:1;min-height:0}.list-panel,.backlinks,.editor{border:1px solid var(--border);border-radius:12px;background:color-mix(in oklab,var(--card) 38%,transparent);padding:13px;min-height:0}.searchbox{border:1px solid var(--border);border-radius:8px;padding:8px 9px;font-size:11px;color:var(--muted-foreground);margin-bottom:10px}.note-row{padding:9px 7px;border-radius:8px}.note-row.active{background:var(--secondary)}.note-row b{display:block;font-size:11.5px}.note-row span{font-size:9.5px;color:var(--muted-foreground)}.template-box{border-top:1px solid var(--border);margin-top:12px;padding-top:11px;display:grid;gap:7px;font-size:10.5px;color:var(--muted-foreground)}.editor{padding:18px 22px;overflow:hidden}.editor-head{display:flex;justify-content:space-between;margin-bottom:16px}.editor h2{font-size:24px;margin:0 0 14px}.editor p{font-size:12.5px;line-height:1.75;color:oklch(.88 0 0);max-width:72ch}.editor mark{background:oklch(.79 .16 84/20%);color:var(--due-today-fg);border-radius:4px;padding:1px 4px}.mention{display:flex;align-items:center;gap:9px;border:1px solid var(--border);border-radius:10px;background:color-mix(in oklab,var(--secondary) 35%,transparent);padding:9px 10px;margin-top:9px}.mention b{font-size:11.5px;display:block}.mention small{font-size:9.5px;color:var(--muted-foreground)}.mention div{flex:1}.backlink{padding:9px 0;border-bottom:1px solid var(--border)}.backlink b{display:block;font-size:11px}.backlink span{font-size:10px;color:var(--muted-foreground)}.stripe{border-top:1px solid var(--border);margin:12px 0}.linked-task{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)}.linked-task b{font-size:11px;display:block}.linked-task small{font-size:9.5px;color:var(--muted-foreground)}
+</style></head><body><div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Workspace lokal</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item TODAY"><span>▦</span> Today <span class="nav-dot"></span></div>
+      <div class="nav-item active"><span>▤</span> Notes</div>
+      <div class="nav-item BOARD"><span>◫</span> Board</div>
+      <div class="nav-item CAL"><span>◷</span> Calendar</div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+<main class="main">
+<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+  <div><p class="eyebrow">Notes</p><h1 class="h1 display">Knowledge base</h1><p class="muted" style="font-size:12px;margin:6px 0 0">Note, task, dan keputusan saling terhubung.</p></div>
+  <div style="display:flex;gap:8px"><button class="btn btn-sm">Template</button><button class="btn btn-sm btn-primary">＋ Note</button></div>
+</div>
+<div class="note-layout">
+  <aside class="list-panel">
+    <div class="searchbox">⌕ Cari note…</div>
+    <div class="note-row active"><b>Riset onboarding v2</b><span>3 backlink · 2 task</span></div>
+    <div class="note-row"><b>Retro Sprint 11</b><span>1 backlink</span></div>
+    <div class="note-row"><b>Ide recurring task</b><span>daily note</span></div>
+    <div class="note-row"><b>Catatan assistant</b><span>AI sources</span></div>
+    <div class="template-box"><p class="eyebrow">Template</p><span>Meeting note</span><span>Decision log</span><span>Bug report</span></div>
+  </aside>
+  <article class="editor">
+    <div class="editor-head"><span class="chip tag-neutral">Research</span><span class="muted" style="font-size:10.5px">tersimpan lokal · 2 menit lalu</span></div>
+    <h2 class="display">Riset onboarding v2</h2>
+    <p>Insight utama: pengguna tidak butuh database kompleks di awal. Mereka butuh <mark>quick capture</mark>, konteks yang terlihat, dan tugas berikutnya yang jelas.</p>
+    <p>Keputusan: prioritaskan <mark>backlink note-task</mark>, calendar sederhana, dan recurring task sebelum automation berat.</p>
+    <div class="mention"><span>↳</span><div><b>Task terkait: Pole UI calendar</b><small>due 2 Des · Sprint UX-1</small></div><span class="chip prio-high">high</span></div>
+    <div class="mention"><span>↳</span><div><b>Task terkait: Implement recurring task</b><small>unscheduled</small></div><span class="chip prio-medium">medium</span></div>
+  </article>
+  <aside class="backlinks">
+    <p class="eyebrow">Backlinks</p><h2 class="h2" style="margin:4px 0 10px">3 referensi</h2>
+    <div class="backlink"><b>Daily note 30 Nov</b><span>“Ide recurring jangan masuk Inbox…”</span></div>
+    <div class="backlink"><b>Retro Sprint 11</b><span>“User tersesat setelah quick add…”</span></div>
+    <div class="backlink"><b>AI Assistant answer</b><span>2 sumber dipakai</span></div>
+    <div class="stripe"></div>
+    <p class="eyebrow">Linked tasks</p>
+    <div class="linked-task"><span class="dot dot-prog"></span><div><b>Pole UI calendar</b><small>in progress</small></div></div>
+    <div class="linked-task"><span class="dot dot-todo"></span><div><b>Implement recurring</b><small>todo</small></div></div>
+    <button class="btn btn-sm" style="width:100%;margin-top:12px">Convert selected text → task</button>
+  </aside>
+</div>
+</main></div></body></html>
