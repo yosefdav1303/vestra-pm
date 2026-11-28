@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+<title>05 Command Palette</title>
+<style>
+  .overlay {
+    position:fixed; inset:0; background:oklch(0 0 0 / 62%); backdrop-filter:blur(3px);
+    display:flex; align-items:flex-start; justify-content:center; padding-top:88px;
+  }
+  .pal-opt { display:flex; align-items:center; gap:10px; padding:9px 14px; font-size:12px; }
+  .pal-opt.active { background:var(--secondary); }
+  .pal-opt .ic { width:18px; text-align:center; color:var(--muted-foreground); font-size:11px; }
+  .pal-opt .k { margin-left:auto; font-size:9.5px; color:var(--muted-foreground); border:1px solid var(--border); border-radius:4px; padding:1px 5px; font-weight:700; }
+</style></head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item active"><span>▦</span> Overview <span class="nav-dot"></span></div>
+      <div class="nav-item"><span>▤</span> Notes</div>
+      <div class="nav-item"><span>◫</span> Scrum</div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+      <div class="nav-item"><span>◎</span> Discover</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+
+  <main class="main">
+    <div><p class="eyebrow">Jumat, 28 November 2026</p><h1 class="h1 display">Selamat siang</h1></div>
+    <div class="focus-grid" style="opacity:.5">
+      <div class="focus-col over"><div class="focus-col-head"><span>● Terlambat</span><span>1</span></div><div class="focus-item"><span class="cb"></span><span class="t">Peta alur checkout</span></div></div>
+      <div class="focus-col today"><div class="focus-col-head"><span>● Hari ini</span><span>2</span></div><div class="focus-item"><span class="cb"></span><span class="t">Riset kompetitor</span></div></div>
+      <div class="focus-col next"><div class="focus-col-head"><span>● Berikutnya</span><span>3</span></div><div class="focus-item"><span class="cb"></span><span class="t">Analisis funnel</span></div></div>
+    </div>
+  </main>
+</div>
+
+<div class="overlay">
+  <div class="palette">
+    <div class="palette-input">
+      <span>⌕</span><span style="color:var(--foreground)">task</span><span class="caret"></span>
+      <span style="margin-left:auto;display:flex;gap:5px"><span class="kbd">esc</span></span>
+    </div>
+    <div class="palette-group">Aksi</div>
+    <div class="pal-opt active"><span class="ic">＋</span>Buat task baru<span class="k">⌘T</span></div>
+    <div class="pal-opt"><span class="ic">→</span>Pindah task ke sprint…<span class="k">⌘⇧S</span></div>
+    <div class="pal-opt"><span class="ic">✓</span>Tandai task selesai</div>
+    <div class="pal-opt"><span class="ic">◈</span>Buat epic baru</div>
+    <div class="palette-group">Task terakhir</div>
+    <div class="pal-opt"><span class="ic">●</span>Peta alur checkout — 3 skenario gagal<span class="k">TASK-142</span></div>
+    <div class="pal-opt"><span class="ic">●</span>Riset kompetitor onboarding<span class="k">TASK-139</span></div>
+    <div class="palette-group">Navigasi</div>
+    <div class="pal-opt"><span class="ic">◫</span>Buka Scrum board<span class="k">G B</span></div>
+    <div class="pal-opt"><span class="ic">▤</span>Buka Notes<span class="k">G N</span></div>
+    <div class="pal-opt"><span class="ic">▽</span>Buka Inbox<span class="k">G I</span></div>
+  </div>
+</div>
+</body></html>

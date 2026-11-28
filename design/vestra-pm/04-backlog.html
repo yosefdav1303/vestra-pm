@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+<title>04 Backlog</title>
+<style>
+  .bl-head { display:grid; grid-template-columns: 18px 78px 1fr 84px 60px 24px; gap:10px; align-items:center; padding:0 12px 7px; font-size:9px; font-weight:800; text-transform:uppercase; letter-spacing:.1em; color:var(--muted-foreground); }
+  .bl-row { display:grid; grid-template-columns: 18px 78px 1fr 84px 60px 24px; gap:10px; align-items:center; padding:11px 12px; border:1px solid var(--border); border-radius:9px; background:color-mix(in oklab,var(--card) 30%,transparent); margin-bottom:7px; }
+  .bl-row:hover { border-color:oklch(1 0 0 / 22%); background:var(--secondary); }
+  .bl-title { font-size:11.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .epic-bar { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+</style></head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item"><span>▦</span> Overview</div>
+      <div class="nav-item"><span>▤</span> Notes</div>
+      <div class="nav-item active"><span>◫</span> Scrum <span class="nav-dot"></span></div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+      <div class="nav-item"><span>◎</span> Discover</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+
+  <main class="main">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+      <div>
+        <p class="eyebrow">Team rhythm</p>
+        <h1 class="h1 display">Backlog</h1>
+        <p class="muted" style="font-size:12px;margin:5px 0 0">14 task belum masuk sprint · urut priority lalu tanggal dibuat</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <div class="tabs"><div class="tab">Board</div><div class="tab active">Backlog · 14</div></div>
+        <button class="btn btn-sm btn-primary">＋ Task</button>
+      </div>
+    </div>
+
+    <!-- epic summary -->
+    <div class="epic-bar">
+      <div class="card" style="padding:11px 13px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span style="font-size:11.5px;font-weight:800">◈ Onboarding v2</span><span class="muted" style="font-size:10px">6 task</span>
+        </div>
+        <div class="sprint-bar" style="height:6px;border-radius:999px;background:var(--secondary);overflow:hidden"><i style="display:block;height:100%;width:33%;background:var(--foreground)"></i></div>
+        <p class="muted" style="font-size:10px;margin:6px 0 0">2/6 selesai · target 8 Des</p>
+      </div>
+      <div class="card" style="padding:11px 13px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span style="font-size:11.5px;font-weight:800">◈ Checkout revamp</span><span class="muted" style="font-size:10px">4 task</span>
+        </div>
+        <div style="height:6px;border-radius:999px;background:var(--secondary);overflow:hidden"><i style="display:block;height:100%;width:75%;background:var(--foreground)"></i></div>
+        <p class="muted" style="font-size:10px;margin:6px 0 0">3/4 selesai · 1 terlambat</p>
+      </div>
+    </div>
+
+    <div class="bl-head"><span></span><span>Priority</span><span>Task</span><span>Requirement</span><span>Estimate</span><span></span></div>
+
+    <div style="overflow:hidden">
+      <div class="bl-row"><span class="grip">⣿</span><span class="chip prio-urgent">urgent</span><span class="bl-title">Migrasi data pelanggan lama</span><span class="chip tag-neutral" style="justify-self:start">REQ-021</span><span class="muted" style="font-size:10.5px">8 j</span><span class="muted">›</span></div>
+      <div class="bl-row"><span class="grip">⣿</span><span class="chip prio-high">high</span><span class="bl-title">Halaman status publik</span><span class="chip tag-neutral" style="justify-self:start">REQ-022</span><span class="muted" style="font-size:10.5px">5 j</span><span class="muted">›</span></div>
+      <div class="bl-row"><span class="grip">⣿</span><span class="chip prio-high">high</span><span class="bl-title">Notifikasi email transaksional</span><span class="chip tag-neutral" style="justify-self:start">REQ-023</span><span class="muted" style="font-size:10.5px">6 j</span><span class="muted">›</span></div>
+      <div class="bl-row"><span class="grip">⣿</span><span class="chip prio-medium">medium</span><span class="bl-title">Audit aksesibilitas form checkout</span><span class="chip tag-neutral" style="justify-self:start">REQ-024</span><span class="muted" style="font-size:10.5px">3 j</span><span class="muted">›</span></div>
+      <div class="bl-row"><span class="grip">⣿</span><span class="chip prio-medium">medium</span><span class="bl-title">Rapikan empty state semua halaman</span><span class="muted" style="justify-self:start;font-size:10.5px">tanpa req</span><span class="muted" style="font-size:10.5px">2 j</span><span class="muted">›</span></div>
+      <div class="bl-row" style="opacity:.6"><span class="grip">⣿</span><span class="chip prio-low">low</span><span class="bl-title">Eksplorasi tema terang</span><span class="muted" style="justify-self:start;font-size:10.5px">tanpa req</span><span class="muted" style="font-size:10.5px">—</span><span class="muted">›</span></div>
+      <div class="bl-row" style="opacity:.6"><span class="grip">⣿</span><span class="chip prio-low">low</span><span class="bl-title">Dokumentasi alur backup</span><span class="muted" style="justify-self:start;font-size:10.5px">tanpa req</span><span class="muted" style="font-size:10.5px">1 j</span><span class="muted">›</span></div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--muted-foreground);border:1px solid var(--border);border-radius:9px;padding:8px 12px;background:color-mix(in oklab,var(--card) 30%,transparent);margin-top:auto">
+      <span style="font-weight:800;color:var(--foreground)">Tarik baris ke tab Board</span>
+      <span>untuk memasukkan task ke sprint aktif (Sprint 12). Kolom Requirement hanya muncul jika project punya REQ.</span>
+    </div>
+  </main>
+</div>
+</body></html>

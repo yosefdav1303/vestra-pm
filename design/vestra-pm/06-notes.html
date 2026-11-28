@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+<title>06 Notes</title>
+<style>
+  .nrow-item { padding:8px 9px; border-radius:8px; }
+  .nrow-item.active { background:var(--secondary); }
+  .sec-label { color:var(--muted-foreground); font-weight:700; font-size:11px; margin-bottom:2px; }
+</style></head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item"><span>▦</span> Overview</div>
+      <div class="nav-item active"><span>▤</span> Notes <span class="nav-dot"></span></div>
+      <div class="nav-item"><span>◫</span> Scrum</div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+      <div class="nav-item"><span>◎</span> Discover</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+
+  <main class="main">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+      <div><p class="eyebrow">Knowledge base</p><h1 class="h1 display">Notes</h1></div>
+      <div style="display:flex;gap:8px"><button class="btn btn-sm">⚡ Quick add</button><button class="btn btn-sm btn-primary">＋ Note baru</button></div>
+    </div>
+
+    <div class="notes-split">
+      <div class="notes-list">
+        <div style="position:relative;margin-bottom:8px">
+          <button class="btn btn-sm" style="width:100%;justify-content:space-between">＋ Note baru <span>▾</span></button>
+          <div class="tmpl-menu">
+            <div class="tmpl-opt">▢ Blank</div>
+            <div class="tmpl-opt on">⚖ Decision</div>
+            <div class="tmpl-opt">⚠ Risk</div>
+            <div class="tmpl-opt">◷ Meeting</div>
+            <div class="tmpl-opt">◎ Discovery brief</div>
+          </div>
+        </div>
+        <div class="nrow-item active"><div style="font-size:11.5px;font-weight:700">Keputusan: pricing tier</div><div class="muted" style="font-size:9.5px;margin-top:2px">Decision · 2 jam lalu</div></div>
+        <div class="nrow-item"><div style="font-size:11.5px;font-weight:700">Risiko keterlambatan API</div><div class="muted" style="font-size:9.5px;margin-top:2px">Risk · kemarin</div></div>
+        <div class="nrow-item"><div style="font-size:11.5px;font-weight:700">Sync dengan legal</div><div class="muted" style="font-size:9.5px;margin-top:2px">Meeting · 26 Nov</div></div>
+        <div class="nrow-item"><div style="font-size:11.5px;font-weight:700">Brief onboarding v2</div><div class="muted" style="font-size:9.5px;margin-top:2px">Discovery · 24 Nov</div></div>
+        <div class="nrow-item"><div style="font-size:11.5px;font-weight:700">Catatan wawancara #5</div><div class="muted" style="font-size:9.5px;margin-top:2px">Research · 22 Nov</div></div>
+      </div>
+
+      <div class="notes-editor">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="chip tag-neutral">Decision</span>
+          <span class="muted" style="font-size:10px">#42</span>
+          <span class="muted" style="font-size:10px">· Diperbarui 2 jam lalu</span>
+          <div style="margin-left:auto;display:flex;gap:6px"><button class="btn btn-sm">☑ Jadi task</button><button class="btn btn-sm">⌸ Arsip</button></div>
+        </div>
+
+        <div class="display" style="font-size:22px;font-weight:800;letter-spacing:-.01em">Keputusan: pricing tier</div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="field"><label>Folder</label><div class="inputbox">Work <span style="margin-left:auto" class="muted">▾</span></div></div>
+          <div class="field"><label>Tags</label><div class="inputbox">pricing, strategy</div></div>
+        </div>
+
+        <div class="editor-body">
+          <div class="sec-label">Konteks:</div>
+          Dua tier diusulkan: Basic $10 dan Business $16. Data awal menunjukkan 70% pengguna butuh fitur Business.
+          <br><br>
+          <div class="sec-label">Opsi yang dipertimbangkan:</div>
+          1. Dua tier — margin lebih baik, tapi onboarding lebih rumit<br>
+          2. Satu tier — lebih sederhana, margin lebih tipis
+          <br><br>
+          <div class="sec-label">Keputusan:</div>
+          <span style="border-left:2px solid var(--ok);padding-left:9px;display:inline-block">Mulai dengan satu tier $12, evaluasi setelah 90 hari.</span>
+          <br><br>
+          <div class="sec-label">Konsekuensi:</div>
+          Perlu revisit pricing page dan materi sales sebelum rilis.
+          <br><br>
+          <div class="sec-label">Pemilik:</div>
+          Andi
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="save-ind"><span class="pulse-dot"></span> tersimpan 14:32 <span class="muted" style="margin-left:6px">autosave 800ms</span></span>
+          <div style="display:flex;gap:6px;align-items:center"><span class="kbd">⌘S</span><button class="btn btn-primary btn-sm">Simpan</button></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body></html>

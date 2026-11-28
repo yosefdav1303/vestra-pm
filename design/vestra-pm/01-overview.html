@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+<title>01 Overview</title>
+<style>
+  .kpi { display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; }
+  .kpi-card { border: 1px solid var(--border); border-radius: 10px; background: color-mix(in oklab,var(--card) 40%,transparent); padding: 12px 14px; }
+  .kpi-num { font-size: 24px; font-weight: 800; line-height: 1; }
+  .kpi-lab { font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; color: var(--muted-foreground); margin-top: 7px; display: block; }
+  .row2 { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 12px; flex: 1; min-height: 0; }
+  .panel { border: 1px solid var(--border); border-radius: 10px; background: color-mix(in oklab,var(--card) 40%,transparent); padding: 13px 14px; display: flex; flex-direction: column; min-height: 0; }
+  .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .nrow { display: flex; align-items: flex-start; gap: 8px; padding: 7px 6px; border-radius: 8px; }
+  .nrow:hover { background: var(--secondary); }
+  .sprint-bar { height: 6px; border-radius: 999px; background: var(--secondary); overflow: hidden; margin-top: 6px; }
+  .sprint-bar i { display: block; height: 100%; background: var(--foreground); }
+</style></head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item active"><span>▦</span> Overview <span class="nav-dot"></span></div>
+      <div class="nav-item"><span>▤</span> Notes</div>
+      <div class="nav-item"><span>◫</span> Scrum</div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+      <div class="nav-item"><span>◎</span> Discover</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+
+  <main class="main">
+    <!-- header -->
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+      <div>
+        <p class="eyebrow">Jumat, 28 November 2026</p>
+        <h1 class="h1 display">Selamat siang</h1>
+        <p class="muted" style="font-size:12px;margin:6px 0 0">3 tugas hari ini · 1 terlambat · fokus 64%</p>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-sm">⚡ Quick add</button>
+        <button class="btn btn-sm btn-primary">＋ Task</button>
+      </div>
+    </div>
+
+    <!-- KPI -->
+    <div class="kpi">
+      <div class="kpi-card"><div class="kpi-num display">14</div><span class="kpi-lab">Notes</span></div>
+      <div class="kpi-card"><div class="kpi-num display">9</div><span class="kpi-lab">Task terbuka</span></div>
+      <div class="kpi-card"><div class="kpi-num display" style="color:var(--due-over-fg)">1</div><span class="kpi-lab">Terlambat</span></div>
+      <div class="kpi-card"><div class="kpi-num display">3</div><span class="kpi-lab">Perlu triage</span></div>
+    </div>
+
+    <!-- FOKUS HARI INI -->
+    <section class="panel" style="flex:0 0 auto">
+      <div class="panel-head">
+        <div><p class="eyebrow">Fokus hari ini</p><h2 class="h2" style="margin-top:4px">Yang benar-benar perlu dikerjakan</h2></div>
+        <span class="muted" style="font-size:10.5px">berbasis due date</span>
+      </div>
+      <div class="focus-grid">
+        <div class="focus-col over">
+          <div class="focus-col-head"><span>● Terlambat</span><span>1</span></div>
+          <div class="focus-item"><span class="cb"></span><span class="t">Peta alur checkout — 3 skenario gagal</span></div>
+          <div style="font-size:9.5px;color:var(--due-over-fg);padding-left:23px">terlambat 2 hari · Andi</div>
+        </div>
+        <div class="focus-col today">
+          <div class="focus-col-head"><span>● Hari ini</span><span>2</span></div>
+          <div class="focus-item"><span class="cb"></span><span class="t">Riset kompetitor onboarding</span><span class="chip prio-high" style="height:16px;font-size:8.5px">high</span></div>
+          <div class="focus-item"><span class="cb"></span><span class="t">Review user story REQ-014</span><span class="chip prio-medium" style="height:16px;font-size:8.5px">med</span></div>
+        </div>
+        <div class="focus-col next">
+          <div class="focus-col-head"><span>● Berikutnya</span><span>3</span></div>
+          <div class="focus-item"><span class="cb"></span><span class="t">Analisis funnel signup</span><span class="muted" style="font-size:9.5px">12</span></div>
+          <div class="focus-item"><span class="cb"></span><span class="t">Draft discovery brief</span><span class="muted" style="font-size:9.5px">14</span></div>
+          <div class="focus-item"><span class="cb"></span><span class="t">Definisikan metric Q1</span><span class="muted" style="font-size:9.5px">18</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ROW 2 -->
+    <div class="row2">
+      <div class="panel">
+        <div class="panel-head"><div><p class="eyebrow">Knowledge base</p><h2 class="h2" style="margin-top:4px">Notes terbaru</h2></div><button class="btn btn-sm">Semua ↗</button></div>
+        <div style="display:grid;gap:1px">
+          <div class="nrow"><div style="flex:1;min-width:0"><div style="font-size:11.5px;font-weight:700">Keputusan: pricing tier</div><div style="display:flex;gap:6px;align-items:center;margin-top:3px"><span class="chip tag-neutral" style="height:16px;font-size:8.5px">Decision</span><span class="muted" style="font-size:10px">Dua tier diusulkan, evaluasi 90 hari…</span></div></div><span class="muted" style="font-size:9.5px;flex-shrink:0">2 jam</span></div>
+          <div class="nrow"><div style="flex:1;min-width:0"><div style="font-size:11.5px;font-weight:700">Risiko keterlambatan API</div><div style="display:flex;gap:6px;align-items:center;margin-top:3px"><span class="chip tag-neutral" style="height:16px;font-size:8.5px">Risk</span><span class="muted" style="font-size:10px">Vendor belum konfirmasi jadwal…</span></div></div><span class="muted" style="font-size:9.5px;flex-shrink:0">kemarin</span></div>
+          <div class="nrow"><div style="flex:1;min-width:0"><div style="font-size:11.5px;font-weight:700">Sync dengan legal</div><div style="display:flex;gap:6px;align-items:center;margin-top:3px"><span class="chip tag-neutral" style="height:16px;font-size:8.5px">Meeting</span><span class="muted" style="font-size:10px">Poin terbuka soal data retention…</span></div></div><span class="muted" style="font-size:9.5px;flex-shrink:0">26 Nov</span></div>
+          <div class="nrow"><div style="flex:1;min-width:0"><div style="font-size:11.5px;font-weight:700">Brief onboarding v2</div><div style="display:flex;gap:6px;align-items:center;margin-top:3px"><span class="chip tag-neutral" style="height:16px;font-size:8.5px">Discovery</span><span class="muted" style="font-size:10px">5 wawancara, 3 pola berulang…</span></div></div><span class="muted" style="font-size:9.5px;flex-shrink:0">24 Nov</span></div>
+          <div class="nrow"><div style="flex:1;min-width:0"><div style="font-size:11.5px;font-weight:700">Catatan wawancara #5</div><div style="display:flex;gap:6px;align-items:center;margin-top:3px"><span class="chip tag-neutral" style="height:16px;font-size:8.5px">Research</span><span class="muted" style="font-size:10px">Kebiasaan kerja pagi vs sore…</span></div></div><span class="muted" style="font-size:9.5px;flex-shrink:0">22 Nov</span></div>
+          <div class="nrow"><div style="flex:1;min-width:0"><div style="font-size:11.5px;font-weight:700">Retro Sprint 11</div><div style="display:flex;gap:6px;align-items:center;margin-top:3px"><span class="chip tag-neutral" style="height:16px;font-size:8.5px">Meeting</span><span class="muted" style="font-size:10px">Tiga perbaikan proses disepakati…</span></div></div><span class="muted" style="font-size:9.5px;flex-shrink:0">20 Nov</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><div><p class="eyebrow">Team rhythm</p><h2 class="h2" style="margin-top:4px">Sprint</h2></div><button class="btn btn-sm">Board</button></div>
+        <div style="display:grid;gap:14px">
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700"><span>Sprint 12</span><span class="muted">62%</span></div>
+            <div class="sprint-bar"><i style="width:62%"></i></div>
+            <p class="muted" style="font-size:10px;margin:5px 0 0">9/14 task · onboarding lebih cepat</p>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700"><span>Sprint 11</span><span class="muted">100%</span></div>
+            <div class="sprint-bar"><i style="width:100%"></i></div>
+            <p class="muted" style="font-size:10px;margin:5px 0 0">12/12 task · fondasi billing</p>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700"><span>Backlog</span><span class="muted">14</span></div>
+            <div class="sprint-bar"><i style="width:18%"></i></div>
+            <p class="muted" style="font-size:10px;margin:5px 0 0">belum masuk sprint</p>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700"><span>Epic aktif</span><span class="muted">2</span></div>
+            <div class="sprint-bar"><i style="width:45%"></i></div>
+            <p class="muted" style="font-size:10px;margin:5px 0 0">Onboarding v2 · Checkout revamp</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><div><p class="eyebrow">Terhubung</p><h2 class="h2" style="margin-top:4px">Assistant</h2></div><span style="font-size:14px">✦</span></div>
+        <p class="muted" style="font-size:11.5px;line-height:1.6;margin:0">3 project · 3 item menunggu konteks. Assistant hanya menjawab dari sumber yang bisa dibuka.</p>
+        <button class="btn btn-primary btn-sm" style="margin-top:12px;width:100%;justify-content:center">Tanya assistant</button>
+        <div style="border-top:1px solid var(--border);margin-top:14px;padding-top:12px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px"><span class="eyebrow">File terbaru</span><span style="font-size:10px">Semua</span></div>
+          <div style="display:grid;gap:6px;font-size:11px">
+            <div style="display:flex;align-items:center;gap:7px"><span class="muted">▤</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">discovery-brief.pdf</span><span class="muted" style="font-size:9.5px">1.2 MB</span></div>
+            <div style="display:flex;align-items:center;gap:7px"><span class="muted">▤</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">wawancara-notes.md</span><span class="muted" style="font-size:9.5px">14 KB</span></div>
+            <div style="display:flex;align-items:center;gap:7px"><span class="muted">▤</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">metric-q1.xlsx</span><span class="muted" style="font-size:9.5px">88 KB</span></div>
+          </div>
+        </div>
+        <div style="border-top:1px solid var(--border);margin-top:12px;padding-top:11px">
+          <div class="eyebrow" style="margin-bottom:7px">Aktivitas hari ini</div>
+          <div style="display:grid;gap:6px;font-size:10.5px" class="muted">
+            <div style="display:flex;gap:6px"><span style="color:var(--ok)">✓</span><span style="flex:1">Wawancara 5 pengguna selesai</span><span style="font-size:9.5px">09:15</span></div>
+            <div style="display:flex;gap:6px"><span style="color:var(--ok)">✓</span><span style="flex:1">Susun pertanyaan riset selesai</span><span style="font-size:9.5px">08:40</span></div>
+            <div style="display:flex;gap:6px"><span style="color:var(--due-over-fg)">●</span><span style="flex:1">Checkout revamp terlambat 2 hari</span><span style="font-size:9.5px">—</span></div>
+            <div style="display:flex;gap:6px"><span style="color:var(--prio-medium-fg)">●</span><span style="flex:1">REQ-014 direview Sari</span><span style="font-size:9.5px">11:02</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body></html>

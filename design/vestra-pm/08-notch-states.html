@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+<title>08 Notch — States</title>
+<style>
+  body { background:#0b0c10; }
+  .page { padding: 26px 30px 34px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top:16px; align-items:start; }
+  .state-card {
+    border:1px solid rgba(255,255,255,.09); border-radius:12px;
+    background: rgba(255,255,255,.025);
+    padding:0; overflow:hidden;
+  }
+  .state-top { padding:10px 13px; border-bottom:1px solid rgba(255,255,255,.07); display:flex; align-items:center; justify-content:space-between; }
+  .state-name { font-size:11.5px; font-weight:800; }
+  .state-dim { font-size:9.5px; color:rgba(255,255,255,.45); font-variant-numeric:tabular-nums; border:1px solid rgba(255,255,255,.12); border-radius:5px; padding:2px 6px; }
+  .state-body {
+    padding:22px 16px; display:flex; justify-content:center; align-items:flex-start;
+    background: radial-gradient(ellipse 80% 120% at 50% 0%, #171d30 0%, #0a0b10 75%);
+    min-height:96px;
+  }
+  .state-desc { padding:9px 13px 12px; font-size:10.5px; color:rgba(255,255,255,.5); line-height:1.6; border-top:1px solid rgba(255,255,255,.07); }
+  .badge-dot { width:6px; height:6px; border-radius:999px; background:#ef4444; box-shadow:0 0 0 3px rgba(239,68,68,.18); }
+  .badge-dot.amber { background:#f59e0b; box-shadow:0 0 0 3px rgba(245,158,11,.18); }
+</style></head>
+<body>
+<div class="page">
+  <p style="font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.16em;color:rgba(255,255,255,.4);margin:0">Vestra · Notch</p>
+  <h1 class="display" style="font-size:26px;font-weight:800;margin:6px 0 4px;color:#e6e9f5">Keadaan Notch — 4 state</h1>
+  <p style="font-size:11.5px;color:rgba(255,255,255,.5);margin:0;max-width:74ch;line-height:1.6">
+    Ukuran &amp; gaya diambil persis dari <code style="font-size:10.5px">notch.css</code> dan
+    <code style="font-size:10.5px">notch.tsx</code>. Yang baru: <b style="color:#e6e9f5">state 1 &amp; 2 sekarang membawa informasi kerjaan hari ini</b> — sebelumnya hanya jam.
+  </p>
+
+  <div class="grid">
+    <!-- 1 -->
+    <div class="state-card">
+      <div class="state-top"><span class="state-name">1 · Kolaps — idle <span class="chip" style="background:rgba(52,211,153,.15);color:#6ee7b7;height:16px;font-size:8.5px;margin-left:5px">BARU</span></span><span class="state-dim">148 × 36</span></div>
+      <div class="state-body">
+        <div class="notch-bar" style="width:148px">
+          <span class="notch-camera"></span>
+          <div class="notch-meta">
+            <p class="notch-title">3 tugas hari ini</p>
+            <p class="notch-sub">1 terlambat</p>
+          </div>
+          <span class="notch-clock">14:32</span>
+        </div>
+      </div>
+      <div class="state-desc">Sekilas tahu beban hari ini tanpa membuka apa pun. Bukan lagi jam kosong.</div>
+    </div>
+
+    <!-- 2 -->
+    <div class="state-card">
+      <div class="state-top"><span class="state-name">2 · Kolaps — ada yang terlambat <span class="chip" style="background:rgba(52,211,153,.15);color:#6ee7b7;height:16px;font-size:8.5px;margin-left:5px">BARU</span></span><span class="state-dim">148 × 36</span></div>
+      <div class="state-body">
+        <div class="notch-bar" style="width:148px;border-color:rgba(239,68,68,.28)">
+          <span class="notch-camera"></span>
+          <div class="notch-meta">
+            <p class="notch-title" style="color:#fca5a5">1 terlambat</p>
+            <p class="notch-sub">Peta alur checkout</p>
+          </div>
+          <span class="badge-dot"></span>
+        </div>
+      </div>
+      <div class="state-desc">Prioritas tertinggi menang atas jumlah. Warna merah hanya jika ada yang benar-benar lewat tenggat.</div>
+    </div>
+
+    <!-- 3 -->
+    <div class="state-card">
+      <div class="state-top"><span class="state-name">3 · Kolaps — musik + lirik <span class="chip tag-neutral" style="height:16px;font-size:8.5px;margin-left:5px">SUDAH ADA</span></span><span class="state-dim">280 × 36</span></div>
+      <div class="state-body">
+        <div class="notch-bar" style="width:280px">
+          <div class="notch-art" style="background:linear-gradient(135deg,#6366f1,#a855f7)"><span style="color:#fff;font-size:11px">♪</span></div>
+          <div class="notch-meta">
+            <p class="notch-title">Love of My Life</p>
+            <p class="notch-sub">Queen · A Night at the Opera</p>
+          </div>
+          <span class="notch-btn primary" style="width:22px;height:22px;font-size:9px">▶</span>
+        </div>
+      </div>
+      <div class="state-desc">Sudah berjalan di kode. Tidak diubah — hanya ditambah jalur informasi kerja.</div>
+    </div>
+
+    <!-- 4 -->
+    <div class="state-card">
+      <div class="state-top"><span class="state-name">4 · Terbuka — panel</span><span class="state-dim">420 × 390</span></div>
+      <div class="state-body" style="padding:14px 16px 18px">
+        <div style="width:420px;display:flex;flex-direction:column">
+          <div class="notch-bar open" style="border-radius:17px 17px 0 0">
+            <span class="notch-camera"></span>
+            <div class="notch-meta">
+              <p class="notch-title">Vestra</p>
+              <p class="notch-sub">3 tugas hari ini</p>
+            </div>
+            <span class="notch-clock">14:32</span>
+          </div>
+          <div class="notch-panel" style="height:150px">
+            <div class="notch-pages">
+              <span class="notch-page-btn dis">‹</span>
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="notch-page-label">Hari Ini</span>
+                <span class="notch-dots"><i class="on"></i><i></i><i></i><i></i><i></i></span>
+              </div>
+              <span class="notch-page-btn">›</span>
+            </div>
+            <div class="notch-today">
+              <div class="notch-task overdue">
+                <span class="notch-box"></span>
+                <div class="notch-task-body"><p class="notch-task-title">Peta alur checkout</p><div class="notch-task-meta"><span class="notch-pill np-urgent">urgent</span><span>terlambat 2h</span></div></div>
+              </div>
+              <div class="notch-task">
+                <span class="notch-box"></span>
+                <div class="notch-task-body"><p class="notch-task-title">Riset kompetitor onboarding</p><div class="notch-task-meta"><span class="notch-pill np-high">high</span><span>hari ini</span></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="state-desc">Panel terbuka 5 halaman: <b>Hari Ini</b>, Media, Fokus, Cari, Pengingat. Halaman Hari Ini jadi default.</div>
+    </div>
+  </div>
+
+  <div style="margin-top:16px;border:1px solid rgba(255,255,255,.09);border-radius:10px;padding:11px 14px;font-size:10.5px;color:rgba(255,255,255,.5);line-height:1.65;background:rgba(255,255,255,.02)">
+    <b style="color:#e6e9f5">Aturan transisi:</b> kolaps memperlihatkan <b>prioritas tertinggi</b> (terlambat &gt; hari ini &gt; jumlah).
+    Hover 300 ms → membuka. Kursor keluar 500 ms → menutup kembali ke state yang sama seperti sebelumnya.
+    Ukuran jendela diubah lewat <code style="font-size:10px">resize_notch</code> — mekanisme yang sudah ada, tidak perlu IPC baru.
+  </div>
+</div>
+</body></html>

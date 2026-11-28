@@ -1,0 +1,372 @@
+/* ============================================================================
+   VESTRA PM — Design System
+   Token diambil PERSIS dari src/renderer/styles/globals.css dan notch.css
+   sehingga PNG hasil render mewakili aplikasi sebenarnya.
+   ========================================================================== */
+
+/* Font asli dari @fontsource-variable (dipakai aplikasi lewat globals.css) */
+@font-face {
+  font-family: "DM Sans Variable";
+  src: url("fonts/dm-sans-dm-sans-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 1000;
+  font-display: block;
+}
+@font-face {
+  font-family: "Manrope Variable";
+  src: url("fonts/manrope-manrope-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 200 800;
+  font-display: block;
+}
+
+:root {
+  --radius: 0.75rem;
+
+  /* --- token aplikasi (globals.css) --- */
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+
+  /* --- token semantik BARU (usulan §6.3) --- */
+  --prio-urgent-bg: oklch(0.704 0.191 22.216 / 15%);
+  --prio-urgent-fg: oklch(0.75 0.16 22);
+  --prio-high-bg: oklch(0.79 0.16 84 / 15%);
+  --prio-high-fg: oklch(0.83 0.14 84);
+  --prio-medium-bg: oklch(0.7 0.14 230 / 15%);
+  --prio-medium-fg: oklch(0.76 0.12 230);
+  --prio-low-bg: var(--secondary);
+  --prio-low-fg: var(--muted-foreground);
+  --due-over-bg: oklch(0.704 0.191 22.216 / 18%);
+  --due-over-fg: oklch(0.78 0.15 22);
+  --due-today-bg: oklch(0.79 0.16 84 / 18%);
+  --due-today-fg: oklch(0.85 0.14 84);
+  --ok: oklch(0.75 0.16 155);
+  --ok-bg: oklch(0.75 0.16 155 / 14%);
+
+  /* --- token notch (notch.css) --- */
+  --notch-blue: #1e2747;
+  --notch-ink: #e6e9f5;
+  --notch-panel: #0a0a0c;
+}
+
+* { box-sizing: border-box; border-color: var(--border); }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+.display { font-family: "Manrope Variable", "DM Sans Variable", system-ui, sans-serif; }
+
+/* ---------------------------------------------------------------- primitives */
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 11px;
+  border-radius: calc(var(--radius) - 4px);
+  border: 1px solid var(--border); background: transparent;
+  color: var(--foreground); font-size: 11.5px; font-weight: 700;
+  cursor: pointer; white-space: nowrap;
+}
+.btn:hover { background: var(--secondary); }
+.btn-primary { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+.btn-sm { height: 28px; padding: 0 9px; font-size: 10.5px; }
+.btn-ghost { border-color: transparent; }
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--card) 40%, transparent);
+}
+.solid { background: oklch(0.235 0 0); }
+
+.eyebrow {
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .14em; color: var(--muted-foreground); margin: 0;
+}
+.muted { color: var(--muted-foreground); }
+.h1 { font-size: clamp(22px, 2.4vw, 30px); font-weight: 800; letter-spacing: -.02em; margin: 4px 0 0; }
+.h2 { font-size: 17px; font-weight: 800; margin: 0; }
+.h3 { font-size: 13px; font-weight: 800; margin: 0; }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 20px; padding: 0 7px; border-radius: 999px;
+  font-size: 10px; font-weight: 700; white-space: nowrap;
+}
+.prio-urgent { background: var(--prio-urgent-bg); color: var(--prio-urgent-fg); }
+.prio-high   { background: var(--prio-high-bg);   color: var(--prio-high-fg); }
+.prio-medium { background: var(--prio-medium-bg); color: var(--prio-medium-fg); }
+.prio-low    { background: var(--prio-low-bg);    color: var(--prio-low-fg); }
+.due-over  { background: var(--due-over-bg);  color: var(--due-over-fg); }
+.due-today { background: var(--due-today-bg); color: var(--due-today-fg); }
+.tag-neutral { background: var(--secondary); color: var(--muted-foreground); }
+.ok { background: var(--ok-bg); color: var(--ok); }
+
+/* ---------------------------------------------------------------- app shell */
+.shell { display: grid; grid-template-columns: 208px 1fr; height: 100vh; overflow: hidden; }
+.sidebar {
+  border-right: 1px solid var(--border);
+  background: color-mix(in oklab, var(--card) 30%, transparent);
+  padding: 14px 10px; overflow: hidden;
+}
+.brand { display: flex; align-items: center; gap: 9px; padding: 0 6px 16px; }
+.brand-mark {
+  width: 26px; height: 26px; border-radius: 8px;
+  background: var(--primary); color: var(--primary-foreground);
+  display: grid; place-items: center; font-weight: 800; font-size: 13px;
+}
+.nav-group { margin-bottom: 14px; }
+.nav-label {
+  font-size: 9px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .1em; color: var(--muted-foreground);
+  padding: 0 8px; margin-bottom: 5px;
+}
+.nav-item {
+  display: flex; align-items: center; gap: 9px;
+  height: 31px; padding: 0 8px; border-radius: 8px;
+  color: var(--muted-foreground); font-size: 12px; font-weight: 600;
+}
+.nav-item.active { background: var(--secondary); color: var(--foreground); }
+.nav-dot { width: 3px; height: 14px; border-radius: 2px; background: transparent; margin-left: auto; }
+.nav-item.active .nav-dot { background: var(--primary); }
+
+.main { overflow: hidden; padding: 18px 22px 22px; display: flex; flex-direction: column; gap: 14px; }
+
+/* ---------------------------------------------------------------- board */
+.board { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; align-items: start; }
+.col-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 2px 9px; font-size: 11px; font-weight: 700;
+}
+.dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
+.dot-todo { background: oklch(0.75 0.15 230); }
+.dot-prog { background: oklch(0.8 0.15 84); }
+.dot-block { background: oklch(0.72 0.17 22); }
+.dot-done { background: oklch(0.75 0.16 155); }
+
+.tcard {
+  border: 1px solid var(--border); border-radius: 10px;
+  background: color-mix(in oklab, var(--background) 60%, transparent);
+  padding: 10px; margin-bottom: 8px;
+}
+.tcard.sel { border-color: oklch(1 0 0 / 35%); box-shadow: 0 0 0 1px oklch(1 0 0 / 12%); }
+.tcard.ghost {
+  border-style: dashed; border-color: oklch(1 0 0 / 30%);
+  background: color-mix(in oklab, var(--secondary) 40%, transparent);
+  opacity: .6;
+}
+.tcard.dim { opacity: .35; }
+.tcard-title { font-size: 12px; font-weight: 600; line-height: 1.45; margin: 0 0 8px; }
+.tcard-meta { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.tcard-sub { font-size: 10.5px; color: var(--muted-foreground); margin-top: 7px; display: flex; align-items: center; gap: 5px; }
+.tcard-actions { display: flex; gap: 5px; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--border); }
+.tbtn {
+  font-size: 10.5px; font-weight: 700; color: var(--muted-foreground);
+  border: 1px solid var(--border); border-radius: 6px;
+  height: 26px; padding: 0 8px; display: inline-flex; align-items: center; gap: 3px;
+  background: transparent; cursor: pointer;
+}
+
+/* drop zone */
+.dropzone {
+  border: 1.5px dashed oklch(1 0 0 / 25%); border-radius: 10px;
+  height: 58px; display: grid; place-items: center; margin-bottom: 8px;
+  font-size: 10.5px; color: var(--muted-foreground);
+}
+.dropzone.invalid { border-color: oklch(0.72 0.17 22 / 40%); color: var(--due-over-fg); opacity: .5; }
+
+/* ---------------------------------------------------------------- sheet */
+.sheet-wrap { display: grid; grid-template-columns: 1fr 430px; gap: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; flex: 1; min-height: 0; }
+.sheet {
+  border-left: 1px solid var(--border);
+  background: color-mix(in oklab, var(--card) 70%, transparent);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.sheet-head { display: flex; align-items: flex-start; gap: 8px; padding: 13px 15px 11px; border-bottom: 1px solid var(--border); }
+.title-input {
+  border: 0; background: transparent; color: var(--foreground);
+  font-size: 15.5px; font-weight: 800; width: 100%; resize: none;
+  font-family: "Manrope Variable", system-ui, sans-serif; line-height: 1.35; padding: 0;
+}
+.sheet-body { padding: 13px 15px 16px; display: grid; gap: 12px; overflow-y: auto; }
+.field { display: grid; gap: 5px; }
+.field > label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--muted-foreground); }
+.inputbox {
+  border: 1px solid var(--border); border-radius: 8px;
+  background: color-mix(in oklab, var(--background) 70%, transparent);
+  padding: 7px 9px; font-size: 12px; min-height: 32px;
+  display: flex; align-items: center; gap: 6px;
+}
+.inputbox.focus { border-color: oklch(1 0 0 / 30%); box-shadow: 0 0 0 3px oklch(1 0 0 / 6%); }
+.inputbox.area { min-height: 72px; align-items: flex-start; line-height: 1.6; }
+.sheet-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.caret { width: 1.5px; height: 13px; background: var(--primary); display: inline-block; }
+.save-ind { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 600; color: var(--muted-foreground); }
+.pulse-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--ok); animation: pulse 1.8s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+
+/* ---------------------------------------------------------------- focus columns */
+.focus-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; }
+.focus-col { border: 1px solid var(--border); border-radius: 10px; padding: 11px; background: color-mix(in oklab, var(--card) 30%, transparent); }
+.focus-col-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .09em; }
+.focus-col.over .focus-col-head { color: var(--due-over-fg); }
+.focus-col.today .focus-col-head { color: var(--due-today-fg); }
+.focus-col.next .focus-col-head { color: var(--muted-foreground); }
+.focus-item { display: flex; align-items: center; gap: 8px; padding: 7px 5px; border-radius: 7px; }
+.focus-item .t { font-size: 11.5px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb { width: 15px; height: 15px; border-radius: 4px; flex-shrink: 0; border: 1.5px solid oklch(1 0 0 / 30%); display: grid; place-items: center; }
+.cb.on { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); font-size: 9px; }
+.focus-empty { font-size: 11px; color: var(--muted-foreground); padding: 8px 4px; text-align: center; }
+
+/* ---------------------------------------------------------------- tabs / backlog */
+.tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--secondary); }
+.tab { height: 26px; padding: 0 12px; border-radius: 7px; font-size: 11px; font-weight: 700; color: var(--muted-foreground); display: grid; place-items: center; }
+.tab.active { background: var(--background); color: var(--foreground); }
+.backlog-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px;
+  background: color-mix(in oklab, var(--card) 30%, transparent); margin-bottom: 7px;
+}
+.grip { color: var(--muted-foreground); font-size: 13px; letter-spacing: -1px; }
+
+/* ---------------------------------------------------------------- palette */
+.palette-wrap { background: color-mix(in oklab, var(--background) 40%, transparent); border-radius: var(--radius); padding: 20px; border: 1px solid var(--border); display: flex; justify-content: center; }
+.palette {
+  width: 100%; max-width: 560px;
+  border: 1px solid oklch(1 0 0 / 16%); border-radius: 12px;
+  background: oklch(0.19 0 0);
+  box-shadow: 0 18px 50px oklch(0 0 0 / 70%); overflow: hidden;
+}
+.palette-input { display: flex; align-items: center; gap: 9px; padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted-foreground); }
+.palette-item { display: flex; align-items: center; gap: 10px; padding: 9px 14px; font-size: 12px; }
+.palette-item.active { background: var(--secondary); }
+.palette-item .k { margin-left: auto; font-size: 9.5px; color: var(--muted-foreground); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font-weight: 600; }
+.palette-group { padding: 8px 14px 4px; font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; color: var(--muted-foreground); }
+
+/* ---------------------------------------------------------------- notes */
+.notes-split { display: grid; grid-template-columns: 250px 1fr; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; flex: 1; min-height: 0; }
+.notes-list { border-right: 1px solid var(--border); padding: 8px; }
+.nitem { padding: 8px 9px; border-radius: 8px; }
+.nitem.active { background: var(--secondary); }
+.nitem .t { font-size: 11.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nitem .p { font-size: 9.5px; color: var(--muted-foreground); margin-top: 2px; }
+.notes-editor { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.editor-body { flex: 1; border: 1px solid var(--border); border-radius: 9px; padding: 11px; font-size: 12px; line-height: 1.85; background: color-mix(in oklab, var(--background) 60%, transparent); }
+.tmpl-menu {
+  border: 1px solid oklch(1 0 0 / 16%); border-radius: 9px;
+  background: oklch(0.235 0 0);
+  box-shadow: 0 12px 30px oklch(0 0 0 / 75%);
+  width: 210px; padding: 5px; font-size: 11.5px;
+  position: absolute; top: 38px; left: 0; z-index: 9;
+}
+.tmpl-opt { padding: 7px 9px; border-radius: 6px; display: flex; align-items: center; gap: 8px; }
+.tmpl-opt.on { background: var(--secondary); }
+
+/* ---------------------------------------------------------------- inbox */
+.inbox-item { border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in oklab, var(--card) 40%, transparent); padding: 12px 14px; }
+.inbox-foot { display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+.inbox-foot .field { flex: 1; }
+
+/* ============================================================================
+   NOTCH — nilai persis dari notch.css
+   ========================================================================== */
+.notch-stage {
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 0%, #1a2035 0%, transparent 70%),
+    radial-gradient(ellipse 70% 50% at 80% 100%, #141a2c 0%, transparent 70%),
+    #08090d;
+  display: flex; flex-direction: column; align-items: center;
+  position: relative; overflow: hidden;
+}
+
+.notch-bar {
+  display: flex; align-items: center; gap: 9px;
+  width: 100%; height: 28px; padding: 0 8px;
+  border-radius: 0 0 16px 16px;
+  background: #000; border: 1px solid var(--notch-blue); border-top: 0;
+  box-shadow: 0 8px 24px rgba(0,0,0,.42);
+}
+.notch-bar.open {
+  border-radius: 17px 17px 0 0;
+  border-top: 1px solid rgba(255,255,255,.09);
+  border-bottom-color: transparent;
+}
+.notch-camera { width: 8px; height: 8px; border-radius: 50%; background: #050507; box-shadow: inset 0 0 0 2px #27272b; }
+.notch-art { display: grid; place-items: center; width: 26px; height: 28px; border-radius: 9px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); flex-shrink: 0; }
+.notch-art-lg { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); flex-shrink: 0; }
+.notch-meta { min-width: 0; flex: 1; line-height: 1.15; }
+.notch-title { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255,255,255,.94); }
+.notch-sub { margin: 1px 0 0; font-size: 9px; font-weight: 500; color: rgba(255,255,255,.46); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notch-clock { margin-left: 3px; font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: rgba(255,255,255,.4); }
+.notch-btn { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 8px; background: transparent; color: rgba(255,255,255,.62); }
+.notch-btn.primary { background: rgba(255,255,255,.12); color: var(--notch-ink); }
+.notch-btn.lg { width: 30px; height: 30px; border-radius: 10px; }
+
+.notch-panel {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px 12px;
+  border-radius: 0 0 18px 18px;
+  background: var(--notch-panel);
+  border: 1px solid rgba(255,255,255,.09); border-top: 0;
+  box-shadow: 0 18px 40px rgba(0,0,0,.55);
+  color: var(--notch-ink);
+  flex: 1; min-height: 0;
+}
+.notch-pages { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 4px; }
+.notch-page-label { font-size: 10px; font-weight: 700; color: rgba(255,255,255,.78); }
+.notch-page-btn { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; color: rgba(255,255,255,.7); background: rgba(255,255,255,.06); }
+.notch-page-btn.dis { opacity: .25; }
+
+/* --- hari ini list (BARU) --- */
+.notch-today { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; overflow: hidden; }
+.notch-today-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 2px; }
+.notch-today-count { font-size: 9.5px; font-weight: 700; color: rgba(255,255,255,.5); }
+.notch-task {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 8px; border-radius: 8px;
+  background: rgba(255,255,255,.045);
+  border: 1px solid rgba(255,255,255,.06);
+}
+.notch-task.overdue { background: rgba(239,68,68,.10); border-color: rgba(239,68,68,.22); }
+.notch-task.done { opacity: .45; }
+.notch-box { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid rgba(255,255,255,.3); flex-shrink: 0; display: grid; place-items: center; font-size: 8px; }
+.notch-box.on { background: #e8e8ea; border-color: #e8e8ea; color: #09090b; }
+.notch-task-body { min-width: 0; flex: 1; }
+.notch-task-title { font-size: 10.5px; font-weight: 650; color: rgba(255,255,255,.92); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; }
+.notch-task.done .notch-task-title { text-decoration: line-through; }
+.notch-task-meta { font-size: 8.5px; color: rgba(255,255,255,.42); margin-top: 1px; display: flex; gap: 4px; align-items: center; }
+.notch-pill { font-size: 8px; font-weight: 800; border-radius: 999px; padding: 1px 5px; }
+.np-urgent { background: rgba(239,68,68,.18); color: #f87171; }
+.np-high { background: rgba(245,158,11,.18); color: #fbbf24; }
+.np-medium { background: rgba(56,189,248,.16); color: #7dd3fc; }
+.np-done { background: rgba(52,211,153,.16); color: #6ee7b7; }
+
+.notch-toolbar { display: flex; gap: 5px; padding-top: 2px; }
+.notch-tool {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: 26px; padding: 0 8px;
+  border: 1px solid rgba(255,255,255,.08); border-radius: 9px;
+  background: rgba(255,255,255,.05); color: rgba(255,255,255,.72);
+  font-size: 9.5px; font-variant-numeric: tabular-nums;
+}
+.notch-search { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 9px; border-radius: 9px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.07); font-size: 10px; color: rgba(255,255,255,.45); }
+.notch-progress { height: 2px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
+.notch-progress i { display: block; height: 100%; background: rgba(255,255,255,.55); }
+
+/* dots indicator */
+.notch-dots { display: flex; gap: 3px; align-items: center; }
+.notch-dots i { width: 4px; height: 4px; border-radius: 999px; background: rgba(255,255,255,.22); }
+.notch-dots i.on { background: rgba(255,255,255,.85); width: 10px; }
+
+/* annotation */
+.anno-label { font-size: 11px; font-weight: 800; color: var(--foreground); }
+.anno-note { font-size: 10.5px; color: var(--muted-foreground); line-height: 1.6; }
+.kbd { font-size: 9.5px; border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; color: var(--muted-foreground); font-weight: 700; }

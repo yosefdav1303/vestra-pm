@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+<title>09 Notch — Hari Ini</title>
+<style>
+  body { background:#08090d; }
+  .desk {
+    width:1280px; height:820px; position:relative; overflow:hidden;
+    background:
+      radial-gradient(ellipse 90% 55% at 50% -5%, #1c2338 0%, transparent 65%),
+      radial-gradient(ellipse 60% 45% at 88% 105%, #161c2e 0%, transparent 70%),
+      #08090d;
+  }
+  /* wallpaper hints */
+  .blob { position:absolute; border-radius:999px; filter:blur(70px); opacity:.5; }
+  .b1 { width:420px; height:420px; background:#312e81; left:-90px; top:120px; }
+  .b2 { width:360px; height:360px; background:#1e3a5f; right:-60px; top:280px; }
+  .desk-icons { position:absolute; left:26px; top:40px; display:grid; gap:22px; opacity:.35; }
+  .desk-icon { width:44px; text-align:center; }
+  .desk-icon i { display:grid; place-items:center; width:44px; height:44px; border-radius:9px; background:rgba(255,255,255,.07); font-size:16px; color:rgba(255,255,255,.6); font-style:normal; }
+  .desk-icon span { font-size:8.5px; color:rgba(255,255,255,.45); margin-top:4px; display:block; }
+
+  .notch-zone { position:absolute; left:50%; top:0; transform:translateX(-50%); width:420px; z-index:5; }
+
+  /* annotations */
+  .anno { position:absolute; font-size:11px; line-height:1.55; }
+  .anno .t { font-weight:800; color:#e6e9f5; display:block; margin-bottom:2px; font-size:11.5px; }
+  .anno .d { color:rgba(255,255,255,.5); }
+  .anno .line { position:absolute; background:rgba(255,255,255,.18); }
+  .box-anno {
+    border:1px solid rgba(255,255,255,.10); border-radius:10px; padding:10px 12px;
+    background:rgba(255,255,255,.03); backdrop-filter:blur(6px);
+  }
+  .num {
+    display:inline-grid; place-items:center; width:17px; height:17px; border-radius:999px;
+    background:#e6e9f5; color:#0a0a0c; font-size:10px; font-weight:800; margin-right:5px;
+  }
+  .legend { position:absolute; left:40px; bottom:44px; width:340px; }
+</style></head>
+<body>
+<div class="desk">
+  <div class="blob b1"></div>
+  <div class="blob b2"></div>
+
+  <div class="desk-icons">
+    <div class="desk-icon"><i>▣</i><span>Files</span></div>
+    <div class="desk-icon"><i>◫</i><span>Vestra</span></div>
+    <div class="desk-icon"><i>▤</i><span>Notes</span></div>
+  </div>
+
+  <!-- ===== NOTCH ===== -->
+  <div class="notch-zone">
+    <div class="notch-bar open">
+      <span class="notch-camera"></span>
+      <div class="notch-meta">
+        <p class="notch-title">Vestra</p>
+        <p class="notch-sub">3 tugas hari ini · 1 terlambat</p>
+      </div>
+      <span class="notch-clock">14:32</span>
+      <span class="notch-btn" style="font-size:10px">⌕</span>
+      <span class="notch-btn" style="font-size:10px">✕</span>
+    </div>
+
+    <div class="notch-panel">
+      <!-- page nav -->
+      <div class="notch-pages">
+        <span class="notch-page-btn dis">‹</span>
+        <div style="display:flex;align-items:center;gap:9px">
+          <span class="notch-page-label">Hari Ini</span>
+          <span class="notch-dots"><i class="on"></i><i></i><i></i><i></i><i></i></span>
+        </div>
+        <span class="notch-page-btn">›</span>
+      </div>
+
+      <!-- summary strip -->
+      <div style="display:flex;gap:5px">
+        <span class="notch-pill" style="background:rgba(239,68,68,.16);color:#fca5a5;font-size:8.5px;padding:2px 7px">1 terlambat</span>
+        <span class="notch-pill" style="background:rgba(245,158,11,.16);color:#fbbf24;font-size:8.5px;padding:2px 7px">2 hari ini</span>
+        <span class="notch-pill" style="background:rgba(255,255,255,.07);color:rgba(255,255,255,.55);font-size:8.5px;padding:2px 7px">4 selesai</span>
+      </div>
+
+      <!-- task list -->
+      <div class="notch-today">
+        <div class="notch-task overdue">
+          <span class="notch-box"></span>
+          <div class="notch-task-body">
+            <p class="notch-task-title">Peta alur checkout — 3 skenario gagal</p>
+            <div class="notch-task-meta"><span class="notch-pill np-urgent">urgent</span><span>terlambat 2 hari</span><span>·</span><span>Andi</span></div>
+          </div>
+          <span class="notch-btn" style="width:20px;height:20px;font-size:9px">›</span>
+        </div>
+
+        <div class="notch-task">
+          <span class="notch-box"></span>
+          <div class="notch-task-body">
+            <p class="notch-task-title">Riset kompetitor onboarding</p>
+            <div class="notch-task-meta"><span class="notch-pill np-high">high</span><span>hari ini</span><span>·</span><span>Andi</span></div>
+          </div>
+          <span class="notch-btn" style="width:20px;height:20px;font-size:9px">›</span>
+        </div>
+
+        <div class="notch-task">
+          <span class="notch-box"></span>
+          <div class="notch-task-body">
+            <p class="notch-task-title">Review user story REQ-014</p>
+            <div class="notch-task-meta"><span class="notch-pill np-medium">medium</span><span>hari ini</span><span>·</span><span>Sari</span></div>
+          </div>
+          <span class="notch-btn" style="width:20px;height:20px;font-size:9px">›</span>
+        </div>
+
+        <div class="notch-task done">
+          <span class="notch-box on">✓</span>
+          <div class="notch-task-body">
+            <p class="notch-task-title">Wawancara 5 pengguna</p>
+            <div class="notch-task-meta"><span class="notch-pill np-done">selesai</span><span>09:15</span></div>
+          </div>
+        </div>
+
+        <div class="notch-task done">
+          <span class="notch-box on">✓</span>
+          <div class="notch-task-body">
+            <p class="notch-task-title">Susun pertanyaan riset</p>
+            <div class="notch-task-meta"><span class="notch-pill np-done">selesai</span><span>08:40</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- quick capture -->
+      <div class="notch-search" style="margin-top:auto">
+        <span>＋</span><span>Tangkap cepat — task, note…</span>
+        <span style="margin-left:auto;display:flex;gap:4px"><kbd style="font-size:8px;border:1px solid rgba(255,255,255,.15);border-radius:4px;padding:1px 4px">⏎</kbd></span>
+      </div>
+
+      <div class="notch-toolbar">
+        <span class="notch-tool">◷ Fokus 25:00</span>
+        <span class="notch-tool">☰ Board</span>
+        <span class="notch-tool">▽ Inbox 3</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== ANNOTATIONS ===== -->
+  <div class="anno box-anno" style="left:44px; top:96px; width:322px">
+    <span class="t"><span class="num">1</span>Ringkasan langsung terbaca</span>
+    <span class="d">Tiga pill: terlambat, hari ini, selesai. Tidak perlu menghitung manual.</span>
+  </div>
+
+  <div class="anno box-anno" style="right:44px; top:150px; width:330px">
+    <span class="t"><span class="num">2</span>Prioritas di atas, selesai di bawah</span>
+    <span class="d">Urutan: terlambat → hari ini → selesai. Task selesai diredupkan + dicoret, tidak disembunyikan, supaya terasa progres.</span>
+  </div>
+
+  <div class="anno box-anno" style="right:44px; top:330px; width:330px">
+    <span class="t"><span class="num">3</span>Checkbox langsung di notch</span>
+    <span class="d">Centang → status jadi <code style="font-size:10px">done</code> lewat IPC yang sama (<code style="font-size:10px">set_task_status</code>). Notch jadi tempat menyelesaikan kerja, bukan cuma melihat.</span>
+  </div>
+
+  <div class="anno box-anno" style="left:44px; top:430px; width:322px">
+    <span class="t"><span class="num">4</span>Ambang klik 20px, bukan 9px</span>
+    <span class="d">Tombol di board sekarang hanya 9px — di bawah standar WCAG 2.5.8 (24×24). Di notch, tiap baris adalah target klik penuh setinggi 34px.</span>
+  </div>
+
+  <div class="anno box-anno" style="right:44px; top:566px; width:330px">
+    <span class="t"><span class="num">5</span>Tangkap cepat tetap ada</span>
+    <span class="d">Task yang dibuat dari notch masuk Inbox dengan <code style="font-size:10px">needs_triage=true</code> — perilaku yang sudah berjalan, tidak diubah.</span>
+  </div>
+
+  <div class="legend">
+    <div style="font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.14em;color:rgba(255,255,255,.35);margin-bottom:6px">Sumber data</div>
+    <div style="font-size:10px;color:rgba(255,255,255,.42);line-height:1.6">
+      <code style="font-size:9.5px">list_tasks</code> yang sudah ada → filter <code style="font-size:9.5px">due_date</code> lokal hari ini.
+      Tanpa IPC baru. Tanpa tabel baru.
+    </div>
+  </div>
+</div>
+</body></html>

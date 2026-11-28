@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+<title>07 Inbox</title>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item"><span>▦</span> Overview</div>
+      <div class="nav-item"><span>▤</span> Notes</div>
+      <div class="nav-item"><span>◫</span> Scrum</div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+      <div class="nav-item"><span>◎</span> Discover</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item active"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span> <span class="nav-dot"></span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+
+  <main class="main">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+      <div>
+        <p class="eyebrow">Triage queue</p>
+        <h1 class="h1 display">Inbox</h1>
+        <p class="muted" style="font-size:12px;margin:5px 0 0">Item di sini belum punya konteks. Pilih project &amp; sprint supaya masuk board yang tepat.</p>
+      </div>
+      <div style="display:flex;gap:8px"><button class="btn btn-sm">☑ Pilih semua</button><button class="btn btn-sm btn-primary">＋ Tambah task</button></div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:10px;padding:10px 13px;background:color-mix(in oklab,var(--card) 40%,transparent)">
+      <span style="width:32px;height:32px;border-radius:9px;background:var(--due-today-bg);color:var(--due-today-fg);display:grid;place-items:center;font-size:13px">▽</span>
+      <div><div style="font-size:12px;font-weight:800">3 item menunggu triage</div><div class="muted" style="font-size:10.5px">Task dari Quick add dan note hasil konversi masuk ke sini.</div></div>
+      <span class="muted" style="margin-left:auto;font-size:10.5px">Triage satu per satu, atau pilih beberapa → aksi massal</span>
+    </div>
+
+    <div style="display:grid;gap:9px">
+      <!-- item 1 -->
+      <div class="inbox-item">
+        <div style="display:flex;align-items:flex-start;gap:10px">
+          <span class="cb" style="margin-top:2px"></span>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:center;gap:7px"><span style="font-size:12.5px;font-weight:700">Cek opsi SSO untuk enterprise</span><span class="chip prio-high">high</span></div>
+            <p class="muted" style="font-size:11px;line-height:1.55;margin:4px 0 0">Muncul dari catatan meeting dengan legal. Belum jelas masuk project mana.</p>
+            <p class="muted" style="font-size:9.5px;margin:4px 0 0">todo · 2 jam lalu</p>
+          </div>
+          <div style="display:flex;gap:5px"><button class="btn btn-sm">✕ Arsip</button><button class="btn btn-sm">⌫ Buang</button></div>
+        </div>
+        <div class="inbox-foot">
+          <div class="field"><label>Project</label><div class="inputbox">PRD v2 <span style="margin-left:auto" class="muted">▾</span></div></div>
+          <div class="field"><label>Sprint</label><div class="inputbox">Sprint 12 <span style="margin-left:auto" class="muted">▾</span></div></div>
+          <div class="field"><label>Owner</label><div class="inputbox">Sari<span class="caret"></span></div></div>
+          <div class="field" style="max-width:140px"><label>Due</label><div class="inputbox">12 Des <span style="margin-left:auto" class="muted">▦</span></div></div>
+          <button class="btn btn-primary btn-sm" style="height:32px">Triage →</button>
+        </div>
+      </div>
+
+      <!-- item 2 -->
+      <div class="inbox-item">
+        <div style="display:flex;align-items:flex-start;gap:10px">
+          <span class="cb" style="margin-top:2px"></span>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:center;gap:7px"><span style="font-size:12.5px;font-weight:700">Perbaiki copy di halaman harga</span><span class="chip prio-medium">medium</span></div>
+            <p class="muted" style="font-size:11px;line-height:1.55;margin:4px 0 0">Dari feedback pengguna: label tier membingungkan.</p>
+            <p class="muted" style="font-size:9.5px;margin:4px 0 0">todo · kemarin</p>
+          </div>
+          <div style="display:flex;gap:5px"><button class="btn btn-sm">✕ Arsip</button><button class="btn btn-sm">⌫ Buang</button></div>
+        </div>
+        <div class="inbox-foot">
+          <div class="field"><label>Project</label><div class="inputbox">Checkout revamp <span style="margin-left:auto" class="muted">▾</span></div></div>
+          <div class="field"><label>Sprint</label><div class="inputbox">Sprint 12 <span style="margin-left:auto" class="muted">▾</span></div></div>
+          <div class="field"><label>Owner</label><div class="inputbox muted">belum ditentukan</div></div>
+          <div class="field" style="max-width:140px"><label>Due</label><div class="inputbox muted">—</div></div>
+          <button class="btn btn-primary btn-sm" style="height:32px">Triage →</button>
+        </div>
+      </div>
+
+      <!-- item 3 -->
+      <div class="inbox-item">
+        <div style="display:flex;align-items:flex-start;gap:10px">
+          <span class="cb" style="margin-top:2px"></span>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:center;gap:7px"><span style="font-size:12.5px;font-weight:700">Baca laporan riset pasar Q4</span><span class="chip prio-low">low</span></div>
+            <p class="muted" style="font-size:11px;line-height:1.55;margin:4px 0 0">File sudah diimpor, belum ada tindak lanjut.</p>
+            <p class="muted" style="font-size:9.5px;margin:4px 0 0">todo · 3 hari lalu</p>
+          </div>
+          <div style="display:flex;gap:5px"><button class="btn btn-sm">✕ Arsip</button><button class="btn btn-sm">⌫ Buang</button></div>
+        </div>
+        <div class="inbox-foot">
+          <div class="field"><label>Project</label><div class="inputbox muted">tanpa project <span style="margin-left:auto" class="muted">▾</span></div></div>
+          <div class="field"><label>Sprint</label><div class="inputbox muted">tanpa sprint <span style="margin-left:auto" class="muted">▾</span></div></div>
+          <div class="field"><label>Owner</label><div class="inputbox muted">belum ditentukan</div></div>
+          <div class="field" style="max-width:140px"><label>Due</label><div class="inputbox muted">—</div></div>
+          <button class="btn btn-primary btn-sm" style="height:32px">Triage →</button>
+        </div>
+      </div>
+    </div>
+
+    <p class="muted" style="font-size:10px;margin:0">Arsipkan → status cancelled dan bisa dipulihkan dari Archive. Buang → hanya mengisi dismissed_at, task tetap ada di board.</p>
+  </main>
+</div>
+</body></html>

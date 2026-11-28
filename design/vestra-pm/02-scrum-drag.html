@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+<title>02 Scrum — Drag &amp; Drop</title>
+<style>
+  .dnd-hint { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--muted-foreground); border:1px solid var(--border); border-radius:9px; padding:8px 12px; background:color-mix(in oklab,var(--card) 30%,transparent); }
+  .dragghost {
+    position:absolute; border:1px solid oklch(1 0 0 / 35%); border-radius:10px;
+    background: oklch(0.28 0 0); padding:10px; width:250px;
+    box-shadow: 0 24px 50px oklch(0 0 0 / 75%); transform: rotate(2deg);
+    z-index: 20;
+  }
+</style></head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item"><span>▦</span> Overview</div>
+      <div class="nav-item"><span>▤</span> Notes</div>
+      <div class="nav-item active"><span>◫</span> Scrum <span class="nav-dot"></span></div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+      <div class="nav-item"><span>◎</span> Discover</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+
+  <main class="main" style="position:relative">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+      <div>
+        <p class="eyebrow">Team rhythm</p>
+        <h1 class="h1 display">Scrum board</h1>
+        <p class="muted" style="font-size:12px;margin:5px 0 0">Sprint 12 · 9/14 task selesai · goal: onboarding lebih cepat</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <div class="tabs"><div class="tab active">Board</div><div class="tab">Backlog · 14</div></div>
+        <button class="btn btn-sm">⚑ Sprint</button>
+        <button class="btn btn-sm btn-primary">＋ Task</button>
+      </div>
+    </div>
+
+    <div class="dnd-hint">
+      <span style="font-weight:800;color:var(--foreground)">⌖ Mode drag aktif</span>
+      <span>·</span>
+      <span>Kolom <b style="color:var(--due-over-fg)">Blocked</b> diredupkan karena transisi <code style="font-size:10px">todo → blocked</code> tidak diizinkan backend</span>
+      <span style="margin-left:auto;display:flex;gap:5px"><span class="kbd">Space</span><span class="kbd">←</span><span class="kbd">→</span><span class="kbd">Esc</span></span>
+    </div>
+
+    <div class="board" style="flex:1;align-content:start">
+      <!-- TODO -->
+      <div>
+        <div class="col-head"><span style="display:flex;align-items:center;gap:6px"><span class="dot dot-todo"></span>Todo</span><span class="muted" style="font-size:10px">3</span></div>
+        <div class="tcard">
+          <p class="tcard-title">Riset kompetitor onboarding</p>
+          <div class="tcard-meta"><span class="chip prio-high">high</span><span class="chip due-today">hari ini</span></div>
+          <div class="tcard-sub">◧ PRD v2 · Andi</div>
+        </div>
+
+        <!-- card sedang di-drag: ghost -->
+        <div class="tcard ghost">
+          <p class="tcard-title">Analisis funnel signup</p>
+          <div class="tcard-meta"><span class="chip prio-high">high</span></div>
+          <div class="tcard-sub">sedang dipindah…</div>
+        </div>
+
+        <div class="tcard">
+          <p class="tcard-title">Draft discovery brief</p>
+          <div class="tcard-meta"><span class="chip prio-low">low</span></div>
+          <div class="tcard-actions"><span class="tbtn">in progress →</span><span class="tbtn">done →</span></div>
+        </div>
+      </div>
+
+      <!-- IN PROGRESS -->
+      <div>
+        <div class="col-head"><span style="display:flex;align-items:center;gap:6px"><span class="dot dot-prog"></span>In progress</span><span class="muted" style="font-size:10px">2</span></div>
+        <div class="dropzone">lepas di sini</div>
+        <div class="tcard">
+          <p class="tcard-title">Peta alur checkout — 3 skenario gagal</p>
+          <div class="tcard-meta"><span class="chip prio-urgent">urgent</span><span class="chip due-over">terlambat 2h</span></div>
+          <div class="tcard-sub">◧ Checkout revamp · Andi</div>
+        </div>
+        <div class="tcard">
+          <p class="tcard-title">Review user story REQ-014</p>
+          <div class="tcard-meta"><span class="chip prio-medium">medium</span><span class="chip due-soon muted">12 Des</span></div>
+          <div class="tcard-sub">◧ PRD v2 · Sari</div>
+        </div>
+      </div>
+
+      <!-- BLOCKED -->
+      <div style="opacity:.45">
+        <div class="col-head"><span style="display:flex;align-items:center;gap:6px"><span class="dot dot-block"></span>Blocked</span><span class="muted" style="font-size:10px">1</span></div>
+        <div class="dropzone invalid">tidak valid — redup</div>
+        <div class="tcard dim">
+          <p class="tcard-title">Tunggu keputusan pricing dari legal</p>
+          <div class="tcard-meta"><span class="chip prio-high">high</span></div>
+          <div class="tcard-sub" style="color:var(--due-over-fg)">⛔ diblokir REQ-009</div>
+        </div>
+      </div>
+
+      <!-- DONE -->
+      <div>
+        <div class="col-head"><span style="display:flex;align-items:center;gap:6px"><span class="dot dot-done"></span>Done</span><span class="muted" style="font-size:10px">4</span></div>
+        <div class="tcard" style="opacity:.6">
+          <p class="tcard-title" style="text-decoration:line-through">Wawancara 5 pengguna</p>
+          <div class="tcard-meta"><span class="chip ok">selesai</span></div>
+        </div>
+        <div class="tcard" style="opacity:.6">
+          <p class="tcard-title" style="text-decoration:line-through">Susun pertanyaan riset</p>
+          <div class="tcard-meta"><span class="chip ok">selesai</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- floating drag preview -->
+    <div class="dragghost" style="left:430px;top:250px">
+      <p class="tcard-title" style="margin-bottom:8px">Analisis funnel signup</p>
+      <div class="tcard-meta"><span class="chip prio-high">high</span></div>
+      <div style="margin-top:7px;font-size:9.5px;color:var(--muted-foreground)">dipegang · ⌖</div>
+    </div>
+  </main>
+</div>
+</body></html>

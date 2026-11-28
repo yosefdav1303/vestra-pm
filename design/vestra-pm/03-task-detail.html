@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+<title>03 Task Detail Sheet</title>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item"><span>▦</span> Overview</div>
+      <div class="nav-item"><span>▤</span> Notes</div>
+      <div class="nav-item active"><span>◫</span> Scrum <span class="nav-dot"></span></div>
+      <div class="nav-item"><span>▣</span> Files</div>
+      <div class="nav-item"><span>✦</span> Assistant</div>
+      <div class="nav-item"><span>◎</span> Discover</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Library</div>
+      <div class="nav-item"><span>▽</span> Inbox <span class="chip prio-urgent" style="margin-left:auto">3</span></div>
+      <div class="nav-item"><span>⌸</span> Archive</div>
+    </div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+
+  <main class="main">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px">
+      <div>
+        <p class="eyebrow">Team rhythm</p>
+        <h1 class="h1 display">Scrum board</h1>
+        <p class="muted" style="font-size:12px;margin:5px 0 0">Sprint 12 · 9/14 task selesai</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <div class="tabs"><div class="tab active">Board</div><div class="tab">Backlog · 14</div></div>
+        <button class="btn btn-sm btn-primary">＋ Task</button>
+      </div>
+    </div>
+
+    <div class="sheet-wrap">
+      <!-- board (belakang) -->
+      <div style="padding:12px;background:color-mix(in oklab,var(--background) 55%,transparent)">
+        <div class="board">
+          <div>
+            <div class="col-head"><span style="display:flex;align-items:center;gap:6px"><span class="dot dot-todo"></span>Todo</span><span class="muted" style="font-size:10px">3</span></div>
+            <div class="tcard"><p class="tcard-title">Riset kompetitor onboarding</p><div class="tcard-meta"><span class="chip prio-high">high</span><span class="chip due-today">hari ini</span></div></div>
+            <div class="tcard"><p class="tcard-title">Definisikan metric Q1</p><div class="tcard-meta"><span class="chip prio-medium">medium</span></div></div>
+            <div class="tcard"><p class="tcard-title">Draft discovery brief</p><div class="tcard-meta"><span class="chip prio-low">low</span></div></div>
+          </div>
+          <div>
+            <div class="col-head"><span style="display:flex;align-items:center;gap:6px"><span class="dot dot-prog"></span>In progress</span><span class="muted" style="font-size:10px">2</span></div>
+            <div class="tcard sel"><p class="tcard-title">Peta alur checkout — 3 skenario gagal</p><div class="tcard-meta"><span class="chip prio-urgent">urgent</span><span class="chip due-over">terlambat 2h</span></div></div>
+            <div class="tcard"><p class="tcard-title">Review REQ-014</p><div class="tcard-meta"><span class="chip prio-medium">medium</span></div></div>
+          </div>
+          <div style="opacity:.5">
+            <div class="col-head"><span style="display:flex;align-items:center;gap:6px"><span class="dot dot-block"></span>Blocked</span><span class="muted" style="font-size:10px">1</span></div>
+            <div class="tcard"><p class="tcard-title">Tunggu keputusan legal</p></div>
+          </div>
+          <div>
+            <div class="col-head"><span style="display:flex;align-items:center;gap:6px"><span class="dot dot-done"></span>Done</span><span class="muted" style="font-size:10px">4</span></div>
+            <div class="tcard" style="opacity:.6"><p class="tcard-title" style="text-decoration:line-through">Wawancara 5 pengguna</p></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- sheet -->
+      <div class="sheet">
+        <div class="sheet-head">
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;gap:6px;margin-bottom:6px">
+              <span class="chip tag-neutral">TASK-142</span>
+              <span class="chip tag-neutral">story</span>
+              <span class="chip tag-neutral">REQ-014</span>
+            </div>
+            <textarea class="title-input" rows="2">Peta alur checkout — 3 skenario gagal</textarea>
+          </div>
+          <button class="btn btn-ghost btn-sm" style="height:26px;width:26px;padding:0;justify-content:center">✕</button>
+        </div>
+
+        <div class="sheet-body">
+          <div class="field">
+            <label>Deskripsi</label>
+            <div class="inputbox area">Dokumentasikan tiga titik gagal di checkout: kartu ditolak, timeout jaringan, dan sesi kedaluwarsa. Setiap skenario butuh pesan error yang jelas + jalur pemulihan.</div>
+          </div>
+
+          <div class="sheet-grid">
+            <div class="field"><label>Status</label><div class="inputbox">In progress <span style="margin-left:auto" class="muted">▾</span></div></div>
+            <div class="field"><label>Priority</label><div class="inputbox"><span class="chip prio-urgent">urgent</span><span style="margin-left:auto" class="muted">▾</span></div></div>
+            <div class="field"><label>Owner</label><div class="inputbox focus">Andi<span class="caret"></span></div></div>
+            <div class="field"><label>Due date</label><div class="inputbox" style="color:var(--due-over-fg)">26 Nov 2026 <span style="margin-left:auto" class="muted">▦</span></div></div>
+            <div class="field"><label>Project</label><div class="inputbox">Checkout revamp ▾</div></div>
+            <div class="field"><label>Sprint</label><div class="inputbox">Sprint 12 ▾</div></div>
+            <div class="field"><label>Epic</label><div class="inputbox">Onboarding v2 ▾</div></div>
+            <div class="field"><label>Estimate</label><div class="inputbox">5 jam</div></div>
+          </div>
+
+          <div class="field">
+            <label>Acceptance criteria</label>
+            <div class="inputbox area" style="min-height:60px;font-size:11.5px;line-height:1.7">• Kartu ditolak menampilkan pesan spesifik<br>• Timeout punya tombol retry<br>• Sesi habis kembali ke login tanpa kehilangan cart</div>
+          </div>
+
+          <div style="border-top:1px solid var(--border);padding-top:10px">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+              <span class="eyebrow">Komentar · 2</span>
+              <span class="muted" style="font-size:9.5px">tanpa real-time</span>
+            </div>
+            <div style="display:grid;gap:7px;font-size:11px">
+              <div style="display:flex;gap:7px"><span style="width:20px;height:20px;border-radius:999px;background:var(--secondary);display:grid;place-items:center;font-size:9px;font-weight:800;flex-shrink:0">S</span><div><b>Sari</b> <span class="muted" style="font-size:9.5px">2 jam lalu</span><div class="muted" style="margin-top:2px">Skenario ketiga sudah ada di spec lama, bisa dipakai ulang.</div></div></div>
+              <div style="display:flex;gap:7px"><span style="width:20px;height:20px;border-radius:999px;background:var(--secondary);display:grid;place-items:center;font-size:9px;font-weight:800;flex-shrink:0">A</span><div><b>Andi</b> <span class="muted" style="font-size:9.5px">1 jam lalu</span><div class="muted" style="margin-top:2px">Oke, saya ambil dari sana.</div></div></div>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--border);padding-top:10px">
+            <span class="save-ind"><span class="pulse-dot"></span> tersimpan 14:32</span>
+            <div style="display:flex;gap:6px">
+              <span class="kbd">Esc</span><span class="kbd">↑↓</span>
+              <button class="btn btn-primary btn-sm">Simpan</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body></html>
