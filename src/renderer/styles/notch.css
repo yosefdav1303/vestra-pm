@@ -22,15 +22,6 @@ body.notch-body {
   cursor: default;
 }
 
-body.notch-opaque,
-body.notch-opaque #notch-root {
-  background: #000;
-}
-
-body.notch-opaque .notch-bar {
-  height: 100%;
-}
-
 .notch-shell {
   display: flex;
   flex-direction: column;
@@ -86,6 +77,15 @@ body.notch-opaque .notch-bar {
   border-radius: 17px 17px 0 0;
   border-top: 1px solid rgba(255, 255, 255, 0.09);
   border-bottom-color: transparent;
+}
+
+body.notch-opaque,
+body.notch-opaque #notch-root {
+  background: #000;
+}
+
+body.notch-opaque .notch-bar {
+  height: 100%;
 }
 
 .notch-art {
