@@ -47,6 +47,30 @@ export type Note = z.infer<typeof noteSchema>;
 
 export const notesSchema = z.array(noteSchema);
 
+export const canvasItemSchema = z
+  .object({
+    id: int,
+    kind: z.enum(["sticky", "frame", "connector"]),
+    x: z.number(),
+    y: z.number(),
+    w: z.number(),
+    h: z.number(),
+    text: z.string(),
+    color: z.string(),
+    from_id: int.nullable(),
+    to_id: int.nullable(),
+    updated_at: int,
+  })
+  .transform(({ from_id, to_id, updated_at, ...rest }) => ({
+    ...rest,
+    fromId: from_id,
+    toId: to_id,
+    updatedAt: updated_at,
+  }));
+export type CanvasItem = z.infer<typeof canvasItemSchema>;
+
+export const canvasItemsSchema = z.array(canvasItemSchema);
+
 export const projectSchema = z
   .object({
     id: int,

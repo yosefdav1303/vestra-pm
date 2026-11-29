@@ -8,6 +8,7 @@ import {
   type LucideIcon,
   NotebookTabs,
   Settings2,
+  Shapes,
   Sparkles,
   SquareKanban,
 } from "lucide-react";
@@ -28,6 +29,7 @@ export const navItems: NavItem[] = [
   },
   { to: "/notes", label: "Notes", icon: NotebookTabs, group: "workspace" },
   { to: "/scrum", label: "Scrum", icon: SquareKanban, group: "workspace" },
+  { to: "/canvas", label: "Canvas", icon: Shapes, group: "workspace" },
   { to: "/projects", label: "Projects", icon: Briefcase, group: "workspace" },
   { to: "/files", label: "Files", icon: FolderOpen, group: "workspace" },
   { to: "/assistant", label: "Assistant", icon: Sparkles, group: "workspace" },
@@ -47,6 +49,7 @@ export const pageTitles: Record<string, string> = {
   "/overview": "Overview",
   "/notes": "Notes",
   "/scrum": "Scrum",
+  "/canvas": "Canvas",
   "/projects": "Projects",
   "/files": "Files",
   "/assistant": "Assistant",

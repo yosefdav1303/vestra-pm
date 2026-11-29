@@ -16,7 +16,7 @@ mod system;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -56,6 +56,21 @@ pub struct Task {
     pub project_id: Option<i64>,
     pub sprint_id: Option<i64>,
     pub needs_triage: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CanvasItem {
+    pub id: i64,
+    pub kind: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub text: String,
+    pub color: String,
+    pub from_id: Option<i64>,
+    pub to_id: Option<i64>,
     pub updated_at: i64,
 }
 
@@ -253,6 +268,26 @@ fn open_database(path: &Path) -> Result<Connection, String> {
             transaction
                 .execute_batch(
                     "DELETE FROM tasks WHERE source_note_id IS NOT NULL AND id NOT IN (SELECT MIN(id) FROM tasks WHERE source_note_id IS NOT NULL GROUP BY source_note_id); CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_source_note_unique ON tasks(source_note_id) WHERE source_note_id IS NOT NULL;",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 4 {
+            transaction
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS canvas_items (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         kind TEXT NOT NULL DEFAULT 'sticky',
+                         x REAL NOT NULL DEFAULT 0,
+                         y REAL NOT NULL DEFAULT 0,
+                         w REAL NOT NULL DEFAULT 170,
+                         h REAL NOT NULL DEFAULT 0,
+                         text TEXT NOT NULL DEFAULT '',
+                         color TEXT NOT NULL DEFAULT 'amber',
+                         from_id INTEGER REFERENCES canvas_items(id) ON DELETE CASCADE,
+                         to_id INTEGER REFERENCES canvas_items(id) ON DELETE CASCADE,
+                         updated_at INTEGER NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_canvas_items_updated_at ON canvas_items(updated_at DESC);",
                 )
                 .map_err(|error| error.to_string())?;
         }
@@ -597,6 +632,123 @@ fn bootstrap_workspace<R: Runtime>(app: AppHandle<R>) -> Result<WorkspaceStatus,
         schema_version: SCHEMA_VERSION,
         has_provider: has_provider(&connection)?,
     })
+}
+
+
+const CANVAS_COLS: &str = "id, kind, x, y, w, h, text, color, from_id, to_id, updated_at";
+
+fn map_canvas_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanvasItem> {
+    Ok(CanvasItem {
+        id: row.get(0)?,
+        kind: row.get(1)?,
+        x: row.get(2)?,
+        y: row.get(3)?,
+        w: row.get(4)?,
+        h: row.get(5)?,
+        text: row.get(6)?,
+        color: row.get(7)?,
+        from_id: row.get(8)?,
+        to_id: row.get(9)?,
+        updated_at: row.get(10)?,
+    })
+}
+
+fn valid_canvas_kind(kind: &str) -> bool {
+    matches!(kind, "sticky" | "frame" | "connector")
+}
+
+#[tauri::command]
+fn list_canvas_items<R: Runtime>(app: AppHandle<R>) -> Result<Vec<CanvasItem>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare(&format!(
+            "SELECT {CANVAS_COLS} FROM canvas_items ORDER BY id ASC"
+        ))
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], map_canvas_row)
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_canvas_item<R: Runtime>(
+    app: AppHandle<R>,
+    kind: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    text: String,
+    color: String,
+    from_id: Option<i64>,
+    to_id: Option<i64>,
+) -> Result<CanvasItem, String> {
+    if !valid_canvas_kind(&kind) {
+        return Err("Unknown canvas item kind".to_string());
+    }
+    if kind == "connector" && (from_id.is_none() || to_id.is_none() || from_id == to_id) {
+        return Err("A connector needs two different endpoints".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    let updated_at = now_unix();
+    connection
+        .execute(
+            "INSERT INTO canvas_items(kind, x, y, w, h, text, color, from_id, to_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![kind, x, y, w, h, text, color, from_id, to_id, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
+    let id = connection.last_insert_rowid();
+    connection
+        .query_row(
+            &format!("SELECT {CANVAS_COLS} FROM canvas_items WHERE id = ?1"),
+            params![id],
+            map_canvas_row,
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn update_canvas_item<R: Runtime>(
+    app: AppHandle<R>,
+    item_id: i64,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    text: String,
+    color: String,
+) -> Result<CanvasItem, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE canvas_items SET x = ?1, y = ?2, w = ?3, h = ?4, text = ?5, color = ?6, updated_at = ?7 WHERE id = ?8",
+            params![x, y, w, h, text, color, now_unix(), item_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Canvas item not found".to_string());
+    }
+    connection
+        .query_row(
+            &format!("SELECT {CANVAS_COLS} FROM canvas_items WHERE id = ?1"),
+            params![item_id],
+            map_canvas_row,
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_canvas_item<R: Runtime>(app: AppHandle<R>, item_id: i64) -> Result<(), String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute("DELETE FROM canvas_items WHERE id = ?1", params![item_id])
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Canvas item not found".to_string());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1586,6 +1738,10 @@ fn search_workspace<R: Runtime>(app: AppHandle<R>, query: String) -> Result<Vec<
 fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder.invoke_handler(tauri::generate_handler![
         bootstrap_workspace,
+        list_canvas_items,
+        create_canvas_item,
+        update_canvas_item,
+        delete_canvas_item,
         list_notes,
         create_note,
         update_note,
