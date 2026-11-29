@@ -2075,15 +2075,28 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     let window = app
         .get_webview_window("notch")
         .ok_or_else(|| "Notch window tidak ditemukan".to_string())?;
-    // GTK mengunci ukuran jendela non-resizable lewat min=max, jadi set_size
-    // diabaikan. Buka kuncinya sebentar hanya di Linux.
+    // GTK mengunci ukuran jendela non-resizable lewat min=max dan menerapkan
+    // resize secara asinkron, jadi di Linux jendela dibiarkan resizable dan
+    // ukurannya dipaku lewat batas min/max.
     #[cfg(target_os = "linux")]
-    window.set_resizable(true).map_err(|error| error.to_string())?;
+    {
+        let size = tauri::LogicalSize::new(width, height);
+        window.set_resizable(true).map_err(|error| error.to_string())?;
+        window
+            .set_min_size(Some(tauri::LogicalSize::new(1.0, 1.0)))
+            .map_err(|error| error.to_string())?;
+        window
+            .set_max_size(Some(size))
+            .map_err(|error| error.to_string())?;
+        window.set_size(size).map_err(|error| error.to_string())?;
+        window
+            .set_min_size(Some(size))
+            .map_err(|error| error.to_string())?;
+    }
+    #[cfg(not(target_os = "linux"))]
     window
         .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|error| error.to_string())?;
-    #[cfg(target_os = "linux")]
-    window.set_resizable(false).map_err(|error| error.to_string())?;
     if let Some(monitor) = window.current_monitor().map_err(|error| error.to_string())? {
         let scale = monitor.scale_factor();
         let physical_width = (width * scale).round() as i32;
