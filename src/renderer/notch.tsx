@@ -47,7 +47,11 @@ import {
   formatTimer,
 } from "@/renderer/lib/planning";
 import { cn } from "@/renderer/lib/utils";
-import { focusRemaining, useFocusStore } from "@/renderer/stores/focus-store";
+import {
+  focusDisplay,
+  focusRemaining,
+  useFocusStore,
+} from "@/renderer/stores/focus-store";
 import "./styles/globals.css";
 import "./styles/notch.css";
 
@@ -398,7 +402,7 @@ function NotchApp() {
   }, [media?.title]);
   const lyricIndex = activeLyricIndex(lyricPosition, lyrics);
   const activeLyric = lyrics[lyricIndex]?.text;
-  const focusSeconds = focusRemaining(focus);
+  const focusSeconds = focusDisplay(focus);
   const todayTasks = [...buckets.overdue, ...buckets.today].slice(0, 6);
   const agendaEnd = dayStart() + 8 * DAY_SECS;
   const agenda = buckets.upcoming

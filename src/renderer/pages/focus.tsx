@@ -23,6 +23,7 @@ import { queryKeys } from "@/renderer/lib/query/keys";
 import { cn } from "@/renderer/lib/utils";
 import {
   FOCUS_RECORDED_EVENT,
+  focusDisplay,
   focusTotal,
   useFocusStore,
 } from "@/renderer/stores/focus-store";
@@ -62,8 +63,8 @@ export function FocusPage() {
   );
 
   const total = focusTotal(focus);
-  const shown = focus.running ? remaining : total;
-  const progress = focus.running ? 1 - remaining / total : 0;
+  const shown = focus.running ? remaining : focusDisplay(focus);
+  const progress = Math.min(1, Math.max(0, 1 - shown / total));
   const radius = 92;
   const circumference = 2 * Math.PI * radius;
   const peak = Math.max(1, ...stats.week.map((day) => day.seconds));
@@ -115,7 +116,11 @@ export function FocusPage() {
               </div>
               <div className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
                 {focus.phase === "focus" ? "Fokus" : "Istirahat"}
-                {focus.running ? "" : " · siap"}
+                {focus.running
+                  ? ""
+                  : focus.pausedRemaining !== null
+                    ? " · dijeda"
+                    : " · siap"}
               </div>
             </div>
           </div>
