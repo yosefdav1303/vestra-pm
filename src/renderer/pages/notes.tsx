@@ -1,11 +1,14 @@
 import {
   Archive,
+  ChevronRight,
+  CornerDownRight,
   FilePlus2,
   Filter,
   Loader2,
   Plus,
   Search,
   SquareCheckBig,
+  Star,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,16 +30,37 @@ import {
   useCreateNote,
   useDeleteNote,
   useNotes,
+  useSetNoteMeta,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
 import { formatRelative } from "@/renderer/lib/format";
 import type { Note } from "@/renderer/lib/ipc/schemas";
+import {
+  noteAncestors,
+  noteDescendantIds,
+  noteTree,
+} from "@/renderer/lib/notes-tree";
+import { findTemplate } from "@/renderer/lib/templates";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 const folders = ["Work", "Personal", "Research", "Inbox"];
 
 const AUTOSAVE_MS = 800;
+
+function blankNote(parentId: number | null, folder = "Work"): Note {
+  return {
+    id: 0,
+    title: "",
+    folder,
+    tags: "",
+    body: "",
+    updatedAt: 0,
+    parentId,
+    favorite: false,
+    deletedAt: null,
+  };
+}
 
 function formatClock(date: Date): string {
   return `${String(date.getHours()).padStart(2, "0")}.${String(
@@ -51,6 +75,7 @@ export function NotesPage() {
   const archiveNote = useArchiveNote();
   const deleteNote = useDeleteNote();
   const convert = useConvertNoteToTask();
+  const setMeta = useSetNoteMeta();
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const [params, setParams] = useSearchParams();
 
@@ -58,6 +83,7 @@ export function NotesPage() {
   const [folder, setFolder] = useState("all");
   const activeId = Number(params.get("note") ?? 0);
   const [draft, setDraft] = useState<Note | null>(null);
+  const wantsNew = params.get("new") === "1";
 
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -82,6 +108,45 @@ export function NotesPage() {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [notes.data, term, folder]);
+
+  const active = useMemo(
+    () => (notes.data ?? []).filter((note) => note.folder !== "Archive"),
+    [notes.data],
+  );
+  // Tanpa filter, daftar tampil sebagai pohon halaman; dengan filter tampil
+  // datar supaya hasil yang induknya tidak cocok tetap terlihat.
+  const filtering = term.trim() !== "" || folder !== "all";
+  const rows = useMemo(
+    () =>
+      filtering
+        ? visible.map((note) => ({ note, depth: 0 }))
+        : noteTree(active),
+    [filtering, visible, active],
+  );
+
+  // `?new=1` dari sidebar, command palette, atau Templates membuka draft baru.
+  useEffect(() => {
+    if (!wantsNew) return;
+    const parent = Number(params.get("parent") ?? 0) || null;
+    const parentNote = active.find((note) => note.id === parent);
+    const template = findTemplate(params.get("template") ?? "");
+    const latest = draftRef.current;
+    if (latest?.id && dirtyRef.current === latest.id) {
+      window.clearTimeout(timerRef.current);
+      void persistRef.current(latest, versionRef.current);
+    }
+    previousOpenRef.current = 0;
+    setDraft({
+      ...blankNote(
+        parentNote ? parentNote.id : null,
+        template?.folder ?? parentNote?.folder,
+      ),
+      title: template?.name ?? "",
+      tags: template?.tags ?? "",
+      body: template?.body ?? "",
+    });
+    setParams({}, { replace: true });
+  }, [wantsNew, params, active, setParams]);
 
   useEffect(() => {
     setDraft((current) => {
@@ -234,6 +299,38 @@ export function NotesPage() {
     );
   }, [draft?.id, draft?.title, notes.data]);
 
+  const breadcrumb = useMemo(() => {
+    if (!draft) return [];
+    if (draft.id) return noteAncestors(active, draft.id);
+    const parent = active.find((note) => note.id === draft.parentId);
+    return parent ? [...noteAncestors(active, parent.id), parent] : [];
+  }, [draft, active]);
+
+  // Induk yang sah: bukan note ini sendiri dan bukan turunannya.
+  const parentOptions = useMemo(() => {
+    if (!draft) return [];
+    const blocked = draft.id
+      ? noteDescendantIds(active, draft.id)
+      : new Set<number>();
+    return noteTree(active).filter(
+      ({ note }) => note.id !== draft.id && !blocked.has(note.id),
+    );
+  }, [draft, active]);
+
+  const children = useMemo(
+    () =>
+      draft?.id ? active.filter((note) => note.parentId === draft.id) : [],
+    [draft?.id, active],
+  );
+
+  const changeMeta = (parentId: number | null, favorite: boolean) => {
+    if (!draft) return;
+    // parentId/favorite disimpan terpisah dari isi, jadi autosave tidak
+    // tersentuh dan ketikan yang belum tersimpan tetap aman di draft.
+    setDraft({ ...draft, parentId, favorite });
+    if (draft.id) setMeta.mutate({ id: draft.id, parentId, favorite });
+  };
+
   const addNote = async () => {
     if (!draft) return;
     const body = draft.body.trim();
@@ -261,6 +358,7 @@ export function NotesPage() {
       folder: draft.folder,
       tags: draft.tags,
       body: body || title,
+      parentId: draft.parentId,
     });
     setDraft(created);
     setParams({ note: String(created.id) });
@@ -293,14 +391,7 @@ export function NotesPage() {
               flushDirty();
               previousOpenRef.current = activeId;
               setParams({});
-              setDraft({
-                id: 0,
-                title: "",
-                folder: "Work",
-                tags: "",
-                body: "",
-                updatedAt: 0,
-              });
+              setDraft(blankNote(null));
             }}
           >
             <FilePlus2 className="size-3.5" /> Note baru
@@ -345,26 +436,33 @@ export function NotesPage() {
               <p className="px-3 py-6 text-center text-[11.5px] text-muted-foreground">
                 Memuat note…
               </p>
-            ) : visible.length === 0 ? (
+            ) : rows.length === 0 ? (
               <p className="px-3 py-6 text-center text-[11.5px] text-muted-foreground">
                 Tidak ada note di filter ini.
               </p>
             ) : (
               <div className="space-y-0.5">
-                {visible.map((note) => (
+                {rows.map(({ note, depth }) => (
                   <button
                     key={note.id}
                     type="button"
                     onClick={() => select(note)}
+                    style={{ paddingLeft: 10 + Math.min(depth, 6) * 14 }}
                     className={cn(
-                      "w-full rounded-lg px-2.5 py-2 text-left transition-colors",
+                      "w-full rounded-lg py-2 pr-2.5 text-left transition-colors",
                       note.id === activeId
                         ? "bg-secondary"
                         : "hover:bg-secondary/50",
                     )}
                   >
-                    <div className="truncate text-[11.5px] font-bold">
-                      {note.title}
+                    <div className="flex items-center gap-1 text-[11.5px] font-bold">
+                      {depth > 0 ? (
+                        <CornerDownRight className="size-3 shrink-0 text-muted-foreground/70" />
+                      ) : null}
+                      <span className="truncate">{note.title}</span>
+                      {note.favorite ? (
+                        <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />
+                      ) : null}
                     </div>
                     <div className="mt-0.5 truncate text-[9.5px] text-muted-foreground">
                       {note.folder || "Inbox"} ·{" "}
@@ -392,6 +490,25 @@ export function NotesPage() {
             </div>
           ) : (
             <>
+              {breadcrumb.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted-foreground">
+                  {breadcrumb.map((note) => (
+                    <span key={note.id} className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => select(note)}
+                        className="max-w-[160px] truncate font-semibold hover:text-foreground"
+                      >
+                        {note.title}
+                      </button>
+                      <ChevronRight className="size-3" />
+                    </span>
+                  ))}
+                  <span className="truncate font-semibold text-foreground">
+                    {draft.title.trim() || "Tanpa judul"}
+                  </span>
+                </div>
+              ) : null}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
                   {draft.folder || "Inbox"}
@@ -407,6 +524,40 @@ export function NotesPage() {
                 <div className="ml-auto flex items-center gap-1.5">
                   {draft.id ? (
                     <>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        className="size-7"
+                        aria-label={
+                          draft.favorite
+                            ? "Hapus dari favorit"
+                            : "Tambah ke favorit"
+                        }
+                        aria-pressed={draft.favorite}
+                        onClick={() =>
+                          changeMeta(draft.parentId, !draft.favorite)
+                        }
+                      >
+                        <Star
+                          className={cn(
+                            "size-3",
+                            draft.favorite && "fill-amber-400 text-amber-400",
+                          )}
+                        />
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-[10px]"
+                        onClick={() => {
+                          flushDirty();
+                          previousOpenRef.current = activeId;
+                          setParams({});
+                          setDraft(blankNote(draft.id, draft.folder));
+                        }}
+                      >
+                        <Plus className="size-3" /> Sub-halaman
+                      </Button>
                       <Button
                         variant="outline"
                         size="sm"
@@ -455,7 +606,7 @@ export function NotesPage() {
                 className="h-auto border-0 bg-transparent px-0 font-display text-[22px] font-extrabold shadow-none focus-visible:ring-0"
               />
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="grid gap-2.5 sm:grid-cols-3">
                 <div className="grid gap-1">
                   <Label
                     htmlFor="note-folder"
@@ -499,6 +650,45 @@ export function NotesPage() {
                     className="h-8 text-[11.5px]"
                   />
                 </div>
+                <div className="grid gap-1">
+                  <Label
+                    htmlFor="note-parent"
+                    className="text-[9.5px] uppercase tracking-[0.1em]"
+                  >
+                    Di dalam
+                  </Label>
+                  <Select
+                    value={
+                      draft.parentId !== null &&
+                      parentOptions.some(
+                        ({ note }) => note.id === draft.parentId,
+                      )
+                        ? String(draft.parentId)
+                        : "none"
+                    }
+                    onValueChange={(value) =>
+                      changeMeta(
+                        value === "none" ? null : Number(value),
+                        draft.favorite,
+                      )
+                    }
+                  >
+                    <SelectTrigger
+                      id="note-parent"
+                      className="h-8 text-[11.5px]"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">Tingkat teratas</SelectItem>
+                      {parentOptions.map(({ note, depth }) => (
+                        <SelectItem key={note.id} value={String(note.id)}>
+                          {`${"— ".repeat(Math.min(depth, 4))}${note.title}`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto rounded-[9px] border border-border/70 bg-background/60">
@@ -511,6 +701,26 @@ export function NotesPage() {
                   onOpenLink={openLinkedNote}
                 />
               </div>
+
+              {children.length > 0 ? (
+                <div className="rounded-[9px] border border-border/70 bg-background/60 px-3 py-2">
+                  <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                    Sub-halaman
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {children.map((note) => (
+                      <button
+                        key={note.id}
+                        type="button"
+                        onClick={() => select(note)}
+                        className="rounded-md border border-border bg-secondary/50 px-2 py-1 text-[11px] font-medium hover:bg-secondary"
+                      >
+                        {note.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               {backlinks.length > 0 ? (
                 <div className="rounded-[9px] border border-border/70 bg-background/60 px-3 py-2">

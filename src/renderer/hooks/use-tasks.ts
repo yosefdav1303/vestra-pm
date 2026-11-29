@@ -11,8 +11,8 @@ import {
   setTaskStatus,
   type TaskInput,
   triageTask,
-  updateTask,
   type UpdateTaskInput,
+  updateTask,
 } from "@/renderer/lib/ipc/tasks";
 import { queryKeys } from "@/renderer/lib/query/keys";
 

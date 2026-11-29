@@ -16,7 +16,7 @@ mod system;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -35,6 +35,43 @@ pub struct Note {
     pub tags: String,
     pub body: String,
     pub updated_at: i64,
+    pub parent_id: Option<i64>,
+    pub favorite: bool,
+    pub deleted_at: Option<i64>,
+}
+
+pub const NOTE_COLS: &str = "id, title, folder, tags, body, updated_at, parent_id, favorite, deleted_at";
+
+fn map_note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
+    Ok(Note {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        folder: row.get(2)?,
+        tags: row.get(3)?,
+        body: row.get(4)?,
+        updated_at: row.get(5)?,
+        parent_id: row.get(6)?,
+        favorite: row.get::<_, i64>(7)? != 0,
+        deleted_at: row.get(8)?,
+    })
+}
+
+fn get_note(connection: &rusqlite::Connection, note_id: i64) -> Result<Note, String> {
+    connection
+        .query_row(
+            &format!("SELECT {NOTE_COLS} FROM notes WHERE id = ?1"),
+            params![note_id],
+            map_note_row,
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct FocusSession {
+    pub id: i64,
+    pub task_id: Option<i64>,
+    pub started_at: i64,
+    pub seconds: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,9 +98,10 @@ pub struct Task {
     pub owner: String,
     pub estimate: String,
     pub requirement: String,
+    pub completed_at: Option<i64>,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at";
 
 fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -80,6 +118,7 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         owner: row.get(10)?,
         estimate: row.get(11)?,
         requirement: row.get(12)?,
+        completed_at: row.get(13)?,
     })
 }
 
@@ -120,6 +159,8 @@ pub struct Sprint {
     pub goal: String,
     pub status: String,
     pub updated_at: i64,
+    pub starts_at: Option<i64>,
+    pub ends_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -336,6 +377,24 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                      ALTER TABLE tasks ADD COLUMN owner TEXT NOT NULL DEFAULT '';
                      ALTER TABLE tasks ADD COLUMN estimate TEXT NOT NULL DEFAULT '';
                      ALTER TABLE tasks ADD COLUMN requirement TEXT NOT NULL DEFAULT '';",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 6 {
+            // Hanya menambah kolom/tabel: tidak ada baris notes yang diubah atau dihapus.
+            transaction
+                .execute_batch(
+                    "ALTER TABLE notes ADD COLUMN parent_id INTEGER;
+                     ALTER TABLE notes ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+                     ALTER TABLE notes ADD COLUMN deleted_at INTEGER;
+                     CREATE TABLE IF NOT EXISTS focus_sessions (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+                         started_at INTEGER NOT NULL,
+                         seconds INTEGER NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_focus_sessions_started_at ON focus_sessions(started_at DESC);
+                     CREATE INDEX IF NOT EXISTS idx_notes_parent_id ON notes(parent_id);",
                 )
                 .map_err(|error| error.to_string())?;
         }
@@ -801,21 +860,24 @@ fn delete_canvas_item<R: Runtime>(app: AppHandle<R>, item_id: i64) -> Result<(),
 
 #[tauri::command]
 fn list_notes<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Note>, String> {
-    let (_, connection) = open_workspace_database(&app)?;
+    list_notes_where(&app, "deleted_at IS NULL")
+}
+
+/// Note di Sampah. Tetap tersimpan sampai user menghapus permanen secara eksplisit.
+#[tauri::command]
+fn list_trashed_notes<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Note>, String> {
+    list_notes_where(&app, "deleted_at IS NOT NULL")
+}
+
+fn list_notes_where<R: Runtime>(app: &AppHandle<R>, filter: &str) -> Result<Vec<Note>, String> {
+    let (_, connection) = open_workspace_database(app)?;
     let mut statement = connection
-        .prepare("SELECT id, title, folder, tags, body, updated_at FROM notes ORDER BY updated_at DESC, id DESC")
+        .prepare(&format!(
+            "SELECT {NOTE_COLS} FROM notes WHERE {filter} ORDER BY updated_at DESC, id DESC"
+        ))
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([], |row| {
-            Ok(Note {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                folder: row.get(2)?,
-                tags: row.get(3)?,
-                body: row.get(4)?,
-                updated_at: row.get(5)?,
-            })
-        })
+        .query_map([], map_note_row)
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
@@ -828,6 +890,7 @@ fn create_note<R: Runtime>(
     folder: String,
     tags: String,
     body: String,
+    parent_id: Option<i64>,
 ) -> Result<Note, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
@@ -841,21 +904,13 @@ fn create_note<R: Runtime>(
         folder.trim()
     };
     let tags = tags.trim();
-    let updated_at = now_unix();
     connection
         .execute(
-            "INSERT INTO notes(title, folder, tags, body, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![title, folder, tags, body, updated_at],
+            "INSERT INTO notes(title, folder, tags, body, updated_at, parent_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![title, folder, tags, body, now_unix(), parent_id],
         )
         .map_err(|error| error.to_string())?;
-    Ok(Note {
-        id: connection.last_insert_rowid(),
-        title,
-        folder: folder.to_string(),
-        tags: tags.to_string(),
-        body,
-        updated_at,
-    })
+    get_note(&connection, connection.last_insert_rowid())
 }
 
 #[tauri::command]
@@ -877,33 +932,55 @@ fn update_note<R: Runtime>(
         folder.trim().to_string()
     };
     let tags = tags.trim().to_string();
-    let updated_at = now_unix();
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
         .execute(
             "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
-            params![title, folder, tags, body, updated_at, note_id],
+            params![title, folder, tags, body, now_unix(), note_id],
         )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
         return Err("Note not found".to_string());
     }
-    connection
-        .query_row(
-            "SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id = ?1",
-            params![note_id],
-            |row| {
-                Ok(Note {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    folder: row.get(2)?,
-                    tags: row.get(3)?,
-                    body: row.get(4)?,
-                    updated_at: row.get(5)?,
-                })
-            },
+    get_note(&connection, note_id)
+}
+
+/// Ubah induk dan/atau status favorit tanpa menyentuh isi note.
+#[tauri::command]
+fn set_note_meta<R: Runtime>(
+    app: AppHandle<R>,
+    note_id: i64,
+    parent_id: Option<i64>,
+    favorite: bool,
+) -> Result<Note, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    // Cegah siklus: induk baru tidak boleh note itu sendiri atau turunannya.
+    let mut cursor = parent_id;
+    let mut depth = 0;
+    while let Some(current) = cursor {
+        if current == note_id {
+            return Err("A note cannot be nested inside itself".to_string());
+        }
+        depth += 1;
+        if depth > 64 {
+            return Err("Note nesting is too deep".to_string());
+        }
+        cursor = connection
+            .query_row("SELECT parent_id FROM notes WHERE id = ?1", params![current], |row| row.get::<_, Option<i64>>(0))
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Parent note not found".to_string())?;
+    }
+    let changed = connection
+        .execute(
+            "UPDATE notes SET parent_id = ?1, favorite = ?2 WHERE id = ?3",
+            params![parent_id, favorite as i64, note_id],
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    get_note(&connection, note_id)
 }
 
 #[tauri::command]
@@ -915,22 +992,7 @@ fn archive_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, Str
             params![now_unix(), note_id],
         )
         .map_err(|error| error.to_string())?;
-    connection
-        .query_row(
-            "SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id = ?1",
-            params![note_id],
-            |row| {
-                Ok(Note {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    folder: row.get(2)?,
-                    tags: row.get(3)?,
-                    body: row.get(4)?,
-                    updated_at: row.get(5)?,
-                })
-            },
-        )
-        .map_err(|error| error.to_string())
+    get_note(&connection, note_id)
 }
 
 #[tauri::command]
@@ -966,14 +1028,52 @@ fn convert_note_to_task<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<T
         .map_err(|error| error.to_string())
 }
 
+/// Memindahkan note ke Sampah. Isi note tidak dihapus; lihat `purge_note`.
 #[tauri::command]
 fn delete_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
-        .execute("DELETE FROM notes WHERE id = ?1", params![note_id])
+        .execute(
+            "UPDATE notes SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![now_unix(), note_id],
+        )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
         return Err("Note not found".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn restore_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE notes SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2",
+            params![now_unix(), note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    get_note(&connection, note_id)
+}
+
+/// Hapus permanen. Hanya berlaku untuk note yang sudah ada di Sampah.
+#[tauri::command]
+fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute("UPDATE notes SET parent_id = NULL WHERE parent_id = ?1", params![note_id])
+        .map_err(|error| error.to_string())?;
+    let changed = connection
+        .execute(
+            "DELETE FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL",
+            params![note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Only notes in the trash can be deleted permanently".to_string());
     }
     Ok(())
 }
@@ -1340,7 +1440,7 @@ fn restore_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
 fn list_sprints<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Sprint>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
-        .prepare("SELECT id, project_id, name, goal, status, updated_at FROM sprints ORDER BY updated_at DESC, id DESC")
+        .prepare("SELECT id, project_id, name, goal, status, updated_at, starts_at, ends_at FROM sprints ORDER BY updated_at DESC, id DESC")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| {
@@ -1351,11 +1451,120 @@ fn list_sprints<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Sprint>, String> {
                 goal: row.get(3)?,
                 status: row.get(4)?,
                 updated_at: row.get(5)?,
+                starts_at: row.get(6)?,
+                ends_at: row.get(7)?,
             })
         })
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_sprint_dates<R: Runtime>(
+    app: AppHandle<R>,
+    sprint_id: i64,
+    starts_at: Option<i64>,
+    ends_at: Option<i64>,
+) -> Result<Sprint, String> {
+    if let (Some(start), Some(end)) = (starts_at, ends_at) {
+        if end < start {
+            return Err("Sprint end must not be before its start".to_string());
+        }
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE sprints SET starts_at = ?1, ends_at = ?2, updated_at = ?3 WHERE id = ?4",
+            params![starts_at, ends_at, now_unix(), sprint_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Sprint not found".to_string());
+    }
+    connection
+        .query_row(
+            "SELECT id, project_id, name, goal, status, updated_at, starts_at, ends_at FROM sprints WHERE id = ?1",
+            params![sprint_id],
+            |row| {
+                Ok(Sprint {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    name: row.get(2)?,
+                    goal: row.get(3)?,
+                    status: row.get(4)?,
+                    updated_at: row.get(5)?,
+                    starts_at: row.get(6)?,
+                    ends_at: row.get(7)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_focus_sessions<R: Runtime>(app: AppHandle<R>) -> Result<Vec<FocusSession>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare("SELECT id, task_id, started_at, seconds FROM focus_sessions ORDER BY started_at DESC, id DESC LIMIT 2000")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(FocusSession {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                started_at: row.get(2)?,
+                seconds: row.get(3)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn add_focus_session<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: Option<i64>,
+    started_at: i64,
+    seconds: i64,
+) -> Result<FocusSession, String> {
+    if seconds <= 0 || seconds > 24 * 3600 {
+        return Err("Focus session length is out of range".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    // Jendela utama dan notch sama-sama menjalankan timer; sesi yang sama
+    // (started_at identik) hanya dicatat sekali.
+    let existing = connection
+        .query_row(
+            "SELECT id, task_id, started_at, seconds FROM focus_sessions WHERE started_at = ?1",
+            params![started_at],
+            |row| {
+                Ok(FocusSession {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    started_at: row.get(2)?,
+                    seconds: row.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    if let Some(session) = existing {
+        return Ok(session);
+    }
+    connection
+        .execute(
+            "INSERT INTO focus_sessions(task_id, started_at, seconds) VALUES (?1, ?2, ?3)",
+            params![task_id, started_at, seconds],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(FocusSession {
+        id: connection.last_insert_rowid(),
+        task_id,
+        started_at,
+        seconds,
+    })
 }
 
 #[tauri::command]
@@ -1385,6 +1594,8 @@ fn create_sprint<R: Runtime>(
         goal,
         status: "planned".to_string(),
         updated_at,
+        starts_at: None,
+        ends_at: None,
     })
 }
 
@@ -1676,7 +1887,7 @@ fn search_workspace<R: Runtime>(app: AppHandle<R>, query: String) -> Result<Vec<
     let (_, connection) = open_workspace_database(&app)?;
     let mut hits = Vec::new();
     let mut notes = connection
-        .prepare("SELECT id, title, substr(body, 1, 180) FROM notes WHERE title LIKE ?1 OR body LIKE ?1 OR tags LIKE ?1 ORDER BY updated_at DESC LIMIT 20")
+        .prepare("SELECT id, title, substr(body, 1, 180) FROM notes WHERE deleted_at IS NULL AND (title LIKE ?1 OR body LIKE ?1 OR tags LIKE ?1) ORDER BY updated_at DESC LIMIT 20")
         .map_err(|error| error.to_string())?;
     let note_rows = notes
         .query_map(params![pattern.as_str()], |row| {
@@ -1788,6 +1999,13 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         archive_note,
         convert_note_to_task,
         delete_note,
+        list_trashed_notes,
+        set_note_meta,
+        restore_note,
+        purge_note,
+        set_sprint_dates,
+        list_focus_sessions,
+        add_focus_session,
         list_projects,
         create_project,
         update_project,

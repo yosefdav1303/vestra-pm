@@ -50,8 +50,14 @@ describe("noteSchema", () => {
       tags: "plan,ux",
       body: "Isi",
       updated_at: 1_700_000_000,
+      parent_id: 3,
+      favorite: true,
+      deleted_at: null,
     });
 
+    expect(parsed.parentId).toBe(3);
+    expect(parsed.favorite).toBe(true);
+    expect(parsed.deletedAt).toBeNull();
     expect(parsed.updatedAt).toBe(1_700_000_000);
     expect(parsed).not.toHaveProperty("updated_at");
   });
@@ -72,6 +78,7 @@ describe("taskSchema", () => {
     owner: "",
     estimate: "",
     requirement: "",
+    completed_at: null,
   };
 
   it("memetakan relasi dan status task", () => {
@@ -114,8 +121,12 @@ describe("sprintSchema", () => {
       goal: "Stabilkan onboarding",
       status: "active",
       updated_at: 1_700_000_200,
+      starts_at: 1_700_000_000,
+      ends_at: null,
     });
 
+    expect(parsed.startsAt).toBe(1_700_000_000);
+    expect(parsed.endsAt).toBeNull();
     expect(parsed.projectId).toBeNull();
   });
 });

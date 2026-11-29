@@ -87,7 +87,14 @@ impl Harness {
             cmd: command.to_string(),
             callback: CallbackFn(0),
             error: CallbackFn(1),
-            url: "http://tauri.localhost".parse().unwrap(),
+            // Origin lokal berbeda per platform; origin lain dianggap remote dan ditolak ACL.
+            url: if cfg!(any(windows, target_os = "android")) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
             body: InvokeBody::Json(args),
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),
@@ -438,4 +445,107 @@ fn register_file_asset_menyalin_file_ke_dalam_workspace() {
     let relative = asset["relative_path"].as_str().unwrap();
     assert!(relative.starts_with("Files/"));
     assert!(harness.root.join(relative).exists());
+}
+
+#[test]
+fn note_yang_dihapus_masuk_sampah_dan_bisa_dipulihkan_utuh() {
+    let harness = Harness::new();
+    let created = harness.ok(
+        "create_note",
+        json!({ "title": "Catatan penting", "folder": "Work", "tags": "a", "body": "Isi yang tidak boleh hilang" }),
+    );
+    let id = created["id"].as_i64().unwrap();
+
+    // Hapus permanen ditolak selama note belum di Sampah.
+    harness.err("purge_note", json!({ "noteId": id }));
+
+    harness.ok("delete_note", json!({ "noteId": id }));
+    assert!(harness.ok("list_notes", json!({})).as_array().unwrap().is_empty());
+    assert!(harness.ok("search_workspace", json!({ "query": "penting" })).as_array().unwrap().is_empty());
+
+    let trashed = harness.ok("list_trashed_notes", json!({}));
+    assert_eq!(trashed.as_array().unwrap().len(), 1);
+    assert_eq!(trashed[0]["body"], "Isi yang tidak boleh hilang");
+
+    let restored = harness.ok("restore_note", json!({ "noteId": id }));
+    assert_eq!(restored["body"], "Isi yang tidak boleh hilang");
+    assert!(restored["deleted_at"].is_null());
+    assert_eq!(harness.ok("list_notes", json!({})).as_array().unwrap().len(), 1);
+
+    harness.ok("delete_note", json!({ "noteId": id }));
+    harness.ok("purge_note", json!({ "noteId": id }));
+    assert!(harness.ok("list_trashed_notes", json!({})).as_array().unwrap().is_empty());
+}
+
+#[test]
+fn note_bisa_bersarang_difavoritkan_dan_menolak_siklus() {
+    let harness = Harness::new();
+    let parent = harness.ok("create_note", json!({ "title": "Induk", "folder": "Work", "tags": "", "body": "a" }));
+    let parent_id = parent["id"].as_i64().unwrap();
+    let child = harness.ok(
+        "create_note",
+        json!({ "title": "Anak", "folder": "Work", "tags": "", "body": "b", "parentId": parent_id }),
+    );
+    let child_id = child["id"].as_i64().unwrap();
+    assert_eq!(child["parent_id"], parent_id);
+
+    let starred = harness.ok("set_note_meta", json!({ "noteId": child_id, "parentId": parent_id, "favorite": true }));
+    assert_eq!(starred["favorite"], true);
+    assert_eq!(starred["body"], "b");
+
+    harness.err("set_note_meta", json!({ "noteId": parent_id, "parentId": child_id, "favorite": false }));
+    harness.err("set_note_meta", json!({ "noteId": parent_id, "parentId": parent_id, "favorite": false }));
+}
+
+#[test]
+fn migrasi_v5_ke_v6_mempertahankan_semua_note() {
+    let dir = std::env::temp_dir().join(format!("vestra-migrate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("workspace.db");
+    {
+        let old = rusqlite::Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+             INSERT INTO schema_migrations VALUES (5, 1);
+             CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, folder TEXT NOT NULL DEFAULT 'Inbox', tags TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, updated_at INTEGER NOT NULL);
+             INSERT INTO notes(title, folder, tags, body, updated_at) VALUES ('Lama 1', 'Work', 'x', 'isi satu', 10), ('Lama 2', 'Archive', '', 'isi dua', 20);",
+        )
+        .unwrap();
+    }
+    let connection = crate::open_database(&path).unwrap();
+    let rows: Vec<(String, String, String, Option<i64>, i64, Option<i64>)> = connection
+        .prepare("SELECT title, folder, body, parent_id, favorite, deleted_at FROM notes ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("Lama 1".to_string(), "Work".to_string(), "isi satu".to_string(), None, 0, None),
+            ("Lama 2".to_string(), "Archive".to_string(), "isi dua".to_string(), None, 0, None),
+        ]
+    );
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sesi_fokus_tersimpan_dan_tanggal_sprint_bisa_diatur() {
+    let harness = Harness::new();
+    harness.ok("add_focus_session", json!({ "taskId": null, "startedAt": 1_700_000_000, "seconds": 1500 }));
+    harness.err("add_focus_session", json!({ "taskId": null, "startedAt": 1_700_000_000, "seconds": 0 }));
+    // Sesi yang sama dari jendela kedua tidak dicatat dua kali.
+    harness.ok("add_focus_session", json!({ "taskId": null, "startedAt": 1_700_000_000, "seconds": 1500 }));
+    let sessions = harness.ok("list_focus_sessions", json!({}));
+    assert_eq!(sessions.as_array().unwrap().len(), 1);
+    assert_eq!(sessions[0]["seconds"], 1500);
+
+    let sprint = harness.ok("create_sprint", json!({ "name": "Sprint 1", "goal": "", "projectId": null }));
+    let id = sprint["id"].as_i64().unwrap();
+    let dated = harness.ok("set_sprint_dates", json!({ "sprintId": id, "startsAt": 100, "endsAt": 200 }));
+    assert_eq!(dated["starts_at"], 100);
+    harness.err("set_sprint_dates", json!({ "sprintId": id, "startsAt": 200, "endsAt": 100 }));
 }

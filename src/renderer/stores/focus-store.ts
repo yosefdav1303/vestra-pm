@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { addFocusSession } from "@/renderer/lib/ipc/focus";
 
 export type FocusPhase = "focus" | "break";
 
@@ -12,10 +13,19 @@ type Persisted = {
   endsAt: number | null;
   running: boolean;
   rounds: number;
+  /** Task yang sedang dikerjakan; null berarti sesi bebas. */
+  taskId: number | null;
+  taskTitle: string;
+  focusSeconds: number;
+  breakSeconds: number;
 };
+
+export const FOCUS_RECORDED_EVENT = "vestra:focus-recorded";
 
 type FocusState = Persisted & {
   start: () => void;
+  setTask: (task: { id: number; title: string } | null) => void;
+  setPreset: (focusMinutes: number, breakMinutes: number) => void;
   pause: () => void;
   reset: () => void;
   toggle: () => void;
@@ -29,7 +39,17 @@ const EMPTY: Persisted = {
   endsAt: null,
   running: false,
   rounds: 0,
+  taskId: null,
+  taskTitle: "",
+  focusSeconds: FOCUS_SECONDS,
+  breakSeconds: BREAK_SECONDS,
 };
+
+function seconds(value: unknown, fallback: number): number {
+  return typeof value === "number" && value >= 60 && value <= 4 * 3600
+    ? Math.floor(value)
+    : fallback;
+}
 
 function read(): Persisted {
   try {
@@ -41,6 +61,10 @@ function read(): Persisted {
       endsAt: typeof parsed.endsAt === "number" ? parsed.endsAt : null,
       running: parsed.running === true,
       rounds: typeof parsed.rounds === "number" ? parsed.rounds : 0,
+      taskId: typeof parsed.taskId === "number" ? parsed.taskId : null,
+      taskTitle: typeof parsed.taskTitle === "string" ? parsed.taskTitle : "",
+      focusSeconds: seconds(parsed.focusSeconds, FOCUS_SECONDS),
+      breakSeconds: seconds(parsed.breakSeconds, BREAK_SECONDS),
     };
   } catch {
     return { ...EMPTY };
@@ -55,8 +79,30 @@ function write(value: Persisted): void {
   }
 }
 
-function durationFor(phase: FocusPhase): number {
-  return phase === "focus" ? FOCUS_SECONDS : BREAK_SECONDS;
+function durationFor(
+  phase: FocusPhase,
+  state: { focusSeconds?: number; breakSeconds?: number } = {},
+): number {
+  return phase === "focus"
+    ? (state.focusSeconds ?? FOCUS_SECONDS)
+    : (state.breakSeconds ?? BREAK_SECONDS);
+}
+
+/**
+ * Catat sesi fokus yang selesai. `startedAt` diturunkan dari `endsAt`, jadi
+ * jendela utama dan notch menghasilkan nilai yang sama dan backend
+ * menyimpannya satu kali.
+ */
+function record(state: Persisted, elapsed: number): void {
+  if (state.phase !== "focus" || state.endsAt === null || elapsed < 60) return;
+  const startedAt = Math.floor(state.endsAt / 1000) - state.focusSeconds;
+  addFocusSession(state.taskId, startedAt, Math.floor(elapsed))
+    .then(() => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(FOCUS_RECORDED_EVENT));
+      }
+    })
+    .catch(() => undefined);
 }
 
 export const useFocusStore = create<FocusState>((set, get) => ({
@@ -67,9 +113,28 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     const next: Persisted = {
       ...current,
       running: true,
-      endsAt: Date.now() + durationFor(current.phase) * 1000,
+      endsAt: Date.now() + durationFor(current.phase, current) * 1000,
     };
     set(next);
+  },
+
+  setTask: (task) => {
+    set({ taskId: task?.id ?? null, taskTitle: task?.title ?? "" });
+  },
+
+  setPreset: (focusMinutes, breakMinutes) => {
+    const current = get();
+    const focusSeconds = seconds(focusMinutes * 60, FOCUS_SECONDS);
+    const breakSeconds = seconds(breakMinutes * 60, BREAK_SECONDS);
+    // Mengganti durasi mengulang fase berjalan supaya sisa waktu konsisten.
+    set({
+      focusSeconds,
+      breakSeconds,
+      endsAt: current.running
+        ? Date.now() +
+          durationFor(current.phase, { focusSeconds, breakSeconds }) * 1000
+        : null,
+    });
   },
 
   pause: () => {
@@ -78,7 +143,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
   },
 
   reset: () => {
-    set({ phase: "focus", endsAt: null, running: false, rounds: get().rounds });
+    set({ phase: "focus", endsAt: null, running: false });
   },
 
   toggle: () => {
@@ -92,10 +157,16 @@ export const useFocusStore = create<FocusState>((set, get) => ({
   skip: () => {
     const current = get();
     const phase: FocusPhase = current.phase === "focus" ? "break" : "focus";
+    if (current.running && current.endsAt !== null) {
+      const remaining = Math.max(0, (current.endsAt - Date.now()) / 1000);
+      record(current, current.focusSeconds - remaining);
+    }
     set({
       ...current,
       phase,
-      endsAt: current.running ? Date.now() + durationFor(phase) * 1000 : null,
+      endsAt: current.running
+        ? Date.now() + durationFor(phase, current) * 1000
+        : null,
       rounds: current.rounds + (current.phase === "focus" ? 1 : 0),
     });
   },
@@ -106,10 +177,11 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     if (Date.now() < current.endsAt) return;
 
     const phase: FocusPhase = current.phase === "focus" ? "break" : "focus";
+    record(current, current.focusSeconds);
     set({
       ...current,
       phase,
-      endsAt: Date.now() + durationFor(phase) * 1000,
+      endsAt: Date.now() + durationFor(phase, current) * 1000,
       rounds: current.rounds + (current.phase === "focus" ? 1 : 0),
     });
   },
@@ -121,8 +193,26 @@ let syncing = false;
 
 useFocusStore.subscribe((state) => {
   if (syncing) return;
-  const { phase, endsAt, running, rounds } = state;
-  write({ phase, endsAt, running, rounds });
+  const {
+    phase,
+    endsAt,
+    running,
+    rounds,
+    taskId,
+    taskTitle,
+    focusSeconds,
+    breakSeconds,
+  } = state;
+  write({
+    phase,
+    endsAt,
+    running,
+    rounds,
+    taskId,
+    taskTitle,
+    focusSeconds,
+    breakSeconds,
+  });
 });
 
 if (typeof window !== "undefined") {
@@ -143,6 +233,10 @@ export function focusRemaining(state: {
   return Math.max(0, Math.ceil((state.endsAt - Date.now()) / 1000));
 }
 
-export function focusTotal(state: { phase: FocusPhase }): number {
-  return durationFor(state.phase);
+export function focusTotal(state: {
+  phase: FocusPhase;
+  focusSeconds?: number;
+  breakSeconds?: number;
+}): number {
+  return durationFor(state.phase, state);
 }

@@ -5,11 +5,15 @@ import {
   SquareCheckBig,
   Trash2,
 } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "@/renderer/components/ui/badge";
 import { Button } from "@/renderer/components/ui/button";
 import {
   useDeleteNote,
   useNotes,
+  usePurgeNote,
+  useRestoreNote,
+  useTrashedNotes,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
 import { useRestoreTask, useTasks } from "@/renderer/hooks/use-tasks";
@@ -21,6 +25,10 @@ export function ArchivePage() {
   const updateNote = useUpdateNote();
   const deleteNote = useDeleteNote();
   const restoreTask = useRestoreTask();
+  const trashed = useTrashedNotes();
+  const restoreNote = useRestoreNote();
+  const purgeNote = usePurgeNote();
+  const [confirmPurge, setConfirmPurge] = useState<number | null>(null);
 
   const archivedNotes = (notes.data ?? [])
     .filter((note) => note.folder === "Archive")
@@ -176,6 +184,74 @@ export function ArchivePage() {
           </section>
         </div>
       )}
+
+      <section className="rounded-xl border border-border/70 bg-card/40 p-4">
+        <h2 className="text-[13px] font-bold">
+          Sampah · {trashed.data?.length ?? 0}
+        </h2>
+        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+          Note yang dihapus tetap tersimpan di sini sampai kamu menghapusnya
+          permanen.
+        </p>
+        <div className="mt-2 grid gap-1">
+          {trashed.error ? (
+            <p className="py-3 text-[11.5px] text-destructive">
+              {trashed.error.message}
+            </p>
+          ) : (trashed.data ?? []).length === 0 ? (
+            <p className="py-3 text-[11.5px] text-muted-foreground">
+              Sampah kosong.
+            </p>
+          ) : (
+            (trashed.data ?? []).map((note) => (
+              <div
+                key={note.id}
+                className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-secondary/50"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[12px] font-bold">
+                    {note.title}
+                  </div>
+                  <div className="truncate text-[10.5px] text-muted-foreground">
+                    {note.folder} · dihapus{" "}
+                    {formatRelative(note.deletedAt ?? note.updatedAt)}
+                  </div>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-[10.5px]"
+                  onClick={() => restoreNote.mutate(note.id)}
+                >
+                  Pulihkan
+                </Button>
+                {confirmPurge === note.id ? (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    className="h-7 text-[10.5px]"
+                    onClick={() => {
+                      purgeNote.mutate(note.id);
+                      setConfirmPurge(null);
+                    }}
+                  >
+                    Yakin hapus permanen?
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-[10.5px]"
+                    onClick={() => setConfirmPurge(note.id)}
+                  >
+                    Hapus permanen
+                  </Button>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </section>
     </div>
   );
 }

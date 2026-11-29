@@ -14,11 +14,14 @@ import { toast } from "sonner";
 import { navGroups, navItems, pageTitles } from "@/renderer/app/nav";
 import { CommandPalette } from "@/renderer/components/app/command-palette";
 import { QuickAdd } from "@/renderer/components/app/quick-add";
+import { SidebarPages } from "@/renderer/components/app/sidebar-pages";
 import { Button } from "@/renderer/components/ui/button";
+import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useNotes } from "@/renderer/hooks/use-notes";
 import { useTasks } from "@/renderer/hooks/use-tasks";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
 import { toggleNotchWindow } from "@/renderer/lib/notch-window";
+import { bucketTasks } from "@/renderer/lib/planning";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -33,6 +36,8 @@ export function AppShell() {
   const notes = useNotes();
   const tasks = useTasks();
   const [notchBusy, setNotchBusy] = useState(false);
+  // Timer fokus tetap berjalan walau notch disembunyikan.
+  useFocusTicker();
 
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
@@ -53,6 +58,8 @@ export function AppShell() {
     notes.data?.filter((note) => note.folder !== "Archive").length ?? 0;
   const triageCount =
     tasks.data?.filter((task) => task.needsTriage).length ?? 0;
+  const buckets = bucketTasks(tasks.data ?? []);
+  const todayCount = buckets.overdue.length + buckets.today.length;
 
   const onToggleNotch = async () => {
     setNotchBusy(true);
@@ -126,53 +133,58 @@ export function AppShell() {
             const items = navItems.filter((item) => item.group === group.id);
             if (!items.length) return null;
             return (
-              <div key={group.id}>
-                {collapsed ? null : (
-                  <div className="mb-1.5 px-2 text-[9.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                    {group.label}
-                  </div>
-                )}
-                <div className="space-y-0.5">
-                  {items.map((item) => {
-                    const Icon = item.icon;
-                    const badge =
-                      item.to === "/notes"
-                        ? activeNotes
-                        : item.to === "/inbox" && triageCount > 0
-                          ? triageCount
-                          : null;
-                    return (
-                      <NavLink
-                        key={item.to}
-                        to={item.to}
-                        title={collapsed ? item.label : undefined}
-                        className={({ isActive }) =>
-                          cn(
-                            "flex min-h-[38px] items-center gap-2.5 rounded-[10px] px-2.5 text-[12.5px] font-semibold transition-colors",
-                            collapsed && "justify-center px-0",
-                            isActive
-                              ? "bg-secondary text-foreground"
-                              : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
-                          )
-                        }
-                      >
-                        <Icon className="size-[17px] shrink-0" />
-                        {collapsed ? null : (
-                          <>
-                            <span className="flex-1 truncate">
-                              {item.label}
-                            </span>
-                            {badge ? (
-                              <span className="rounded-full bg-background px-1.5 py-0.5 text-[9.5px] font-bold text-muted-foreground">
-                                {badge}
+              <div key={group.id} className="contents">
+                <div>
+                  {collapsed || !group.label ? null : (
+                    <div className="mb-1.5 px-2 text-[9.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                      {group.label}
+                    </div>
+                  )}
+                  <div className="space-y-0.5">
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      const badge =
+                        item.to === "/notes"
+                          ? activeNotes
+                          : item.to === "/inbox" && triageCount > 0
+                            ? triageCount
+                            : item.to === "/today" && todayCount > 0
+                              ? todayCount
+                              : null;
+                      return (
+                        <NavLink
+                          key={item.to}
+                          to={item.to}
+                          title={collapsed ? item.label : undefined}
+                          className={({ isActive }) =>
+                            cn(
+                              "flex min-h-[34px] items-center gap-2.5 rounded-[10px] px-2.5 text-[12.5px] font-semibold transition-colors",
+                              collapsed && "justify-center px-0",
+                              isActive
+                                ? "bg-secondary text-foreground"
+                                : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+                            )
+                          }
+                        >
+                          <Icon className="size-[17px] shrink-0" />
+                          {collapsed ? null : (
+                            <>
+                              <span className="flex-1 truncate">
+                                {item.label}
                               </span>
-                            ) : null}
-                          </>
-                        )}
-                      </NavLink>
-                    );
-                  })}
+                              {badge ? (
+                                <span className="rounded-full bg-background px-1.5 py-0.5 text-[9.5px] font-bold text-muted-foreground">
+                                  {badge}
+                                </span>
+                              ) : null}
+                            </>
+                          )}
+                        </NavLink>
+                      );
+                    })}
+                  </div>
                 </div>
+                {group.id === "main" && !collapsed ? <SidebarPages /> : null}
               </div>
             );
           })}
@@ -221,7 +233,7 @@ export function AppShell() {
             <span className="hidden truncate sm:inline">Local workspace</span>
             <span className="hidden text-muted-foreground/50 sm:inline">/</span>
             <span className="truncate text-foreground">
-              {pageTitles[location.pathname] ?? "Overview"}
+              {pageTitles[location.pathname] ?? "Home"}
             </span>
           </div>
 

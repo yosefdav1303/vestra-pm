@@ -24,13 +24,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "nsis",
-      "msi"
-    ],
-    "icon": [
-      "icons/icon.ico"
-    ],
+    "targets": ["nsis", "msi"],
+    "icon": ["icons/icon.ico"],
     "shortDescription": "Local-first productivity workspace",
     "longDescription": "Notes, projects, files, and a confirmation-first assistant in one lightweight desktop workspace.",
     "category": "Productivity"

@@ -1,4 +1,4 @@
-import { ArrowRight, FileText, FolderOpen, Search } from "lucide-react";
+import { ArrowRight, FileText, FolderOpen, Plus, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { navItems } from "@/renderer/app/nav";
@@ -13,7 +13,7 @@ import { useUiStore } from "@/renderer/stores/ui-store";
 
 const entityRoute: Record<string, string> = {
   note: "/notes",
-  task: "/scrum",
+  task: "/tasks",
   file: "/files",
   project: "/projects",
 };
@@ -44,6 +44,16 @@ export function CommandPalette() {
   const pages = navItems.filter((item) =>
     item.label.toLowerCase().includes(term.trim().toLowerCase()),
   );
+
+  const openQuickAdd = useUiStore((state) => state.openQuickAdd);
+  const needle = term.trim().toLowerCase();
+  const actions = [
+    { label: "Note baru", run: () => navigate("/notes?new=1") },
+    { label: "Task baru", run: () => openQuickAdd("task") },
+    { label: "Tangkap cepat (Quick add)", run: () => openQuickAdd("note") },
+    { label: "Mulai fokus", run: () => navigate("/focus") },
+    { label: "Triage Inbox", run: () => navigate("/inbox") },
+  ].filter((action) => action.label.toLowerCase().includes(needle));
 
   const go = (route: string, noteId?: number) => {
     navigate(noteId ? `${route}?note=${noteId}` : route);
@@ -89,6 +99,28 @@ export function CommandPalette() {
                   </button>
                 );
               })}
+            </div>
+          ) : null}
+
+          {actions.length > 0 ? (
+            <div>
+              <p className="px-2 py-1.5 text-[9.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Aksi
+              </p>
+              {actions.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    action.run();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors hover:bg-secondary"
+                >
+                  <Plus className="size-4 text-muted-foreground" />
+                  <span className="flex-1">{action.label}</span>
+                </button>
+              ))}
             </div>
           ) : null}
 
