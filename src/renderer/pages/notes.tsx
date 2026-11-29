@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 import { BlockEditor } from "@/renderer/components/app/block-editor";
 import { Button } from "@/renderer/components/ui/button";
 import { Input } from "@/renderer/components/ui/input";
@@ -183,8 +184,8 @@ export function NotesPage() {
   }, [activeId, notes.data]);
 
   const persist = useCallback(
-    async (note: Note, version: number) => {
-      if (!note.id) return;
+    async (note: Note, version: number): Promise<boolean> => {
+      if (!note.id) return true;
       setSaving(true);
       try {
         await updateNote.mutateAsync({
@@ -203,10 +204,12 @@ export function NotesPage() {
           dirtyRef.current = null;
         }
         setSavedAt(Date.now());
+        return true;
       } catch {
         // Save gagal (mis. validasi server): draft tetap dirty dan tidak
         // di-retry otomatis — percobaan berikutnya terjadi saat user mengedit
         // lagi atau menekan Ctrl+S, bukan dalam loop tak berujung.
+        return false;
       } finally {
         setSaving(false);
       }
@@ -234,11 +237,6 @@ export function NotesPage() {
     }
   };
 
-  const cancelPending = () => {
-    window.clearTimeout(timerRef.current);
-    dirtyRef.current = null;
-  };
-
   const persistRef = useRef(persist);
   persistRef.current = persist;
   useEffect(
@@ -263,7 +261,12 @@ export function NotesPage() {
         if (!latest?.id || dirtyRef.current !== latest.id) return;
         event.preventDefault();
         window.clearTimeout(timerRef.current);
-        await persistRef.current(latest, versionRef.current);
+        const saved = await persistRef.current(latest, versionRef.current);
+        if (
+          !saved &&
+          !window.confirm("Note gagal disimpan. Tutup tanpa menyimpan?")
+        )
+          return;
         await appWindow.destroy();
       })
       .catch(() => undefined);
@@ -601,8 +604,16 @@ export function NotesPage() {
                         onClick={async () => {
                           // Simpan ketikan terakhir sebelum diarsipkan.
                           const pending = dirtyRef.current === draft.id;
-                          cancelPending();
-                          if (pending) await persist(draft, versionRef.current);
+                          window.clearTimeout(timerRef.current);
+                          if (
+                            pending &&
+                            !(await persist(draft, versionRef.current))
+                          ) {
+                            toast.error(
+                              "Note gagal disimpan, belum diarsipkan",
+                            );
+                            return;
+                          }
                           archiveNote.mutate(draft.id);
                         }}
                       >
@@ -617,10 +628,16 @@ export function NotesPage() {
                           // Simpan ketikan terakhir dulu supaya versi di
                           // Sampah adalah yang terbaru.
                           const pending = dirtyRef.current === draft.id;
-                          cancelPending();
+                          window.clearTimeout(timerRef.current);
+                          if (
+                            pending &&
+                            !(await persist(draft, versionRef.current))
+                          ) {
+                            toast.error("Note gagal disimpan, belum dihapus");
+                            return;
+                          }
                           setParams({});
                           setDraft(null);
-                          if (pending) await persist(draft, versionRef.current);
                           deleteNote.mutate(draft.id);
                         }}
                       >
