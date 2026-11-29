@@ -272,7 +272,8 @@ export function CanvasPage() {
     if (item.kind === "connector") return;
     event.stopPropagation();
     if (tool === "eraser") {
-      if (event.button !== 0) return;
+      // Primary (0) atau ujung penghapus stylus (5) sama-sama erase.
+      if (event.button !== 0 && event.button !== 5) return;
       erasedRef.current = new Set();
       eraseAt(event.clientX, event.clientY);
       erasingRef.current = true;
@@ -341,7 +342,8 @@ export function CanvasPage() {
     setSelectedId(null);
     if (tool === "link") setLinkFromId(null);
     if (tool === "eraser") {
-      if (event.button !== 0) return;
+      // Primary (0) atau ujung penghapus stylus (5) sama-sama erase.
+      if (event.button !== 0 && event.button !== 5) return;
       erasedRef.current = new Set();
       erasingRef.current = true;
       eraseAt(event.clientX, event.clientY);
@@ -368,7 +370,8 @@ export function CanvasPage() {
     if (erasingRef.current && tool === "eraser") {
       // Backstop: primary button sudah lepas (pointerup terlewat) — akhiri
       // session supaya gerakan tanpa klik tidak ikut menghapus.
-      if (!(event.buttons & 1)) {
+      // Bit 1 = primary, bit 32 = tombol penghapus stylus.
+      if (!(event.buttons & 33)) {
         erasingRef.current = false;
         erasedRef.current = new Set();
         return;
