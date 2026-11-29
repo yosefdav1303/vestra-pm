@@ -20,6 +20,7 @@ import {
   useUpdateCanvasItem,
 } from "@/renderer/hooks/use-canvas";
 import { useTasks } from "@/renderer/hooks/use-tasks";
+import { formatRelative } from "@/renderer/lib/format";
 import type { CanvasItem, Task } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
 
@@ -149,7 +150,8 @@ export function CanvasPage() {
     return ids;
   }, [nodes]);
   const pickableTasks = useMemo(
-    () => activeTasks.filter((task) => !placedTaskIds.has(task.id)).slice(0, 12),
+    () =>
+      activeTasks.filter((task) => !placedTaskIds.has(task.id)).slice(0, 12),
     [activeTasks, placedTaskIds],
   );
 
@@ -416,6 +418,18 @@ export function CanvasPage() {
         null)
       : null;
 
+  // Tinggi render aktual item (fallback estimasi per kind bila belum ter-render).
+  const heightOf = (item: CanvasItem) => {
+    const el = viewportRef.current?.querySelector<HTMLElement>(
+      `[data-canvas-item="${item.id}"]`,
+    );
+    if (el) return el.offsetHeight;
+    return item.kind === "frame" ? 110 : item.kind === "task" ? 90 : 84;
+  };
+
+  // Konektor ala mockup: keluar dari tengah edge terdekat (kanan/kiri untuk
+  // jarak horizontal dominan, atas/bawah untuk vertikal) dengan tangen lurus,
+  // bukan center-to-center diagonal.
   const connectorPath = (connector: CanvasItem) => {
     const from =
       connector.fromId != null ? nodeById.get(connector.fromId) : undefined;
@@ -424,12 +438,46 @@ export function CanvasPage() {
     if (!from || !to) return null;
     const fp = posOf(from);
     const tp = posOf(to);
-    const x1 = fp.x + from.w / 2;
-    const y1 = fp.y + 50;
-    const x2 = tp.x + to.w / 2;
-    const y2 = tp.y + 50;
-    const mx = (x1 + x2) / 2;
-    return `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+    const fh = heightOf(from);
+    const th = heightOf(to);
+    const fcx = fp.x + from.w / 2;
+    const fcy = fp.y + fh / 2;
+    const tcx = tp.x + to.w / 2;
+    const tcy = tp.y + th / 2;
+    const dx = tcx - fcx;
+    const dy = tcy - fcy;
+    let x1: number;
+    let y1: number;
+    let x2: number;
+    let y2: number;
+    let c1x: number;
+    let c1y: number;
+    let c2x: number;
+    let c2y: number;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      const dir = dx >= 0 ? 1 : -1;
+      x1 = fcx + (dir * from.w) / 2;
+      y1 = fcy;
+      x2 = tcx - (dir * to.w) / 2;
+      y2 = tcy;
+      const bend = Math.max(40, Math.abs(dx) / 2);
+      c1x = x1 + dir * bend;
+      c1y = y1;
+      c2x = x2 - dir * bend;
+      c2y = y2;
+    } else {
+      const dir = dy >= 0 ? 1 : -1;
+      x1 = fcx;
+      y1 = fcy + (dir * fh) / 2;
+      x2 = tcx;
+      y2 = tcy - (dir * th) / 2;
+      const bend = Math.max(40, Math.abs(dy) / 2);
+      c1x = x1;
+      c1y = y1 + dir * bend;
+      c2x = x2;
+      c2y = y2 - dir * bend;
+    }
+    return `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`;
   };
 
   const toolButton = (
@@ -721,7 +769,8 @@ export function CanvasPage() {
                         {linkedTask.title}
                       </p>
                       <p className="mt-1.5 text-[10px] text-muted-foreground/70">
-                        live dari database · task #{linkedTask.id}
+                        diupdate {formatRelative(linkedTask.updatedAt)} · task #
+                        {linkedTask.id}
                       </p>
                     </>
                   ) : (
@@ -755,6 +804,17 @@ export function CanvasPage() {
                         : "border-border/60 bg-background/70 text-foreground placeholder:text-muted-foreground/60",
                     )}
                   />
+                ) : item.kind === "frame" && item.text ? (
+                  <>
+                    <p className="mb-1 text-[13px] font-bold text-foreground">
+                      {item.text.split("\n")[0]}
+                    </p>
+                    {item.text.includes("\n") ? (
+                      <p className="whitespace-pre-wrap text-[11.5px] leading-relaxed text-muted-foreground">
+                        {item.text.split("\n").slice(1).join("\n")}
+                      </p>
+                    ) : null}
+                  </>
                 ) : (
                   <p
                     className={cn(
