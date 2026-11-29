@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ArchivePage } from "@/renderer/pages/archive";
 import { AssistantPage } from "@/renderer/pages/assistant";
+import { CanvasPage } from "@/renderer/pages/canvas";
 import { DiscoverPage } from "@/renderer/pages/discover";
 import { FilesPage } from "@/renderer/pages/files";
 import { InboxPage } from "@/renderer/pages/inbox";
@@ -22,6 +23,7 @@ export function AppRouter() {
           <Route path="/overview" element={<OverviewPage />} />
           <Route path="/notes" element={<NotesPage />} />
           <Route path="/scrum" element={<ScrumPage />} />
+          <Route path="/canvas" element={<CanvasPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/files" element={<FilesPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
