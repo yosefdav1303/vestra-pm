@@ -3,20 +3,31 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
+  AppWindow,
   ArrowUpRight,
   Battery,
   BatteryCharging,
   Bell,
-  Check,
+  CalendarDays,
   ChevronUp,
-  Loader2,
+  Disc3,
+  FileText,
+  Gauge,
+  Headphones,
+  Image as ImageIcon,
+  ListTodo,
   Music4,
   Pause,
   Play,
+  Plug,
   Plus,
+  RotateCcw,
   Search,
+  Settings2,
   SkipBack,
   SkipForward,
+  SquareCheck,
+  Sun,
   Timer,
   Trash2,
 } from "lucide-react";
@@ -58,6 +69,35 @@ import "./styles/notch.css";
 export const COLLAPSED_NOTCH = { width: 148, height: 36 } as const;
 export const LYRIC_NOTCH = { width: 280, height: 36 } as const;
 export const EXPANDED_NOTCH = { width: 420, height: 390 } as const;
+
+/** Lebar pil kolaps per keadaan, mengikuti mockup 19. */
+export const PILL_WIDTH: Record<string, number> = {
+  idle: 148,
+  overdue: 236,
+  focus: 250,
+  break: 250,
+  agenda: 236,
+  lyric: 280,
+};
+
+const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge];
+const HIT_ICONS = {
+  task: SquareCheck,
+  note: FileText,
+  file: ImageIcon,
+  project: ListTodo,
+} as const;
+const HIT_FILTERS = [
+  ["all", "Semua"],
+  ["task", "Task"],
+  ["note", "Halaman"],
+  ["file", "File"],
+] as const;
+const CAPTURE_TYPES = [
+  ["task", "Task", SquareCheck],
+  ["note", "Note", FileText],
+  ["reminder", "Pengingat", Bell],
+] as const;
 
 export function collapsedNotchSize(hasLyrics: boolean) {
   return hasLyrics ? LYRIC_NOTCH : COLLAPSED_NOTCH;
@@ -144,7 +184,7 @@ function NotchApp() {
     [],
   );
   const [reminderText, setReminderText] = useState("");
-  const [noteText, setNoteText] = useState("");
+  const [hitFilter, setHitFilter] = useState<string>("all");
 
   useEffect(() => {
     let cancelled = false;
@@ -262,14 +302,16 @@ function NotchApp() {
       : null,
     time,
   });
-  const wide = pill.kind === "lyric";
+  const pillWidth = PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width;
   useEffect(() => {
-    const size = expanded ? EXPANDED_NOTCH : collapsedNotchSize(wide);
+    const size = expanded
+      ? EXPANDED_NOTCH
+      : { width: pillWidth, height: COLLAPSED_NOTCH.height };
     void invoke("resize_notch", {
       width: size.width,
       height: size.height,
     }).catch(() => undefined);
-  }, [expanded, wide]);
+  }, [expanded, pillWidth]);
 
   useEffect(() => {
     const value = term.trim();
@@ -283,7 +325,7 @@ function NotchApp() {
     const timer = window.setTimeout(async () => {
       try {
         const result = await searchWorkspace(value);
-        if (!cancelled) setHits(result.slice(0, 5));
+        if (!cancelled) setHits(result.slice(0, 12));
       } catch {
         if (!cancelled) setHits([]);
       } finally {
@@ -374,16 +416,17 @@ function NotchApp() {
     }
   };
 
-  const addNote = async () => {
-    const body = noteText.trim();
-    if (!body || createNote.isPending) return;
-    await createNote.mutateAsync({
-      title: body.slice(0, 60),
-      folder: "Work",
-      tags: "",
-      body,
+  const taskFromTerm = async () => {
+    const title = term.trim();
+    if (!title || createTask.isPending) return;
+    await createTask.mutateAsync({
+      title: title.slice(0, 120),
+      description: "",
+      priority: "medium",
+      projectId: null,
+      sprintId: null,
     });
-    setNoteText("");
+    setTerm("");
     notifyMain();
   };
 
@@ -403,7 +446,13 @@ function NotchApp() {
   const lyricIndex = activeLyricIndex(lyricPosition, lyrics);
   const activeLyric = lyrics[lyricIndex]?.text;
   const focusSeconds = focusDisplay(focus);
-  const todayTasks = [...buckets.overdue, ...buckets.today].slice(0, 6);
+  const focusShown = focus.running ? focusRemaining(focus) : focusSeconds;
+  const focusFull =
+    focus.phase === "focus" ? focus.focusSeconds : focus.breakSeconds;
+  const focusPct = Math.min(
+    100,
+    Math.max(0, (1 - focusShown / Math.max(1, focusFull)) * 100),
+  );
   const agendaEnd = dayStart() + 8 * DAY_SECS;
   const agenda = buckets.upcoming
     .filter((task) => (task.dueDate ?? 0) < agendaEnd)
@@ -411,6 +460,61 @@ function NotchApp() {
   const openCount = (tasks.data ?? []).filter(
     (task) => task.status !== "done" && task.status !== "cancelled",
   ).length;
+  const nextTask = [...buckets.overdue, ...buckets.today].find(
+    (task) => task.id !== focus.taskId,
+  );
+  const shownHits = hits
+    .filter((hit) => hitFilter === "all" || hit.entityType === hitFilter)
+    .slice(0, 5);
+  const daysLate = (task: Task) =>
+    Math.max(1, Math.round((dayStart() - (task.dueDate ?? 0)) / DAY_SECS));
+  const subtitle = [
+    `${buckets.overdue.length} terlambat · ${buckets.today.length} hari ini`,
+    "masuk ke Inbox",
+    focus.phase === "focus" ? `sesi ${focus.rounds + 1}` : "istirahat",
+    media ? media.artist || "media" : "tidak ada media",
+    longDate(),
+    "workspace lokal",
+    `${reminders.length} aktif`,
+    system?.charging ? "sedang cas" : "status perangkat",
+  ][page];
+  const HeadIcon = TAB_ICONS[page] ?? Sun;
+
+  const taskRow = (task: Task, late: boolean) => (
+    <div className={cn("np-row", late && "r")} key={task.id}>
+      <button
+        type="button"
+        className="cb"
+        aria-label={`Tandai selesai: ${task.title}`}
+        disabled={task.status === "blocked"}
+        onClick={() => completeTask(task)}
+      />
+      <button
+        type="button"
+        className="grow trunc np-title"
+        onClick={() => void openInApp("/today")}
+      >
+        {task.title}
+      </button>
+      {late ? (
+        <span className="sm2" style={{ color: "var(--red)" }}>
+          {daysLate(task)} hari
+        </span>
+      ) : task.priority === "high" ? (
+        <span className="chip a" style={{ height: 18 }}>
+          high
+        </span>
+      ) : null}
+      <button
+        type="button"
+        className="np-ic"
+        aria-label={`Mulai fokus: ${task.title}`}
+        onClick={() => focusOn(task)}
+      >
+        <Play />
+      </button>
+    </div>
+  );
 
   return (
     // Hover adalah interaksi utama notch; seluruh kontrol di dalamnya sudah
@@ -421,698 +525,704 @@ function NotchApp() {
       onMouseEnter={() => setExpanded(true)}
       onMouseLeave={() => setExpanded(false)}
     >
-      <div className="notch-bar">
-        {expanded ? (
-          <div className="notch-art" style={{ background: accent }}>
-            {activeMedia ? <Music4 className="size-3.5 text-white/90" /> : null}
-          </div>
-        ) : null}
-
-        {expanded ? (
-          <>
-            {activeMedia ? (
-              <div className="notch-meta">
-                <p className="notch-title">
-                  {activeMedia.title || "Tanpa judul"}
-                </p>
-                <p className="notch-sub">
-                  {activeMedia.artist || "Artis tidak diketahui"}
-                  {activeMedia.album ? ` · ${activeMedia.album}` : ""}
-                </p>
-              </div>
-            ) : (
-              <div className="notch-meta">
-                <p className="notch-title">Vestra</p>
-                <p className="notch-sub">Tidak ada media</p>
-              </div>
-            )}
-            <div className="notch-actions">
-              {activeMedia ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Sebelumnya"
-                    className="notch-btn"
-                    onClick={() => control.mutate("previous")}
-                  >
-                    <SkipBack className="size-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={activeMedia.playing ? "Jeda" : "Putar"}
-                    className="notch-btn notch-btn--primary"
-                    onClick={() => control.mutate("toggle")}
-                  >
-                    {activeMedia.playing ? (
-                      <Pause className="size-3.5" />
-                    ) : (
-                      <Play className="size-3.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Berikutnya"
-                    className="notch-btn"
-                    onClick={() => control.mutate("next")}
-                  >
-                    <SkipForward className="size-3.5" />
-                  </button>
-                </>
-              ) : null}
-              <span className="notch-clock">{time}</span>
+      {expanded ? (
+        <div className="np" data-page={page}>
+          <div className="np-head">
+            <HeadIcon />
+            <span>{NOTCH_TABS[page]}</span>
+            <small className="trunc">{subtitle}</small>
+            <span className="sp row" style={{ gap: 8 }}>
+              <small>{time}</small>
               <button
                 type="button"
+                className="np-ic"
                 aria-label="Tutup notch"
-                className="notch-btn"
                 onClick={() => setExpanded(false)}
               >
-                <ChevronUp className="size-3.5" />
+                <ChevronUp />
               </button>
-            </div>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="notch-clock notch-lyric-ticker notch-open-button"
-            data-pill={pill.kind}
-            title={pill.kind === "idle" ? "Buka notch" : pill.text}
-            onClick={() => setExpanded(true)}
-          >
-            {pill.kind === "idle" || pill.kind === "lyric" ? null : (
-              <span className="notch-pill-dot" />
-            )}
-            {pill.text}
-          </button>
-        )}
-      </div>
-
-      {activeMedia ? (
-        <div className="notch-progress">
-          <div
-            className="notch-progress-fill"
-            style={{ width: `${progress(activeMedia)}%` }}
-          />
-        </div>
-      ) : null}
-
-      {expanded ? (
-        <div className="notch-panel" data-page={page}>
-          <div className="notch-overview">
-            <div className="notch-mini-card">
-              <span>Jam</span>
-              <strong>{time}</strong>
-              <small>{longDate()}</small>
-            </div>
-            <div className="notch-mini-card">
-              <span>Baterai</span>
-              <strong>
-                {system?.battery_percent == null
-                  ? "--"
-                  : `${system.battery_percent}%`}
-              </strong>
-              <small>{system?.charging ? "sedang cas" : "status sistem"}</small>
-            </div>
-            <div className="notch-mini-card">
-              <span>Media</span>
-              <strong>
-                {media ? media.title || "Tanpa judul" : "Tidak ada"}
-              </strong>
-              <small>
-                {media
-                  ? media.artist || "Artis tidak diketahui"
-                  : "media Windows"}
-              </small>
-            </div>
-            <button
-              type="button"
-              className="notch-mini-card notch-mini-card--button"
-              onClick={focus.toggle}
-            >
-              <span>Fokus</span>
-              <strong>
-                {Math.floor(focusSeconds / 60)
-                  .toString()
-                  .padStart(2, "0")}
-                :{(focusSeconds % 60).toString().padStart(2, "0")}
-              </strong>
-              <small>{focus.running ? "klik untuk jeda" : "klik mulai"}</small>
-            </button>
+            </span>
           </div>
-          <div className="notch-pages" role="tablist" aria-label="Fitur notch">
-            {NOTCH_TABS.map((label, index) => (
-              <button
-                key={label}
-                type="button"
-                role="tab"
-                aria-selected={page === index}
-                className={cn(
-                  "notch-tab",
-                  page === index && "notch-tab--active",
-                )}
-                onClick={() => setPage(index)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {page === 3 && media ? (
-            <div className="notch-now">
-              <div className="notch-art-lg" style={{ background: accent }}>
-                <Music4 className="size-6 text-white/90" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[12.5px] font-bold text-white">
-                  {media.title || "Tanpa judul"}
-                </p>
-                <p className="truncate text-[10.5px] text-white/55">
-                  {media.artist || "Artis tidak diketahui"}
-                </p>
-                <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/15">
-                  <div
-                    className="h-full rounded-full bg-white/80"
-                    style={{ width: `${progress(media)}%` }}
-                  />
-                </div>
-                <div className="mt-1 flex justify-between text-[9px] text-white/40">
-                  <span>{formatTime(media.position)}</span>
-                  <span>{formatTime(media.duration)}</span>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Sebelumnya"
-                  className="notch-btn"
-                  onClick={() => control.mutate("previous")}
-                >
-                  <SkipBack className="size-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={media.playing ? "Jeda" : "Putar"}
-                  className="notch-btn notch-btn--primary notch-btn--lg"
-                  onClick={() => control.mutate("toggle")}
-                >
-                  {media.playing ? (
-                    <Pause className="size-4" />
-                  ) : (
-                    <Play className="size-4" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Berikutnya"
-                  className="notch-btn"
-                  onClick={() => control.mutate("next")}
-                >
-                  <SkipForward className="size-4" />
-                </button>
-              </div>
-            </div>
-          ) : page === 3 ? (
-            <p className="px-1 text-[10.5px] leading-5 text-white/45">
-              Tidak ada media aktif. Ringkasan jam, baterai, media, dan fokus
-              tetap tersedia di atas; putar musik untuk membuka kontrol playback
-              dan lirik di tab ini.
-            </p>
-          ) : null}
 
-          {page === 0 ? (
-            <div className="notch-list">
-              {tasks.error ? (
-                <p className="notch-empty">{tasks.error.message}</p>
-              ) : todayTasks.length === 0 ? (
-                <p className="notch-empty">
-                  {tasks.isPending
-                    ? "Memuat task…"
-                    : "Tidak ada task terlambat atau jatuh tempo hari ini."}
-                </p>
-              ) : null}
-              {todayTasks.map((task) => (
-                <div className="notch-task" key={task.id}>
+          <div className="np-body">
+            {page === 0 ? (
+              <>
+                {buckets.overdue.length + buckets.today.length === 0 ? (
+                  <p className="sm2 np-empty">
+                    Tidak ada task terlambat atau jatuh tempo hari ini.
+                  </p>
+                ) : null}
+                {buckets.overdue.length > 0 ? (
+                  <div className="np-k">Terlambat</div>
+                ) : null}
+                {buckets.overdue.slice(0, 2).map((task) => taskRow(task, true))}
+                {buckets.today.length > 0 ? (
+                  <div className="np-k">Hari ini</div>
+                ) : null}
+                {buckets.today
+                  .slice(0, buckets.overdue.length > 0 ? 3 : 5)
+                  .map((task) => taskRow(task, false))}
+                <div className="row sm2 np-foot">
+                  <span>{openCount} task terbuka</span>
                   <button
                     type="button"
-                    className="notch-check"
-                    aria-label={`Tandai selesai: ${task.title}`}
-                    disabled={task.status === "blocked"}
-                    onClick={() => completeTask(task)}
-                  >
-                    <Check className="size-3" />
-                  </button>
-                  <button
-                    type="button"
-                    className="notch-task-title"
+                    className="sp"
                     onClick={() => void openInApp("/today")}
                   >
-                    {task.title}
-                  </button>
-                  <span
-                    className={cn(
-                      "notch-task-meta",
-                      (task.dueDate ?? 0) < dayStart() &&
-                        "notch-task-meta--late",
-                    )}
-                  >
-                    {(task.dueDate ?? 0) < dayStart()
-                      ? "terlambat"
-                      : "hari ini"}
-                  </span>
-                  <button
-                    type="button"
-                    className="notch-check"
-                    aria-label={`Mulai fokus: ${task.title}`}
-                    onClick={() => focusOn(task)}
-                  >
-                    <Timer className="size-3" />
+                    Buka Hari Ini ↗
                   </button>
                 </div>
-              ))}
-              <button
-                type="button"
-                className="notch-link"
-                onClick={() => void openInApp("/today")}
-              >
-                Buka Hari Ini <ArrowUpRight className="size-3" />
-              </button>
-            </div>
-          ) : null}
+              </>
+            ) : null}
 
-          {page === 1 ? (
-            <div className="notch-capture">
-              <div
-                className="notch-segment"
-                role="radiogroup"
-                aria-label="Jenis tangkapan"
-              >
-                {(
-                  [
-                    ["task", "Task"],
-                    ["note", "Note"],
-                    ["reminder", "Pengingat"],
-                  ] as const
-                ).map(([kind, label]) => (
-                  // biome-ignore lint/a11y/useSemanticElements: segmen tombol, bukan input radio
+            {page === 1 ? (
+              <>
+                <textarea
+                  className="np-in np-area"
+                  value={captureText}
+                  aria-label="Tangkap cepat"
+                  placeholder="Tulis task, note, atau pengingat…"
+                  onChange={(event) => {
+                    setCaptureText(event.target.value);
+                    setCaptureInfo("");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      void submitCapture();
+                    } else if (event.key === "Tab") {
+                      event.preventDefault();
+                      const order = CAPTURE_TYPES.map(([id]) => id);
+                      setCapture(
+                        order[(order.indexOf(capture) + 1) % order.length],
+                      );
+                    } else if (event.key === "Escape") {
+                      setExpanded(false);
+                    }
+                  }}
+                />
+                <div className="row" style={{ gap: 6 }}>
+                  {CAPTURE_TYPES.map(([id, label, Icon]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={capture === id}
+                      className={cn("bt", capture === id && "p")}
+                      onClick={() => setCapture(id)}
+                    >
+                      <Icon />
+                      {label}
+                    </button>
+                  ))}
                   <button
-                    key={kind}
                     type="button"
-                    role="radio"
-                    aria-checked={capture === kind}
-                    className={cn(
-                      "notch-tab",
-                      capture === kind && "notch-tab--active",
-                    )}
-                    onClick={() => {
-                      setCapture(kind);
-                      setCaptureInfo("");
+                    className="bt sp"
+                    disabled={
+                      !captureText.trim() ||
+                      createTask.isPending ||
+                      createNote.isPending
+                    }
+                    onClick={() => void submitCapture()}
+                  >
+                    Simpan
+                  </button>
+                </div>
+                <p className="sm2" role="status">
+                  {captureInfo ||
+                    (capture === "task"
+                      ? "Task masuk Inbox dengan prioritas medium."
+                      : capture === "note"
+                        ? "Note disimpan di folder Work."
+                        : "Pengingat tampil di tab Ingat.")}
+                </p>
+                <div className="row sm2 np-foot" style={{ gap: 5 }}>
+                  <span className="kbd">Enter</span> simpan
+                  <span className="kbd">Tab</span> ganti tipe
+                  <span className="kbd">Esc</span> tutup
+                </div>
+              </>
+            ) : null}
+
+            {page === 2 ? (
+              <>
+                <div className="row" style={{ gap: 16, padding: "6px 0" }}>
+                  <div
+                    className="np-ring"
+                    style={{
+                      background: `conic-gradient(${focus.phase === "focus" ? "var(--amber)" : "var(--ok)"} 0 ${focusPct}%, oklch(1 0 0 / 10%) 0)`,
                     }}
                   >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <textarea
-                value={captureText}
-                aria-label="Isi tangkapan"
-                onChange={(event) => setCaptureText(event.target.value)}
-                placeholder={
-                  capture === "task"
-                    ? "Judul task. Masuk ke Inbox untuk di-triage."
-                    : capture === "note"
-                      ? "Tulis note. Baris pertama jadi judul."
-                      : "Apa yang perlu diingat?"
-                }
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    (capture !== "note" || event.ctrlKey || event.metaKey)
-                  ) {
-                    event.preventDefault();
-                    void submitCapture();
-                  }
-                }}
-              />
-              <div className="notch-capture-foot">
-                <span role="status">
-                  {captureInfo ||
-                    (capture === "note" ? "Ctrl+Enter simpan" : "Enter simpan")}
-                </span>
-                <button
-                  type="button"
-                  className="notch-primary"
-                  disabled={
-                    !captureText.trim() ||
-                    createTask.isPending ||
-                    createNote.isPending
-                  }
-                  onClick={() => void submitCapture()}
-                >
-                  Simpan
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {page === 2 ? (
-            <div className="notch-focus">
-              <div className="notch-focus-time">
-                <strong>{formatTimer(focusSeconds)}</strong>
-                <span>
-                  {focus.phase === "focus" ? "Fokus" : "Istirahat"}
-                  {focus.running ? "" : " · siap"}
-                </span>
-              </div>
-              <p className="notch-focus-task">
-                {focus.taskId !== null && focus.taskTitle
-                  ? focus.taskTitle
-                  : "Sesi bebas. Pilih task dari tab Hari Ini."}
-              </p>
-              <div className="notch-tools">
-                <button
-                  type="button"
-                  className="notch-tool"
-                  aria-label={
-                    focus.running ? "Jeda timer fokus" : "Mulai timer fokus"
-                  }
-                  onClick={focus.toggle}
-                >
-                  {focus.running ? (
-                    <Pause className="size-3.5" />
-                  ) : (
-                    <Play className="size-3.5" />
-                  )}
-                  <span>{focus.running ? "Jeda" : "Mulai"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="notch-tool"
-                  aria-label="Lewati fase timer"
-                  onClick={focus.skip}
-                >
-                  <SkipForward className="size-3.5" />
-                  <span>Lewati</span>
-                </button>
-                <button
-                  type="button"
-                  className="notch-tool"
-                  aria-label="Reset timer"
-                  onClick={focus.reset}
-                >
-                  <span>Reset</span>
-                </button>
-                {focus.taskId !== null ? (
-                  <button
-                    type="button"
-                    className="notch-tool"
-                    onClick={() => focus.setTask(null)}
-                  >
-                    <span>Lepas task</span>
-                  </button>
-                ) : null}
-              </div>
-              <div className="notch-tools">
-                {[
-                  [25, 5],
-                  [50, 10],
-                  [90, 15],
-                ].map(([work, rest]) => (
-                  <button
-                    key={work}
-                    type="button"
-                    aria-pressed={
-                      focus.focusSeconds === work * 60 &&
-                      focus.breakSeconds === rest * 60
-                    }
-                    className={cn(
-                      "notch-tool",
-                      focus.focusSeconds === work * 60 &&
-                        focus.breakSeconds === rest * 60 &&
-                        "notch-tool--active",
-                    )}
-                    onClick={() => focus.setPreset(work, rest)}
-                  >
-                    <span>
-                      {work}/{rest}
+                    <div>{formatTimer(focusShown)}</div>
+                  </div>
+                  <div className="col grow" style={{ gap: 6, minWidth: 0 }}>
+                    <span className="np-k">
+                      {focus.phase === "focus"
+                        ? focus.running
+                          ? "Sedang dikerjakan"
+                          : "Siap fokus"
+                        : "Istirahat"}
                     </span>
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="notch-tool"
-                  onClick={() => void openInApp("/focus")}
-                >
-                  <span>Statistik</span>
-                  <ArrowUpRight className="size-3" />
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {page === 4 ? (
-            <div className="notch-list">
-              {agenda.length === 0 ? (
-                <p className="notch-empty">
-                  Tidak ada task berjatuh tempo dalam 7 hari ke depan.
-                </p>
-              ) : null}
-              {agenda.map((task) => (
-                <div className="notch-task" key={task.id}>
+                    <b className="trunc" style={{ fontSize: 13.5 }}>
+                      {focus.taskId !== null && focus.taskTitle
+                        ? focus.taskTitle
+                        : "Sesi bebas"}
+                    </b>
+                    {focus.taskId !== null ? (
+                      <button
+                        type="button"
+                        className="sm2 np-link"
+                        onClick={() => focus.setTask(null)}
+                      >
+                        Lepas task
+                      </button>
+                    ) : (
+                      <span className="sm2">Pilih task dari tab Hari Ini.</span>
+                    )}
+                    <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                      <button
+                        type="button"
+                        className="bt p"
+                        aria-label={
+                          focus.running
+                            ? "Jeda timer fokus"
+                            : "Mulai timer fokus"
+                        }
+                        onClick={focus.toggle}
+                      >
+                        {focus.running ? <Pause /> : <Play />}
+                        {focus.running ? "Jeda" : "Mulai"}
+                      </button>
+                      <button
+                        type="button"
+                        className="bt"
+                        aria-label="Lewati fase timer"
+                        onClick={focus.skip}
+                      >
+                        <SkipForward />
+                      </button>
+                      <button
+                        type="button"
+                        className="bt"
+                        aria-label="Reset timer"
+                        onClick={focus.reset}
+                      >
+                        <RotateCcw />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  {[
+                    [25, 5],
+                    [50, 10],
+                    [90, 15],
+                  ].map(([work, rest]) => {
+                    const on =
+                      focus.focusSeconds === work * 60 &&
+                      focus.breakSeconds === rest * 60;
+                    return (
+                      <button
+                        key={work}
+                        type="button"
+                        aria-pressed={on}
+                        className={cn("chip sq", on && "pick")}
+                        onClick={() => focus.setPreset(work, rest)}
+                      >
+                        {work} / {rest}
+                      </button>
+                    );
+                  })}
+                </div>
+                {nextTask ? (
+                  <>
+                    <div className="np-k" style={{ marginTop: 4 }}>
+                      Berikutnya
+                    </div>
+                    <div className="np-row">
+                      <span className="grow trunc">
+                        <b>{nextTask.title}</b>
+                      </span>
+                      <button
+                        type="button"
+                        className="np-ic"
+                        aria-label={`Mulai fokus: ${nextTask.title}`}
+                        onClick={() => focusOn(nextTask)}
+                      >
+                        <Play />
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+                <div className="row sm2 np-foot">
+                  <span>{focus.rounds} sesi selesai</span>
                   <button
                     type="button"
-                    className="notch-check"
-                    aria-label={`Tandai selesai: ${task.title}`}
-                    disabled={task.status === "blocked"}
-                    onClick={() => completeTask(task)}
+                    className="sp"
+                    onClick={() => void openInApp("/focus")}
                   >
-                    <Check className="size-3" />
-                  </button>
-                  <button
-                    type="button"
-                    className="notch-task-title"
-                    onClick={() => void openInApp("/calendar")}
-                  >
-                    {task.title}
-                  </button>
-                  <span className="notch-task-meta">
-                    {formatDay(task.dueDate ?? 0)}
-                  </span>
-                  <button
-                    type="button"
-                    className="notch-check"
-                    aria-label={`Mulai fokus: ${task.title}`}
-                    onClick={() => focusOn(task)}
-                  >
-                    <Timer className="size-3" />
+                    Statistik ↗
                   </button>
                 </div>
-              ))}
-              <button
-                type="button"
-                className="notch-link"
-                onClick={() => void openInApp("/calendar")}
-              >
-                Buka Calendar <ArrowUpRight className="size-3" />
-              </button>
-            </div>
-          ) : null}
+              </>
+            ) : null}
 
-          {page === 7 ? (
-            <div className="notch-system">
-              <div>
-                <span>Baterai</span>
-                <strong>
-                  {system?.charging ? (
-                    <BatteryCharging className="size-3.5" />
-                  ) : (
-                    <Battery className="size-3.5" />
-                  )}
-                  {system?.battery_percent == null
-                    ? "Tidak terbaca"
-                    : `${system.battery_percent}%`}
-                </strong>
-              </div>
-              <div>
-                <span>Daya</span>
-                <strong>
-                  {system == null
-                    ? "Tidak terbaca"
-                    : system.charging
-                      ? "Sedang mengisi"
-                      : system.on_ac
-                        ? "Listrik AC"
-                        : "Baterai"}
-                </strong>
-              </div>
-              <div>
-                <span>Audio</span>
-                <strong>
-                  {system?.has_audio_output
-                    ? (system.audio_device ?? "Perangkat aktif")
-                    : "Tidak ada output"}
-                </strong>
-              </div>
-              <div>
-                <span>Task terbuka</span>
-                <strong>{openCount}</strong>
-              </div>
-              <button
-                type="button"
-                className="notch-link"
-                onClick={() => void openInApp("/settings")}
-              >
-                Pengaturan Notch <ArrowUpRight className="size-3" />
-              </button>
-            </div>
-          ) : null}
-
-          {page === 3 && media ? (
-            <div className="notch-lyrics" role="status" aria-label="Lirik lagu">
-              {lyricsLoading ? <p>Mencari lirik...</p> : null}
-              {!lyricsLoading && lyrics.length === 0 ? (
-                <p>Lirik tidak tersedia untuk lagu ini.</p>
-              ) : null}
-              {!lyricsLoading && lyrics.length > 0 ? (
+            {page === 3 ? (
+              media ? (
                 <>
-                  <p className="notch-lyrics-muted">
-                    {lyrics[lyricIndex - 1]?.text}
-                  </p>
-                  <p>{activeLyric}</p>
-                  <p className="notch-lyrics-muted">
-                    {lyrics[lyricIndex + 1]?.text}
-                  </p>
+                  <div className="row" style={{ gap: 12 }}>
+                    <div className="np-art" style={{ background: accent }}>
+                      <Disc3 />
+                    </div>
+                    <div className="col grow" style={{ gap: 2, minWidth: 0 }}>
+                      <b className="trunc" style={{ fontSize: 14 }}>
+                        {media.title || "Tanpa judul"}
+                      </b>
+                      <span className="sm2 trunc">
+                        {media.artist || "Artis tidak diketahui"}
+                        {media.album ? ` · ${media.album}` : ""}
+                      </span>
+                      <div className="row" style={{ gap: 14, marginTop: 8 }}>
+                        <button
+                          type="button"
+                          className="np-ic"
+                          aria-label="Sebelumnya"
+                          onClick={() => control.mutate("previous")}
+                        >
+                          <SkipBack />
+                        </button>
+                        <button
+                          type="button"
+                          className="bt p np-play"
+                          aria-label={media.playing ? "Jeda" : "Putar"}
+                          onClick={() => control.mutate("toggle")}
+                        >
+                          {media.playing ? <Pause /> : <Play />}
+                        </button>
+                        <button
+                          type="button"
+                          className="np-ic"
+                          aria-label="Berikutnya"
+                          onClick={() => control.mutate("next")}
+                        >
+                          <SkipForward />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="row sm2">
+                    <span>{formatTime(lyricPosition)}</span>
+                    <span className="grow np-bar">
+                      <i style={{ width: `${progress(media)}%` }} />
+                    </span>
+                    <span>{formatTime(media.duration)}</span>
+                  </div>
+                  <div
+                    className="col np-lyrics"
+                    role="status"
+                    aria-label="Lirik lagu"
+                  >
+                    {lyricsLoading && lyrics.length === 0 ? (
+                      <span className="sm2">Mencari lirik…</span>
+                    ) : lyrics.length === 0 ? (
+                      <span className="sm2">
+                        Lirik tidak tersedia untuk lagu ini.
+                      </span>
+                    ) : (
+                      <>
+                        <span className="sm2 trunc">
+                          {lyrics[lyricIndex - 1]?.text ?? "\u00a0"}
+                        </span>
+                        <b>{activeLyric}</b>
+                        <span className="sm2 trunc">
+                          {lyrics[lyricIndex + 1]?.text ?? "\u00a0"}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  {system?.has_audio_output ? (
+                    <div className="row np-foot">
+                      <span className="bt sp" style={{ height: 24 }}>
+                        <Headphones />
+                        {system.audio_device ?? "Perangkat aktif"}
+                      </span>
+                    </div>
+                  ) : null}
                 </>
-              ) : null}
-            </div>
-          ) : null}
-
-          {page === 5 && (
-            <>
-              <div className="notch-quick-note">
-                <textarea
-                  value={noteText}
-                  onChange={(event) => setNoteText(event.target.value)}
-                  placeholder="Tulis note cepat..."
-                  onKeyDown={(event) => {
-                    if (
-                      (event.ctrlKey || event.metaKey) &&
-                      event.key === "Enter"
-                    )
-                      void addNote();
-                  }}
-                />
-                <button
-                  type="button"
-                  aria-label="Simpan note"
-                  onClick={() => void addNote()}
-                  disabled={!noteText.trim() || createNote.isPending}
-                >
-                  {createNote.isPending ? "Menyimpan..." : "Simpan note"}
-                </button>
-              </div>
-              <div className="notch-search">
-                <Search className="size-3.5 shrink-0 text-white/40" />
-                <input
-                  value={term}
-                  onChange={(event) => setTerm(event.target.value)}
-                  placeholder="Cari workspace…"
-                  className="w-full bg-transparent text-[11.5px] text-white outline-none placeholder:text-white/30"
-                />
-                {searching ? (
-                  <Loader2 className="size-3 animate-spin text-white/40" />
-                ) : null}
-              </div>
-            </>
-          )}
-
-          {page === 6 && (
-            <div className="notch-reminders">
-              <div className="notch-reminder-header">
-                <span>
-                  <Bell className="size-3" /> Pengingat
-                </span>
-                <span>{reminders.length}</span>
-              </div>
-              <div className="notch-reminder-add">
-                <input
-                  value={reminderText}
-                  onChange={(event) => setReminderText(event.target.value)}
-                  placeholder="Tambah pengingat..."
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") addReminder();
-                  }}
-                />
-                <button
-                  type="button"
-                  aria-label="Tambah pengingat"
-                  onClick={addReminder}
-                >
-                  <Plus className="size-3.5" />
-                </button>
-              </div>
-              {reminders.length === 0 ? (
-                <p className="notch-empty">Belum ada pengingat.</p>
               ) : (
-                reminders.map((reminder) => (
-                  <div className="notch-reminder-row" key={reminder.id}>
-                    <span>{reminder.text}</span>
+                <p className="sm2 np-empty">
+                  Tidak ada media yang diputar. Putar lagu di aplikasi musik
+                  Windows dan kontrolnya tampil di sini.
+                </p>
+              )
+            ) : null}
+
+            {page === 4 ? (
+              <>
+                {agenda.length === 0 ? (
+                  <p className="sm2 np-empty">
+                    Tidak ada task berjatuh tempo dalam 7 hari ke depan.
+                  </p>
+                ) : null}
+                {agenda.map((task, index) => (
+                  <div
+                    className={cn("np-row", index === 0 && "next")}
+                    key={task.id}
+                  >
+                    <span className="sm2" style={{ width: 52, flex: "none" }}>
+                      {formatDay(task.dueDate ?? 0)}
+                    </span>
                     <button
                       type="button"
-                      aria-label={`Hapus ${reminder.text}`}
+                      className="grow trunc np-title"
+                      onClick={() => void openInApp("/calendar")}
+                    >
+                      {task.title}
+                    </button>
+                    <button
+                      type="button"
+                      className="cb"
+                      aria-label={`Tandai selesai: ${task.title}`}
+                      disabled={task.status === "blocked"}
+                      onClick={() => completeTask(task)}
+                    />
+                    <button
+                      type="button"
+                      className="np-ic"
+                      aria-label={`Mulai fokus: ${task.title}`}
+                      onClick={() => focusOn(task)}
+                    >
+                      <Timer />
+                    </button>
+                  </div>
+                ))}
+                <div className="row sm2 np-foot">
+                  <span>7 hari ke depan</span>
+                  <button
+                    type="button"
+                    className="sp"
+                    onClick={() => void openInApp("/calendar")}
+                  >
+                    Buka Calendar ↗
+                  </button>
+                </div>
+              </>
+            ) : null}
+
+            {page === 5 ? (
+              <>
+                <label className="np-in">
+                  <Search />
+                  <input
+                    value={term}
+                    onChange={(event) => setTerm(event.target.value)}
+                    placeholder="Cari workspace…"
+                    aria-label="Cari workspace"
+                    onKeyDown={(event) => {
+                      if (
+                        (event.ctrlKey || event.metaKey) &&
+                        event.key === "Enter"
+                      )
+                        void taskFromTerm();
+                    }}
+                  />
+                  {term.trim().length >= 2 ? (
+                    <span className="sp sm2">
+                      {searching ? "mencari…" : `${shownHits.length} hasil`}
+                    </span>
+                  ) : null}
+                </label>
+                <div className="row" style={{ gap: 6 }}>
+                  {HIT_FILTERS.map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={hitFilter === id}
+                      className={cn("chip sq", hitFilter === id && "pick")}
+                      onClick={() => setHitFilter(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {term.trim().length < 2 ? (
+                  <p className="sm2">
+                    Ketik minimal dua huruf untuk mencari note, task, file, dan
+                    project.
+                  </p>
+                ) : null}
+                {shownHits.map((hit) => {
+                  const Icon = HIT_ICONS[hit.entityType];
+                  return (
+                    <button
+                      key={`${hit.entityType}-${hit.id}`}
+                      type="button"
+                      className="np-row np-hit"
                       onClick={() =>
-                        saveReminders(
-                          reminders.filter((item) => item.id !== reminder.id),
+                        openInApp(
+                          hit.entityType === "note"
+                            ? `/notes?note=${hit.id}`
+                            : hit.entityType === "file"
+                              ? "/files"
+                              : hit.entityType === "task"
+                                ? "/tasks"
+                                : "/projects",
                         )
                       }
                     >
-                      <Trash2 className="size-3" />
+                      <Icon />
+                      <span className="grow trunc">
+                        <b>{hit.title}</b>
+                      </span>
+                      <ArrowUpRight style={{ opacity: 0.4 }} />
                     </button>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-
-          {page === 5 && (
-            <div className="notch-results">
-              {hits.length === 0 ? (
-                <p className="px-1 py-2 text-[10px] text-white/30">
-                  {term.trim().length < 2
-                    ? "Ketik minimal dua huruf untuk mencari note, task, file, dan project."
-                    : searching
-                      ? "Mencari…"
-                      : "Tidak ada hasil lokal."}
-                </p>
-              ) : (
-                hits.map((hit) => (
+                  );
+                })}
+                {term.trim().length >= 2 ? (
                   <button
-                    key={`${hit.entityType}-${hit.id}`}
                     type="button"
-                    className="notch-hit"
-                    onClick={() =>
-                      openInApp(
-                        hit.entityType === "note"
-                          ? `/notes?note=${hit.id}`
-                          : hit.entityType === "file"
-                            ? "/files"
-                            : hit.entityType === "task"
-                              ? "/tasks"
-                              : "/overview",
-                      )
-                    }
+                    className="np-row np-hit"
+                    disabled={createTask.isPending}
+                    onClick={() => void taskFromTerm()}
                   >
-                    <span className="truncate text-[11px] font-semibold text-white/85">
-                      {hit.title}
+                    <Plus />
+                    <span className="grow trunc">
+                      <b>Buat task "{term.trim()}"</b>
                     </span>
-                    <span className="shrink-0 text-[9px] uppercase tracking-wide text-white/35">
-                      {hit.entityType}
-                    </span>
-                    <ArrowUpRight className="size-3 shrink-0 text-white/25" />
+                    <span className="kbd">Ctrl Enter</span>
                   </button>
-                ))
-              )}
-            </div>
-          )}
+                ) : null}
+              </>
+            ) : null}
+
+            {page === 6 ? (
+              <>
+                <label className="np-in">
+                  <Plus />
+                  <input
+                    value={reminderText}
+                    onChange={(event) => setReminderText(event.target.value)}
+                    placeholder="Ingatkan saya…"
+                    aria-label="Tambah pengingat"
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") addReminder();
+                    }}
+                  />
+                  <span className="sp kbd">Enter</span>
+                </label>
+                <div className="np-k">Aktif</div>
+                {reminders.length === 0 ? (
+                  <p className="sm2">Belum ada pengingat.</p>
+                ) : null}
+                <div className="col np-scroll">
+                  {reminders.map((reminder) => (
+                    <div className="np-row" key={reminder.id}>
+                      <Bell />
+                      <span className="grow trunc">
+                        <b>{reminder.text}</b>
+                      </span>
+                      <button
+                        type="button"
+                        className="bt p"
+                        style={{ height: 24 }}
+                        aria-label={`Selesai: ${reminder.text}`}
+                        onClick={() =>
+                          saveReminders(
+                            reminders.filter((item) => item.id !== reminder.id),
+                          )
+                        }
+                      >
+                        Selesai
+                      </button>
+                      <button
+                        type="button"
+                        className="np-ic"
+                        aria-label={`Hapus ${reminder.text}`}
+                        onClick={() =>
+                          saveReminders(
+                            reminders.filter((item) => item.id !== reminder.id),
+                          )
+                        }
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : null}
+
+            {page === 7 ? (
+              <>
+                <div className="np-grid">
+                  <div className="np-row np-stat">
+                    <span className="row sm2" style={{ gap: 6 }}>
+                      {system?.charging ? <BatteryCharging /> : <Battery />}
+                      Baterai
+                    </span>
+                    <b>
+                      {system?.battery_percent == null
+                        ? "—"
+                        : `${system.battery_percent}%`}
+                    </b>
+                    <span className="sm2">
+                      {system?.battery_percent == null
+                        ? "tidak terbaca"
+                        : system.charging
+                          ? "sedang mengisi"
+                          : "memakai baterai"}
+                    </span>
+                  </div>
+                  <div className="np-row np-stat">
+                    <span className="row sm2" style={{ gap: 6 }}>
+                      <Plug />
+                      Daya
+                    </span>
+                    <b>
+                      {system == null ? "—" : system.on_ac ? "AC" : "Baterai"}
+                    </b>
+                    <span className="sm2">
+                      {system == null ? "tidak terbaca" : "sumber daya aktif"}
+                    </span>
+                  </div>
+                  <div className="np-row np-stat">
+                    <span className="row sm2" style={{ gap: 6 }}>
+                      <Headphones />
+                      Audio
+                    </span>
+                    <b className="trunc">
+                      {system?.has_audio_output ? "Aktif" : "Tidak ada"}
+                    </b>
+                    <span className="sm2 trunc">
+                      {system?.has_audio_output
+                        ? (system.audio_device ?? "perangkat aktif")
+                        : "tidak ada output"}
+                    </span>
+                  </div>
+                  <div className="np-row np-stat">
+                    <span className="row sm2" style={{ gap: 6 }}>
+                      <SquareCheck />
+                      Task terbuka
+                    </span>
+                    <b>{openCount}</b>
+                    <span className="sm2">
+                      {buckets.overdue.length} terlambat
+                    </span>
+                  </div>
+                </div>
+                <div className="np-k" style={{ marginTop: 4 }}>
+                  Cepat
+                </div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="bt"
+                    onClick={() => void openInApp("/")}
+                  >
+                    <AppWindow />
+                    Buka Vestra
+                  </button>
+                  <button
+                    type="button"
+                    className="bt"
+                    onClick={() => void openInApp("/settings")}
+                  >
+                    <Settings2 />
+                    Atur notch
+                  </button>
+                </div>
+                <div className="row sm2 np-foot">
+                  <i className="dot g" />
+                  Lokal · {time}
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          <div className="np-rail" role="tablist" aria-label="Fitur notch">
+            {NOTCH_TABS.map((label, index) => {
+              const Icon = TAB_ICONS[index];
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  role="tab"
+                  title={label}
+                  aria-label={label}
+                  aria-selected={page === index}
+                  className={cn("np-t", page === index && "on")}
+                  onClick={() => setPage(index)}
+                >
+                  <Icon />
+                  {index === 0 && page !== 0 && buckets.overdue.length > 0 ? (
+                    <em />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      ) : null}
+      ) : (
+        <button
+          type="button"
+          className="pill notch-pill"
+          data-pill={pill.kind}
+          title={pill.kind === "idle" ? "Buka notch" : pill.text}
+          onClick={() => setExpanded(true)}
+        >
+          {pill.kind === "overdue" ? (
+            <>
+              <i className="dot r" />
+              <span>{buckets.overdue.length} terlambat</span>
+              {buckets.today.length > 0 ? (
+                <small>· {buckets.today.length} hari ini</small>
+              ) : null}
+            </>
+          ) : pill.kind === "focus" || pill.kind === "break" ? (
+            <>
+              <Timer />
+              <span
+                style={{
+                  color: pill.kind === "focus" ? "var(--amber)" : "var(--ok)",
+                }}
+              >
+                {formatTimer(focusShown)}
+              </span>
+              <small className="trunc">
+                {pill.kind === "break"
+                  ? "Istirahat"
+                  : focus.taskTitle || "Sesi bebas"}
+              </small>
+              <span className="sp np-mini">
+                <i style={{ width: `${focusPct}%` }} />
+              </span>
+            </>
+          ) : pill.kind === "agenda" ? (
+            <>
+              <CalendarDays />
+              <span>{buckets.today.length} task hari ini</span>
+            </>
+          ) : pill.kind === "lyric" ? (
+            <>
+              <span className="eq">
+                <i />
+                <i />
+                <i />
+              </span>
+              <small className="trunc" style={{ color: "#fff" }}>
+                {pill.text}
+              </small>
+            </>
+          ) : (
+            <>
+              <i className="dot g" />
+              <span>{time}</span>
+              <small className="sp">
+                {new Date().toLocaleDateString("id-ID", { weekday: "short" })}
+              </small>
+            </>
+          )}
+        </button>
+      )}
     </div>
   );
 }
