@@ -646,6 +646,11 @@ export function BlockEditor({
                         parseLine(rawLines[rawLines.length - 1] + after),
                       );
                     }
+                    // Paste berakhir divider → tambahkan blok teks lanjutan,
+                    // karena divider tidak punya input untuk difokuskan.
+                    if (inserted[inserted.length - 1]?.type === "divider") {
+                      inserted.push({ type: "text", text: "" });
+                    }
                     next.splice(index + 1, 0, ...inserted);
                     commit(next);
                     const target = index + inserted.length;
