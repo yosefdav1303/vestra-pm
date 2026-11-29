@@ -130,8 +130,8 @@ describe("detectShortcut", () => {
   it("state ketik bertahap stabil terhadap round trip", () => {
     // simulasi mengetik '- ' lalu 'x': tiap langkah serialize->parse harus konsisten
     const step1 = detectShortcut("text", "- ");
-    expect(step1).not.toBeNull();
-    const roundTrip = parseBlocks(serializeBlocks([step1!]));
+    if (!step1) throw new Error("shortcut tidak terdeteksi");
+    const roundTrip = parseBlocks(serializeBlocks([step1]));
     expect(roundTrip[0]).toEqual(step1);
   });
 

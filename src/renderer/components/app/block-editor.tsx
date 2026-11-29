@@ -139,7 +139,7 @@ function InlineText({
       {segments.map((segment, i) => {
         if (segment.link) {
           return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: segmen posisional
+            // biome-ignore lint/a11y/useSemanticElements lint/suspicious/noArrayIndexKey: span bertindak sebagai link inline di dalam tombol blok — anchor bersarang tidak valid; segmen posisional
             <span
               key={i}
               role="link"
@@ -415,7 +415,7 @@ export function BlockEditor({
         const isEditing = editing === index;
         const isDivider = block.type === "divider";
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: blok adalah baris teks posisional
+          // biome-ignore lint/a11y/noStaticElementInteractions lint/suspicious/noArrayIndexKey: blok adalah baris teks posisional; drop target drag reorder
           <div
             key={index}
             className={cn(
