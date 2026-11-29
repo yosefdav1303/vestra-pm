@@ -633,15 +633,18 @@ export function BlockEditor({
                     const after = editText.slice(end);
                     const lines = pasted.split(/\r?\n/);
                     const next = applyEdit(index, before + lines[0]);
-                    const inserted = lines
-                      .slice(1)
+                    // Parse dari baris MENTAH: baris terakhir digabung dengan
+                    // sisa teks SEBELUM di-parse. Versi lama me-parse ulang teks
+                    // yang sudah di-strip — prefix markdown baris terakhir
+                    // (## / - [ ]) hilang permanen.
+                    const rawLines = lines.slice(1);
+                    const inserted: Block[] = rawLines
+                      .slice(0, -1)
                       .map((line) => parseLine(line));
-                    if (inserted.length > 0) {
-                      // Gabungkan sisa teks lalu parse ulang, agar prefix markdown
-                      // yang terbentuk tidak tersimpan sebagai teks literal.
-                      const lastIndex = inserted.length - 1;
-                      const combined = inserted[lastIndex].text + after;
-                      inserted[lastIndex] = parseLine(combined);
+                    if (rawLines.length > 0) {
+                      inserted.push(
+                        parseLine(rawLines[rawLines.length - 1] + after),
+                      );
                     }
                     next.splice(index + 1, 0, ...inserted);
                     commit(next);
