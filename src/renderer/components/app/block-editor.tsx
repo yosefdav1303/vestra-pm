@@ -236,6 +236,17 @@ export function BlockEditor({
   const editingRef = useRef<number | null>(null);
   editingRef.current = editing;
 
+  // Backend dapat memangkas baris kosong di ujung body — blok yang sedang
+  // diedit bisa hilang setelah refresh autosave. Reset editing bila indexnya
+  // sudah di luar jangkauan, kalau tidak editor macet (fokus hilang dan
+  // addTrailingBlock menolak menambah blok).
+  useEffect(() => {
+    if (editing !== null && editing >= blocks.length) {
+      setEditing(null);
+      setSlashQuery(null);
+    }
+  }, [editing, blocks.length]);
+
   useEffect(() => {
     if (editing === null) return;
     const input = inputRefs.current.get(editing);
@@ -402,7 +413,9 @@ export function BlockEditor({
   };
 
   const addTrailingBlock = () => {
-    if (editing !== null) return;
+    // Hanya tolak bila masih benar-benar mengedit blok yang ada — editing
+    // yang menunjuk blok hilang (dipangkas backend) tidak boleh menghalangi.
+    if (editing !== null && editing < blocks.length) return;
     const next = [...blocks, { type: "text" as const, text: "" }];
     commit(next);
     setEditing(next.length - 1);
