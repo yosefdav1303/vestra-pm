@@ -1,4 +1,5 @@
 import {
+  CheckSquare,
   Frame,
   Link2,
   Loader2,
@@ -9,7 +10,8 @@ import {
   StickyNote,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/renderer/components/ui/button";
 import {
   useCanvasItems,
@@ -17,19 +19,46 @@ import {
   useDeleteCanvasItem,
   useUpdateCanvasItem,
 } from "@/renderer/hooks/use-canvas";
-import type { CanvasItem } from "@/renderer/lib/ipc/schemas";
+import { useTasks } from "@/renderer/hooks/use-tasks";
+import type { CanvasItem, Task } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
 
 type Camera = { x: number; y: number; zoom: number };
-type Tool = "select" | "link";
+type Tool = "select" | "link" | "task";
 
-const STICKY_COLORS: Record<string, { bg: string; border: string }> = {
-  amber: { bg: "bg-amber-400/15", border: "border-amber-400/60" },
-  emerald: { bg: "bg-emerald-400/15", border: "border-emerald-400/60" },
-  red: { bg: "bg-red-400/15", border: "border-red-400/60" },
-  zinc: { bg: "bg-zinc-400/10", border: "border-zinc-400/50" },
+// Sticky pastel ala mockup v-edgeless: kertas terang dengan teks gelap.
+const STICKY_COLORS: Record<
+  string,
+  { bg: string; border: string; text: string }
+> = {
+  amber: {
+    bg: "bg-[#fde68a]",
+    border: "border-[#d4a017]/50",
+    text: "text-[#1b1a28]",
+  },
+  emerald: {
+    bg: "bg-[#a7f3d0]",
+    border: "border-[#059669]/50",
+    text: "text-[#1b1a28]",
+  },
+  red: {
+    bg: "bg-[#fecaca]",
+    border: "border-[#dc2626]/50",
+    text: "text-[#1b1a28]",
+  },
+  zinc: {
+    bg: "bg-[#e4e4e7]",
+    border: "border-[#71717a]/50",
+    text: "text-[#1b1a28]",
+  },
 };
 const COLOR_ORDER = ["amber", "emerald", "red", "zinc"];
+
+const PRIORITY_PILL: Record<string, string> = {
+  high: "bg-red-950 text-red-300",
+  medium: "bg-amber-950 text-amber-300",
+  low: "bg-emerald-950 text-emerald-300",
+};
 
 const ZOOM_MIN = 0.3;
 const ZOOM_MAX = 2;
@@ -39,7 +68,9 @@ function clampZoom(zoom: number) {
 }
 
 export function CanvasPage() {
+  const navigate = useNavigate();
   const itemsQuery = useCanvasItems();
+  const tasksQuery = useTasks();
   const createItem = useCreateCanvasItem();
   const updateItem = useUpdateCanvasItem();
   const deleteItem = useDeleteCanvasItem();
@@ -52,7 +83,6 @@ export function CanvasPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const editingRef = useRef<{ id: number; text: string } | null>(null);
-  // Posisi sementara selama drag — commit ke backend terjadi saat pointer up.
   const [dragOffsets, setDragOffsets] = useState<
     Record<number, { x: number; y: number }>
   >({});
@@ -68,6 +98,9 @@ export function CanvasPage() {
     moved: boolean;
   } | null>(null);
 
+  // Snapshot terakhir yang diketahui per item. Setiap commit digabung di atas
+  // snapshot ini — bukan di atas data query yang bisa basi — sehingga dua
+  // commit berurutan tidak saling menimpa meski refresh daftar belum tiba.
   const latestRef = useRef<
     Record<
       number,
@@ -92,10 +125,36 @@ export function CanvasPage() {
     [items],
   );
 
-  const posOf = useCallback(
-    (item: CanvasItem) => dragOffsets[item.id] ?? { x: item.x, y: item.y },
-    [dragOffsets],
+  const tasks = useMemo(() => tasksQuery.data ?? [], [tasksQuery.data]);
+  const taskById = useMemo(() => {
+    const map = new Map<number, Task>();
+    for (const task of tasks) map.set(task.id, task);
+    return map;
+  }, [tasks]);
+  const activeTasks = useMemo(
+    () =>
+      tasks
+        .filter((task) => task.status !== "done" && task.status !== "cancelled")
+        .slice(0, 12),
+    [tasks],
   );
+  // Task yang sudah ada di canvas tidak perlu ditawarkan lagi.
+  const placedTaskIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const node of nodes) {
+      if (node.kind !== "task") continue;
+      const id = Number(node.text);
+      if (Number.isFinite(id)) ids.add(id);
+    }
+    return ids;
+  }, [nodes]);
+  const pickableTasks = useMemo(
+    () => activeTasks.filter((task) => !placedTaskIds.has(task.id)),
+    [activeTasks, placedTaskIds],
+  );
+
+  const posOf = (item: CanvasItem) =>
+    dragOffsets[item.id] ?? { x: item.x, y: item.y };
 
   const nodeById = useMemo(() => {
     const map = new Map<number, CanvasItem>();
@@ -103,14 +162,14 @@ export function CanvasPage() {
     return map;
   }, [nodes]);
 
-  const centerWorld = useCallback(() => {
+  const centerWorld = () => {
     const rect = viewportRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
     return {
       x: (rect.width / 2 - camera.x) / camera.zoom,
       y: (rect.height / 2 - camera.y) / camera.zoom,
     };
-  }, [camera]);
+  };
 
   const addNode = (kind: "sticky" | "frame") => {
     const center = centerWorld();
@@ -127,14 +186,26 @@ export function CanvasPage() {
     });
   };
 
+  const addTaskCard = (task: Task) => {
+    const center = centerWorld();
+    createItem.mutate({
+      kind: "task",
+      x: Math.round(center.x - 100),
+      y: Math.round(center.y - 40),
+      w: 200,
+      h: 0,
+      text: String(task.id),
+      color: "zinc",
+      fromId: null,
+      toId: null,
+    });
+    setTool("select");
+  };
+
   const commitItem = (
     item: CanvasItem,
     patch: Partial<{ x: number; y: number; text: string; color: string }>,
   ) => {
-    // Setiap commit digabung di atas snapshot lokal terakhir — bukan di atas
-    // data query yang bisa basi — sehingga dua commit berurutan (mis. blur
-    // menyimpan teks lalu klik swatch menyimpan warna) tidak saling menimpa
-    // meski refresh daftar belum tiba.
     const base = latestRef.current[item.id] ?? {
       x: item.x,
       y: item.y,
@@ -255,7 +326,7 @@ export function CanvasPage() {
   };
 
   const startEditing = (item: CanvasItem) => {
-    if (item.kind === "connector") return;
+    if (item.kind !== "sticky" && item.kind !== "frame") return;
     editingRef.current = { id: item.id, text: item.text };
     setEditingId(item.id);
     setEditText(item.text);
@@ -361,90 +432,40 @@ export function CanvasPage() {
     return `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
   };
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <header className="flex items-end justify-between gap-3">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Whiteboard
-          </p>
-          <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
-            Canvas
-          </h1>
-        </div>
-        <div className="flex items-center gap-1.5 rounded-[12px] border border-border/70 bg-card/80 p-1.5">
-          <Button
-            variant={tool === "select" ? "secondary" : "ghost"}
-            size="sm"
-            className="h-8 px-2.5 text-[10.5px]"
-            onClick={() => {
-              setTool("select");
-              setLinkFromId(null);
-            }}
-          >
-            <MousePointer2 className="size-3.5" /> Pilih
-          </Button>
-          <Button
-            variant={tool === "link" ? "secondary" : "ghost"}
-            size="sm"
-            className="h-8 px-2.5 text-[10.5px]"
-            onClick={() => setTool("link")}
-          >
-            <Link2 className="size-3.5" /> Hubungkan
-          </Button>
-          <span className="mx-0.5 h-5 w-px bg-border/70" />
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2.5 text-[10.5px]"
-            onClick={() => addNode("sticky")}
-            disabled={createItem.isPending}
-          >
-            <StickyNote className="size-3.5" /> Sticky
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2.5 text-[10.5px]"
-            onClick={() => addNode("frame")}
-            disabled={createItem.isPending}
-          >
-            <Frame className="size-3.5" /> Frame
-          </Button>
-          <span className="mx-0.5 h-5 w-px bg-border/70" />
-          {selectedItem && selectedItem.kind !== "connector" ? (
-            <div className="flex items-center gap-1 px-1">
-              {COLOR_ORDER.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  aria-label={`Warna ${color}`}
-                  className={cn(
-                    "size-4 rounded-full border",
-                    color === "amber" && "border-amber-400/70 bg-amber-400/40",
-                    color === "emerald" &&
-                      "border-emerald-400/70 bg-emerald-400/40",
-                    color === "red" && "border-red-400/70 bg-red-400/40",
-                    color === "zinc" && "border-zinc-400/70 bg-zinc-400/40",
-                    selectedItem.color === color && "ring-2 ring-foreground/60",
-                  )}
-                  onClick={() => commitItem(selectedItem, { color })}
-                />
-              ))}
-            </div>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2.5 text-[10.5px] text-destructive hover:text-destructive"
-            disabled={selectedId === null || deleteItem.isPending}
-            onClick={removeSelected}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-        </div>
-      </header>
+  const toolButton = (
+    id: Tool | "sticky" | "frame",
+    icon: React.ReactNode,
+    label: string,
+  ) => {
+    const active =
+      (id === "select" && tool === "select") ||
+      (id === "link" && tool === "link") ||
+      (id === "task" && tool === "task");
+    return (
+      <button
+        type="button"
+        title={label}
+        aria-label={label}
+        className={cn(
+          "grid size-9 place-items-center rounded-[9px] text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground",
+          active && "bg-amber-400/15 text-amber-300",
+        )}
+        onClick={() => {
+          if (id === "sticky") addNode("sticky");
+          else if (id === "frame") addNode("frame");
+          else {
+            setTool(id as Tool);
+            setLinkFromId(null);
+          }
+        }}
+      >
+        {icon}
+      </button>
+    );
+  };
 
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
       <div
         ref={viewportRef}
         className={cn(
@@ -464,6 +485,123 @@ export function CanvasPage() {
         {itemsQuery.isLoading ? (
           <div className="grid h-full place-items-center text-muted-foreground">
             <Loader2 className="size-5 animate-spin" />
+          </div>
+        ) : null}
+
+        {/* Topbar ala mockup: nama dokumen + toggle Page/Edgeless */}
+        <div
+          className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-[12px] border border-border/70 bg-card/90 px-3 py-1.5 shadow-lg shadow-black/30 backdrop-blur"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <span className="px-1 text-[12.5px] font-semibold">Canvas</span>
+          <div className="flex rounded-[8px] bg-secondary/60 p-0.5">
+            <button
+              type="button"
+              className="rounded-[6px] px-2.5 py-1 text-[10.5px] text-muted-foreground transition-colors hover:text-foreground"
+              onClick={() => navigate("/notes")}
+            >
+              Page
+            </button>
+            <button
+              type="button"
+              className="rounded-[6px] bg-card px-2.5 py-1 text-[10.5px] font-semibold text-foreground shadow-sm"
+            >
+              Edgeless
+            </button>
+          </div>
+          {selectedItem &&
+          (selectedItem.kind === "sticky" || selectedItem.kind === "frame") ? (
+            <div className="flex items-center gap-1 border-l border-border/60 pl-2">
+              {COLOR_ORDER.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  aria-label={`Warna ${color}`}
+                  className={cn(
+                    "size-4 rounded-full border",
+                    color === "amber" && "border-amber-400/70 bg-amber-300",
+                    color === "emerald" &&
+                      "border-emerald-400/70 bg-emerald-300",
+                    color === "red" && "border-red-400/70 bg-red-300",
+                    color === "zinc" && "border-zinc-400/70 bg-zinc-300",
+                    selectedItem.color === color && "ring-2 ring-foreground/60",
+                  )}
+                  onClick={() => commitItem(selectedItem, { color })}
+                />
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Toolbar vertikal kiri ala mockup */}
+        <div
+          className="absolute left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-1 rounded-[14px] border border-border/70 bg-card/90 p-1.5 shadow-lg shadow-black/30 backdrop-blur"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          {toolButton("select", <MousePointer2 className="size-4" />, "Pilih")}
+          {toolButton(
+            "sticky",
+            <StickyNote className="size-4" />,
+            "Tambah sticky",
+          )}
+          {toolButton("frame", <Frame className="size-4" />, "Tambah frame")}
+          {toolButton(
+            "task",
+            <CheckSquare className="size-4" />,
+            "Tambah task card",
+          )}
+          {toolButton("link", <Link2 className="size-4" />, "Hubungkan")}
+          <span className="mx-1 h-px bg-border/70" />
+          <button
+            type="button"
+            title="Hapus item terpilih"
+            aria-label="Hapus item terpilih"
+            disabled={selectedId === null || deleteItem.isPending}
+            className="grid size-9 place-items-center rounded-[9px] text-muted-foreground transition-colors hover:bg-red-400/15 hover:text-red-300 disabled:opacity-40"
+            onClick={removeSelected}
+          >
+            <Trash2 className="size-4" />
+          </button>
+        </div>
+
+        {/* Task picker saat tool task aktif */}
+        {tool === "task" ? (
+          <div
+            className="absolute left-16 top-1/2 z-10 w-[240px] -translate-y-1/2 rounded-[12px] border border-border/70 bg-card/95 p-2 shadow-xl shadow-black/40 backdrop-blur"
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <p className="px-1.5 pb-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+              Taruh task di canvas
+            </p>
+            <div className="max-h-[280px] overflow-y-auto">
+              {pickableTasks.length === 0 ? (
+                <p className="px-1.5 py-2 text-[11px] text-muted-foreground/70">
+                  Tidak ada task aktif yang belum ditaruh.
+                </p>
+              ) : (
+                pickableTasks.map((task) => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    className="flex w-full items-start gap-2 rounded-[8px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-secondary/70"
+                    onClick={() => addTaskCard(task)}
+                  >
+                    <span
+                      className={cn(
+                        "mt-0.5 rounded px-1 py-px text-[8.5px] font-bold uppercase",
+                        PRIORITY_PILL[task.priority] ??
+                          "bg-secondary text-muted-foreground",
+                      )}
+                    >
+                      {task.priority}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {task.title}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
           </div>
         ) : null}
 
@@ -514,27 +652,45 @@ export function CanvasPage() {
             const isLinkSource = linkFromId === item.id;
             const isEditing = editingId === item.id;
             const colors = STICKY_COLORS[item.color] ?? STICKY_COLORS.amber;
+            const rotation =
+              item.kind === "sticky"
+                ? item.id % 2 === 0
+                  ? "-2deg"
+                  : "1.5deg"
+                : "0deg";
+            const linkedTask =
+              item.kind === "task"
+                ? taskById.get(Number(item.text))
+                : undefined;
             return (
               // biome-ignore lint/a11y/noStaticElementInteractions: drag item canvas berbasis pointer events, pola yang sama dengan scrum.tsx
               <div
                 key={item.id}
+                data-canvas-item={item.id}
                 className={cn(
-                  "absolute flex flex-col rounded-[10px] border p-3 shadow-lg shadow-black/40 backdrop-blur-sm",
-                  item.kind === "frame"
-                    ? cn("bg-card/90", colors.border)
-                    : cn(colors.bg, colors.border),
+                  "absolute flex flex-col shadow-lg shadow-black/40",
+                  item.kind === "sticky" &&
+                    cn("rounded-[10px] border p-3", colors.bg, colors.border),
+                  item.kind === "frame" &&
+                    cn(
+                      "rounded-[14px] border bg-card/95 p-4 backdrop-blur-sm",
+                      colors.border,
+                    ),
+                  item.kind === "task" &&
+                    "rounded-[10px] border border-border/70 bg-card/95 p-3 backdrop-blur-sm",
                   isSelected && "ring-2 ring-foreground/50",
                   isLinkSource && "ring-2 ring-amber-300",
                   tool === "select" &&
                     !isEditing &&
                     "cursor-grab active:cursor-grabbing",
                 )}
-                data-canvas-item={item.id}
                 style={{
                   left: pos.x,
                   top: pos.y,
                   width: item.w,
-                  minHeight: item.kind === "frame" ? 110 : 84,
+                  minHeight:
+                    item.kind === "frame" ? 110 : item.kind === "task" ? 0 : 84,
+                  transform: `rotate(${rotation})`,
                 }}
                 onPointerDown={(event) => onItemPointerDown(event, item)}
                 onPointerMove={onPointerMove}
@@ -544,7 +700,36 @@ export function CanvasPage() {
                   startEditing(item);
                 }}
               >
-                {isEditing ? (
+                {item.kind === "task" ? (
+                  linkedTask ? (
+                    <>
+                      <div className="mb-1.5 flex items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "rounded px-1.5 py-px text-[9px] font-bold uppercase",
+                            PRIORITY_PILL[linkedTask.priority] ??
+                              "bg-secondary text-muted-foreground",
+                          )}
+                        >
+                          {linkedTask.priority}
+                        </span>
+                        <span className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          {linkedTask.status.replace("_", " ")}
+                        </span>
+                      </div>
+                      <p className="text-[12.5px] font-medium leading-snug text-foreground">
+                        {linkedTask.title}
+                      </p>
+                      <p className="mt-1.5 text-[10px] text-muted-foreground/70">
+                        live dari database · task #{linkedTask.id}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-[11.5px] italic text-muted-foreground">
+                      Task tidak ditemukan — mungkin sudah dihapus.
+                    </p>
+                  )
+                ) : isEditing ? (
                   <textarea
                     // biome-ignore lint/a11y/noAutofocus: editor inline canvas memang harus langsung fokus
                     autoFocus
@@ -563,15 +748,26 @@ export function CanvasPage() {
                     }}
                     onPointerDown={(event) => event.stopPropagation()}
                     placeholder="Tulis di sini…"
-                    className="min-h-[60px] w-full flex-1 resize-none rounded-md border border-border/60 bg-background/70 p-2 text-[12px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60"
+                    className={cn(
+                      "min-h-[60px] w-full flex-1 resize-none rounded-md border p-2 text-[12px] leading-relaxed outline-none",
+                      item.kind === "sticky"
+                        ? "border-black/20 bg-white/40 text-[#1b1a28] placeholder:text-[#1b1a28]/50"
+                        : "border-border/60 bg-background/70 text-foreground placeholder:text-muted-foreground/60",
+                    )}
                   />
                 ) : (
                   <p
                     className={cn(
                       "whitespace-pre-wrap text-[12px] leading-relaxed",
-                      item.text
-                        ? "text-foreground/90"
-                        : "text-muted-foreground/50 italic",
+                      item.kind === "sticky"
+                        ? cn("font-medium", colors.text)
+                        : item.text
+                          ? "text-foreground/90"
+                          : "",
+                      !item.text &&
+                        item.kind !== "sticky" &&
+                        "italic text-muted-foreground/50",
+                      !item.text && item.kind === "sticky" && "opacity-50",
                     )}
                   >
                     {item.text ||
@@ -592,8 +788,8 @@ export function CanvasPage() {
                 Canvas masih kosong
               </p>
               <p className="mt-1 text-[11px] text-muted-foreground/70">
-                Tambah sticky atau frame dari toolbar, drag untuk mengatur,
-                hubungkan dengan tool link.
+                Tambah sticky, frame, atau task card dari toolbar kiri.
+                Hubungkan dengan tool link.
               </p>
             </div>
           </div>
@@ -644,7 +840,7 @@ export function CanvasPage() {
         </div>
 
         {tool === "link" ? (
-          <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-[10.5px] font-semibold text-amber-200">
+          <div className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-[10.5px] font-semibold text-amber-200">
             {linkFromId === null
               ? "Klik item pertama untuk memulai koneksi"
               : "Klik item kedua untuk menyelesaikan koneksi"}
