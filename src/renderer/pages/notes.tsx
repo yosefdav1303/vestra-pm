@@ -226,9 +226,17 @@ export function NotesPage() {
       draft.title.trim() ||
       body
         .split("\n")
-        .map((line) =>
-          line.replace(/^(#{1,3}\s+|-\s+|\[[ xX]?\]\s+)/, "").trim(),
-        )
+        .map((line) => {
+          // Strip prefix markdown berulang: `- [ ] teks` kehilangan dash lalu
+          // checkbox dalam satu pass, sisanya teks bersih untuk judul.
+          let cleaned = line;
+          for (;;) {
+            const next = cleaned.replace(/^(#{1,3}\s+|-\s+|\[[ xX]?\]\s+)/, "");
+            if (next === cleaned) break;
+            cleaned = next;
+          }
+          return cleaned.trim();
+        })
         .find(Boolean) ||
       "Tanpa judul";
     const created = await createNote.mutateAsync({
@@ -529,7 +537,10 @@ export function NotesPage() {
                   <Button
                     size="sm"
                     className="h-8 text-[10.5px]"
-                    disabled={createNote.isPending || (!draft.title.trim() && !draft.body.trim())}
+                    disabled={
+                      createNote.isPending ||
+                      (!draft.title.trim() && !draft.body.trim())
+                    }
                     onClick={addNote}
                   >
                     {createNote.isPending ? (

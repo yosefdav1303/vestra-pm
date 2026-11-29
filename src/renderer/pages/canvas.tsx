@@ -257,6 +257,10 @@ export function CanvasPage() {
   const onItemPointerDown = (event: React.PointerEvent, item: CanvasItem) => {
     if (item.kind === "connector") return;
     event.stopPropagation();
+    if (tool === "pen") {
+      beginStroke(event);
+      return;
+    }
     if (tool === "link") {
       if (linkFromId === null) {
         setLinkFromId(item.id);
@@ -293,20 +297,24 @@ export function CanvasPage() {
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
+  const beginStroke = (event: React.PointerEvent) => {
+    const rect = viewportRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const start: [number, number] = [
+      (event.clientX - rect.left - camera.x) / camera.zoom,
+      (event.clientY - rect.top - camera.y) / camera.zoom,
+    ];
+    penRef.current = [start];
+    setPenPoints([start]);
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  };
+
   const onBackgroundPointerDown = (event: React.PointerEvent) => {
     if (editingId !== null) commitEditing();
     setSelectedId(null);
     if (tool === "link") setLinkFromId(null);
     if (tool === "pen") {
-      const rect = viewportRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const start: [number, number] = [
-        (event.clientX - rect.left - camera.x) / camera.zoom,
-        (event.clientY - rect.top - camera.y) / camera.zoom,
-      ];
-      penRef.current = [start];
-      setPenPoints([start]);
-      event.currentTarget.setPointerCapture(event.pointerId);
+      beginStroke(event);
       return;
     }
     dragRef.current = {
@@ -865,6 +873,7 @@ export function CanvasPage() {
                   item.kind !== "stroke" &&
                     item.kind !== "shape" &&
                     "shadow-lg shadow-black/40",
+                  item.kind === "stroke" && "pointer-events-none",
                   item.kind === "sticky" &&
                     cn("rounded-[10px] border p-3", colors.bg, colors.border),
                   item.kind === "frame" &&
@@ -918,10 +927,20 @@ export function CanvasPage() {
                         <polyline
                           points={points.map((pt) => pt.join(",")).join(" ")}
                           fill="none"
+                          stroke="transparent"
+                          strokeWidth="14"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          style={{ pointerEvents: "visibleStroke" }}
+                        />
+                        <polyline
+                          points={points.map((pt) => pt.join(",")).join(" ")}
+                          fill="none"
                           stroke={hex}
                           strokeWidth="2.5"
                           strokeLinecap="round"
                           strokeLinejoin="round"
+                          style={{ pointerEvents: "none" }}
                         />
                       </svg>
                     );
