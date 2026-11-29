@@ -197,8 +197,11 @@ export function TaskSheet({
       if (useUiStore.getState().commandOpen) return;
       onClose();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Capture phase: handler ini jalan SEBELUM listener Esc milik palette
+    // (document-level) — saat itu commandOpen masih true sehingga sheet tidak
+    // ikut tertutup saat palette menangani Esc.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
   // Fokus masuk ke sheet saat dibuka.
