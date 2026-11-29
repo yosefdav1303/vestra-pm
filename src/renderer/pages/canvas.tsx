@@ -68,6 +68,20 @@ export function CanvasPage() {
     moved: boolean;
   } | null>(null);
 
+  const latestRef = useRef<
+    Record<
+      number,
+      {
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        text: string;
+        color: string;
+      }
+    >
+  >({});
+
   const items = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data]);
   const nodes = useMemo(
     () => items.filter((item) => item.kind !== "connector"),
@@ -117,17 +131,21 @@ export function CanvasPage() {
     item: CanvasItem,
     patch: Partial<{ x: number; y: number; text: string; color: string }>,
   ) => {
-    updateItem.mutate({
-      id: item.id,
-      input: {
-        x: patch.x ?? item.x,
-        y: patch.y ?? item.y,
-        w: item.w,
-        h: item.h,
-        text: patch.text ?? item.text,
-        color: patch.color ?? item.color,
-      },
-    });
+    // Setiap commit digabung di atas snapshot lokal terakhir — bukan di atas
+    // data query yang bisa basi — sehingga dua commit berurutan (mis. blur
+    // menyimpan teks lalu klik swatch menyimpan warna) tidak saling menimpa
+    // meski refresh daftar belum tiba.
+    const base = latestRef.current[item.id] ?? {
+      x: item.x,
+      y: item.y,
+      w: item.w,
+      h: item.h,
+      text: item.text,
+      color: item.color,
+    };
+    const merged = { ...base, ...patch };
+    latestRef.current[item.id] = merged;
+    updateItem.mutate({ id: item.id, input: merged });
   };
 
   const onItemPointerDown = (event: React.PointerEvent, item: CanvasItem) => {
@@ -272,10 +290,14 @@ export function CanvasPage() {
     let maxY = Number.NEGATIVE_INFINITY;
     for (const node of nodes) {
       const pos = posOf(node);
+      const el = viewportRef.current?.querySelector<HTMLElement>(
+        `[data-canvas-item="${node.id}"]`,
+      );
+      const renderedHeight = el ? el.offsetHeight : 120;
       minX = Math.min(minX, pos.x);
       minY = Math.min(minY, pos.y);
       maxX = Math.max(maxX, pos.x + node.w);
-      maxY = Math.max(maxY, pos.y + 120);
+      maxY = Math.max(maxY, pos.y + renderedHeight);
     }
     const width = Math.max(1, maxX - minX + 80);
     const height = Math.max(1, maxY - minY + 80);
@@ -499,7 +521,7 @@ export function CanvasPage() {
                 className={cn(
                   "absolute flex flex-col rounded-[10px] border p-3 shadow-lg shadow-black/40 backdrop-blur-sm",
                   item.kind === "frame"
-                    ? "border-border bg-card/90"
+                    ? cn("bg-card/90", colors.border)
                     : cn(colors.bg, colors.border),
                   isSelected && "ring-2 ring-foreground/50",
                   isLinkSource && "ring-2 ring-amber-300",
@@ -507,6 +529,7 @@ export function CanvasPage() {
                     !isEditing &&
                     "cursor-grab active:cursor-grabbing",
                 )}
+                data-canvas-item={item.id}
                 style={{
                   left: pos.x,
                   top: pos.y,
@@ -576,7 +599,10 @@ export function CanvasPage() {
           </div>
         ) : null}
 
-        <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-[10px] border border-border/70 bg-card/90 px-1.5 py-1 backdrop-blur">
+        <div
+          className="absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-[10px] border border-border/70 bg-card/90 px-1.5 py-1 backdrop-blur"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
           <Button
             variant="ghost"
             size="sm"
