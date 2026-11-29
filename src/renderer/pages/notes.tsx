@@ -219,11 +219,31 @@ export function NotesPage() {
 
   const addNote = async () => {
     if (!draft) return;
+    const body = draft.body.trim();
+    // Judul tidak wajib: ambil baris pertama isi note bila kosong — backend
+    // menolak judul kosong, dan pengguna tidak seharusnya menemui tombol mati.
+    const title =
+      draft.title.trim() ||
+      body
+        .split("\n")
+        .map((line) => {
+          // Strip prefix markdown berulang: `- [ ] teks` kehilangan dash lalu
+          // checkbox dalam satu pass, sisanya teks bersih untuk judul.
+          let cleaned = line;
+          for (;;) {
+            const next = cleaned.replace(/^(#{1,3}\s+|-\s+|\[[ xX]?\]\s+)/, "");
+            if (next === cleaned) break;
+            cleaned = next;
+          }
+          return cleaned.trim();
+        })
+        .find(Boolean) ||
+      "Tanpa judul";
     const created = await createNote.mutateAsync({
-      title: draft.title.trim() || "Tanpa judul",
+      title,
       folder: draft.folder,
       tags: draft.tags,
-      body: draft.body,
+      body: body || title,
     });
     setDraft(created);
     setParams({ note: String(created.id) });
@@ -517,7 +537,10 @@ export function NotesPage() {
                   <Button
                     size="sm"
                     className="h-8 text-[10.5px]"
-                    disabled={createNote.isPending || !draft.title.trim()}
+                    disabled={
+                      createNote.isPending ||
+                      (!draft.title.trim() && !draft.body.trim())
+                    }
                     onClick={addNote}
                   >
                     {createNote.isPending ? (
