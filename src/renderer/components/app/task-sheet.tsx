@@ -44,6 +44,7 @@ function dateInputToUnix(value: string): number | null {
 
 interface Draft {
   title: string;
+  originalTitle: string;
   description: string;
   priority: string;
   owner: string;
@@ -58,6 +59,7 @@ interface Draft {
 function draftFromTask(task: Task): Draft {
   return {
     title: task.title,
+    originalTitle: task.title,
     description: task.description,
     priority: task.priority,
     owner: task.owner,
@@ -94,14 +96,80 @@ export function TaskSheet({
   const draftRef = useRef(draft);
   const asideRef = useRef<HTMLElement>(null);
   const taskRef = useRef(task);
+  const editVersionRef = useRef(0);
+  const lastTaskIdRef = useRef(task.id);
   draftRef.current = draft;
   taskRef.current = task;
 
-  // Task berganti (sheet dipakai untuk task lain): reset penuh.
+  const persist = (next: Draft, taskId?: number) => {
+    const versionAtFire = editVersionRef.current;
+    updateTask.mutate(
+      {
+        id: taskId ?? taskRef.current.id,
+        input: {
+          // Judul kosong tidak valid di backend — pertahankan judul asli task
+          // pemilik draft agar field lain tetap tersimpan daripada dibuang.
+          title: next.title.trim() ? next.title : next.originalTitle,
+          description: next.description,
+          priority: next.priority,
+          owner: next.owner,
+          estimate: next.estimate,
+          requirement: next.requirement,
+          projectId: next.projectId === "none" ? null : Number(next.projectId),
+          sprintId: next.sprintId === "none" ? null : Number(next.sprintId),
+          dueDate: dateInputToUnix(next.due),
+        },
+      },
+      {
+        onSuccess: () => {
+          setSavedAt(Date.now());
+          // Bersihkan dirty hanya bila tidak ada edit baru selama mutasi —
+          // dengan begitu sheet bisa mengadopsi perubahan eksternal berikutnya
+          // dan flush saat tutup tidak menimpa assignment dari board.
+          if (editVersionRef.current === versionAtFire)
+            dirtyRef.current = false;
+        },
+      },
+    );
+  };
+
+  const edit = (patch: Partial<Draft>, immediate = false) => {
+    const next = { ...draftRef.current, ...patch };
+    setDraft(next);
+    dirtyRef.current = true;
+    editVersionRef.current += 1;
+    window.clearTimeout(timerRef.current);
+    if (immediate) {
+      persist(next);
+    } else {
+      timerRef.current = window.setTimeout(() => persist(next), 700);
+    }
+  };
+
+  // Flush edit yang masih dalam debounce saat sheet ditutup — tanpa ini
+  // edit terakhir bisa hilang atau menimpa data segar saat sheet dibuka ulang.
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(timerRef.current);
+      if (dirtyRef.current) persistRef.current(draftRef.current);
+    };
+  }, []);
+
+  // Task berganti (sheet dipakai untuk task lain): flush edit yang masih
+  // pending ke task LAMA dulu — tanpa ini timer debounce menulis draft task
+  // pertama ke task kedua — baru reset penuh.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset sengaja hanya saat task.id berubah
   useEffect(() => {
-    setDraft(draftFromTask(task));
-    dirtyRef.current = false;
+    if (lastTaskIdRef.current !== task.id) {
+      window.clearTimeout(timerRef.current);
+      if (dirtyRef.current)
+        persistRef.current(draftRef.current, lastTaskIdRef.current);
+      lastTaskIdRef.current = task.id;
+      setDraft(draftFromTask(task));
+      dirtyRef.current = false;
+    }
   }, [task.id]);
 
   // Sinkron ulang saat data server berubah DAN user belum mengetik apa pun
@@ -123,61 +191,30 @@ export function TaskSheet({
   useEffect(() => {
     const aside = asideRef.current;
     aside?.querySelector<HTMLElement>("textarea")?.focus();
+    // Cycling trap: Tab/Shift+Tab di ujung sheet berputar ke ujung lain.
+    // Fokus di luar sheet (mis. command palette Ctrl+K) sengaja tidak diganggu.
     const trap = (event: KeyboardEvent) => {
       if (event.key !== "Tab" || !aside) return;
-      if (!aside.contains(document.activeElement)) {
+      if (!aside.contains(document.activeElement)) return;
+      const focusables = Array.from(
+        aside.querySelectorAll<HTMLElement>(
+          'textarea, input, select, button, [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => !el.hasAttribute("disabled"));
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
-        aside.querySelector<HTMLElement>("textarea")?.focus();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener("keydown", trap, true);
     return () => document.removeEventListener("keydown", trap, true);
   }, []);
-
-  const persist = (next: Draft) => {
-    updateTask.mutate(
-      {
-        id: taskRef.current.id,
-        input: {
-          // Judul kosong tidak valid di backend — pertahankan judul lama agar
-          // field lain tetap tersimpan daripada dibuang diam-diam.
-          title: next.title.trim() ? next.title : taskRef.current.title,
-          description: next.description,
-          priority: next.priority,
-          owner: next.owner,
-          estimate: next.estimate,
-          requirement: next.requirement,
-          projectId: next.projectId === "none" ? null : Number(next.projectId),
-          sprintId: next.sprintId === "none" ? null : Number(next.sprintId),
-          dueDate: dateInputToUnix(next.due),
-        },
-      },
-      { onSuccess: () => setSavedAt(Date.now()) },
-    );
-  };
-
-  // Flush edit yang masih dalam debounce saat sheet ditutup — tanpa ini
-  // edit terakhir bisa hilang atau menimpa data segar saat sheet dibuka ulang.
-  const persistRef = useRef(persist);
-  persistRef.current = persist;
-  useEffect(() => {
-    return () => {
-      window.clearTimeout(timerRef.current);
-      if (dirtyRef.current) persistRef.current(draftRef.current);
-    };
-  }, []);
-
-  const edit = (patch: Partial<Draft>, immediate = false) => {
-    const next = { ...draftRef.current, ...patch };
-    setDraft(next);
-    dirtyRef.current = true;
-    window.clearTimeout(timerRef.current);
-    if (immediate) {
-      persist(next);
-    } else {
-      timerRef.current = window.setTimeout(() => persist(next), 700);
-    }
-  };
 
   const fieldLabel =
     "mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground";
