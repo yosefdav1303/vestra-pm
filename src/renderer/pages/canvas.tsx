@@ -133,9 +133,9 @@ export function CanvasPage() {
   }, [tasks]);
   const activeTasks = useMemo(
     () =>
-      tasks
-        .filter((task) => task.status !== "done" && task.status !== "cancelled")
-        .slice(0, 12),
+      tasks.filter(
+        (task) => task.status !== "done" && task.status !== "cancelled",
+      ),
     [tasks],
   );
   // Task yang sudah ada di canvas tidak perlu ditawarkan lagi.
@@ -149,7 +149,7 @@ export function CanvasPage() {
     return ids;
   }, [nodes]);
   const pickableTasks = useMemo(
-    () => activeTasks.filter((task) => !placedTaskIds.has(task.id)),
+    () => activeTasks.filter((task) => !placedTaskIds.has(task.id)).slice(0, 12),
     [activeTasks, placedTaskIds],
   );
 
