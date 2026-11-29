@@ -171,6 +171,12 @@ export function NotesPage() {
       }
       // Jangan timpa ketikan yang belum tersimpan saat daftar note me-refresh.
       if (dirtyRef.current === activeId) return current;
+      // Pindah note lewat sidebar/palette tidak melewati `select`: simpan
+      // dulu ketikan note sebelumnya sebelum draft diganti.
+      if (current?.id && dirtyRef.current === current.id) {
+        window.clearTimeout(timerRef.current);
+        void persistRef.current(current, versionRef.current);
+      }
       return (notes.data ?? []).find((note) => note.id === activeId) ?? null;
     });
   }, [activeId, notes.data]);
@@ -583,11 +589,15 @@ export function NotesPage() {
                         size="icon"
                         className="size-7"
                         aria-label="Hapus note"
-                        onClick={() => {
+                        onClick={async () => {
+                          // Simpan ketikan terakhir dulu supaya versi di
+                          // Sampah adalah yang terbaru.
+                          const pending = dirtyRef.current === draft.id;
                           cancelPending();
-                          deleteNote.mutate(draft.id);
                           setParams({});
                           setDraft(null);
+                          if (pending) await persist(draft, versionRef.current);
+                          deleteNote.mutate(draft.id);
                         }}
                       >
                         <Trash2 className="size-3" />
