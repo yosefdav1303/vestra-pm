@@ -1,0 +1,103 @@
+export const NOTCH_TABS = [
+  "Hari Ini",
+  "Tangkap",
+  "Fokus",
+  "Media",
+  "Agenda",
+  "Cari",
+  "Ingat",
+  "Sistem",
+] as const;
+
+export type NotchSettings = {
+  /** Indeks tab yang terbuka saat notch dibentangkan. */
+  defaultTab: number;
+  pillOverdue: boolean;
+  pillFocus: boolean;
+  pillAgenda: boolean;
+  pillLyrics: boolean;
+};
+
+export const NOTCH_SETTINGS_KEY = "vestra.notch.settings";
+
+export const DEFAULT_NOTCH_SETTINGS: NotchSettings = {
+  defaultTab: 0,
+  pillOverdue: true,
+  pillFocus: true,
+  pillAgenda: true,
+  pillLyrics: true,
+};
+
+export function parseNotchSettings(raw: string | null): NotchSettings {
+  if (!raw) return { ...DEFAULT_NOTCH_SETTINGS };
+  try {
+    const value = JSON.parse(raw) as Partial<NotchSettings>;
+    const flag = (input: unknown, fallback: boolean) =>
+      typeof input === "boolean" ? input : fallback;
+    const tab = value.defaultTab;
+    return {
+      defaultTab:
+        typeof tab === "number" &&
+        Number.isInteger(tab) &&
+        tab >= 0 &&
+        tab < NOTCH_TABS.length
+          ? tab
+          : 0,
+      pillOverdue: flag(value.pillOverdue, true),
+      pillFocus: flag(value.pillFocus, true),
+      pillAgenda: flag(value.pillAgenda, true),
+      pillLyrics: flag(value.pillLyrics, true),
+    };
+  } catch {
+    return { ...DEFAULT_NOTCH_SETTINGS };
+  }
+}
+
+export function loadNotchSettings(): NotchSettings {
+  try {
+    return parseNotchSettings(localStorage.getItem(NOTCH_SETTINGS_KEY));
+  } catch {
+    return { ...DEFAULT_NOTCH_SETTINGS };
+  }
+}
+
+export function saveNotchSettings(value: NotchSettings): void {
+  localStorage.setItem(NOTCH_SETTINGS_KEY, JSON.stringify(value));
+}
+
+export type PillState =
+  | { kind: "overdue"; text: string }
+  | { kind: "focus"; text: string }
+  | { kind: "break"; text: string }
+  | { kind: "agenda"; text: string }
+  | { kind: "lyric"; text: string }
+  | { kind: "idle"; text: string };
+
+/** Isi pil kolaps. Prioritas: terlambat, fokus, agenda, lirik, jam. */
+export function pillState(input: {
+  settings: NotchSettings;
+  overdue: number;
+  dueToday: number;
+  focusRunning: boolean;
+  focusPhase: "focus" | "break";
+  focusTimer: string;
+  lyric: string | null;
+  time: string;
+}): PillState {
+  const { settings } = input;
+  if (settings.pillOverdue && input.overdue > 0) {
+    return { kind: "overdue", text: `${input.overdue} terlambat` };
+  }
+  if (settings.pillFocus && input.focusRunning) {
+    return input.focusPhase === "focus"
+      ? { kind: "focus", text: `Fokus ${input.focusTimer}` }
+      : { kind: "break", text: `Istirahat ${input.focusTimer}` };
+  }
+  if (settings.pillAgenda && input.dueToday > 0) {
+    return { kind: "agenda", text: `${input.dueToday} task hari ini` };
+  }
+  if (settings.pillLyrics && input.lyric) {
+    return { kind: "lyric", text: input.lyric };
+  }
+  return { kind: "idle", text: input.time };
+}

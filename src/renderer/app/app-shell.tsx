@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import {
   Bell,
@@ -36,6 +37,7 @@ export function AppShell() {
   const notes = useNotes();
   const tasks = useTasks();
   const [notchBusy, setNotchBusy] = useState(false);
+  const queryClient = useQueryClient();
   // Timer fokus tetap berjalan walau notch disembunyikan.
   useFocusTicker();
 
@@ -47,12 +49,17 @@ export function AppShell() {
     const unlisten = listen<string>("vestra:navigate", (event) => {
       if (active) navigate(event.payload);
     }).catch(() => undefined);
+    // Notch punya cache sendiri; ia memberi tahu saat membuat/mengubah data.
+    const unlistenData = listen("vestra:data-changed", () => {
+      if (active) void queryClient.invalidateQueries();
+    }).catch(() => undefined);
 
     return () => {
       active = false;
       unlisten.then((stop) => stop?.()).catch(() => undefined);
+      unlistenData.then((stop) => stop?.()).catch(() => undefined);
     };
-  }, [navigate]);
+  }, [navigate, queryClient]);
 
   const activeNotes =
     notes.data?.filter((note) => note.folder !== "Archive").length ?? 0;

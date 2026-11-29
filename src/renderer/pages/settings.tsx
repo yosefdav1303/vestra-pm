@@ -37,6 +37,12 @@ import {
   openWorkspaceFolder,
   restoreWorkspaceBackup,
 } from "@/renderer/lib/ipc/workspace";
+import {
+  loadNotchSettings,
+  NOTCH_TABS,
+  type NotchSettings,
+  saveNotchSettings,
+} from "@/renderer/lib/notch-settings";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 const providerPresets: Record<
@@ -62,6 +68,16 @@ const providerPresets: Record<
 };
 
 export function SettingsPage() {
+  const [notch, setNotch] = useState(loadNotchSettings);
+  const updateNotch = (patch: Partial<NotchSettings>) => {
+    const next = { ...notch, ...patch };
+    setNotch(next);
+    try {
+      saveNotchSettings(next);
+    } catch {
+      toast.error("Pengaturan Notch tidak bisa disimpan.");
+    }
+  };
   const workspace = useWorkspace();
   const provider = useProviderSettings();
   const save = useSaveProviderSettings();
@@ -404,6 +420,60 @@ export function SettingsPage() {
           </section>
         </div>
       </div>
+
+      <section className="rounded-xl border border-border/70 bg-card/40 p-4">
+        <h2 className="text-[13px] font-extrabold">Notch</h2>
+        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+          Berlaku langsung di jendela Notch. Urutan prioritas pil: terlambat,
+          fokus, agenda, lirik, lalu jam.
+        </p>
+        <div className="mt-3 grid gap-3 md:grid-cols-[220px_minmax(0,1fr)]">
+          <div>
+            <Label htmlFor="notch-default-tab" className="text-[11px]">
+              Tab saat dibuka
+            </Label>
+            <select
+              id="notch-default-tab"
+              value={notch.defaultTab}
+              onChange={(event) =>
+                updateNotch({ defaultTab: Number(event.target.value) })
+              }
+              className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-[11.5px]"
+            >
+              {NOTCH_TABS.map((label, index) => (
+                <option key={label} value={index}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid content-start gap-1.5 sm:grid-cols-2">
+            {(
+              [
+                ["pillOverdue", "Tampilkan jumlah task terlambat di pil"],
+                ["pillFocus", "Tampilkan timer fokus di pil"],
+                ["pillAgenda", "Tampilkan jumlah task hari ini di pil"],
+                ["pillLyrics", "Tampilkan lirik berjalan di pil"],
+              ] as const
+            ).map(([key, label]) => (
+              <label
+                key={key}
+                className="flex items-center gap-2 rounded-lg border border-border/60 px-2.5 py-2 text-[11.5px]"
+              >
+                <input
+                  type="checkbox"
+                  className="size-[14px] accent-foreground"
+                  checked={notch[key]}
+                  onChange={(event) =>
+                    updateNotch({ [key]: event.target.checked })
+                  }
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+      </section>
 
       <section className="rounded-xl border border-border/70 bg-card/40 p-4">
         <h2 className="text-[13px] font-extrabold">Tentang build ini</h2>

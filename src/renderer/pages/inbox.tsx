@@ -1,5 +1,5 @@
 import { ArrowRight, Check, Loader2, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/renderer/components/ui/button";
 import { Input } from "@/renderer/components/ui/input";
 import {
@@ -135,6 +135,50 @@ export function InboxPage() {
     for (const id of selected) triageOne(id);
   };
 
+  // Triage keyboard: J/K pindah, Enter triage, E arsip, X pilih.
+  const [cursor, setCursor] = useState(0);
+  const keyRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  const cursorIndex = Math.min(cursor, Math.max(0, pending.length - 1));
+  keyRef.current = (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest(
+        "input, textarea, select, button, [contenteditable], [role=dialog], [role=listbox], [role=combobox]",
+      )
+    )
+      return;
+    const task = pending[cursorIndex];
+    if (!task) return;
+    const key = event.key.toLowerCase();
+    if (key === "j" || event.key === "ArrowDown") {
+      setCursor(Math.min(cursorIndex + 1, pending.length - 1));
+    } else if (key === "k" || event.key === "ArrowUp") {
+      setCursor(Math.max(cursorIndex - 1, 0));
+    } else if (event.key === "Enter") {
+      triageOne(task.id);
+    } else if (key === "e") {
+      archive.mutate(task.id);
+    } else if (key === "x") {
+      toggleSelected(task.id);
+    } else {
+      return;
+    }
+    event.preventDefault();
+  };
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => keyRef.current(event);
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+  const cursorId = pending[cursorIndex]?.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: gulir hanya saat baris aktif berganti
+  useEffect(() => {
+    document
+      .querySelector("[data-inbox-active=true]")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [cursorId]);
+
   const fieldLabel =
     "mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground";
 
@@ -268,7 +312,7 @@ export function InboxPage() {
           </p>
         </div>
         <span className="ml-auto text-[10.5px] text-muted-foreground">
-          Triage satu per satu, atau pilih beberapa → aksi massal
+          J/K pindah · Enter triage · E arsip · X pilih
         </span>
       </section>
 
@@ -309,10 +353,13 @@ export function InboxPage() {
         </div>
       ) : (
         <div className="grid gap-2.5">
-          {pending.map((task) => (
+          {pending.map((task, index) => (
             <article
               key={task.id}
+              data-inbox-active={index === cursorIndex}
+              onPointerDown={() => setCursor(index)}
               className={cn(
+                index === cursorIndex && "ring-1 ring-foreground/40",
                 "rounded-[10px] border border-border/70 bg-card/40 p-3.5 transition-colors",
                 selected.has(task.id) && "border-amber-500/40 bg-amber-500/5",
               )}

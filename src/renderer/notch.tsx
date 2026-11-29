@@ -7,6 +7,7 @@ import {
   Battery,
   BatteryCharging,
   Bell,
+  Check,
   ChevronUp,
   Loader2,
   Music4,
@@ -19,14 +20,32 @@ import {
   Timer,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useMediaControl, useNowPlaying } from "@/renderer/hooks/use-media";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
+import {
+  useCreateTask,
+  useSetTaskStatus,
+  useTasks,
+} from "@/renderer/hooks/use-tasks";
 import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
 import { fetchLyrics, systemStatus } from "@/renderer/lib/ipc/integrations";
-import type { SearchHit } from "@/renderer/lib/ipc/schemas";
+import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
+import {
+  loadNotchSettings,
+  NOTCH_SETTINGS_KEY,
+  NOTCH_TABS,
+  pillState,
+} from "@/renderer/lib/notch-settings";
+import {
+  bucketTasks,
+  DAY_SECS,
+  dayStart,
+  formatDay,
+  formatTimer,
+} from "@/renderer/lib/planning";
 import { cn } from "@/renderer/lib/utils";
 import { focusRemaining, useFocusStore } from "@/renderer/stores/focus-store";
 import "./styles/globals.css";
@@ -91,7 +110,14 @@ function formatTime(value: number): string {
 
 function NotchApp() {
   const [expanded, setExpanded] = useState(false);
-  const [page, setPage] = useState(0);
+  const [settings, setSettings] = useState(loadNotchSettings);
+  const [page, setPage] = useState(settings.defaultTab);
+  const [capture, setCapture] = useState<"task" | "note" | "reminder">("task");
+  const [captureText, setCaptureText] = useState("");
+  const [captureInfo, setCaptureInfo] = useState("");
+  const tasks = useTasks();
+  const createTask = useCreateTask();
+  const setTaskStatus = useSetTaskStatus();
   const [time, setTime] = useState(clock);
   const [term, setTerm] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -183,20 +209,63 @@ function NotchApp() {
     return () => window.clearInterval(timer);
   }, [media?.playing, media?.position]);
 
+  // Pengaturan diubah dari jendela utama dan tiba lewat event storage.
   useEffect(() => {
-    const timer = window.setInterval(focus.tick, 1_000);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === NOTCH_SETTINGS_KEY) setSettings(loadNotchSettings());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  // Jendela utama punya cache sendiri, jadi task di sini disegarkan berkala.
+  const refetchTasks = tasks.refetch;
+  useEffect(() => {
+    const timer = window.setInterval(() => void refetchTasks(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [refetchTasks]);
+
+  const wasExpanded = useRef(false);
+  useEffect(() => {
+    if (expanded && !wasExpanded.current) {
+      setPage(settings.defaultTab);
+      void refetchTasks();
+    }
+    wasExpanded.current = expanded;
+  }, [expanded, settings.defaultTab, refetchTasks]);
+
+  const [, setFocusBeat] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      focus.tick();
+      setFocusBeat((value) => value + 1);
+    }, 1_000);
     return () => window.clearInterval(timer);
   }, [focus.tick]);
 
   /** Resize hanya saat mode ukuran berubah, bukan setiap posisi media bergerak. */
   const hasLyrics = Boolean(activeMedia && lyrics.length > 0);
+  const buckets = useMemo(() => bucketTasks(tasks.data ?? []), [tasks.data]);
+  const pill = pillState({
+    settings,
+    overdue: buckets.overdue.length,
+    dueToday: buckets.today.length,
+    focusRunning: focus.running,
+    focusPhase: focus.phase,
+    focusTimer: formatTimer(focusRemaining(focus)),
+    lyric: hasLyrics
+      ? (lyrics[activeLyricIndex(lyricPosition, lyrics)]?.text ?? null)
+      : null,
+    time,
+  });
+  const wide = pill.kind === "lyric";
   useEffect(() => {
-    const size = expanded ? EXPANDED_NOTCH : collapsedNotchSize(hasLyrics);
+    const size = expanded ? EXPANDED_NOTCH : collapsedNotchSize(wide);
     void invoke("resize_notch", {
       width: size.width,
       height: size.height,
     }).catch(() => undefined);
-  }, [expanded, hasLyrics]);
+  }, [expanded, wide]);
 
   useEffect(() => {
     const value = term.trim();
@@ -251,6 +320,57 @@ function NotchApp() {
     localStorage.setItem("vestra-notch-reminders", JSON.stringify(next));
   };
 
+  const notifyMain = () => {
+    void emit("vestra:data-changed").catch(() => undefined);
+  };
+
+  const completeTask = (task: Task) => {
+    setTaskStatus.mutate(
+      { id: task.id, nextStatus: "done" },
+      { onSuccess: notifyMain },
+    );
+  };
+
+  const focusOn = (task: Task) => {
+    focus.setTask({ id: task.id, title: task.title });
+    if (!focus.running) focus.start();
+    setPage(2);
+  };
+
+  const submitCapture = async () => {
+    const text = captureText.trim();
+    if (!text || createTask.isPending || createNote.isPending) return;
+    try {
+      if (capture === "task") {
+        await createTask.mutateAsync({
+          title: text.slice(0, 120),
+          description: text.length > 120 ? text : "",
+          priority: "medium",
+          projectId: null,
+          sprintId: null,
+        });
+        setCaptureInfo("Task masuk Inbox.");
+      } else if (capture === "note") {
+        await createNote.mutateAsync({
+          title: text.split("\n")[0].slice(0, 60),
+          folder: "Work",
+          tags: "",
+          body: text,
+        });
+        setCaptureInfo("Note tersimpan di folder Work.");
+      } else {
+        saveReminders([...reminders, { id: Date.now(), text }]);
+        setCaptureInfo("Pengingat ditambahkan.");
+      }
+      setCaptureText("");
+      notifyMain();
+    } catch (error) {
+      setCaptureInfo(
+        error instanceof Error ? error.message : "Gagal menyimpan.",
+      );
+    }
+  };
+
   const addNote = async () => {
     const body = noteText.trim();
     if (!body || createNote.isPending) return;
@@ -261,6 +381,7 @@ function NotchApp() {
       body,
     });
     setNoteText("");
+    notifyMain();
   };
 
   const addReminder = () => {
@@ -279,6 +400,14 @@ function NotchApp() {
   const lyricIndex = activeLyricIndex(lyricPosition, lyrics);
   const activeLyric = lyrics[lyricIndex]?.text;
   const focusSeconds = focusRemaining(focus);
+  const todayTasks = [...buckets.overdue, ...buckets.today].slice(0, 6);
+  const agendaEnd = dayStart() + 8 * DAY_SECS;
+  const agenda = buckets.upcoming
+    .filter((task) => (task.dueDate ?? 0) < agendaEnd)
+    .slice(0, 6);
+  const openCount = (tasks.data ?? []).filter(
+    (task) => task.status !== "done" && task.status !== "cancelled",
+  ).length;
 
   return (
     // Hover adalah interaksi utama notch; seluruh kontrol di dalamnya sudah
@@ -362,10 +491,14 @@ function NotchApp() {
           <button
             type="button"
             className="notch-clock notch-lyric-ticker notch-open-button"
-            title={activeLyric ?? "Buka notch"}
+            data-pill={pill.kind}
+            title={pill.kind === "idle" ? "Buka notch" : pill.text}
             onClick={() => setExpanded(true)}
           >
-            {activeMedia && activeLyric ? activeLyric : time}
+            {pill.kind === "idle" || pill.kind === "lyric" ? null : (
+              <span className="notch-pill-dot" />
+            )}
+            {pill.text}
           </button>
         )}
       </div>
@@ -423,7 +556,7 @@ function NotchApp() {
             </button>
           </div>
           <div className="notch-pages" role="tablist" aria-label="Fitur notch">
-            {["Media", "Fokus", "Cari", "Ingat"].map((label, index) => (
+            {NOTCH_TABS.map((label, index) => (
               <button
                 key={label}
                 type="button"
@@ -439,7 +572,7 @@ function NotchApp() {
               </button>
             ))}
           </div>
-          {page === 0 && media ? (
+          {page === 3 && media ? (
             <div className="notch-now">
               <div className="notch-art-lg" style={{ background: accent }}>
                 <Music4 className="size-6 text-white/90" />
@@ -493,7 +626,7 @@ function NotchApp() {
                 </button>
               </div>
             </div>
-          ) : page === 0 ? (
+          ) : page === 3 ? (
             <p className="px-1 text-[10.5px] leading-5 text-white/45">
               Tidak ada media aktif. Ringkasan jam, baterai, media, dan fokus
               tetap tersedia di atas; putar musik untuk membuka kontrol playback
@@ -501,45 +634,334 @@ function NotchApp() {
             </p>
           ) : null}
 
-          {page === 1 ? (
-            <div className="notch-tools">
+          {page === 0 ? (
+            <div className="notch-list">
+              {tasks.error ? (
+                <p className="notch-empty">{tasks.error.message}</p>
+              ) : todayTasks.length === 0 ? (
+                <p className="notch-empty">
+                  {tasks.isPending
+                    ? "Memuat task…"
+                    : "Tidak ada task terlambat atau jatuh tempo hari ini."}
+                </p>
+              ) : null}
+              {todayTasks.map((task) => (
+                <div className="notch-task" key={task.id}>
+                  <button
+                    type="button"
+                    className="notch-check"
+                    aria-label={`Tandai selesai: ${task.title}`}
+                    disabled={task.status === "blocked"}
+                    onClick={() => completeTask(task)}
+                  >
+                    <Check className="size-3" />
+                  </button>
+                  <button
+                    type="button"
+                    className="notch-task-title"
+                    onClick={() => void openInApp("/today")}
+                  >
+                    {task.title}
+                  </button>
+                  <span
+                    className={cn(
+                      "notch-task-meta",
+                      (task.dueDate ?? 0) < dayStart() &&
+                        "notch-task-meta--late",
+                    )}
+                  >
+                    {(task.dueDate ?? 0) < dayStart()
+                      ? "terlambat"
+                      : "hari ini"}
+                  </span>
+                  <button
+                    type="button"
+                    className="notch-check"
+                    aria-label={`Mulai fokus: ${task.title}`}
+                    onClick={() => focusOn(task)}
+                  >
+                    <Timer className="size-3" />
+                  </button>
+                </div>
+              ))}
               <button
                 type="button"
-                className="notch-tool"
-                aria-label={
-                  focus.running ? "Jeda timer fokus" : "Mulai timer fokus"
-                }
-                onClick={focus.toggle}
+                className="notch-link"
+                onClick={() => void openInApp("/today")}
               >
-                <Timer className="size-3.5" />
-                <span>
-                  {Math.floor(focusRemaining(focus) / 60)
-                    .toString()
-                    .padStart(2, "0")}
-                  :{(focusRemaining(focus) % 60).toString().padStart(2, "0")}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="notch-tool"
-                aria-label="Lewati fase timer"
-                onClick={focus.skip}
-              >
-                {system?.charging ? (
-                  <BatteryCharging className="size-3.5" />
-                ) : (
-                  <Battery className="size-3.5" />
-                )}
-                <span>
-                  {system?.battery_percent == null
-                    ? "--"
-                    : `${system.battery_percent}%`}
-                </span>
+                Buka Hari Ini <ArrowUpRight className="size-3" />
               </button>
             </div>
           ) : null}
 
-          {page === 0 && media ? (
+          {page === 1 ? (
+            <div className="notch-capture">
+              <div
+                className="notch-segment"
+                role="radiogroup"
+                aria-label="Jenis tangkapan"
+              >
+                {(
+                  [
+                    ["task", "Task"],
+                    ["note", "Note"],
+                    ["reminder", "Pengingat"],
+                  ] as const
+                ).map(([kind, label]) => (
+                  // biome-ignore lint/a11y/useSemanticElements: segmen tombol, bukan input radio
+                  <button
+                    key={kind}
+                    type="button"
+                    role="radio"
+                    aria-checked={capture === kind}
+                    className={cn(
+                      "notch-tab",
+                      capture === kind && "notch-tab--active",
+                    )}
+                    onClick={() => {
+                      setCapture(kind);
+                      setCaptureInfo("");
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                value={captureText}
+                aria-label="Isi tangkapan"
+                onChange={(event) => setCaptureText(event.target.value)}
+                placeholder={
+                  capture === "task"
+                    ? "Judul task. Masuk ke Inbox untuk di-triage."
+                    : capture === "note"
+                      ? "Tulis note. Baris pertama jadi judul."
+                      : "Apa yang perlu diingat?"
+                }
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    (capture !== "note" || event.ctrlKey || event.metaKey)
+                  ) {
+                    event.preventDefault();
+                    void submitCapture();
+                  }
+                }}
+              />
+              <div className="notch-capture-foot">
+                <span role="status">
+                  {captureInfo ||
+                    (capture === "note" ? "Ctrl+Enter simpan" : "Enter simpan")}
+                </span>
+                <button
+                  type="button"
+                  className="notch-primary"
+                  disabled={
+                    !captureText.trim() ||
+                    createTask.isPending ||
+                    createNote.isPending
+                  }
+                  onClick={() => void submitCapture()}
+                >
+                  Simpan
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {page === 2 ? (
+            <div className="notch-focus">
+              <div className="notch-focus-time">
+                <strong>{formatTimer(focusSeconds)}</strong>
+                <span>
+                  {focus.phase === "focus" ? "Fokus" : "Istirahat"}
+                  {focus.running ? "" : " · siap"}
+                </span>
+              </div>
+              <p className="notch-focus-task">
+                {focus.taskId !== null && focus.taskTitle
+                  ? focus.taskTitle
+                  : "Sesi bebas. Pilih task dari tab Hari Ini."}
+              </p>
+              <div className="notch-tools">
+                <button
+                  type="button"
+                  className="notch-tool"
+                  aria-label={
+                    focus.running ? "Jeda timer fokus" : "Mulai timer fokus"
+                  }
+                  onClick={focus.toggle}
+                >
+                  {focus.running ? (
+                    <Pause className="size-3.5" />
+                  ) : (
+                    <Play className="size-3.5" />
+                  )}
+                  <span>{focus.running ? "Jeda" : "Mulai"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="notch-tool"
+                  aria-label="Lewati fase timer"
+                  onClick={focus.skip}
+                >
+                  <SkipForward className="size-3.5" />
+                  <span>Lewati</span>
+                </button>
+                <button
+                  type="button"
+                  className="notch-tool"
+                  aria-label="Reset timer"
+                  onClick={focus.reset}
+                >
+                  <span>Reset</span>
+                </button>
+                {focus.taskId !== null ? (
+                  <button
+                    type="button"
+                    className="notch-tool"
+                    onClick={() => focus.setTask(null)}
+                  >
+                    <span>Lepas task</span>
+                  </button>
+                ) : null}
+              </div>
+              <div className="notch-tools">
+                {[
+                  [25, 5],
+                  [50, 10],
+                  [90, 15],
+                ].map(([work, rest]) => (
+                  <button
+                    key={work}
+                    type="button"
+                    aria-pressed={
+                      focus.focusSeconds === work * 60 &&
+                      focus.breakSeconds === rest * 60
+                    }
+                    className={cn(
+                      "notch-tool",
+                      focus.focusSeconds === work * 60 &&
+                        focus.breakSeconds === rest * 60 &&
+                        "notch-tool--active",
+                    )}
+                    onClick={() => focus.setPreset(work, rest)}
+                  >
+                    <span>
+                      {work}/{rest}
+                    </span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="notch-tool"
+                  onClick={() => void openInApp("/focus")}
+                >
+                  <span>Statistik</span>
+                  <ArrowUpRight className="size-3" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {page === 4 ? (
+            <div className="notch-list">
+              {agenda.length === 0 ? (
+                <p className="notch-empty">
+                  Tidak ada task berjatuh tempo dalam 7 hari ke depan.
+                </p>
+              ) : null}
+              {agenda.map((task) => (
+                <div className="notch-task" key={task.id}>
+                  <button
+                    type="button"
+                    className="notch-check"
+                    aria-label={`Tandai selesai: ${task.title}`}
+                    disabled={task.status === "blocked"}
+                    onClick={() => completeTask(task)}
+                  >
+                    <Check className="size-3" />
+                  </button>
+                  <button
+                    type="button"
+                    className="notch-task-title"
+                    onClick={() => void openInApp("/calendar")}
+                  >
+                    {task.title}
+                  </button>
+                  <span className="notch-task-meta">
+                    {formatDay(task.dueDate ?? 0)}
+                  </span>
+                  <button
+                    type="button"
+                    className="notch-check"
+                    aria-label={`Mulai fokus: ${task.title}`}
+                    onClick={() => focusOn(task)}
+                  >
+                    <Timer className="size-3" />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="notch-link"
+                onClick={() => void openInApp("/calendar")}
+              >
+                Buka Calendar <ArrowUpRight className="size-3" />
+              </button>
+            </div>
+          ) : null}
+
+          {page === 7 ? (
+            <div className="notch-system">
+              <div>
+                <span>Baterai</span>
+                <strong>
+                  {system?.charging ? (
+                    <BatteryCharging className="size-3.5" />
+                  ) : (
+                    <Battery className="size-3.5" />
+                  )}
+                  {system?.battery_percent == null
+                    ? "Tidak terbaca"
+                    : `${system.battery_percent}%`}
+                </strong>
+              </div>
+              <div>
+                <span>Daya</span>
+                <strong>
+                  {system == null
+                    ? "Tidak terbaca"
+                    : system.charging
+                      ? "Sedang mengisi"
+                      : system.on_ac
+                        ? "Listrik AC"
+                        : "Baterai"}
+                </strong>
+              </div>
+              <div>
+                <span>Audio</span>
+                <strong>
+                  {system?.has_audio_output
+                    ? (system.audio_device ?? "Perangkat aktif")
+                    : "Tidak ada output"}
+                </strong>
+              </div>
+              <div>
+                <span>Task terbuka</span>
+                <strong>{openCount}</strong>
+              </div>
+              <button
+                type="button"
+                className="notch-link"
+                onClick={() => void openInApp("/settings")}
+              >
+                Pengaturan Notch <ArrowUpRight className="size-3" />
+              </button>
+            </div>
+          ) : null}
+
+          {page === 3 && media ? (
             <div className="notch-lyrics" role="status" aria-label="Lirik lagu">
               {lyricsLoading ? <p>Mencari lirik...</p> : null}
               {!lyricsLoading && lyrics.length === 0 ? (
@@ -559,7 +981,7 @@ function NotchApp() {
             </div>
           ) : null}
 
-          {page === 2 && (
+          {page === 5 && (
             <>
               <div className="notch-quick-note">
                 <textarea
@@ -598,7 +1020,7 @@ function NotchApp() {
             </>
           )}
 
-          {page === 3 && (
+          {page === 6 && (
             <div className="notch-reminders">
               <div className="notch-reminder-header">
                 <span>
@@ -646,7 +1068,7 @@ function NotchApp() {
             </div>
           )}
 
-          {page === 2 && (
+          {page === 5 && (
             <div className="notch-results">
               {hits.length === 0 ? (
                 <p className="px-1 py-2 text-[10px] text-white/30">
@@ -669,7 +1091,7 @@ function NotchApp() {
                           : hit.entityType === "file"
                             ? "/files"
                             : hit.entityType === "task"
-                              ? "/scrum"
+                              ? "/tasks"
                               : "/overview",
                       )
                     }
