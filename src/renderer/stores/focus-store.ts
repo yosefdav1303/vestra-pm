@@ -20,6 +20,8 @@ type Persisted = {
   breakSeconds: number;
   /** Sisa detik saat dijeda; null bila fase belum dimulai. */
   pausedRemaining: number | null;
+  /** Epoch ms saat fase ini pertama dimulai; tidak bergeser oleh jeda. */
+  startedAt: number | null;
 };
 
 export const FOCUS_RECORDED_EVENT = "vestra:focus-recorded";
@@ -48,6 +50,7 @@ const EMPTY: Persisted = {
   focusSeconds: FOCUS_SECONDS,
   breakSeconds: BREAK_SECONDS,
   pausedRemaining: null,
+  startedAt: null,
 };
 
 function seconds(value: unknown, fallback: number): number {
@@ -74,6 +77,7 @@ function read(): Persisted {
         typeof parsed.pausedRemaining === "number" && parsed.pausedRemaining > 0
           ? parsed.pausedRemaining
           : null,
+      startedAt: typeof parsed.startedAt === "number" ? parsed.startedAt : null,
     };
   } catch {
     return { ...EMPTY };
@@ -103,8 +107,14 @@ function durationFor(
  * menyimpannya satu kali.
  */
 function record(state: Persisted, elapsed: number): void {
-  if (state.phase !== "focus" || state.endsAt === null || elapsed < 60) return;
-  const startedAt = Math.floor(state.endsAt / 1000) - state.focusSeconds;
+  if (state.phase !== "focus" || elapsed < 60) return;
+  const startedAt =
+    state.startedAt !== null
+      ? Math.floor(state.startedAt / 1000)
+      : state.endsAt !== null
+        ? Math.floor(state.endsAt / 1000) - state.focusSeconds
+        : null;
+  if (startedAt === null) return;
   addFocusSession(state.taskId, startedAt, Math.floor(elapsed))
     .then(() => {
       if (typeof window !== "undefined") {
@@ -112,6 +122,16 @@ function record(state: Persisted, elapsed: number): void {
       }
     })
     .catch(() => undefined);
+}
+
+/** Detik fokus yang sudah dijalani pada fase ini, termasuk saat dijeda. */
+function elapsedFocus(state: Persisted): number {
+  if (state.running && state.endsAt !== null) {
+    return state.focusSeconds - Math.max(0, (state.endsAt - Date.now()) / 1000);
+  }
+  return state.pausedRemaining !== null
+    ? state.focusSeconds - state.pausedRemaining
+    : 0;
 }
 
 export const useFocusStore = create<FocusState>((set, get) => ({
@@ -123,6 +143,10 @@ export const useFocusStore = create<FocusState>((set, get) => ({
       ...current,
       running: true,
       pausedRemaining: null,
+      startedAt:
+        current.pausedRemaining !== null && current.startedAt !== null
+          ? current.startedAt
+          : Date.now(),
       endsAt:
         Date.now() +
         (current.pausedRemaining ?? durationFor(current.phase, current)) * 1000,
@@ -143,20 +167,14 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     ) {
       return;
     }
-    if (
-      current.running &&
-      current.phase === "focus" &&
-      current.endsAt !== null
-    ) {
-      const remaining = Math.max(0, (current.endsAt - Date.now()) / 1000);
-      record(current, current.focusSeconds - remaining);
-    }
+    record(current, elapsedFocus(current));
     set({
       taskId: task.id,
       taskTitle: task.title,
       phase: "focus",
       running: true,
       pausedRemaining: null,
+      startedAt: Date.now(),
       endsAt: Date.now() + current.focusSeconds * 1000,
     });
   },
@@ -170,6 +188,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
       focusSeconds,
       breakSeconds,
       pausedRemaining: null,
+      startedAt: current.running ? Date.now() : null,
       endsAt: current.running
         ? Date.now() +
           durationFor(current.phase, { focusSeconds, breakSeconds }) * 1000
@@ -196,6 +215,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
       endsAt: null,
       running: false,
       pausedRemaining: null,
+      startedAt: null,
     });
   },
 
@@ -210,14 +230,12 @@ export const useFocusStore = create<FocusState>((set, get) => ({
   skip: () => {
     const current = get();
     const phase: FocusPhase = current.phase === "focus" ? "break" : "focus";
-    if (current.running && current.endsAt !== null) {
-      const remaining = Math.max(0, (current.endsAt - Date.now()) / 1000);
-      record(current, current.focusSeconds - remaining);
-    }
+    record(current, elapsedFocus(current));
     set({
       ...current,
       phase,
       pausedRemaining: null,
+      startedAt: current.running ? Date.now() : null,
       endsAt: current.running
         ? Date.now() + durationFor(phase, current) * 1000
         : null,
@@ -235,6 +253,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     set({
       ...current,
       phase,
+      startedAt: Date.now(),
       endsAt: Date.now() + durationFor(phase, current) * 1000,
       rounds: current.rounds + (current.phase === "focus" ? 1 : 0),
     });
@@ -257,6 +276,7 @@ useFocusStore.subscribe((state) => {
     focusSeconds,
     breakSeconds,
     pausedRemaining,
+    startedAt,
   } = state;
   write({
     phase,
@@ -268,6 +288,7 @@ useFocusStore.subscribe((state) => {
     focusSeconds,
     breakSeconds,
     pausedRemaining,
+    startedAt,
   });
 });
 
