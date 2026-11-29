@@ -1,16 +1,19 @@
-import { FilePlus2, LayoutTemplate, Trash2 } from "lucide-react";
+import {
+  BookOpen,
+  CalendarCheck,
+  FileText,
+  FlaskConical,
+  ListChecks,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { PageHeader } from "@/renderer/components/app/page-header";
-import { Button } from "@/renderer/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/renderer/components/ui/select";
+import { Crumbs } from "@/renderer/components/app/topbar";
 import { useNotes } from "@/renderer/hooks/use-notes";
 import {
   BUILTIN_TEMPLATES,
@@ -18,12 +21,50 @@ import {
   type NoteTemplate,
   saveCustomTemplates,
 } from "@/renderer/lib/templates";
+import { cn } from "@/renderer/lib/utils";
+
+const ICONS: Record<string, typeof FileText> = {
+  meeting: Users,
+  daily: CalendarCheck,
+  prd: BookOpen,
+  retro: RotateCcw,
+  research: FlaskConical,
+  checklist: ListChecks,
+};
+
+/** Miniatur struktur template: satu balok per baris isi. */
+function Thumb({ body }: { body: string }) {
+  const lines = body
+    .split("\n")
+    .filter((line) => line.trim())
+    .slice(0, 6);
+  return (
+    <div className="col tpl-thumb" aria-hidden="true">
+      {lines.map((line, index) => {
+        const key = index;
+        if (/^#{1,3}\s/.test(line)) return <i key={key} className="h" />;
+        if (/^(-\s+)?\[[ xX]?\]/.test(line))
+          return (
+            <span key={key} className="row c">
+              <i />
+              <b />
+            </span>
+          );
+        if (line.startsWith(">")) return <i key={key} className="q" />;
+        return <i key={key} className="p" />;
+      })}
+    </div>
+  );
+}
 
 export function TemplatesPage() {
   const notes = useNotes();
   const navigate = useNavigate();
   const [custom, setCustom] = useState<NoteTemplate[]>(loadCustomTemplates);
   const [source, setSource] = useState("none");
+  const [tab, setTab] = useState<"all" | "builtin" | "custom">("all");
+  const [adding, setAdding] = useState(false);
+  const [preview, setPreview] = useState<NoteTemplate | null>(null);
 
   const candidates = (notes.data ?? []).filter(
     (note) => note.folder !== "Archive",
@@ -57,118 +98,188 @@ export function TemplatesPage() {
     ]);
     if (saved) {
       setSource("none");
+      setAdding(false);
+      setTab("custom");
       toast.success(`Template "${note.title}" disimpan`);
     }
   };
 
-  const card = (template: NoteTemplate) => (
-    <article
-      key={template.id}
-      className="flex flex-col rounded-xl border border-border/70 bg-card/40 p-3.5"
-    >
-      <div className="flex items-start gap-2">
-        <LayoutTemplate className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[13px] font-bold">{template.name}</h3>
-          <p className="mt-0.5 line-clamp-2 text-[11px] leading-5 text-muted-foreground">
-            {template.description}
-          </p>
-        </div>
-      </div>
-      <pre className="mt-2.5 max-h-[110px] flex-1 overflow-hidden whitespace-pre-wrap rounded-lg bg-background/60 p-2.5 font-sans text-[10.5px] leading-5 text-muted-foreground">
-        {template.body.slice(0, 260) || "Template kosong."}
-      </pre>
-      <div className="mt-2.5 flex items-center gap-2">
-        <span className="rounded-full bg-secondary px-2 py-0.5 text-[9.5px] font-bold text-muted-foreground">
-          {template.folder}
-        </span>
-        <div className="ml-auto flex items-center gap-1.5">
-          {template.builtin ? null : (
-            <Button
-              variant="outline"
-              size="icon"
-              className="size-7"
-              aria-label={`Hapus template ${template.name}`}
-              onClick={() =>
-                persist(custom.filter((item) => item.id !== template.id))
-              }
-            >
-              <Trash2 className="size-3" />
-            </Button>
-          )}
-          <Button
-            size="sm"
-            className="h-7 text-[10.5px]"
-            onClick={() =>
-              navigate(
-                `/notes?new=1&template=${encodeURIComponent(template.id)}`,
-              )
-            }
-          >
-            <FilePlus2 className="size-3" /> Pakai
-          </Button>
-        </div>
-      </div>
-    </article>
-  );
+  const use = (template: NoteTemplate) =>
+    navigate(`/notes?new=1&template=${encodeURIComponent(template.id)}`);
+  const all = [...custom, ...BUILTIN_TEMPLATES];
+  const shown =
+    tab === "custom" ? custom : tab === "builtin" ? BUILTIN_TEMPLATES : all;
+  const tabs: Array<[typeof tab, string, number]> = [
+    ["all", "Semua", all.length],
+    ["builtin", "Bawaan", BUILTIN_TEMPLATES.length],
+    ["custom", "Buatan saya", custom.length],
+  ];
 
   return (
-    <div className="grid gap-4">
-      <PageHeader
-        eyebrow="Library"
-        title="Templates"
-        description="Pakai template untuk membuka draft note baru. Note baru tersimpan setelah kamu menekan Buat note."
-      />
-
-      <section className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-card/40 p-3">
-        <span className="text-[11.5px] font-bold">
-          Simpan note sebagai template
-        </span>
-        <Select value={source} onValueChange={setSource}>
-          <SelectTrigger
-            aria-label="Pilih note sumber"
-            className="h-8 min-w-[220px] flex-1 text-[11.5px]"
+    <div className="col" style={{ height: "100%", gap: 14 }}>
+      <Crumbs items={["Library", "Templates"]} />
+      <div className="row">
+        <h1 className="h1" style={{ fontSize: 22 }}>
+          Templates
+        </h1>
+        <span className="mut">Mulai halaman dari struktur siap pakai</span>
+        {adding ? (
+          <span className="sp row">
+            <select
+              className="btn tpl-sel"
+              aria-label="Pilih halaman sumber"
+              value={source}
+              onChange={(event) => setSource(event.target.value)}
+            >
+              <option value="none">Pilih halaman…</option>
+              {candidates.map((note) => (
+                <option key={note.id} value={note.id}>
+                  {note.title}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn p"
+              disabled={source === "none"}
+              onClick={addFromNote}
+            >
+              Simpan template
+            </button>
+            <button
+              type="button"
+              className="ib"
+              aria-label="Batal"
+              onClick={() => setAdding(false)}
+            >
+              <X />
+            </button>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="sp btn"
+            onClick={() => setAdding(true)}
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">Pilih note…</SelectItem>
-            {candidates.map((note) => (
-              <SelectItem key={note.id} value={String(note.id)}>
-                {note.title}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button
-          size="sm"
-          className="h-8 text-[10.5px]"
-          disabled={source === "none"}
-          onClick={addFromNote}
-        >
-          Simpan template
-        </Button>
-      </section>
-
-      {custom.length > 0 ? (
-        <section>
-          <h2 className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
-            Template saya · {custom.length}
-          </h2>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {custom.map(card)}
-          </div>
-        </section>
+            <Plus />
+            Simpan halaman jadi template
+          </button>
+        )}
+      </div>
+      <div className="tabs">
+        {tabs.map(([id, label, count]) => (
+          <button
+            key={id}
+            type="button"
+            className={cn("tab", tab === id && "on")}
+            onClick={() => setTab(id)}
+          >
+            {label} <span className="dim">{count}</span>
+          </button>
+        ))}
+      </div>
+      {shown.length === 0 ? (
+        <p className="mut">
+          Belum ada template buatanmu. Simpan salah satu halaman sebagai
+          template lewat tombol di kanan atas.
+        </p>
       ) : null}
-
-      <section>
-        <h2 className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
-          Bawaan · {BUILTIN_TEMPLATES.length}
-        </h2>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {BUILTIN_TEMPLATES.map(card)}
+      <div className="tpl-grid">
+        {shown.map((template) => {
+          const Icon = ICONS[template.id] ?? FileText;
+          return (
+            <div key={template.id} className="card row tpl-card">
+              <Thumb body={template.body} />
+              <div className="col grow tpl-body">
+                <div className="row">
+                  <span className="pg-ic">
+                    <Icon />
+                  </span>
+                  <b className="display trunc" style={{ fontSize: 13.5 }}>
+                    {template.name}
+                  </b>
+                  <span className="chip sq sp">{template.folder}</span>
+                </div>
+                <p className="mut tpl-desc">{template.description}</p>
+                <div className="row" style={{ marginTop: "auto" }}>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => use(template)}
+                  >
+                    Pakai
+                  </button>
+                  <button
+                    type="button"
+                    className="btn g sm"
+                    onClick={() => setPreview(template)}
+                  >
+                    Pratinjau
+                  </button>
+                  {template.builtin ? null : (
+                    <button
+                      type="button"
+                      className="ib sp"
+                      aria-label={`Hapus template ${template.name}`}
+                      onClick={() =>
+                        persist(
+                          custom.filter((item) => item.id !== template.id),
+                        )
+                      }
+                    >
+                      <Trash2 />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {preview ? (
+        // biome-ignore lint/a11y/noStaticElementInteractions: klik latar menutup pratinjau, tombol Tutup tersedia untuk keyboard
+        <div
+          className="tpl-scrim"
+          role="presentation"
+          onClick={() => setPreview(null)}
+        >
+          <div
+            className="pop col tpl-preview"
+            role="dialog"
+            aria-label={`Pratinjau ${preview.name}`}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setPreview(null);
+            }}
+          >
+            <div className="row">
+              <h2 className="h2">{preview.name}</h2>
+              <span className="chip sq">{preview.folder}</span>
+              <button
+                type="button"
+                className="ib sp"
+                aria-label="Tutup pratinjau"
+                // biome-ignore lint/a11y/noAutofocus: fokus masuk ke dialog saat dibuka
+                autoFocus
+                onClick={() => setPreview(null)}
+              >
+                <X />
+              </button>
+            </div>
+            <p className="mut">{preview.description}</p>
+            <pre>{preview.body || "Template kosong."}</pre>
+            <div className="row">
+              <button
+                type="button"
+                className="btn p sp"
+                onClick={() => use(preview)}
+              >
+                Pakai template
+              </button>
+            </div>
+          </div>
         </div>
-      </section>
+      ) : null}
     </div>
   );
 }

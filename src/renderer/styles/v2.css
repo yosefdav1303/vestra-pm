@@ -2401,3 +2401,127 @@
     box-shadow: 0 0 0 3px oklch(1 0 0 / 8%);
   }
 }
+
+/* templates (mockup 15) */
+@layer components {
+  .tpl-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .tpl-card {
+    gap: 0;
+    overflow: hidden;
+    height: 118px;
+  }
+  .tpl-thumb {
+    width: 120px;
+    flex: none;
+    height: 100%;
+    padding: 14px;
+    gap: 7px;
+    background: oklch(1 0 0 / 3%);
+    border-right: 1px solid var(--bd);
+    overflow: hidden;
+  }
+  .tpl-thumb i {
+    display: block;
+    flex: none;
+    border-radius: 3px;
+  }
+  .tpl-thumb .h {
+    height: 7px;
+    width: 55%;
+    background: oklch(1 0 0 / 55%);
+  }
+  .tpl-thumb .p {
+    height: 4px;
+    background: oklch(1 0 0 / 16%);
+  }
+  .tpl-thumb .q {
+    height: 14px;
+    border-left: 2px solid oklch(1 0 0 / 35%);
+    background: oklch(1 0 0 / 5%);
+    border-radius: 0;
+  }
+  .tpl-thumb .c {
+    gap: 5px;
+  }
+  .tpl-thumb .c i {
+    width: 7px;
+    height: 7px;
+    border: 1px solid oklch(1 0 0 / 35%);
+    border-radius: 2px;
+  }
+  .tpl-thumb .c b {
+    height: 4px;
+    flex: 1;
+    background: oklch(1 0 0 / 16%);
+    border-radius: 3px;
+  }
+  .tpl-body {
+    padding: 12px 14px;
+    gap: 4px;
+    height: 100%;
+    min-width: 0;
+  }
+  .tpl-desc {
+    font-size: 12px;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  select.tpl-sel {
+    max-width: 260px;
+    color-scheme: dark;
+  }
+  .tpl-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: oklch(0 0 0 / 55%);
+    display: grid;
+    place-items: center;
+  }
+  .tpl-preview {
+    width: 520px;
+    max-height: 70vh;
+    padding: 18px;
+    gap: 10px;
+  }
+  .tpl-preview pre {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    font: inherit;
+    font-size: 12.5px;
+    line-height: 1.6;
+    padding: 12px;
+    border-radius: 8px;
+    background: oklch(1 0 0 / 4%);
+  }
+}
+
+/* archive (mockup 16) */
+@layer components {
+  .arch-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .arch-bulk {
+    margin-top: auto;
+    font-size: 12px;
+    color: var(--mut);
+  }
+  button.cb.pick {
+    background: var(--fg);
+    border-color: var(--fg);
+    color: #111;
+  }
+  .btn.red {
+    color: var(--red);
+  }
+}
