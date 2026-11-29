@@ -139,8 +139,9 @@ function InlineText({
       {segments.map((segment, i) => {
         if (segment.link) {
           return (
-            // biome-ignore lint/a11y/useSemanticElements lint/suspicious/noArrayIndexKey: span bertindak sebagai link inline di dalam tombol blok — anchor bersarang tidak valid; segmen posisional
+            // biome-ignore lint/a11y/useSemanticElements: link inline di dalam tombol blok — anchor bersarang tidak valid
             <span
+              // biome-ignore lint/suspicious/noArrayIndexKey: segmen posisional
               key={i}
               role="link"
               tabIndex={-1}
@@ -156,8 +157,8 @@ function InlineText({
           );
         }
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: segmen posisional
           <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: segmen posisional
             key={i}
             className={cn(
               segment.bold && "font-bold",
@@ -415,8 +416,9 @@ export function BlockEditor({
         const isEditing = editing === index;
         const isDivider = block.type === "divider";
         return (
-          // biome-ignore lint/a11y/noStaticElementInteractions lint/suspicious/noArrayIndexKey: blok adalah baris teks posisional; drop target drag reorder
+          // biome-ignore lint/a11y/noStaticElementInteractions: drop target drag reorder
           <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: blok adalah baris teks posisional
             key={index}
             className={cn(
               "group relative flex items-start gap-1.5 rounded px-1 py-0.5",
