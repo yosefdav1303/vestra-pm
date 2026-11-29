@@ -272,17 +272,15 @@ export function TasksPage() {
                         aria-label={`Status ${task.title}`}
                         className="h-7 w-full text-[11px]"
                       >
-                        <span className="flex items-center gap-1.5">
-                          <span
-                            className={cn(
-                              "size-1.5 rounded-full",
-                              STATUS_DOT[task.status],
-                            )}
-                          />
-                          {STATUS_LABEL[task.status]}
-                        </span>
+                        <span
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            STATUS_DOT[task.status],
+                          )}
+                        />
+                        <SelectValue />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent position="popper">
                         <SelectItem value={task.status}>
                           {STATUS_LABEL[task.status]}
                         </SelectItem>

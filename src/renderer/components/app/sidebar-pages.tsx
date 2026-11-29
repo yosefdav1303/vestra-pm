@@ -105,7 +105,7 @@ export function SidebarPages() {
             {notes.isPending ? "Memuat…" : "Belum ada halaman."}
           </p>
         ) : (
-          <div className="max-h-[230px] space-y-0.5 overflow-y-auto">
+          <div className="max-h-[230px] space-y-0.5 overflow-y-auto pr-2.5">
             {rows.map(({ note, depth }) => (
               <div
                 key={note.id}

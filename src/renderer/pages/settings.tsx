@@ -438,7 +438,7 @@ export function SettingsPage() {
               onChange={(event) =>
                 updateNotch({ defaultTab: Number(event.target.value) })
               }
-              className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-[11.5px]"
+              className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-[11.5px] text-foreground dark:[color-scheme:dark]"
             >
               {NOTCH_TABS.map((label, index) => (
                 <option key={label} value={index}>
