@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   detectShortcut,
+  extractLinks,
   lineFor,
   parseBlocks,
+  parseInline,
   parseLine,
   serializeBlocks,
 } from "@/renderer/lib/blocks";
@@ -119,7 +121,10 @@ describe("detectShortcut", () => {
     // Regresi: sebelumnya '- ' baru dikonversi setelah karakter ketiga,
     // tapi parseLine sudah menganggapnya bullet — membuat dash tersimpan ganda.
     expect(detectShortcut("text", "- ")).toEqual({ type: "bullet", text: "" });
-    expect(detectShortcut("text", "- item")).toEqual({ type: "bullet", text: "item" });
+    expect(detectShortcut("text", "- item")).toEqual({
+      type: "bullet",
+      text: "item",
+    });
   });
 
   it("state ketik bertahap stabil terhadap round trip", () => {
@@ -136,5 +141,48 @@ describe("detectShortcut", () => {
 
   it("tidak mengonversi text biasa", () => {
     expect(detectShortcut("text", "halo")).toBeNull();
+  });
+});
+
+describe("divider", () => {
+  it("parses --- as divider and round-trips", () => {
+    expect(parseLine("---")).toEqual({ type: "divider", text: "" });
+    expect(serializeBlocks([{ type: "divider", text: "" }])).toBe("---");
+  });
+
+  it("detectShortcut converts --- typed in a text block", () => {
+    expect(detectShortcut("text", "---")).toEqual({
+      type: "divider",
+      text: "",
+    });
+  });
+});
+
+describe("parseInline", () => {
+  it("parses bold, italic, code, and links", () => {
+    const segments = parseInline("halo **tebal** *miring* `kode` [[Target]]");
+    expect(segments).toEqual([
+      { text: "halo " },
+      { text: "tebal", bold: true },
+      { text: " " },
+      { text: "miring", italic: true },
+      { text: " " },
+      { text: "kode", code: true },
+      { text: " " },
+      { text: "Target", link: "Target" },
+    ]);
+  });
+
+  it("passes plain text through unchanged", () => {
+    expect(parseInline("biasa saja")).toEqual([{ text: "biasa saja" }]);
+  });
+});
+
+describe("extractLinks", () => {
+  it("extracts unique [[link]] targets", () => {
+    expect(extractLinks("lihat [[A]] dan [[B]] lagi [[A]]")).toEqual([
+      "A",
+      "B",
+    ]);
   });
 });

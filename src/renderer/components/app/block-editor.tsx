@@ -1,9 +1,25 @@
-import { Check, GripVertical } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  Copy,
+  GripVertical,
+  Heading1,
+  Heading2,
+  Heading3,
+  Link2,
+  List,
+  ListTodo,
+  Minus,
+  Quote,
+  Trash2,
+  Type,
+} from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Block,
+  type BlockType,
   detectShortcut,
   parseBlocks,
+  parseInline,
   parseLine,
   serializeBlocks,
 } from "@/renderer/lib/blocks";
@@ -14,9 +30,10 @@ interface BlockEditorProps {
   onChange: (next: string) => void;
   placeholder?: string;
   className?: string;
+  onOpenLink?: (title: string) => void;
 }
 
-const textSize: Record<Block["type"], string> = {
+const textSize: Record<BlockType, string> = {
   h1: "text-[21px] font-extrabold tracking-tight",
   h2: "text-[17px] font-bold tracking-tight",
   h3: "text-[14.5px] font-bold",
@@ -24,19 +41,151 @@ const textSize: Record<Block["type"], string> = {
   bullet: "text-[13px]",
   quote: "text-[13px] italic text-muted-foreground",
   text: "text-[13px]",
+  divider: "text-[13px]",
 };
 
+interface SlashItem {
+  type: BlockType;
+  label: string;
+  hint: string;
+  keywords: string;
+  icon: ReactNode;
+}
+
+const SLASH_ITEMS: SlashItem[] = [
+  {
+    type: "text",
+    label: "Teks",
+    hint: "Paragraf biasa",
+    keywords: "text teks paragraf plain",
+    icon: <Type className="size-4" />,
+  },
+  {
+    type: "h1",
+    label: "Heading 1",
+    hint: "Judul besar",
+    keywords: "h1 heading judul besar title",
+    icon: <Heading1 className="size-4" />,
+  },
+  {
+    type: "h2",
+    label: "Heading 2",
+    hint: "Judul sedang",
+    keywords: "h2 heading judul sedang subtitle",
+    icon: <Heading2 className="size-4" />,
+  },
+  {
+    type: "h3",
+    label: "Heading 3",
+    hint: "Judul kecil",
+    keywords: "h3 heading judul kecil",
+    icon: <Heading3 className="size-4" />,
+  },
+  {
+    type: "todo",
+    label: "To-do",
+    hint: "Daftar dengan checkbox",
+    keywords: "todo checkbox task tugas cek",
+    icon: <ListTodo className="size-4" />,
+  },
+  {
+    type: "bullet",
+    label: "Bullet list",
+    hint: "Daftar berpoin",
+    keywords: "bullet list daftar poin ul",
+    icon: <List className="size-4" />,
+  },
+  {
+    type: "quote",
+    label: "Quote",
+    hint: "Kutipan",
+    keywords: "quote kutipan blockquote",
+    icon: <Quote className="size-4" />,
+  },
+  {
+    type: "divider",
+    label: "Divider",
+    hint: "Garis pembatas",
+    keywords: "divider pembatas garis hr rule separator",
+    icon: <Minus className="size-4" />,
+  },
+];
+
+const TURN_INTO_TYPES: BlockType[] = [
+  "text",
+  "h1",
+  "h2",
+  "h3",
+  "todo",
+  "bullet",
+  "quote",
+  "divider",
+];
+
+function labelFor(type: BlockType): string {
+  return SLASH_ITEMS.find((item) => item.type === type)?.label ?? "Teks";
+}
+
+function InlineText({
+  text,
+  onOpenLink,
+}: {
+  text: string;
+  onOpenLink?: (title: string) => void;
+}) {
+  const segments = parseInline(text);
+  return (
+    <>
+      {segments.map((segment, i) => {
+        if (segment.link) {
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: segmen posisional
+            <span
+              key={i}
+              role="link"
+              tabIndex={-1}
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenLink?.(segment.link ?? "");
+              }}
+              onKeyDown={() => {}}
+              className="cursor-pointer font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-foreground"
+            >
+              {segment.text}
+            </span>
+          );
+        }
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: segmen posisional
+          <span
+            key={i}
+            className={cn(
+              segment.bold && "font-bold",
+              segment.italic && "italic",
+              segment.code &&
+                "rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]",
+            )}
+          >
+            {segment.text}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 /**
- * Editor blok per-baris ala Notion. Baris dirender sesuai tipenya; klik untuk
- * mengedit, Enter membuat blok baru, Backspace di blok kosong menghapusnya.
- * Checkbox todo bisa diklik langsung tanpa masuk mode edit. Syntax tersimpan
- * sebagai markdown ringan di `body`, jadi kompatibel dengan data lama.
+ * Editor blok per-baris ala Notion: slash menu (`/`), drag reorder lewat
+ * handle ⋮⋮, menu turn-into/duplicate/delete, inline formatting (**bold**,
+ * *italic*, `code`, [[link]]), undo/redo (Ctrl+Z / Ctrl+Shift+Z).
+ * Syntax tersimpan sebagai markdown ringan di `body`, kompatibel data lama.
  */
 export function BlockEditor({
   value,
   onChange,
   placeholder,
   className,
+  onOpenLink,
 }: BlockEditorProps) {
   const blocks = useMemo(() => {
     const parsed = parseBlocks(value);
@@ -44,9 +193,43 @@ export function BlockEditor({
   }, [value]);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
+  const [slashQuery, setSlashQuery] = useState<string | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [menuFor, setMenuFor] = useState<number | null>(null);
+  const [dropTarget, setDropTarget] = useState<number | null>(null);
   const inputRefs = useRef(new Map<number, HTMLInputElement>());
+  const dragFrom = useRef<number | null>(null);
 
-  const commit = (next: Block[]) => onChange(serializeBlocks(next));
+  // Undo/redo: snapshot serialized value pada tiap commit.
+  const pastRef = useRef<string[]>([]);
+  const futureRef = useRef<string[]>([]);
+
+  const commit = (next: Block[]) => {
+    const serialized = serializeBlocks(next);
+    if (serialized === value) return;
+    pastRef.current.push(value);
+    if (pastRef.current.length > 100) pastRef.current.shift();
+    futureRef.current = [];
+    onChange(serialized);
+  };
+
+  const undo = () => {
+    const previous = pastRef.current.pop();
+    if (previous === undefined) return;
+    futureRef.current.push(value);
+    onChange(previous);
+    setEditing(null);
+    setSlashQuery(null);
+  };
+
+  const redo = () => {
+    const nextValue = futureRef.current.pop();
+    if (nextValue === undefined) return;
+    pastRef.current.push(value);
+    onChange(nextValue);
+    setEditing(null);
+    setSlashQuery(null);
+  };
 
   const caretTarget = useRef<number | null>(null);
 
@@ -62,6 +245,7 @@ export function BlockEditor({
   }, [editing]);
 
   const startEdit = (index: number) => {
+    setMenuFor(null);
     setEditing(index);
     setEditText(blocks[index]?.text ?? "");
   };
@@ -82,6 +266,13 @@ export function BlockEditor({
 
   const handleChange = (index: number, raw: string) => {
     setEditText(raw);
+    // Slash menu aktif bila teks diawali "/" — query = sisanya.
+    if (raw.startsWith("/")) {
+      setSlashQuery(raw.slice(1));
+      setSlashIndex(0);
+    } else {
+      setSlashQuery(null);
+    }
     const current = blocks[index];
     const shortcut = current ? detectShortcut(current.type, raw) : null;
     if (shortcut) {
@@ -96,10 +287,48 @@ export function BlockEditor({
     }
   };
 
+  const filteredSlash = useMemo(() => {
+    if (slashQuery === null) return [];
+    const query = slashQuery.toLowerCase();
+    return SLASH_ITEMS.filter(
+      (item) =>
+        item.label.toLowerCase().includes(query) ||
+        item.keywords.includes(query),
+    );
+  }, [slashQuery]);
+
+  useEffect(() => {
+    setSlashIndex((current) =>
+      Math.min(current, Math.max(0, filteredSlash.length - 1)),
+    );
+  }, [filteredSlash.length]);
+
+  const applySlash = (index: number, item: SlashItem) => {
+    const remainder = editText.startsWith("/")
+      ? editText.slice(1 + (slashQuery?.length ?? 0)).replace(/^ +/, "")
+      : editText;
+    const converted: Block =
+      item.type === "todo"
+        ? { type: "todo", text: remainder, checked: blocks[index]?.checked }
+        : { type: item.type, text: remainder };
+    const next = blocks.map((block, i) => (i === index ? converted : block));
+    commit(next);
+    setSlashQuery(null);
+    setEditText(remainder);
+    if (item.type === "divider") {
+      // Divider tidak punya teks — lanjutkan ke blok baru di bawahnya.
+      next.splice(index + 1, 0, { type: "text", text: "" });
+      commit(next);
+      setEditing(index + 1);
+      setEditText("");
+    }
+  };
+
   const insertAfter = (index: number) => {
     const next = applyEdit(index, editText);
     next.splice(index + 1, 0, { type: "text", text: "" });
     commit(next);
+    setSlashQuery(null);
     setEditing(index + 1);
     setEditText("");
   };
@@ -107,11 +336,31 @@ export function BlockEditor({
   const removeAt = (index: number) => {
     const next = blocks.filter((_, i) => i !== index);
     commit(next);
+    setMenuFor(null);
     if (index > 0) {
       setEditing(index - 1);
       setEditText(next[index - 1]?.text ?? "");
     } else {
       setEditing(null);
+    }
+  };
+
+  const duplicateAt = (index: number) => {
+    const next = [...blocks];
+    next.splice(index + 1, 0, { ...blocks[index] });
+    commit(next);
+    setMenuFor(null);
+  };
+
+  const turnInto = (index: number, type: BlockType) => {
+    const converted: Block =
+      type === "todo"
+        ? { type, text: blocks[index].text, checked: false }
+        : { type, text: type === "divider" ? "" : blocks[index].text };
+    commit(blocks.map((block, i) => (i === index ? converted : block)));
+    setMenuFor(null);
+    if (editing === index) {
+      setEditText(converted.text);
     }
   };
 
@@ -123,6 +372,14 @@ export function BlockEditor({
     );
   };
 
+  const moveBlock = (from: number, to: number) => {
+    if (from === to) return;
+    const next = [...blocks];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    commit(next);
+  };
+
   const addTrailingBlock = () => {
     if (editing !== null) return;
     const next = [...blocks, { type: "text" as const, text: "" }];
@@ -131,27 +388,111 @@ export function BlockEditor({
     setEditText("");
   };
 
+  const handleEditorKeyDown = (event: React.KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+    } else if (
+      (event.ctrlKey || event.metaKey) &&
+      event.key.toLowerCase() === "y"
+    ) {
+      event.preventDefault();
+      redo();
+    }
+  };
+
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: keyboard shortcuts scoped to editor
     <div
       className={cn(
         "rounded-md border border-input bg-transparent px-3 py-2",
         className,
       )}
+      onKeyDown={handleEditorKeyDown}
     >
       {blocks.map((block, index) => {
         const isEditing = editing === index;
+        const isDivider = block.type === "divider";
         return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: blok adalah baris teks posisional
           <div
-            // biome-ignore lint/suspicious/noArrayIndexKey: blok adalah baris teks posisional
             key={index}
             className={cn(
-              "group flex items-start gap-1.5 rounded px-1 py-0.5",
+              "group relative flex items-start gap-1.5 rounded px-1 py-0.5",
               block.type === "h1" && "mt-2",
               (block.type === "h2" || block.type === "h3") && "mt-1.5",
               block.type === "quote" && "border-l-2 border-border pl-2",
+              dropTarget === index &&
+                "before:absolute before:inset-x-0 before:-top-0.5 before:h-0.5 before:rounded before:bg-amber-400 before:content-['']",
             )}
+            onDragOver={(event) => {
+              if (dragFrom.current === null) return;
+              event.preventDefault();
+              setDropTarget(index);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              if (dragFrom.current !== null) moveBlock(dragFrom.current, index);
+              dragFrom.current = null;
+              setDropTarget(null);
+            }}
+            onDragLeave={() => {
+              if (dropTarget === index) setDropTarget(null);
+            }}
           >
-            <GripVertical className="mt-1.5 size-3.5 shrink-0 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground/50" />
+            <button
+              type="button"
+              aria-label="Menu blok"
+              draggable
+              onDragStart={(event) => {
+                dragFrom.current = index;
+                event.dataTransfer.effectAllowed = "move";
+              }}
+              onDragEnd={() => {
+                dragFrom.current = null;
+                setDropTarget(null);
+              }}
+              onClick={() => setMenuFor(menuFor === index ? null : index)}
+              className="mt-1 shrink-0 cursor-grab rounded p-0.5 text-muted-foreground/0 transition-colors hover:bg-muted group-hover:text-muted-foreground/50 active:cursor-grabbing"
+            >
+              <GripVertical className="size-3.5" />
+            </button>
+
+            {menuFor === index ? (
+              <div className="absolute left-6 top-7 z-30 w-48 overflow-hidden rounded-md border border-border bg-popover shadow-lg">
+                <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Ubah jadi
+                </div>
+                {TURN_INTO_TYPES.filter((type) => type !== block.type).map(
+                  (type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => turnInto(index, type)}
+                      className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] hover:bg-muted"
+                    >
+                      {labelFor(type)}
+                    </button>
+                  ),
+                )}
+                <div className="my-1 border-t border-border" />
+                <button
+                  type="button"
+                  onClick={() => duplicateAt(index)}
+                  className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] hover:bg-muted"
+                >
+                  <Copy className="size-3.5" /> Duplikat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeAt(index)}
+                  className="flex w-full items-center gap-2 px-2.5 py-1 pb-2 text-left text-[12px] text-red-400 hover:bg-muted"
+                >
+                  <Trash2 className="size-3.5" /> Hapus
+                </button>
+              </div>
+            ) : null}
 
             {block.type === "todo" ? (
               <button
@@ -171,68 +512,148 @@ export function BlockEditor({
               <span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-foreground/70" />
             ) : null}
 
-            {isEditing ? (
-              <input
-                ref={(node) => {
-                  if (node) inputRefs.current.set(index, node);
-                  else inputRefs.current.delete(index);
-                }}
-                value={editText}
-                onChange={(event) => handleChange(index, event.target.value)}
-                onBlur={() => {
-                  flushEdit(index);
-                  setEditing(null);
-                }}
-                onPaste={(event) => {
-                  const pasted = event.clipboardData.getData("text/plain");
-                  if (!pasted.includes("\n")) return;
-                  event.preventDefault();
-                  const input = event.currentTarget;
-                  const start = input.selectionStart ?? editText.length;
-                  const end = input.selectionEnd ?? editText.length;
-                  const before = editText.slice(0, start);
-                  const after = editText.slice(end);
-                  const lines = pasted.split(/\r?\n/);
-                  const next = applyEdit(index, before + lines[0]);
-                  const inserted = lines
-                    .slice(1)
-                    .map((line) => parseLine(line));
-                  if (inserted.length > 0) {
-                    // Gabungkan sisa teks lalu parse ulang, agar prefix markdown
-                    // yang terbentuk tidak tersimpan sebagai teks literal.
-                    const lastIndex = inserted.length - 1;
-                    const combined = inserted[lastIndex].text + after;
-                    inserted[lastIndex] = parseLine(combined);
-                  }
-                  next.splice(index + 1, 0, ...inserted);
-                  commit(next);
-                  const target = index + inserted.length;
-                  // Caret tepat setelah konten yang ditempel, sebelum teks
-                  // yang dipertahankan di ujung blok.
-                  caretTarget.current = Math.max(
-                    0,
-                    (next[target]?.text ?? "").length - after.length,
-                  );
-                  setEditing(target);
-                  setEditText(next[target]?.text ?? "");
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
+            {isDivider && !isEditing ? (
+              <button
+                type="button"
+                onClick={() => startEdit(index)}
+                aria-label="Divider"
+                className="flex w-full cursor-text items-center py-1.5"
+              >
+                <span className="h-px w-full bg-border" />
+              </button>
+            ) : isEditing ? (
+              <div className="relative w-full">
+                <input
+                  ref={(node) => {
+                    if (node) inputRefs.current.set(index, node);
+                    else inputRefs.current.delete(index);
+                  }}
+                  value={editText}
+                  onChange={(event) => handleChange(index, event.target.value)}
+                  onBlur={() => {
+                    // Tunda sedikit agar klik item slash/menu sempat terproses.
+                    window.setTimeout(() => {
+                      flushEdit(index);
+                      setEditing(null);
+                      setSlashQuery(null);
+                    }, 150);
+                  }}
+                  onPaste={(event) => {
+                    const pasted = event.clipboardData.getData("text/plain");
+                    if (!pasted.includes("\n")) return;
                     event.preventDefault();
-                    insertAfter(index);
-                  } else if (event.key === "Backspace" && editText === "") {
-                    event.preventDefault();
-                    removeAt(index);
-                  } else if (event.key === "Escape") {
-                    setEditing(null);
+                    const input = event.currentTarget;
+                    const start = input.selectionStart ?? editText.length;
+                    const end = input.selectionEnd ?? editText.length;
+                    const before = editText.slice(0, start);
+                    const after = editText.slice(end);
+                    const lines = pasted.split(/\r?\n/);
+                    const next = applyEdit(index, before + lines[0]);
+                    const inserted = lines
+                      .slice(1)
+                      .map((line) => parseLine(line));
+                    if (inserted.length > 0) {
+                      // Gabungkan sisa teks lalu parse ulang, agar prefix markdown
+                      // yang terbentuk tidak tersimpan sebagai teks literal.
+                      const lastIndex = inserted.length - 1;
+                      const combined = inserted[lastIndex].text + after;
+                      inserted[lastIndex] = parseLine(combined);
+                    }
+                    next.splice(index + 1, 0, ...inserted);
+                    commit(next);
+                    const target = index + inserted.length;
+                    // Caret tepat setelah konten yang ditempel, sebelum teks
+                    // yang dipertahankan di ujung blok.
+                    caretTarget.current = Math.max(
+                      0,
+                      (next[target]?.text ?? "").length - after.length,
+                    );
+                    setEditing(target);
+                    setEditText(next[target]?.text ?? "");
+                  }}
+                  onKeyDown={(event) => {
+                    if (slashQuery !== null && filteredSlash.length > 0) {
+                      if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        setSlashIndex((slashIndex + 1) % filteredSlash.length);
+                        return;
+                      }
+                      if (event.key === "ArrowUp") {
+                        event.preventDefault();
+                        setSlashIndex(
+                          (slashIndex - 1 + filteredSlash.length) %
+                            filteredSlash.length,
+                        );
+                        return;
+                      }
+                      if (event.key === "Enter" || event.key === "Tab") {
+                        event.preventDefault();
+                        applySlash(
+                          index,
+                          filteredSlash[slashIndex] ?? filteredSlash[0],
+                        );
+                        return;
+                      }
+                      if (event.key === "Escape") {
+                        setSlashQuery(null);
+                        return;
+                      }
+                    }
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      insertAfter(index);
+                    } else if (event.key === "Backspace" && editText === "") {
+                      event.preventDefault();
+                      removeAt(index);
+                    } else if (event.key === "Escape") {
+                      setEditing(null);
+                    }
+                  }}
+                  placeholder={
+                    block.type === "todo"
+                      ? "To-do"
+                      : "Ketik '/' untuk perintah…"
                   }
-                }}
-                placeholder={block.type === "todo" ? "To-do" : "Ketik blok…"}
-                className={cn(
-                  "w-full bg-transparent leading-7 outline-none placeholder:text-muted-foreground/50",
-                  textSize[block.type],
-                )}
-              />
+                  className={cn(
+                    "w-full bg-transparent leading-7 outline-none placeholder:text-muted-foreground/50",
+                    textSize[block.type],
+                  )}
+                />
+                {slashQuery !== null && filteredSlash.length > 0 ? (
+                  <div className="absolute left-0 top-8 z-40 w-64 overflow-hidden rounded-md border border-border bg-popover shadow-xl">
+                    <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Blok dasar
+                    </div>
+                    {filteredSlash.map((item, itemIndex) => (
+                      <button
+                        key={item.type}
+                        type="button"
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          applySlash(index, item);
+                        }}
+                        onMouseEnter={() => setSlashIndex(itemIndex)}
+                        className={cn(
+                          "flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left",
+                          itemIndex === slashIndex && "bg-muted",
+                        )}
+                      >
+                        <span className="grid size-8 shrink-0 place-items-center rounded border border-border bg-background text-muted-foreground">
+                          {item.icon}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-[12.5px] font-medium">
+                            {item.label}
+                          </span>
+                          <span className="block truncate text-[10.5px] text-muted-foreground">
+                            {item.hint}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
             ) : (
               <button
                 type="button"
@@ -246,12 +667,15 @@ export function BlockEditor({
                   !block.text && "text-muted-foreground/50",
                 )}
               >
-                {block.text ||
-                  (block.type === "todo"
-                    ? "To-do kosong"
-                    : index === 0 && blocks.length === 1 && placeholder
-                      ? placeholder
-                      : "Ketik untuk mengisi…")}
+                {block.text ? (
+                  <InlineText text={block.text} onOpenLink={onOpenLink} />
+                ) : block.type === "todo" ? (
+                  "To-do kosong"
+                ) : index === 0 && blocks.length === 1 && placeholder ? (
+                  placeholder
+                ) : (
+                  "Ketik untuk mengisi…"
+                )}
               </button>
             )}
           </div>
@@ -262,9 +686,10 @@ export function BlockEditor({
         <button
           type="button"
           onClick={addTrailingBlock}
-          className="block h-6 w-full cursor-text text-left text-[11px] text-muted-foreground/0 transition-colors hover:text-muted-foreground/70"
+          className="flex h-6 w-full cursor-text items-center gap-1 text-left text-[11px] text-muted-foreground/0 transition-colors hover:text-muted-foreground/70"
         >
-          + blok baru — coba “# ”, “- ”, “[] ”, atau “&gt; ”
+          <Link2 className="size-3" /> + blok baru — ketik “/” untuk menu
+          perintah
         </button>
       ) : null}
     </div>
