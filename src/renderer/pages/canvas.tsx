@@ -1,12 +1,17 @@
 import {
+  ArrowRight,
   CheckSquare,
+  Circle,
+  Diamond,
   Frame,
   Link2,
   Loader2,
   Maximize,
   Minus,
   MousePointer2,
+  PenLine,
   Plus,
+  Square,
   StickyNote,
   Trash2,
 } from "lucide-react";
@@ -25,7 +30,8 @@ import type { CanvasItem, Task } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
 
 type Camera = { x: number; y: number; zoom: number };
-type Tool = "select" | "link" | "task";
+type Tool = "select" | "link" | "task" | "pen" | "shape";
+type ShapeKind = "rect" | "ellipse" | "diamond" | "arrow";
 
 // Sticky pastel ala mockup v-edgeless: kertas terang dengan teks gelap.
 const STICKY_COLORS: Record<
@@ -61,6 +67,13 @@ const PRIORITY_PILL: Record<string, string> = {
   low: "bg-emerald-950 text-emerald-300",
 };
 
+const STROKE_HEX: Record<string, string> = {
+  amber: "#fbbf24",
+  emerald: "#34d399",
+  red: "#f87171",
+  zinc: "#d4d4d8",
+};
+
 const ZOOM_MIN = 0.3;
 const ZOOM_MAX = 2;
 
@@ -84,6 +97,10 @@ export function CanvasPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const editingRef = useRef<{ id: number; text: string } | null>(null);
+  const [penPoints, setPenPoints] = useState<Array<[number, number]> | null>(
+    null,
+  );
+  const penRef = useRef<Array<[number, number]> | null>(null);
   const [dragOffsets, setDragOffsets] = useState<
     Record<number, { x: number; y: number }>
   >({});
@@ -204,6 +221,22 @@ export function CanvasPage() {
     setTool("select");
   };
 
+  const addShape = (shape: ShapeKind) => {
+    const center = centerWorld();
+    createItem.mutate({
+      kind: "shape",
+      x: Math.round(center.x - 80),
+      y: Math.round(center.y - 50),
+      w: shape === "arrow" ? 160 : 140,
+      h: shape === "arrow" ? 60 : 100,
+      text: shape,
+      color: "amber",
+      fromId: null,
+      toId: null,
+    });
+    setTool("select");
+  };
+
   const commitItem = (
     item: CanvasItem,
     patch: Partial<{ x: number; y: number; text: string; color: string }>,
@@ -264,6 +297,18 @@ export function CanvasPage() {
     if (editingId !== null) commitEditing();
     setSelectedId(null);
     if (tool === "link") setLinkFromId(null);
+    if (tool === "pen") {
+      const rect = viewportRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const start: [number, number] = [
+        (event.clientX - rect.left - camera.x) / camera.zoom,
+        (event.clientY - rect.top - camera.y) / camera.zoom,
+      ];
+      penRef.current = [start];
+      setPenPoints([start]);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     dragRef.current = {
       kind: "pan",
       pointerId: event.pointerId,
@@ -277,6 +322,20 @@ export function CanvasPage() {
   };
 
   const onPointerMove = (event: React.PointerEvent) => {
+    if (penRef.current) {
+      const rect = viewportRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const point: [number, number] = [
+        (event.clientX - rect.left - camera.x) / camera.zoom,
+        (event.clientY - rect.top - camera.y) / camera.zoom,
+      ];
+      const last = penRef.current[penRef.current.length - 1];
+      if (Math.hypot(point[0] - last[0], point[1] - last[1]) > 1.5) {
+        penRef.current = [...penRef.current, point];
+        setPenPoints(penRef.current);
+      }
+      return;
+    }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
@@ -301,6 +360,32 @@ export function CanvasPage() {
   };
 
   const onPointerUp = (event: React.PointerEvent) => {
+    if (penRef.current) {
+      const points = penRef.current;
+      penRef.current = null;
+      setPenPoints(null);
+      if (points.length > 1) {
+        const xs = points.map((p) => p[0]);
+        const ys = points.map((p) => p[1]);
+        const minX = Math.min(...xs);
+        const minY = Math.min(...ys);
+        const pad = 4;
+        createItem.mutate({
+          kind: "stroke",
+          x: Math.round(minX - pad),
+          y: Math.round(minY - pad),
+          w: Math.round(Math.max(...xs) - minX + pad * 2),
+          h: Math.round(Math.max(...ys) - minY + pad * 2),
+          text: JSON.stringify(
+            points.map((p) => [p[0] - minX + pad, p[1] - minY + pad]),
+          ),
+          color: "amber",
+          fromId: null,
+          toId: null,
+        });
+      }
+      return;
+    }
     const drag = dragRef.current;
     dragRef.current = null;
     if (!drag || drag.pointerId !== event.pointerId) return;
@@ -424,6 +509,7 @@ export function CanvasPage() {
       `[data-canvas-item="${item.id}"]`,
     );
     if (el) return el.offsetHeight;
+    if (item.kind === "stroke" || item.kind === "shape") return item.h;
     return item.kind === "frame" ? 110 : item.kind === "task" ? 90 : 84;
   };
 
@@ -498,7 +584,9 @@ export function CanvasPage() {
     const active =
       (id === "select" && tool === "select") ||
       (id === "link" && tool === "link") ||
-      (id === "task" && tool === "task");
+      (id === "task" && tool === "task") ||
+      (id === "pen" && tool === "pen") ||
+      (id === "shape" && tool === "shape");
     return (
       <button
         type="button"
@@ -608,6 +696,12 @@ export function CanvasPage() {
             <CheckSquare className="size-4" />,
             "Tambah task card",
           )}
+          {toolButton(
+            "pen",
+            <PenLine className="size-4" />,
+            "Gambar bebas (pen)",
+          )}
+          {toolButton("shape", <Square className="size-4" />, "Tambah shape")}
           {toolButton("link", <Link2 className="size-4" />, "Hubungkan")}
           <span className="mx-1 h-px bg-border/70" />
           <button
@@ -623,6 +717,37 @@ export function CanvasPage() {
         </div>
 
         {/* Task picker saat tool task aktif */}
+        {tool === "shape" ? (
+          <div
+            className="absolute left-16 top-1/2 z-10 w-[200px] -translate-y-1/2 rounded-[12px] border border-border/70 bg-card/95 p-2 shadow-xl shadow-black/40 backdrop-blur"
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <p className="px-1.5 pb-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+              Taruh shape di canvas
+            </p>
+            <div className="grid grid-cols-2 gap-1">
+              {(
+                [
+                  ["rect", Square, "Kotak"],
+                  ["ellipse", Circle, "Lingkaran"],
+                  ["diamond", Diamond, "Diamond"],
+                  ["arrow", ArrowRight, "Panah"],
+                ] as Array<[ShapeKind, typeof Square, string]>
+              ).map(([kind, Icon, label]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  className="flex flex-col items-center gap-1 rounded-[8px] px-2 py-2.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground"
+                  onClick={() => addShape(kind)}
+                >
+                  <Icon className="size-5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {tool === "task" ? (
           <div
             className="absolute left-16 top-1/2 z-10 w-[240px] -translate-y-1/2 rounded-[12px] border border-border/70 bg-card/95 p-2 shadow-xl shadow-black/40 backdrop-blur"
@@ -702,6 +827,16 @@ export function CanvasPage() {
                 </g>
               );
             })}
+            {penPoints && penPoints.length > 1 ? (
+              <polyline
+                points={penPoints.map((pt) => pt.join(",")).join(" ")}
+                fill="none"
+                stroke="#fbbf24"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ) : null}
           </svg>
 
           {nodes.map((item) => {
@@ -726,7 +861,10 @@ export function CanvasPage() {
                 key={item.id}
                 data-canvas-item={item.id}
                 className={cn(
-                  "absolute flex flex-col shadow-lg shadow-black/40",
+                  "absolute flex flex-col",
+                  item.kind !== "stroke" &&
+                    item.kind !== "shape" &&
+                    "shadow-lg shadow-black/40",
                   item.kind === "sticky" &&
                     cn("rounded-[10px] border p-3", colors.bg, colors.border),
                   item.kind === "frame" &&
@@ -748,6 +886,10 @@ export function CanvasPage() {
                   width: item.w,
                   minHeight:
                     item.kind === "frame" ? 110 : item.kind === "task" ? 0 : 84,
+                  height:
+                    item.kind === "stroke" || item.kind === "shape"
+                      ? item.h
+                      : undefined,
                   transform: `rotate(${rotation})`,
                 }}
                 onPointerDown={(event) => onItemPointerDown(event, item)}
@@ -758,7 +900,86 @@ export function CanvasPage() {
                   startEditing(item);
                 }}
               >
-                {item.kind === "task" ? (
+                {item.kind === "stroke" ? (
+                  (() => {
+                    let points: Array<[number, number]> = [];
+                    try {
+                      points = JSON.parse(item.text);
+                    } catch {
+                      points = [];
+                    }
+                    const hex = STROKE_HEX[item.color] ?? STROKE_HEX.amber;
+                    return (
+                      <svg
+                        className="h-full w-full overflow-visible"
+                        role="img"
+                        aria-label="Goresan pen"
+                      >
+                        <polyline
+                          points={points.map((pt) => pt.join(",")).join(" ")}
+                          fill="none"
+                          stroke={hex}
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    );
+                  })()
+                ) : item.kind === "shape" ? (
+                  (() => {
+                    const hex = STROKE_HEX[item.color] ?? STROKE_HEX.amber;
+                    const common = {
+                      fill: `${hex}22`,
+                      stroke: hex,
+                      strokeWidth: 2,
+                    } as const;
+                    return (
+                      <svg
+                        className="h-full w-full overflow-visible"
+                        role="img"
+                        aria-label={`Shape ${item.text}`}
+                      >
+                        {item.text === "ellipse" ? (
+                          <ellipse
+                            cx={item.w / 2}
+                            cy={item.h / 2}
+                            rx={item.w / 2 - 2}
+                            ry={item.h / 2 - 2}
+                            {...common}
+                          />
+                        ) : item.text === "diamond" ? (
+                          <polygon
+                            points={`${item.w / 2},2 ${item.w - 2},${item.h / 2} ${item.w / 2},${item.h - 2} 2,${item.h / 2}`}
+                            {...common}
+                          />
+                        ) : item.text === "arrow" ? (
+                          <g {...common} strokeLinecap="round">
+                            <line
+                              x1="4"
+                              y1={item.h / 2}
+                              x2={item.w - 26}
+                              y2={item.h / 2}
+                            />
+                            <polyline
+                              points={`${item.w - 34},${item.h / 2 - 12} ${item.w - 4},${item.h / 2} ${item.w - 34},${item.h / 2 + 12}`}
+                              fill="none"
+                            />
+                          </g>
+                        ) : (
+                          <rect
+                            x="2"
+                            y="2"
+                            width={item.w - 4}
+                            height={item.h - 4}
+                            rx="8"
+                            {...common}
+                          />
+                        )}
+                      </svg>
+                    );
+                  })()
+                ) : item.kind === "task" ? (
                   linkedTask ? (
                     <>
                       <div className="mb-1.5 flex items-center gap-1.5">
