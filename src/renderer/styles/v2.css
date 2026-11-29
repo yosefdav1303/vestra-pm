@@ -1464,3 +1464,84 @@
     min-height: 0;
   }
 }
+
+/* projects (mockup 05) */
+@layer components {
+  .proj-grid {
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    gap: 14px;
+    flex: 1;
+    min-height: 0;
+  }
+  .proj-list {
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .proj-cards {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    align-content: start;
+  }
+  .proj-card {
+    gap: 9px;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    cursor: default;
+    min-height: 118px;
+  }
+  .proj-card.on {
+    border-color: oklch(1 0 0 / 30%);
+  }
+  .proj-new {
+    justify-content: center;
+    border-style: dashed;
+    min-height: 118px;
+    gap: 5px;
+  }
+  .proj-new button {
+    font: inherit;
+    color: inherit;
+    cursor: default;
+  }
+  .proj-new button.link {
+    color: var(--fg);
+  }
+  .proj-detail {
+    gap: 10px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .proj-desc {
+    resize: none;
+    font: inherit;
+    width: 100%;
+  }
+  .pg-ic.md {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+  }
+  .pg-ic.md svg {
+    width: 14px;
+    height: 14px;
+  }
+  .pg-ic.lg {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+  .pg-ic.lg svg {
+    width: 15px;
+    height: 15px;
+  }
+  .lr.ms {
+    padding: 0;
+    min-height: 28px;
+  }
+  .btn.center {
+    justify-content: center;
+  }
+}
