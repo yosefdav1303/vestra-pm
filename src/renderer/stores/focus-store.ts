@@ -26,6 +26,8 @@ type FocusState = Persisted & {
   start: () => void;
   setTask: (task: { id: number; title: string } | null) => void;
   setPreset: (focusMinutes: number, breakMinutes: number) => void;
+  /** Mulai sesi fokus baru untuk task; sesi berjalan dicatat ke task lama. */
+  startTask: (task: { id: number; title: string }) => void;
   pause: () => void;
   reset: () => void;
   toggle: () => void;
@@ -120,6 +122,32 @@ export const useFocusStore = create<FocusState>((set, get) => ({
 
   setTask: (task) => {
     set({ taskId: task?.id ?? null, taskTitle: task?.title ?? "" });
+  },
+
+  startTask: (task) => {
+    const current = get();
+    if (
+      current.running &&
+      current.phase === "focus" &&
+      current.taskId === task.id
+    ) {
+      return;
+    }
+    if (
+      current.running &&
+      current.phase === "focus" &&
+      current.endsAt !== null
+    ) {
+      const remaining = Math.max(0, (current.endsAt - Date.now()) / 1000);
+      record(current, current.focusSeconds - remaining);
+    }
+    set({
+      taskId: task.id,
+      taskTitle: task.title,
+      phase: "focus",
+      running: true,
+      endsAt: Date.now() + current.focusSeconds * 1000,
+    });
   },
 
   setPreset: (focusMinutes, breakMinutes) => {

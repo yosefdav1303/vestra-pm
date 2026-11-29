@@ -332,8 +332,7 @@ function NotchApp() {
   };
 
   const focusOn = (task: Task) => {
-    focus.setTask({ id: task.id, title: task.title });
-    if (!focus.running) focus.start();
+    focus.startTask({ id: task.id, title: task.title });
     setPage(2);
   };
 

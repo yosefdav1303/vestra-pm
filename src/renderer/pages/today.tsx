@@ -57,9 +57,7 @@ export function TodayPage() {
     });
 
   const startFocus = (task: Task) => {
-    const focus = useFocusStore.getState();
-    focus.setTask({ id: task.id, title: task.title });
-    if (!focus.running) focus.start();
+    useFocusStore.getState().startTask({ id: task.id, title: task.title });
     navigate("/focus");
   };
 
