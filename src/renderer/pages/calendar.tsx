@@ -1,9 +1,13 @@
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
-import { PageHeader } from "@/renderer/components/app/page-header";
-import { TaskRow } from "@/renderer/components/app/task-row";
+import {
+  ChevronLeft,
+  ChevronRight,
+  GripVertical,
+  ListFilter,
+} from "lucide-react";
+import { type DragEvent, useMemo, useState } from "react";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
-import { Button } from "@/renderer/components/ui/button";
+import { Crumbs } from "@/renderer/components/app/topbar";
+import { Cb, STATUS_TONE } from "@/renderer/components/app/v2";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import {
@@ -13,9 +17,14 @@ import {
 } from "@/renderer/hooks/use-tasks";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayKey, dayStart, monthGrid } from "@/renderer/lib/planning";
-import { STATUS_DOT, taskUpdateInput } from "@/renderer/lib/task-utils";
+import { taskUpdateInput } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
-import { useUiStore } from "@/renderer/stores/ui-store";
+import { taskCode } from "./tasks";
+
+type View = "month" | "week" | "agenda";
+type Entry =
+  | { kind: "task"; key: string; tone: string; label: string; task: Task }
+  | { kind: "sprint"; key: string; tone: string; label: string };
 
 const WEEKDAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 
@@ -25,7 +34,6 @@ export function CalendarPage() {
   const projects = useProjects();
   const updateTask = useUpdateTask();
   const setStatus = useSetTaskStatus();
-  const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
   const now = new Date();
   const todayKey = dayKey(dayStart(now));
@@ -36,6 +44,9 @@ export function CalendarPage() {
   const [selected, setSelected] = useState(todayKey);
   const [openId, setOpenId] = useState<number | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
+  const [view, setView] = useState<View>("month");
+  const [show, setShow] = useState({ task: true, sprint: true });
+  const [filterOpen, setFilterOpen] = useState(false);
 
   const cells = useMemo(
     () => monthGrid(cursor.year, cursor.month),
@@ -59,12 +70,17 @@ export function CalendarPage() {
     return map;
   }, [live]);
 
-  const sprintEnds = useMemo(() => {
+  const sprintMarks = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const sprint of sprints.data ?? []) {
-      if (sprint.endsAt === null) continue;
-      const key = dayKey(sprint.endsAt);
-      map.set(key, [...(map.get(key) ?? []), sprint.name]);
+      for (const [unix, word] of [
+        [sprint.startsAt, "mulai"],
+        [sprint.endsAt, "berakhir"],
+      ] as const) {
+        if (unix === null) continue;
+        const key = dayKey(unix);
+        map.set(key, [...(map.get(key) ?? []), `${sprint.name} ${word}`]);
+      }
     }
     return map;
   }, [sprints.data]);
@@ -95,8 +111,6 @@ export function CalendarPage() {
     "id-ID",
     { month: "long", year: "numeric" },
   );
-  const selectedTasks = byDay.get(selected) ?? [];
-  const selectedSprints = sprintEnds.get(selected) ?? [];
   const unscheduled = live.filter(
     (task) => task.dueDate === null && task.status !== "done",
   );
@@ -106,77 +120,225 @@ export function CalendarPage() {
     { weekday: "long", day: "numeric", month: "long" },
   );
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
-      <PageHeader
-        eyebrow="Kerja"
-        title="Calendar"
-        description="Task tampil pada tanggal jatuh temponya. Seret task ke tanggal lain untuk menjadwal ulang."
-        actions={
-          <>
-            <Button
-              variant="outline"
-              size="icon"
-              className="size-8"
-              aria-label="Bulan sebelumnya"
-              onClick={() => shift(-1)}
-            >
-              <ChevronLeft className="size-3.5" />
-            </Button>
-            <span className="min-w-[130px] text-center text-[12.5px] font-bold capitalize">
-              {title}
-            </span>
-            <Button
-              variant="outline"
-              size="icon"
-              className="size-8"
-              aria-label="Bulan berikutnya"
-              onClick={() => shift(1)}
-            >
-              <ChevronRight className="size-3.5" />
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 text-[10.5px]"
-              onClick={() => {
-                setCursor({ year: now.getFullYear(), month: now.getMonth() });
-                setSelected(todayKey);
-              }}
-            >
-              Hari ini
-            </Button>
-            <Button
-              size="sm"
-              className="h-8 text-[10.5px]"
-              onClick={() => openQuickAdd("task")}
-            >
-              <Plus className="size-3.5" /> Task baru
-            </Button>
-          </>
-        }
-      />
+  const entries = (key: string): Entry[] => [
+    ...(show.sprint
+      ? (sprintMarks.get(key) ?? []).map(
+          (label): Entry => ({
+            kind: "sprint",
+            key: `s-${label}`,
+            tone: "g",
+            label,
+          }),
+        )
+      : []),
+    ...(show.task
+      ? (byDay.get(key) ?? []).map(
+          (task): Entry => ({
+            kind: "task",
+            key: `t-${task.id}`,
+            tone:
+              task.status === "done"
+                ? ""
+                : task.priority === "urgent" || task.priority === "high"
+                  ? "a"
+                  : "b",
+            label: task.title,
+            task,
+          }),
+        )
+      : []),
+  ];
 
-      <div className="grid min-h-0 flex-1 gap-3.5 xl:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="flex min-h-[520px] flex-col overflow-hidden rounded-xl border border-border/70">
-          <div className="grid grid-cols-7 border-b border-border/60 bg-card/40">
-            {WEEKDAYS.map((day) => (
-              <div
-                key={day}
-                className="px-2 py-1.5 text-[9.5px] font-bold uppercase tracking-[0.1em] text-muted-foreground"
+  // Baris minggu terakhir disembunyikan bila seluruhnya di luar bulan.
+  const monthCells = cells.slice(35).some((cell) => cell.inMonth)
+    ? cells
+    : cells.slice(0, 35);
+  const selectedIndex = Math.max(
+    0,
+    cells.findIndex((cell) => cell.key === selected),
+  );
+  const weekCells = cells.slice(
+    Math.floor(selectedIndex / 7) * 7,
+    Math.floor(selectedIndex / 7) * 7 + 7,
+  );
+  const gridCells = view === "week" ? weekCells : monthCells;
+  const agenda = cells.filter(
+    (cell) => cell.inMonth && entries(cell.key).length > 0,
+  );
+
+  const dragStart = (event: DragEvent, task: Task) => {
+    // WebKit (Tauri) butuh setData agar drag benar-benar dimulai.
+    event.dataTransfer.setData("text/plain", String(task.id));
+    event.dataTransfer.effectAllowed = "move";
+  };
+  const goToday = () => {
+    setCursor({ year: now.getFullYear(), month: now.getMonth() });
+    setSelected(todayKey);
+  };
+  const selectedUnix = Math.floor(
+    new Date(`${selected}T00:00:00`).getTime() / 1000,
+  );
+  const dayEntries = entries(selected);
+  const filterLabel =
+    [show.task && "Task", show.sprint && "Sprint"]
+      .filter(Boolean)
+      .join(" · ") || "Tidak ada";
+
+  return (
+    <div className="cal">
+      <Crumbs items={["Kerja", "Calendar"]} />
+      <div className="col" style={{ minWidth: 0, minHeight: 0 }}>
+        <div className="row" style={{ padding: "14px 20px" }}>
+          <h1 className="h1 cap" style={{ fontSize: 22 }}>
+            {title}
+          </h1>
+          <button
+            type="button"
+            className="ib b"
+            aria-label="Bulan sebelumnya"
+            onClick={() => shift(-1)}
+          >
+            <ChevronLeft />
+          </button>
+          <button
+            type="button"
+            className="ib b"
+            aria-label="Bulan berikutnya"
+            onClick={() => shift(1)}
+          >
+            <ChevronRight />
+          </button>
+          <button type="button" className="btn sm" onClick={goToday}>
+            Hari ini
+          </button>
+          <span className="sp row">
+            {(
+              [
+                ["month", "Bulan"],
+                ["week", "Minggu"],
+                ["agenda", "Agenda"],
+              ] as const
+            ).map(([id, name]) => (
+              <button
+                key={id}
+                type="button"
+                className={cn("btn sm", view !== id && "g")}
+                aria-pressed={view === id}
+                onClick={() => setView(id)}
               >
-                {day}
+                {name}
+              </button>
+            ))}
+            <span className="rel">
+              <button
+                type="button"
+                className="btn sm"
+                aria-expanded={filterOpen}
+                onClick={() => setFilterOpen((value) => !value)}
+              >
+                <ListFilter />
+                {filterLabel}
+              </button>
+              {filterOpen ? (
+                <div className="pop menu-pop">
+                  {(
+                    [
+                      ["task", "Task"],
+                      ["sprint", "Sprint"],
+                    ] as const
+                  ).map(([id, name]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className="mi"
+                      onClick={() =>
+                        setShow((value) => ({ ...value, [id]: !value[id] }))
+                      }
+                    >
+                      <span className={cn("cb", show[id] && "done")} />
+                      <span className="grow">{name}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </span>
+          </span>
+        </div>
+
+        {view === "agenda" ? (
+          <div className="cal-agenda">
+            {agenda.length === 0 ? (
+              <p className="mut pad">Tidak ada agenda di bulan ini.</p>
+            ) : null}
+            {agenda.map((cell) => (
+              <div key={cell.key} className="cal-agenda-day">
+                <button
+                  type="button"
+                  className="eyebrow"
+                  onClick={() => setSelected(cell.key)}
+                >
+                  {new Date(cell.unix * 1000).toLocaleDateString("id-ID", {
+                    weekday: "short",
+                    day: "numeric",
+                    month: "short",
+                  })}
+                </button>
+                <div className="col" style={{ gap: 3 }}>
+                  {entries(cell.key).map((entry) =>
+                    entry.kind === "task" ? (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        className="lr act"
+                        onClick={() => setOpenId(entry.task.id)}
+                      >
+                        <i className={cn("dot", entry.tone)} />
+                        <span className="trunc">{entry.label}</span>
+                        <span className="sp note">{taskCode(entry.task)}</span>
+                      </button>
+                    ) : (
+                      <div key={entry.key} className="lr">
+                        <i className="dot g" />
+                        <span className="trunc">{entry.label}</span>
+                      </div>
+                    ),
+                  )}
+                </div>
               </div>
             ))}
           </div>
-          <div className="grid flex-1 grid-cols-7 grid-rows-6">
-            {cells.map((cell) => {
-              const items = byDay.get(cell.key) ?? [];
-              const ends = sprintEnds.get(cell.key) ?? [];
+        ) : (
+          <div
+            className="cal-grid"
+            style={{
+              gridTemplateRows: `28px repeat(${gridCells.length / 7}, 1fr)`,
+            }}
+          >
+            {WEEKDAYS.map((name) => (
+              <div key={name} className="eyebrow cal-head">
+                {name}
+              </div>
+            ))}
+            {gridCells.map((cell, index) => {
+              const list = entries(cell.key);
+              const max = view === "week" ? 12 : 3;
               return (
-                // biome-ignore lint/a11y/noStaticElementInteractions: sel hanya target drop; pemilihan tanggal lewat tombol di dalamnya
+                // biome-ignore lint/a11y/useSemanticElements: sel berisi tombol task, jadi tidak bisa <button>
                 <div
                   key={cell.key}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Tanggal ${cell.key}`}
+                  className={cn(
+                    "cal-cell",
+                    index % 7 > 4 && "wk",
+                    cell.key === selected && "sel",
+                    dropKey === cell.key && "drop",
+                  )}
+                  onClick={() => setSelected(cell.key)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") setSelected(cell.key);
+                  }}
                   onDragOver={(event) => {
                     event.preventDefault();
                     setDropKey(cell.key);
@@ -190,165 +352,127 @@ export function CalendarPage() {
                     const id = Number(event.dataTransfer.getData("text/plain"));
                     if (id) moveTask(id, cell.unix);
                   }}
-                  className={cn(
-                    "flex min-h-0 flex-col gap-0.5 overflow-hidden border-b border-r border-border/40 p-1",
-                    !cell.inMonth && "bg-black/20",
-                    cell.key === selected && "bg-secondary/40",
-                    dropKey === cell.key && "bg-sky-500/10",
-                  )}
                 >
-                  <button
-                    type="button"
-                    onClick={() => setSelected(cell.key)}
-                    aria-label={`Pilih tanggal ${cell.key}`}
-                    aria-pressed={cell.key === selected}
-                    className={cn(
-                      "grid size-5 shrink-0 place-items-center rounded-full text-[10.5px] font-bold",
-                      cell.key === todayKey
-                        ? "bg-foreground text-background"
-                        : cell.inMonth
-                          ? "text-foreground hover:bg-secondary"
-                          : "text-muted-foreground/50 hover:bg-secondary",
+                  <div className={cn("cal-num", !cell.inMonth && "out")}>
+                    {cell.key === todayKey ? (
+                      <span className="now">{cell.day}</span>
+                    ) : (
+                      cell.day
                     )}
-                  >
-                    {cell.day}
-                  </button>
-                  {ends.map((name) => (
-                    <span
-                      key={name}
-                      className="truncate rounded bg-emerald-500/15 px-1 text-[9.5px] font-bold text-emerald-300"
-                    >
-                      {name} berakhir
-                    </span>
-                  ))}
-                  {items.slice(0, 3).map((task) => (
-                    <button
-                      key={task.id}
-                      type="button"
-                      draggable
-                      onDragStart={(event) => {
-                        // WebKit (Tauri) butuh setData agar drag benar-benar dimulai.
-                        event.dataTransfer.setData(
-                          "text/plain",
-                          String(task.id),
-                        );
-                        event.dataTransfer.effectAllowed = "move";
-                      }}
-                      onClick={() => {
-                        setSelected(cell.key);
-                        setOpenId(task.id);
-                      }}
-                      className={cn(
-                        "flex items-center gap-1 truncate rounded bg-secondary/70 px-1 py-0.5 text-left text-[10px] font-medium hover:bg-secondary",
-                        task.status === "done" &&
-                          "text-muted-foreground line-through",
-                      )}
-                    >
-                      <span
+                  </div>
+                  {list.slice(0, max).map((entry) =>
+                    entry.kind === "task" ? (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        draggable
                         className={cn(
-                          "size-1.5 shrink-0 rounded-full",
-                          STATUS_DOT[task.status],
+                          "cal-ev trunc",
+                          entry.tone || "n",
+                          entry.task.status === "done" && "strike",
                         )}
-                      />
-                      <span className="truncate">{task.title}</span>
-                    </button>
-                  ))}
-                  {items.length > 3 ? (
-                    <button
-                      type="button"
-                      onClick={() => setSelected(cell.key)}
-                      className="text-left text-[9.5px] font-bold text-muted-foreground hover:text-foreground"
-                    >
-                      +{items.length - 3} lagi
-                    </button>
+                        onDragStart={(event) => dragStart(event, entry.task)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelected(cell.key);
+                          setOpenId(entry.task.id);
+                        }}
+                      >
+                        {entry.label}
+                      </button>
+                    ) : (
+                      <div key={entry.key} className="cal-ev trunc g">
+                        {entry.label}
+                      </div>
+                    ),
+                  )}
+                  {list.length > max ? (
+                    <div className="note">+{list.length - max} lagi</div>
                   ) : null}
                 </div>
               );
             })}
           </div>
-        </div>
-
-        <aside className="flex min-h-0 flex-col gap-3.5 overflow-y-auto">
-          <section className="rounded-xl border border-border/70 bg-card/40 p-3">
-            <h2 className="text-[12.5px] font-bold capitalize">
-              {selectedLabel}
-            </h2>
-            <p className="mt-0.5 text-[10.5px] text-muted-foreground">
-              {selectedTasks.length} task
-              {selectedSprints.length > 0
-                ? ` · ${selectedSprints.join(", ")} berakhir`
-                : ""}
-            </p>
-            <div className="mt-2">
-              {selectedTasks.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-muted-foreground">
-                  Tidak ada task di tanggal ini.
-                </p>
-              ) : (
-                selectedTasks.map((task) => (
-                  <TaskRow
-                    key={task.id}
-                    task={task}
-                    projectName={
-                      task.projectId
-                        ? projectName.get(task.projectId)
-                        : undefined
-                    }
-                    onOpen={() => setOpenId(task.id)}
-                    onComplete={() =>
-                      setStatus.mutate({ id: task.id, nextStatus: "done" })
-                    }
-                    className="px-1"
-                  />
-                ))
-              )}
-            </div>
-          </section>
-
-          <section className="rounded-xl border border-border/70 bg-card/40 p-3">
-            <h2 className="text-[12.5px] font-bold">Belum dijadwalkan</h2>
-            <p className="mt-0.5 text-[10.5px] text-muted-foreground">
-              Seret ke tanggal, atau klik untuk menjadwal ke tanggal terpilih.
-            </p>
-            <div className="mt-2 grid gap-1">
-              {unscheduled.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-muted-foreground">
-                  Semua task terbuka sudah punya jatuh tempo.
-                </p>
-              ) : (
-                unscheduled.slice(0, 30).map((task) => (
-                  <button
-                    key={task.id}
-                    type="button"
-                    draggable
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData("text/plain", String(task.id));
-                      event.dataTransfer.effectAllowed = "move";
-                    }}
-                    onClick={() =>
-                      moveTask(
-                        task.id,
-                        Math.floor(
-                          new Date(`${selected}T00:00:00`).getTime() / 1000,
-                        ),
-                      )
-                    }
-                    className="flex items-center gap-1.5 truncate rounded-md border border-border/60 px-2 py-1.5 text-left text-[11px] font-medium hover:bg-secondary"
-                  >
-                    <span
-                      className={cn(
-                        "size-1.5 shrink-0 rounded-full",
-                        STATUS_DOT[task.status],
-                      )}
-                    />
-                    <span className="truncate">{task.title}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          </section>
-        </aside>
+        )}
       </div>
+
+      <aside className="cal-side col">
+        <div className="eyebrow">{selectedLabel}</div>
+        <div className="col" style={{ gap: 6, marginTop: 10 }}>
+          {dayEntries.length === 0 ? (
+            <p className="note">Tidak ada agenda di tanggal ini.</p>
+          ) : null}
+          {dayEntries.map((entry) =>
+            entry.kind === "task" ? (
+              <div key={entry.key} className="card cal-item">
+                <div className="row">
+                  <Cb
+                    task={entry.task}
+                    onToggle={() =>
+                      setStatus.mutate({
+                        id: entry.task.id,
+                        nextStatus:
+                          entry.task.status === "done" ? "todo" : "done",
+                      })
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="trunc tl"
+                    style={{ fontWeight: 700 }}
+                    onClick={() => setOpenId(entry.task.id)}
+                  >
+                    {entry.label}
+                  </button>
+                  <i className={cn("dot sp", STATUS_TONE[entry.task.status])} />
+                </div>
+                <div className="note" style={{ marginLeft: 23 }}>
+                  Task · {taskCode(entry.task)}
+                  {entry.task.estimate ? ` · ${entry.task.estimate} poin` : ""}
+                  {entry.task.projectId
+                    ? ` · ${projectName.get(entry.task.projectId) ?? ""}`
+                    : ""}
+                </div>
+              </div>
+            ) : (
+              <div key={entry.key} className="card cal-item">
+                <div className="row">
+                  <i className="dot g" />
+                  <b>{entry.label}</b>
+                </div>
+                <div className="note" style={{ marginLeft: 15 }}>
+                  Sprint
+                </div>
+              </div>
+            ),
+          )}
+        </div>
+        <div className="eyebrow" style={{ marginTop: 20 }}>
+          Belum dijadwalkan · {unscheduled.length}
+        </div>
+        <p className="note" style={{ margin: "4px 0 8px" }}>
+          Seret ke tanggal untuk memberi due date, atau klik untuk tanggal
+          terpilih.
+        </p>
+        <div className="col cal-unsched">
+          {unscheduled.map((task) => (
+            <button
+              key={task.id}
+              type="button"
+              draggable
+              className="lr card cal-drag"
+              onDragStart={(event) => dragStart(event, task)}
+              onClick={() => moveTask(task.id, selectedUnix)}
+            >
+              <GripVertical className="dim" />
+              <span className="trunc">{task.title}</span>
+            </button>
+          ))}
+        </div>
+        <div className="note" style={{ marginTop: "auto", paddingTop: 10 }}>
+          Kalender hanya membaca data lokal: due date task dan rentang sprint.
+        </div>
+      </aside>
 
       {openTask ? (
         <TaskSheet task={openTask} onClose={() => setOpenId(null)} />

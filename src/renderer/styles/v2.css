@@ -1700,3 +1700,126 @@
   margin-left: -34px;
   margin-right: 12px;
 }
+
+/* calendar (mockup 06) */
+@layer components {
+  .cal {
+    display: grid;
+    grid-template-columns: 1fr 280px;
+    height: 100%;
+  }
+  .cap {
+    text-transform: capitalize;
+  }
+  .cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    flex: 1;
+    min-height: 0;
+    border-top: 1px solid var(--bd);
+  }
+  .cal-head {
+    padding: 8px 10px;
+    border-right: 1px solid var(--bd);
+    border-bottom: 1px solid var(--bd);
+  }
+  .cal-cell {
+    border-right: 1px solid var(--bd);
+    border-bottom: 1px solid var(--bd);
+    padding: 6px 7px;
+    min-width: 0;
+    overflow: hidden;
+    outline: none;
+  }
+  .cal-cell.wk {
+    background: oklch(1 0 0 / 1.5%);
+  }
+  .cal-cell.sel {
+    background: oklch(1 0 0 / 5%);
+  }
+  .cal-cell.drop {
+    background: var(--blue-bg);
+  }
+  .cal-num {
+    font-size: 12px;
+    font-weight: 650;
+    margin-bottom: 4px;
+  }
+  .cal-num.out {
+    color: var(--dim);
+  }
+  .cal-num .now {
+    background: var(--fg);
+    color: #111;
+    border-radius: 99px;
+    padding: 1px 7px;
+  }
+  .cal-ev {
+    display: block;
+    width: 100%;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 5px;
+    margin-bottom: 3px;
+    cursor: default;
+  }
+  .cal-ev.g {
+    background: var(--ok-bg);
+    color: var(--ok);
+  }
+  .cal-ev.a {
+    background: var(--amber-bg);
+    color: var(--amber);
+  }
+  .cal-ev.b {
+    background: var(--blue-bg);
+    color: var(--blue);
+  }
+  .cal-ev.n {
+    background: var(--sec);
+    color: var(--mut);
+  }
+  .cal-side {
+    border-left: 1px solid var(--bd);
+    padding: 16px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .cal-item {
+    padding: 9px 11px;
+    border-radius: 9px;
+  }
+  .cal-unsched {
+    gap: 6px;
+  }
+  .cal-drag {
+    border-radius: 9px;
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    cursor: grab;
+    flex: none;
+  }
+  .cal-agenda {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    border-top: 1px solid var(--bd);
+    padding: 8px 20px;
+  }
+  .cal-agenda-day {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--bd);
+    align-items: start;
+  }
+  .cal-agenda-day > button.eyebrow {
+    text-align: left;
+    padding-top: 9px;
+  }
+}
