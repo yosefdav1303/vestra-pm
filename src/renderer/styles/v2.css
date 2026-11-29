@@ -2525,3 +2525,116 @@
     color: var(--red);
   }
 }
+
+/* settings (mockup 17) */
+@layer components {
+  .set {
+    display: grid;
+    grid-template-columns: 210px 1fr;
+    height: 100%;
+  }
+  .set-nav {
+    border-right: 1px solid var(--bd);
+    padding: 14px 10px;
+    overflow-y: auto;
+  }
+  .set-nav button.ni {
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .set-main {
+    padding: 24px 32px;
+    display: grid;
+    grid-template-columns: 1fr 440px;
+    gap: 28px;
+    overflow-y: auto;
+    min-height: 0;
+    align-content: start;
+  }
+  .set-row {
+    min-height: 46px;
+    border-bottom: 1px solid var(--bd);
+  }
+  .sw {
+    width: 30px;
+    height: 17px;
+    flex: none;
+    border-radius: 99px;
+    background: var(--sec);
+    position: relative;
+    transition: background 0.15s;
+  }
+  .sw i {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 13px;
+    height: 13px;
+    border-radius: 99px;
+    background: #fff;
+    transition: left 0.15s;
+  }
+  .sw.on {
+    background: var(--ok);
+  }
+  .sw.on i {
+    left: 15px;
+  }
+  .set-tab {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: default;
+  }
+  .set-tab.on {
+    border-color: var(--bd2);
+  }
+  .set-stage {
+    height: 300px;
+    overflow: hidden;
+    border-radius: 12px;
+  }
+  .set-path {
+    overflow-wrap: anywhere;
+    text-align: right;
+    max-width: 60%;
+  }
+  .note.set-path {
+    text-align: left;
+    max-width: none;
+  }
+  .set-inp {
+    width: 260px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid var(--bd);
+    background: oklch(1 0 0 / 4%);
+    color: var(--fg);
+    font: inherit;
+    outline: none;
+  }
+  .set-inp:focus {
+    border-color: var(--bd2);
+  }
+  .chip.pick {
+    outline: 1px solid var(--bd2);
+    color: var(--fg);
+  }
+  .set-pre {
+    margin-top: 12px;
+    max-height: 120px;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 11px;
+    padding: 10px;
+    border-radius: 8px;
+    background: oklch(1 0 0 / 4%);
+  }
+}
