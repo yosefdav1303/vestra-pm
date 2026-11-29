@@ -205,9 +205,25 @@ export function BlockEditor({
   const pastRef = useRef<string[]>([]);
   const futureRef = useRef<string[]>([]);
 
+  // Semua mutasi membaca state terbaru lewat ref ini, bukan `blocks` dari
+  // render cycle — keystroke berikutnya bisa tiba sebelum parent selesai
+  // round-trip, dan membangun dari snapshot basi membatalkan konversi tipe
+  // (mis. hasil slash menu hilang lagi saat pengguna lanjut mengetik).
+  const committedRef = useRef<Block[]>(blocks);
+  // Nilai yang terakhir kita tulis ke parent. Render dengan value basi (state
+  // parent belum round-trip) tidak boleh menimpa state sinkron ini — hanya
+  // value yang BEDA dari tulisan terakhir berarti perubahan eksternal.
+  const lastWrittenRef = useRef(value);
+  if (value !== lastWrittenRef.current) {
+    committedRef.current = blocks;
+    lastWrittenRef.current = value;
+  }
+
   const commit = (next: Block[]) => {
     const serialized = serializeBlocks(next);
-    if (serialized === value) return;
+    if (serialized === serializeBlocks(committedRef.current)) return;
+    committedRef.current = next;
+    lastWrittenRef.current = serialized;
     pastRef.current.push(value);
     if (pastRef.current.length > 100) pastRef.current.shift();
     futureRef.current = [];
@@ -218,6 +234,8 @@ export function BlockEditor({
     const previous = pastRef.current.pop();
     if (previous === undefined) return;
     futureRef.current.push(value);
+    committedRef.current = parseBlocks(previous);
+    lastWrittenRef.current = previous;
     onChange(previous);
     setEditing(null);
     setSlashQuery(null);
@@ -227,6 +245,8 @@ export function BlockEditor({
     const nextValue = futureRef.current.pop();
     if (nextValue === undefined) return;
     pastRef.current.push(value);
+    committedRef.current = parseBlocks(nextValue);
+    lastWrittenRef.current = nextValue;
     onChange(nextValue);
     setEditing(null);
     setSlashQuery(null);
@@ -268,7 +288,7 @@ export function BlockEditor({
   };
 
   const applyEdit = (index: number, raw: string): Block[] => {
-    const next = blocks.map((block, i) =>
+    const next = committedRef.current.map((block, i) =>
       i === index ? { ...block, text: raw } : block,
     );
     const current = next[index];
@@ -290,10 +310,12 @@ export function BlockEditor({
     } else {
       setSlashQuery(null);
     }
-    const current = blocks[index];
+    const current = committedRef.current[index];
     const shortcut = current ? detectShortcut(current.type, raw) : null;
     if (shortcut) {
-      const next = blocks.map((block, i) => (i === index ? shortcut : block));
+      const next = committedRef.current.map((block, i) =>
+        i === index ? shortcut : block,
+      );
       if (shortcut.type === "divider") {
         // Divider tidak punya input — sisipkan blok teks baru di bawahnya dan
         // pindahkan fokus ke sana, ala Notion. Kalau tidak, editing menggantung
@@ -308,7 +330,7 @@ export function BlockEditor({
         setEditText(shortcut.text);
       }
     } else {
-      const next = blocks.map((block, i) =>
+      const next = committedRef.current.map((block, i) =>
         i === index ? { ...block, text: raw } : block,
       );
       commit(next);
@@ -337,9 +359,15 @@ export function BlockEditor({
       : editText;
     const converted: Block =
       item.type === "todo"
-        ? { type: "todo", text: remainder, checked: blocks[index]?.checked }
+        ? {
+            type: "todo",
+            text: remainder,
+            checked: committedRef.current[index]?.checked,
+          }
         : { type: item.type, text: remainder };
-    const next = blocks.map((block, i) => (i === index ? converted : block));
+    const next = committedRef.current.map((block, i) =>
+      i === index ? converted : block,
+    );
     commit(next);
     setSlashQuery(null);
     setEditText(remainder);
@@ -422,28 +450,41 @@ export function BlockEditor({
     setEditText("");
   };
 
-  const handleEditorKeyDown = (event: React.KeyboardEvent) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const undoRef = useRef(undo);
+  undoRef.current = undo;
+  const redoRef = useRef(redo);
+  redoRef.current = redo;
+
+  // Undo menutup mode edit (fokus hilang dari input) — handler harus tetap
+  // menangkap Ctrl+Z berikutnya, jadi dipasang di window dan hanya aktif bila
+  // fokus di dalam editor atau tidak di mana-mana (body).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      const active = document.activeElement;
+      const inside =
+        active !== null && containerRef.current?.contains(active) === true;
+      const nowhere = active === document.body || active === null;
+      if (!inside && !nowhere) return;
       event.preventDefault();
-      if (event.shiftKey) redo();
-      else undo();
-    } else if (
-      (event.ctrlKey || event.metaKey) &&
-      event.key.toLowerCase() === "y"
-    ) {
-      event.preventDefault();
-      redo();
-    }
-  };
+      if (key === "z" && event.shiftKey) redoRef.current();
+      else if (key === "z") undoRef.current();
+      else redoRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: keyboard shortcuts scoped to editor
     <div
+      ref={containerRef}
       className={cn(
         "rounded-md border border-input bg-transparent px-3 py-2",
         className,
       )}
-      onKeyDown={handleEditorKeyDown}
     >
       {blocks.map((block, index) => {
         const isEditing = editing === index;
@@ -482,6 +523,7 @@ export function BlockEditor({
               draggable
               onDragStart={(event) => {
                 dragFrom.current = index;
+                event.dataTransfer.setData("text/plain", String(index));
                 event.dataTransfer.effectAllowed = "move";
               }}
               onDragEnd={() => {

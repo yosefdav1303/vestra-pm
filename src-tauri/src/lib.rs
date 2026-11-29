@@ -782,9 +782,8 @@ fn create_note<R: Runtime>(
     body: String,
 ) -> Result<Note, String> {
     let title = title.trim().to_string();
-    let body = body.trim().to_string();
-    if title.is_empty() || body.is_empty() {
-        return Err("A note needs a title and body".to_string());
+    if title.is_empty() {
+        return Err("A note needs a title".to_string());
     }
 
     let (_, connection) = open_workspace_database(&app)?;
@@ -821,9 +820,8 @@ fn update_note<R: Runtime>(
     body: String,
 ) -> Result<Note, String> {
     let title = title.trim().to_string();
-    let body = body.trim().to_string();
-    if title.is_empty() || body.is_empty() {
-        return Err("A note needs a title and body".to_string());
+    if title.is_empty() {
+        return Err("A note needs a title".to_string());
     }
     let folder = if folder.trim().is_empty() {
         "Inbox".to_string()
