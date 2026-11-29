@@ -39,15 +39,27 @@ export function TimelinePage() {
     );
     return dayStart(monday);
   }, [offset]);
-  const rangeEnd = rangeStart + DAYS * DAY_SECS;
+  // Hari dihitung lewat kalender, bukan kelipatan 86.400 detik, supaya
+  // pergantian jam musim (DST) tidak menggeser kolom.
+  const dayAt = (index: number) => {
+    const base = new Date(rangeStart * 1000);
+    return new Date(
+      base.getFullYear(),
+      base.getMonth(),
+      base.getDate() + index,
+    );
+  };
+  const rangeEnd = dayStart(dayAt(DAYS));
   const today = dayStart();
 
   const position = (unix: number) =>
-    ((dayStart(new Date(unix * 1000)) - rangeStart) / (DAYS * DAY_SECS)) * 100;
+    (Math.round((dayStart(new Date(unix * 1000)) - rangeStart) / DAY_SECS) /
+      DAYS) *
+    100;
   const dayWidth = 100 / DAYS;
 
   const days = Array.from({ length: DAYS }, (_, index) => {
-    const date = new Date((rangeStart + index * DAY_SECS + 43_200) * 1000);
+    const date = dayAt(index);
     return { index, date, unix: dayStart(date) };
   });
 
@@ -113,7 +125,7 @@ export function TimelinePage() {
               <ChevronLeft className="size-3.5" />
             </Button>
             <span className="min-w-[150px] text-center text-[12px] font-bold">
-              {formatDay(rangeStart)} – {formatDay(rangeEnd - DAY_SECS)}
+              {formatDay(rangeStart)} – {formatDay(dayStart(dayAt(DAYS - 1)))}
             </span>
             <Button
               variant="outline"
