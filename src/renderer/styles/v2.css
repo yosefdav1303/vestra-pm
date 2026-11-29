@@ -1327,3 +1327,68 @@
     flex: none;
   }
 }
+
+/* tasks (mockup 03) */
+@layer components {
+  .db-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 24px;
+  }
+  .db-foot {
+    height: 38px;
+    flex: none;
+    border-top: 1px solid var(--bd);
+    padding: 0 24px;
+    font-size: 12px;
+    color: var(--mut);
+  }
+  table.db td.grp {
+    background: oklch(1 0 0 / 3%);
+    font-weight: 650;
+  }
+  table.db tr.sel td {
+    background: oklch(1 0 0 / 4%);
+  }
+  table.db td button.row,
+  table.db th button {
+    color: inherit;
+    font: inherit;
+    cursor: default;
+  }
+  table.db th button {
+    display: inline-flex;
+  }
+  .cb.done.pick {
+    background: var(--fg);
+    border-color: var(--fg);
+    color: #111;
+  }
+  .chip.status {
+    position: relative;
+    padding-right: 6px;
+  }
+  .chip.status select {
+    appearance: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    outline: none;
+    cursor: default;
+  }
+  .chip.status select option {
+    background: var(--card);
+    color: var(--fg);
+  }
+}
+
+@layer components {
+  table.db th svg {
+    display: inline-block;
+  }
+  .chip.status select {
+    field-sizing: content;
+    max-width: 96px;
+  }
+}

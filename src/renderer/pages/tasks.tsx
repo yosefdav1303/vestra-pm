@@ -1,41 +1,96 @@
-import { ArrowDownUp, Plus, Search } from "lucide-react";
-import { useMemo, useState } from "react";
-import { PageHeader } from "@/renderer/components/app/page-header";
-import { DueBadge } from "@/renderer/components/app/task-row";
-import { TaskSheet } from "@/renderer/components/app/task-sheet";
-import { Button } from "@/renderer/components/ui/button";
-import { Input } from "@/renderer/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/renderer/components/ui/select";
+  ArrowUpDown,
+  Calendar,
+  CalendarDays,
+  ChartGantt,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleDot,
+  Flag,
+  Gauge,
+  Hash,
+  List,
+  ListFilter,
+  Plus,
+  Repeat,
+  Rows3,
+  Settings2,
+  SquareKanban,
+  Table2,
+  Type,
+  User,
+} from "lucide-react";
+import { type FormEvent, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { TaskSheet } from "@/renderer/components/app/task-sheet";
+import { Crumbs } from "@/renderer/components/app/topbar";
+import { Due, PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
-import { useSetTaskStatus, useTasks } from "@/renderer/hooks/use-tasks";
+import {
+  useArchiveTask,
+  useCreateTask,
+  useSetTaskSprint,
+  useSetTaskStatus,
+  useTasks,
+} from "@/renderer/hooks/use-tasks";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
+import { dayStart } from "@/renderer/lib/planning";
 import {
   ALLOWED_STATUS,
   PRIORITY_RANK,
-  priorityClass,
-  STATUS_DOT,
   STATUS_LABEL,
 } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
-import { useUiStore } from "@/renderer/stores/ui-store";
 
 type SortKey = "due" | "priority" | "updated" | "title";
+type StatusFilter = "open" | "all" | "done";
+type GroupKey = "project" | "status" | "none";
+type View = "table" | "list";
+type Column =
+  | "id"
+  | "status"
+  | "priority"
+  | "due"
+  | "owner"
+  | "estimate"
+  | "sprint";
 
-const SORT_LABEL: Record<SortKey, string> = {
-  due: "Jatuh tempo",
-  priority: "Prioritas",
-  updated: "Terakhir diubah",
-  title: "Judul",
-};
-
+const SORTS: Array<[SortKey, string]> = [
+  ["due", "Due date"],
+  ["priority", "Prioritas"],
+  ["updated", "Terakhir diubah"],
+  ["title", "Judul"],
+];
+const FILTERS: Array<[StatusFilter, string]> = [
+  ["open", "belum selesai"],
+  ["all", "semua"],
+  ["done", "selesai"],
+];
+const GROUPS: Array<[GroupKey, string]> = [
+  ["project", "Project"],
+  ["status", "Status"],
+  ["none", "tidak ada"],
+];
+const COLUMNS: Array<[Column, string]> = [
+  ["id", "ID"],
+  ["status", "Status"],
+  ["priority", "Prioritas"],
+  ["due", "Due"],
+  ["owner", "Owner"],
+  ["estimate", "Estimasi"],
+  ["sprint", "Sprint"],
+];
 const STATUS_ORDER: TaskStatus[] = ["in_progress", "todo", "blocked", "done"];
+
+function next<T>(list: Array<[T, string]>, value: T): T {
+  const index = list.findIndex(([key]) => key === value);
+  return list[(index + 1) % list.length][0];
+}
+function label<T>(list: Array<[T, string]>, value: T): string {
+  return list.find(([key]) => key === value)?.[1] ?? "";
+}
 
 function compare(sort: SortKey) {
   return (a: Task, b: Task) => {
@@ -56,19 +111,31 @@ function compare(sort: SortKey) {
   };
 }
 
+export function taskCode(task: Task): string {
+  return task.requirement || `TSK-${String(task.id).padStart(3, "0")}`;
+}
+
 export function TasksPage() {
   const tasks = useTasks();
   const projects = useProjects();
   const sprints = useSprints();
   const setStatus = useSetTaskStatus();
-  const openQuickAdd = useUiStore((state) => state.openQuickAdd);
+  const setSprint = useSetTaskSprint();
+  const archive = useArchiveTask();
+  const createTask = useCreateTask();
+  const navigate = useNavigate();
 
-  const [term, setTerm] = useState("");
-  const [status, setStatus_] = useState<"open" | "all" | TaskStatus>("open");
-  const [project, setProject] = useState("all");
+  const [view, setView] = useState<View>("table");
+  const [filter, setFilter] = useState<StatusFilter>("open");
   const [sort, setSort] = useState<SortKey>("due");
-  const [grouped, setGrouped] = useState(false);
+  const [groupBy, setGroupBy] = useState<GroupKey>("project");
+  const [hiddenColumns, setHiddenColumns] = useState<Column[]>([]);
+  const [columnMenu, setColumnMenu] = useState(false);
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [openId, setOpenId] = useState<number | null>(null);
+  const [addingIn, setAddingIn] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
 
   const projectName = useMemo(
     () => new Map((projects.data ?? []).map((item) => [item.id, item.name])),
@@ -79,267 +146,548 @@ export function TasksPage() {
     [sprints.data],
   );
 
-  const rows = useMemo(() => {
-    const needle = term.trim().toLowerCase();
-    return (tasks.data ?? [])
-      .filter((task) => task.status !== "cancelled")
-      .filter((task) =>
-        status === "all"
-          ? true
-          : status === "open"
-            ? task.status !== "done"
-            : task.status === status,
-      )
-      .filter((task) =>
-        project === "all"
-          ? true
-          : project === "none"
-            ? task.projectId === null
-            : task.projectId === Number(project),
-      )
-      .filter((task) =>
-        needle
-          ? `${task.title} ${task.description} ${task.owner}`
-              .toLowerCase()
-              .includes(needle)
-          : true,
-      )
-      .sort(compare(sort));
-  }, [tasks.data, term, status, project, sort]);
+  const live = (tasks.data ?? []).filter((task) => task.status !== "cancelled");
+  const rows = live
+    .filter((task) =>
+      filter === "all"
+        ? true
+        : filter === "done"
+          ? task.status === "done"
+          : task.status !== "done",
+    )
+    .sort(compare(sort));
 
-  const groups = grouped
-    ? STATUS_ORDER.map((key) => ({
-        key,
-        label: STATUS_LABEL[key],
-        items: rows.filter((task) => task.status === key),
-      })).filter((group) => group.items.length > 0)
-    : [{ key: "all", label: "", items: rows }];
+  const groups = useMemo(() => {
+    const out: Array<{
+      key: string;
+      name: string;
+      projectId: number | null;
+      items: Task[];
+    }> = [];
+    const push = (key: string, name: string, projectId: number | null) => {
+      const items = rows.filter((task) =>
+        groupBy === "project"
+          ? (task.projectId ?? null) === projectId
+          : groupBy === "status"
+            ? task.status === key
+            : true,
+      );
+      if (items.length > 0 || groupBy === "none")
+        out.push({ key, name, projectId, items });
+    };
+    if (groupBy === "project") {
+      for (const project of projects.data ?? [])
+        push(`p${project.id}`, project.name, project.id);
+      push("p0", "Tanpa project", null);
+    } else if (groupBy === "status") {
+      for (const status of STATUS_ORDER)
+        push(status, STATUS_LABEL[status], null);
+    } else {
+      push("all", "Semua task", null);
+    }
+    return out;
+  }, [rows, groupBy, projects.data]);
+
+  const show = (column: Column) =>
+    view === "table" && !hiddenColumns.includes(column);
+  const columnCount = 3 + COLUMNS.filter(([id]) => show(id)).length;
+  const start = dayStart();
+  const openEstimate = live
+    .filter((task) => task.status !== "done")
+    .reduce((sum, task) => sum + (Number.parseFloat(task.estimate) || 0), 0);
+  const lateCount = live.filter(
+    (task) =>
+      task.status !== "done" && task.dueDate !== null && task.dueDate < start,
+  ).length;
+  const picked = live.filter((task) => selected.has(task.id));
+
+  const toggleSelected = (id: number) =>
+    setSelected((value) => {
+      const copy = new Set(value);
+      if (copy.has(id)) copy.delete(id);
+      else copy.add(id);
+      return copy;
+    });
+  const toggleGroup = (key: string) =>
+    setClosed((value) => {
+      const copy = new Set(value);
+      if (copy.has(key)) copy.delete(key);
+      else copy.add(key);
+      return copy;
+    });
+
+  const onAdd = (event: FormEvent, projectId: number | null) => {
+    event.preventDefault();
+    const text = title.trim();
+    if (!text) return;
+    createTask.mutate(
+      {
+        title: text,
+        description: "",
+        priority: "medium",
+        projectId,
+        sprintId: null,
+      },
+      { onSuccess: () => setTitle("") },
+    );
+  };
+
+  const bulkStatus = (status: TaskStatus) => {
+    for (const task of picked) {
+      if (ALLOWED_STATUS[task.status].includes(status))
+        setStatus.mutate({ id: task.id, nextStatus: status });
+    }
+  };
+  const bulkSprint = (value: string) => {
+    for (const task of picked)
+      setSprint.mutate({
+        id: task.id,
+        sprintId: value === "none" ? null : Number(value),
+      });
+  };
+  const bulkArchive = () => {
+    for (const task of picked) archive.mutate(task.id);
+    setSelected(new Set());
+  };
 
   const openTask = (tasks.data ?? []).find((task) => task.id === openId);
-  const total = (tasks.data ?? []).filter(
-    (task) => task.status !== "cancelled",
-  ).length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
-      <PageHeader
-        eyebrow="Kerja"
-        title="Tasks"
-        description={`${rows.length} dari ${total} task. Scrum, Calendar, dan Timeline menampilkan data yang sama.`}
-        actions={
-          <Button
-            size="sm"
-            className="h-8 text-[10.5px]"
-            onClick={() => openQuickAdd("task")}
-          >
-            <Plus className="size-3.5" /> Task baru
-          </Button>
-        }
-      />
-
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={term}
-            onChange={(event) => setTerm(event.target.value)}
-            placeholder="Cari judul, deskripsi, atau owner…"
-            aria-label="Cari task"
-            className="h-8 pl-8 text-[11.5px]"
-          />
+    <div className="col" style={{ height: "100%" }}>
+      <Crumbs items={["Kerja", "Tasks"]} />
+      <div style={{ padding: "18px 24px 0" }}>
+        <div className="row">
+          <h1 className="h1" style={{ fontSize: 22 }}>
+            Tasks
+          </h1>
+          <span className="mut">
+            {live.length} task · {projects.data?.length ?? 0} project
+          </span>
         </div>
-        <Select
-          value={status}
-          onValueChange={(value) => setStatus_(value as typeof status)}
-        >
-          <SelectTrigger
-            aria-label="Filter status"
-            className="h-8 w-[140px] text-[11.5px]"
+        <div className="tabs" style={{ marginTop: 10 }}>
+          <button
+            type="button"
+            className={cn("tab", view === "table" && "on")}
+            onClick={() => setView("table")}
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="open">Belum selesai</SelectItem>
-            <SelectItem value="all">Semua status</SelectItem>
-            {STATUS_ORDER.map((key) => (
-              <SelectItem key={key} value={key}>
-                {STATUS_LABEL[key]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={project} onValueChange={setProject}>
-          <SelectTrigger
-            aria-label="Filter project"
-            className="h-8 w-[160px] text-[11.5px]"
+            <Table2 />
+            Tabel
+          </button>
+          <button
+            type="button"
+            className="tab"
+            onClick={() => navigate("/scrum")}
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Semua project</SelectItem>
-            <SelectItem value="none">Tanpa project</SelectItem>
-            {(projects.data ?? []).map((item) => (
-              <SelectItem key={item.id} value={String(item.id)}>
-                {item.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={sort}
-          onValueChange={(value) => setSort(value as SortKey)}
-        >
-          <SelectTrigger
-            aria-label="Urutkan"
-            className="h-8 w-[160px] text-[11.5px]"
+            <SquareKanban />
+            Board
+          </button>
+          <button
+            type="button"
+            className="tab"
+            onClick={() => navigate("/calendar")}
           >
-            <ArrowDownUp className="size-3.5 text-muted-foreground" />
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {(Object.keys(SORT_LABEL) as SortKey[]).map((key) => (
-              <SelectItem key={key} value={key}>
-                {SORT_LABEL[key]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button
-          variant={grouped ? "default" : "outline"}
-          size="sm"
-          className="h-8 text-[10.5px]"
-          aria-pressed={grouped}
-          onClick={() => setGrouped((value) => !value)}
-        >
-          Kelompokkan status
-        </Button>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border/70">
-        <table className="w-full min-w-[760px] border-collapse text-left text-[12px]">
-          <thead className="sticky top-0 z-10 bg-[#111113] text-[9.5px] uppercase tracking-[0.1em] text-muted-foreground">
-            <tr>
-              <th className="px-3 py-2 font-bold">Task</th>
-              <th className="w-[150px] px-3 py-2 font-bold">Status</th>
-              <th className="w-[90px] px-3 py-2 font-bold">Prioritas</th>
-              <th className="w-[150px] px-3 py-2 font-bold">Project</th>
-              <th className="w-[130px] px-3 py-2 font-bold">Sprint</th>
-              <th className="w-[110px] px-3 py-2 font-bold">Owner</th>
-              <th className="w-[90px] px-3 py-2 font-bold">Tempo</th>
-            </tr>
-          </thead>
-          {groups.map((group) => (
-            <tbody key={group.key}>
-              {group.label ? (
-                <tr>
-                  <td
-                    colSpan={7}
-                    className="border-t border-border/60 bg-card/40 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground"
-                  >
-                    {group.label} · {group.items.length}
-                  </td>
-                </tr>
-              ) : null}
-              {group.items.map((task) => (
-                <tr
-                  key={task.id}
-                  className="border-t border-border/50 hover:bg-secondary/40"
-                >
-                  <td className="px-3 py-1.5">
+            <CalendarDays />
+            Kalender
+          </button>
+          <button
+            type="button"
+            className="tab"
+            onClick={() => navigate("/timeline")}
+          >
+            <ChartGantt />
+            Timeline
+          </button>
+          <button
+            type="button"
+            className={cn("tab", view === "list" && "on")}
+            onClick={() => setView("list")}
+          >
+            <List />
+            Daftar
+          </button>
+          <span className="sp row" style={{ paddingBottom: 5 }}>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setFilter(next(FILTERS, filter))}
+            >
+              <ListFilter />
+              Status: {label(FILTERS, filter)}
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setSort(next(SORTS, sort))}
+            >
+              <ArrowUpDown />
+              {label(SORTS, sort)}
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setGroupBy(next(GROUPS, groupBy))}
+            >
+              <Rows3 />
+              Grup: {label(GROUPS, groupBy)}
+            </button>
+            <span className="rel">
+              <button
+                type="button"
+                className="btn g sm"
+                aria-expanded={columnMenu}
+                onClick={() => setColumnMenu((value) => !value)}
+              >
+                <Settings2 />
+                Properti
+              </button>
+              {columnMenu ? (
+                <div className="pop menu-pop">
+                  {COLUMNS.map(([id, name]) => (
                     <button
+                      key={id}
                       type="button"
-                      onClick={() => setOpenId(task.id)}
-                      className={cn(
-                        "block max-w-[420px] truncate text-left font-semibold hover:underline",
-                        task.status === "done" &&
-                          "text-muted-foreground line-through",
-                      )}
-                    >
-                      {task.title}
-                    </button>
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <Select
-                      value={task.status}
-                      onValueChange={(value) =>
-                        setStatus.mutate({
-                          id: task.id,
-                          nextStatus: value as TaskStatus,
-                        })
+                      className="mi"
+                      onClick={() =>
+                        setHiddenColumns((value) =>
+                          value.includes(id)
+                            ? value.filter((item) => item !== id)
+                            : [...value, id],
+                        )
                       }
                     >
-                      <SelectTrigger
-                        aria-label={`Status ${task.title}`}
-                        className="h-7 w-full text-[11px]"
+                      <span
+                        className={cn(
+                          "cb",
+                          !hiddenColumns.includes(id) && "done",
+                        )}
+                      />
+                      <span className="grow">{name}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </span>
+          </span>
+        </div>
+      </div>
+
+      <div className="db-wrap">
+        <table className="db">
+          <thead>
+            <tr>
+              <th style={{ width: 34 }} />
+              {show("id") ? (
+                <th style={{ width: 84 }}>
+                  <Hash />
+                  ID
+                </th>
+              ) : null}
+              <th>
+                <Type />
+                Task
+              </th>
+              {show("status") ? (
+                <th>
+                  <CircleDot />
+                  Status
+                </th>
+              ) : null}
+              {show("priority") ? (
+                <th>
+                  <Flag />
+                  Prioritas
+                </th>
+              ) : null}
+              {show("due") ? (
+                <th>
+                  <Calendar />
+                  Due
+                </th>
+              ) : null}
+              {show("owner") ? (
+                <th>
+                  <User />
+                  Owner
+                </th>
+              ) : null}
+              {show("estimate") ? (
+                <th>
+                  <Gauge />
+                  Estimasi
+                </th>
+              ) : null}
+              {show("sprint") ? (
+                <th>
+                  <Repeat />
+                  Sprint
+                </th>
+              ) : null}
+              <th style={{ width: 40 }}>
+                <button
+                  type="button"
+                  aria-label="Task baru"
+                  onClick={() => setAddingIn(groups[0]?.key ?? null)}
+                >
+                  <Plus />
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((group) => (
+              <GroupRows key={group.key}>
+                {groupBy !== "none" ? (
+                  <tr>
+                    <td colSpan={columnCount} className="grp">
+                      <button
+                        type="button"
+                        className="row"
+                        aria-expanded={!closed.has(group.key)}
+                        onClick={() => toggleGroup(group.key)}
                       >
-                        <span
-                          className={cn(
-                            "size-1.5 shrink-0 rounded-full",
-                            STATUS_DOT[task.status],
-                          )}
-                        />
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent position="popper">
-                        <SelectItem value={task.status}>
-                          {STATUS_LABEL[task.status]}
-                        </SelectItem>
-                        {ALLOWED_STATUS[task.status]
-                          .filter((next) => next !== "cancelled")
-                          .map((next) => (
-                            <SelectItem key={next} value={next}>
-                              {STATUS_LABEL[next]}
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <span
-                      className={cn(
-                        "rounded-full px-1.5 py-0.5 text-[9.5px] font-bold",
-                        priorityClass(task.priority),
+                        {closed.has(group.key) ? (
+                          <ChevronRight />
+                        ) : (
+                          <ChevronDown />
+                        )}
+                        {group.name}
+                        <span className="dim" style={{ fontWeight: 500 }}>
+                          {group.items.length}
+                        </span>
+                      </button>
+                    </td>
+                  </tr>
+                ) : null}
+                {closed.has(group.key)
+                  ? null
+                  : group.items.map((task) => {
+                      const on = selected.has(task.id);
+                      const allowed = ALLOWED_STATUS[task.status];
+                      return (
+                        <tr key={task.id} className={cn(on && "sel")}>
+                          <td>
+                            <button
+                              type="button"
+                              className={cn("cb", on && "done pick")}
+                              aria-label={`Pilih ${task.title}`}
+                              aria-pressed={on}
+                              onClick={() => toggleSelected(task.id)}
+                            >
+                              {on ? <Check /> : null}
+                            </button>
+                          </td>
+                          {show("id") ? (
+                            <td className="dim">{taskCode(task)}</td>
+                          ) : null}
+                          <td style={{ fontWeight: 600 }}>
+                            <button
+                              type="button"
+                              className={cn(
+                                "tl trunc",
+                                task.status === "done" && "strike mut",
+                              )}
+                              onClick={() => setOpenId(task.id)}
+                            >
+                              {task.title}
+                            </button>
+                          </td>
+                          {show("status") ? (
+                            <td>
+                              <span
+                                className={cn(
+                                  "chip status",
+                                  STATUS_TONE[task.status],
+                                )}
+                              >
+                                <i
+                                  className={cn(
+                                    "dot",
+                                    STATUS_TONE[task.status],
+                                  )}
+                                />
+                                <select
+                                  aria-label={`Status ${task.title}`}
+                                  value={task.status}
+                                  onChange={(event) =>
+                                    setStatus.mutate({
+                                      id: task.id,
+                                      nextStatus: event.target
+                                        .value as TaskStatus,
+                                    })
+                                  }
+                                >
+                                  <option value={task.status}>
+                                    {STATUS_LABEL[task.status]}
+                                  </option>
+                                  {allowed
+                                    .filter((item) => item !== "cancelled")
+                                    .map((item) => (
+                                      <option key={item} value={item}>
+                                        {STATUS_LABEL[item]}
+                                      </option>
+                                    ))}
+                                </select>
+                              </span>
+                            </td>
+                          ) : null}
+                          {show("priority") ? (
+                            <td>
+                              <span
+                                className={cn(
+                                  "chip",
+                                  PRIORITY_CHIP[task.priority],
+                                )}
+                              >
+                                {task.priority}
+                              </span>
+                            </td>
+                          ) : null}
+                          {show("due") ? (
+                            <td>
+                              {task.dueDate === null ? (
+                                <span className="mut">—</span>
+                              ) : (
+                                <Due task={task} />
+                              )}
+                            </td>
+                          ) : null}
+                          {show("owner") ? (
+                            <td>
+                              <span className="row" style={{ gap: 6 }}>
+                                {task.owner ? (
+                                  <>
+                                    <span className="av">
+                                      {task.owner[0].toUpperCase()}
+                                    </span>
+                                    {task.owner}
+                                  </>
+                                ) : (
+                                  <span className="dim">—</span>
+                                )}
+                              </span>
+                            </td>
+                          ) : null}
+                          {show("estimate") ? (
+                            <td className="mut">
+                              {task.estimate ? `${task.estimate} poin` : "—"}
+                            </td>
+                          ) : null}
+                          {show("sprint") ? (
+                            <td className="mut">
+                              {task.sprintId
+                                ? (sprintName.get(task.sprintId) ?? "—")
+                                : task.projectId
+                                  ? "Backlog"
+                                  : "—"}
+                            </td>
+                          ) : null}
+                          <td>
+                            {view === "list" && task.projectId ? (
+                              <span className="note">
+                                {projectName.get(task.projectId)}
+                              </span>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                {closed.has(group.key) || groupBy === "status" ? null : (
+                  <tr>
+                    <td colSpan={columnCount} className="dim">
+                      {addingIn === group.key ? (
+                        <form
+                          className="row"
+                          onSubmit={(event) => onAdd(event, group.projectId)}
+                        >
+                          <Plus />
+                          <input
+                            // biome-ignore lint/a11y/noAutofocus: baris ini dibuka untuk langsung mengetik
+                            autoFocus
+                            className="inp grow"
+                            value={title}
+                            aria-label={`Task baru di ${group.name}`}
+                            placeholder="Judul task, lalu Enter"
+                            onChange={(event) => setTitle(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Escape") setAddingIn(null);
+                            }}
+                            onBlur={() => {
+                              if (!title.trim()) setAddingIn(null);
+                            }}
+                          />
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          className="row"
+                          onClick={() => {
+                            setTitle("");
+                            setAddingIn(group.key);
+                          }}
+                        >
+                          <Plus />
+                          Task baru
+                        </button>
                       )}
-                    >
-                      {task.priority}
-                    </span>
-                  </td>
-                  <td className="max-w-[150px] truncate px-3 py-1.5 text-muted-foreground">
-                    {task.projectId
-                      ? (projectName.get(task.projectId) ?? "—")
-                      : "—"}
-                  </td>
-                  <td className="max-w-[130px] truncate px-3 py-1.5 text-muted-foreground">
-                    {task.sprintId
-                      ? (sprintName.get(task.sprintId) ?? "—")
-                      : "—"}
-                  </td>
-                  <td className="max-w-[110px] truncate px-3 py-1.5 text-muted-foreground">
-                    {task.owner || "—"}
-                  </td>
-                  <td className="px-3 py-1.5">
-                    {task.dueDate === null ? (
-                      <span className="text-muted-foreground">—</span>
-                    ) : (
-                      <DueBadge task={task} />
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          ))}
+                    </td>
+                  </tr>
+                )}
+              </GroupRows>
+            ))}
+          </tbody>
         </table>
         {tasks.isPending ? (
-          <p className="px-3 py-10 text-center text-[11.5px] text-muted-foreground">
+          <p className="note" style={{ padding: 12 }}>
             Memuat task…
           </p>
-        ) : rows.length === 0 ? (
-          <p className="px-3 py-10 text-center text-[11.5px] text-muted-foreground">
-            {total === 0
-              ? "Belum ada task. Buat yang pertama lewat Task baru."
-              : "Tidak ada task yang cocok dengan filter ini."}
-          </p>
         ) : null}
+      </div>
+
+      <div className="row db-foot">
+        {picked.length > 0 ? (
+          <>
+            <span>{picked.length} dipilih</span>
+            <select
+              className="btn sm"
+              aria-label="Ubah status"
+              value=""
+              onChange={(event) => bulkStatus(event.target.value as TaskStatus)}
+            >
+              <option value="" disabled>
+                Ubah status
+              </option>
+              {STATUS_ORDER.map((status) => (
+                <option key={status} value={status}>
+                  {STATUS_LABEL[status]}
+                </option>
+              ))}
+            </select>
+            <select
+              className="btn sm"
+              aria-label="Pindah sprint"
+              value=""
+              onChange={(event) => bulkSprint(event.target.value)}
+            >
+              <option value="" disabled>
+                Pindah sprint
+              </option>
+              <option value="none">Backlog</option>
+              {sprints.data?.map((sprint) => (
+                <option key={sprint.id} value={sprint.id}>
+                  {sprint.name}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="btn sm" onClick={bulkArchive}>
+              Arsipkan
+            </button>
+          </>
+        ) : (
+          <span>Centang task untuk aksi massal</span>
+        )}
+        <span className="sp">
+          Estimasi terbuka: {openEstimate} poin · Terlambat: {lateCount}
+        </span>
       </div>
 
       {openTask ? (
@@ -347,4 +695,8 @@ export function TasksPage() {
       ) : null}
     </div>
   );
+}
+
+function GroupRows({ children }: { children: React.ReactNode }) {
+  return <>{children}</>;
 }
