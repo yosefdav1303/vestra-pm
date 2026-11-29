@@ -910,3 +910,75 @@
     opacity: 0.5;
   }
 }
+
+/* command palette (mockup 18) */
+@layer components {
+  .palette {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+  }
+  .palette .scrim {
+    width: 100%;
+    cursor: default;
+  }
+  .palette-pop {
+    position: absolute;
+    left: 50%;
+    top: 134px;
+    transform: translateX(-50%);
+    width: 640px;
+    max-width: calc(100vw - 32px);
+    overflow: hidden;
+  }
+  .palette-in {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 50px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--bd);
+  }
+  .palette-in input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    outline: none;
+    font-size: 15px;
+    color: var(--fg);
+  }
+  .palette-in input::placeholder {
+    color: var(--dim);
+  }
+  .palette-in .chip {
+    margin-left: -5px;
+  }
+  .chip.off {
+    background: transparent;
+  }
+  .palette-list {
+    padding: 6px;
+    max-height: 420px;
+    overflow-y: auto;
+  }
+  .palette-list .eyebrow {
+    padding: 10px 10px 4px;
+  }
+  .palette-list .eyebrow:first-child {
+    padding-top: 8px;
+  }
+  button.mi {
+    width: 100%;
+    text-align: left;
+    cursor: default;
+  }
+  .palette-foot {
+    height: 36px;
+    padding: 0 14px;
+    border-top: 1px solid var(--bd);
+    gap: 12px;
+  }
+  .palette-foot .row {
+    gap: 5px;
+  }
+}
