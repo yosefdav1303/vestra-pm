@@ -1062,11 +1062,22 @@ fn restore_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, Str
 /// Hapus permanen. Hanya berlaku untuk note yang sudah ada di Sampah.
 #[tauri::command]
 fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
-    let (_, connection) = open_workspace_database(&app)?;
-    connection
+    let (_, mut connection) = open_workspace_database(&app)?;
+    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let trashed: bool = transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL)",
+            params![note_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if !trashed {
+        return Err("Only notes in the trash can be deleted permanently".to_string());
+    }
+    transaction
         .execute("UPDATE notes SET parent_id = NULL WHERE parent_id = ?1", params![note_id])
         .map_err(|error| error.to_string())?;
-    let changed = connection
+    let changed = transaction
         .execute(
             "DELETE FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL",
             params![note_id],
@@ -1075,6 +1086,7 @@ fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String>
     if changed == 0 {
         return Err("Only notes in the trash can be deleted permanently".to_string());
     }
+    transaction.commit().map_err(|error| error.to_string())?;
     Ok(())
 }
 
