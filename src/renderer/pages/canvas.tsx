@@ -3,6 +3,7 @@ import {
   CheckSquare,
   Circle,
   Diamond,
+  Eraser,
   Frame,
   Link2,
   Loader2,
@@ -30,7 +31,7 @@ import type { CanvasItem, Task } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
 
 type Camera = { x: number; y: number; zoom: number };
-type Tool = "select" | "link" | "task" | "pen" | "shape";
+type Tool = "select" | "link" | "task" | "pen" | "shape" | "eraser";
 type ShapeKind = "rect" | "ellipse" | "diamond" | "arrow";
 
 // Sticky pastel ala mockup v-edgeless: kertas terang dengan teks gelap.
@@ -101,6 +102,8 @@ export function CanvasPage() {
     null,
   );
   const penRef = useRef<Array<[number, number]> | null>(null);
+  const erasingRef = useRef(false);
+  const erasedRef = useRef<Set<number>>(new Set());
   const [dragOffsets, setDragOffsets] = useState<
     Record<number, { x: number; y: number }>
   >({});
@@ -254,9 +257,25 @@ export function CanvasPage() {
     updateItem.mutate({ id: item.id, input: merged });
   };
 
+  // Hapus item di titik pointer — dipakai saat klik maupun drag erase.
+  const eraseAt = (clientX: number, clientY: number) => {
+    const hit = document.elementFromPoint(clientX, clientY);
+    const host = hit?.closest("[data-canvas-item]");
+    if (!host) return;
+    const id = Number(host.getAttribute("data-canvas-item"));
+    if (!id || erasedRef.current.has(id)) return;
+    erasedRef.current.add(id);
+    deleteItem.mutate(id);
+  };
+
   const onItemPointerDown = (event: React.PointerEvent, item: CanvasItem) => {
     if (item.kind === "connector") return;
     event.stopPropagation();
+    if (tool === "eraser") {
+      eraseAt(event.clientX, event.clientY);
+      erasingRef.current = true;
+      return;
+    }
     if (tool === "pen") {
       beginStroke(event);
       return;
@@ -316,6 +335,13 @@ export function CanvasPage() {
     if (editingId !== null) commitEditing();
     setSelectedId(null);
     if (tool === "link") setLinkFromId(null);
+    if (tool === "eraser") {
+      erasedRef.current = new Set();
+      erasingRef.current = true;
+      eraseAt(event.clientX, event.clientY);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     if (tool === "pen") {
       beginStroke(event);
       return;
@@ -333,6 +359,10 @@ export function CanvasPage() {
   };
 
   const onPointerMove = (event: React.PointerEvent) => {
+    if (erasingRef.current && tool === "eraser") {
+      eraseAt(event.clientX, event.clientY);
+      return;
+    }
     if (penRef.current) {
       const rect = viewportRef.current?.getBoundingClientRect();
       if (!rect) return;
@@ -371,6 +401,11 @@ export function CanvasPage() {
   };
 
   const onPointerUp = (event: React.PointerEvent) => {
+    if (erasingRef.current) {
+      erasingRef.current = false;
+      erasedRef.current = new Set();
+      return;
+    }
     if (penRef.current) {
       const points = penRef.current;
       penRef.current = null;
@@ -597,7 +632,8 @@ export function CanvasPage() {
       (id === "link" && tool === "link") ||
       (id === "task" && tool === "task") ||
       (id === "pen" && tool === "pen") ||
-      (id === "shape" && tool === "shape");
+      (id === "shape" && tool === "shape") ||
+      (id === "eraser" && tool === "eraser");
     return (
       <button
         type="button"
@@ -627,7 +663,9 @@ export function CanvasPage() {
         ref={viewportRef}
         className={cn(
           "relative min-h-0 flex-1 touch-none select-none overflow-hidden rounded-xl border border-border/70 bg-[#0d0d10]",
-          tool === "link" ? "cursor-crosshair" : "cursor-default",
+          tool === "link" || tool === "eraser"
+            ? "cursor-crosshair"
+            : "cursor-default",
         )}
         style={{
           backgroundImage:
@@ -713,6 +751,11 @@ export function CanvasPage() {
             "Gambar bebas (pen)",
           )}
           {toolButton("shape", <Square className="size-4" />, "Tambah shape")}
+          {toolButton(
+            "eraser",
+            <Eraser className="size-4" />,
+            "Penghapus — klik atau seret melewati item untuk menghapus",
+          )}
           {toolButton("link", <Link2 className="size-4" />, "Hubungkan")}
           <span className="mx-1 h-px bg-border/70" />
           <button
