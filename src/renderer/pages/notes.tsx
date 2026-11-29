@@ -217,6 +217,23 @@ export function NotesPage() {
     await persist(draft, versionRef.current);
   };
 
+  const openLinkedNote = (title: string) => {
+    const target = (notes.data ?? []).find(
+      (note) => note.title.toLowerCase() === title.toLowerCase(),
+    );
+    if (target) select(target);
+  };
+
+  // Backlinks ala Notion: note lain yang me-[[link]] ke note aktif.
+  const backlinks = useMemo(() => {
+    if (!draft?.id || !draft.title.trim()) return [];
+    const needle = `[[${draft.title.trim().toLowerCase()}]]`;
+    return (notes.data ?? []).filter(
+      (note) =>
+        note.id !== draft.id && note.body.toLowerCase().includes(needle),
+    );
+  }, [draft?.id, draft?.title, notes.data]);
+
   const addNote = async () => {
     if (!draft) return;
     const body = draft.body.trim();
@@ -486,12 +503,34 @@ export function NotesPage() {
 
               <div className="min-h-0 flex-1 overflow-y-auto rounded-[9px] border border-border/70 bg-background/60">
                 <BlockEditor
+                  key={draft.id}
                   value={draft.body}
                   onChange={(body) => edit({ ...draft, body })}
                   placeholder="Tulis konteks, keputusan, atau observasi…"
                   className="min-h-[260px] border-0"
+                  onOpenLink={openLinkedNote}
                 />
               </div>
+
+              {backlinks.length > 0 ? (
+                <div className="rounded-[9px] border border-border/70 bg-background/60 px-3 py-2">
+                  <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                    Backlinks — direferensikan oleh
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {backlinks.map((note) => (
+                      <button
+                        key={note.id}
+                        type="button"
+                        onClick={() => select(note)}
+                        className="rounded-md border border-border bg-secondary/50 px-2 py-1 text-[11px] font-medium hover:bg-secondary"
+                      >
+                        {note.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               <div className="flex items-center justify-between gap-3">
                 {draft.id ? (
