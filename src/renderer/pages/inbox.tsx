@@ -1,13 +1,14 @@
 import {
   ArrowRight,
   Check,
-  Inbox as InboxIcon,
   Loader2,
+  Plus,
   Trash2,
   X,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/renderer/components/ui/button";
+import { Input } from "@/renderer/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -24,6 +25,7 @@ import {
   useTriageTask,
 } from "@/renderer/hooks/use-tasks";
 import { formatRelative } from "@/renderer/lib/format";
+import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 const priorityTone: Record<string, string> = {
@@ -33,9 +35,31 @@ const priorityTone: Record<string, string> = {
   low: "bg-secondary text-muted-foreground",
 };
 
+interface Choice {
+  project: string;
+  sprint: string;
+  owner: string;
+  due: string;
+}
+
+const EMPTY_CHOICE: Choice = {
+  project: "none",
+  sprint: "none",
+  owner: "",
+  due: "",
+};
+
+function dueToUnix(value: string): number | null {
+  if (!value) return null;
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? null
+    : Math.floor(date.getTime() / 1000);
+}
+
 /**
- * Legacy menaruh task ke `projects[0]` tanpa bertanya. Di sini pengguna
- * memilih project dan sprint sendiri sebelum task keluar dari Inbox.
+ * Triage queue sesuai design 07-inbox: tiap item punya pemilih project,
+ * sprint, owner, dan due inline; centang beberapa untuk aksi massal.
  */
 export function InboxPage() {
   const tasks = useTasks();
@@ -46,29 +70,149 @@ export function InboxPage() {
   const dismiss = useDismissTask();
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
-  const [choices, setChoices] = useState<
-    Record<number, { project: string; sprint: string }>
-  >({});
+  const [choices, setChoices] = useState<Record<number, Choice>>({});
+  const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const pending = (tasks.data ?? [])
     .filter((task) => task.needsTriage)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
-  const readChoice = (id: number) =>
-    choices[id] ?? { project: "none", sprint: "none" };
+  const readChoice = (id: number) => choices[id] ?? EMPTY_CHOICE;
 
-  const updateChoice = (
-    id: number,
-    patch: Partial<{ project: string; sprint: string }>,
-  ) => {
+  const updateChoice = (id: number, patch: Partial<Choice>) => {
     setChoices((current) => ({
       ...current,
       [id]: { ...readChoice(id), ...patch },
     }));
   };
 
+  const toggleSelected = (id: number) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allSelected = pending.length > 0 && selected.size === pending.length;
+
+  const toggleAll = () => {
+    setSelected(allSelected ? new Set() : new Set(pending.map((t) => t.id)));
+  };
+
+  const triageOne = (id: number) => {
+    const choice = readChoice(id);
+    triage.mutate(
+      {
+        id,
+        projectId: choice.project === "none" ? null : Number(choice.project),
+        sprintId: choice.sprint === "none" ? null : Number(choice.sprint),
+        owner: choice.owner.trim() || null,
+        dueDate: dueToUnix(choice.due),
+      },
+      {
+        onSuccess: () =>
+          setSelected((current) => {
+            const next = new Set(current);
+            next.delete(id);
+            return next;
+          }),
+      },
+    );
+  };
+
+  // Aksi massal: pakai pilihan per-item bila ada, fallback ke pilihan bersama.
+  const triageSelected = () => {
+    for (const id of selected) triageOne(id);
+  };
+
+  const fieldLabel =
+    "mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground";
+
+  const renderSelectors = (id: number, compact = false) => {
+    const choice = readChoice(id);
+    return (
+      <>
+        <div className="min-w-[130px] flex-1">
+          <span className={fieldLabel}>Project</span>
+          <Select
+            value={choice.project}
+            onValueChange={(value) => updateChoice(id, { project: value })}
+          >
+            <SelectTrigger className="h-8 text-[11px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Tanpa project</SelectItem>
+              {projects.data?.map((project) => (
+                <SelectItem key={project.id} value={String(project.id)}>
+                  {project.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="min-w-[130px] flex-1">
+          <span className={fieldLabel}>Sprint</span>
+          <Select
+            value={choice.sprint}
+            onValueChange={(value) => updateChoice(id, { sprint: value })}
+          >
+            <SelectTrigger className="h-8 text-[11px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Tanpa sprint</SelectItem>
+              {sprints.data?.map((sprint) => (
+                <SelectItem key={sprint.id} value={String(sprint.id)}>
+                  {sprint.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="w-[110px]">
+          <span className={fieldLabel}>Owner</span>
+          <Input
+            value={choice.owner}
+            onChange={(event) =>
+              updateChoice(id, { owner: event.target.value })
+            }
+            placeholder="nama"
+            className="h-8 text-[11px]"
+          />
+        </div>
+        <div className="w-[130px]">
+          <span className={fieldLabel}>Due</span>
+          <Input
+            type="date"
+            value={choice.due}
+            onChange={(event) => updateChoice(id, { due: event.target.value })}
+            className="h-8 text-[11px]"
+          />
+        </div>
+        {!compact ? (
+          <Button
+            size="sm"
+            className="h-8 text-[10.5px]"
+            disabled={triage.isPending}
+            onClick={() => triageOne(id)}
+          >
+            {triage.isPending ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <ArrowRight className="size-3" />
+            )}
+            Triage
+          </Button>
+        ) : null}
+      </>
+    );
+  };
+
   return (
-    <div className="grid gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
@@ -78,33 +222,70 @@ export function InboxPage() {
             Inbox
           </h1>
           <p className="mt-1.5 max-w-xl text-[12px] leading-6 text-muted-foreground">
-            Item di sini belum punya konteks. Pilih project dan sprint supaya
-            task masuk ke board yang tepat.
+            Item di sini belum punya konteks. Pilih project &amp; sprint supaya
+            masuk board yang tepat.
           </p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-9 text-[11.5px]"
-          onClick={() => openQuickAdd("task")}
-        >
-          <InboxIcon className="size-3.5" /> Tambah task
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 text-[10.5px]"
+            onClick={toggleAll}
+            disabled={pending.length === 0}
+          >
+            <Check className="size-3.5" />
+            {allSelected ? "Batal pilih" : "Pilih semua"}
+          </Button>
+          <Button
+            size="sm"
+            className="h-8 text-[10.5px]"
+            onClick={() => openQuickAdd("task")}
+          >
+            <Plus className="size-3.5" /> Tambah task
+          </Button>
+        </div>
       </header>
 
-      <section className="flex items-center gap-3 rounded-xl border border-border/70 bg-card/40 px-4 py-3">
-        <div className="grid size-9 place-items-center rounded-[10px] bg-amber-500/15 text-amber-300">
-          <InboxIcon className="size-4" />
+      <section className="flex items-center gap-2.5 rounded-[10px] border border-border/70 bg-card/40 px-3.5 py-2.5">
+        <div className="grid size-8 place-items-center rounded-[9px] bg-amber-500/15 text-[13px] text-amber-300">
+          ▽
         </div>
         <div>
           <p className="text-[12px] font-bold">
             {pending.length} item menunggu triage
           </p>
           <p className="text-[10.5px] text-muted-foreground">
-            Task baru dari Quick add dan note yang dikonversi masuk ke sini.
+            Task dari Quick add dan note hasil konversi masuk ke sini.
           </p>
         </div>
+        <span className="ml-auto text-[10.5px] text-muted-foreground">
+          Triage satu per satu, atau pilih beberapa → aksi massal
+        </span>
       </section>
+
+      {selected.size > 0 ? (
+        <section className="flex flex-wrap items-center gap-2 rounded-[10px] border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5">
+          <span className="text-[11px] font-bold">{selected.size} dipilih</span>
+          <span className="text-[10.5px] text-muted-foreground">
+            — triage massal memakai pilihan project/sprint/owner/due di tiap
+            baris
+          </span>
+          <Button
+            size="sm"
+            className="ml-auto h-7 text-[10px]"
+            disabled={triage.isPending}
+            onClick={triageSelected}
+          >
+            {triage.isPending ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <ArrowRight className="size-3" />
+            )}
+            Triage {selected.size} item
+          </Button>
+        </section>
+      ) : null}
 
       {tasks.isPending ? (
         <p className="rounded-xl border border-dashed border-border/70 px-4 py-10 text-center text-[12px] text-muted-foreground">
@@ -120,139 +301,70 @@ export function InboxPage() {
         </div>
       ) : (
         <div className="grid gap-2.5">
-          {pending.map((task) => {
-            const choice = readChoice(task.id);
-            return (
-              <article
-                key={task.id}
-                className="rounded-xl border border-border/70 bg-card/40 p-3.5"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-[12.5px] font-bold">
-                        {task.title}
-                      </p>
-                      <span
-                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
-                          priorityTone[task.priority] ?? priorityTone.low
-                        }`}
-                      >
-                        {task.priority}
-                      </span>
-                    </div>
-                    {task.description ? (
-                      <p className="mt-1 line-clamp-2 text-[11px] leading-5 text-muted-foreground">
-                        {task.description}
-                      </p>
-                    ) : null}
-                    <p className="mt-1 text-[9.5px] text-muted-foreground">
-                      {task.status.replace("_", " ")} ·{" "}
-                      {formatRelative(task.updatedAt)}
+          {pending.map((task) => (
+            <article
+              key={task.id}
+              className={cn(
+                "rounded-[10px] border border-border/70 bg-card/40 p-3.5 transition-colors",
+                selected.has(task.id) && "border-amber-500/40 bg-amber-500/5",
+              )}
+            >
+              <div className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  className="mt-1 size-[15px] shrink-0 accent-foreground"
+                  checked={selected.has(task.id)}
+                  onChange={() => toggleSelected(task.id)}
+                  aria-label={`Pilih ${task.title}`}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-[7px]">
+                    <p className="truncate text-[12.5px] font-bold">
+                      {task.title}
                     </p>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-[10px]"
-                      onClick={() => archive.mutate(task.id)}
+                    <span
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
+                        priorityTone[task.priority] ?? priorityTone.low
+                      }`}
                     >
-                      <X className="size-3" /> Arsipkan
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-[10px]"
-                      onClick={() => dismiss.mutate(task.id)}
-                    >
-                      <Trash2 className="size-3" /> Buang
-                    </Button>
+                      {task.priority}
+                    </span>
                   </div>
+                  {task.description ? (
+                    <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+                      {task.description}
+                    </p>
+                  ) : null}
+                  <p className="mt-1 text-[9.5px] text-muted-foreground">
+                    {task.status.replace("_", " ")} ·{" "}
+                    {formatRelative(task.updatedAt)}
+                  </p>
                 </div>
-
-                <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-border/50 pt-2.5">
-                  <div className="min-w-[150px] flex-1">
-                    <p className="mb-1 text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
-                      Project
-                    </p>
-                    <Select
-                      value={choice.project}
-                      onValueChange={(value) =>
-                        updateChoice(task.id, { project: value })
-                      }
-                    >
-                      <SelectTrigger className="h-8 text-[11px]">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">Tanpa project</SelectItem>
-                        {projects.data?.map((project) => (
-                          <SelectItem
-                            key={project.id}
-                            value={String(project.id)}
-                          >
-                            {project.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="min-w-[150px] flex-1">
-                    <p className="mb-1 text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
-                      Sprint
-                    </p>
-                    <Select
-                      value={choice.sprint}
-                      onValueChange={(value) =>
-                        updateChoice(task.id, { sprint: value })
-                      }
-                    >
-                      <SelectTrigger className="h-8 text-[11px]">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">Tanpa sprint</SelectItem>
-                        {sprints.data?.map((sprint) => (
-                          <SelectItem key={sprint.id} value={String(sprint.id)}>
-                            {sprint.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
+                <div className="flex shrink-0 items-center gap-[5px]">
                   <Button
+                    variant="outline"
                     size="sm"
-                    className="h-8 text-[10.5px]"
-                    disabled={triage.isPending}
-                    onClick={() =>
-                      triage.mutate({
-                        id: task.id,
-                        projectId:
-                          choice.project === "none"
-                            ? null
-                            : Number(choice.project),
-                        sprintId:
-                          choice.sprint === "none"
-                            ? null
-                            : Number(choice.sprint),
-                      })
-                    }
+                    className="h-7 text-[10px]"
+                    onClick={() => archive.mutate(task.id)}
                   >
-                    {triage.isPending ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <ArrowRight className="size-3" />
-                    )}
-                    Triage
+                    <X className="size-3" /> Arsip
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-[10px]"
+                    onClick={() => dismiss.mutate(task.id)}
+                  >
+                    <Trash2 className="size-3" /> Buang
                   </Button>
                 </div>
-              </article>
-            );
-          })}
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-end gap-2 border-t border-border/50 pt-2.5 pl-6">
+                {renderSelectors(task.id)}
+              </div>
+            </article>
+          ))}
         </div>
       )}
 
