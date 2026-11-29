@@ -68,6 +68,10 @@ describe("taskSchema", () => {
     sprint_id: null,
     needs_triage: false,
     updated_at: 1_700_000_100,
+    due_date: null,
+    owner: "",
+    estimate: "",
+    requirement: "",
   };
 
   it("memetakan relasi dan status task", () => {
@@ -83,6 +87,10 @@ describe("taskSchema", () => {
       sprintId: null,
       needsTriage: false,
       updatedAt: 1_700_000_100,
+      dueDate: null,
+      owner: "",
+      estimate: "",
+      requirement: "",
     });
   });
 

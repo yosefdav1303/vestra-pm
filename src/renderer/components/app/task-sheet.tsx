@@ -138,7 +138,7 @@ export function TaskSheet({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-[2px]">
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: backdrop menutup sheet saat diklik */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: backdrop visual, Esc ditangani window listener */}
       <div className="absolute inset-0" onClick={onClose} />
       <aside className="relative flex h-full w-full max-w-[430px] flex-col border-l border-border bg-card shadow-2xl">
         <div className="flex items-start gap-2 border-b border-border/60 px-4 pb-3 pt-4">
