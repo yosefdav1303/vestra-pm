@@ -169,7 +169,12 @@ export function ScrumPage() {
         draggable
         className="kcard"
         style={task.status === "done" ? { opacity: 0.6 } : undefined}
-        onDragStart={() => setDragging(task)}
+        onDragStart={(event) => {
+          // WebKitGTK membatalkan drag yang tidak membawa data.
+          event.dataTransfer.setData("text/plain", String(task.id));
+          event.dataTransfer.effectAllowed = "move";
+          setDragging(task);
+        }}
         onDragEnd={() => {
           setDragging(null);
           setOver(null);
@@ -241,7 +246,10 @@ export function ScrumPage() {
           event.preventDefault();
           setOver(status);
         }}
-        onDrop={() => drop(status)}
+        onDrop={(event) => {
+          event.preventDefault();
+          drop(status);
+        }}
       >
         <div className="row" style={{ padding: "2px 2px 4px" }}>
           <i className={cn("dot", STATUS_TONE[status])} />
