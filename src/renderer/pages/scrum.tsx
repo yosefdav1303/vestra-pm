@@ -1,71 +1,47 @@
 import {
-  ArrowRight,
-  CalendarPlus,
-  CircleDot,
-  FolderPlus,
-  Loader2,
+  Briefcase,
+  Calendar,
+  History,
+  List,
+  OctagonAlert,
   Plus,
-  Target,
+  Rows3,
+  SquareKanban,
+  User,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
-import { Badge } from "@/renderer/components/ui/badge";
-import { Button } from "@/renderer/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/renderer/components/ui/dialog";
-import { Input } from "@/renderer/components/ui/input";
-import { Label } from "@/renderer/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/renderer/components/ui/select";
-import { Textarea } from "@/renderer/components/ui/textarea";
-import { useCreateProject, useProjects } from "@/renderer/hooks/use-projects";
+import { Crumbs } from "@/renderer/components/app/topbar";
+import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
+import { useProjects } from "@/renderer/hooks/use-projects";
 import { useCreateSprint, useSprints } from "@/renderer/hooks/use-sprints";
 import {
+  useCreateTask,
   useSetTaskSprint,
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
+import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
+import {
+  ALLOWED_STATUS,
+  PRIORITY_RANK,
+  STATUS_LABEL,
+} from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
-import { useUiStore } from "@/renderer/stores/ui-store";
+import { taskCode } from "./tasks";
 
-const columns: Array<{ status: TaskStatus; label: string; tone: string }> = [
-  { status: "todo", label: "Todo", tone: "bg-sky-400" },
-  { status: "in_progress", label: "In progress", tone: "bg-amber-400" },
-  { status: "blocked", label: "Blocked", tone: "bg-rose-400" },
-  { status: "done", label: "Done", tone: "bg-emerald-400" },
-];
+const COLUMNS: TaskStatus[] = ["todo", "in_progress", "blocked", "done"];
+const WIP_LIMIT = 3;
+const DONE_VISIBLE = 3;
+type Tab = "board" | "backlog" | "past";
 
-const priorityTone: Record<string, string> = {
-  urgent: "bg-rose-500/15 text-rose-300",
-  high: "bg-amber-500/15 text-amber-300",
-  medium: "bg-sky-500/15 text-sky-300",
-  low: "bg-secondary text-muted-foreground",
-};
-
-/**
- * Backend memvalidasi transisi status. `todo → blocked` tidak diizinkan dan
- * `done` hanya bisa dibuka ke `todo`, jadi tombol di sini mengikuti aturan itu.
- */
-const allowed: Record<TaskStatus, TaskStatus[]> = {
-  todo: ["in_progress", "done", "cancelled"],
-  in_progress: ["done", "blocked", "cancelled"],
-  blocked: ["in_progress", "todo", "cancelled"],
-  done: ["todo"],
-  cancelled: ["todo"],
-};
+function points(items: Task[]): number {
+  return items.reduce(
+    (sum, task) => sum + (Number.parseFloat(task.estimate) || 0),
+    0,
+  );
+}
 
 export function ScrumPage() {
   const tasks = useTasks();
@@ -74,601 +50,533 @@ export function ScrumPage() {
   const setStatus = useSetTaskStatus();
   const setSprint = useSetTaskSprint();
   const createSprint = useCreateSprint();
-  const createProject = useCreateProject();
-  const openQuickAdd = useUiStore((state) => state.openQuickAdd);
-  const [dragging, setDragging] = useState<{
-    id: number;
-    status: TaskStatus;
+  const createTask = useCreateTask();
+
+  const [tab, setTab] = useState<Tab>("board");
+  const [picked, setPicked] = useState<number | null>(null);
+  const [owner, setOwner] = useState("all");
+  const [project, setProject] = useState("all");
+  const [swimlane, setSwimlane] = useState(false);
+  const [dragging, setDragging] = useState<Task | null>(null);
+  const [over, setOver] = useState<TaskStatus | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [addingIn, setAddingIn] = useState<TaskStatus | null>(null);
+  const [title, setTitle] = useState("");
+  const [showAllDone, setShowAllDone] = useState(false);
+  const [sprintForm, setSprintForm] = useState<{
+    name: string;
+    goal: string;
   } | null>(null);
-  const [tab, setTab] = useState<"board" | "backlog">("board");
-  const [openTaskId, setOpenTaskId] = useState<number | null>(null);
 
-  const [sprintFilter, setSprintFilter] = useState("all");
-  const [sprintOpen, setSprintOpen] = useState(false);
-  const [projectOpen, setProjectOpen] = useState(false);
-  const [sprintForm, setSprintForm] = useState({
-    name: "",
-    goal: "",
-    projectId: "none",
-  });
-  const [projectForm, setProjectForm] = useState({ name: "", description: "" });
-
-  const scoped = useMemo(
-    () =>
-      (tasks.data ?? []).filter((task) =>
-        sprintFilter === "all"
-          ? true
-          : sprintFilter === "none"
-            ? task.sprintId === null
-            : task.sprintId === Number(sprintFilter),
-      ),
-    [tasks.data, sprintFilter],
+  const all = useMemo(
+    () => (tasks.data ?? []).filter((task) => task.status !== "cancelled"),
+    [tasks.data],
+  );
+  const sprintList = sprints.data ?? [];
+  const sprint =
+    sprintList.find((item) => item.id === picked) ??
+    sprintList.find((item) => item.status === "active") ??
+    sprintList[0];
+  const start = dayStart();
+  const owners = [...new Set(all.map((task) => task.owner).filter(Boolean))];
+  const projectName = useMemo(
+    () => new Map((projects.data ?? []).map((item) => [item.id, item.name])),
+    [projects.data],
   );
 
-  const total = scoped.filter((task) => task.status !== "cancelled").length;
-  const done = scoped.filter((task) => task.status === "done").length;
-  const percent = total ? Math.round((done / total) * 100) : 0;
-  const currentSprint = (sprints.data ?? []).find(
-    (sprint) => sprint.id === Number(sprintFilter),
+  const inSprint = all.filter((task) =>
+    sprint ? task.sprintId === sprint.id : true,
   );
-
-  // Backlog sesuai design 04: task tanpa sprint, urut priority lalu id (proxy urutan dibuat).
-  const priorityRank: Record<string, number> = {
-    urgent: 0,
-    high: 1,
-    medium: 2,
-    low: 3,
-  };
-  const backlog = (tasks.data ?? [])
-    .filter((task) => task.status !== "cancelled" && task.sprintId === null)
+  const visible = inSprint.filter(
+    (task) =>
+      (owner === "all" || task.owner === owner) &&
+      (project === "all" || String(task.projectId ?? 0) === project),
+  );
+  const done = inSprint.filter((task) => task.status === "done");
+  const percent = inSprint.length
+    ? Math.round((done.length / inSprint.length) * 100)
+    : 0;
+  const daysLeft = sprint?.endsAt
+    ? Math.ceil((sprint.endsAt - start) / DAY_SECS)
+    : null;
+  const backlog = all
+    .filter((task) => task.sprintId === null && task.status !== "done")
     .sort(
       (a, b) =>
-        (priorityRank[a.priority] ?? 9) - (priorityRank[b.priority] ?? 9) ||
+        (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9) ||
         a.id - b.id,
     );
-  const openTask: Task | null =
-    (tasks.data ?? []).find((task) => task.id === openTaskId) ?? null;
+  const past = sprintList.filter((item) => item.id !== sprint?.id);
 
-  const submitSprint = async () => {
-    if (!sprintForm.name.trim()) return;
-    await createSprint.mutateAsync({
+  const drop = (status: TaskStatus) => {
+    setOver(null);
+    if (!dragging || dragging.status === status) return;
+    if (ALLOWED_STATUS[dragging.status].includes(status)) {
+      setStatus.mutate({ id: dragging.id, nextStatus: status });
+    }
+    setDragging(null);
+  };
+
+  const onAdd = (event: FormEvent) => {
+    event.preventDefault();
+    const text = title.trim();
+    if (!text) return;
+    createTask.mutate(
+      {
+        title: text,
+        description: "",
+        priority: "medium",
+        projectId: sprint?.projectId ?? null,
+        sprintId: sprint?.id ?? null,
+      },
+      {
+        onSuccess: (task) => {
+          setTitle("");
+          if (addingIn && addingIn !== "todo" && addingIn !== "blocked") {
+            setStatus.mutate({ id: task.id, nextStatus: addingIn });
+          }
+        },
+      },
+    );
+  };
+
+  const submitSprint = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!sprintForm?.name.trim()) return;
+    const created = await createSprint.mutateAsync({
       name: sprintForm.name.trim(),
       goal: sprintForm.goal.trim(),
-      projectId:
-        sprintForm.projectId === "none" ? null : Number(sprintForm.projectId),
+      projectId: project === "all" || project === "0" ? null : Number(project),
     });
-    setSprintForm({ name: "", goal: "", projectId: "none" });
-    setSprintOpen(false);
+    setSprintForm(null);
+    setPicked(created.id);
   };
 
-  const submitProject = async () => {
-    if (!projectForm.name.trim()) return;
-    await createProject.mutateAsync({
-      name: projectForm.name.trim(),
-      description: projectForm.description.trim(),
-    });
-    setProjectForm({ name: "", description: "" });
-    setProjectOpen(false);
+  const card = (task: Task) => {
+    const late =
+      task.status !== "done" && task.dueDate !== null && task.dueDate < start;
+    const today =
+      task.status !== "done" &&
+      task.dueDate !== null &&
+      task.dueDate >= start &&
+      task.dueDate < start + DAY_SECS;
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: kartu draggable berisi teks multi-baris
+      <div
+        key={task.id}
+        role="button"
+        tabIndex={0}
+        draggable
+        className="kcard"
+        style={task.status === "done" ? { opacity: 0.6 } : undefined}
+        onDragStart={() => setDragging(task)}
+        onDragEnd={() => {
+          setDragging(null);
+          setOver(null);
+        }}
+        onClick={() => setOpenId(task.id)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") setOpenId(task.id);
+        }}
+      >
+        <div className="row">
+          <span className="id">{taskCode(task)}</span>
+          <span className={cn("sp chip", PRIORITY_CHIP[task.priority])}>
+            {task.priority}
+          </span>
+        </div>
+        <p>{task.title}</p>
+        {task.status === "blocked" ? (
+          <div className="row red" style={{ fontSize: 11.5 }}>
+            <OctagonAlert />
+            {task.description
+              ? `Menunggu: ${task.description.slice(0, 60)}`
+              : "Blocked"}
+          </div>
+        ) : null}
+        <div className="row" style={{ fontSize: 11.5 }}>
+          <span
+            className={cn("row", late ? "red" : today ? "amber" : "mut")}
+            style={{ gap: 5 }}
+          >
+            <Calendar />
+            {task.status === "done" && task.completedAt
+              ? `selesai ${formatDay(task.completedAt)}`
+              : task.dueDate === null
+                ? "tanpa due"
+                : late
+                  ? `terlambat ${Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))} hari`
+                  : today
+                    ? "hari ini"
+                    : formatDay(task.dueDate)}
+          </span>
+          <span className="sp mut">
+            {task.estimate ? `${task.estimate} poin` : ""}
+          </span>
+          {task.owner ? (
+            <span className="av">{task.owner[0].toUpperCase()}</span>
+          ) : null}
+        </div>
+      </div>
+    );
   };
+
+  const column = (status: TaskStatus, items: Task[]) => {
+    const list = items.filter((task) => task.status === status);
+    const shown =
+      status === "done" && !showAllDone ? list.slice(0, DONE_VISIBLE) : list;
+    const blockedDrop =
+      dragging !== null &&
+      dragging.status !== status &&
+      !ALLOWED_STATUS[dragging.status].includes(status);
+    return (
+      // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah target drop
+      <div
+        key={status}
+        className={cn(
+          "kcol",
+          over === status && (blockedDrop ? "deny" : "over"),
+        )}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setOver(status);
+        }}
+        onDrop={() => drop(status)}
+      >
+        <div className="row" style={{ padding: "2px 2px 4px" }}>
+          <i className={cn("dot", STATUS_TONE[status])} />
+          <b>{STATUS_LABEL[status]}</b>
+          <span className="dim">{list.length}</span>
+          {status === "in_progress" ? (
+            <span className={cn("chip", list.length > WIP_LIMIT && "r")}>
+              WIP {list.length} / {WIP_LIMIT}
+            </span>
+          ) : null}
+          {status !== "blocked" ? (
+            <button
+              type="button"
+              className="sp dim row"
+              aria-label={`Tambah task ${STATUS_LABEL[status]}`}
+              onClick={() => {
+                setTitle("");
+                setAddingIn(status);
+              }}
+            >
+              <Plus />
+            </button>
+          ) : null}
+        </div>
+        {shown.map(card)}
+        {addingIn === status ? (
+          <form className="kcard" onSubmit={onAdd}>
+            <input
+              // biome-ignore lint/a11y/noAutofocus: kartu ini dibuka untuk langsung mengetik
+              autoFocus
+              className="inp"
+              value={title}
+              aria-label="Judul task"
+              placeholder="Judul task, lalu Enter"
+              onChange={(event) => setTitle(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setAddingIn(null);
+              }}
+              onBlur={() => {
+                if (!title.trim()) setAddingIn(null);
+              }}
+            />
+          </form>
+        ) : status === "done" ? (
+          list.length > DONE_VISIBLE ? (
+            <button
+              type="button"
+              className="note"
+              style={{ textAlign: "center", padding: 6 }}
+              onClick={() => setShowAllDone((value) => !value)}
+            >
+              {showAllDone
+                ? "Ringkas"
+                : `+ ${list.length - DONE_VISIBLE} task selesai lainnya`}
+            </button>
+          ) : null
+        ) : status !== "blocked" ? (
+          <button
+            type="button"
+            className="note row"
+            style={{ padding: "4px 2px" }}
+            onClick={() => {
+              setTitle("");
+              setAddingIn(status);
+            }}
+          >
+            <Plus />
+            Tambah task
+          </button>
+        ) : null}
+      </div>
+    );
+  };
+
+  const lanes = swimlane
+    ? [...new Set(visible.map((task) => task.projectId ?? 0))].map((id) => ({
+        key: id,
+        name: projectName.get(id) ?? "Tanpa project",
+        items: visible.filter((task) => (task.projectId ?? 0) === id),
+      }))
+    : [{ key: -1, name: "", items: visible }];
+  const openTask = (tasks.data ?? []).find((task) => task.id === openId);
 
   return (
-    <div className="grid gap-4">
-      <header className="flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
+    <div className="col" style={{ height: "100%", gap: 14 }}>
+      <Crumbs items={["Kerja", "Scrum", sprint?.name ?? "Semua task"]} />
+      <div className="row" style={{ alignItems: "flex-start" }}>
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Team rhythm
-          </p>
-          <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
-            Scrum board
-          </h1>
-          <p className="mt-1.5 text-[12px] text-muted-foreground">
-            {currentSprint?.goal
-              ? `Goal: ${currentSprint.goal}`
-              : `${done}/${total} task selesai di filter ini.`}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={sprintFilter} onValueChange={setSprintFilter}>
-            <SelectTrigger className="h-9 w-[180px] text-[11.5px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Semua sprint</SelectItem>
-              <SelectItem value="none">Tanpa sprint</SelectItem>
-              {sprints.data?.map((sprint) => (
-                <SelectItem key={sprint.id} value={String(sprint.id)}>
-                  {sprint.name}
-                </SelectItem>
+          <div className="row">
+            <select
+              className="h1 sprint-pick"
+              aria-label="Pilih sprint"
+              value={sprint?.id ?? ""}
+              onChange={(event) => setPicked(Number(event.target.value))}
+            >
+              {sprintList.length === 0 ? (
+                <option value="">Belum ada sprint</option>
+              ) : null}
+              {sprintList.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
               ))}
-            </SelectContent>
-          </Select>
-
-          <Dialog open={sprintOpen} onOpenChange={setSprintOpen}>
-            <DialogTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 text-[11.5px]">
-                <CalendarPlus className="size-3.5" /> Sprint
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-md">
-              <DialogHeader>
-                <DialogTitle>Sprint baru</DialogTitle>
-                <DialogDescription>
-                  Sprint mengelompokkan task agar progres bisa diukur.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-3">
-                <div className="grid gap-1.5">
-                  <Label htmlFor="sprint-name">Nama</Label>
-                  <Input
-                    id="sprint-name"
-                    value={sprintForm.name}
-                    onChange={(event) =>
-                      setSprintForm({ ...sprintForm, name: event.target.value })
-                    }
-                    placeholder="Sprint 12"
-                  />
-                </div>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="sprint-goal">Goal</Label>
-                  <Textarea
-                    id="sprint-goal"
-                    value={sprintForm.goal}
-                    onChange={(event) =>
-                      setSprintForm({ ...sprintForm, goal: event.target.value })
-                    }
-                    placeholder="Apa yang ingin selesai di sprint ini?"
-                  />
-                </div>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="sprint-project">Project</Label>
-                  <Select
-                    value={sprintForm.projectId}
-                    onValueChange={(value) =>
-                      setSprintForm({ ...sprintForm, projectId: value })
-                    }
-                  >
-                    <SelectTrigger id="sprint-project">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">Tanpa project</SelectItem>
-                      {projects.data?.map((project) => (
-                        <SelectItem key={project.id} value={String(project.id)}>
-                          {project.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <DialogFooter>
-                <Button
-                  onClick={submitSprint}
-                  disabled={createSprint.isPending || !sprintForm.name.trim()}
-                >
-                  {createSprint.isPending ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : null}
-                  Buat sprint
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-
-          <Dialog open={projectOpen} onOpenChange={setProjectOpen}>
-            <DialogTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 text-[11.5px]">
-                <FolderPlus className="size-3.5" /> Project
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-md">
-              <DialogHeader>
-                <DialogTitle>Project baru</DialogTitle>
-                <DialogDescription>
-                  Project menjadi tujuan triage task dari Inbox.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-3">
-                <div className="grid gap-1.5">
-                  <Label htmlFor="project-name">Nama</Label>
-                  <Input
-                    id="project-name"
-                    value={projectForm.name}
-                    onChange={(event) =>
-                      setProjectForm({
-                        ...projectForm,
-                        name: event.target.value,
-                      })
-                    }
-                    placeholder="Vestra mobile"
-                  />
-                </div>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="project-desc">Deskripsi</Label>
-                  <Textarea
-                    id="project-desc"
-                    value={projectForm.description}
-                    onChange={(event) =>
-                      setProjectForm({
-                        ...projectForm,
-                        description: event.target.value,
-                      })
-                    }
-                    placeholder="Ruang lingkup singkat…"
-                  />
-                </div>
-              </div>
-              <DialogFooter>
-                <Button
-                  onClick={submitProject}
-                  disabled={createProject.isPending || !projectForm.name.trim()}
-                >
-                  {createProject.isPending ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : null}
-                  Buat project
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-
-          <div className="flex overflow-hidden rounded-lg border border-border">
-            {(["board", "backlog"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => setTab(item)}
-                className={cn(
-                  "px-3 py-1.5 text-[10.5px] font-bold capitalize transition-colors",
-                  tab === item
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {item === "board" ? "Board" : `Backlog · ${backlog.length}`}
-              </button>
-            ))}
+            </select>
+            {sprint ? (
+              <span className={cn("chip", sprint.status === "active" && "g")}>
+                {sprint.status === "active" ? "aktif" : sprint.status}
+              </span>
+            ) : null}
+            {sprint?.startsAt && sprint.endsAt ? (
+              <span className="mut">
+                {formatDay(sprint.startsAt)} – {formatDay(sprint.endsAt)}
+                {daysLeft !== null
+                  ? daysLeft >= 0
+                    ? ` · sisa ${daysLeft} hari`
+                    : ` · lewat ${-daysLeft} hari`
+                  : ""}
+              </span>
+            ) : null}
           </div>
-
-          <Button
-            size="sm"
-            className="h-9 text-[11.5px]"
-            onClick={() => openQuickAdd("task")}
-          >
-            <Plus className="size-3.5" /> Task
-          </Button>
-        </div>
-      </header>
-
-      <section className="flex items-center gap-3 rounded-xl border border-border/70 bg-card/40 px-4 py-3">
-        <Target className="size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between text-[11px] font-bold">
-            <span className="truncate">
-              {currentSprint?.name ?? "Progres keseluruhan"}
-            </span>
-            <span className="text-muted-foreground">{percent}%</span>
-          </div>
-          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-secondary">
-            <div
-              className="h-full rounded-full bg-foreground transition-all"
-              style={{ width: `${percent}%` }}
-            />
-          </div>
-        </div>
-        <span className="shrink-0 text-[10px] text-muted-foreground">
-          {total} task
-        </span>
-      </section>
-
-      {tab === "backlog" ? (
-        <section className="grid content-start gap-2">
-          {(projects.data ?? []).length > 0 ? (
-            <div className="mb-1 grid gap-2.5 md:grid-cols-2">
-              {(projects.data ?? []).slice(0, 2).map((project) => {
-                const scopedProject = (tasks.data ?? []).filter(
-                  (task) =>
-                    task.projectId === project.id &&
-                    task.status !== "cancelled",
-                );
-                const doneProject = scopedProject.filter(
-                  (task) => task.status === "done",
-                ).length;
-                const pct = scopedProject.length
-                  ? Math.round((doneProject / scopedProject.length) * 100)
-                  : 0;
-                return (
-                  <div
-                    key={project.id}
-                    className="rounded-[10px] border border-border/70 bg-card/40 px-3.5 py-3"
-                  >
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="text-[11.5px] font-extrabold">
-                        ◈ {project.name}
-                      </span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {scopedProject.length} task
-                      </span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
-                      <div
-                        className="h-full rounded-full bg-foreground"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <p className="mt-1.5 text-[10px] text-muted-foreground">
-                      {doneProject}/{scopedProject.length} selesai
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-
-          <div className="grid grid-cols-[18px_78px_1fr_84px_60px_24px] items-center gap-2.5 px-3 pb-1 text-[9px] font-extrabold uppercase tracking-[0.1em] text-muted-foreground">
-            <span />
-            <span>Priority</span>
-            <span>Task</span>
-            <span>Requirement</span>
-            <span>Estimate</span>
-            <span />
-          </div>
-
-          {backlog.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border/70 px-3 py-8 text-center text-[12px] text-muted-foreground">
-              Backlog kosong — semua task sudah masuk sprint.
-            </p>
-          ) : (
-            backlog.map((task) => (
-              <button
-                key={task.id}
-                type="button"
-                onClick={() => setOpenTaskId(task.id)}
-                className={cn(
-                  "grid grid-cols-[18px_78px_1fr_84px_60px_24px] items-center gap-2.5 rounded-[9px] border border-border/70 bg-card/30 px-3 py-2.5 text-left transition-colors hover:border-foreground/25 hover:bg-secondary",
-                  task.priority === "low" && "opacity-60",
-                )}
-              >
-                <span className="text-[10px] text-muted-foreground">⣿</span>
-                <span
-                  className={cn(
-                    "inline-flex h-5 w-fit items-center rounded-full px-2 text-[9px] font-bold",
-                    priorityTone[task.priority] ?? priorityTone.low,
-                  )}
-                >
-                  {task.priority}
-                </span>
-                <span className="truncate text-[11.5px] font-semibold">
-                  {task.title}
-                </span>
-                {task.requirement ? (
-                  <span className="inline-flex h-5 w-fit items-center rounded-full bg-secondary px-2 text-[8.5px] font-bold text-muted-foreground">
-                    {task.requirement}
-                  </span>
-                ) : (
-                  <span className="text-[10.5px] text-muted-foreground">
-                    tanpa req
-                  </span>
-                )}
-                <span className="text-[10.5px] text-muted-foreground">
-                  {task.estimate || "—"}
-                </span>
-                <span className="text-muted-foreground">›</span>
-              </button>
-            ))
-          )}
-
-          <p className="mt-2 rounded-[9px] border border-border/70 bg-card/30 px-3 py-2 text-[10.5px] text-muted-foreground">
-            <b className="text-foreground">Klik baris</b> untuk membuka detail
-            dan memasukkan task ke sprint lewat pemilih Sprint.
+          <p className="mut" style={{ marginTop: 3 }}>
+            Goal: {sprint?.goal || "belum diisi."}
           </p>
-        </section>
+        </div>
+        <div className="sp row">
+          <div style={{ width: 190 }}>
+            <div className="row" style={{ fontSize: 12, marginBottom: 5 }}>
+              <span className="mut">
+                {done.length} / {inSprint.length} task · {points(done)} /{" "}
+                {points(inSprint)} poin
+              </span>
+              <b className="sp">{percent}%</b>
+            </div>
+            <div className="bar g">
+              <i style={{ width: `${percent}%` }} />
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setSprintForm({ name: "", goal: "" })}
+          >
+            <Plus />
+            Sprint baru
+          </button>
+        </div>
+      </div>
+
+      {sprintForm ? (
+        <form className="card row capture" onSubmit={submitSprint}>
+          <input
+            // biome-ignore lint/a11y/noAutofocus: form ini dibuka untuk langsung mengetik
+            autoFocus
+            style={{ flex: "0 0 180px" }}
+            aria-label="Nama sprint"
+            placeholder="Nama sprint"
+            value={sprintForm.name}
+            onChange={(event) =>
+              setSprintForm({ ...sprintForm, name: event.target.value })
+            }
+          />
+          <input
+            aria-label="Goal sprint"
+            placeholder="Goal: apa yang ingin selesai?"
+            value={sprintForm.goal}
+            onChange={(event) =>
+              setSprintForm({ ...sprintForm, goal: event.target.value })
+            }
+          />
+          <button
+            type="button"
+            className="btn g sm"
+            onClick={() => setSprintForm(null)}
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            className="btn p sm"
+            disabled={createSprint.isPending || !sprintForm.name.trim()}
+          >
+            Buat sprint
+          </button>
+        </form>
       ) : null}
+
+      <div className="tabs">
+        <button
+          type="button"
+          className={cn("tab", tab === "board" && "on")}
+          onClick={() => setTab("board")}
+        >
+          <SquareKanban />
+          Board
+        </button>
+        <button
+          type="button"
+          className={cn("tab", tab === "backlog" && "on")}
+          onClick={() => setTab("backlog")}
+        >
+          <List />
+          Backlog <span className="dim">{backlog.length}</span>
+        </button>
+        <button
+          type="button"
+          className={cn("tab", tab === "past" && "on")}
+          onClick={() => setTab("past")}
+        >
+          <History />
+          Sprint lain
+        </button>
+        <span className="sp row" style={{ paddingBottom: 5 }}>
+          <span className="btn sm sel-wrap">
+            <User />
+            <select
+              aria-label="Filter owner"
+              value={owner}
+              onChange={(event) => setOwner(event.target.value)}
+            >
+              <option value="all">Semua owner</option>
+              {owners.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </span>
+          <span className="btn sm sel-wrap">
+            <Briefcase />
+            <select
+              aria-label="Filter project"
+              value={project}
+              onChange={(event) => setProject(event.target.value)}
+            >
+              <option value="all">Semua project</option>
+              {projects.data?.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </span>
+          <button
+            type="button"
+            className="btn sm"
+            aria-pressed={swimlane}
+            onClick={() => setSwimlane((value) => !value)}
+          >
+            <Rows3 />
+            Swimlane: {swimlane ? "project" : "tidak"}
+          </button>
+        </span>
+      </div>
 
       {tab === "board" ? (
-        <section className="grid gap-3 xl:grid-cols-4">
-          {columns.map((column) => {
-            const items = scoped.filter(
-              (task) => task.status === column.status,
-            );
-            return (
-              // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah drop target drag-and-drop, interaksi keyboard tersedia lewat tombol transisi
-              <div
-                key={column.status}
-                onDragOver={(event) => {
-                  if (
-                    dragging &&
-                    column.status !== dragging.status &&
-                    allowed[dragging.status].includes(column.status)
-                  ) {
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = "move";
-                  }
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  if (
-                    dragging &&
-                    column.status !== dragging.status &&
-                    allowed[dragging.status].includes(column.status)
-                  ) {
-                    setStatus.mutate({
-                      id: dragging.id,
-                      nextStatus: column.status,
-                    });
-                  }
-                  setDragging(null);
-                }}
-                className={cn(
-                  "flex min-h-[220px] flex-col rounded-xl border border-border/70 bg-card/30 transition-opacity",
-                  dragging &&
-                    column.status !== dragging.status &&
-                    !allowed[dragging.status].includes(column.status) &&
-                    "opacity-35",
-                )}
-              >
-                <div className="flex items-center justify-between border-b border-border/50 px-3 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <span className={cn("size-2 rounded-full", column.tone)} />
-                    <span className="text-[11px] font-bold">
-                      {column.label}
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-bold text-muted-foreground">
-                    {items.length}
-                  </span>
-                </div>
-
-                <div className="flex-1 space-y-2 p-2">
-                  {dragging &&
-                  column.status !== dragging.status &&
-                  allowed[dragging.status].includes(column.status) ? (
-                    <div className="mb-2 grid h-[58px] place-items-center rounded-[10px] border-[1.5px] border-dashed border-foreground/25 text-[10.5px] text-muted-foreground">
-                      lepas di sini
-                    </div>
-                  ) : null}
-                  {items.length === 0 ? (
-                    <p className="px-2 py-6 text-center text-[11px] text-muted-foreground">
-                      Kosong
-                    </p>
-                  ) : (
-                    items.map((task) => {
-                      const project = (projects.data ?? []).find(
-                        (item) => item.id === task.projectId,
-                      );
-                      return (
-                        <article
-                          key={task.id}
-                          draggable
-                          onDragStart={(event) => {
-                            event.dataTransfer.effectAllowed = "move";
-                            event.dataTransfer.setData(
-                              "text/plain",
-                              String(task.id),
-                            );
-                            setDragging({ id: task.id, status: task.status });
-                          }}
-                          onDragEnd={() => setDragging(null)}
-                          className={cn(
-                            "cursor-grab rounded-[10px] border border-border/60 bg-background/60 p-2.5 transition-opacity active:cursor-grabbing",
-                            dragging?.id === task.id &&
-                              "border-dashed border-foreground/30 opacity-60",
-                          )}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setOpenTaskId(task.id)}
-                              className="text-left text-[11.5px] font-semibold leading-5 hover:underline"
-                            >
-                              {task.title}
-                            </button>
-                            <span
-                              className={cn(
-                                "shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold",
-                                priorityTone[task.priority] ?? priorityTone.low,
-                              )}
-                            >
-                              {task.priority}
-                            </span>
-                          </div>
-
-                          {task.description ? (
-                            <p className="mt-1 line-clamp-2 text-[10px] leading-4 text-muted-foreground">
-                              {task.description}
-                            </p>
-                          ) : null}
-
-                          <div className="mt-2 flex flex-wrap items-center gap-1">
-                            {task.needsTriage ? (
-                              <Badge
-                                variant="outline"
-                                className="h-4 text-[8.5px]"
-                              >
-                                Inbox
-                              </Badge>
-                            ) : null}
-                            {project ? (
-                              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[8.5px] font-bold text-muted-foreground">
-                                {project.name}
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <div className="mt-2 flex items-center gap-1 border-t border-border/40 pt-1.5">
-                            {allowed[task.status]
-                              .filter((next) => next !== "cancelled")
-                              .map((next) => (
-                                <button
-                                  key={next}
-                                  type="button"
-                                  onClick={() =>
-                                    setStatus.mutate({
-                                      id: task.id,
-                                      nextStatus: next,
-                                    })
-                                  }
-                                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                                >
-                                  {next.replace("_", " ")}
-                                  <ArrowRight className="size-2.5" />
-                                </button>
-                              ))}
-                          </div>
-
-                          {sprints.data?.length ? (
-                            <Select
-                              value={
-                                task.sprintId ? String(task.sprintId) : "none"
-                              }
-                              onValueChange={(value) =>
-                                setSprint.mutate({
-                                  id: task.id,
-                                  sprintId:
-                                    value === "none" ? null : Number(value),
-                                })
-                              }
-                            >
-                              <SelectTrigger className="mt-1.5 h-6 w-full border-0 bg-secondary/60 px-1.5 text-[9px] text-muted-foreground">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="none">
-                                  Tanpa sprint
-                                </SelectItem>
-                                {sprints.data?.map((sprint) => (
-                                  <SelectItem
-                                    key={sprint.id}
-                                    value={String(sprint.id)}
-                                  >
-                                    {sprint.name}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          ) : null}
-                        </article>
-                      );
-                    })
-                  )}
-                </div>
+        <div className="board-scroll">
+          {lanes.map((lane) => (
+            <div key={lane.key} className="col grow" style={{ gap: 8 }}>
+              {swimlane ? <div className="eyebrow">{lane.name}</div> : null}
+              <div className="board">
+                {COLUMNS.map((status) => column(status, lane.items))}
               </div>
+            </div>
+          ))}
+        </div>
+      ) : tab === "backlog" ? (
+        <div className="card list-card">
+          {backlog.length === 0 ? (
+            <p className="mut pad">Backlog kosong.</p>
+          ) : null}
+          {backlog.map((task) => (
+            <div key={task.id} className="lr act">
+              <span className="id dim">{taskCode(task)}</span>
+              <button
+                type="button"
+                className="grow trunc tl"
+                onClick={() => setOpenId(task.id)}
+              >
+                {task.title}
+              </button>
+              <span className={cn("chip", PRIORITY_CHIP[task.priority])}>
+                {task.priority}
+              </span>
+              {task.projectId ? (
+                <span className="chip sq">
+                  {projectName.get(task.projectId)}
+                </span>
+              ) : null}
+              {sprint ? (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() =>
+                    setSprint.mutate({ id: task.id, sprintId: sprint.id })
+                  }
+                >
+                  Ke {sprint.name}
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="card list-card">
+          {past.length === 0 ? (
+            <p className="mut pad">Belum ada sprint lain.</p>
+          ) : null}
+          {past.map((item) => {
+            const items = all.filter((task) => task.sprintId === item.id);
+            const finished = items.filter((task) => task.status === "done");
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="lr act"
+                onClick={() => {
+                  setPicked(item.id);
+                  setTab("board");
+                }}
+              >
+                <b>{item.name}</b>
+                <span className="grow trunc mut">{item.goal}</span>
+                <span className="mut">
+                  {finished.length} / {items.length} task
+                </span>
+                <span className="chip">{item.status}</span>
+              </button>
             );
           })}
-        </section>
-      ) : null}
+        </div>
+      )}
 
       {openTask ? (
-        <TaskSheet task={openTask} onClose={() => setOpenTaskId(null)} />
+        <TaskSheet task={openTask} onClose={() => setOpenId(null)} />
       ) : null}
-
-      <footer className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-        <CircleDot className="size-3" />
-        Drag kartu antar kolom atau gunakan tombol transisi. Transisi status
-        divalidasi backend: todo → in_progress → done, dan done hanya bisa
-        dibuka ke todo — kolom yang tidak valid diredupkan saat drag.
-      </footer>
     </div>
   );
 }

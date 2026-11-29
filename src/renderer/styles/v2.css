@@ -1392,3 +1392,75 @@
     max-width: 96px;
   }
 }
+
+/* scrum (mockup 04) */
+@layer components {
+  .board-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+  .kcol.over {
+    border-color: var(--bd2);
+    background: var(--hover);
+  }
+  .kcol.deny {
+    border-color: var(--red);
+  }
+  .kcard {
+    cursor: default;
+  }
+  .kcard .inp {
+    width: 100%;
+  }
+  .kcol button {
+    color: inherit;
+    font: inherit;
+    cursor: default;
+  }
+  .kcol button.note {
+    font-size: 11.5px;
+    color: var(--dim);
+  }
+  select.sprint-pick {
+    appearance: none;
+    background: transparent
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%23a1a1a1' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+      no-repeat right center;
+    padding-right: 22px;
+    font-size: 22px;
+    outline: none;
+    color: var(--fg);
+    field-sizing: content;
+  }
+  select.sprint-pick option,
+  .sel-wrap select option {
+    background: var(--card);
+    color: var(--fg);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .sel-wrap select {
+    appearance: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    outline: none;
+    field-sizing: content;
+  }
+  .list-card {
+    padding: 6px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+}
