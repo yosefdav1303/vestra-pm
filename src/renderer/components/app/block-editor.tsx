@@ -249,6 +249,9 @@ export function BlockEditor({
 
   const startEdit = (index: number) => {
     setMenuFor(null);
+    // Slash menu milik blok lama tidak berlaku di blok baru — kalau tidak,
+    // Enter bisa menjalankan perintah divider pada blok yang baru dipilih.
+    setSlashQuery(null);
     setEditing(index);
     setEditText(blocks[index]?.text ?? "");
   };
@@ -280,8 +283,19 @@ export function BlockEditor({
     const shortcut = current ? detectShortcut(current.type, raw) : null;
     if (shortcut) {
       const next = blocks.map((block, i) => (i === index ? shortcut : block));
-      commit(next);
-      setEditText(shortcut.text);
+      if (shortcut.type === "divider") {
+        // Divider tidak punya input — sisipkan blok teks baru di bawahnya dan
+        // pindahkan fokus ke sana, ala Notion. Kalau tidak, editing menggantung
+        // di blok tanpa input dan blok baru tidak bisa dibuat.
+        next.splice(index + 1, 0, { type: "text", text: "" });
+        commit(next);
+        setSlashQuery(null);
+        setEditing(index + 1);
+        setEditText("");
+      } else {
+        commit(next);
+        setEditText(shortcut.text);
+      }
     } else {
       const next = blocks.map((block, i) =>
         i === index ? { ...block, text: raw } : block,
@@ -581,7 +595,11 @@ export function BlockEditor({
                     setEditText(next[target]?.text ?? "");
                   }}
                   onKeyDown={(event) => {
-                    if (slashQuery !== null && filteredSlash.length > 0) {
+                    if (
+                      slashQuery !== null &&
+                      editText.startsWith("/") &&
+                      filteredSlash.length > 0
+                    ) {
                       if (event.key === "ArrowDown") {
                         event.preventDefault();
                         setSlashIndex((slashIndex + 1) % filteredSlash.length);
