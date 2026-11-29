@@ -87,7 +87,9 @@
     color: var(--dim);
   }
   .kbd {
-    font: 600 10px / 1 "DM Sans Variable";
+    font:
+      600 10px / 1 "DM Sans Variable",
+      sans-serif;
     color: var(--mut);
     border: 1px solid var(--bd2);
     border-radius: 5px;
@@ -125,10 +127,14 @@
     color: var(--primary-fg);
     display: grid;
     place-items: center;
-    font: 800 12px "Manrope Variable";
+    font:
+      800 12px "Manrope Variable",
+      sans-serif;
   }
   .ws b {
-    font: 700 13px "Manrope Variable";
+    font:
+      700 13px "Manrope Variable",
+      sans-serif;
     letter-spacing: -0.01em;
   }
   .nl {
@@ -309,11 +315,15 @@
     padding: 14px 16px;
   }
   .h1 {
-    font: 800 26px / 1.2 "Manrope Variable";
+    font:
+      800 26px / 1.2 "Manrope Variable",
+      sans-serif;
     letter-spacing: -0.03em;
   }
   .h2 {
-    font: 750 15px / 1.3 "Manrope Variable";
+    font:
+      750 15px / 1.3 "Manrope Variable",
+      sans-serif;
     letter-spacing: -0.01em;
   }
   .chip {
@@ -669,11 +679,15 @@
     padding: 34px 0;
   }
   .doc h1 {
-    font: 800 34px / 1.15 "Manrope Variable";
+    font:
+      800 34px / 1.15 "Manrope Variable",
+      sans-serif;
     letter-spacing: -0.03em;
   }
   .doc h2 {
-    font: 750 19px / 1.3 "Manrope Variable";
+    font:
+      750 19px / 1.3 "Manrope Variable",
+      sans-serif;
     margin: 20px 0 6px;
   }
   .doc p,

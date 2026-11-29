@@ -40,11 +40,11 @@ export function Crumbs({ items }: { items: string[] }) {
   return createPortal(
     items.map((item, index) =>
       index === items.length - 1 ? (
-        <b key={`${index}-${item}`} className="trunc">
+        <b key={item} className="trunc">
           {item}
         </b>
       ) : (
-        <Fragment key={`${index}-${item}`}>
+        <Fragment key={item}>
           <span className="trunc">{item}</span>
           <ChevronRight />
         </Fragment>
