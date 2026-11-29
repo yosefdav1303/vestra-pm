@@ -73,7 +73,7 @@ export function AppShell() {
       <aside
         className={cn(
           "sticky top-0 flex h-screen shrink-0 flex-col border-r border-border/60 bg-[#0b0b0d] px-3 py-4 transition-[width] duration-200",
-          collapsed ? "w-[74px]" : "w-[232px]",
+          collapsed ? "w-[74px]" : "w-[208px]",
         )}
       >
         <div
@@ -215,7 +215,7 @@ export function AppShell() {
         </button>
       </aside>
 
-      <div className="min-w-0 flex-1">
+      <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
         <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-border/50 bg-background/85 px-7 py-3 backdrop-blur-xl">
           <div className="flex min-w-0 items-center gap-2 text-[11px] font-semibold text-muted-foreground">
             <span className="hidden truncate sm:inline">Local workspace</span>
@@ -273,7 +273,7 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1400px] px-7 py-6">
+        <main className="flex w-full min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto px-[22px] pb-[22px] pt-[18px]">
           <Outlet />
         </main>
       </div>
