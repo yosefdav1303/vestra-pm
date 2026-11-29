@@ -1978,3 +1978,92 @@
     top: 10px;
   }
 }
+
+/* focus (mockup 14) */
+@layer components {
+  .focus-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    height: 100%;
+  }
+  .focus-main {
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+  }
+  .focus-ring {
+    position: relative;
+    width: 280px;
+    height: 280px;
+    display: grid;
+    place-items: center;
+  }
+  .focus-ring svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+  }
+  .focus-ring circle {
+    transition: stroke-dashoffset 1s linear;
+  }
+  .focus-time {
+    font-size: 64px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .focus-task {
+    padding: 8px 12px;
+    border-radius: 10px;
+    gap: 10px;
+    font-weight: 700;
+    max-width: 380px;
+  }
+  .focus-task select {
+    max-width: 300px;
+    padding-right: 20px;
+    background: transparent
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%23a1a1a1' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+      no-repeat right center;
+  }
+  button.preset {
+    font: inherit;
+    color: inherit;
+    cursor: default;
+  }
+  button.preset.on,
+  button.preset:hover {
+    color: var(--fg);
+  }
+  .focus-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .display.stat {
+    font-size: 26px;
+    font-weight: 800;
+    margin-top: 4px;
+  }
+  .focus-chart {
+    align-items: flex-end;
+    height: 120px;
+    gap: 14px;
+    margin-top: 12px;
+    border-bottom: 1px solid var(--bd);
+  }
+  .focus-chart > div {
+    flex: 1;
+    min-height: 2px;
+    border-radius: 6px 6px 0 0;
+  }
+  .focus-tasks {
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
