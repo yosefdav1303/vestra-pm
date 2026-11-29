@@ -1162,11 +1162,13 @@ fn update_task<R: Runtime>(
             "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10 WHERE id = ?11",
             params![
                 title,
-                description.trim(),
+                // Field teks bebas tidak di-trim: autosave menyimpan di tengah
+                // komposisi ketikan — trim membuat kata berikutnya menyatu.
+                description,
                 priority,
-                owner.trim(),
-                estimate.trim(),
-                requirement.trim(),
+                owner,
+                estimate,
+                requirement,
                 project_id,
                 sprint_id,
                 due_date,

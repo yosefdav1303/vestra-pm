@@ -123,6 +123,12 @@ export function TaskSheet({
       {
         onSuccess: () => {
           setSavedAt(Date.now());
+          // Fallback judul kosong mengikuti judul yang benar-benar tersimpan —
+          // tanpa ini judul pra-rename bisa tertulis ulang di save berikutnya.
+          const savedTitle = next.title.trim()
+            ? next.title
+            : next.originalTitle;
+          setDraft((current) => ({ ...current, originalTitle: savedTitle }));
           // Bersihkan dirty hanya bila tidak ada edit baru selama mutasi —
           // dengan begitu sheet bisa mengadopsi perubahan eksternal berikutnya
           // dan flush saat tutup tidak menimpa assignment dari board.
