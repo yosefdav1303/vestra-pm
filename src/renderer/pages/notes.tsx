@@ -503,6 +503,7 @@ export function NotesPage() {
 
               <div className="min-h-0 flex-1 overflow-y-auto rounded-[9px] border border-border/70 bg-background/60">
                 <BlockEditor
+                  key={draft.id}
                   value={draft.body}
                   onChange={(body) => edit({ ...draft, body })}
                   placeholder="Tulis konteks, keputusan, atau observasi…"

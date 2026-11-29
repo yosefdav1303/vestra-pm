@@ -233,6 +233,8 @@ export function BlockEditor({
   };
 
   const caretTarget = useRef<number | null>(null);
+  const editingRef = useRef<number | null>(null);
+  editingRef.current = editing;
 
   useEffect(() => {
     if (editing === null) return;
@@ -335,7 +337,11 @@ export function BlockEditor({
   };
 
   const removeAt = (index: number) => {
-    const next = blocks.filter((_, i) => i !== index);
+    const filtered = blocks.filter((_, i) => i !== index);
+    // Backend menolak body kosong — blok terakhir direset jadi teks kosong,
+    // bukan dihapus, agar penghapusan benar-benar tersimpan.
+    const next: Block[] =
+      filtered.length > 0 ? filtered : [{ type: "text", text: "" }];
     commit(next);
     setMenuFor(null);
     if (index > 0) {
@@ -514,15 +520,13 @@ export function BlockEditor({
               <span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-foreground/70" />
             ) : null}
 
-            {isDivider && !isEditing ? (
-              <button
-                type="button"
-                onClick={() => startEdit(index)}
-                aria-label="Divider"
-                className="flex w-full cursor-text items-center py-1.5"
-              >
+            {isDivider ? (
+              // Divider tidak punya teks — tidak masuk mode edit (input akan
+              // membuang ketikan karena lineFor tidak menyimpan teks divider).
+              // Hapus/ubah lewat menu handle ⋮⋮.
+              <div aria-hidden className="flex w-full items-center py-1.5">
                 <span className="h-px w-full bg-border" />
-              </button>
+              </div>
             ) : isEditing ? (
               <div className="relative w-full">
                 <input
@@ -535,6 +539,9 @@ export function BlockEditor({
                   onBlur={() => {
                     // Tunda sedikit agar klik item slash/menu sempat terproses.
                     window.setTimeout(() => {
+                      // Bila pengguna sudah pindah ke blok lain, editText kini
+                      // milik blok baru — flush/clear hanya bila masih di blok ini.
+                      if (editingRef.current !== index) return;
                       flushEdit(index);
                       setEditing(null);
                       setSlashQuery(null);
