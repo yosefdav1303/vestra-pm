@@ -1,0 +1,339 @@
+import { Loader2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/renderer/components/ui/button";
+import { Input } from "@/renderer/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/renderer/components/ui/select";
+import { Textarea } from "@/renderer/components/ui/textarea";
+import { useProjects } from "@/renderer/hooks/use-projects";
+import { useSprints } from "@/renderer/hooks/use-sprints";
+import { useSetTaskStatus, useUpdateTask } from "@/renderer/hooks/use-tasks";
+import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
+import { cn } from "@/renderer/lib/utils";
+
+const STATUS_OPTIONS: Array<{ value: TaskStatus; label: string }> = [
+  { value: "todo", label: "Todo" },
+  { value: "in_progress", label: "In progress" },
+  { value: "blocked", label: "Blocked" },
+  { value: "done", label: "Done" },
+];
+
+const PRIORITY_OPTIONS = ["low", "medium", "high", "urgent"];
+
+function unixToDateInput(value: number | null): string {
+  if (!value) return "";
+  const date = new Date(value * 1000);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function dateInputToUnix(value: string): number | null {
+  if (!value) return null;
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? null
+    : Math.floor(date.getTime() / 1000);
+}
+
+/**
+ * Sheet detail task ala design 03-task-detail: panel overlay di kanan board,
+ * semua field bisa diedit dengan autosave (debounce) — Esc menutup.
+ */
+export function TaskSheet({
+  task,
+  onClose,
+}: {
+  task: Task;
+  onClose: () => void;
+}) {
+  const projects = useProjects();
+  const sprints = useSprints();
+  const updateTask = useUpdateTask();
+  const setTaskStatus = useSetTaskStatus();
+
+  const [draft, setDraft] = useState({
+    title: task.title,
+    description: task.description,
+    priority: task.priority,
+    owner: task.owner,
+    estimate: task.estimate,
+    requirement: task.requirement,
+    projectId: task.projectId ? String(task.projectId) : "none",
+    sprintId: task.sprintId ? String(task.sprintId) : "none",
+    due: unixToDateInput(task.dueDate),
+    status: task.status,
+  });
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const timerRef = useRef<number | undefined>(undefined);
+  const dirtyRef = useRef(false);
+
+  // Reset draft saat task berubah (sheet dibuka untuk task lain).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: draft sengaja direset penuh saat task.id berubah
+  useEffect(() => {
+    setDraft({
+      title: task.title,
+      description: task.description,
+      priority: task.priority,
+      owner: task.owner,
+      estimate: task.estimate,
+      requirement: task.requirement,
+      projectId: task.projectId ? String(task.projectId) : "none",
+      sprintId: task.sprintId ? String(task.sprintId) : "none",
+      due: unixToDateInput(task.dueDate),
+      status: task.status,
+    });
+    dirtyRef.current = false;
+  }, [task.id]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const persist = (next: typeof draft) => {
+    updateTask.mutate(
+      {
+        id: task.id,
+        input: {
+          title: next.title,
+          description: next.description,
+          priority: next.priority,
+          owner: next.owner,
+          estimate: next.estimate,
+          requirement: next.requirement,
+          projectId: next.projectId === "none" ? null : Number(next.projectId),
+          sprintId: next.sprintId === "none" ? null : Number(next.sprintId),
+          dueDate: dateInputToUnix(next.due),
+        },
+      },
+      { onSuccess: () => setSavedAt(Date.now()) },
+    );
+  };
+
+  const edit = (patch: Partial<typeof draft>, immediate = false) => {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    dirtyRef.current = true;
+    window.clearTimeout(timerRef.current);
+    if (!next.title.trim()) return;
+    if (immediate) {
+      persist(next);
+    } else {
+      timerRef.current = window.setTimeout(() => persist(next), 700);
+    }
+  };
+
+  const fieldLabel =
+    "mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground";
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-[2px]">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: backdrop menutup sheet saat diklik */}
+      <div className="absolute inset-0" onClick={onClose} />
+      <aside className="relative flex h-full w-full max-w-[430px] flex-col border-l border-border bg-card shadow-2xl">
+        <div className="flex items-start gap-2 border-b border-border/60 px-4 pb-3 pt-4">
+          <div className="min-w-0 flex-1">
+            <div className="mb-1.5 flex gap-1.5">
+              <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[9px] font-bold text-muted-foreground">
+                TASK-{task.id}
+              </span>
+              {task.requirement ? (
+                <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[9px] font-bold text-muted-foreground">
+                  {task.requirement}
+                </span>
+              ) : null}
+            </div>
+            <Textarea
+              value={draft.title}
+              onChange={(event) => edit({ title: event.target.value })}
+              rows={2}
+              className="resize-none border-0 bg-transparent px-0 text-[15px] font-extrabold leading-snug shadow-none focus-visible:ring-0"
+            />
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="size-[26px] shrink-0 p-0"
+            onClick={onClose}
+            aria-label="Tutup"
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+
+        <div className="grid flex-1 content-start gap-3.5 overflow-y-auto px-4 py-3.5">
+          <div>
+            <span className={fieldLabel}>Deskripsi</span>
+            <Textarea
+              value={draft.description}
+              onChange={(event) => edit({ description: event.target.value })}
+              rows={3}
+              placeholder="Konteks, skenario, jalur pemulihan…"
+              className="text-[11.5px] leading-relaxed"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <span className={fieldLabel}>Status</span>
+              <Select
+                value={draft.status}
+                onValueChange={(value) => {
+                  // Transisi status tervalidasi backend — tidak lewat update_task.
+                  setDraft({ ...draft, status: value as TaskStatus });
+                  setTaskStatus.mutate({
+                    id: task.id,
+                    nextStatus: value as TaskStatus,
+                  });
+                }}
+              >
+                <SelectTrigger className="h-8 text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {STATUS_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <span className={fieldLabel}>Priority</span>
+              <Select
+                value={draft.priority}
+                onValueChange={(value) => edit({ priority: value }, true)}
+              >
+                <SelectTrigger className="h-8 text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PRIORITY_OPTIONS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <span className={fieldLabel}>Owner</span>
+              <Input
+                value={draft.owner}
+                onChange={(event) => edit({ owner: event.target.value })}
+                placeholder="belum ditentukan"
+                className="h-8 text-[11px]"
+              />
+            </div>
+            <div>
+              <span className={fieldLabel}>Due date</span>
+              <Input
+                type="date"
+                value={draft.due}
+                onChange={(event) => edit({ due: event.target.value }, true)}
+                className={cn(
+                  "h-8 text-[11px]",
+                  task.dueDate !== null &&
+                    task.dueDate < Math.floor(Date.now() / 1000) &&
+                    task.status !== "done" &&
+                    "text-rose-300",
+                )}
+              />
+            </div>
+            <div>
+              <span className={fieldLabel}>Project</span>
+              <Select
+                value={draft.projectId}
+                onValueChange={(value) => edit({ projectId: value }, true)}
+              >
+                <SelectTrigger className="h-8 text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Tanpa project</SelectItem>
+                  {projects.data?.map((project) => (
+                    <SelectItem key={project.id} value={String(project.id)}>
+                      {project.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <span className={fieldLabel}>Sprint</span>
+              <Select
+                value={draft.sprintId}
+                onValueChange={(value) => edit({ sprintId: value }, true)}
+              >
+                <SelectTrigger className="h-8 text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Tanpa sprint</SelectItem>
+                  {sprints.data?.map((sprint) => (
+                    <SelectItem key={sprint.id} value={String(sprint.id)}>
+                      {sprint.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <span className={fieldLabel}>Estimate</span>
+              <Input
+                value={draft.estimate}
+                onChange={(event) => edit({ estimate: event.target.value })}
+                placeholder="5 jam"
+                className="h-8 text-[11px]"
+              />
+            </div>
+            <div>
+              <span className={fieldLabel}>Requirement</span>
+              <Input
+                value={draft.requirement}
+                onChange={(event) => edit({ requirement: event.target.value })}
+                placeholder="REQ-014"
+                className="h-8 text-[11px]"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between border-t border-border/60 px-4 py-2.5">
+          <span className="flex items-center gap-1.5 text-[10px] font-semibold text-muted-foreground">
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                updateTask.isPending ? "bg-amber-400" : "bg-emerald-400",
+              )}
+            />
+            {updateTask.isPending
+              ? "menyimpan…"
+              : savedAt
+                ? `tersimpan ${new Date(savedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`
+                : "autosave aktif"}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
+              Esc
+            </kbd>
+            {updateTask.isPending ? (
+              <Loader2 className="size-3 animate-spin text-muted-foreground" />
+            ) : null}
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+}

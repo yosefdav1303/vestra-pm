@@ -8,6 +8,7 @@ import {
   Target,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Badge } from "@/renderer/components/ui/badge";
 import { Button } from "@/renderer/components/ui/button";
 import {
@@ -36,7 +37,7 @@ import {
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
-import type { TaskStatus } from "@/renderer/lib/ipc/schemas";
+import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -79,6 +80,8 @@ export function ScrumPage() {
     id: number;
     status: TaskStatus;
   } | null>(null);
+  const [tab, setTab] = useState<"board" | "backlog">("board");
+  const [openTaskId, setOpenTaskId] = useState<number | null>(null);
 
   const [sprintFilter, setSprintFilter] = useState("all");
   const [sprintOpen, setSprintOpen] = useState(false);
@@ -108,6 +111,23 @@ export function ScrumPage() {
   const currentSprint = (sprints.data ?? []).find(
     (sprint) => sprint.id === Number(sprintFilter),
   );
+
+  // Backlog sesuai design 04: task tanpa sprint, urut priority lalu id (proxy urutan dibuat).
+  const priorityRank: Record<string, number> = {
+    urgent: 0,
+    high: 1,
+    medium: 2,
+    low: 3,
+  };
+  const backlog = (tasks.data ?? [])
+    .filter((task) => task.status !== "cancelled" && task.sprintId === null)
+    .sort(
+      (a, b) =>
+        (priorityRank[a.priority] ?? 9) - (priorityRank[b.priority] ?? 9) ||
+        a.id - b.id,
+    );
+  const openTask: Task | null =
+    (tasks.data ?? []).find((task) => task.id === openTaskId) ?? null;
 
   const submitSprint = async () => {
     if (!sprintForm.name.trim()) return;
@@ -293,6 +313,24 @@ export function ScrumPage() {
             </DialogContent>
           </Dialog>
 
+          <div className="flex overflow-hidden rounded-lg border border-border">
+            {(["board", "backlog"] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setTab(item)}
+                className={cn(
+                  "px-3 py-1.5 text-[10.5px] font-bold capitalize transition-colors",
+                  tab === item
+                    ? "bg-secondary text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {item === "board" ? "Board" : `Backlog · ${backlog.length}`}
+              </button>
+            ))}
+          </div>
+
           <Button
             size="sm"
             className="h-9 text-[11.5px]"
@@ -324,186 +362,306 @@ export function ScrumPage() {
         </span>
       </section>
 
-      <section className="grid gap-3 xl:grid-cols-4">
-        {columns.map((column) => {
-          const items = scoped.filter((task) => task.status === column.status);
-          return (
-            // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah drop target drag-and-drop, interaksi keyboard tersedia lewat tombol transisi
-            <div
-              key={column.status}
-              onDragOver={(event) => {
-                if (
-                  dragging &&
-                  column.status !== dragging.status &&
-                  allowed[dragging.status].includes(column.status)
-                ) {
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = "move";
-                }
-              }}
-              onDrop={(event) => {
-                event.preventDefault();
-                if (
-                  dragging &&
-                  column.status !== dragging.status &&
-                  allowed[dragging.status].includes(column.status)
-                ) {
-                  setStatus.mutate({
-                    id: dragging.id,
-                    nextStatus: column.status,
-                  });
-                }
-                setDragging(null);
-              }}
-              className={cn(
-                "flex min-h-[220px] flex-col rounded-xl border border-border/70 bg-card/30 transition-opacity",
-                dragging &&
-                  column.status !== dragging.status &&
-                  !allowed[dragging.status].includes(column.status) &&
-                  "opacity-35",
-              )}
-            >
-              <div className="flex items-center justify-between border-b border-border/50 px-3 py-2.5">
-                <div className="flex items-center gap-2">
-                  <span className={cn("size-2 rounded-full", column.tone)} />
-                  <span className="text-[11px] font-bold">{column.label}</span>
-                </div>
-                <span className="text-[10px] font-bold text-muted-foreground">
-                  {items.length}
-                </span>
-              </div>
-
-              <div className="flex-1 space-y-2 p-2">
-                {dragging &&
-                column.status !== dragging.status &&
-                allowed[dragging.status].includes(column.status) ? (
-                  <div className="mb-2 grid h-[58px] place-items-center rounded-[10px] border-[1.5px] border-dashed border-foreground/25 text-[10.5px] text-muted-foreground">
-                    lepas di sini
+      {tab === "backlog" ? (
+        <section className="grid content-start gap-2">
+          {(projects.data ?? []).length > 0 ? (
+            <div className="mb-1 grid gap-2.5 md:grid-cols-2">
+              {(projects.data ?? []).slice(0, 2).map((project) => {
+                const scopedProject = (tasks.data ?? []).filter(
+                  (task) =>
+                    task.projectId === project.id &&
+                    task.status !== "cancelled",
+                );
+                const doneProject = scopedProject.filter(
+                  (task) => task.status === "done",
+                ).length;
+                const pct = scopedProject.length
+                  ? Math.round((doneProject / scopedProject.length) * 100)
+                  : 0;
+                return (
+                  <div
+                    key={project.id}
+                    className="rounded-[10px] border border-border/70 bg-card/40 px-3.5 py-3"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="text-[11.5px] font-extrabold">
+                        ◈ {project.name}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        {scopedProject.length} task
+                      </span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                      <div
+                        className="h-full rounded-full bg-foreground"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-[10px] text-muted-foreground">
+                      {doneProject}/{scopedProject.length} selesai
+                    </p>
                   </div>
-                ) : null}
-                {items.length === 0 ? (
-                  <p className="px-2 py-6 text-center text-[11px] text-muted-foreground">
-                    Kosong
-                  </p>
-                ) : (
-                  items.map((task) => {
-                    const project = (projects.data ?? []).find(
-                      (item) => item.id === task.projectId,
-                    );
-                    return (
-                      <article
-                        key={task.id}
-                        draggable
-                        onDragStart={(event) => {
-                          event.dataTransfer.effectAllowed = "move";
-                          event.dataTransfer.setData(
-                            "text/plain",
-                            String(task.id),
-                          );
-                          setDragging({ id: task.id, status: task.status });
-                        }}
-                        onDragEnd={() => setDragging(null)}
-                        className={cn(
-                          "cursor-grab rounded-[10px] border border-border/60 bg-background/60 p-2.5 transition-opacity active:cursor-grabbing",
-                          dragging?.id === task.id &&
-                            "border-dashed border-foreground/30 opacity-60",
-                        )}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="text-[11.5px] font-semibold leading-5">
-                            {task.title}
-                          </p>
-                          <span
-                            className={cn(
-                              "shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold",
-                              priorityTone[task.priority] ?? priorityTone.low,
-                            )}
-                          >
-                            {task.priority}
-                          </span>
-                        </div>
-
-                        {task.description ? (
-                          <p className="mt-1 line-clamp-2 text-[10px] leading-4 text-muted-foreground">
-                            {task.description}
-                          </p>
-                        ) : null}
-
-                        <div className="mt-2 flex flex-wrap items-center gap-1">
-                          {task.needsTriage ? (
-                            <Badge
-                              variant="outline"
-                              className="h-4 text-[8.5px]"
-                            >
-                              Inbox
-                            </Badge>
-                          ) : null}
-                          {project ? (
-                            <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[8.5px] font-bold text-muted-foreground">
-                              {project.name}
-                            </span>
-                          ) : null}
-                        </div>
-
-                        <div className="mt-2 flex items-center gap-1 border-t border-border/40 pt-1.5">
-                          {allowed[task.status]
-                            .filter((next) => next !== "cancelled")
-                            .map((next) => (
-                              <button
-                                key={next}
-                                type="button"
-                                onClick={() =>
-                                  setStatus.mutate({
-                                    id: task.id,
-                                    nextStatus: next,
-                                  })
-                                }
-                                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                              >
-                                {next.replace("_", " ")}
-                                <ArrowRight className="size-2.5" />
-                              </button>
-                            ))}
-                        </div>
-
-                        {sprints.data?.length ? (
-                          <Select
-                            value={
-                              task.sprintId ? String(task.sprintId) : "none"
-                            }
-                            onValueChange={(value) =>
-                              setSprint.mutate({
-                                id: task.id,
-                                sprintId:
-                                  value === "none" ? null : Number(value),
-                              })
-                            }
-                          >
-                            <SelectTrigger className="mt-1.5 h-6 w-full border-0 bg-secondary/60 px-1.5 text-[9px] text-muted-foreground">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="none">Tanpa sprint</SelectItem>
-                              {sprints.data?.map((sprint) => (
-                                <SelectItem
-                                  key={sprint.id}
-                                  value={String(sprint.id)}
-                                >
-                                  {sprint.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        ) : null}
-                      </article>
-                    );
-                  })
-                )}
-              </div>
+                );
+              })}
             </div>
-          );
-        })}
-      </section>
+          ) : null}
+
+          <div className="grid grid-cols-[18px_78px_1fr_84px_60px_24px] items-center gap-2.5 px-3 pb-1 text-[9px] font-extrabold uppercase tracking-[0.1em] text-muted-foreground">
+            <span />
+            <span>Priority</span>
+            <span>Task</span>
+            <span>Requirement</span>
+            <span>Estimate</span>
+            <span />
+          </div>
+
+          {backlog.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-border/70 px-3 py-8 text-center text-[12px] text-muted-foreground">
+              Backlog kosong — semua task sudah masuk sprint.
+            </p>
+          ) : (
+            backlog.map((task) => (
+              <button
+                key={task.id}
+                type="button"
+                onClick={() => setOpenTaskId(task.id)}
+                className={cn(
+                  "grid grid-cols-[18px_78px_1fr_84px_60px_24px] items-center gap-2.5 rounded-[9px] border border-border/70 bg-card/30 px-3 py-2.5 text-left transition-colors hover:border-foreground/25 hover:bg-secondary",
+                  task.priority === "low" && "opacity-60",
+                )}
+              >
+                <span className="text-[10px] text-muted-foreground">⣿</span>
+                <span
+                  className={cn(
+                    "inline-flex h-5 w-fit items-center rounded-full px-2 text-[9px] font-bold",
+                    priorityTone[task.priority] ?? priorityTone.low,
+                  )}
+                >
+                  {task.priority}
+                </span>
+                <span className="truncate text-[11.5px] font-semibold">
+                  {task.title}
+                </span>
+                {task.requirement ? (
+                  <span className="inline-flex h-5 w-fit items-center rounded-full bg-secondary px-2 text-[8.5px] font-bold text-muted-foreground">
+                    {task.requirement}
+                  </span>
+                ) : (
+                  <span className="text-[10.5px] text-muted-foreground">
+                    tanpa req
+                  </span>
+                )}
+                <span className="text-[10.5px] text-muted-foreground">
+                  {task.estimate || "—"}
+                </span>
+                <span className="text-muted-foreground">›</span>
+              </button>
+            ))
+          )}
+
+          <p className="mt-2 rounded-[9px] border border-border/70 bg-card/30 px-3 py-2 text-[10.5px] text-muted-foreground">
+            <b className="text-foreground">Klik baris</b> untuk membuka detail
+            dan memasukkan task ke sprint lewat pemilih Sprint.
+          </p>
+        </section>
+      ) : null}
+
+      {tab === "board" ? (
+        <section className="grid gap-3 xl:grid-cols-4">
+          {columns.map((column) => {
+            const items = scoped.filter(
+              (task) => task.status === column.status,
+            );
+            return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah drop target drag-and-drop, interaksi keyboard tersedia lewat tombol transisi
+              <div
+                key={column.status}
+                onDragOver={(event) => {
+                  if (
+                    dragging &&
+                    column.status !== dragging.status &&
+                    allowed[dragging.status].includes(column.status)
+                  ) {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                  }
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  if (
+                    dragging &&
+                    column.status !== dragging.status &&
+                    allowed[dragging.status].includes(column.status)
+                  ) {
+                    setStatus.mutate({
+                      id: dragging.id,
+                      nextStatus: column.status,
+                    });
+                  }
+                  setDragging(null);
+                }}
+                className={cn(
+                  "flex min-h-[220px] flex-col rounded-xl border border-border/70 bg-card/30 transition-opacity",
+                  dragging &&
+                    column.status !== dragging.status &&
+                    !allowed[dragging.status].includes(column.status) &&
+                    "opacity-35",
+                )}
+              >
+                <div className="flex items-center justify-between border-b border-border/50 px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className={cn("size-2 rounded-full", column.tone)} />
+                    <span className="text-[11px] font-bold">
+                      {column.label}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-bold text-muted-foreground">
+                    {items.length}
+                  </span>
+                </div>
+
+                <div className="flex-1 space-y-2 p-2">
+                  {dragging &&
+                  column.status !== dragging.status &&
+                  allowed[dragging.status].includes(column.status) ? (
+                    <div className="mb-2 grid h-[58px] place-items-center rounded-[10px] border-[1.5px] border-dashed border-foreground/25 text-[10.5px] text-muted-foreground">
+                      lepas di sini
+                    </div>
+                  ) : null}
+                  {items.length === 0 ? (
+                    <p className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                      Kosong
+                    </p>
+                  ) : (
+                    items.map((task) => {
+                      const project = (projects.data ?? []).find(
+                        (item) => item.id === task.projectId,
+                      );
+                      return (
+                        <article
+                          key={task.id}
+                          draggable
+                          onDragStart={(event) => {
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData(
+                              "text/plain",
+                              String(task.id),
+                            );
+                            setDragging({ id: task.id, status: task.status });
+                          }}
+                          onDragEnd={() => setDragging(null)}
+                          className={cn(
+                            "cursor-grab rounded-[10px] border border-border/60 bg-background/60 p-2.5 transition-opacity active:cursor-grabbing",
+                            dragging?.id === task.id &&
+                              "border-dashed border-foreground/30 opacity-60",
+                          )}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setOpenTaskId(task.id)}
+                              className="text-left text-[11.5px] font-semibold leading-5 hover:underline"
+                            >
+                              {task.title}
+                            </button>
+                            <span
+                              className={cn(
+                                "shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold",
+                                priorityTone[task.priority] ?? priorityTone.low,
+                              )}
+                            >
+                              {task.priority}
+                            </span>
+                          </div>
+
+                          {task.description ? (
+                            <p className="mt-1 line-clamp-2 text-[10px] leading-4 text-muted-foreground">
+                              {task.description}
+                            </p>
+                          ) : null}
+
+                          <div className="mt-2 flex flex-wrap items-center gap-1">
+                            {task.needsTriage ? (
+                              <Badge
+                                variant="outline"
+                                className="h-4 text-[8.5px]"
+                              >
+                                Inbox
+                              </Badge>
+                            ) : null}
+                            {project ? (
+                              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[8.5px] font-bold text-muted-foreground">
+                                {project.name}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <div className="mt-2 flex items-center gap-1 border-t border-border/40 pt-1.5">
+                            {allowed[task.status]
+                              .filter((next) => next !== "cancelled")
+                              .map((next) => (
+                                <button
+                                  key={next}
+                                  type="button"
+                                  onClick={() =>
+                                    setStatus.mutate({
+                                      id: task.id,
+                                      nextStatus: next,
+                                    })
+                                  }
+                                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                                >
+                                  {next.replace("_", " ")}
+                                  <ArrowRight className="size-2.5" />
+                                </button>
+                              ))}
+                          </div>
+
+                          {sprints.data?.length ? (
+                            <Select
+                              value={
+                                task.sprintId ? String(task.sprintId) : "none"
+                              }
+                              onValueChange={(value) =>
+                                setSprint.mutate({
+                                  id: task.id,
+                                  sprintId:
+                                    value === "none" ? null : Number(value),
+                                })
+                              }
+                            >
+                              <SelectTrigger className="mt-1.5 h-6 w-full border-0 bg-secondary/60 px-1.5 text-[9px] text-muted-foreground">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="none">
+                                  Tanpa sprint
+                                </SelectItem>
+                                {sprints.data?.map((sprint) => (
+                                  <SelectItem
+                                    key={sprint.id}
+                                    value={String(sprint.id)}
+                                  >
+                                    {sprint.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : null}
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      ) : null}
+
+      {openTask ? (
+        <TaskSheet task={openTask} onClose={() => setOpenTaskId(null)} />
+      ) : null}
 
       <footer className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
         <CircleDot className="size-3" />
