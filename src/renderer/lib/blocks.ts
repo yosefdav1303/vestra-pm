@@ -79,9 +79,13 @@ export function detectShortcut(
     if (text.startsWith("# ")) return { type: "h1", text: text.slice(2) };
     if (text.startsWith("> ")) return { type: "quote", text: text.slice(2) };
   }
-  const todoOpen = /^\[\s?\] (.*)$/.exec(text) ?? /^- \[ \] (.*)$/.exec(text);
+  // Toleran indentasi seperti parseLine — tempelkan todo menjorok tetap
+  // dikenali sebagai checkbox, bukan teks polos.
+  const todoOpen =
+    /^\s*\[\s?\] (.*)$/.exec(text) ?? /^\s*- \[ \] (.*)$/.exec(text);
   if (todoOpen) return { type: "todo", checked: false, text: todoOpen[1] };
-  const todoDone = /^\[x\] (.*)$/i.exec(text) ?? /^- \[x\] (.*)$/i.exec(text);
+  const todoDone =
+    /^\s*\[x\] (.*)$/i.exec(text) ?? /^\s*- \[x\] (.*)$/i.exec(text);
   if (todoDone) return { type: "todo", checked: true, text: todoDone[1] };
   if (currentType === "text" && text.startsWith("- ")) {
     return { type: "bullet", text: text.slice(2) };

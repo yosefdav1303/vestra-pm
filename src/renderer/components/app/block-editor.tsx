@@ -175,6 +175,11 @@ function InlineText({
   );
 }
 
+/** Editor selalu bekerja dengan minimal satu blok — body kosong = satu blok teks kosong. */
+function normalizeBlocks(parsed: Block[]): Block[] {
+  return parsed.length > 0 ? parsed : [{ type: "text", text: "" }];
+}
+
 /**
  * Editor blok per-baris ala Notion: slash menu (`/`), drag reorder lewat
  * handle ⋮⋮, menu turn-into/duplicate/delete, inline formatting (**bold**,
@@ -188,10 +193,7 @@ export function BlockEditor({
   className,
   onOpenLink,
 }: BlockEditorProps) {
-  const blocks = useMemo(() => {
-    const parsed = parseBlocks(value);
-    return parsed.length > 0 ? parsed : [{ type: "text" as const, text: "" }];
-  }, [value]);
+  const blocks = useMemo(() => normalizeBlocks(parseBlocks(value)), [value]);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
@@ -234,7 +236,7 @@ export function BlockEditor({
     const previous = pastRef.current.pop();
     if (previous === undefined) return;
     futureRef.current.push(value);
-    committedRef.current = parseBlocks(previous);
+    committedRef.current = normalizeBlocks(parseBlocks(previous));
     lastWrittenRef.current = previous;
     onChange(previous);
     setEditing(null);
@@ -245,7 +247,7 @@ export function BlockEditor({
     const nextValue = futureRef.current.pop();
     if (nextValue === undefined) return;
     pastRef.current.push(value);
-    committedRef.current = parseBlocks(nextValue);
+    committedRef.current = normalizeBlocks(parseBlocks(nextValue));
     lastWrittenRef.current = nextValue;
     onChange(nextValue);
     setEditing(null);
@@ -368,15 +370,19 @@ export function BlockEditor({
     const next = committedRef.current.map((block, i) =>
       i === index ? converted : block,
     );
-    commit(next);
-    setSlashQuery(null);
-    setEditText(remainder);
     if (item.type === "divider") {
       // Divider tidak punya teks — lanjutkan ke blok baru di bawahnya.
+      // Array final dibangun SEBELUM commit tunggal: splice setelah commit
+      // mengubah array yang sudah tercatat di ref dan commit kedua selalu di-drop.
       next.splice(index + 1, 0, { type: "text", text: "" });
       commit(next);
+      setSlashQuery(null);
       setEditing(index + 1);
       setEditText("");
+    } else {
+      commit(next);
+      setSlashQuery(null);
+      setEditText(remainder);
     }
   };
 
