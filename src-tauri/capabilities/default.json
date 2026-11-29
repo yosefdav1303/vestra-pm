@@ -12,6 +12,7 @@
     "core:window:allow-set-position",
     "core:window:allow-show",
     "core:window:allow-hide",
+    "core:window:allow-destroy",
     "core:window:allow-is-visible",
     "core:window:allow-set-focus",
     "core:window:allow-unminimize",

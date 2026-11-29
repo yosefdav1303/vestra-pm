@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Archive,
   ChevronRight,
@@ -250,6 +251,26 @@ export function NotesPage() {
     },
     [],
   );
+
+  // Menutup jendela sebelum autosave berjalan: simpan dulu, baru tutup.
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
+      return;
+    const appWindow = getCurrentWindow();
+    const unlisten = appWindow
+      .onCloseRequested(async (event) => {
+        const latest = draftRef.current;
+        if (!latest?.id || dirtyRef.current !== latest.id) return;
+        event.preventDefault();
+        window.clearTimeout(timerRef.current);
+        await persistRef.current(latest, versionRef.current);
+        await appWindow.destroy();
+      })
+      .catch(() => undefined);
+    return () => {
+      unlisten.then((stop) => stop?.()).catch(() => undefined);
+    };
+  }, []);
 
   // Ctrl/Cmd+S menyimpan seketika.
   useEffect(() => {
@@ -577,8 +598,11 @@ export function NotesPage() {
                         variant="outline"
                         size="sm"
                         className="h-7 text-[10px]"
-                        onClick={() => {
+                        onClick={async () => {
+                          // Simpan ketikan terakhir sebelum diarsipkan.
+                          const pending = dirtyRef.current === draft.id;
                           cancelPending();
+                          if (pending) await persist(draft, versionRef.current);
                           archiveNote.mutate(draft.id);
                         }}
                       >
