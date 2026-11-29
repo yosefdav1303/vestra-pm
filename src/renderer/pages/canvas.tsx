@@ -16,8 +16,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Button } from "@/renderer/components/ui/button";
+import { Crumbs } from "@/renderer/components/app/topbar";
+import { PRIORITY_CHIP } from "@/renderer/components/app/v2";
 import {
   useCanvasItems,
   useCreateCanvasItem,
@@ -25,47 +25,17 @@ import {
   useUpdateCanvasItem,
 } from "@/renderer/hooks/use-canvas";
 import { useTasks } from "@/renderer/hooks/use-tasks";
-import { formatRelative } from "@/renderer/lib/format";
 import type { CanvasItem, Task } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
+import { taskCode } from "@/renderer/pages/tasks";
+import { useUiStore } from "@/renderer/stores/ui-store";
 
 type Camera = { x: number; y: number; zoom: number };
 type Tool = "select" | "link" | "task" | "pen" | "shape";
 type ShapeKind = "rect" | "ellipse" | "diamond" | "arrow";
 
 // Sticky pastel ala mockup v-edgeless: kertas terang dengan teks gelap.
-const STICKY_COLORS: Record<
-  string,
-  { bg: string; border: string; text: string }
-> = {
-  amber: {
-    bg: "bg-[#fde68a]",
-    border: "border-[#d4a017]/50",
-    text: "text-[#1b1a28]",
-  },
-  emerald: {
-    bg: "bg-[#a7f3d0]",
-    border: "border-[#059669]/50",
-    text: "text-[#1b1a28]",
-  },
-  red: {
-    bg: "bg-[#fecaca]",
-    border: "border-[#dc2626]/50",
-    text: "text-[#1b1a28]",
-  },
-  zinc: {
-    bg: "bg-[#e4e4e7]",
-    border: "border-[#71717a]/50",
-    text: "text-[#1b1a28]",
-  },
-};
 const COLOR_ORDER = ["amber", "emerald", "red", "zinc"];
-
-const PRIORITY_PILL: Record<string, string> = {
-  high: "bg-red-950 text-red-300",
-  medium: "bg-amber-950 text-amber-300",
-  low: "bg-emerald-950 text-emerald-300",
-};
 
 const STROKE_HEX: Record<string, string> = {
   amber: "#fbbf24",
@@ -82,7 +52,7 @@ function clampZoom(zoom: number) {
 }
 
 export function CanvasPage() {
-  const navigate = useNavigate();
+  const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const itemsQuery = useCanvasItems();
   const tasksQuery = useTasks();
   const createItem = useCreateCanvasItem();
@@ -603,10 +573,7 @@ export function CanvasPage() {
         type="button"
         title={label}
         aria-label={label}
-        className={cn(
-          "grid size-9 place-items-center rounded-[9px] text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground",
-          active && "bg-amber-400/15 text-amber-300",
-        )}
+        className={cn("ib", active && "on")}
         onClick={() => {
           if (id === "sticky") addNode("sticky");
           else if (id === "frame") addNode("frame");
@@ -622,17 +589,18 @@ export function CanvasPage() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex h-full min-h-0 flex-1 flex-col">
+      <Crumbs items={["Kerja", "Canvas"]} />
       <div
         ref={viewportRef}
         className={cn(
-          "relative min-h-0 flex-1 touch-none select-none overflow-hidden rounded-xl border border-border/70 bg-[#0d0d10]",
+          "cv relative min-h-0 flex-1 touch-none select-none overflow-hidden",
           tool === "link" ? "cursor-crosshair" : "cursor-default",
         )}
         style={{
           backgroundImage:
-            "radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1px)",
-          backgroundSize: `${24 * camera.zoom}px ${24 * camera.zoom}px`,
+            "radial-gradient(oklch(1 0 0 / 9%) 1px, transparent 1px)",
+          backgroundSize: `${22 * camera.zoom}px ${22 * camera.zoom}px`,
           backgroundPosition: `${camera.x}px ${camera.y}px`,
         }}
         onPointerDown={onBackgroundPointerDown}
@@ -645,97 +613,79 @@ export function CanvasPage() {
           </div>
         ) : null}
 
-        {/* Topbar ala mockup: nama dokumen + toggle Page/Edgeless */}
         <div
-          className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-[12px] border border-border/70 bg-card/90 px-3 py-1.5 shadow-lg shadow-black/30 backdrop-blur"
+          className="pop row cv-bottom"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <span className="px-1 text-[12.5px] font-semibold">Canvas</span>
-          <div className="flex rounded-[8px] bg-secondary/60 p-0.5">
-            <button
-              type="button"
-              className="rounded-[6px] px-2.5 py-1 text-[10.5px] text-muted-foreground transition-colors hover:text-foreground"
-              onClick={() => navigate("/notes")}
-            >
-              Page
-            </button>
-            <button
-              type="button"
-              className="rounded-[6px] bg-card px-2.5 py-1 text-[10.5px] font-semibold text-foreground shadow-sm"
-            >
-              Edgeless
-            </button>
-          </div>
+          <span className="note">
+            {selectedItem ? "1 dipilih" : `${nodes.length} item`}
+          </span>
           {selectedItem &&
-          (selectedItem.kind === "sticky" || selectedItem.kind === "frame") ? (
-            <div className="flex items-center gap-1 border-l border-border/60 pl-2">
-              {COLOR_ORDER.map((color) => (
+          (selectedItem.kind === "sticky" || selectedItem.kind === "frame")
+            ? COLOR_ORDER.map((color) => (
                 <button
                   key={color}
                   type="button"
                   aria-label={`Warna ${color}`}
                   className={cn(
-                    "size-4 rounded-full border",
-                    color === "amber" && "border-amber-400/70 bg-amber-300",
-                    color === "emerald" &&
-                      "border-emerald-400/70 bg-emerald-300",
-                    color === "red" && "border-red-400/70 bg-red-300",
-                    color === "zinc" && "border-zinc-400/70 bg-zinc-300",
-                    selectedItem.color === color && "ring-2 ring-foreground/60",
+                    "cv-swatch",
+                    color,
+                    selectedItem.color === color && "on",
                   )}
                   onClick={() => commitItem(selectedItem, { color })}
                 />
-              ))}
-            </div>
+              ))
+            : null}
+          {selectedItem &&
+          (selectedItem.kind === "sticky" || selectedItem.kind === "frame") &&
+          selectedItem.text.trim() ? (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() =>
+                openQuickAdd("task", {
+                  title: selectedItem.text.split("\n")[0].slice(0, 80),
+                  description: selectedItem.text,
+                })
+              }
+            >
+              Jadikan task
+            </button>
           ) : null}
+          <button
+            type="button"
+            className="ib"
+            title="Hapus item terpilih"
+            aria-label="Hapus item terpilih"
+            disabled={selectedId === null || deleteItem.isPending}
+            onClick={removeSelected}
+          >
+            <Trash2 />
+          </button>
         </div>
 
         {/* Toolbar vertikal kiri ala mockup */}
         <div
-          className="absolute left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-1 rounded-[14px] border border-border/70 bg-card/90 p-1.5 shadow-lg shadow-black/30 backdrop-blur"
+          className="pop col cv-tools"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          {toolButton("select", <MousePointer2 className="size-4" />, "Pilih")}
-          {toolButton(
-            "sticky",
-            <StickyNote className="size-4" />,
-            "Tambah sticky",
-          )}
-          {toolButton("frame", <Frame className="size-4" />, "Tambah frame")}
-          {toolButton(
-            "task",
-            <CheckSquare className="size-4" />,
-            "Tambah task card",
-          )}
-          {toolButton(
-            "pen",
-            <PenLine className="size-4" />,
-            "Gambar bebas (pen)",
-          )}
-          {toolButton("shape", <Square className="size-4" />, "Tambah shape")}
-          {toolButton("link", <Link2 className="size-4" />, "Hubungkan")}
-          <span className="mx-1 h-px bg-border/70" />
-          <button
-            type="button"
-            title="Hapus item terpilih"
-            aria-label="Hapus item terpilih"
-            disabled={selectedId === null || deleteItem.isPending}
-            className="grid size-9 place-items-center rounded-[9px] text-muted-foreground transition-colors hover:bg-red-400/15 hover:text-red-300 disabled:opacity-40"
-            onClick={removeSelected}
-          >
-            <Trash2 className="size-4" />
-          </button>
+          {toolButton("select", <MousePointer2 />, "Pilih")}
+          {toolButton("sticky", <StickyNote />, "Tambah sticky")}
+          {toolButton("frame", <Frame />, "Tambah frame")}
+          {toolButton("task", <CheckSquare />, "Tambah task card")}
+          {toolButton("pen", <PenLine />, "Gambar bebas (pen)")}
+          {toolButton("shape", <Square />, "Tambah shape")}
+          {toolButton("link", <Link2 />, "Hubungkan")}
         </div>
 
         {/* Task picker saat tool task aktif */}
         {tool === "shape" ? (
           <div
-            className="absolute left-16 top-1/2 z-10 w-[200px] -translate-y-1/2 rounded-[12px] border border-border/70 bg-card/95 p-2 shadow-xl shadow-black/40 backdrop-blur"
+            className="pop cv-fly"
+            style={{ width: 200 }}
             onPointerDown={(event) => event.stopPropagation()}
           >
-            <p className="px-1.5 pb-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
-              Taruh shape di canvas
-            </p>
+            <p className="eyebrow px-1.5 pb-1.5">Taruh shape di canvas</p>
             <div className="grid grid-cols-2 gap-1">
               {(
                 [
@@ -761,12 +711,11 @@ export function CanvasPage() {
 
         {tool === "task" ? (
           <div
-            className="absolute left-16 top-1/2 z-10 w-[240px] -translate-y-1/2 rounded-[12px] border border-border/70 bg-card/95 p-2 shadow-xl shadow-black/40 backdrop-blur"
+            className="pop cv-fly"
+            style={{ width: 240 }}
             onPointerDown={(event) => event.stopPropagation()}
           >
-            <p className="px-1.5 pb-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
-              Taruh task di canvas
-            </p>
+            <p className="eyebrow px-1.5 pb-1.5">Taruh task di canvas</p>
             <div className="max-h-[280px] overflow-y-auto">
               {pickableTasks.length === 0 ? (
                 <p className="px-1.5 py-2 text-[11px] text-muted-foreground/70">
@@ -780,13 +729,7 @@ export function CanvasPage() {
                     className="flex w-full items-start gap-2 rounded-[8px] px-1.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-secondary/70"
                     onClick={() => addTaskCard(task)}
                   >
-                    <span
-                      className={cn(
-                        "mt-0.5 rounded px-1 py-px text-[8.5px] font-bold uppercase",
-                        PRIORITY_PILL[task.priority] ??
-                          "bg-secondary text-muted-foreground",
-                      )}
-                    >
+                    <span className={cn("chip", PRIORITY_CHIP[task.priority])}>
                       {task.priority}
                     </span>
                     <span className="min-w-0 flex-1 truncate">
@@ -822,13 +765,12 @@ export function CanvasPage() {
                   <path
                     d={path}
                     fill="none"
-                    strokeWidth={isSelected ? 3 : 2}
-                    strokeDasharray="7 5"
+                    strokeWidth={isSelected ? 2 : 1.5}
                     className={cn(
                       "pointer-events-auto cursor-pointer transition-colors",
                       isSelected
-                        ? "stroke-amber-300"
-                        : "stroke-amber-400/70 hover:stroke-amber-300",
+                        ? "stroke-white"
+                        : "stroke-white/40 hover:stroke-white/70",
                     )}
                     onPointerDown={(event) => {
                       event.stopPropagation();
@@ -855,13 +797,6 @@ export function CanvasPage() {
             const isSelected = selectedId === item.id;
             const isLinkSource = linkFromId === item.id;
             const isEditing = editingId === item.id;
-            const colors = STICKY_COLORS[item.color] ?? STICKY_COLORS.amber;
-            const rotation =
-              item.kind === "sticky"
-                ? item.id % 2 === 0
-                  ? "-2deg"
-                  : "1.5deg"
-                : "0deg";
             const linkedTask =
               item.kind === "task"
                 ? taskById.get(Number(item.text))
@@ -873,20 +808,11 @@ export function CanvasPage() {
                 data-canvas-item={item.id}
                 className={cn(
                   "absolute flex flex-col",
-                  item.kind !== "stroke" &&
-                    item.kind !== "shape" &&
-                    "shadow-lg shadow-black/40",
                   item.kind === "stroke" && "pointer-events-none",
-                  item.kind === "sticky" &&
-                    cn("rounded-[10px] border p-3", colors.bg, colors.border),
-                  item.kind === "frame" &&
-                    cn(
-                      "rounded-[14px] border bg-card/95 p-4 backdrop-blur-sm",
-                      colors.border,
-                    ),
-                  item.kind === "task" &&
-                    "rounded-[10px] border border-border/70 bg-card/95 p-3 backdrop-blur-sm",
-                  isSelected && "ring-2 ring-foreground/50",
+                  item.kind === "sticky" && cn("cv-sticky", item.color),
+                  item.kind === "frame" && "card pad cv-frame",
+                  item.kind === "task" && "card cv-task",
+                  isSelected && "cv-sel",
                   isLinkSource && "ring-2 ring-amber-300",
                   tool === "select" &&
                     !isEditing &&
@@ -902,7 +828,6 @@ export function CanvasPage() {
                     item.kind === "stroke" || item.kind === "shape"
                       ? item.h
                       : undefined,
-                  transform: `rotate(${rotation})`,
                 }}
                 onPointerDown={(event) => onItemPointerDown(event, item)}
                 onPointerMove={onPointerMove}
@@ -1004,26 +929,33 @@ export function CanvasPage() {
                 ) : item.kind === "task" ? (
                   linkedTask ? (
                     <>
-                      <div className="mb-1.5 flex items-center gap-1.5">
+                      <div className="row">
                         <span
                           className={cn(
-                            "rounded px-1.5 py-px text-[9px] font-bold uppercase",
-                            PRIORITY_PILL[linkedTask.priority] ??
-                              "bg-secondary text-muted-foreground",
+                            "cb",
+                            linkedTask.status === "done" && "done",
+                          )}
+                        />
+                        <span className="id dim" style={{ fontSize: 10.5 }}>
+                          {taskCode(linkedTask)}
+                        </span>
+                        <span
+                          className={cn(
+                            "chip sp",
+                            PRIORITY_CHIP[linkedTask.priority],
                           )}
                         >
                           {linkedTask.priority}
                         </span>
-                        <span className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
-                          {linkedTask.status.replace("_", " ")}
-                        </span>
                       </div>
-                      <p className="text-[12.5px] font-medium leading-snug text-foreground">
+                      <p
+                        style={{
+                          fontWeight: 600,
+                          fontSize: 12.5,
+                          marginTop: 6,
+                        }}
+                      >
                         {linkedTask.title}
-                      </p>
-                      <p className="mt-1.5 text-[10px] text-muted-foreground/70">
-                        diupdate {formatRelative(linkedTask.updatedAt)} · task #
-                        {linkedTask.id}
                       </p>
                     </>
                   ) : (
@@ -1052,9 +984,7 @@ export function CanvasPage() {
                     placeholder="Tulis di sini…"
                     className={cn(
                       "min-h-[60px] w-full flex-1 resize-none rounded-md border p-2 text-[12px] leading-relaxed outline-none",
-                      item.kind === "sticky"
-                        ? "border-black/20 bg-white/40 text-[#1b1a28] placeholder:text-[#1b1a28]/50"
-                        : "border-border/60 bg-background/70 text-foreground placeholder:text-muted-foreground/60",
+                      "border-border/60 bg-background/70 text-foreground placeholder:text-muted-foreground/60",
                     )}
                   />
                 ) : item.kind === "frame" && item.text ? (
@@ -1072,11 +1002,7 @@ export function CanvasPage() {
                   <p
                     className={cn(
                       "whitespace-pre-wrap text-[12px] leading-relaxed",
-                      item.kind === "sticky"
-                        ? cn("font-medium", colors.text)
-                        : item.text
-                          ? "text-foreground/90"
-                          : "",
+                      item.text ? "text-foreground/90" : "",
                       !item.text &&
                         item.kind !== "sticky" &&
                         "italic text-muted-foreground/50",
@@ -1109,13 +1035,13 @@ export function CanvasPage() {
         ) : null}
 
         <div
-          className="absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-[10px] border border-border/70 bg-card/90 px-1.5 py-1 backdrop-blur"
+          className="pop row cv-zoom"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 w-7 px-0"
+          <button
+            type="button"
+            className="ib"
+            aria-label="Perkecil"
             onClick={() =>
               setCamera((current) => ({
                 ...current,
@@ -1123,15 +1049,15 @@ export function CanvasPage() {
               }))
             }
           >
-            <Minus className="size-3.5" />
-          </Button>
-          <span className="min-w-[42px] text-center text-[10.5px] font-semibold text-muted-foreground">
+            <Minus />
+          </button>
+          <b style={{ fontSize: 12, width: 40, textAlign: "center" }}>
             {Math.round(camera.zoom * 100)}%
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 w-7 px-0"
+          </b>
+          <button
+            type="button"
+            className="ib"
+            aria-label="Perbesar"
             onClick={() =>
               setCamera((current) => ({
                 ...current,
@@ -1139,21 +1065,20 @@ export function CanvasPage() {
               }))
             }
           >
-            <Plus className="size-3.5" />
-          </Button>
-          <span className="mx-0.5 h-4 w-px bg-border/70" />
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-[10.5px]"
+            <Plus />
+          </button>
+          <button
+            type="button"
+            className="ib"
+            aria-label="Paskan ke layar"
             onClick={fitView}
           >
-            <Maximize className="size-3.5" /> Fit
-          </Button>
+            <Maximize />
+          </button>
         </div>
 
         {tool === "link" ? (
-          <div className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-[10.5px] font-semibold text-amber-200">
+          <div className="chip a cv-hint">
             {linkFromId === null
               ? "Klik item pertama untuk memulai koneksi"
               : "Klik item kedua untuk menyelesaikan koneksi"}

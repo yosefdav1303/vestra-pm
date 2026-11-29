@@ -2301,3 +2301,103 @@
     border-color: oklch(1 0 0 / 28%);
   }
 }
+
+/* canvas (mockup 08) */
+@layer components {
+  .cv .pop {
+    position: absolute;
+    z-index: 10;
+  }
+  .cv-tools {
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 5px;
+    gap: 2px;
+    border-radius: 11px;
+  }
+  .cv .ib.on {
+    background: var(--sec);
+    color: var(--fg);
+  }
+  .cv .ib:disabled {
+    opacity: 0.4;
+  }
+  .cv-zoom {
+    right: 14px;
+    bottom: 14px;
+    padding: 4px 6px;
+    border-radius: 9px;
+    gap: 2px;
+  }
+  .cv-bottom {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 14px;
+    padding: 4px 8px;
+    border-radius: 9px;
+    gap: 6px;
+  }
+  .cv-fly {
+    left: 62px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 8px;
+  }
+  .cv-hint {
+    position: absolute;
+    z-index: 10;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 58px;
+  }
+  .cv-swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 99px;
+    border: 1px solid var(--bd2);
+    background: var(--mut);
+  }
+  .cv-swatch.amber {
+    background: var(--amber);
+  }
+  .cv-swatch.emerald {
+    background: var(--ok);
+  }
+  .cv-swatch.red {
+    background: var(--red);
+  }
+  .cv-swatch.on {
+    box-shadow: 0 0 0 2px var(--fg);
+  }
+  .cv-sticky {
+    padding: 14px;
+    border-radius: 4px;
+    font-size: 12px;
+    background: oklch(1 0 0 / 8%);
+    border: 1px solid var(--bd2);
+  }
+  .cv-sticky.amber {
+    background: oklch(0.83 0.14 84 / 22%);
+    border-color: oklch(0.83 0.14 84 / 45%);
+  }
+  .cv-sticky.red {
+    background: oklch(0.704 0.191 22 / 20%);
+    border-color: oklch(0.704 0.191 22 / 45%);
+  }
+  .cv-sticky.emerald {
+    background: oklch(0.75 0.16 155 / 18%);
+    border-color: oklch(0.75 0.16 155 / 45%);
+  }
+  .cv-frame {
+    background: oklch(0.22 0 0);
+  }
+  .cv-task {
+    padding: 10px 12px;
+    background: var(--bg);
+  }
+  .cv-sel {
+    border-color: oklch(1 0 0 / 40%);
+    box-shadow: 0 0 0 3px oklch(1 0 0 / 8%);
+  }
+}
