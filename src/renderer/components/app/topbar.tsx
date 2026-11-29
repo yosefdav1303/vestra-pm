@@ -31,25 +31,37 @@ export function TopbarProvider({
   );
 }
 
+export type Crumb = string | { label: string; onClick: () => void };
+
 /** Breadcrumb halaman, mis. `["Kerja", "Tasks"]`. Item terakhir ditebalkan. */
-export function Crumbs({ items }: { items: string[] }) {
+export function Crumbs({ items }: { items: Crumb[] }) {
   const { crumbs } = useContext(TopbarContext);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   if (!crumbs || !mounted) return null;
   return createPortal(
-    items.map((item, index) =>
-      index === items.length - 1 ? (
-        <b key={item} className="trunc">
-          {item}
-        </b>
-      ) : (
-        <Fragment key={item}>
-          <span className="trunc">{item}</span>
+    items.map((item, index) => {
+      const label = typeof item === "string" ? item : item.label;
+      if (index === items.length - 1) {
+        return (
+          <b key={label} className="trunc">
+            {label}
+          </b>
+        );
+      }
+      return (
+        <Fragment key={label}>
+          {typeof item === "string" ? (
+            <span className="trunc">{label}</span>
+          ) : (
+            <button type="button" className="trunc" onClick={item.onClick}>
+              {label}
+            </button>
+          )}
           <ChevronRight />
         </Fragment>
-      ),
-    ),
+      );
+    }),
     crumbs,
   );
 }

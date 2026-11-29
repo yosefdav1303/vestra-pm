@@ -1,10 +1,12 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Archive,
-  ChevronRight,
+  Clock,
   CornerDownRight,
   FilePlus2,
-  Filter,
+  FileText,
+  Folder,
+  Hash,
   Loader2,
   Plus,
   Search,
@@ -16,16 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { BlockEditor } from "@/renderer/components/app/block-editor";
-import { Button } from "@/renderer/components/ui/button";
-import { Input } from "@/renderer/components/ui/input";
-import { Label } from "@/renderer/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/renderer/components/ui/select";
+import { Crumbs, TopActions } from "@/renderer/components/app/topbar";
 import {
   useArchiveNote,
   useConvertNoteToTask,
@@ -83,6 +76,7 @@ export function NotesPage() {
 
   const [term, setTerm] = useState("");
   const [folder, setFolder] = useState("all");
+  const [tagDraft, setTagDraft] = useState("");
   const activeId = Number(params.get("note") ?? 0);
   const [draft, setDraft] = useState<Note | null>(null);
   const wantsNew = params.get("new") === "1";
@@ -306,12 +300,6 @@ export function NotesPage() {
     setParams({ note: String(note.id) });
   };
 
-  const save = async () => {
-    if (!draft) return;
-    window.clearTimeout(timerRef.current);
-    await persist(draft, versionRef.current);
-  };
-
   const openLinkedNote = (title: string) => {
     const target = (notes.data ?? []).find(
       (note) => note.title.toLowerCase() === title.toLowerCase(),
@@ -394,321 +382,296 @@ export function NotesPage() {
     setParams({ note: String(created.id) });
   };
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Knowledge base
-          </p>
-          <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
-            Notes
-          </h1>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 text-[10.5px]"
+  const headings = useMemo(
+    () =>
+      (draft?.body ?? "")
+        .split("\n")
+        .map((line, index) => ({ line, index }))
+        .filter(({ line }) => /^#{1,3}\s+\S/.test(line))
+        .map(({ line, index }) => ({
+          index,
+          level: line.match(/^#+/)?.[0].length ?? 1,
+          text: line.replace(/^#+\s+/, ""),
+        })),
+    [draft?.body],
+  );
+  const todos = useMemo(() => {
+    const lines = (draft?.body ?? "").split("\n");
+    const total = lines.filter((line) => /^(-\s+)?\[[ xX]?\]\s/.test(line));
+    const done = total.filter((line) => /^(-\s+)?\[[xX]\]\s/.test(line));
+    return { total: total.length, done: done.length };
+  }, [draft?.body]);
+  const todoPercent = todos.total
+    ? Math.round((todos.done / todos.total) * 100)
+    : 0;
+
+  const newPage = (parentId: number | null, folderName?: string) => {
+    flushDirty();
+    previousOpenRef.current = activeId;
+    setParams({});
+    setDraft(blankNote(parentId, folderName));
+  };
+
+  const archiveCurrent = async () => {
+    if (!draft) return;
+    // Simpan ketikan terakhir sebelum diarsipkan.
+    const pending = dirtyRef.current === draft.id;
+    window.clearTimeout(timerRef.current);
+    if (pending && !(await persist(draft, versionRef.current))) {
+      toast.error("Note gagal disimpan, belum diarsipkan");
+      return;
+    }
+    archiveNote.mutate(draft.id);
+  };
+
+  const trashCurrent = async () => {
+    if (!draft) return;
+    // Simpan ketikan terakhir dulu supaya versi di Sampah adalah yang terbaru.
+    const pending = dirtyRef.current === draft.id;
+    window.clearTimeout(timerRef.current);
+    if (pending && !(await persist(draft, versionRef.current))) {
+      toast.error("Note gagal disimpan, belum dihapus");
+      return;
+    }
+    setParams({});
+    setDraft(null);
+    deleteNote.mutate(draft.id);
+  };
+
+  if (!draft) {
+    return (
+      <div className="col" style={{ height: "100%" }}>
+        <Crumbs items={["Halaman"]} />
+        <TopActions>
+          <button
+            type="button"
+            className="btn sm"
             onClick={() => openQuickAdd("note")}
           >
-            <Plus className="size-3.5" /> Quick add
-          </Button>
-          <Button
-            size="sm"
-            className="h-8 text-[10.5px]"
-            onClick={() => {
-              flushDirty();
-              previousOpenRef.current = activeId;
-              setParams({});
-              setDraft(blankNote(null));
-            }}
+            <Plus />
+            Quick add
+          </button>
+          <button
+            type="button"
+            className="btn p sm"
+            onClick={() => newPage(null)}
           >
-            <FilePlus2 className="size-3.5" /> Note baru
-          </Button>
-        </div>
-      </header>
-
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-xl border border-border/70 lg:grid-cols-[250px_minmax(0,1fr)]">
-        <aside className="flex min-h-[240px] flex-col border-b border-border/60 lg:border-b-0 lg:border-r">
-          <div className="border-b border-border/60 p-2.5">
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
+            <FilePlus2 />
+            Halaman baru
+          </button>
+        </TopActions>
+        <div style={{ padding: "18px 24px 0" }}>
+          <div className="row">
+            <h1 className="h1" style={{ fontSize: 22 }}>
+              Halaman
+            </h1>
+            <span className="mut">{active.length} halaman</span>
+          </div>
+          <div className="row" style={{ marginTop: 12 }}>
+            <label className="search grow" style={{ maxWidth: 360 }}>
+              <Search />
+              <input
+                className="inp grow"
                 value={term}
                 onChange={(event) => setTerm(event.target.value)}
                 placeholder="Cari note…"
-                className="h-8 pl-8 text-[11.5px]"
+                aria-label="Cari note"
               />
-            </div>
-            <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
-              <Filter className="size-3 shrink-0 text-muted-foreground" />
-              {["all", ...folders].map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => setFolder(item)}
-                  className={cn(
-                    "shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-bold transition-colors",
-                    folder === item
-                      ? "bg-foreground text-background"
-                      : "bg-secondary text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {item === "all" ? "Semua" : item}
-                </button>
-              ))}
-            </div>
+            </label>
+            {["all", ...folders].map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={cn("chip", folder === item && "on")}
+                aria-pressed={folder === item}
+                onClick={() => setFolder(item)}
+              >
+                {item === "all" ? "Semua" : item}
+              </button>
+            ))}
           </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            {notes.isPending ? (
-              <p className="px-3 py-6 text-center text-[11.5px] text-muted-foreground">
-                Memuat note…
-              </p>
-            ) : rows.length === 0 ? (
-              <p className="px-3 py-6 text-center text-[11.5px] text-muted-foreground">
-                Tidak ada note di filter ini.
-              </p>
-            ) : (
-              <div className="space-y-0.5">
-                {rows.map(({ note, depth }) => (
-                  <button
-                    key={note.id}
-                    type="button"
-                    onClick={() => select(note)}
-                    style={{ paddingLeft: 10 + Math.min(depth, 6) * 14 }}
-                    className={cn(
-                      "w-full rounded-lg py-2 pr-2.5 text-left transition-colors",
-                      note.id === activeId
-                        ? "bg-secondary"
-                        : "hover:bg-secondary/50",
-                    )}
-                  >
-                    <div className="flex items-center gap-1 text-[11.5px] font-bold">
-                      {depth > 0 ? (
-                        <CornerDownRight className="size-3 shrink-0 text-muted-foreground/70" />
-                      ) : null}
-                      <span className="truncate">{note.title}</span>
-                      {note.favorite ? (
-                        <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />
-                      ) : null}
-                    </div>
-                    <div className="mt-0.5 truncate text-[9.5px] text-muted-foreground">
-                      {note.folder || "Inbox"} ·{" "}
-                      {formatRelative(note.updatedAt)}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </aside>
-
-        <section className="flex min-h-0 flex-col gap-2.5 overflow-hidden p-3.5">
-          {!draft ? (
-            <div className="grid min-h-[320px] flex-1 place-items-center px-6 text-center">
-              <div>
-                <p className="font-display text-[18px] font-extrabold">
-                  Pilih satu note
-                </p>
-                <p className="mt-1.5 max-w-sm text-[12px] leading-6 text-muted-foreground">
-                  Semua note tersimpan di SQLite lokal. Pilih dari daftar, atau
-                  buat note baru untuk mulai menulis.
-                </p>
-              </div>
-            </div>
+        </div>
+        <div className="db-wrap" style={{ paddingTop: 10 }}>
+          {notes.isPending ? (
+            <p className="mut pad">Memuat note…</p>
+          ) : rows.length === 0 ? (
+            <p className="mut pad">Tidak ada note di filter ini.</p>
           ) : (
-            <>
-              {breadcrumb.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted-foreground">
-                  {breadcrumb.map((note) => (
-                    <span key={note.id} className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => select(note)}
-                        className="max-w-[160px] truncate font-semibold hover:text-foreground"
-                      >
-                        {note.title}
-                      </button>
-                      <ChevronRight className="size-3" />
-                    </span>
-                  ))}
-                  <span className="truncate font-semibold text-foreground">
-                    {draft.title.trim() || "Tanpa judul"}
-                  </span>
-                </div>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
-                  {draft.folder || "Inbox"}
+            rows.map(({ note, depth }) => (
+              <button
+                key={note.id}
+                type="button"
+                className="lr act"
+                style={{ paddingLeft: 10 + Math.min(depth, 6) * 18 }}
+                onClick={() => select(note)}
+              >
+                <span className="pg-ic">
+                  <FileText />
                 </span>
-                <span className="text-[10px] text-muted-foreground">
-                  {draft.id ? `#${draft.id}` : "baru"}
+                <span className="trunc" style={{ fontWeight: 600 }}>
+                  {note.title}
                 </span>
-                {draft.updatedAt ? (
-                  <span className="text-[10px] text-muted-foreground">
-                    · Diperbarui {formatRelative(draft.updatedAt)}
-                  </span>
-                ) : null}
-                <div className="ml-auto flex items-center gap-1.5">
-                  {draft.id ? (
-                    <>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="size-7"
-                        aria-label={
-                          draft.favorite
-                            ? "Hapus dari favorit"
-                            : "Tambah ke favorit"
-                        }
-                        aria-pressed={draft.favorite}
-                        onClick={() =>
-                          changeMeta(draft.parentId, !draft.favorite)
-                        }
-                      >
-                        <Star
-                          className={cn(
-                            "size-3",
-                            draft.favorite && "fill-amber-400 text-amber-400",
-                          )}
-                        />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-[10px]"
-                        onClick={() => {
-                          flushDirty();
-                          previousOpenRef.current = activeId;
-                          setParams({});
-                          setDraft(blankNote(draft.id, draft.folder));
-                        }}
-                      >
-                        <Plus className="size-3" /> Sub-halaman
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-[10px]"
-                        disabled={convert.isPending}
-                        onClick={() => convert.mutate(draft.id)}
-                      >
-                        <SquareCheckBig className="size-3" /> Jadi task
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-[10px]"
-                        onClick={async () => {
-                          // Simpan ketikan terakhir sebelum diarsipkan.
-                          const pending = dirtyRef.current === draft.id;
-                          window.clearTimeout(timerRef.current);
-                          if (
-                            pending &&
-                            !(await persist(draft, versionRef.current))
-                          ) {
-                            toast.error(
-                              "Note gagal disimpan, belum diarsipkan",
-                            );
-                            return;
-                          }
-                          archiveNote.mutate(draft.id);
-                        }}
-                      >
-                        <Archive className="size-3" /> Arsip
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="size-7"
-                        aria-label="Hapus note"
-                        onClick={async () => {
-                          // Simpan ketikan terakhir dulu supaya versi di
-                          // Sampah adalah yang terbaru.
-                          const pending = dirtyRef.current === draft.id;
-                          window.clearTimeout(timerRef.current);
-                          if (
-                            pending &&
-                            !(await persist(draft, versionRef.current))
-                          ) {
-                            toast.error("Note gagal disimpan, belum dihapus");
-                            return;
-                          }
-                          setParams({});
-                          setDraft(null);
-                          deleteNote.mutate(draft.id);
-                        }}
-                      >
-                        <Trash2 className="size-3" />
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-              </div>
+                {note.favorite ? <Star className="amber" /> : null}
+                <span className="grow trunc dim">
+                  {note.body.split("\n").find((line) => line.trim()) ?? ""}
+                </span>
+                <span className="chip sq">{note.folder || "Inbox"}</span>
+                <span className="note">{formatRelative(note.updatedAt)}</span>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
 
-              <Input
-                value={draft.title}
-                onChange={(event) =>
-                  edit({ ...draft, title: event.target.value })
-                }
-                placeholder="Judul note"
-                className="h-auto border-0 bg-transparent px-0 font-display text-[22px] font-extrabold shadow-none focus-visible:ring-0"
-              />
+  const tags = draft.tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+  const addTag = () => {
+    const value = tagDraft.trim().replace(/,/g, "");
+    setTagDraft("");
+    if (!value || tags.includes(value)) return;
+    edit({ ...draft, tags: [...tags, value].join(", ") });
+  };
+  const status = !draft.id
+    ? "Belum disimpan"
+    : saving
+      ? "Menyimpan…"
+      : savedAt
+        ? `Tersimpan ${formatClock(new Date(savedAt))}`
+        : "Tersimpan otomatis";
 
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                <div className="grid gap-1">
-                  <Label
-                    htmlFor="note-folder"
-                    className="text-[9.5px] uppercase tracking-[0.1em]"
-                  >
-                    Folder
-                  </Label>
-                  <Select
+  return (
+    <div className="notes">
+      <Crumbs
+        items={[
+          ...breadcrumb.map((note) => ({
+            label: note.title,
+            onClick: () => select(note),
+          })),
+          draft.title.trim() || "Tanpa judul",
+        ]}
+      />
+      <TopActions>
+        <span className="note">{status}</span>
+        {draft.id ? (
+          <>
+            <button
+              type="button"
+              className="ib"
+              aria-label={
+                draft.favorite ? "Hapus dari favorit" : "Tambah ke favorit"
+              }
+              title={draft.favorite ? "Hapus dari favorit" : "Favorit"}
+              aria-pressed={draft.favorite}
+              onClick={() => changeMeta(draft.parentId, !draft.favorite)}
+            >
+              <Star className={cn(draft.favorite && "amber fill")} />
+            </button>
+            <button
+              type="button"
+              className="ib"
+              aria-label="Sub-halaman"
+              title="Sub-halaman baru"
+              onClick={() => newPage(draft.id, draft.folder)}
+            >
+              <FilePlus2 />
+            </button>
+            <button
+              type="button"
+              className="ib"
+              aria-label="Jadi task"
+              title="Jadikan task"
+              disabled={convert.isPending}
+              onClick={() => convert.mutate(draft.id)}
+            >
+              <SquareCheckBig />
+            </button>
+            <button
+              type="button"
+              className="ib"
+              aria-label="Arsip"
+              title="Arsipkan"
+              onClick={archiveCurrent}
+            >
+              <Archive />
+            </button>
+            <button
+              type="button"
+              className="ib"
+              aria-label="Hapus note"
+              title="Pindahkan ke Sampah"
+              onClick={trashCurrent}
+            >
+              <Trash2 />
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn p sm"
+            disabled={
+              createNote.isPending ||
+              (!draft.title.trim() && !draft.body.trim())
+            }
+            onClick={addNote}
+          >
+            {createNote.isPending ? <Loader2 className="spin" /> : <Plus />}
+            Buat note
+          </button>
+        )}
+      </TopActions>
+
+      <div className="notes-main">
+        <div className="doc">
+          <div className="pg-ic xl">
+            <FileText />
+          </div>
+          <input
+            className="doc-title"
+            value={draft.title}
+            onChange={(event) => edit({ ...draft, title: event.target.value })}
+            placeholder="Judul note"
+            aria-label="Judul note"
+          />
+          <div style={{ margin: "14px 0 6px" }}>
+            <div className="prop">
+              <span>
+                <Folder />
+                Folder
+              </span>
+              <span>
+                <span className="chip sq sel-wrap">
+                  <select
+                    aria-label="Folder"
                     value={draft.folder || "Inbox"}
-                    onValueChange={(value) => edit({ ...draft, folder: value })}
-                  >
-                    <SelectTrigger
-                      id="note-folder"
-                      className="h-8 text-[11.5px]"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {folders.map((item) => (
-                        <SelectItem key={item} value={item}>
-                          {item}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="grid gap-1">
-                  <Label
-                    htmlFor="note-tags"
-                    className="text-[9.5px] uppercase tracking-[0.1em]"
-                  >
-                    Tags
-                  </Label>
-                  <Input
-                    id="note-tags"
-                    value={draft.tags}
                     onChange={(event) =>
-                      edit({ ...draft, tags: event.target.value })
+                      edit({ ...draft, folder: event.target.value })
                     }
-                    placeholder="pricing, strategy"
-                    className="h-8 text-[11.5px]"
-                  />
-                </div>
-                <div className="grid gap-1">
-                  <Label
-                    htmlFor="note-parent"
-                    className="text-[9.5px] uppercase tracking-[0.1em]"
                   >
-                    Di dalam
-                  </Label>
-                  <Select
+                    {folders.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                    {folders.includes(draft.folder || "Inbox") ? null : (
+                      <option value={draft.folder}>{draft.folder}</option>
+                    )}
+                  </select>
+                </span>
+              </span>
+            </div>
+            <div className="prop">
+              <span>
+                <CornerDownRight />
+                Di dalam
+              </span>
+              <span>
+                <span className="chip sq sel-wrap">
+                  <select
+                    aria-label="Di dalam"
                     value={
                       draft.parentId !== null &&
                       parentOptions.some(
@@ -717,145 +680,161 @@ export function NotesPage() {
                         ? String(draft.parentId)
                         : "none"
                     }
-                    onValueChange={(value) =>
+                    onChange={(event) =>
                       changeMeta(
-                        value === "none" ? null : Number(value),
+                        event.target.value === "none"
+                          ? null
+                          : Number(event.target.value),
                         draft.favorite,
                       )
                     }
                   >
-                    <SelectTrigger
-                      id="note-parent"
-                      className="h-8 text-[11.5px]"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">Tingkat teratas</SelectItem>
-                      {parentOptions.map(({ note, depth }) => (
-                        <SelectItem key={note.id} value={String(note.id)}>
-                          {`${"— ".repeat(Math.min(depth, 4))}${note.title}`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="min-h-0 flex-1 overflow-y-auto rounded-[9px] border border-border/70 bg-background/60">
-                <BlockEditor
-                  key={draft.id}
-                  value={draft.body}
-                  onChange={(body) => edit({ ...draft, body })}
-                  placeholder="Tulis konteks, keputusan, atau observasi…"
-                  className="min-h-[260px] border-0"
-                  onOpenLink={openLinkedNote}
-                />
-              </div>
-
-              {children.length > 0 ? (
-                <div className="rounded-[9px] border border-border/70 bg-background/60 px-3 py-2">
-                  <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
-                    Sub-halaman
-                  </p>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {children.map((note) => (
-                      <button
-                        key={note.id}
-                        type="button"
-                        onClick={() => select(note)}
-                        className="rounded-md border border-border bg-secondary/50 px-2 py-1 text-[11px] font-medium hover:bg-secondary"
-                      >
-                        {note.title}
-                      </button>
+                    <option value="none">Tingkat teratas</option>
+                    {parentOptions.map(({ note, depth }) => (
+                      <option key={note.id} value={note.id}>
+                        {`${"— ".repeat(Math.min(depth, 4))}${note.title}`}
+                      </option>
                     ))}
-                  </div>
-                </div>
-              ) : null}
-
-              {backlinks.length > 0 ? (
-                <div className="rounded-[9px] border border-border/70 bg-background/60 px-3 py-2">
-                  <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
-                    Backlinks — direferensikan oleh
-                  </p>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {backlinks.map((note) => (
-                      <button
-                        key={note.id}
-                        type="button"
-                        onClick={() => select(note)}
-                        className="rounded-md border border-border bg-secondary/50 px-2 py-1 text-[11px] font-medium hover:bg-secondary"
-                      >
-                        {note.title}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="flex items-center justify-between gap-3">
-                {draft.id ? (
-                  <span className="flex items-center gap-1.5 text-[10.5px] font-semibold text-muted-foreground">
-                    <span
-                      className={cn(
-                        "size-1.5 rounded-full",
-                        saving ? "bg-amber-400" : "bg-emerald-400",
-                      )}
-                    />
-                    {saving
-                      ? "menyimpan…"
-                      : savedAt
-                        ? `tersimpan ${formatClock(new Date(savedAt))}`
-                        : "otomatis tersimpan"}
-                    <span className="text-muted-foreground/60">
-                      autosave {AUTOSAVE_MS}ms
-                    </span>
-                  </span>
-                ) : (
-                  <span className="text-[10.5px] text-muted-foreground">
-                    Note baru disimpan saat kamu menekan buat note.
-                  </span>
-                )}
-                {draft.id ? (
-                  <div className="flex items-center gap-1.5">
-                    <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
-                      Ctrl S
-                    </kbd>
-                    <Button
-                      size="sm"
-                      className="h-7 text-[10.5px]"
-                      disabled={saving}
-                      onClick={save}
-                    >
-                      {saving ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : null}
-                      Simpan
-                    </Button>
-                  </div>
-                ) : (
-                  <Button
-                    size="sm"
-                    className="h-8 text-[10.5px]"
-                    disabled={
-                      createNote.isPending ||
-                      (!draft.title.trim() && !draft.body.trim())
+                  </select>
+                </span>
+              </span>
+            </div>
+            <div className="prop">
+              <span>
+                <Hash />
+                Tag
+              </span>
+              <span className="row" style={{ gap: 5 }}>
+                {tags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    className="chip"
+                    title="Klik untuk menghapus tag"
+                    aria-label={`Hapus tag ${tag}`}
+                    onClick={() =>
+                      edit({
+                        ...draft,
+                        tags: tags.filter((item) => item !== tag).join(", "),
+                      })
                     }
-                    onClick={addNote}
                   >
-                    {createNote.isPending ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <Plus className="size-3" />
-                    )}
-                    Buat note
-                  </Button>
-                )}
-              </div>
-            </>
-          )}
-        </section>
+                    {tag}
+                  </button>
+                ))}
+                <input
+                  className="inp grow"
+                  aria-label="Tambah tag"
+                  value={tagDraft}
+                  onChange={(event) => setTagDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === ",") {
+                      event.preventDefault();
+                      addTag();
+                    }
+                  }}
+                  onBlur={addTag}
+                  placeholder="+ tambah"
+                />
+              </span>
+            </div>
+            <div className="prop">
+              <span>
+                <Clock />
+                Diubah
+              </span>
+              <span className="mut">
+                {draft.updatedAt ? formatRelative(draft.updatedAt) : "baru"}
+              </span>
+            </div>
+          </div>
+          <div className="hr" />
+          <BlockEditor
+            key={draft.id}
+            value={draft.body}
+            onChange={(body) => edit({ ...draft, body })}
+            placeholder="Tulis konteks, keputusan, atau observasi…"
+            className="doc-body"
+            onOpenLink={openLinkedNote}
+          />
+        </div>
       </div>
+
+      <aside className="notes-side col">
+        <div className="eyebrow" style={{ marginBottom: 8 }}>
+          Daftar isi
+        </div>
+        <div className="lr hv toc">{draft.title.trim() || "Tanpa judul"}</div>
+        {headings.map((heading) => (
+          <div
+            key={heading.index}
+            className="lr mut toc"
+            style={{ paddingLeft: 10 + heading.level * 12 }}
+          >
+            <span className="trunc">{heading.text}</span>
+          </div>
+        ))}
+
+        {children.length > 0 ? (
+          <>
+            <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+              Sub-halaman · {children.length}
+            </div>
+            {children.map((note) => (
+              <button
+                key={note.id}
+                type="button"
+                className="lr act bl"
+                onClick={() => select(note)}
+              >
+                <span className="pg-ic">
+                  <FileText />
+                </span>
+                <span className="trunc">{note.title}</span>
+              </button>
+            ))}
+          </>
+        ) : null}
+
+        <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+          Backlink · {backlinks.length}
+        </div>
+        {backlinks.length === 0 ? (
+          <div className="note">Belum ada halaman yang menautkan ke sini.</div>
+        ) : null}
+        {backlinks.map((note) => (
+          <button
+            key={note.id}
+            type="button"
+            className="lr act bl"
+            onClick={() => select(note)}
+          >
+            <span className="pg-ic">
+              <FileText />
+            </span>
+            <span className="trunc">{note.title}</span>
+          </button>
+        ))}
+
+        <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+          To-do di halaman ini · {todos.total}
+        </div>
+        <div className="row" style={{ marginBottom: 6 }}>
+          <span className="mut">
+            {todos.done} dari {todos.total} selesai
+          </span>
+          <b className="sp">{todoPercent}%</b>
+        </div>
+        <div className="bar g">
+          <i style={{ width: `${todoPercent}%` }} />
+        </div>
+
+        <div className="note" style={{ marginTop: "auto" }}>
+          Ketik <span className="kbd">/</span> untuk blok,{" "}
+          <span className="kbd">[[</span> untuk tautan,{" "}
+          <span className="kbd">Ctrl S</span> simpan.
+        </div>
+      </aside>
     </div>
   );
 }

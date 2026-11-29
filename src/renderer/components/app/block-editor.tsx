@@ -34,14 +34,14 @@ interface BlockEditorProps {
 }
 
 const textSize: Record<BlockType, string> = {
-  h1: "text-[21px] font-extrabold tracking-tight",
-  h2: "text-[17px] font-bold tracking-tight",
-  h3: "text-[14.5px] font-bold",
-  todo: "text-[13px]",
-  bullet: "text-[13px]",
-  quote: "text-[13px] italic text-muted-foreground",
-  text: "text-[13px]",
-  divider: "text-[13px]",
+  h1: "be-h1",
+  h2: "be-h2",
+  h3: "be-h3",
+  todo: "be-t",
+  bullet: "be-t",
+  quote: "be-t",
+  text: "be-t",
+  divider: "be-t",
 };
 
 interface SlashItem {
@@ -504,7 +504,7 @@ export function BlockEditor({
               "group relative flex items-start gap-1.5 rounded px-1 py-0.5",
               block.type === "h1" && "mt-2",
               (block.type === "h2" || block.type === "h3") && "mt-1.5",
-              block.type === "quote" && "border-l-2 border-border pl-2",
+              block.type === "quote" && "be-quote",
               dropTarget === index &&
                 "before:absolute before:inset-x-0 before:-top-0.5 before:h-0.5 before:rounded before:bg-amber-400 before:content-['']",
             )}
@@ -582,12 +582,7 @@ export function BlockEditor({
                 type="button"
                 aria-label={block.checked ? "Belum selesai" : "Selesai"}
                 onClick={() => toggleTodo(index)}
-                className={cn(
-                  "mt-1 grid size-4 shrink-0 place-items-center rounded border transition-colors",
-                  block.checked
-                    ? "border-emerald-500 bg-emerald-500 text-background"
-                    : "border-muted-foreground/50 hover:border-foreground",
-                )}
+                className={cn("cb be-cb", block.checked && "done")}
               >
                 {block.checked ? <Check className="size-3" /> : null}
               </button>
@@ -716,8 +711,8 @@ export function BlockEditor({
                   )}
                 />
                 {slashQuery !== null && filteredSlash.length > 0 ? (
-                  <div className="absolute left-0 top-8 z-40 w-64 overflow-hidden rounded-md border border-border bg-popover shadow-xl">
-                    <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <div className="pop be-slash">
+                    <div className="eyebrow" style={{ padding: "6px 8px" }}>
                       Blok dasar
                     </div>
                     {filteredSlash.map((item, itemIndex) => (
@@ -729,22 +724,11 @@ export function BlockEditor({
                           applySlash(index, item);
                         }}
                         onMouseEnter={() => setSlashIndex(itemIndex)}
-                        className={cn(
-                          "flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left",
-                          itemIndex === slashIndex && "bg-muted",
-                        )}
+                        className={cn("mi", itemIndex === slashIndex && "on")}
                       >
-                        <span className="grid size-8 shrink-0 place-items-center rounded border border-border bg-background text-muted-foreground">
-                          {item.icon}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-[12.5px] font-medium">
-                            {item.label}
-                          </span>
-                          <span className="block truncate text-[10.5px] text-muted-foreground">
-                            {item.hint}
-                          </span>
-                        </span>
+                        <span className="pg-ic">{item.icon}</span>
+                        <span className="grow">{item.label}</span>
+                        <span className="note trunc">{item.hint}</span>
                       </button>
                     ))}
                   </div>

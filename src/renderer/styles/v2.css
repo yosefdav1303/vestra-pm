@@ -1545,3 +1545,158 @@
     justify-content: center;
   }
 }
+
+/* notes (mockup 02) */
+@layer components {
+  .notes {
+    display: grid;
+    grid-template-columns: 1fr 250px;
+    height: 100%;
+  }
+  .notes-main {
+    overflow-y: auto;
+    position: relative;
+    padding: 0 40px;
+    min-height: 0;
+  }
+  .notes-side {
+    border-left: 1px solid var(--bd);
+    padding: 16px 14px;
+    font-size: 12.5px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .notes-side .toc {
+    min-height: 28px;
+  }
+  .notes-side .bl {
+    min-height: 30px;
+    padding: 0 4px;
+    width: 100%;
+  }
+  .pg-ic.xl {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    margin-bottom: 14px;
+  }
+  .pg-ic.xl svg {
+    width: 22px;
+    height: 22px;
+  }
+  .doc-title {
+    display: block;
+    width: 100%;
+    font:
+      800 34px / 1.15 "Manrope Variable",
+      sans-serif;
+    letter-spacing: -0.03em;
+    background: transparent;
+    outline: none;
+    color: var(--fg);
+  }
+  .doc-title::placeholder {
+    color: var(--dim);
+  }
+  .doc .hr {
+    margin: 8px 0 12px;
+  }
+  .doc .doc-body {
+    border: 0;
+    padding: 0;
+    margin-left: -26px;
+    border-radius: 0;
+    color: oklch(0.9 0 0);
+  }
+  .doc-body .be-t {
+    font-size: 14.5px;
+    line-height: 1.65;
+  }
+  .doc-body .be-h1 {
+    font:
+      800 26px / 1.25 "Manrope Variable",
+      sans-serif;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+  }
+  .doc-body .be-h2 {
+    font:
+      750 19px / 1.3 "Manrope Variable",
+      sans-serif;
+    color: var(--fg);
+  }
+  .doc-body .be-h3 {
+    font:
+      700 15.5px / 1.4 "Manrope Variable",
+      sans-serif;
+    color: var(--fg);
+  }
+  .be-cb {
+    margin-top: 5px;
+  }
+  .be-slash {
+    position: absolute;
+    left: 0;
+    top: 30px;
+    z-index: 40;
+    width: 300px;
+    padding: 6px;
+  }
+  .be-slash .mi {
+    width: 100%;
+    text-align: left;
+  }
+  .be-slash .pg-ic svg {
+    width: 13px;
+    height: 13px;
+  }
+  .sel-wrap {
+    cursor: default;
+  }
+  .chip.on {
+    background: var(--primary);
+    color: var(--primary-fg);
+  }
+  label.search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--bd);
+    border-radius: 8px;
+    color: var(--mut);
+  }
+  .top .crumbs button {
+    color: inherit;
+    font: inherit;
+    cursor: default;
+  }
+  .top .crumbs button:hover {
+    color: var(--fg);
+  }
+  svg.fill {
+    fill: currentColor;
+  }
+  svg.spin {
+    animation: spin 1s linear infinite;
+  }
+}
+
+.doc .doc-body {
+  border: 0;
+  padding: 0;
+  margin-left: -26px;
+  border-radius: 0;
+}
+
+.doc-body .be-quote {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--amber-bg);
+  margin: 6px 0 6px 22px;
+}
+.doc-body .be-quote > button[aria-label="Menu blok"] {
+  margin-left: -34px;
+  margin-right: 12px;
+}
