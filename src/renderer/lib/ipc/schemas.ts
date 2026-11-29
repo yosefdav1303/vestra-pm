@@ -113,14 +113,26 @@ export const taskSchema = z
     sprint_id: int.nullable(),
     needs_triage: z.boolean(),
     updated_at: int,
+    due_date: int.nullable(),
+    owner: z.string(),
+    estimate: z.string(),
+    requirement: z.string(),
   })
   .transform(
-    ({ project_id, sprint_id, needs_triage, updated_at, ...rest }) => ({
+    ({
+      project_id,
+      sprint_id,
+      needs_triage,
+      updated_at,
+      due_date,
+      ...rest
+    }) => ({
       ...rest,
       projectId: project_id,
       sprintId: sprint_id,
       needsTriage: needs_triage,
       updatedAt: updated_at,
+      dueDate: due_date,
     }),
   );
 export type Task = z.infer<typeof taskSchema>;

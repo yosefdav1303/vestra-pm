@@ -11,6 +11,8 @@ import {
   setTaskStatus,
   type TaskInput,
   triageTask,
+  updateTask,
+  type UpdateTaskInput,
 } from "@/renderer/lib/ipc/tasks";
 import { queryKeys } from "@/renderer/lib/query/keys";
 
@@ -70,14 +72,31 @@ export function useTriageTask() {
       id,
       projectId,
       sprintId,
+      owner,
+      dueDate,
     }: {
       id: number;
       projectId: number | null;
       sprintId: number | null;
-    }) => triageTask(id, projectId, sprintId),
+      owner?: string | null;
+      dueDate?: number | null;
+    }) => triageTask(id, projectId, sprintId, owner, dueDate),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success("Task di-triage");
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useUpdateTask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, input }: { id: number; input: UpdateTaskInput }) =>
+      updateTask(id, input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
     },
     onError: (error) => toast.error(error.message),
   });

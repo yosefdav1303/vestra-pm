@@ -41,11 +41,37 @@ export function triageTask(
   id: number,
   projectId: number | null,
   sprintId: number | null,
+  owner?: string | null,
+  dueDate?: number | null,
 ): Promise<Task> {
   return callParsed("triage_task", (value) => taskSchema.parse(value), {
     taskId: id,
     projectId,
     sprintId,
+    owner: owner ?? null,
+    dueDate: dueDate ?? null,
+  });
+}
+
+export type UpdateTaskInput = {
+  title: string;
+  description: string;
+  priority: string;
+  owner: string;
+  estimate: string;
+  requirement: string;
+  projectId: number | null;
+  sprintId: number | null;
+  dueDate: number | null;
+};
+
+export function updateTask(
+  id: number,
+  input: UpdateTaskInput,
+): Promise<Task> {
+  return callParsed("update_task", (value) => taskSchema.parse(value), {
+    taskId: id,
+    ...input,
   });
 }
 

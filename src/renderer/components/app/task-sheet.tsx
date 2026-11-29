@@ -1,0 +1,465 @@
+import { Loader2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/renderer/components/ui/button";
+import { Input } from "@/renderer/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/renderer/components/ui/select";
+import { Textarea } from "@/renderer/components/ui/textarea";
+import { useProjects } from "@/renderer/hooks/use-projects";
+import { useSprints } from "@/renderer/hooks/use-sprints";
+import { useSetTaskStatus, useUpdateTask } from "@/renderer/hooks/use-tasks";
+import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
+import { cn } from "@/renderer/lib/utils";
+import { useUiStore } from "@/renderer/stores/ui-store";
+
+const STATUS_OPTIONS: Array<{ value: TaskStatus; label: string }> = [
+  { value: "todo", label: "Todo" },
+  { value: "in_progress", label: "In progress" },
+  { value: "blocked", label: "Blocked" },
+  { value: "done", label: "Done" },
+];
+
+const PRIORITY_OPTIONS = ["low", "medium", "high", "urgent"];
+
+function unixToDateInput(value: number | null): string {
+  if (!value) return "";
+  const date = new Date(value * 1000);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function dateInputToUnix(value: string): number | null {
+  if (!value) return null;
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? null
+    : Math.floor(date.getTime() / 1000);
+}
+
+interface Draft {
+  title: string;
+  originalTitle: string;
+  description: string;
+  priority: string;
+  owner: string;
+  estimate: string;
+  requirement: string;
+  projectId: string;
+  sprintId: string;
+  due: string;
+  status: TaskStatus;
+}
+
+function draftFromTask(task: Task): Draft {
+  return {
+    title: task.title,
+    originalTitle: task.title,
+    description: task.description,
+    priority: task.priority,
+    owner: task.owner,
+    estimate: task.estimate,
+    requirement: task.requirement,
+    projectId: task.projectId ? String(task.projectId) : "none",
+    sprintId: task.sprintId ? String(task.sprintId) : "none",
+    due: unixToDateInput(task.dueDate),
+    status: task.status,
+  };
+}
+
+/**
+ * Sheet detail task ala design 03-task-detail: panel overlay di kanan board,
+ * semua field bisa diedit dengan autosave (debounce) — Esc menutup.
+ * Edit yang belum sempat terkirim di-flush saat sheet ditutup.
+ */
+export function TaskSheet({
+  task,
+  onClose,
+}: {
+  task: Task;
+  onClose: () => void;
+}) {
+  const projects = useProjects();
+  const sprints = useSprints();
+  const updateTask = useUpdateTask();
+  const setTaskStatus = useSetTaskStatus();
+
+  const [draft, setDraft] = useState<Draft>(() => draftFromTask(task));
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const timerRef = useRef<number | undefined>(undefined);
+  const dirtyRef = useRef(false);
+  const draftRef = useRef(draft);
+  const asideRef = useRef<HTMLElement>(null);
+  const taskRef = useRef(task);
+  const editVersionRef = useRef(0);
+  const lastTaskIdRef = useRef(task.id);
+  draftRef.current = draft;
+  taskRef.current = task;
+
+  const persist = (next: Draft, taskId?: number) => {
+    const versionAtFire = editVersionRef.current;
+    const fireTaskId = taskId ?? taskRef.current.id;
+    updateTask.mutate(
+      {
+        id: taskId ?? taskRef.current.id,
+        input: {
+          // Judul kosong tidak valid di backend — pertahankan judul asli task
+          // pemilik draft agar field lain tetap tersimpan daripada dibuang.
+          title: next.title.trim() ? next.title : next.originalTitle,
+          description: next.description,
+          priority: next.priority,
+          owner: next.owner,
+          estimate: next.estimate,
+          requirement: next.requirement,
+          projectId: next.projectId === "none" ? null : Number(next.projectId),
+          sprintId: next.sprintId === "none" ? null : Number(next.sprintId),
+          dueDate: dateInputToUnix(next.due),
+        },
+      },
+      {
+        onSuccess: () => {
+          setSavedAt(Date.now());
+          // Fallback judul kosong mengikuti judul yang benar-benar tersimpan —
+          // tanpa ini judul pra-rename bisa tertulis ulang di save berikutnya.
+          const savedTitle = next.title.trim()
+            ? next.title
+            : next.originalTitle;
+          // Hanya terapkan bila save ini milik task yang sedang tampil — flush
+          // saat ganti task milik task lama dan draft sudah di-reset ke task baru.
+          if (fireTaskId === taskRef.current.id)
+            setDraft((current) => ({ ...current, originalTitle: savedTitle }));
+          // Bersihkan dirty hanya bila tidak ada edit baru selama mutasi —
+          // dengan begitu sheet bisa mengadopsi perubahan eksternal berikutnya
+          // dan flush saat tutup tidak menimpa assignment dari board.
+          if (editVersionRef.current === versionAtFire)
+            dirtyRef.current = false;
+        },
+      },
+    );
+  };
+
+  const edit = (patch: Partial<Draft>, immediate = false) => {
+    const next = { ...draftRef.current, ...patch };
+    setDraft(next);
+    dirtyRef.current = true;
+    editVersionRef.current += 1;
+    window.clearTimeout(timerRef.current);
+    if (immediate) {
+      persist(next);
+    } else {
+      timerRef.current = window.setTimeout(() => persist(next), 700);
+    }
+  };
+
+  // Flush edit yang masih dalam debounce saat sheet ditutup — tanpa ini
+  // edit terakhir bisa hilang atau menimpa data segar saat sheet dibuka ulang.
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(timerRef.current);
+      if (dirtyRef.current) persistRef.current(draftRef.current);
+    };
+  }, []);
+
+  // Task berganti (sheet dipakai untuk task lain): flush edit yang masih
+  // pending ke task LAMA dulu — tanpa ini timer debounce menulis draft task
+  // pertama ke task kedua — baru reset penuh.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset sengaja hanya saat task.id berubah
+  useEffect(() => {
+    if (lastTaskIdRef.current !== task.id) {
+      window.clearTimeout(timerRef.current);
+      if (dirtyRef.current)
+        persistRef.current(draftRef.current, lastTaskIdRef.current);
+      lastTaskIdRef.current = task.id;
+      setDraft(draftFromTask(task));
+      dirtyRef.current = false;
+    }
+  }, [task.id]);
+
+  // Sinkron ulang saat data server berubah DAN user belum mengetik apa pun
+  // sejak sheet dibuka — mencegah draft basi menimpa hasil autosave.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: draftFromTask stabil untuk task yang sama
+  useEffect(() => {
+    if (!dirtyRef.current) setDraft(draftFromTask(task));
+  }, [task.updatedAt]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // Command palette menangani Esc-nya sendiri — jangan ikut menutup sheet.
+      if (useUiStore.getState().commandOpen) return;
+      onClose();
+    };
+    // Capture phase: handler ini jalan SEBELUM listener Esc milik palette
+    // (document-level) — saat itu commandOpen masih true sehingga sheet tidak
+    // ikut tertutup saat palette menangani Esc.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  // Fokus masuk ke sheet saat dibuka.
+  useEffect(() => {
+    asideRef.current?.querySelector<HTMLElement>("textarea")?.focus();
+  }, []);
+
+  const focusEdge = (edge: "first" | "last") => {
+    const aside = asideRef.current;
+    if (!aside) return;
+    const focusables = Array.from(
+      aside.querySelectorAll<HTMLElement>(
+        'textarea, input, select, button, [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => !el.hasAttribute("disabled") && !el.dataset.focusSentinel);
+    if (focusables.length === 0) return;
+    (edge === "first"
+      ? focusables[0]
+      : focusables[focusables.length - 1]
+    ).focus();
+  };
+
+  const fieldLabel =
+    "mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground";
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-[2px]">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: backdrop visual, Esc ditangani window listener */}
+      <div className="absolute inset-0" onClick={onClose} />
+      <aside
+        ref={asideRef}
+        className="relative flex h-full w-full max-w-[430px] flex-col border-l border-border bg-card shadow-2xl"
+      >
+        {/* Sentinel awal: Shift+Tab dari elemen pertama mendarat di sini lalu dilempar ke elemen terakhir. */}
+        <button
+          type="button"
+          tabIndex={0}
+          data-focus-sentinel="start"
+          aria-label=" "
+          className="size-px overflow-hidden border-0 p-0 opacity-0"
+          onFocus={() => focusEdge("last")}
+        />
+        <div className="flex items-start gap-2 border-b border-border/60 px-4 pb-3 pt-4">
+          <div className="min-w-0 flex-1">
+            <div className="mb-1.5 flex gap-1.5">
+              <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[9px] font-bold text-muted-foreground">
+                TASK-{task.id}
+              </span>
+              {task.requirement ? (
+                <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[9px] font-bold text-muted-foreground">
+                  {task.requirement}
+                </span>
+              ) : null}
+            </div>
+            <Textarea
+              value={draft.title}
+              onChange={(event) => edit({ title: event.target.value })}
+              rows={2}
+              className="resize-none border-0 bg-transparent px-0 text-[15px] font-extrabold leading-snug shadow-none focus-visible:ring-0"
+            />
+            {!draft.title.trim() ? (
+              <p className="mt-0.5 text-[9.5px] font-semibold text-rose-300">
+                Judul wajib diisi — judul lama dipertahankan saat menyimpan
+              </p>
+            ) : null}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="size-[26px] shrink-0 p-0"
+            onClick={onClose}
+            aria-label="Tutup"
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+
+        <div className="grid flex-1 content-start gap-3.5 overflow-y-auto px-4 py-3.5">
+          <div>
+            <span className={fieldLabel}>Deskripsi</span>
+            <Textarea
+              value={draft.description}
+              onChange={(event) => edit({ description: event.target.value })}
+              rows={3}
+              placeholder="Konteks, skenario, jalur pemulihan…"
+              className="text-[11.5px] leading-relaxed"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <span className={fieldLabel}>Status</span>
+              <Select
+                value={draft.status}
+                onValueChange={(value) => {
+                  const nextStatus = value as TaskStatus;
+                  setDraft({ ...draftRef.current, status: nextStatus });
+                  // Transisi status tervalidasi backend — tidak lewat update_task.
+                  setTaskStatus.mutate(
+                    { id: task.id, nextStatus },
+                    {
+                      onError: () =>
+                        // Transisi ditolak (mis. todo → blocked): kembalikan
+                        // tampilan ke status sebenarnya.
+                        setDraft((current) => ({
+                          ...current,
+                          status: taskRef.current.status,
+                        })),
+                    },
+                  );
+                }}
+              >
+                <SelectTrigger className="h-8 text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {STATUS_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <span className={fieldLabel}>Priority</span>
+              <Select
+                value={draft.priority}
+                onValueChange={(value) => edit({ priority: value }, true)}
+              >
+                <SelectTrigger className="h-8 text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PRIORITY_OPTIONS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <span className={fieldLabel}>Owner</span>
+              <Input
+                value={draft.owner}
+                onChange={(event) => edit({ owner: event.target.value })}
+                placeholder="belum ditentukan"
+                className="h-8 text-[11px]"
+              />
+            </div>
+            <div>
+              <span className={fieldLabel}>Due date</span>
+              <Input
+                type="date"
+                value={draft.due}
+                onChange={(event) => edit({ due: event.target.value }, true)}
+                className={cn(
+                  "h-8 text-[11px]",
+                  task.dueDate !== null &&
+                    task.dueDate < Math.floor(Date.now() / 1000) &&
+                    task.status !== "done" &&
+                    "text-rose-300",
+                )}
+              />
+            </div>
+            <div>
+              <span className={fieldLabel}>Project</span>
+              <Select
+                value={draft.projectId}
+                onValueChange={(value) => edit({ projectId: value }, true)}
+              >
+                <SelectTrigger className="h-8 text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Tanpa project</SelectItem>
+                  {projects.data?.map((project) => (
+                    <SelectItem key={project.id} value={String(project.id)}>
+                      {project.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <span className={fieldLabel}>Sprint</span>
+              <Select
+                value={draft.sprintId}
+                onValueChange={(value) => edit({ sprintId: value }, true)}
+              >
+                <SelectTrigger className="h-8 text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Tanpa sprint</SelectItem>
+                  {sprints.data?.map((sprint) => (
+                    <SelectItem key={sprint.id} value={String(sprint.id)}>
+                      {sprint.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <span className={fieldLabel}>Estimate</span>
+              <Input
+                value={draft.estimate}
+                onChange={(event) => edit({ estimate: event.target.value })}
+                placeholder="5 jam"
+                className="h-8 text-[11px]"
+              />
+            </div>
+            <div>
+              <span className={fieldLabel}>Requirement</span>
+              <Input
+                value={draft.requirement}
+                onChange={(event) => edit({ requirement: event.target.value })}
+                placeholder="REQ-014"
+                className="h-8 text-[11px]"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between border-t border-border/60 px-4 py-2.5">
+          <span className="flex items-center gap-1.5 text-[10px] font-semibold text-muted-foreground">
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                updateTask.isPending ? "bg-amber-400" : "bg-emerald-400",
+              )}
+            />
+            {updateTask.isPending
+              ? "menyimpan…"
+              : savedAt
+                ? `tersimpan ${new Date(savedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`
+                : "autosave aktif"}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
+              Esc
+            </kbd>
+            {updateTask.isPending ? (
+              <Loader2 className="size-3 animate-spin text-muted-foreground" />
+            ) : null}
+          </div>
+        </div>
+        {/* Sentinel akhir: Tab dari elemen terakhir dilempar kembali ke awal sheet. */}
+        <button
+          type="button"
+          tabIndex={0}
+          data-focus-sentinel="end"
+          aria-label=" "
+          className="size-px overflow-hidden border-0 p-0 opacity-0"
+          onFocus={() => focusEdge("first")}
+        />
+      </aside>
+    </div>
+  );
+}

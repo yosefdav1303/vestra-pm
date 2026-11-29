@@ -16,7 +16,7 @@ mod system;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -57,6 +57,44 @@ pub struct Task {
     pub sprint_id: Option<i64>,
     pub needs_triage: bool,
     pub updated_at: i64,
+    pub due_date: Option<i64>,
+    pub owner: String,
+    pub estimate: String,
+    pub requirement: String,
+}
+
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement";
+
+fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
+    Ok(Task {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        description: row.get(2)?,
+        status: row.get(3)?,
+        priority: row.get(4)?,
+        project_id: row.get(5)?,
+        sprint_id: row.get(6)?,
+        needs_triage: row.get::<_, i64>(7)? != 0,
+        updated_at: row.get(8)?,
+        due_date: row.get(9)?,
+        owner: row.get(10)?,
+        estimate: row.get(11)?,
+        requirement: row.get(12)?,
+    })
+}
+
+fn task_select(where_clause: &str) -> String {
+    if where_clause.is_empty() {
+        format!("SELECT {TASK_COLS} FROM tasks")
+    } else {
+        format!("SELECT {TASK_COLS} FROM tasks WHERE {where_clause}")
+    }
+}
+
+fn get_task(connection: &rusqlite::Connection, task_id: i64) -> Result<Task, String> {
+    connection
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Debug, Serialize)]
@@ -288,6 +326,16 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                          updated_at INTEGER NOT NULL
                      );
                      CREATE INDEX IF NOT EXISTS idx_canvas_items_updated_at ON canvas_items(updated_at DESC);",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 5 {
+            transaction
+                .execute_batch(
+                    "ALTER TABLE tasks ADD COLUMN due_date INTEGER;
+                     ALTER TABLE tasks ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE tasks ADD COLUMN estimate TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE tasks ADD COLUMN requirement TEXT NOT NULL DEFAULT '';",
                 )
                 .map_err(|error| error.to_string())?;
         }
@@ -899,9 +947,9 @@ fn convert_note_to_task<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<T
     {
         return connection
             .query_row(
-                "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+                &task_select("id = ?1"),
                 params![existing],
-                |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }),
+                map_task_row,
             )
             .map_err(|error| error.to_string());
     }
@@ -914,7 +962,7 @@ fn convert_note_to_task<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<T
         .map_err(|error| error.to_string())?;
     let task_id = connection.last_insert_rowid();
     connection
-        .query_row("SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1", params![task_id], |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }))
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
@@ -1047,22 +1095,10 @@ fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Pro
 fn list_tasks<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Task>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
-        .prepare("SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks ORDER BY updated_at DESC, id DESC")
+        .prepare(&format!("{} ORDER BY updated_at DESC, id DESC", task_select("")))
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([], |row| {
-            Ok(Task {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                description: row.get(2)?,
-                status: row.get(3)?,
-                priority: row.get(4)?,
-                project_id: row.get(5)?,
-                sprint_id: row.get(6)?,
-                needs_triage: row.get::<_, i64>(7)? != 0,
-                updated_at: row.get(8)?,
-            })
-        })
+        .query_map([], map_task_row)
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
@@ -1094,17 +1130,57 @@ fn create_task<R: Runtime>(
             params![title, description, priority, project_id, sprint_id, updated_at],
         )
         .map_err(|error| error.to_string())?;
-    Ok(Task {
-        id: connection.last_insert_rowid(),
-        title,
-        description,
-        status: "todo".to_string(),
-        priority,
-        project_id,
-        sprint_id,
-        needs_triage: true,
-        updated_at,
-    })
+    let id = connection.last_insert_rowid();
+    get_task(&connection, id)
+}
+
+#[tauri::command]
+fn update_task<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    title: String,
+    description: String,
+    priority: String,
+    owner: String,
+    estimate: String,
+    requirement: String,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+    due_date: Option<i64>,
+) -> Result<Task, String> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("A task needs a title".to_string());
+    }
+    let priority = match priority.trim() {
+        "low" | "medium" | "high" | "urgent" => priority.trim().to_string(),
+        _ => "medium".to_string(),
+    };
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10 WHERE id = ?11",
+            params![
+                title,
+                // Field teks bebas tidak di-trim: autosave menyimpan di tengah
+                // komposisi ketikan — trim membuat kata berikutnya menyatu.
+                description,
+                priority,
+                owner,
+                estimate,
+                requirement,
+                project_id,
+                sprint_id,
+                due_date,
+                now_unix(),
+                task_id
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Task not found".to_string());
+    }
+    get_task(&connection, task_id)
 }
 
 fn transition_allowed(current: &str, next: &str) -> bool {
@@ -1154,21 +1230,9 @@ fn set_task_status<R: Runtime>(app: AppHandle<R>, task_id: i64, next_status: Str
         .map_err(|error| error.to_string())?;
     connection
         .query_row(
-            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            &task_select("id = ?1"),
             params![task_id],
-            |row| {
-                Ok(Task {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    description: row.get(2)?,
-                    status: row.get(3)?,
-                    priority: row.get(4)?,
-                    project_id: row.get(5)?,
-                    sprint_id: row.get(6)?,
-                    needs_triage: row.get::<_, i64>(7)? != 0,
-                    updated_at: row.get(8)?,
-                })
-            },
+            map_task_row,
         )
         .map_err(|error| error.to_string())
 }
@@ -1199,45 +1263,23 @@ fn set_task_sprint<R: Runtime>(app: AppHandle<R>, task_id: i64, sprint_id: Optio
     }
     connection
         .query_row(
-            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            &task_select("id = ?1"),
             params![task_id],
-            |row| {
-                Ok(Task {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    description: row.get(2)?,
-                    status: row.get(3)?,
-                    priority: row.get(4)?,
-                    project_id: row.get(5)?,
-                    sprint_id: row.get(6)?,
-                    needs_triage: row.get::<_, i64>(7)? != 0,
-                    updated_at: row.get(8)?,
-                })
-            },
+            map_task_row,
         )
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn triage_task<R: Runtime>(app: AppHandle<R>, task_id: i64, project_id: Option<i64>, sprint_id: Option<i64>) -> Result<Task, String> {
+fn triage_task<R: Runtime>(app: AppHandle<R>, task_id: i64, project_id: Option<i64>, sprint_id: Option<i64>, owner: Option<String>, due_date: Option<i64>) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
-            "UPDATE tasks SET project_id = ?1, sprint_id = ?2, needs_triage = 0, updated_at = ?3 WHERE id = ?4",
-            params![project_id, sprint_id, now_unix(), task_id],
+            "UPDATE tasks SET project_id = ?1, sprint_id = ?2, needs_triage = 0, owner = COALESCE(?3, owner), due_date = COALESCE(?4, due_date), updated_at = ?5 WHERE id = ?6",
+            params![project_id, sprint_id, owner, due_date, now_unix(), task_id],
         )
         .map_err(|error| error.to_string())?;
-    connection
-        .query_row(
-            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
-            params![task_id],
-            |row| {
-                Ok(Task {
-                    id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)?
-                })
-            },
-        )
-        .map_err(|error| error.to_string())
+    get_task(&connection, task_id)
 }
 
 #[tauri::command]
@@ -1251,9 +1293,9 @@ fn archive_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
         .map_err(|error| error.to_string())?;
     connection
         .query_row(
-            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            &task_select("id = ?1"),
             params![task_id],
-            |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }),
+            map_task_row,
         )
         .map_err(|error| error.to_string())
 }
@@ -1269,9 +1311,9 @@ fn dismiss_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
         .map_err(|error| error.to_string())?;
     connection
         .query_row(
-            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            &task_select("id = ?1"),
             params![task_id],
-            |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }),
+            map_task_row,
         )
         .map_err(|error| error.to_string())
 }
@@ -1287,9 +1329,9 @@ fn restore_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
         .map_err(|error| error.to_string())?;
     connection
         .query_row(
-            "SELECT id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at FROM tasks WHERE id = ?1",
+            &task_select("id = ?1"),
             params![task_id],
-            |row| Ok(Task { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, status: row.get(3)?, priority: row.get(4)?, project_id: row.get(5)?, sprint_id: row.get(6)?, needs_triage: row.get::<_, i64>(7)? != 0, updated_at: row.get(8)? }),
+            map_task_row,
         )
         .map_err(|error| error.to_string())
 }
@@ -1755,6 +1797,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         set_task_status,
         set_task_sprint,
         triage_task,
+        update_task,
         archive_task,
         dismiss_task,
         restore_task,
