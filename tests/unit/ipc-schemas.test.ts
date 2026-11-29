@@ -98,6 +98,7 @@ describe("taskSchema", () => {
       owner: "",
       estimate: "",
       requirement: "",
+      completedAt: null,
     });
   });
 
