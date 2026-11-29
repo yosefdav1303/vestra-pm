@@ -1125,3 +1125,205 @@
     font-family: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
   }
 }
+
+/* inbox (mockup 12) */
+@layer components {
+  .shell {
+    color-scheme: dark;
+  }
+  .inbox {
+    display: grid;
+    grid-template-columns: 420px 1fr;
+    height: 100%;
+  }
+  .inbox-list {
+    border-right: 1px solid var(--bd);
+    min-height: 0;
+  }
+  .inbox-rows {
+    padding: 8px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .lr.item {
+    align-items: flex-start;
+    padding: 10px;
+    gap: 10px;
+    flex: none;
+  }
+  .lr.item .dot {
+    margin-top: 6px;
+  }
+  .lr.item b {
+    font-weight: 700;
+  }
+  .inbox-keys {
+    margin-top: auto;
+    padding: 12px 16px;
+    border-top: 1px solid var(--bd);
+    gap: 10px;
+  }
+  .inbox-detail {
+    padding: 26px 34px;
+    gap: 16px;
+    max-width: 760px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .prop.tall {
+    height: 36px;
+  }
+  button.tab {
+    cursor: default;
+    font: inherit;
+    font-weight: 600;
+  }
+  .chip.pick {
+    outline: 1px solid var(--bd2);
+  }
+  .chip.pick.b {
+    outline-color: var(--blue);
+  }
+  .chip.pick.a {
+    outline-color: var(--amber);
+  }
+  .chip.pick.r {
+    outline-color: var(--red);
+  }
+  .chip.date {
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--mut);
+    width: 104px;
+  }
+  select.btn {
+    appearance: none;
+    padding-right: 24px;
+    background-color: transparent;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a1a1a1' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 7px center;
+    color: var(--fg);
+  }
+  select.btn option {
+    background: var(--card);
+    color: var(--fg);
+  }
+  .kbd.on-p {
+    color: #333;
+    border-color: #0003;
+    background: transparent;
+  }
+}
+
+/* hari ini (mockup 13) */
+@layer components {
+  .today {
+    display: grid;
+    grid-template-columns: 1fr 430px;
+    height: 100%;
+  }
+  .today-main {
+    padding: 22px 28px;
+    gap: 6px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .today-row {
+    min-height: 42px;
+    flex: none;
+  }
+  .today-row b {
+    font-weight: 600;
+  }
+  .today-row.now {
+    border-color: oklch(0.83 0.14 84 / 45%);
+  }
+  .chip svg {
+    width: 11px;
+    height: 11px;
+  }
+  .hover-only {
+    display: none;
+  }
+  :hover > .hover-only,
+  .hover-only:focus-visible {
+    display: inline-flex;
+  }
+  .strike {
+    text-decoration: line-through;
+  }
+  .today-side {
+    border-left: 1px solid var(--bd);
+    padding: 18px 16px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .sched {
+    position: relative;
+    margin-top: 10px;
+    flex: none;
+    overflow: hidden;
+  }
+  .sched-row {
+    height: 66px;
+    border-top: 1px solid var(--bd);
+    display: flex;
+  }
+  .sched-row .note {
+    width: 44px;
+    padding-top: 4px;
+  }
+  .sched-block {
+    position: absolute;
+    left: 48px;
+    right: 0;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .sched-block.static {
+    position: static;
+    margin-left: 48px;
+  }
+  .sched-block.ok {
+    background: var(--ok-bg);
+    border-left: 3px solid var(--ok);
+    color: var(--fg);
+  }
+  .sched-block.amber {
+    background: var(--amber-bg);
+    border-left: 3px solid var(--amber);
+    color: var(--fg);
+  }
+  .sched-block.blue {
+    background: var(--blue-bg);
+    border-left: 3px solid var(--blue);
+  }
+  .sched-now {
+    position: absolute;
+    left: 44px;
+    right: 0;
+    height: 1.5px;
+    background: var(--red);
+  }
+  .sched-now i {
+    position: absolute;
+    left: -4px;
+    top: -3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 9px;
+    background: var(--red);
+  }
+}
+
+@layer components {
+  .sched-block > * {
+    flex: none;
+  }
+}
