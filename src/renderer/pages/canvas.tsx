@@ -272,8 +272,13 @@ export function CanvasPage() {
     if (item.kind === "connector") return;
     event.stopPropagation();
     if (tool === "eraser") {
+      if (event.button !== 0) return;
+      erasedRef.current = new Set();
       eraseAt(event.clientX, event.clientY);
       erasingRef.current = true;
+      // Capture ke viewport: pointerup di luar window/canvas tetap sampai dan
+      // session erase tidak pernah nyangkut aktif.
+      viewportRef.current?.setPointerCapture(event.pointerId);
       return;
     }
     if (tool === "pen") {
@@ -336,6 +341,7 @@ export function CanvasPage() {
     setSelectedId(null);
     if (tool === "link") setLinkFromId(null);
     if (tool === "eraser") {
+      if (event.button !== 0) return;
       erasedRef.current = new Set();
       erasingRef.current = true;
       eraseAt(event.clientX, event.clientY);
@@ -360,6 +366,13 @@ export function CanvasPage() {
 
   const onPointerMove = (event: React.PointerEvent) => {
     if (erasingRef.current && tool === "eraser") {
+      // Backstop: primary button sudah lepas (pointerup terlewat) — akhiri
+      // session supaya gerakan tanpa klik tidak ikut menghapus.
+      if (!(event.buttons & 1)) {
+        erasingRef.current = false;
+        erasedRef.current = new Set();
+        return;
+      }
       eraseAt(event.clientX, event.clientY);
       return;
     }
