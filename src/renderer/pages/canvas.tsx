@@ -454,7 +454,17 @@ export function CanvasPage() {
     let c1y: number;
     let c2x: number;
     let c2y: number;
-    if (Math.abs(dx) >= Math.abs(dy)) {
+    // Kartu yang interval-nya overlap di satu sumbu tidak boleh dirutekan
+    // lewat edge sumbu itu — kurvanya akan berbalik ke belakang kartu. Pilih
+    // sumbu routing dari overlap dulu, baru dari offset dominan.
+    const overlapX =
+      Math.min(fp.x + from.w, tp.x + to.w) - Math.max(fp.x, tp.x) > 0;
+    const overlapY = Math.min(fp.y + fh, tp.y + th) - Math.max(fp.y, tp.y) > 0;
+    let horizontal: boolean;
+    if (overlapX && !overlapY) horizontal = false;
+    else if (overlapY && !overlapX) horizontal = true;
+    else horizontal = Math.abs(dx) >= Math.abs(dy);
+    if (horizontal) {
       const dir = dx >= 0 ? 1 : -1;
       x1 = fcx + (dir * from.w) / 2;
       y1 = fcy;
