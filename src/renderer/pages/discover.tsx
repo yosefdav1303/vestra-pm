@@ -1,29 +1,40 @@
 import {
-  Compass,
+  ArrowUpDown,
+  BookMarked,
+  Bookmark,
   ExternalLink,
+  FilePlus,
   GitBranch as Github,
   Globe,
-  Loader2,
   Search,
   Star,
 } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/renderer/components/ui/button";
-import { Input } from "@/renderer/components/ui/input";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/renderer/components/ui/tabs";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useGithubSearch,
   useOpenExternal,
   useWebSearch,
 } from "@/renderer/hooks/use-discovery";
+import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { formatCount } from "@/renderer/lib/format";
+import { cn } from "@/renderer/lib/utils";
 
-function relativeDate(value: string): string {
+const SAVED_KEY = "vestra-discover-saved";
+type Tab = "web" | "github" | "saved";
+type Item = {
+  url: string;
+  title: string;
+  text: string;
+  kind: "web" | "github";
+  stars?: number;
+  language?: string;
+  updated?: string;
+};
+
+function relativeDate(value?: string): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -34,218 +45,214 @@ function relativeDate(value: string): string {
   });
 }
 
+function readSaved(): Item[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
 export function DiscoverPage() {
-  const [term, setTerm] = useState("");
-  const [submitted, setSubmitted] = useState("");
-  const [tab, setTab] = useState("web");
+  const [params] = useSearchParams();
+  const initial = params.get("q")?.trim() ?? "";
+  const [term, setTerm] = useState(initial);
+  const [submitted, setSubmitted] = useState(initial);
+  const [tab, setTab] = useState<Tab>(
+    params.get("tab") === "github" ? "github" : "web",
+  );
+  const [byStars, setByStars] = useState(true);
+  const [saved, setSaved] = useState<Item[]>(readSaved);
   const openExternal = useOpenExternal();
+  const createNote = useCreateNote();
+  const navigate = useNavigate();
 
   const web = useWebSearch(submitted);
   const repos = useGithubSearch(submitted);
 
-  const submit = () => setSubmitted(term.trim());
+  const webItems: Item[] = (web.data ?? []).map((result) => ({
+    url: result.url,
+    title: result.title,
+    text: result.snippet,
+    kind: "web",
+  }));
+  const repoItems: Item[] = (repos.data ?? [])
+    .map(
+      (repo): Item => ({
+        url: repo.htmlUrl,
+        title: repo.fullName,
+        text: repo.description || "Tanpa deskripsi.",
+        kind: "github",
+        stars: repo.stars,
+        language: repo.language ?? undefined,
+        updated: repo.updatedAt,
+      }),
+    )
+    .sort((a, b) =>
+      byStars
+        ? (b.stars ?? 0) - (a.stars ?? 0)
+        : (b.updated ?? "").localeCompare(a.updated ?? ""),
+    );
+
+  const toggleSaved = (item: Item) => {
+    const next = saved.some((entry) => entry.url === item.url)
+      ? saved.filter((entry) => entry.url !== item.url)
+      : [item, ...saved];
+    localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    setSaved(next);
+  };
+  const toNote = async (item: Item) => {
+    const created = await createNote.mutateAsync({
+      title: item.title,
+      folder: "Inbox",
+      tags: "discover",
+      body: `${item.text}\n\n${item.url}`,
+      parentId: null,
+    });
+    toast.success("Note dibuat dari hasil pencarian");
+    navigate(`/notes?note=${created.id}`);
+  };
+
+  const query = tab === "web" ? web : tab === "github" ? repos : null;
+  const items = tab === "web" ? webItems : tab === "github" ? repoItems : saved;
+  const tabs: Array<[Tab, string, typeof Globe, number | null]> = [
+    ["web", "Web", Globe, submitted ? webItems.length : null],
+    ["github", "GitHub", Github, submitted ? repoItems.length : null],
+    ["saved", "Tersimpan", Bookmark, saved.length],
+  ];
 
   return (
-    <div className="grid gap-4">
-      <header>
-        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-          Outside world
-        </p>
-        <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
-          Discover
-        </h1>
-        <p className="mt-1.5 max-w-2xl text-[12px] leading-6 text-muted-foreground">
-          Cari di web lewat Brave Search, atau temukan repository di Github.
-          Hasil dibuka di browser default, dan pencarian workspace tetap
-          terpisah.
-        </p>
-      </header>
-
-      <section className="rounded-xl border border-border/70 bg-card/40 p-3">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={term}
-              onChange={(event) => setTerm(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") submit();
-              }}
-              placeholder="Cari dokumentasi, library, atau repo…"
-              className="h-10 pl-9 text-[12.5px]"
-              autoFocus
-            />
-          </div>
-          <Button
-            className="h-10 text-[12px]"
-            disabled={term.trim().length < 2}
-            onClick={submit}
+    <div className="col discover">
+      <Crumbs items={["Library", "Discover"]} />
+      <label className="card row discover-search">
+        <Search className="mut" />
+        <input
+          className="inp grow"
+          value={term}
+          onChange={(event) => setTerm(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") setSubmitted(term.trim());
+          }}
+          placeholder="Cari dokumentasi, library, atau repo…"
+          aria-label="Cari di web dan GitHub"
+          // biome-ignore lint/a11y/noAutofocus: kolom cari adalah tujuan utama halaman ini
+          autoFocus
+        />
+        <span className="sp kbd">Enter</span>
+      </label>
+      <div className="tabs">
+        {tabs.map(([id, label, Icon, count]) => (
+          <button
+            key={id}
+            type="button"
+            className={cn("tab", tab === id && "on")}
+            onClick={() => setTab(id)}
           >
-            Cari
-          </Button>
-        </div>
-      </section>
-
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="grid w-full max-w-[320px] grid-cols-2">
-          <TabsTrigger value="web" className="gap-1.5 text-[11.5px]">
-            <Globe className="size-3.5" /> Web
-          </TabsTrigger>
-          <TabsTrigger value="Github" className="gap-1.5 text-[11.5px]">
-            <Github className="size-3.5" /> Github
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="web" className="mt-3 grid gap-2">
-          {submitted.length < 2 ? (
-            <Hint
-              icon={Compass}
-              title="Mulai dengan kata kunci"
-              body="Minimal dua karakter. Pencarian dikirim dari backend Rust, bukan dari browser."
-            />
-          ) : web.isPending ? (
-            <Loading label="Mencari di web…" />
-          ) : web.error ? (
-            <ErrorBox message={web.error.message} />
-          ) : web.data?.length === 0 ? (
-            <Hint
-              icon={Globe}
-              title="Tidak ada hasil"
-              body="Brave Search tidak mengembalikan hasil untuk kata kunci ini. Coba kata yang lebih umum."
-            />
-          ) : (
-            (web.data ?? []).map((result) => (
-              <article
-                key={result.url}
-                className="rounded-xl border border-border/70 bg-card/40 p-3.5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-[12.5px] font-bold">
-                      {result.title}
-                    </p>
-                    <p className="mt-0.5 truncate text-[10.5px] text-emerald-400/80">
-                      {result.url}
-                    </p>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 shrink-0 text-[10px]"
-                    onClick={() => openExternal.mutate(result.url)}
+            <Icon />
+            {label}
+            {count !== null ? <span className="dim">{count}</span> : null}
+          </button>
+        ))}
+        <span className="sp row" style={{ paddingBottom: 5 }}>
+          {tab === "github" ? (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setByStars((value) => !value)}
+            >
+              <ArrowUpDown />
+              {byStars ? "Bintang" : "Terbaru"}
+            </button>
+          ) : null}
+          <span className="note">
+            {tab === "github"
+              ? "GitHub tanpa token: 10 permintaan / menit"
+              : tab === "web"
+                ? "Web lewat Brave Search"
+                : "Tersimpan di perangkat ini"}
+          </span>
+        </span>
+      </div>
+      <div className="col discover-list">
+        {tab !== "saved" && submitted.length < 2 ? (
+          <p className="mut">
+            Ketik minimal 2 karakter lalu tekan Enter untuk mencari.
+          </p>
+        ) : query?.isPending ? (
+          <p className="mut">Mencari…</p>
+        ) : query?.error ? (
+          <p className="red">{query.error.message}</p>
+        ) : items.length === 0 ? (
+          <p className="mut">
+            {tab === "saved"
+              ? "Belum ada yang disimpan."
+              : `Tidak ada hasil untuk "${submitted}".`}
+          </p>
+        ) : (
+          items.map((item) => {
+            const isSaved = saved.some((entry) => entry.url === item.url);
+            return (
+              <div key={item.url} className="card pad row discover-item">
+                <span className="pg-ic lg">
+                  {item.kind === "github" ? <BookMarked /> : <Globe />}
+                </span>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <b
+                    className="trunc"
+                    style={{ fontSize: 13.5, display: "block" }}
                   >
-                    <ExternalLink className="size-3" /> Buka
-                  </Button>
-                </div>
-                {result.snippet ? (
-                  <p className="mt-1.5 text-[11.5px] leading-6 text-muted-foreground">
-                    {result.snippet}
-                  </p>
-                ) : null}
-              </article>
-            ))
-          )}
-        </TabsContent>
-
-        <TabsContent value="Github" className="mt-3 grid gap-2">
-          {submitted.length < 2 ? (
-            <Hint
-              icon={Github}
-              title="Cari repository"
-              body="Hasil diurutkan berdasarkan bintang. Rate limit Github tanpa token adalah 10 permintaan per menit."
-            />
-          ) : repos.isPending ? (
-            <Loading label="Mencari repository…" />
-          ) : repos.error ? (
-            <ErrorBox message={repos.error.message} />
-          ) : repos.data?.length === 0 ? (
-            <Hint
-              icon={Github}
-              title="Tidak ada repo"
-              body="Coba kata kunci lain, atau tambahkan bahasa pemrograman di pencarian."
-            />
-          ) : (
-            (repos.data ?? []).map((repo) => (
-              <article
-                key={repo.fullName}
-                className="rounded-xl border border-border/70 bg-card/40 p-3.5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-[12.5px] font-bold">
-                      {repo.fullName}
-                    </p>
-                    <p className="mt-1 line-clamp-2 text-[11.5px] leading-6 text-muted-foreground">
-                      {repo.description || "Tanpa deskripsi."}
-                    </p>
+                    {item.title}
+                  </b>
+                  <p className="mut trunc">{item.text}</p>
+                  <div className="row note" style={{ marginTop: 5, gap: 12 }}>
+                    {item.kind === "github" ? (
+                      <>
+                        <span className="row" style={{ gap: 4 }}>
+                          <Star style={{ width: 12, height: 12 }} />
+                          {formatCount(item.stars ?? 0)}
+                        </span>
+                        {item.language ? <span>{item.language}</span> : null}
+                        {item.updated ? (
+                          <span>diperbarui {relativeDate(item.updated)}</span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="trunc">{item.url}</span>
+                    )}
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 shrink-0 text-[10px]"
-                    onClick={() => openExternal.mutate(repo.htmlUrl)}
-                  >
-                    <ExternalLink className="size-3" /> Repo
-                  </Button>
                 </div>
-
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
-                  <span className="flex items-center gap-1 font-bold text-amber-300">
-                    <Star className="size-3" /> {formatCount(repo.stars)}
-                  </span>
-                  {repo.language ? (
-                    <span className="rounded-full bg-secondary px-2 py-0.5 font-bold">
-                      {repo.language}
-                    </span>
-                  ) : null}
-                  {repo.updatedAt ? (
-                    <span>diperbarui {relativeDate(repo.updatedAt)}</span>
-                  ) : null}
-                </div>
-              </article>
-            ))
-          )}
-        </TabsContent>
-      </Tabs>
-    </div>
-  );
-}
-
-function Loading({ label }: { label: string }) {
-  return (
-    <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 px-4 py-12 text-[12px] text-muted-foreground">
-      <Loader2 className="size-4 animate-spin" /> {label}
-    </div>
-  );
-}
-
-function ErrorBox({ message }: { message: string }) {
-  return (
-    <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-6 text-center">
-      <p className="text-[12px] font-bold text-destructive">Pencarian gagal</p>
-      <p className="mt-1 text-[11.5px] leading-6 text-muted-foreground">
-        {message}
-      </p>
-    </div>
-  );
-}
-
-function Hint({
-  icon: Icon,
-  title,
-  body,
-}: {
-  icon: typeof Compass;
-  title: string;
-  body: string;
-}) {
-  return (
-    <div className="rounded-xl border border-dashed border-border/70 px-4 py-12 text-center">
-      <Icon className="mx-auto size-6 text-muted-foreground" />
-      <p className="mt-2 text-[13px] font-bold">{title}</p>
-      <p className="mx-auto mt-1 max-w-md text-[11.5px] leading-6 text-muted-foreground">
-        {body}
-      </p>
+                <button
+                  type="button"
+                  className="btn sm"
+                  aria-pressed={isSaved}
+                  onClick={() => toggleSaved(item)}
+                >
+                  <Bookmark />
+                  {isSaved ? "Tersimpan" : "Simpan"}
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={createNote.isPending}
+                  onClick={() => toNote(item)}
+                >
+                  <FilePlus />
+                  Jadi note
+                </button>
+                <button
+                  type="button"
+                  className="ib b"
+                  aria-label={`Buka ${item.title} di browser`}
+                  onClick={() => openExternal.mutate(item.url)}
+                >
+                  <ExternalLink />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
     </div>
   );
 }

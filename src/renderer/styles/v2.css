@@ -2268,3 +2268,36 @@
     cursor: default;
   }
 }
+
+/* discover (mockup 11) */
+@layer components {
+  .discover {
+    height: 100%;
+    gap: 14px;
+    max-width: 1040px;
+    margin: 0 auto;
+  }
+  .discover-search {
+    height: 44px;
+    flex: none;
+    padding: 0 14px;
+    gap: 10px;
+    border-radius: 11px;
+  }
+  .discover-search input {
+    font-size: 14px;
+    min-width: 0;
+  }
+  .discover-list {
+    gap: 8px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .discover-item {
+    gap: 14px;
+  }
+  .discover-item:hover {
+    border-color: oklch(1 0 0 / 28%);
+  }
+}
