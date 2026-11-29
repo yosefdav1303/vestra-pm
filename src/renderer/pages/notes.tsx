@@ -43,6 +43,55 @@ const folders = ["Work", "Personal", "Research", "Inbox"];
 
 const AUTOSAVE_MS = 800;
 
+/** Cadangan ketikan yang gagal tersimpan; kunci "0" untuk draft baru. */
+const UNSAVED_KEY = "vestra.notes.unsaved";
+type Unsaved = {
+  title: string;
+  body: string;
+  tags: string;
+  folder: string;
+  at: number;
+};
+
+function readUnsaved(): Record<string, Unsaved> {
+  try {
+    const value = JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? "{}");
+    return value && typeof value === "object" ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function stashUnsaved(note: Note) {
+  try {
+    const all = readUnsaved();
+    all[String(note.id)] = {
+      title: note.title,
+      body: note.body,
+      tags: note.tags,
+      folder: note.folder,
+      at: Date.now(),
+    };
+    localStorage.setItem(UNSAVED_KEY, JSON.stringify(all));
+  } catch {
+    // Penyimpanan lokal penuh: tidak ada tempat lain untuk cadangan.
+  }
+}
+
+function clearUnsaved(id: number) {
+  try {
+    const all = readUnsaved();
+    if (!(String(id) in all)) return;
+    delete all[String(id)];
+    localStorage.setItem(UNSAVED_KEY, JSON.stringify(all));
+  } catch {
+    // Diabaikan: cadangan lama hanya akan ditawarkan lagi.
+  }
+}
+
+const hasContent = (note: Note) =>
+  Boolean(note.title.trim() || note.body.trim());
+
 function blankNote(parentId: number | null, folder = "Work"): Note {
   return {
     id: 0,
@@ -88,6 +137,8 @@ export function NotesPage() {
   const versionRef = useRef(0);
   const previousOpenRef = useRef(0);
   const timerRef = useRef<number | undefined>(undefined);
+  const [, setStashTick] = useState(0);
+  const createdDrafts = useRef(new WeakSet<Note>());
   draftRef.current = draft;
 
   const visible = useMemo(() => {
@@ -129,8 +180,9 @@ export function NotesPage() {
     const latest = draftRef.current;
     if (latest?.id && dirtyRef.current === latest.id) {
       window.clearTimeout(timerRef.current);
-      void persistRef.current(latest, versionRef.current);
+      leaveSaveRef.current(latest, versionRef.current);
     }
+    if (latest) leaveNewRef.current(latest);
     previousOpenRef.current = 0;
     setDraft({
       ...blankNote(
@@ -156,12 +208,14 @@ export function NotesPage() {
         // React Router selesai asinkron — refresh query bisa tiba di celah
         // itu). Navigasi nyata ke note lain tetap menggantikan draft.
         if (!activeId || activeId === previousOpenRef.current) return current;
+        // Draft baru yang berisi tidak dibuang: simpan jadi note dulu.
+        leaveNewRef.current(current);
       }
       if (!activeId) {
         // Seleksi dikosongkan: flush edit pending lalu tutup.
         if (current?.id && dirtyRef.current === current.id) {
           window.clearTimeout(timerRef.current);
-          void persistRef.current(current, versionRef.current);
+          leaveSaveRef.current(current, versionRef.current);
         }
         return null;
       }
@@ -171,7 +225,7 @@ export function NotesPage() {
       // dulu ketikan note sebelumnya sebelum draft diganti.
       if (current?.id && dirtyRef.current === current.id) {
         window.clearTimeout(timerRef.current);
-        void persistRef.current(current, versionRef.current);
+        leaveSaveRef.current(current, versionRef.current);
       }
       return (notes.data ?? []).find((note) => note.id === activeId) ?? null;
     });
@@ -197,6 +251,7 @@ export function NotesPage() {
         if (dirtyRef.current === note.id && versionRef.current === version) {
           dirtyRef.current = null;
         }
+        clearUnsaved(note.id);
         setSavedAt(Date.now());
         return true;
       } catch {
@@ -233,13 +288,85 @@ export function NotesPage() {
 
   const persistRef = useRef(persist);
   persistRef.current = persist;
+
+  // Meninggalkan note: kalau save gagal, ketikan dicadangkan agar bisa
+  // dipulihkan, bukan hilang bersama draft yang diganti.
+  const leaveSave = (note: Note, version: number) => {
+    void persistRef.current(note, version).then((saved) => {
+      if (saved) return;
+      stashUnsaved(note);
+      toast.error(
+        `"${note.title.trim() || "Tanpa judul"}" gagal disimpan. Ketikan terakhir dicadangkan dan bisa dipulihkan saat note dibuka lagi.`,
+      );
+    });
+  };
+  const leaveSaveRef = useRef(leaveSave);
+  leaveSaveRef.current = leaveSave;
+
+  const createDraft = async (note: Note): Promise<Note | null> => {
+    if (createdDrafts.current.has(note)) return null;
+    createdDrafts.current.add(note);
+    const body = note.body.trim();
+    // Judul tidak wajib: ambil baris pertama isi note bila kosong — backend
+    // menolak judul kosong, dan pengguna tidak seharusnya menemui tombol mati.
+    const title =
+      note.title.trim() ||
+      body
+        .split("\n")
+        .map((line) => {
+          // Strip prefix markdown berulang: `- [ ] teks` kehilangan dash lalu
+          // checkbox dalam satu pass, sisanya teks bersih untuk judul.
+          let cleaned = line;
+          for (;;) {
+            const next = cleaned.replace(/^(#{1,3}\s+|-\s+|\[[ xX]?\]\s+)/, "");
+            if (next === cleaned) break;
+            cleaned = next;
+          }
+          return cleaned.trim();
+        })
+        .find(Boolean) ||
+      "Tanpa judul";
+    try {
+      const created = await createNote.mutateAsync({
+        title,
+        folder: note.folder,
+        tags: note.tags,
+        body: body || title,
+        parentId: note.parentId,
+      });
+      clearUnsaved(0);
+      return created;
+    } catch {
+      createdDrafts.current.delete(note);
+      stashUnsaved(note);
+      toast.error(
+        "Note baru gagal disimpan. Isinya dicadangkan dan bisa dipulihkan dari halaman baru.",
+      );
+      return null;
+    }
+  };
+  const createDraftRef = useRef(createDraft);
+  createDraftRef.current = createDraft;
+
+  // Draft baru yang ditinggalkan tetap disimpan, seperti Notepad yang tidak
+  // membuang ketikan.
+  const leaveNew = (note: Note) => {
+    if (note.id !== 0 || !hasContent(note)) return;
+    void createDraftRef.current(note).then((created) => {
+      if (created) toast.success(`Draft disimpan sebagai "${created.title}"`);
+    });
+  };
+  const leaveNewRef = useRef(leaveNew);
+  leaveNewRef.current = leaveNew;
+
   useEffect(
     () => () => {
       window.clearTimeout(timerRef.current);
       const latest = draftRef.current;
       if (latest?.id && dirtyRef.current === latest.id) {
-        void persistRef.current(latest, versionRef.current);
+        leaveSaveRef.current(latest, versionRef.current);
       }
+      if (latest) leaveNewRef.current(latest);
     },
     [],
   );
@@ -252,10 +379,14 @@ export function NotesPage() {
     const unlisten = appWindow
       .onCloseRequested(async (event) => {
         const latest = draftRef.current;
-        if (!latest?.id || dirtyRef.current !== latest.id) return;
+        if (!latest) return;
+        const isNew = latest.id === 0 && hasContent(latest);
+        if (!isNew && (!latest.id || dirtyRef.current !== latest.id)) return;
         event.preventDefault();
         window.clearTimeout(timerRef.current);
-        const saved = await persistRef.current(latest, versionRef.current);
+        const saved = isNew
+          ? (await createDraftRef.current(latest)) !== null
+          : await persistRef.current(latest, versionRef.current);
         if (
           !saved &&
           !window.confirm("Note gagal disimpan. Tutup tanpa menyimpan?")
@@ -278,6 +409,9 @@ export function NotesPage() {
           event.preventDefault();
           window.clearTimeout(timerRef.current);
           void persist(latest, versionRef.current);
+        } else if (latest && hasContent(latest)) {
+          event.preventDefault();
+          void addNoteRef.current();
         }
       }
     };
@@ -289,13 +423,14 @@ export function NotesPage() {
     const latest = draftRef.current;
     if (latest?.id && dirtyRef.current === latest.id) {
       window.clearTimeout(timerRef.current);
-      void persist(latest, versionRef.current);
+      leaveSave(latest, versionRef.current);
     }
+    if (latest) leaveNew(latest);
   };
 
   const select = (note: Note) => {
     flushDirty();
-    // Draft baru yang belum disimpan digantikan oleh note yang dipilih.
+    // Draft baru sudah disimpan oleh flushDirty bila berisi; lepas dari layar.
     if (draftRef.current?.id === 0) setDraft(null);
     setParams({ note: String(note.id) });
   };
@@ -351,36 +486,13 @@ export function NotesPage() {
 
   const addNote = async () => {
     if (!draft) return;
-    const body = draft.body.trim();
-    // Judul tidak wajib: ambil baris pertama isi note bila kosong — backend
-    // menolak judul kosong, dan pengguna tidak seharusnya menemui tombol mati.
-    const title =
-      draft.title.trim() ||
-      body
-        .split("\n")
-        .map((line) => {
-          // Strip prefix markdown berulang: `- [ ] teks` kehilangan dash lalu
-          // checkbox dalam satu pass, sisanya teks bersih untuk judul.
-          let cleaned = line;
-          for (;;) {
-            const next = cleaned.replace(/^(#{1,3}\s+|-\s+|\[[ xX]?\]\s+)/, "");
-            if (next === cleaned) break;
-            cleaned = next;
-          }
-          return cleaned.trim();
-        })
-        .find(Boolean) ||
-      "Tanpa judul";
-    const created = await createNote.mutateAsync({
-      title,
-      folder: draft.folder,
-      tags: draft.tags,
-      body: body || title,
-      parentId: draft.parentId,
-    });
+    const created = await createDraft(draft);
+    if (!created) return;
     setDraft(created);
     setParams({ note: String(created.id) });
   };
+  const addNoteRef = useRef(addNote);
+  addNoteRef.current = addNote;
 
   const headings = useMemo(
     () =>
@@ -535,6 +647,11 @@ export function NotesPage() {
     if (!value || tags.includes(value)) return;
     edit({ ...draft, tags: [...tags, value].join(", ") });
   };
+  const unsaved = readUnsaved()[String(draft.id)];
+  const recoverable =
+    unsaved && (unsaved.body !== draft.body || unsaved.title !== draft.title)
+      ? unsaved
+      : null;
   const status = !draft.id
     ? "Belum disimpan"
     : saving
@@ -626,6 +743,41 @@ export function NotesPage() {
 
       <div className="notes-main">
         <div className="doc">
+          {recoverable ? (
+            <div className="card row note-recover" role="alert">
+              <span className="grow">
+                Ada ketikan yang gagal tersimpan pada{" "}
+                {formatClock(new Date(recoverable.at))}.
+              </span>
+              <button
+                type="button"
+                className="btn sm p"
+                onClick={() => {
+                  edit({
+                    ...draft,
+                    title: recoverable.title,
+                    body: recoverable.body,
+                    tags: recoverable.tags,
+                    folder: recoverable.folder,
+                  });
+                  clearUnsaved(draft.id);
+                  setStashTick((value) => value + 1);
+                }}
+              >
+                Pulihkan
+              </button>
+              <button
+                type="button"
+                className="btn sm g"
+                onClick={() => {
+                  clearUnsaved(draft.id);
+                  setStashTick((value) => value + 1);
+                }}
+              >
+                Buang
+              </button>
+            </div>
+          ) : null}
           <div className="pg-ic xl">
             <FileText />
           </div>

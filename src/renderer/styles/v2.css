@@ -2638,3 +2638,13 @@
     background: oklch(1 0 0 / 4%);
   }
 }
+
+@layer components {
+  .note-recover {
+    padding: 8px 12px;
+    margin-bottom: 14px;
+    border-color: oklch(0.83 0.14 84 / 45%);
+    background: oklch(0.83 0.14 84 / 10%);
+    font-size: 12.5px;
+  }
+}
