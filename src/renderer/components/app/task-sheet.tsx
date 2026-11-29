@@ -15,6 +15,7 @@ import { useSprints } from "@/renderer/hooks/use-sprints";
 import { useSetTaskStatus, useUpdateTask } from "@/renderer/hooks/use-tasks";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
+import { useUiStore } from "@/renderer/stores/ui-store";
 
 const STATUS_OPTIONS: Array<{ value: TaskStatus; label: string }> = [
   { value: "todo", label: "Todo" },
@@ -191,40 +192,34 @@ export function TaskSheet({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      // Command palette menangani Esc-nya sendiri — jangan ikut menutup sheet.
+      if (useUiStore.getState().commandOpen) return;
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  // Fokus masuk ke sheet saat dibuka + jaga agar Tab tidak lolos ke board di belakang.
+  // Fokus masuk ke sheet saat dibuka.
   useEffect(() => {
-    const aside = asideRef.current;
-    aside?.querySelector<HTMLElement>("textarea")?.focus();
-    // Cycling trap: Tab/Shift+Tab di ujung sheet berputar ke ujung lain.
-    // Fokus di luar sheet (mis. command palette Ctrl+K) sengaja tidak diganggu.
-    const trap = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || !aside) return;
-      if (!aside.contains(document.activeElement)) return;
-      const focusables = Array.from(
-        aside.querySelectorAll<HTMLElement>(
-          'textarea, input, select, button, [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => !el.hasAttribute("disabled"));
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", trap, true);
-    return () => document.removeEventListener("keydown", trap, true);
+    asideRef.current?.querySelector<HTMLElement>("textarea")?.focus();
   }, []);
+
+  const focusEdge = (edge: "first" | "last") => {
+    const aside = asideRef.current;
+    if (!aside) return;
+    const focusables = Array.from(
+      aside.querySelectorAll<HTMLElement>(
+        'textarea, input, select, button, [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => !el.hasAttribute("disabled") && !el.dataset.focusSentinel);
+    if (focusables.length === 0) return;
+    (edge === "first"
+      ? focusables[0]
+      : focusables[focusables.length - 1]
+    ).focus();
+  };
 
   const fieldLabel =
     "mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground";
@@ -237,6 +232,15 @@ export function TaskSheet({
         ref={asideRef}
         className="relative flex h-full w-full max-w-[430px] flex-col border-l border-border bg-card shadow-2xl"
       >
+        {/* Sentinel awal: Shift+Tab dari elemen pertama mendarat di sini lalu dilempar ke elemen terakhir. */}
+        <button
+          type="button"
+          tabIndex={0}
+          data-focus-sentinel="start"
+          aria-label=" "
+          className="size-px overflow-hidden border-0 p-0 opacity-0"
+          onFocus={() => focusEdge("last")}
+        />
         <div className="flex items-start gap-2 border-b border-border/60 px-4 pb-3 pt-4">
           <div className="min-w-0 flex-1">
             <div className="mb-1.5 flex gap-1.5">
@@ -443,6 +447,15 @@ export function TaskSheet({
             ) : null}
           </div>
         </div>
+        {/* Sentinel akhir: Tab dari elemen terakhir dilempar kembali ke awal sheet. */}
+        <button
+          type="button"
+          tabIndex={0}
+          data-focus-sentinel="end"
+          aria-label=" "
+          className="size-px overflow-hidden border-0 p-0 opacity-0"
+          onFocus={() => focusEdge("first")}
+        />
       </aside>
     </div>
   );
