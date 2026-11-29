@@ -1,11 +1,4 @@
-import {
-  ArrowRight,
-  Check,
-  Loader2,
-  Plus,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArrowRight, Check, Loader2, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/renderer/components/ui/button";
 import { Input } from "@/renderer/components/ui/input";
@@ -42,12 +35,14 @@ interface Choice {
   due: string;
 }
 
-const EMPTY_CHOICE: Choice = {
-  project: "none",
-  sprint: "none",
-  owner: "",
-  due: "",
-};
+function unixToDateInput(value: number | null): string {
+  if (!value) return "";
+  const date = new Date(value * 1000);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 function dueToUnix(value: string): number | null {
   if (!value) return null;
@@ -77,7 +72,17 @@ export function InboxPage() {
     .filter((task) => task.needsTriage)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
-  const readChoice = (id: number) => choices[id] ?? EMPTY_CHOICE;
+  const seedChoice = (id: number): Choice => {
+    const task = (tasks.data ?? []).find((item) => item.id === id);
+    return {
+      project: task?.projectId ? String(task.projectId) : "none",
+      sprint: task?.sprintId ? String(task.sprintId) : "none",
+      owner: task?.owner ?? "",
+      due: unixToDateInput(task?.dueDate ?? null),
+    };
+  };
+
+  const readChoice = (id: number) => choices[id] ?? seedChoice(id);
 
   const updateChoice = (id: number, patch: Partial<Choice>) => {
     setChoices((current) => ({
@@ -102,6 +107,9 @@ export function InboxPage() {
   };
 
   const triageOne = (id: number) => {
+    // Task yang sudah diarsip/dibuang/ditriage tidak lagi ada di inbox —
+    // jangan kirim ulang pilihan lama yang bisa menimpa assignment tersimpan.
+    if (!pending.some((task) => task.id === id)) return;
     const choice = readChoice(id);
     triage.mutate(
       {

@@ -42,9 +42,38 @@ function dateInputToUnix(value: string): number | null {
     : Math.floor(date.getTime() / 1000);
 }
 
+interface Draft {
+  title: string;
+  description: string;
+  priority: string;
+  owner: string;
+  estimate: string;
+  requirement: string;
+  projectId: string;
+  sprintId: string;
+  due: string;
+  status: TaskStatus;
+}
+
+function draftFromTask(task: Task): Draft {
+  return {
+    title: task.title,
+    description: task.description,
+    priority: task.priority,
+    owner: task.owner,
+    estimate: task.estimate,
+    requirement: task.requirement,
+    projectId: task.projectId ? String(task.projectId) : "none",
+    sprintId: task.sprintId ? String(task.sprintId) : "none",
+    due: unixToDateInput(task.dueDate),
+    status: task.status,
+  };
+}
+
 /**
  * Sheet detail task ala design 03-task-detail: panel overlay di kanan board,
  * semua field bisa diedit dengan autosave (debounce) — Esc menutup.
+ * Edit yang belum sempat terkirim di-flush saat sheet ditutup.
  */
 export function TaskSheet({
   task,
@@ -58,39 +87,29 @@ export function TaskSheet({
   const updateTask = useUpdateTask();
   const setTaskStatus = useSetTaskStatus();
 
-  const [draft, setDraft] = useState({
-    title: task.title,
-    description: task.description,
-    priority: task.priority,
-    owner: task.owner,
-    estimate: task.estimate,
-    requirement: task.requirement,
-    projectId: task.projectId ? String(task.projectId) : "none",
-    sprintId: task.sprintId ? String(task.sprintId) : "none",
-    due: unixToDateInput(task.dueDate),
-    status: task.status,
-  });
+  const [draft, setDraft] = useState<Draft>(() => draftFromTask(task));
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
   const dirtyRef = useRef(false);
+  const draftRef = useRef(draft);
+  const asideRef = useRef<HTMLElement>(null);
+  const taskRef = useRef(task);
+  draftRef.current = draft;
+  taskRef.current = task;
 
-  // Reset draft saat task berubah (sheet dibuka untuk task lain).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: draft sengaja direset penuh saat task.id berubah
+  // Task berganti (sheet dipakai untuk task lain): reset penuh.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset sengaja hanya saat task.id berubah
   useEffect(() => {
-    setDraft({
-      title: task.title,
-      description: task.description,
-      priority: task.priority,
-      owner: task.owner,
-      estimate: task.estimate,
-      requirement: task.requirement,
-      projectId: task.projectId ? String(task.projectId) : "none",
-      sprintId: task.sprintId ? String(task.sprintId) : "none",
-      due: unixToDateInput(task.dueDate),
-      status: task.status,
-    });
+    setDraft(draftFromTask(task));
     dirtyRef.current = false;
   }, [task.id]);
+
+  // Sinkron ulang saat data server berubah DAN user belum mengetik apa pun
+  // sejak sheet dibuka — mencegah draft basi menimpa hasil autosave.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: draftFromTask stabil untuk task yang sama
+  useEffect(() => {
+    if (!dirtyRef.current) setDraft(draftFromTask(task));
+  }, [task.updatedAt]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -100,12 +119,29 @@ export function TaskSheet({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const persist = (next: typeof draft) => {
+  // Fokus masuk ke sheet saat dibuka + jaga agar Tab tidak lolos ke board di belakang.
+  useEffect(() => {
+    const aside = asideRef.current;
+    aside?.querySelector<HTMLElement>("textarea")?.focus();
+    const trap = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !aside) return;
+      if (!aside.contains(document.activeElement)) {
+        event.preventDefault();
+        aside.querySelector<HTMLElement>("textarea")?.focus();
+      }
+    };
+    document.addEventListener("keydown", trap, true);
+    return () => document.removeEventListener("keydown", trap, true);
+  }, []);
+
+  const persist = (next: Draft) => {
     updateTask.mutate(
       {
-        id: task.id,
+        id: taskRef.current.id,
         input: {
-          title: next.title,
+          // Judul kosong tidak valid di backend — pertahankan judul lama agar
+          // field lain tetap tersimpan daripada dibuang diam-diam.
+          title: next.title.trim() ? next.title : taskRef.current.title,
           description: next.description,
           priority: next.priority,
           owner: next.owner,
@@ -120,12 +156,22 @@ export function TaskSheet({
     );
   };
 
-  const edit = (patch: Partial<typeof draft>, immediate = false) => {
-    const next = { ...draft, ...patch };
+  // Flush edit yang masih dalam debounce saat sheet ditutup — tanpa ini
+  // edit terakhir bisa hilang atau menimpa data segar saat sheet dibuka ulang.
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(timerRef.current);
+      if (dirtyRef.current) persistRef.current(draftRef.current);
+    };
+  }, []);
+
+  const edit = (patch: Partial<Draft>, immediate = false) => {
+    const next = { ...draftRef.current, ...patch };
     setDraft(next);
     dirtyRef.current = true;
     window.clearTimeout(timerRef.current);
-    if (!next.title.trim()) return;
     if (immediate) {
       persist(next);
     } else {
@@ -140,7 +186,10 @@ export function TaskSheet({
     <div className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-[2px]">
       {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: backdrop visual, Esc ditangani window listener */}
       <div className="absolute inset-0" onClick={onClose} />
-      <aside className="relative flex h-full w-full max-w-[430px] flex-col border-l border-border bg-card shadow-2xl">
+      <aside
+        ref={asideRef}
+        className="relative flex h-full w-full max-w-[430px] flex-col border-l border-border bg-card shadow-2xl"
+      >
         <div className="flex items-start gap-2 border-b border-border/60 px-4 pb-3 pt-4">
           <div className="min-w-0 flex-1">
             <div className="mb-1.5 flex gap-1.5">
@@ -159,6 +208,11 @@ export function TaskSheet({
               rows={2}
               className="resize-none border-0 bg-transparent px-0 text-[15px] font-extrabold leading-snug shadow-none focus-visible:ring-0"
             />
+            {!draft.title.trim() ? (
+              <p className="mt-0.5 text-[9.5px] font-semibold text-rose-300">
+                Judul wajib diisi — judul lama dipertahankan saat menyimpan
+              </p>
+            ) : null}
           </div>
           <Button
             variant="ghost"
@@ -189,12 +243,21 @@ export function TaskSheet({
               <Select
                 value={draft.status}
                 onValueChange={(value) => {
+                  const nextStatus = value as TaskStatus;
+                  setDraft({ ...draftRef.current, status: nextStatus });
                   // Transisi status tervalidasi backend — tidak lewat update_task.
-                  setDraft({ ...draft, status: value as TaskStatus });
-                  setTaskStatus.mutate({
-                    id: task.id,
-                    nextStatus: value as TaskStatus,
-                  });
+                  setTaskStatus.mutate(
+                    { id: task.id, nextStatus },
+                    {
+                      onError: () =>
+                        // Transisi ditolak (mis. todo → blocked): kembalikan
+                        // tampilan ke status sebenarnya.
+                        setDraft((current) => ({
+                          ...current,
+                          status: taskRef.current.status,
+                        })),
+                    },
+                  );
                 }}
               >
                 <SelectTrigger className="h-8 text-[11px]">

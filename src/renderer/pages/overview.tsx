@@ -60,14 +60,32 @@ function FocusItem({
   onToggle: () => void;
   trailing?: React.ReactNode;
 }) {
+  const blocked = task.status === "blocked";
   return (
-    <label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 hover:bg-secondary/50">
-      <input
-        type="checkbox"
-        className="size-[13px] shrink-0 accent-foreground"
-        checked={task.status === "done"}
-        onChange={onToggle}
-      />
+    // biome-ignore lint/a11y/noLabelWithoutControl: input checkbox dirender kondisional di dalam label ini
+    <label
+      className={cn(
+        "flex items-center gap-2 rounded-md px-1 py-1 hover:bg-secondary/50",
+        blocked ? "cursor-not-allowed" : "cursor-pointer",
+      )}
+    >
+      {blocked ? (
+        // Transisi blocked → done ditolak backend — checkbox diganti penanda
+        // non-interaktif agar tidak tampak bisa dicentang.
+        <span
+          className="flex size-[13px] shrink-0 items-center justify-center text-[10px] leading-none text-rose-300"
+          title="Task blocked — buka blokirnya di board Scrum"
+        >
+          ⊘
+        </span>
+      ) : (
+        <input
+          type="checkbox"
+          className="size-[13px] shrink-0 accent-foreground"
+          checked={task.status === "done"}
+          onChange={onToggle}
+        />
+      )}
       <span className="min-w-0 flex-1 truncate text-[11.5px] font-semibold">
         {task.title}
       </span>
