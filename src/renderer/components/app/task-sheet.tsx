@@ -103,6 +103,7 @@ export function TaskSheet({
 
   const persist = (next: Draft, taskId?: number) => {
     const versionAtFire = editVersionRef.current;
+    const fireTaskId = taskId ?? taskRef.current.id;
     updateTask.mutate(
       {
         id: taskId ?? taskRef.current.id,
@@ -128,7 +129,10 @@ export function TaskSheet({
           const savedTitle = next.title.trim()
             ? next.title
             : next.originalTitle;
-          setDraft((current) => ({ ...current, originalTitle: savedTitle }));
+          // Hanya terapkan bila save ini milik task yang sedang tampil — flush
+          // saat ganti task milik task lama dan draft sudah di-reset ke task baru.
+          if (fireTaskId === taskRef.current.id)
+            setDraft((current) => ({ ...current, originalTitle: savedTitle }));
           // Bersihkan dirty hanya bila tidak ada edit baru selama mutasi —
           // dengan begitu sheet bisa mengadopsi perubahan eksternal berikutnya
           // dan flush saat tutup tidak menimpa assignment dari board.
