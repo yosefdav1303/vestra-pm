@@ -298,6 +298,9 @@ export function CanvasPage() {
   };
 
   const beginStroke = (event: React.PointerEvent) => {
+    // Stroke baru tidak boleh mewarisi seleksi lama — kalau tidak, Delete
+    // setelah menggambar bisa menghapus item lain yang tidak disengaja.
+    setSelectedId(null);
     const rect = viewportRef.current?.getBoundingClientRect();
     if (!rect) return;
     const start: [number, number] = [
