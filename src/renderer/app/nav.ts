@@ -2,20 +2,19 @@ import {
   Archive,
   Briefcase,
   CalendarDays,
+  ChartGantt,
   Compass,
   FolderOpen,
-  GanttChart,
   House,
   Inbox,
   LayoutTemplate,
-  ListChecks,
   type LucideIcon,
-  NotebookTabs,
   Settings2,
   Shapes,
   Sparkles,
   SquareKanban,
   Sun,
+  Table2,
   Timer,
 } from "lucide-react";
 
@@ -24,24 +23,38 @@ export type NavItem = {
   label: string;
   icon: LucideIcon;
   group: "main" | "work" | "library" | "system";
+  /** Menu yang baru ada di v2; ditandai lencana BARU seperti mockup. */
+  isNew?: boolean;
 };
 
 export const navItems: NavItem[] = [
   { to: "/overview", label: "Home", icon: House, group: "main" },
   { to: "/inbox", label: "Inbox", icon: Inbox, group: "main" },
   { to: "/today", label: "Hari Ini", icon: Sun, group: "main" },
-  { to: "/notes", label: "Notes", icon: NotebookTabs, group: "main" },
   { to: "/assistant", label: "Assistant", icon: Sparkles, group: "main" },
   { to: "/projects", label: "Projects", icon: Briefcase, group: "work" },
-  { to: "/tasks", label: "Tasks", icon: ListChecks, group: "work" },
+  { to: "/tasks", isNew: true, label: "Tasks", icon: Table2, group: "work" },
   { to: "/scrum", label: "Scrum", icon: SquareKanban, group: "work" },
-  { to: "/calendar", label: "Calendar", icon: CalendarDays, group: "work" },
-  { to: "/timeline", label: "Timeline", icon: GanttChart, group: "work" },
+  {
+    to: "/calendar",
+    isNew: true,
+    label: "Calendar",
+    icon: CalendarDays,
+    group: "work",
+  },
+  {
+    to: "/timeline",
+    isNew: true,
+    label: "Timeline",
+    icon: ChartGantt,
+    group: "work",
+  },
   { to: "/canvas", label: "Canvas", icon: Shapes, group: "work" },
-  { to: "/focus", label: "Focus", icon: Timer, group: "work" },
+  { to: "/focus", isNew: true, label: "Focus", icon: Timer, group: "work" },
   { to: "/files", label: "Files", icon: FolderOpen, group: "library" },
   {
     to: "/templates",
+    isNew: true,
     label: "Templates",
     icon: LayoutTemplate,
     group: "library",
@@ -59,6 +72,7 @@ export const navGroups: Array<{ id: NavItem["group"]; label: string }> = [
   { id: "system", label: "System" },
 ];
 
-export const pageTitles: Record<string, string> = Object.fromEntries(
-  navItems.map((item) => [item.to, item.label]),
-);
+export const pageTitles: Record<string, string> = {
+  ...Object.fromEntries(navItems.map((item) => [item.to, item.label])),
+  "/notes": "Halaman",
+};
