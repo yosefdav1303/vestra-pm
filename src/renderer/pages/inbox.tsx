@@ -144,7 +144,7 @@ export function InboxPage() {
     const target = event.target as HTMLElement | null;
     if (
       target?.closest(
-        "input, textarea, select, button, [contenteditable], [role=dialog], [role=listbox], [role=combobox]",
+        "a, input, textarea, select, button, [contenteditable], [role=dialog], [role=listbox], [role=combobox]",
       )
     )
       return;
