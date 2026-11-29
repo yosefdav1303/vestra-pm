@@ -52,6 +52,7 @@ const HIT: Record<
 export function CommandPalette() {
   const open = useUiStore((state) => state.commandOpen);
   const setOpen = useUiStore((state) => state.setCommandOpen);
+  const collapsed = useUiStore((state) => state.sidebarCollapsed);
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const setAssistantSeed = useUiStore((state) => state.setAssistantSeed);
   const navigate = useNavigate();
@@ -173,7 +174,11 @@ export function CommandPalette() {
 
   let lastGroup = "";
   return createPortal(
-    <div className="palette" role="dialog" aria-label="Command palette">
+    <div
+      className={cn("palette", collapsed && "is-collapsed")}
+      role="dialog"
+      aria-label="Command palette"
+    >
       <button
         type="button"
         className="scrim"

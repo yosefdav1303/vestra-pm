@@ -913,10 +913,14 @@
 
 /* command palette (mockup 18) */
 @layer components {
+  /* Seperti mockup: menutupi area konten saja, sidebar dan topbar tetap terang. */
   .palette {
     position: fixed;
-    inset: 0;
+    inset: 44px 0 0 236px;
     z-index: 60;
+  }
+  .palette.is-collapsed {
+    left: 52px;
   }
   .palette .scrim {
     width: 100%;
@@ -925,10 +929,10 @@
   .palette-pop {
     position: absolute;
     left: 50%;
-    top: 134px;
+    top: 90px;
     transform: translateX(-50%);
     width: 640px;
-    max-width: calc(100vw - 32px);
+    max-width: calc(100% - 32px);
     overflow: hidden;
   }
   .palette-in {
