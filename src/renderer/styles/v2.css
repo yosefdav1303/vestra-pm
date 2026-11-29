@@ -982,3 +982,146 @@
     gap: 5px;
   }
 }
+
+/* util bersama untuk elemen interaktif */
+@layer components {
+  .rel {
+    position: relative;
+  }
+  .tl {
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    cursor: default;
+  }
+  button.lr {
+    width: 100%;
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    cursor: default;
+  }
+  button.cb {
+    cursor: default;
+    padding: 0;
+  }
+  button.cb:not(:disabled):hover {
+    border-color: var(--ok);
+  }
+  button.cb:disabled:not(.done) {
+    opacity: 0.45;
+  }
+  button.chip {
+    cursor: default;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  button.chip:hover,
+  .chip.sel {
+    color: var(--fg);
+    background: oklch(0.32 0 0);
+  }
+  .menu-pop {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 30;
+    min-width: 200px;
+    padding: 6px;
+  }
+  .card input,
+  .inp {
+    background: transparent;
+    outline: none;
+    color: var(--fg);
+    min-width: 0;
+  }
+  .card input::placeholder,
+  .inp::placeholder {
+    color: var(--dim);
+  }
+}
+
+/* home (mockup 01) */
+@layer components {
+  .home {
+    gap: 16px;
+    height: 100%;
+    min-height: 620px;
+  }
+  .home-head {
+    align-items: flex-end;
+  }
+  .home-head .h1 {
+    margin-top: 4px;
+  }
+  .capture {
+    gap: 10px;
+    height: 46px;
+    padding: 0 14px;
+    flex: none;
+  }
+  .capture input {
+    flex: 1;
+  }
+  .home-grid {
+    display: grid;
+    gap: 14px;
+    flex: 1;
+    min-height: 0;
+  }
+  .home-col {
+    gap: 14px;
+    min-height: 0;
+  }
+  .sprint-legend {
+    margin-top: 12px;
+    gap: 14px;
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+  .sprint-legend .row {
+    gap: 5px;
+  }
+  .focus-big {
+    font-size: 34px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+  }
+  .focus-pips {
+    gap: 5px;
+    margin-top: 10px;
+  }
+  .focus-pips i {
+    height: 6px;
+    flex: 1;
+    border-radius: 9px;
+    background: var(--sec);
+  }
+  .focus-pips i.on {
+    background: var(--amber);
+  }
+  .agenda-when {
+    width: 52px;
+    flex: none;
+  }
+  .ask {
+    margin-top: auto;
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 9px;
+    flex: none;
+  }
+}
+
+@layer components {
+  .shell,
+  .palette,
+  .v2 {
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--fg);
+    font-family: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
+  }
+}
