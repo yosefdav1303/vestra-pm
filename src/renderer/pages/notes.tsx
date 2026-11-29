@@ -138,6 +138,7 @@ export function NotesPage() {
   const previousOpenRef = useRef(0);
   const timerRef = useRef<number | undefined>(undefined);
   const [, setStashTick] = useState(0);
+  const [draftSeq, setDraftSeq] = useState(0);
   const createdDrafts = useRef(new WeakSet<Note>());
   draftRef.current = draft;
 
@@ -184,6 +185,7 @@ export function NotesPage() {
     }
     if (latest) leaveNewRef.current(latest);
     previousOpenRef.current = 0;
+    setDraftSeq((value) => value + 1);
     setDraft({
       ...blankNote(
         parentNote ? parentNote.id : null,
@@ -220,7 +222,8 @@ export function NotesPage() {
         return null;
       }
       // Jangan timpa ketikan yang belum tersimpan saat daftar note me-refresh.
-      if (dirtyRef.current === activeId) return current;
+      if (dirtyRef.current === activeId && current?.id === activeId)
+        return current;
       // Pindah note lewat sidebar/palette tidak melewati `select`: simpan
       // dulu ketikan note sebelumnya sebelum draft diganti.
       if (current?.id && dirtyRef.current === current.id) {
@@ -295,6 +298,10 @@ export function NotesPage() {
     void persistRef.current(note, version).then((saved) => {
       if (saved) return;
       stashUnsaved(note);
+      // Note sudah ditinggalkan: tanda dirty-nya tidak boleh menahan draft
+      // note lain saat note ini dibuka lagi.
+      if (dirtyRef.current === note.id && draftRef.current?.id !== note.id)
+        dirtyRef.current = null;
       toast.error(
         `"${note.title.trim() || "Tanpa judul"}" gagal disimpan. Ketikan terakhir dicadangkan dan bisa dipulihkan saat note dibuka lagi.`,
       );
@@ -521,6 +528,7 @@ export function NotesPage() {
     flushDirty();
     previousOpenRef.current = activeId;
     setParams({});
+    setDraftSeq((value) => value + 1);
     setDraft(blankNote(parentId, folderName));
   };
 
@@ -902,9 +910,14 @@ export function NotesPage() {
           </div>
           <div className="hr" />
           <BlockEditor
-            key={draft.id}
+            key={`${draft.id}-${draftSeq}`}
             value={draft.body}
-            onChange={(body) => edit({ ...draft, body })}
+            onChange={(body) => {
+              // Flush dari editor milik draft yang sudah diganti diabaikan,
+              // supaya isi lama tidak muncul lagi di draft baru.
+              if (draftRef.current !== draft) return;
+              edit({ ...draft, body });
+            }}
             placeholder="Tulis konteks, keputusan, atau observasi…"
             className="doc-body"
             onOpenLink={openLinkedNote}
