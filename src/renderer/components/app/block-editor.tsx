@@ -318,7 +318,13 @@ function TableRowEditor({
           <input
             // biome-ignore lint/suspicious/noArrayIndexKey: sel bersifat posisional
             key={column}
-            value={draft?.column === column ? draft.value : cell}
+            value={
+              // Draf hanya berlaku selama masih cocok dengan isi tersimpan
+              // (mis. setelah Undo, isi tersimpan yang tampil).
+              draft?.column === column && draft.value.trim() === cell
+                ? draft.value
+                : cell
+            }
             aria-label={t("Table cell")}
             onChange={(event) => {
               setDraft({ column, value: event.target.value });
