@@ -13,6 +13,10 @@ use tauri::{AppHandle, Runtime};
 
 const RELEASES_API: &str = "https://api.github.com/repos/yosefdav1303/vestra-pm/releases/latest";
 const DOWNLOAD_PREFIX: &str = "https://github.com/yosefdav1303/vestra-pm/releases/download/";
+// Installer harus sama arsitekturnya dengan yang terpasang.
+#[cfg(target_arch = "x86")]
+const INSTALLER_SUFFIX: &str = "_x86-setup.exe";
+#[cfg(not(target_arch = "x86"))]
 const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
 
 #[derive(Debug, Deserialize)]

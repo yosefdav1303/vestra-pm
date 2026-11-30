@@ -37,6 +37,11 @@
     ],
     "shortDescription": "Local-first productivity workspace",
     "longDescription": "Notes, projects, files, and a confirmation-first assistant in one lightweight desktop workspace.",
-    "category": "Productivity"
+    "category": "Productivity",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    }
   }
 }
