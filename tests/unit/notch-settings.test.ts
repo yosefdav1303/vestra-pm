@@ -52,6 +52,13 @@ describe("parseNotchSettings", () => {
   it("kembali ke bawaan untuk data rusak", () => {
     expect(parseNotchSettings(null)).toEqual(DEFAULT_NOTCH_SETTINGS);
     expect(parseNotchSettings("{x")).toEqual(DEFAULT_NOTCH_SETTINGS);
+    expect(
+      parseNotchSettings('{"style":"glass","autoHide":false}'),
+    ).toMatchObject({ style: "glass", autoHide: false });
+    expect(parseNotchSettings('{"style":"neon"}')).toMatchObject({
+      style: "bar",
+      autoHide: true,
+    });
     expect(parseNotchSettings('{"defaultTab":42}').defaultTab).toBe(0);
     expect(
       parseNotchSettings('{"defaultTab":5,"pillLyrics":false}'),

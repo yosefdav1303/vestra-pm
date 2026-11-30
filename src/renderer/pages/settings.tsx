@@ -306,6 +306,44 @@ export function SettingsPage() {
                   onChange={(value) => updateNotch({ pillLyrics: value })}
                 />
               </SetRow>
+              <SetRow
+                title={t("Notch style")}
+                note={t(
+                  "Bar sits on the screen edge; the islands float below it",
+                )}
+              >
+                <span className="row" style={{ gap: 5 }}>
+                  {(
+                    [
+                      ["bar", "Notch bar"],
+                      ["island", "Dynamic Island"],
+                      ["glass", "Glass Island"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn("chip sq", notch.style === id && "pick")}
+                      aria-pressed={notch.style === id}
+                      onClick={() => updateNotch({ style: id })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
+              </SetRow>
+              <SetRow
+                title={t("Hide when idle")}
+                note={t(
+                  "With nothing to show, the notch tucks into the top edge. Move the cursor to the top center to bring it back.",
+                )}
+              >
+                <Switch
+                  on={notch.autoHide}
+                  label={t("Hide the notch when idle")}
+                  onChange={(value) => updateNotch({ autoHide: value })}
+                />
+              </SetRow>
               <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
                 {t("Panel tabs — pick the one that opens first")}
               </div>
@@ -684,7 +722,21 @@ export function SettingsPage() {
         <div className="col" style={{ gap: 10 }}>
           <div className="eyebrow">{t("Preview")}</div>
           <div className="stage card set-stage">
-            <div className="pill" style={{ width: 250 }}>
+            <div
+              className="pill"
+              style={{
+                width: 250,
+                ...(notch.style === "bar"
+                  ? {}
+                  : { marginTop: 8, borderRadius: 18 }),
+                ...(notch.style === "glass"
+                  ? {
+                      background: "rgb(60 62 72 / 55%)",
+                      border: "1px solid rgb(255 255 255 / 22%)",
+                    }
+                  : {}),
+              }}
+            >
               <i className={cn("dot", notch.pillOverdue ? "r" : "g")} />
               <span>{pillText}</span>
               {notch.pillOverdue && notch.pillAgenda ? (

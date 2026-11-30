@@ -329,3 +329,60 @@ textarea.np-area {
 .np-head small {
   min-width: 0;
 }
+
+/* Auto-hide: hanya garis kecil yang tersisa di tepi atas. */
+.notch-handle {
+  display: block;
+  width: 100%;
+  height: 6px;
+  background: rgb(0 0 0 / 1%);
+  position: relative;
+  cursor: default;
+}
+.notch-handle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 44px;
+  height: 3px;
+  transform: translateX(-50%);
+  border-radius: 0 0 3px 3px;
+  background: rgb(255 255 255 / 45%);
+}
+.notch-pill[hidden] {
+  display: none;
+}
+
+/* Dynamic Island: melayang 8px dari tepi atas, sudut bulat penuh. */
+.notch-shell--island,
+.notch-shell--glass {
+  padding-top: 8px;
+}
+.notch-shell--tucked {
+  padding-top: 0;
+}
+.notch-shell--island .notch-pill,
+.notch-shell--glass .notch-pill {
+  border-radius: 18px;
+}
+.notch-shell--island .np,
+.notch-shell--glass .np {
+  border-radius: 26px;
+  border-top: 1px solid oklch(1 0 0 / 9%);
+}
+
+/* Glass: tembus pandang ke desktop, dengan garis tepi terang. */
+.notch-shell--glass .notch-pill,
+.notch-shell--glass .np {
+  background: linear-gradient(180deg, rgb(38 40 48 / 62%), rgb(14 15 19 / 72%));
+  border: 1px solid rgb(255 255 255 / 20%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+.notch-shell--glass .np-head {
+  background: rgb(0 0 0 / 28%);
+}
+.notch-shell--glass .np-ring div {
+  background: rgb(18 19 24 / 85%);
+}

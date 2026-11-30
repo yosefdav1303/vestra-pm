@@ -100,6 +100,11 @@ const CAPTURE_TYPES = [
   ["reminder", t("Reminder"), Bell],
 ] as const;
 
+/** Garis tipis di tepi atas saat notch disembunyikan otomatis. */
+export const TUCKED_NOTCH = { width: 148, height: 6 } as const;
+const ISLAND_GAP = 8;
+const TUCK_DELAY_MS = 2500;
+
 export function collapsedNotchSize(hasLyrics: boolean) {
   return hasLyrics ? LYRIC_NOTCH : COLLAPSED_NOTCH;
 }
@@ -304,15 +309,39 @@ function NotchApp() {
     time,
   });
   const pillWidth = PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width;
+  // Pulau melayang butuh jarak dari tepi atas layar.
+  const gap = settings.style === "bar" ? 0 : ISLAND_GAP;
+
+  // Auto-hide: saat idle dan tidak disentuh, notch menyusut jadi garis tipis.
+  const [hovered, setHovered] = useState(false);
+  const [tucked, setTucked] = useState(false);
+  const canTuck =
+    settings.autoHide && pill.kind === "idle" && !expanded && !hovered;
+  useEffect(() => {
+    if (!canTuck) {
+      setTucked(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setTucked(true), TUCK_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [canTuck]);
+  // Setelah pil muncul kembali, kursor yang tetap diam di atasnya membuka panel.
+  useEffect(() => {
+    if (!hovered || tucked || expanded) return;
+    const timer = window.setTimeout(() => setExpanded(true), 350);
+    return () => window.clearTimeout(timer);
+  }, [hovered, tucked, expanded]);
   useEffect(() => {
     const size = expanded
-      ? EXPANDED_NOTCH
-      : { width: pillWidth, height: COLLAPSED_NOTCH.height };
+      ? { width: EXPANDED_NOTCH.width, height: EXPANDED_NOTCH.height + gap }
+      : tucked
+        ? TUCKED_NOTCH
+        : { width: pillWidth, height: COLLAPSED_NOTCH.height + gap };
     void invoke("resize_notch", {
       width: size.width,
       height: size.height,
     }).catch(() => undefined);
-  }, [expanded, pillWidth]);
+  }, [expanded, pillWidth, gap, tucked]);
 
   useEffect(() => {
     const value = term.trim();
@@ -522,10 +551,31 @@ function NotchApp() {
     // button/input sungguhan dengan gaya fokus sendiri.
     // biome-ignore lint/a11y/noStaticElementInteractions: overlay pointer-driven
     <div
-      className={cn("notch-shell", expanded && "notch-shell--open")}
-      onMouseEnter={() => setExpanded(true)}
-      onMouseLeave={() => setExpanded(false)}
+      className={cn(
+        "notch-shell",
+        `notch-shell--${settings.style}`,
+        expanded && "notch-shell--open",
+        tucked && "notch-shell--tucked",
+      )}
+      onMouseEnter={() => {
+        setHovered(true);
+        // Dari keadaan tersembunyi, sentuhan pertama hanya memunculkan pil.
+        if (tucked) setTucked(false);
+        else setExpanded(true);
+      }}
+      onMouseLeave={() => {
+        setHovered(false);
+        setExpanded(false);
+      }}
     >
+      {tucked ? (
+        <button
+          type="button"
+          className="notch-handle"
+          aria-label={t("Show notch")}
+          onClick={() => setTucked(false)}
+        />
+      ) : null}
       {expanded ? (
         <div className="np" data-page={page}>
           <div className="np-head">
@@ -1189,6 +1239,7 @@ function NotchApp() {
         <button
           type="button"
           className="pill notch-pill"
+          hidden={tucked}
           data-pill={pill.kind}
           title={pill.kind === "idle" ? t("Open notch") : pill.text}
           onClick={() => setExpanded(true)}

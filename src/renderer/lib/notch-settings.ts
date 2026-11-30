@@ -18,7 +18,14 @@ export type NotchSettings = {
   pillFocus: boolean;
   pillAgenda: boolean;
   pillLyrics: boolean;
+  /** Bentuk notch: menempel di tepi atas, pulau melayang, atau pulau kaca. */
+  style: NotchStyle;
+  /** Saat idle notch menyusut ke tepi atas sampai kursor menyentuhnya. */
+  autoHide: boolean;
 };
+
+export const NOTCH_STYLES = ["bar", "island", "glass"] as const;
+export type NotchStyle = (typeof NOTCH_STYLES)[number];
 
 export const NOTCH_SETTINGS_KEY = "vestra.notch.settings";
 
@@ -28,6 +35,8 @@ export const DEFAULT_NOTCH_SETTINGS: NotchSettings = {
   pillFocus: true,
   pillAgenda: true,
   pillLyrics: true,
+  style: "bar",
+  autoHide: true,
 };
 
 export function parseNotchSettings(raw: string | null): NotchSettings {
@@ -49,6 +58,10 @@ export function parseNotchSettings(raw: string | null): NotchSettings {
       pillFocus: flag(value.pillFocus, true),
       pillAgenda: flag(value.pillAgenda, true),
       pillLyrics: flag(value.pillLyrics, true),
+      style: NOTCH_STYLES.includes(value.style as NotchStyle)
+        ? (value.style as NotchStyle)
+        : "bar",
+      autoHide: flag(value.autoHide, true),
     };
   } catch {
     return { ...DEFAULT_NOTCH_SETTINGS };

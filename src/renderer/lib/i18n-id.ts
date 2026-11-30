@@ -773,4 +773,11 @@ export const ID: Record<string, string> = {
     "Hanya untuk jendela ini. Notch selalu gelap.",
   Dark: "Gelap",
   Light: "Terang",
+  "Notch style": "Gaya Notch",
+  "Bar sits on the screen edge; the islands float below it":
+    "Bar menempel di tepi layar; island melayang di bawahnya",
+  "Hide when idle": "Sembunyikan saat idle",
+  "With nothing to show, the notch tucks into the top edge. Move the cursor to the top center to bring it back.":
+    "Saat tidak ada yang perlu ditampilkan, notch menyusut ke tepi atas. Arahkan kursor ke tengah atas layar untuk memunculkannya.",
+  "Hide the notch when idle": "Sembunyikan notch saat idle",
 };

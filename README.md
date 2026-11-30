@@ -102,5 +102,5 @@ Belum tersedia: streaming provider, OS credential vault untuk API key, indexing 
 ## Build output
 
 - `src-tauri/target/release/vestra.exe`
-- `src-tauri/target/release/bundle/nsis/Vestra_0.2.0_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/Vestra_0.2.0_x64_en-US.msi`
+- `src-tauri/target/release/bundle/nsis/Vestra_0.3.0_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/Vestra_0.3.0_x64_en-US.msi`
