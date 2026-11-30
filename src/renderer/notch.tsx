@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { cursorPosition } from "@tauri-apps/api/window";
 import {
   AppWindow,
@@ -402,14 +401,16 @@ function NotchApp() {
         setExpanded(true);
         setPage(6);
       }
-      setAlertId((current) =>
-        current !== null &&
-        !reminders.some(
-          (reminder) => reminder.id === current && isDue(reminder, now),
-        )
-          ? null
-          : current,
-      );
+      // Selama masih ada pengingat jatuh tempo yang belum ditangani, panel
+      // tetap ditahan terbuka untuk pengingat itu.
+      setAlertId((current) => {
+        const due = (id: number) =>
+          reminders.some(
+            (reminder) => reminder.id === id && isDue(reminder, now),
+          );
+        if (current === null || due(current)) return current;
+        return [...alerted.current].find(due) ?? null;
+      });
     };
     check();
     const timer = window.setInterval(check, 5_000);
@@ -534,13 +535,10 @@ function NotchApp() {
   }, [term]);
 
   const openInApp = async (route: string) => {
+    // Jendela utama dibuat ulang kalau sudah ditutup atau belum pernah
+    // dibuka (Vestra dijalankan Windows saat login).
+    await invoke("show_main_window").catch(() => undefined);
     await emit("vestra:navigate", route);
-    const main = await WebviewWindow.getByLabel("main");
-    if (main) {
-      await main.show();
-      await main.unminimize();
-      await main.setFocus();
-    }
     setExpanded(false);
   };
 
