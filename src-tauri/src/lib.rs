@@ -1098,7 +1098,15 @@ fn move_file_asset<R: Runtime>(
     if fs::canonicalize(&target).ok().as_ref() == Some(&source) {
         return file_asset_by_id(&root, &connection, file_id);
     }
-    if target.exists() {
+    let taken: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM file_assets WHERE relative_path = ?1 AND id != ?2)",
+            params![format!("{folder}/{name}"), file_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    // Nama yang masih tercatat (walau filenya hilang) tidak boleh dipakai.
+    if taken || target.exists() {
         return Err(format!("{name} already exists in {folder}"));
     }
     fs::rename(&source, &target).map_err(|error| error.to_string())?;
