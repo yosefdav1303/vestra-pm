@@ -2142,6 +2142,10 @@ html .stage {
     width: 100%;
     height: 100%;
     transform: rotate(-90deg);
+    pointer-events: none;
+  }
+  .focus-ring > div {
+    position: relative;
   }
   .focus-ring circle {
     transition: stroke-dashoffset 1s linear;
