@@ -621,7 +621,7 @@ export function CanvasPage() {
       originW: item.w,
       // Item lama menyimpan h = 0 (tinggi mengikuti isi): mulai dari tinggi
       // yang sedang tampil.
-      originH: el?.offsetHeight ?? item.h,
+      originH: item.h > 0 ? item.h : (el?.offsetHeight ?? 0),
       itemId: item.id,
       item,
       moved: false,
@@ -1263,7 +1263,9 @@ export function CanvasPage() {
                     size.h,
                     item.kind === "frame"
                       ? 110
-                      : item.kind === "task" || item.kind === "text"
+                      : item.kind === "task" ||
+                          item.kind === "text" ||
+                          item.kind === "shape"
                         ? 0
                         : 84,
                   ),
