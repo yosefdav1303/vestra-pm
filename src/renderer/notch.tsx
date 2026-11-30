@@ -407,9 +407,11 @@ function NotchApp() {
   useEffect(() => {
     const size = expanded
       ? { width: EXPANDED_NOTCH.width, height: EXPANDED_NOTCH.height + gap }
-      : tucked || dodged
-        ? TUCKED_NOTCH
-        : { width: pillWidth, height: COLLAPSED_NOTCH.height + gap };
+      : dodged
+        ? { width: TUCKED_NOTCH.width, height: TOP_EDGE_PX }
+        : tucked
+          ? TUCKED_NOTCH
+          : { width: pillWidth, height: COLLAPSED_NOTCH.height + gap };
     void invoke("resize_notch", {
       width: size.width,
       height: size.height,
