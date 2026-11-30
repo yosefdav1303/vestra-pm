@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ChevronsUpDown,
   MonitorPlay,
@@ -26,6 +27,7 @@ import { VestraMark } from "@/renderer/components/app/vestra-mark";
 import { WindowControls } from "@/renderer/components/app/window-controls";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useTasks } from "@/renderer/hooks/use-tasks";
+import { mayClose } from "@/renderer/lib/close-guard";
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import { checkUpdateIfDue } from "@/renderer/lib/ipc/updates";
 import { toggleNotchWindow } from "@/renderer/lib/notch-window";
@@ -108,6 +110,14 @@ export function AppShell() {
       localStorage.removeItem("vestra.pending-route");
       if (active) navigate(event.payload);
     }).catch(() => undefined);
+    // Tutup = sembunyikan, setelah halaman aktif selesai menyimpan.
+    const appWindow = getCurrentWindow();
+    const unlistenClose = appWindow
+      .onCloseRequested(async (event) => {
+        event.preventDefault();
+        if (await mayClose()) await appWindow.hide();
+      })
+      .catch(() => undefined);
     // Notch punya cache sendiri; ia memberi tahu saat membuat/mengubah data.
     const unlistenData = listen("vestra:data-changed", () => {
       if (active) void queryClient.invalidateQueries();
@@ -116,6 +126,7 @@ export function AppShell() {
     return () => {
       active = false;
       unlisten.then((stop) => stop?.()).catch(() => undefined);
+      unlistenClose.then((stop) => stop?.()).catch(() => undefined);
       unlistenData.then((stop) => stop?.()).catch(() => undefined);
     };
   }, [navigate, queryClient]);

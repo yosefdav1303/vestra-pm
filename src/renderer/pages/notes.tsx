@@ -1,4 +1,3 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Archive,
   Clock,
@@ -29,6 +28,7 @@ import {
   useSetNoteMeta,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
+import { setCloseGuard } from "@/renderer/lib/close-guard";
 import { formatRelative } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
 import type { Note } from "@/renderer/lib/ipc/schemas";
@@ -408,31 +408,21 @@ export function NotesPage() {
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
       return;
-    const appWindow = getCurrentWindow();
-    const unlisten = appWindow
-      .onCloseRequested(async (event) => {
-        const latest = draftRef.current;
-        if (!latest) return;
-        const isNew = latest.id === 0 && hasContent(latest);
-        if (!isNew && (!latest.id || dirtyRef.current !== latest.id)) return;
-        event.preventDefault();
-        window.clearTimeout(timerRef.current);
-        const saved = isNew
-          ? (await createDraftRef.current(latest)) !== null
-          : await persistRef.current(latest, versionRef.current);
-        if (
-          !saved &&
-          !window.confirm(
-            t("The note could not be saved. Close without saving?"),
-          )
-        )
-          return;
-        await appWindow.destroy();
-      })
-      .catch(() => undefined);
-    return () => {
-      unlisten.then((stop) => stop?.()).catch(() => undefined);
-    };
+    setCloseGuard(async () => {
+      const latest = draftRef.current;
+      if (!latest) return true;
+      const isNew = latest.id === 0 && hasContent(latest);
+      if (!isNew && (!latest.id || dirtyRef.current !== latest.id)) return true;
+      window.clearTimeout(timerRef.current);
+      const saved = isNew
+        ? (await createDraftRef.current(latest)) !== null
+        : await persistRef.current(latest, versionRef.current);
+      return (
+        saved ||
+        window.confirm(t("The note could not be saved. Close without saving?"))
+      );
+    });
+    return () => setCloseGuard(null);
   }, []);
 
   // Ctrl/Cmd+S menyimpan seketika.
