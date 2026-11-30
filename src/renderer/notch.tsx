@@ -641,7 +641,7 @@ function NotchApp() {
         if (settings.behavior === "dodge") {
           // Kursor di tepi paling atas layar membuka panel; dari arah lain pil
           // menyingkir supaya klik sampai ke aplikasi di bawahnya.
-          if (dodged || event.clientY <= TOP_EDGE_PX) {
+          if (event.clientY <= TOP_EDGE_PX) {
             setDodged(false);
             setExpanded(true);
           } else if (!expanded) {
@@ -652,6 +652,14 @@ function NotchApp() {
         // Dari keadaan tersembunyi, sentuhan pertama hanya memunculkan pil.
         if (tucked) setTucked(false);
         else setExpanded(true);
+      }}
+      onMouseMove={(event) => {
+        // Garis tipis saat menyingkir lebih tinggi dari tepi pemicu, jadi
+        // kursor yang naik dari bawah baru membuka panel di tepi layar.
+        if (dodged && event.clientY <= TOP_EDGE_PX) {
+          setDodged(false);
+          setExpanded(true);
+        }
       }}
       onMouseLeave={() => {
         setHovered(false);
