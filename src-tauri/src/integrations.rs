@@ -420,6 +420,53 @@ pub async fn open_external(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Benar saat layar Windows terkunci (desktop masukan bukan "Default").
+#[cfg(windows)]
+fn desktop_locked() -> bool {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_ACCESS_FLAGS,
+        DESKTOP_CONTROL_FLAGS, UOI_NAME,
+    };
+
+    // DESKTOP_READOBJECTS
+    let desktop = match unsafe {
+        OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_ACCESS_FLAGS(0x0001))
+    } {
+        Ok(desktop) => desktop,
+        // Desktop aman (layar kunci) tidak bisa dibuka proses biasa.
+        Err(_) => return true,
+    };
+    let mut name = [0u16; 64];
+    let mut needed = 0u32;
+    let read = unsafe {
+        GetUserObjectInformationW(
+            HANDLE(desktop.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr().cast()),
+            (name.len() * 2) as u32,
+            Some(&mut needed),
+        )
+    };
+    let _ = unsafe { CloseDesktop(desktop) };
+    if read.is_err() {
+        return false;
+    }
+    let length = name.iter().position(|unit| *unit == 0).unwrap_or(0);
+    !String::from_utf16_lossy(&name[..length]).eq_ignore_ascii_case("Default")
+}
+
+#[cfg(not(windows))]
+fn desktop_locked() -> bool {
+    false
+}
+
+/// Dipakai timer fokus untuk jeda otomatis saat komputer dikunci.
+#[tauri::command]
+pub fn session_locked() -> bool {
+    desktop_locked()
+}
+
 /* ------------------------------------------------------------------ lirik */
 
 #[derive(Debug, Serialize)]

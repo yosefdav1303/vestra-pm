@@ -59,6 +59,7 @@ import type { MediaInfo, Weather } from "@/renderer/lib/ipc/integrations";
 import {
   fetchLyrics,
   fetchWeather,
+  sessionLocked,
   systemStatus,
 } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
@@ -415,9 +416,17 @@ function NotchApp() {
   }, [refetchTasks]);
 
   const wasExpanded = useRef(false);
+  const reminderAlert = useRef(false);
   useEffect(() => {
     if (expanded && !wasExpanded.current) {
-      setPage(alertRef.current ? 6 : settings.defaultTab);
+      setPage(
+        // Pengingat jatuh tempo didahulukan dari pemberitahuan waktu habis.
+        reminderAlert.current
+          ? 6
+          : useFocusStore.getState().ended
+            ? 2
+            : settings.defaultTab,
+      );
       void refetchTasks();
       void refetchNotes();
     }
@@ -432,6 +441,27 @@ function NotchApp() {
     }, 1_000);
     return () => window.clearInterval(timer);
   }, [focus.tick]);
+
+  // Komputer dikunci: timer fokus dijeda, lalu lanjut saat dibuka lagi.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      sessionLocked()
+        .then((locked) => useFocusStore.getState().setLocked(locked))
+        .catch(() => undefined);
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Waktu habis: panel terbuka di tab Focus dengan pemberitahuannya.
+  const focusEnded = focus.ended;
+  useEffect(() => {
+    if (!focusEnded) return;
+    setTucked(false);
+    setDodged(false);
+    setExpanded(true);
+    // Pengingat yang sedang tampil tidak digeser; lihat efek di bawah.
+    if (!reminderAlert.current) setPage(2);
+  }, [focusEnded]);
 
   /** Resize hanya saat mode ukuran berubah, bukan setiap posisi media bergerak. */
   const hasLyrics = Boolean(activeMedia && lyrics.length > 0);
@@ -492,7 +522,14 @@ function NotchApp() {
   // Pengingat yang peringatannya sudah ditutup lewat tombol tutup panel.
   const dismissed = useRef<Set<number>>(new Set());
   const alertRef = useRef(false);
-  alertRef.current = alertId !== null;
+  // Pemberitahuan waktu fokus habis juga menahan panel sampai ditanggapi.
+  alertRef.current = alertId !== null || focus.ended !== null;
+  reminderAlert.current = alertId !== null;
+  // Setelah pengingat ditangani, pemberitahuan waktu habis yang tertunda tampil.
+  const reminderShown = alertId !== null;
+  useEffect(() => {
+    if (!reminderShown && useFocusStore.getState().ended) setPage(2);
+  }, [reminderShown]);
   useEffect(() => {
     const check = () => {
       const now = Date.now();
@@ -1087,6 +1124,9 @@ function NotchApp() {
                 aria-label={t("Close notch")}
                 onClick={() => {
                   for (const id of alerted.current) dismissed.current.add(id);
+                  // Waktu habis yang tertunda di balik pengingat belum sempat
+                  // terlihat, jadi tetap tampil saat panel dibuka lagi.
+                  if (!reminderAlert.current) focus.dismissEnded();
                   setAlertId(null);
                   setExpanded(false);
                 }}
@@ -1266,6 +1306,26 @@ function NotchApp() {
 
             {page === 2 ? (
               <>
+                {focus.ended ? (
+                  <div className="np-timeup" role="alert">
+                    <Bell />
+                    <span className="grow">
+                      <b>{t("Time's up")}</b>
+                      <span className="sm2">
+                        {focus.ended === "focus"
+                          ? t("Focus session finished. Take a break?")
+                          : t("Break is over. Ready for the next focus?")}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="bt"
+                      onClick={focus.dismissEnded}
+                    >
+                      {t("OK")}
+                    </button>
+                  </div>
+                ) : null}
                 <div className="row" style={{ gap: 16, padding: "6px 0" }}>
                   <div
                     className="np-ring"
