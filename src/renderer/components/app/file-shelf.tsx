@@ -51,7 +51,11 @@ interface FileShelfProps {
 }
 
 /** Daftar file dan folder milik satu project atau sprint. */
-export function FileShelf({ folder, owner, className }: FileShelfProps) {
+export function FileShelf({
+  folder: fallback,
+  owner,
+  className,
+}: FileShelfProps) {
   const files = useFileAssets();
   const add = useAddFiles();
   const importFile = useImportFile();
@@ -66,6 +70,14 @@ export function FileShelf({ folder, owner, className }: FileShelfProps) {
       ? file.sprintId === owner.sprintId
       : file.projectId === owner.projectId,
   );
+  // Folder yang sudah dipakai tetap dipakai walau project/sprint berganti
+  // nama, supaya file tidak terpecah ke dua folder.
+  const folder =
+    mine
+      .filter((file) => owner.sprintId != null || file.sprintId === null)
+      .map((file) => file.folder)
+      .filter((name) => name.startsWith("Projects/"))
+      .sort((a, b) => a.length - b.length)[0] ?? fallback;
   // Dikelompokkan per subfolder supaya folder yang ditambahkan tetap terlihat
   // sebagai folder.
   const groups = new Map<string, typeof mine>();
