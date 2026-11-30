@@ -2162,6 +2162,12 @@ fn update_task<R: Runtime>(
         "low" | "medium" | "high" | "urgent" => priority.trim().to_string(),
         _ => "medium".to_string(),
     };
+    // Tenggat digeser ke sebelum tanggal mulai (mis. seret di Calendar):
+    // tanggal mulai ikut mundur supaya rentangnya tidak terbalik.
+    let start_date = match (start_date, due_date) {
+        (Some(start), Some(due)) => Some(start.min(due)),
+        _ => start_date,
+    };
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
         .execute(
