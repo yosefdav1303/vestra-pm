@@ -109,3 +109,34 @@ fn probe_installed_agents() {
         println!("  ask={:?}", ask(&root, provider, "", "Say hi"));
     }
 }
+
+#[test]
+fn detects_a_provider_program_or_its_data_folder() {
+    let home = std::env::temp_dir().join(format!("vestra-detect-{}", std::process::id()));
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = bin.display().to_string();
+    for provider in ["chatgpt", "claude", "antigravity"] {
+        assert!(!detected_in(provider, Some(&home), &path));
+    }
+
+    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
+    std::fs::write(bin.join(name), "").unwrap();
+    assert!(detected_in("chatgpt", Some(&home), &path));
+    assert!(!detected_in("claude", Some(&home), &path));
+
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    assert!(detected_in("claude", Some(&home), ""));
+    std::fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+    assert!(detected_in("antigravity", None, "") == false);
+    assert!(detected_in("antigravity", Some(&home), ""));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn usual_dirs_cover_the_user_folders() {
+    let home = std::path::PathBuf::from("/home/u");
+    let dirs = usual_dirs(Some(&home), |_| None);
+    assert!(dirs.contains(&home.join(".local").join("bin")));
+    assert!(dirs.contains(&home.join(".volta").join("bin")));
+}

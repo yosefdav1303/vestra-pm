@@ -19,6 +19,8 @@ pub struct AiConnection {
     pub id: String,
     /// Agen ACP penyedia sudah terpasang lewat tombol Install.
     pub installed: bool,
+    /// Program penyedia ini sudah ada di komputer, di luar Vestra.
+    pub detected: bool,
     /// Pemasangan sedang berjalan.
     pub installing: bool,
     /// Login di browser sedang ditunggu.
@@ -67,6 +69,7 @@ pub fn ai_connections<R: Runtime>(app: AppHandle<R>) -> Result<Vec<AiConnection>
             id: provider.to_string(),
             // Folder yang masih ditulis npm belum dihitung terpasang.
             installed: !ai_acp::installing(provider) && ai_acp::installed(&root, provider),
+            detected: ai_acp::detected(provider),
             installing: ai_acp::installing(provider),
             signing_in: ai_acp::signing_in(provider),
             supported: ai_acp::supported(provider),

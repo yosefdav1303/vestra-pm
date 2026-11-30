@@ -1116,6 +1116,9 @@ export const ID: Record<string, string> = {
     "Memasang… bisa beberapa menit.",
   "Needs Node.js on this computer first.":
     "Butuh Node.js di komputer ini dulu.",
+  "{0} is already on this computer. Connect it to use it here (about {1}).":
+    "{0} sudah ada di komputer ini. Sambungkan untuk memakainya di sini (sekitar {1}).",
+  "Found on this computer": "Ditemukan di komputer ini",
   "Installs the official {0} agent (about {1}).":
     "Memasang agen resmi {0} (sekitar {1}).",
   "Finish signing in in your browser…": "Selesaikan login di browser…",

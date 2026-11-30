@@ -47,8 +47,76 @@ pub(crate) fn find_program(name: &str, path: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+fn user_home() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+/// Folder tempat Node.js dan program penyedia biasa terpasang. PATH milik
+/// Vestra dibaca saat Vestra dibuka, jadi program yang dipasang sesudahnya
+/// (atau PATH yang hanya diatur di terminal) tidak terlihat tanpa daftar ini.
+pub(crate) fn usual_dirs(
+    home: Option<&Path>,
+    var: impl Fn(&str) -> Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if cfg!(windows) {
+        for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            dirs.extend(var(key).map(|dir| dir.join("nodejs")));
+        }
+        dirs.extend(var("APPDATA").map(|dir| dir.join("npm")));
+        if let Some(local) = var("LOCALAPPDATA") {
+            dirs.push(local.join("Programs").join("nodejs"));
+            dirs.push(local.join("Programs").join("Antigravity").join("bin"));
+            dirs.push(local.join("Volta").join("bin"));
+        }
+        dirs.extend(var("NVM_SYMLINK"));
+    } else {
+        dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    }
+    if let Some(home) = home {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".volta").join("bin"));
+        dirs.push(home.join(".npm-global").join("bin"));
+    }
+    dirs
+}
+
+/// PATH proses ditambah folder pemasangan yang biasa.
+fn search_path() -> std::ffi::OsString {
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&inherited).chain(usual_dirs(user_home().as_deref(), |key| {
+        std::env::var_os(key).map(PathBuf::from)
+    }));
+    std::env::join_paths(dirs).unwrap_or(inherited)
+}
+
 fn on_path(name: &str) -> Option<PathBuf> {
-    find_program(name, &std::env::var("PATH").unwrap_or_default())
+    find_program(name, &search_path().to_string_lossy())
+}
+
+/// Program penyedia ini sudah ada di komputer, di luar Vestra: programnya
+/// ditemukan, atau folder datanya ada di folder pengguna.
+pub(crate) fn detected_in(provider: &str, home: Option<&Path>, path: &str) -> bool {
+    let (programs, folders): (&[&str], &[&str]) = match provider {
+        "chatgpt" => (&["codex"], &[".codex"]),
+        "claude" => (&["claude"], &[".claude"]),
+        _ => (
+            &["antigravity", "agy"],
+            &[".antigravity", ".gemini/antigravity"],
+        ),
+    };
+    programs
+        .iter()
+        .any(|name| find_program(name, path).is_some())
+        || home.is_some_and(|home| folders.iter().any(|folder| home.join(folder).is_dir()))
+}
+
+pub fn detected(provider: &str) -> bool {
+    detected_in(
+        provider,
+        user_home().as_deref(),
+        &search_path().to_string_lossy(),
+    )
 }
 
 pub fn has_node() -> bool {
@@ -56,6 +124,9 @@ pub fn has_node() -> bool {
 }
 
 fn quiet(command: &mut Command) {
+    // Agen npm adalah skrip yang memanggil `node`; ia harus menemukannya
+    // walau Node.js dipasang setelah Vestra dibuka.
+    command.env("PATH", search_path());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -107,6 +107,9 @@ function Card({
     <section className={cn("ai-card", active && "on")}>
       <header className="row">
         <b className="grow">{info.name}</b>
+        {connection.detected && !connection.installed ? (
+          <span className="chip sq">{t("Found on this computer")}</span>
+        ) : null}
         {active ? (
           <span className="chip sq ok">
             <Check /> {t("Used by Assistant")}
@@ -125,11 +128,17 @@ function Card({
                 : !connection.installed
                   ? connection.needsNode
                     ? t("Needs Node.js on this computer first.")
-                    : t(
-                        "Installs the official {0} agent (about {1}).",
-                        info.app,
-                        info.size,
-                      )
+                    : connection.detected
+                      ? t(
+                          "{0} is already on this computer. Connect it to use it here (about {1}).",
+                          info.app,
+                          info.size,
+                        )
+                      : t(
+                          "Installs the official {0} agent (about {1}).",
+                          info.app,
+                          info.size,
+                        )
                   : signingIn
                     ? t("Finish signing in in your browser…")
                     : status.isLoading
@@ -162,7 +171,7 @@ function Card({
             disabled={connection.needsNode || installing}
             onClick={() => install.mutate()}
           >
-            {t("Install")}
+            {connection.detected ? t("Connect") : t("Install")}
           </button>
         ) : signedIn ? (
           <button
