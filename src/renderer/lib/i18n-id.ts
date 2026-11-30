@@ -1096,4 +1096,10 @@ export const ID: Record<string, string> = {
   "{0} open": "{0} terbuka",
   Planned: "Direncanakan",
   "On hold": "Ditunda",
+  "Time's up": "Waktu habis",
+  "Focus session finished. Take a break?":
+    "Sesi fokus selesai. Istirahat dulu?",
+  "Break is over. Ready for the next focus?":
+    "Istirahat selesai. Siap fokus lagi?",
+  OK: "OK",
 };

@@ -22,6 +22,10 @@ type Persisted = {
   pausedRemaining: number | null;
   /** Epoch ms saat fase ini pertama dimulai; tidak bergeser oleh jeda. */
   startedAt: number | null;
+  /** Fase yang baru saja habis waktunya; null setelah ditanggapi. */
+  ended: FocusPhase | null;
+  /** Timer dijeda otomatis karena komputer dikunci. */
+  lockPaused: boolean;
 };
 
 export const FOCUS_RECORDED_EVENT = "vestra:focus-recorded";
@@ -36,6 +40,9 @@ type FocusState = Persisted & {
   reset: () => void;
   toggle: () => void;
   skip: () => void;
+  dismissEnded: () => void;
+  /** Komputer dikunci atau dibuka lagi: timer berjalan dijeda lalu dilanjutkan. */
+  setLocked: (locked: boolean) => void;
   /** Dipanggil tiap detik oleh timer UI; menghentikan timer saat waktu habis. */
   tick: () => void;
 };
@@ -51,6 +58,8 @@ const EMPTY: Persisted = {
   breakSeconds: BREAK_SECONDS,
   pausedRemaining: null,
   startedAt: null,
+  ended: null,
+  lockPaused: false,
 };
 
 function seconds(value: unknown, fallback: number): number {
@@ -78,6 +87,11 @@ function read(): Persisted {
           ? parsed.pausedRemaining
           : null,
       startedAt: typeof parsed.startedAt === "number" ? parsed.startedAt : null,
+      ended:
+        parsed.ended === "focus" || parsed.ended === "break"
+          ? parsed.ended
+          : null,
+      lockPaused: parsed.lockPaused === true,
     };
   } catch {
     return { ...EMPTY };
@@ -142,6 +156,8 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     const next: Persisted = {
       ...current,
       running: true,
+      ended: null,
+      lockPaused: false,
       pausedRemaining: null,
       startedAt:
         current.pausedRemaining !== null && current.startedAt !== null
@@ -173,6 +189,8 @@ export const useFocusStore = create<FocusState>((set, get) => ({
       taskTitle: task.title,
       phase: "focus",
       running: true,
+      ended: null,
+      lockPaused: false,
       pausedRemaining: null,
       startedAt: Date.now(),
       endsAt: Date.now() + current.focusSeconds * 1000,
@@ -209,6 +227,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     set({
       ...current,
       running: false,
+      lockPaused: false,
       endsAt: null,
       pausedRemaining:
         current.running && current.endsAt !== null
@@ -224,6 +243,8 @@ export const useFocusStore = create<FocusState>((set, get) => ({
       running: false,
       pausedRemaining: null,
       startedAt: null,
+      ended: null,
+      lockPaused: false,
     });
   },
 
@@ -242,6 +263,8 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     set({
       ...current,
       phase,
+      ended: null,
+      lockPaused: false,
       pausedRemaining: null,
       startedAt: current.running ? Date.now() : null,
       endsAt: current.running
@@ -249,6 +272,20 @@ export const useFocusStore = create<FocusState>((set, get) => ({
         : null,
       rounds: current.rounds + (current.phase === "focus" ? 1 : 0),
     });
+  },
+
+  dismissEnded: () => {
+    set({ ended: null });
+  },
+
+  setLocked: (locked) => {
+    const current = get();
+    if (locked && current.running) {
+      current.pause();
+      set({ lockPaused: true });
+    } else if (!locked && current.lockPaused) {
+      current.start();
+    }
   },
 
   tick: () => {
@@ -263,6 +300,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
       ...current,
       phase,
       running: false,
+      ended: current.phase,
       pausedRemaining: null,
       startedAt: null,
       endsAt: null,
@@ -288,6 +326,8 @@ useFocusStore.subscribe((state) => {
     breakSeconds,
     pausedRemaining,
     startedAt,
+    ended,
+    lockPaused,
   } = state;
   write({
     phase,
@@ -300,6 +340,8 @@ useFocusStore.subscribe((state) => {
     breakSeconds,
     pausedRemaining,
     startedAt,
+    ended,
+    lockPaused,
   });
 });
 

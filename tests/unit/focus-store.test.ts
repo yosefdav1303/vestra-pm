@@ -70,4 +70,27 @@ describe("jeda timer fokus", () => {
     expect(useFocusStore.getState().phase).toBe("break");
     useFocusStore.getState().reset();
   });
+
+  it("menandai waktu habis dan jeda otomatis saat komputer dikunci", async () => {
+    const { useFocusStore } = await import("@/renderer/stores/focus-store");
+    const get = useFocusStore.getState;
+    get().reset();
+    get().start();
+    useFocusStore.setState({ endsAt: Date.now() + 300_000 });
+    get().setLocked(true);
+    expect(get().running).toBe(false);
+    expect(get().pausedRemaining).toBe(300);
+    get().setLocked(false);
+    expect(get().running).toBe(true);
+    get().pause();
+    get().setLocked(false);
+    expect(get().running).toBe(false);
+    get().start();
+    useFocusStore.setState({ endsAt: Date.now() - 1 });
+    get().tick();
+    expect(get().ended).toBe("focus");
+    get().start();
+    expect(get().ended).toBeNull();
+    get().reset();
+  });
 });

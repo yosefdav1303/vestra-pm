@@ -59,6 +59,7 @@ import type { MediaInfo, Weather } from "@/renderer/lib/ipc/integrations";
 import {
   fetchLyrics,
   fetchWeather,
+  sessionLocked,
   systemStatus,
 } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
@@ -432,6 +433,26 @@ function NotchApp() {
     }, 1_000);
     return () => window.clearInterval(timer);
   }, [focus.tick]);
+
+  // Komputer dikunci: timer fokus dijeda, lalu lanjut saat dibuka lagi.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      sessionLocked()
+        .then((locked) => useFocusStore.getState().setLocked(locked))
+        .catch(() => undefined);
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Waktu habis: panel terbuka di tab Focus dengan pemberitahuannya.
+  const focusEnded = focus.ended;
+  useEffect(() => {
+    if (!focusEnded) return;
+    setTucked(false);
+    setDodged(false);
+    setExpanded(true);
+    setPage(2);
+  }, [focusEnded]);
 
   /** Resize hanya saat mode ukuran berubah, bukan setiap posisi media bergerak. */
   const hasLyrics = Boolean(activeMedia && lyrics.length > 0);
@@ -1266,6 +1287,26 @@ function NotchApp() {
 
             {page === 2 ? (
               <>
+                {focus.ended ? (
+                  <div className="np-timeup" role="alert">
+                    <Bell />
+                    <span className="grow">
+                      <b>{t("Time's up")}</b>
+                      <span className="sm2">
+                        {focus.ended === "focus"
+                          ? t("Focus session finished. Take a break?")
+                          : t("Break is over. Ready for the next focus?")}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="bt"
+                      onClick={focus.dismissEnded}
+                    >
+                      {t("OK")}
+                    </button>
+                  </div>
+                ) : null}
                 <div className="row" style={{ gap: 16, padding: "6px 0" }}>
                   <div
                     className="np-ring"
