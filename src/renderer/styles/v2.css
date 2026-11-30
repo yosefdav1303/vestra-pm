@@ -3578,7 +3578,7 @@ html.win-frameless.win-max #root {
 }
 .pw-table {
   flex: none;
-  overflow: hidden;
+  overflow-x: auto;
 }
 .pw-table tbody tr {
   cursor: pointer;
