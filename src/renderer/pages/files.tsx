@@ -42,6 +42,7 @@ import {
   formatSize,
 } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
+import { droppedPaths, isFileDrag } from "@/renderer/lib/ipc/files";
 import { openWorkspaceFolder } from "@/renderer/lib/ipc/workspace";
 import { cn } from "@/renderer/lib/utils";
 
@@ -154,7 +155,9 @@ export function FilesPage() {
   const onDrop = (event: DragEvent) => {
     event.preventDefault();
     setDropping(false);
-    void onUpload(event.dataTransfer.files);
+    const paths = droppedPaths(event.dataTransfer);
+    if (paths.length > 0) add.mutate({ kind: "files", folder: target, paths });
+    else void onUpload(event.dataTransfer.files);
   };
 
   const totalBytes = all.reduce((sum, file) => sum + file.sizeBytes, 0);
@@ -294,7 +297,7 @@ export function FilesPage() {
       <div
         className="col files-main"
         onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes("Files")) return;
+          if (!isFileDrag(event.dataTransfer)) return;
           event.preventDefault();
           setDropping(true);
         }}

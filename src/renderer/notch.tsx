@@ -53,6 +53,7 @@ import {
   useTasks,
 } from "@/renderer/hooks/use-tasks";
 import { dateLocale, days, LANG_KEY, t } from "@/renderer/lib/i18n";
+import { isFileDrag } from "@/renderer/lib/ipc/files";
 import type { MediaInfo, Weather } from "@/renderer/lib/ipc/integrations";
 import {
   fetchLyrics,
@@ -1984,8 +1985,7 @@ type RootContainer = HTMLElement & {
 // ke file itu dan menggantikan aplikasi.
 for (const type of ["dragover", "drop"]) {
   window.addEventListener(type, (event) => {
-    if ((event as DragEvent).dataTransfer?.types.includes("Files"))
-      event.preventDefault();
+    if (isFileDrag((event as DragEvent).dataTransfer)) event.preventDefault();
   });
 }
 

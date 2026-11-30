@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ErrorBoundary } from "./app/error-boundary";
 import { Providers } from "./app/providers";
 import { AppRouter } from "./app/router";
+import { isFileDrag } from "./lib/ipc/files";
 import { applyTheme } from "./lib/theme";
 import "./styles/globals.css";
 
@@ -16,8 +17,7 @@ if ("__TAURI_INTERNALS__" in window) {
 // ke file itu dan menggantikan aplikasi.
 for (const type of ["dragover", "drop"]) {
   window.addEventListener(type, (event) => {
-    if ((event as DragEvent).dataTransfer?.types.includes("Files"))
-      event.preventDefault();
+    if (isFileDrag((event as DragEvent).dataTransfer)) event.preventDefault();
   });
 }
 

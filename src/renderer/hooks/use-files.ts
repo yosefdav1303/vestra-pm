@@ -4,6 +4,7 @@ import { t } from "@/renderer/lib/i18n";
 import {
   addFiles,
   addFolder,
+  addPaths,
   createFileFolder,
   deleteFileAsset,
   type FileOwner,
@@ -104,12 +105,19 @@ export function useAddFiles() {
       kind,
       folder,
       owner,
+      paths,
     }: {
       kind: "files" | "folder";
       folder: string;
       owner?: FileOwner;
+      /** Path dari drag-and-drop; bila ada, dialog tidak dibuka. */
+      paths?: string[];
     }) =>
-      kind === "folder" ? addFolder(folder, owner) : addFiles(folder, owner),
+      paths
+        ? addPaths(paths, folder, owner)
+        : kind === "folder"
+          ? addFolder(folder, owner)
+          : addFiles(folder, owner),
     onSuccess: (added) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.files });
       if (added.length === 1) toast.success(t("{0} added", added[0].name));

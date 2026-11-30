@@ -957,6 +957,36 @@ async fn add_files<R: Runtime>(
         .collect()
 }
 
+/// Salin file yang dijatuhkan dari file manager. Sebagian file manager hanya
+/// memberi path (bukan isi file) ke WebView, jadi penyalinan dilakukan di sini.
+#[tauri::command]
+async fn add_paths<R: Runtime>(
+    app: AppHandle<R>,
+    paths: Vec<String>,
+    folder: String,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+) -> Result<Vec<FileAsset>, String> {
+    let sources: Vec<PathBuf> = paths
+        .iter()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_file())
+        .collect();
+    if sources.is_empty() {
+        return Err("Only files can be dropped here. Use Add folder for a folder.".to_string());
+    }
+    let (root, connection) = open_workspace_database(&app)?;
+    let folder = workspace_file_folder(&folder);
+    let owner = FileOwner {
+        project_id,
+        sprint_id,
+    };
+    sources
+        .iter()
+        .map(|source| copy_into_workspace(&root, &connection, source, &folder, owner))
+        .collect()
+}
+
 /// Pilih satu folder dan salin seluruh isinya, susunan subfolder dipertahankan.
 #[tauri::command]
 async fn add_folder<R: Runtime>(
@@ -2866,6 +2896,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         register_file_asset,
         import_file_bytes,
         add_files,
+        add_paths,
         add_folder,
         list_file_folders,
         create_file_folder,

@@ -43,6 +43,39 @@ export function addFolder(
   );
 }
 
+/** Path file dari drag yang hanya membawa `text/uri-list` (mis. di Linux). */
+export function droppedPaths(data: DataTransfer): string[] {
+  if (data.files.length > 0) return [];
+  return data
+    .getData("text/uri-list")
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("file://"))
+    .map((line) => {
+      const path = decodeURIComponent(new URL(line).pathname);
+      // Windows: `/C:/a/b` menjadi `C:/a/b`.
+      return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path;
+    });
+}
+
+/** True bila drag membawa file dari OS. */
+export function isFileDrag(data: DataTransfer | null): boolean {
+  return (
+    !!data &&
+    (data.types.includes("Files") || data.types.includes("text/uri-list"))
+  );
+}
+
+export function addPaths(
+  paths: string[],
+  folder: string,
+  owner: FileOwner = {},
+): Promise<FileAsset[]> {
+  return callParsed("add_paths", (value) => filesSchema.parse(value), {
+    paths,
+    ...ownerArgs(folder, owner),
+  });
+}
+
 export function listFileFolders(): Promise<string[]> {
   return call<string[]>("list_file_folders");
 }

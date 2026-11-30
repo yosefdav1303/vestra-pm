@@ -22,7 +22,11 @@ import {
 } from "@/renderer/hooks/use-files";
 import { fileKind, formatSize } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
-import type { FileOwner } from "@/renderer/lib/ipc/files";
+import {
+  droppedPaths,
+  type FileOwner,
+  isFileDrag,
+} from "@/renderer/lib/ipc/files";
 import { openWorkspaceFolder } from "@/renderer/lib/ipc/workspace";
 import { cn } from "@/renderer/lib/utils";
 
@@ -99,6 +103,9 @@ export function FileShelf({
   const onDrop = async (event: DragEvent) => {
     event.preventDefault();
     setDropping(false);
+    const paths = droppedPaths(event.dataTransfer);
+    if (paths.length > 0)
+      return add.mutate({ kind: "files", folder, owner, paths });
     for (const file of Array.from(event.dataTransfer.files)) {
       await importFile
         .mutateAsync({ file, folder, owner })
@@ -111,6 +118,7 @@ export function FileShelf({
       className={cn("shelf", dropping && "on", className)}
       aria-label={t("Files")}
       onDragOver={(event) => {
+        if (!isFileDrag(event.dataTransfer)) return;
         event.preventDefault();
         setDropping(true);
       }}
