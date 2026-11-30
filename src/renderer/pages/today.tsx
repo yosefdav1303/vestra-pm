@@ -462,7 +462,14 @@ export function TodayPage() {
                 block.tone,
                 block.height < 44 && "short",
               )}
-              style={{ top: block.top, height: block.height }}
+              style={{
+                // Sesi menjelang tengah malam tetap utuh di dalam kisi.
+                top: Math.max(
+                  0,
+                  Math.min(block.top, rows * ROW_HEIGHT - block.height),
+                ),
+                height: block.height,
+              }}
             >
               <b className="trunc">{block.title}</b>
               <div className="note">{block.sub}</div>
