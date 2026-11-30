@@ -107,7 +107,7 @@ export function ProjectWorkspace({
     target === null ? null : Math.floor((target - today) / DAY_SECS);
   const milestones = items.filter((task) => task.dueDate !== null).sort(byDue);
   const pages = (notes.data ?? []).filter(
-    (note) => note.projectId === project.id,
+    (note) => note.projectId === project.id && note.folder !== "Archive",
   );
   const fileCount = (files.data ?? []).filter(
     (file) => file.projectId === project.id,
