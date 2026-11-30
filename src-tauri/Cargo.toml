@@ -1,6 +1,6 @@
 [package]
 name = "vestra"
-version = "0.3.4"
+version = "0.3.5"
 description = "Vestra local-first productivity workspace"
 authors = ["Vestra"]
 edition = "2021"
@@ -38,6 +38,7 @@ windows = { version = "0.61", features = [
   "Win32_System_Power",
 ] }
 wmi = "0.18"
+webview2-com = "0.38"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

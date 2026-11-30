@@ -177,9 +177,13 @@ export const fileAssetSchema = z
     availability: z.string(),
     updated_at: int,
     location: z.string().default(""),
+    project_id: int.nullable().default(null),
+    sprint_id: int.nullable().default(null),
   })
   .transform(
     ({
+      project_id,
+      sprint_id,
       relative_path,
       mime_type,
       size_bytes,
@@ -189,6 +193,8 @@ export const fileAssetSchema = z
       ...rest
     }) => ({
       ...rest,
+      projectId: project_id,
+      sprintId: sprint_id,
       relativePath: relative_path,
       mimeType: mime_type,
       sizeBytes: size_bytes,
@@ -210,9 +216,11 @@ export const filePreviewSchema = z
     text: z.string().nullable(),
     truncated: z.boolean(),
     message: z.string(),
+    data_url: z.string().nullable().default(null),
   })
-  .transform(({ relative_path, mime_type, ...rest }) => ({
+  .transform(({ relative_path, mime_type, data_url, ...rest }) => ({
     ...rest,
+    dataUrl: data_url,
     relativePath: relative_path,
     mimeType: mime_type,
   }));

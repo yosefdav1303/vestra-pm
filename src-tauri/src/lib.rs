@@ -18,7 +18,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -181,6 +181,8 @@ pub struct FileAsset {
     pub updated_at: i64,
     /// Path lengkap di disk, untuk ditampilkan ke pengguna.
     pub location: String,
+    pub project_id: Option<i64>,
+    pub sprint_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -192,6 +194,8 @@ pub struct FilePreview {
     pub text: Option<String>,
     pub truncated: bool,
     pub message: String,
+    /// Gambar kecil dikirim sebagai data URL supaya bisa dipratinjau.
+    pub data_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -606,6 +610,15 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                 )
                 .map_err(|error| error.to_string())?;
         }
+        if version < 8 {
+            // File bisa ditautkan ke project atau sprint.
+            transaction
+                .execute_batch(
+                    "ALTER TABLE file_assets ADD COLUMN project_id INTEGER;
+                     ALTER TABLE file_assets ADD COLUMN sprint_id INTEGER;",
+                )
+                .map_err(|error| error.to_string())?;
+        }
         transaction
             .execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
@@ -654,7 +667,8 @@ fn safe_segment(value: &str, fallback: &str) -> String {
         .trim()
         .chars()
         .filter(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | ' ')
+            character.is_ascii_alphanumeric()
+                || matches!(character, '-' | '_' | '.' | ' ' | '(' | ')')
         })
         .collect();
     let segment = segment.trim().trim_matches('.');
@@ -665,11 +679,436 @@ fn safe_segment(value: &str, fallback: &str) -> String {
     }
 }
 
+/// Folder di dalam workspace, mis. `Files/Invoices` atau `Projects/Website`.
+/// Bagian pertama harus salah satu folder akar; selain itu jatuh ke `Files`.
 fn workspace_file_folder(value: &str) -> String {
-    match value.trim() {
-        "Notes" | "Projects" | "Files" | "Exports" => value.trim().to_string(),
+    let parts: Vec<String> = value
+        .split(['/', '\\'])
+        .map(|part| safe_segment(part, ""))
+        .filter(|part| !part.is_empty())
+        .take(6)
+        .collect();
+    match parts.first().map(String::as_str) {
+        Some("Notes" | "Projects" | "Files" | "Exports") => parts.join("/"),
         _ => "Files".to_string(),
     }
+}
+
+/// Nama file yang belum dipakai di `dir`: `laporan.pdf`, `laporan (2).pdf`, ...
+fn unique_target(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let path = Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or(name);
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| format!(".{value}"))
+        .unwrap_or_default();
+    (2..)
+        .map(|index| dir.join(format!("{stem} ({index}){extension}")))
+        .find(|candidate| !candidate.exists())
+        .unwrap_or(first)
+}
+
+fn mime_for(name: &str) -> String {
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => "image/png".to_string(),
+        "jpg" | "jpeg" => "image/jpeg".to_string(),
+        "gif" => "image/gif".to_string(),
+        "webp" => "image/webp".to_string(),
+        "bmp" => "image/bmp".to_string(),
+        "svg" => "image/svg+xml".to_string(),
+        "pdf" => "application/pdf".to_string(),
+        "txt" | "log" => "text/plain".to_string(),
+        "md" | "markdown" => "text/markdown".to_string(),
+        "csv" => "text/csv".to_string(),
+        "json" => "application/json".to_string(),
+        "" => String::new(),
+        other => format!("application/x-{other}"),
+    }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+const FILE_COLS: &str = "id, name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, updated_at, project_id, sprint_id";
+
+fn map_file_row(root: &Path, row: &rusqlite::Row<'_>) -> rusqlite::Result<FileAsset> {
+    let relative_path: String = row.get(2)?;
+    let absolute_path = root.join(&relative_path);
+    let availability: String = if absolute_path.exists() {
+        row.get(8)?
+    } else {
+        "missing".to_string()
+    };
+    Ok(FileAsset {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        relative_path,
+        mime_type: row.get(3)?,
+        size_bytes: row.get(4)?,
+        folder: row.get(5)?,
+        preview_status: row.get(6)?,
+        index_status: row.get(7)?,
+        availability,
+        updated_at: row.get(9)?,
+        location: display_path(&absolute_path),
+        project_id: row.get(10)?,
+        sprint_id: row.get(11)?,
+    })
+}
+
+fn file_asset_by_id(root: &Path, connection: &Connection, id: i64) -> Result<FileAsset, String> {
+    connection
+        .query_row(
+            &format!("SELECT {FILE_COLS} FROM file_assets WHERE id = ?1"),
+            params![id],
+            |row| map_file_row(root, row),
+        )
+        .map_err(|error| error.to_string())
+}
+
+/// Tautan file: ke project, sprint, atau tidak keduanya.
+#[derive(Clone, Copy, Default)]
+struct FileOwner {
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+}
+
+/// Mencatat file yang sudah ada di dalam workspace.
+fn record_file(
+    root: &Path,
+    connection: &Connection,
+    target: &Path,
+    mime_type: &str,
+    owner: FileOwner,
+) -> Result<FileAsset, String> {
+    let relative = target
+        .strip_prefix(root)
+        .map_err(|error| error.to_string())?;
+    let relative_path = relative.to_string_lossy().replace('\\', "/");
+    let folder = relative
+        .parent()
+        .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let name = target
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("file")
+        .to_string();
+    let size = fs::metadata(target)
+        .map_err(|error| error.to_string())?
+        .len() as i64;
+    connection
+        .execute(
+            "INSERT INTO file_assets(name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, created_at, updated_at, project_id, sprint_id) VALUES (?1, ?2, ?3, ?4, ?5, 'unsupported', 'queued', 'available', ?6, ?6, ?7, ?8) ON CONFLICT(relative_path) DO UPDATE SET size_bytes = excluded.size_bytes, mime_type = excluded.mime_type, updated_at = excluded.updated_at, availability = 'available', project_id = excluded.project_id, sprint_id = excluded.sprint_id",
+            params![name, relative_path, mime_type, size, folder, now_unix(), owner.project_id, owner.sprint_id],
+        )
+        .map_err(|error| error.to_string())?;
+    let id: i64 = connection
+        .query_row(
+            "SELECT id FROM file_assets WHERE relative_path = ?1",
+            params![relative_path],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    file_asset_by_id(root, connection, id)
+}
+
+/// Menyalin satu file dari disk ke folder workspace lalu mencatatnya.
+fn copy_into_workspace(
+    root: &Path,
+    connection: &Connection,
+    source: &Path,
+    folder: &str,
+    owner: FileOwner,
+) -> Result<FileAsset, String> {
+    let name = source
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(|value| safe_segment(value, "file"))
+        .ok_or_else(|| "The selected file has no usable name".to_string())?;
+    let target_folder = root.join(folder);
+    fs::create_dir_all(&target_folder).map_err(|error| error.to_string())?;
+    let already_inside = source.parent() == Some(target_folder.as_path());
+    let target = if already_inside {
+        source.to_path_buf()
+    } else {
+        let target = unique_target(&target_folder, &name);
+        fs::copy(source, &target).map_err(|error| error.to_string())?;
+        target
+    };
+    record_file(root, connection, &target, &mime_for(&name), owner)
+}
+
+/// Dialog pilih file/folder. `VESTRA_PICK_PATHS` (dipisah `|`) menggantikan
+/// dialog saat pengujian otomatis.
+fn pick_paths<R: Runtime>(app: &AppHandle<R>, folder: bool) -> Vec<PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+
+    if let Ok(preset) = std::env::var("VESTRA_PICK_PATHS") {
+        return preset
+            .split('|')
+            .map(|item| PathBuf::from(item.trim()))
+            .filter(|path| path.is_dir() == folder && path.exists())
+            .collect();
+    }
+    let dialog = app.dialog().file();
+    if folder {
+        dialog
+            .blocking_pick_folder()
+            .and_then(|path| path.into_path().ok())
+            .into_iter()
+            .collect()
+    } else {
+        dialog
+            .blocking_pick_files()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|path| path.into_path().ok())
+            .collect()
+    }
+}
+
+const MAX_FOLDER_FILES: usize = 2000;
+
+/// Semua file di dalam `dir` (rekursif), tanpa mengikuti symlink.
+fn walk_files(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_dir() {
+            walk_files(&entry.path(), found)?;
+        } else if kind.is_file() {
+            found.push(entry.path());
+            if found.len() > MAX_FOLDER_FILES {
+                return Err(format!(
+                    "This folder has more than {MAX_FOLDER_FILES} files. Add a smaller folder."
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pilih file lewat dialog OS dan salin ke workspace. Disalin langsung di
+/// disk, jadi tidak ada batas ukuran.
+#[tauri::command]
+async fn add_files<R: Runtime>(
+    app: AppHandle<R>,
+    folder: String,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+) -> Result<Vec<FileAsset>, String> {
+    let sources = pick_paths(&app, false);
+    if sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (root, connection) = open_workspace_database(&app)?;
+    let folder = workspace_file_folder(&folder);
+    let owner = FileOwner {
+        project_id,
+        sprint_id,
+    };
+    sources
+        .iter()
+        .map(|source| copy_into_workspace(&root, &connection, source, &folder, owner))
+        .collect()
+}
+
+/// Pilih satu folder dan salin seluruh isinya, susunan subfolder dipertahankan.
+#[tauri::command]
+async fn add_folder<R: Runtime>(
+    app: AppHandle<R>,
+    folder: String,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+) -> Result<Vec<FileAsset>, String> {
+    let Some(source) = pick_paths(&app, true).into_iter().next() else {
+        return Ok(Vec::new());
+    };
+    let (root, connection) = open_workspace_database(&app)?;
+    if fs::canonicalize(&source)
+        .map(|path| path.starts_with(fs::canonicalize(&root).unwrap_or_else(|_| root.clone())))
+        .unwrap_or(false)
+    {
+        return Err("This folder is already inside the Vestra workspace".to_string());
+    }
+    let mut sources = Vec::new();
+    walk_files(&source, &mut sources)?;
+    let base = workspace_file_folder(&folder);
+    let name = source
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(|value| safe_segment(value, "Folder"))
+        .unwrap_or_else(|| "Folder".to_string());
+    let top = unique_target(&root.join(&base), &name);
+    fs::create_dir_all(&top).map_err(|error| error.to_string())?;
+    let top_relative = top
+        .strip_prefix(&root)
+        .map_err(|error| error.to_string())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let owner = FileOwner {
+        project_id,
+        sprint_id,
+    };
+    let mut added = Vec::new();
+    for file in &sources {
+        let inner = file
+            .parent()
+            .and_then(|parent| parent.strip_prefix(&source).ok())
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let target_folder = if inner.is_empty() {
+            top_relative.clone()
+        } else {
+            format!("{top_relative}/{inner}")
+        };
+        // Nama subfolder disaring dengan aturan yang sama dengan folder lain.
+        let target_folder = workspace_file_folder(&target_folder);
+        added.push(copy_into_workspace(
+            &root,
+            &connection,
+            file,
+            &target_folder,
+            owner,
+        )?);
+    }
+    Ok(added)
+}
+
+/// Folder yang ada di disk di bawah folder akar workspace.
+#[tauri::command]
+fn list_file_folders<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, String> {
+    fn visit(root: &Path, dir: &Path, depth: usize, found: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let path = entry.path();
+            if let Ok(relative) = path.strip_prefix(root) {
+                found.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+            if depth < 4 && found.len() < 500 {
+                visit(root, &path, depth + 1, found);
+            }
+        }
+    }
+    let root = workspace_root(&app)?;
+    ensure_layout(&root)?;
+    let mut found = Vec::new();
+    for top in ["Files", "Projects", "Exports"] {
+        found.push(top.to_string());
+        visit(&root, &root.join(top), 1, &mut found);
+    }
+    found.sort();
+    Ok(found)
+}
+
+#[tauri::command]
+fn create_file_folder<R: Runtime>(app: AppHandle<R>, folder: String) -> Result<String, String> {
+    let root = workspace_root(&app)?;
+    ensure_layout(&root)?;
+    let folder = workspace_file_folder(&folder);
+    fs::create_dir_all(root.join(&folder)).map_err(|error| error.to_string())?;
+    Ok(folder)
+}
+
+/// Menghapus file dari disk dan dari daftar.
+#[tauri::command]
+fn delete_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<(), String> {
+    let (root, connection) = open_workspace_database(&app)?;
+    let relative_path: String = connection
+        .query_row(
+            "SELECT relative_path FROM file_assets WHERE id = ?1",
+            params![file_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    // File yang sudah hilang di disk tetap bisa dibuang dari daftar.
+    if let Ok(target) = file_asset_path(&root, &relative_path) {
+        fs::remove_file(&target).map_err(|error| error.to_string())?;
+    }
+    connection
+        .execute("DELETE FROM file_assets WHERE id = ?1", params![file_id])
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Mengganti nama file dan/atau memindahkannya ke folder lain di workspace.
+#[tauri::command]
+fn move_file_asset<R: Runtime>(
+    app: AppHandle<R>,
+    file_id: i64,
+    name: String,
+    folder: String,
+) -> Result<FileAsset, String> {
+    let (root, connection) = open_workspace_database(&app)?;
+    let relative_path: String = connection
+        .query_row(
+            "SELECT relative_path FROM file_assets WHERE id = ?1",
+            params![file_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    let source = file_asset_path(&root, &relative_path)?;
+    let name = safe_segment(&name, "");
+    if name.is_empty() {
+        return Err("A file needs a name".to_string());
+    }
+    let folder = workspace_file_folder(&folder);
+    let target_folder = root.join(&folder);
+    fs::create_dir_all(&target_folder).map_err(|error| error.to_string())?;
+    let target = target_folder.join(&name);
+    if fs::canonicalize(&target).ok().as_ref() == Some(&source) {
+        return file_asset_by_id(&root, &connection, file_id);
+    }
+    if target.exists() {
+        return Err(format!("{name} already exists in {folder}"));
+    }
+    fs::rename(&source, &target).map_err(|error| error.to_string())?;
+    connection
+        .execute(
+            "UPDATE file_assets SET name = ?1, relative_path = ?2, folder = ?3, updated_at = ?4 WHERE id = ?5",
+            params![name, format!("{folder}/{name}"), folder, now_unix(), file_id],
+        )
+        .map_err(|error| error.to_string())?;
+    file_asset_by_id(&root, &connection, file_id)
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -692,6 +1131,7 @@ fn open_workspace_folder<R: Runtime>(app: AppHandle<R>, folder: String) -> Resul
     ensure_layout(&root)?;
     let folder = workspace_file_folder(&folder);
     let target = root.join(folder);
+    fs::create_dir_all(&target).map_err(|error| error.to_string())?;
     #[cfg(target_os = "windows")]
     Command::new("explorer.exe")
         .arg(&target)
@@ -1545,6 +1985,28 @@ fn update_project<R: Runtime>(
 }
 
 #[tauri::command]
+fn set_project_status<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: i64,
+    status: String,
+) -> Result<(), String> {
+    if !matches!(status.as_str(), "planned" | "active" | "paused" | "done") {
+        return Err("Unknown project status".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE projects SET status = ?1, updated_at = ?2 WHERE id = ?3 AND status != 'archived'",
+            params![status, now_unix(), project_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Project not found".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Project, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
@@ -1983,31 +2445,12 @@ fn create_sprint<R: Runtime>(
 fn list_file_assets<R: Runtime>(app: AppHandle<R>) -> Result<Vec<FileAsset>, String> {
     let (root, connection) = open_workspace_database(&app)?;
     let mut statement = connection
-        .prepare("SELECT id, name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, updated_at FROM file_assets ORDER BY updated_at DESC, id DESC")
+        .prepare(&format!(
+            "SELECT {FILE_COLS} FROM file_assets ORDER BY updated_at DESC, id DESC"
+        ))
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([], |row| {
-            let relative_path: String = row.get(2)?;
-            let absolute_path = root.join(&relative_path);
-            let availability: String = if absolute_path.exists() {
-                row.get(8)?
-            } else {
-                "missing".to_string()
-            };
-            Ok(FileAsset {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                relative_path,
-                mime_type: row.get(3)?,
-                size_bytes: row.get(4)?,
-                folder: row.get(5)?,
-                preview_status: row.get(6)?,
-                index_status: row.get(7)?,
-                availability,
-                updated_at: row.get(9)?,
-                location: display_path(&absolute_path),
-            })
-        })
+        .query_map([], |row| map_file_row(&root, row))
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
@@ -2025,6 +2468,31 @@ fn preview_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<Fil
         )
         .map_err(|error| error.to_string())?;
     let target = file_asset_path(&root, &relative_path)?;
+    const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+    let image_mime = mime_for(&name);
+    if image_mime.starts_with("image/") {
+        let size = fs::metadata(&target)
+            .map_err(|error| error.to_string())?
+            .len();
+        let data_url = (size <= MAX_IMAGE_BYTES)
+            .then(|| fs::read(&target).ok())
+            .flatten()
+            .map(|bytes| format!("data:{image_mime};base64,{}", base64(&bytes)));
+        return Ok(FilePreview {
+            id: file_id,
+            name,
+            relative_path,
+            mime_type,
+            text: None,
+            truncated: false,
+            message: if data_url.is_some() {
+                String::new()
+            } else {
+                "This image is too large to preview. Use Open file.".to_string()
+            },
+            data_url,
+        });
+    }
     let bytes = fs::read(&target).map_err(|error| error.to_string())?;
     let extension = target
         .extension()
@@ -2044,8 +2512,8 @@ fn preview_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<Fil
             mime_type,
             text: None,
             truncated: false,
-            message: "No text preview is available for this format yet. Use Open externally."
-                .to_string(),
+            message: "No preview for this format. Use Open file.".to_string(),
+            data_url: None,
         });
     }
     let truncated = bytes.len() > MAX_PREVIEW_BYTES;
@@ -2062,6 +2530,7 @@ fn preview_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<Fil
         } else {
             "Text preview loaded from the local workspace.".to_string()
         },
+        data_url: None,
     })
 }
 
@@ -2125,54 +2594,7 @@ fn register_file_asset<R: Runtime>(
     }
     let (root, connection) = open_workspace_database(&app)?;
     let folder = workspace_file_folder(&folder);
-    let target_folder = root.join(&folder);
-    fs::create_dir_all(&target_folder).map_err(|error| error.to_string())?;
-    let name = source
-        .file_name()
-        .and_then(|value| value.to_str())
-        .map(|value| safe_segment(value, "file"))
-        .ok_or_else(|| "The selected file has no usable name".to_string())?;
-    let target = target_folder.join(&name);
-    if source != target {
-        fs::copy(&source, &target).map_err(|error| error.to_string())?;
-    }
-    let relative_path = target
-        .strip_prefix(&root)
-        .map_err(|error| error.to_string())?
-        .to_string_lossy()
-        .replace('\\', "/");
-    let updated_at = now_unix();
-    let mime_type = source
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| format!("application/x-{}", value.to_lowercase()))
-        .unwrap_or_default();
-    connection
-        .execute(
-            "INSERT INTO file_assets(name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'unsupported', 'queued', 'available', ?6, ?6) ON CONFLICT(relative_path) DO UPDATE SET size_bytes = excluded.size_bytes, updated_at = excluded.updated_at, availability = 'available'",
-            params![name, relative_path, mime_type, metadata.len() as i64, folder, updated_at],
-        )
-        .map_err(|error| error.to_string())?;
-    let id: i64 = connection
-        .query_row(
-            "SELECT id FROM file_assets WHERE relative_path = ?1",
-            params![relative_path],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(FileAsset {
-        id,
-        name,
-        mime_type,
-        size_bytes: metadata.len() as i64,
-        folder,
-        preview_status: "unsupported".to_string(),
-        index_status: "queued".to_string(),
-        availability: "available".to_string(),
-        updated_at,
-        location: display_path(&root.join(&relative_path)),
-        relative_path,
-    })
+    copy_into_workspace(&root, &connection, &source, &folder, FileOwner::default())
 }
 
 #[tauri::command]
@@ -2182,51 +2604,34 @@ fn import_file_bytes<R: Runtime>(
     mime_type: String,
     bytes: Vec<u8>,
     folder: String,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
 ) -> Result<FileAsset, String> {
     const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
     if bytes.len() > MAX_FILE_BYTES {
-        return Err("Files larger than 50 MB are not imported in this MVP".to_string());
+        return Err("Dropped files are limited to 50 MB. Use Add files instead.".to_string());
     }
     let (root, connection) = open_workspace_database(&app)?;
     let folder = workspace_file_folder(&folder);
     let name = safe_segment(&name, "file");
     let target_folder = root.join(&folder);
     fs::create_dir_all(&target_folder).map_err(|error| error.to_string())?;
-    let target = target_folder.join(&name);
+    let target = unique_target(&target_folder, &name);
     fs::write(&target, &bytes).map_err(|error| error.to_string())?;
-    let relative_path = target
-        .strip_prefix(&root)
-        .map_err(|error| error.to_string())?
-        .to_string_lossy()
-        .replace('\\', "/");
-    let updated_at = now_unix();
-    let mime_type = mime_type.trim().to_string();
-    connection
-        .execute(
-            "INSERT INTO file_assets(name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'unsupported', 'queued', 'available', ?6, ?6) ON CONFLICT(relative_path) DO UPDATE SET size_bytes = excluded.size_bytes, mime_type = excluded.mime_type, updated_at = excluded.updated_at, availability = 'available'",
-            params![name, relative_path, mime_type, bytes.len() as i64, folder, updated_at],
-        )
-        .map_err(|error| error.to_string())?;
-    let id: i64 = connection
-        .query_row(
-            "SELECT id FROM file_assets WHERE relative_path = ?1",
-            params![relative_path],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(FileAsset {
-        id,
-        name,
-        mime_type,
-        size_bytes: bytes.len() as i64,
-        folder,
-        preview_status: "unsupported".to_string(),
-        index_status: "queued".to_string(),
-        availability: "available".to_string(),
-        updated_at,
-        location: display_path(&root.join(&relative_path)),
-        relative_path,
-    })
+    let mime_type = match mime_type.trim() {
+        "" => mime_for(&name),
+        value => value.to_string(),
+    };
+    record_file(
+        &root,
+        &connection,
+        &target,
+        &mime_type,
+        FileOwner {
+            project_id,
+            sprint_id,
+        },
+    )
 }
 
 #[tauri::command]
@@ -2434,6 +2839,13 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         list_file_assets,
         register_file_asset,
         import_file_bytes,
+        add_files,
+        add_folder,
+        list_file_folders,
+        create_file_folder,
+        delete_file_asset,
+        move_file_asset,
+        set_project_status,
         preview_file_asset,
         open_file_asset,
         reveal_file_asset,
@@ -2478,6 +2890,17 @@ pub fn run() {
             });
         }))
         .plugin(tauri_plugin_dialog::init())
+        // Jendela utama yang tidak sedang dipakai melepas memorinya.
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let tauri::WindowEvent::Focused(focused) = event {
+                if let Some(main) = window.app_handle().get_webview_window("main") {
+                    set_memory_low(&main, !focused);
+                }
+            }
+        })
         .setup(|app| {
             create_notch_window(app.handle())?;
             autostart::enable_once(app.handle());
@@ -2576,6 +2999,8 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     window
         .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|error| error.to_string())?;
+    // Notch yang sedang kecil (pil) tidak butuh memori penuh.
+    set_memory_low(&window, height <= 48.0);
     if let Some(monitor) = window
         .current_monitor()
         .map_err(|error| error.to_string())?
@@ -2591,6 +3016,34 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     }
     Ok(())
 }
+
+/// Meminta WebView2 menekan pemakaian memori saat jendelanya sedang tidak
+/// dipakai (`low`), dan kembali normal saat dipakai lagi.
+#[cfg(windows)]
+fn set_memory_low<R: Runtime>(window: &tauri::WebviewWindow<R>, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+
+    let _ = window.with_webview(move |webview| unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        // WebView2 lama tidak punya antarmuka ini; dibiarkan apa adanya.
+        if let Ok(core) = core.cast::<ICoreWebView2_19>() {
+            let _ = core.SetMemoryUsageTargetLevel(if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            });
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn set_memory_low<R: Runtime>(_window: &tauri::WebviewWindow<R>, _low: bool) {}
 
 fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
     use tauri::{PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
@@ -2666,6 +3119,31 @@ mod tests {
     fn file_folder_is_limited_to_workspace_roots() {
         assert_eq!(workspace_file_folder("Projects"), "Projects");
         assert_eq!(workspace_file_folder("../Secrets"), "Files");
+        assert_eq!(
+            workspace_file_folder("Projects/Web site/../x"),
+            "Projects/Web site/x"
+        );
+        assert_eq!(workspace_file_folder("Files\\Invoices"), "Files/Invoices");
+    }
+
+    #[test]
+    fn base64_pads_short_input() {
+        assert_eq!(super::base64(b"Ma"), "TWE=");
+        assert_eq!(super::base64(b"Man"), "TWFu");
+        assert_eq!(super::base64(b"M"), "TQ==");
+    }
+
+    #[test]
+    fn unique_target_keeps_existing_files() {
+        let dir = std::env::temp_dir().join(format!("vestra-unique-{}", now_unix()));
+        fs::create_dir_all(&dir).expect("create fixture dir");
+        fs::write(dir.join("report.pdf"), b"a").expect("write fixture");
+        let next = super::unique_target(&dir, "report.pdf");
+        fs::remove_dir_all(&dir).expect("remove fixture dir");
+        assert_eq!(
+            next.file_name().and_then(|name| name.to_str()),
+            Some("report (2).pdf")
+        );
     }
 
     #[test]

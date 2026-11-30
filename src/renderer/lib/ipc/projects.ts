@@ -1,4 +1,4 @@
-import { callParsed } from "./client";
+import { call, callParsed } from "./client";
 import { type Project, projectSchema, projectsSchema } from "./schemas";
 
 export function listProjects(): Promise<Project[]> {
@@ -23,6 +23,9 @@ export function updateProject(
     projectId: id,
     ...input,
   });
+}
+export function setProjectStatus(id: number, status: string): Promise<void> {
+  return call<void>("set_project_status", { projectId: id, status });
 }
 export function archiveProject(id: number): Promise<Project> {
   return callParsed("archive_project", (v) => projectSchema.parse(v), {

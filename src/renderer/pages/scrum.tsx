@@ -4,12 +4,15 @@ import {
   History,
   List,
   OctagonAlert,
+  Paperclip,
   Plus,
   Rows3,
   SquareKanban,
   User,
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { FileShelf, folderSegment } from "@/renderer/components/app/file-shelf";
 import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
@@ -36,7 +39,7 @@ import { taskCode } from "./tasks";
 const COLUMNS: TaskStatus[] = ["todo", "in_progress", "blocked", "done"];
 const WIP_LIMIT = 3;
 const DONE_VISIBLE = 3;
-type Tab = "board" | "backlog" | "past";
+type Tab = "board" | "backlog" | "files" | "past";
 
 function points(items: Task[]): number {
   return items.reduce(
@@ -57,7 +60,8 @@ export function ScrumPage() {
   const [tab, setTab] = useState<Tab>("board");
   const [picked, setPicked] = useState<number | null>(null);
   const [owner, setOwner] = useState("all");
-  const [project, setProject] = useState("all");
+  const [params] = useSearchParams();
+  const [project, setProject] = useState(params.get("project") ?? "all");
   const [swimlane, setSwimlane] = useState(false);
   const [dragging, setDragging] = useState<Task | null>(null);
   const [over, setOver] = useState<TaskStatus | null>(null);
@@ -464,6 +468,14 @@ export function ScrumPage() {
         </button>
         <button
           type="button"
+          className={cn("tab", tab === "files" && "on")}
+          onClick={() => setTab("files")}
+        >
+          <Paperclip />
+          {t("Files")}
+        </button>
+        <button
+          type="button"
           className={cn("tab", tab === "past" && "on")}
           onClick={() => setTab("past")}
         >
@@ -524,6 +536,23 @@ export function ScrumPage() {
             </div>
           ))}
         </div>
+      ) : tab === "files" ? (
+        sprint ? (
+          <div className="card pad col" style={{ maxWidth: 720 }}>
+            <div className="note">
+              {t("Files and folders for {0}.", sprint.name)}
+            </div>
+            <FileShelf
+              folder={`Projects/${folderSegment(
+                projectName.get(sprint.projectId ?? 0) ?? "",
+                "Sprints",
+              )}/${folderSegment(sprint.name, `Sprint ${sprint.id}`)}`}
+              owner={{ projectId: sprint.projectId, sprintId: sprint.id }}
+            />
+          </div>
+        ) : (
+          <p className="mut">{t("Create a sprint to attach files to it.")}</p>
+        )
       ) : tab === "backlog" ? (
         <div className="card list-card">
           {backlog.length === 0 ? (

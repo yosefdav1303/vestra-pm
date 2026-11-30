@@ -10,6 +10,64 @@ import {
 
 export const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
 
+/** Project atau sprint tempat file ditautkan. */
+export type FileOwner = { projectId?: number | null; sprintId?: number | null };
+
+const ownerArgs = (folder: string, owner: FileOwner) => ({
+  folder,
+  projectId: owner.projectId ?? null,
+  sprintId: owner.sprintId ?? null,
+});
+
+/** Membuka dialog pilih file OS; file disalin di disk tanpa batas ukuran. */
+export function addFiles(
+  folder: string,
+  owner: FileOwner = {},
+): Promise<FileAsset[]> {
+  return callParsed(
+    "add_files",
+    (value) => filesSchema.parse(value),
+    ownerArgs(folder, owner),
+  );
+}
+
+/** Membuka dialog pilih folder; seluruh isinya disalin dengan subfoldernya. */
+export function addFolder(
+  folder: string,
+  owner: FileOwner = {},
+): Promise<FileAsset[]> {
+  return callParsed(
+    "add_folder",
+    (value) => filesSchema.parse(value),
+    ownerArgs(folder, owner),
+  );
+}
+
+export function listFileFolders(): Promise<string[]> {
+  return call<string[]>("list_file_folders");
+}
+
+export function createFileFolder(folder: string): Promise<string> {
+  return call<string>("create_file_folder", { folder });
+}
+
+export function deleteFileAsset(id: number): Promise<void> {
+  return call<void>("delete_file_asset", { fileId: id });
+}
+
+/** Ganti nama dan/atau pindah folder. */
+export function moveFileAsset(
+  id: number,
+  name: string,
+  folder: string,
+): Promise<FileAsset> {
+  return callParsed(
+    "move_file_asset",
+    (value) => fileAssetSchema.parse(value),
+    { fileId: id, name, folder },
+  );
+}
+
 export function listFileAssets(): Promise<FileAsset[]> {
   return callParsed("list_file_assets", (value) => filesSchema.parse(value));
 }
@@ -53,6 +111,7 @@ export function importFileBytes(
   mimeType: string,
   bytes: number[],
   folder: string,
+  owner: FileOwner = {},
 ): Promise<FileAsset> {
   if (bytes.length > MAX_IMPORT_BYTES) {
     return Promise.reject(
@@ -63,7 +122,14 @@ export function importFileBytes(
   return callParsed(
     "import_file_bytes",
     (value) => fileAssetSchema.parse(value),
-    { name, mimeType, bytes, folder },
+    {
+      name,
+      mimeType,
+      bytes,
+      folder,
+      projectId: owner.projectId ?? null,
+      sprintId: owner.sprintId ?? null,
+    },
   );
 }
 
@@ -71,6 +137,7 @@ export function importFileBytes(
 export async function importFile(
   file: File,
   folder: string,
+  owner: FileOwner = {},
 ): Promise<FileAsset> {
   if (file.size > MAX_IMPORT_BYTES) {
     throw new Error(
@@ -79,5 +146,5 @@ export async function importFile(
   }
 
   const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-  return importFileBytes(file.name, file.type, bytes, folder);
+  return importFileBytes(file.name, file.type, bytes, folder, owner);
 }

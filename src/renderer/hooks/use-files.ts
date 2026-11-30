@@ -2,8 +2,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { t } from "@/renderer/lib/i18n";
 import {
+  addFiles,
+  addFolder,
+  createFileFolder,
+  deleteFileAsset,
+  type FileOwner,
   importFile,
   listFileAssets,
+  listFileFolders,
+  moveFileAsset,
   openFileAsset,
   previewFileAsset,
   registerFileAsset,
@@ -64,12 +71,98 @@ export function useImportFile() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ file, folder }: { file: File; folder: string }) =>
-      importFile(file, folder),
+    mutationFn: ({
+      file,
+      folder,
+      owner,
+    }: {
+      file: File;
+      folder: string;
+      owner?: FileOwner;
+    }) => importFile(file, folder, owner),
     onSuccess: (asset) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.files });
       toast.success(t("{0} copied to folder {1}", asset.name, asset.folder));
     },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useFileFolders() {
+  return useQuery({
+    queryKey: queryKeys.fileFolders,
+    queryFn: listFileFolders,
+  });
+}
+
+/** Tambah file atau folder lewat dialog OS. Batal memilih = tidak ada pesan. */
+export function useAddFiles() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      kind,
+      folder,
+      owner,
+    }: {
+      kind: "files" | "folder";
+      folder: string;
+      owner?: FileOwner;
+    }) =>
+      kind === "folder" ? addFolder(folder, owner) : addFiles(folder, owner),
+    onSuccess: (added) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.files });
+      if (added.length === 1) toast.success(t("{0} added", added[0].name));
+      else if (added.length > 1)
+        toast.success(t("{0} files added", added.length));
+    },
+    onError: (error) => {
+      // Sebagian file bisa sudah tersalin sebelum gagal.
+      queryClient.invalidateQueries({ queryKey: queryKeys.files });
+      toast.error(error.message);
+    },
+  });
+}
+
+export function useCreateFileFolder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (folder: string) => createFileFolder(folder),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.fileFolders }),
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useDeleteFileAsset() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: number) => deleteFileAsset(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.files });
+      toast.success(t("File deleted"));
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useMoveFileAsset() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      name,
+      folder,
+    }: {
+      id: number;
+      name: string;
+      folder: string;
+    }) => moveFileAsset(id, name, folder),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.files }),
     onError: (error) => toast.error(error.message),
   });
 }

@@ -12,8 +12,10 @@ import {
   User,
 } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { FileShelf, folderSegment } from "@/renderer/components/app/file-shelf";
+import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { Cb, shortAgo } from "@/renderer/components/app/v2";
@@ -27,6 +29,7 @@ import {
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import { useSetTaskStatus, useTasks } from "@/renderer/hooks/use-tasks";
 import { dateLocale, plural, t } from "@/renderer/lib/i18n";
+import { setProjectStatus } from "@/renderer/lib/ipc/projects";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { createTask, triageTask } from "@/renderer/lib/ipc/tasks";
 import { dateInputToUnix, dayStart, formatDay } from "@/renderer/lib/planning";
@@ -54,7 +57,11 @@ export function ProjectsPage() {
   const navigate = useNavigate();
 
   const [view, setView] = useState<"cards" | "table">("cards");
-  const [picked, setPicked] = useState<number | null>(null);
+  const [params] = useSearchParams();
+  const [picked, setPicked] = useState<number | null>(
+    Number(params.get("project")) || null,
+  );
+  const [showDone, setShowDone] = useState(false);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [draft, setDraft] = useState({ name: "", description: "" });
@@ -204,9 +211,16 @@ export function ProjectsPage() {
     .filter((task) => task.dueDate !== null)
     .sort((a, b) => (a.dueDate ?? 0) - (b.dueDate ?? 0))
     .slice(0, 4);
-  const open = (detail?.items ?? [])
-    .filter((task) => task.status !== "done")
-    .slice(0, 6);
+  const open = (detail?.items ?? []).filter((task) => task.status !== "done");
+  const finished = (detail?.items ?? []).filter(
+    (task) => task.status === "done",
+  );
+  const changeStatus = (id: number, status: string) =>
+    void setProjectStatus(id, status)
+      .then(() =>
+        queryClient.invalidateQueries({ queryKey: queryKeys.projects }),
+      )
+      .catch((error: Error) => toast.error(error.message));
   const openTask = (tasks.data ?? []).find((task) => task.id === openId);
   const activity = [...(detail?.items ?? [])]
     .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -422,11 +436,9 @@ export function ProjectsPage() {
                 }
                 onBlur={saveDraft}
               />
-              <span
-                className={cn("chip", badge(current.status, detail.late).tone)}
-              >
-                {badge(current.status, detail.late).label}
-              </span>
+              {detail.late > 0 ? (
+                <span className="chip r">{t("at risk")}</span>
+              ) : null}
             </div>
             <textarea
               className="mut inp proj-desc"
@@ -440,6 +452,25 @@ export function ProjectsPage() {
               onBlur={saveDraft}
             />
             <div>
+              <div className="prop">
+                <span>
+                  <Briefcase />
+                  Status
+                </span>
+                <Pick
+                  aria-label={t("Project status")}
+                  value={current.status}
+                  onChange={(event) =>
+                    changeStatus(current.id, event.target.value)
+                  }
+                >
+                  {["planned", "active", "paused", "done"].map((key) => (
+                    <option key={key} value={key}>
+                      {STATUS[key].label}
+                    </option>
+                  ))}
+                </Pick>
+              </div>
               <div className="prop">
                 <span>
                   <User />
@@ -523,6 +554,42 @@ export function ProjectsPage() {
                 <span className="dim">{STATUS_LABEL[task.status]}</span>
               </div>
             ))}
+            {finished.length > 0 ? (
+              <button
+                type="button"
+                className="tl note"
+                onClick={() => setShowDone(!showDone)}
+              >
+                {showDone
+                  ? t("Hide done tasks")
+                  : t("Show {0} done", finished.length)}
+              </button>
+            ) : null}
+            {showDone
+              ? finished.map((task) => (
+                  <div key={task.id} className="lr ms">
+                    <Cb
+                      task={task}
+                      onToggle={() =>
+                        setStatus.mutate({ id: task.id, nextStatus: "todo" })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="tl grow trunc mut"
+                      onClick={() => setOpenId(task.id)}
+                    >
+                      {task.title}
+                    </button>
+                  </div>
+                ))
+              : null}
+            <div className="hr" style={{ margin: "2px 0" }} />
+            <div className="eyebrow">{t("Files")}</div>
+            <FileShelf
+              folder={`Projects/${folderSegment(current.name, `Project ${current.id}`)}`}
+              owner={{ projectId: current.id }}
+            />
             <div className="hr" style={{ margin: "2px 0" }} />
             <div className="eyebrow">Milestone</div>
             {milestones.length === 0 ? (
@@ -606,7 +673,7 @@ export function ProjectsPage() {
               <button
                 type="button"
                 className="btn grow center"
-                onClick={() => navigate("/scrum")}
+                onClick={() => navigate(`/scrum?project=${current.id}`)}
               >
                 {t("Open board")}
               </button>

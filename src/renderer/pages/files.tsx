@@ -1,17 +1,18 @@
 import {
   ArrowUpDown,
-  Check,
   Copy,
   ExternalLink,
   FileText,
   Folder,
   FolderOpen,
+  FolderPlus,
   FolderSearch,
   Image as ImageIcon,
   LayoutGrid,
   List,
   Search,
   Sheet,
+  Trash2,
   TriangleAlert,
   Upload,
   UploadCloud,
@@ -21,13 +22,19 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import {
+  useAddFiles,
+  useCreateFileFolder,
+  useDeleteFileAsset,
   useFileAssets,
+  useFileFolders,
   useFilePreview,
   useImportFile,
+  useMoveFileAsset,
   useOpenFileAsset,
   useRevealFileAsset,
 } from "@/renderer/hooks/use-files";
 import { useNotes } from "@/renderer/hooks/use-notes";
+import { useProjects } from "@/renderer/hooks/use-projects";
 import {
   fileExtension,
   fileKind,
@@ -68,6 +75,15 @@ export function FilesPage() {
   const files = useFileAssets();
   const notes = useNotes();
   const importFile = useImportFile();
+  const add = useAddFiles();
+  const diskFolders = useFileFolders();
+  const createFolder = useCreateFileFolder();
+  const deleteFile = useDeleteFileAsset();
+  const moveFile = useMoveFileAsset();
+  const projects = useProjects();
+  const [newFolder, setNewFolder] = useState<string | null>(null);
+  const [rename, setRename] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const openFile = useOpenFileAsset();
   const revealFile = useRevealFileAsset();
   const openFolder = (name: string) =>
@@ -96,7 +112,11 @@ export function FilesPage() {
     const needle = term.trim().toLowerCase();
     const kinds = TYPES.find((item) => item.id === type)?.kinds;
     return (files.data ?? [])
-      .filter((file) => (folder === "all" ? true : file.folder === folder))
+      .filter((file) =>
+        folder === "all"
+          ? true
+          : file.folder === folder || file.folder.startsWith(`${folder}/`),
+      )
       .filter((file) =>
         kinds ? kinds.includes(fileKind(file.name, file.mimeType)) : true,
       )
@@ -122,10 +142,9 @@ export function FilesPage() {
     setUploading(true);
     try {
       for (const file of Array.from(list)) {
-        await importFile.mutateAsync({
-          file,
-          folder: folder === "all" ? "Files" : folder,
-        });
+        await importFile
+          .mutateAsync({ file, folder: folder === "all" ? "Files" : folder })
+          .catch(() => undefined);
       }
     } finally {
       setUploading(false);
@@ -147,15 +166,17 @@ export function FilesPage() {
         .slice(0, 4)
     : [];
   const folderNames = [
-    ...folders,
-    ...[...new Set(all.map((file) => file.folder))].filter(
-      (name) => name && !folders.includes(name),
-    ),
-  ];
-  const indexChip = (status: string) =>
-    status === "indexed" || status === "ready"
-      ? { label: t("indexed"), tone: "g" }
-      : { label: status || t("not indexed"), tone: "" };
+    ...new Set([
+      ...folders,
+      ...(diskFolders.data ?? []),
+      ...all.map((file) => file.folder).filter(Boolean),
+    ]),
+  ].sort((x, y) => x.localeCompare(y));
+  const target = folder === "all" ? "Files" : folder;
+  const busy = uploading || add.isPending;
+  const owner = (projects.data ?? []).find(
+    (project) => project.id === current?.projectId,
+  );
 
   return (
     <div className="files">
@@ -172,7 +193,7 @@ export function FilesPage() {
           onClick={() => setFolder("all")}
         >
           {folder === "all" ? <FolderOpen /> : <Folder />}
-          {t("All files")}
+          <span className="grow">{t("All files")}</span>
           <span className="n">{all.length}</span>
         </button>
         {folderNames.map((name) => (
@@ -180,15 +201,63 @@ export function FilesPage() {
             key={name}
             type="button"
             className={cn("ni", folder === name && "on")}
+            style={{ paddingLeft: 8 + 12 * (name.split("/").length - 1) }}
+            title={name}
             onClick={() => setFolder(name)}
           >
             {folder === name ? <FolderOpen /> : <Folder />}
-            {name}
+            <span className="grow trunc">{name.split("/").pop()}</span>
             <span className="n">
-              {all.filter((file) => file.folder === name).length}
+              {
+                all.filter(
+                  (file) =>
+                    file.folder === name || file.folder.startsWith(`${name}/`),
+                ).length
+              }
             </span>
           </button>
         ))}
+        {newFolder === null ? (
+          <button
+            type="button"
+            className="ni dim"
+            onClick={() => setNewFolder("")}
+          >
+            <FolderPlus />
+            {t("New folder")}
+          </button>
+        ) : (
+          <form
+            className="files-newdir"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = newFolder.trim();
+              if (!name) return setNewFolder(null);
+              createFolder.mutate(`${target}/${name}`, {
+                onSuccess: (created) => {
+                  setNewFolder(null);
+                  setFolder(created);
+                },
+              });
+            }}
+          >
+            <input
+              // biome-ignore lint/a11y/noAutofocus: kolom ini dibuka untuk langsung mengetik
+              autoFocus
+              value={newFolder}
+              aria-label={t("Folder name")}
+              placeholder={t("Folder name, then Enter")}
+              onChange={(event) => setNewFolder(event.target.value)}
+              onBlur={() => {
+                if (!newFolder.trim()) setNewFolder(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setNewFolder(null);
+              }}
+            />
+            <span className="note">{t("Inside {0}", target)}</span>
+          </form>
+        )}
         <div className="eyebrow" style={{ padding: "16px 8px 6px" }}>
           {t("Type")}
         </div>
@@ -269,26 +338,35 @@ export function FilesPage() {
               type="button"
               className="btn sm"
               title={t("Open this folder in the file manager")}
-              onClick={() => openFolder(folder === "all" ? "Files" : folder)}
+              onClick={() => openFolder(target)}
             >
               <FolderOpen />
               {t("Open folder")}
             </button>
             <button
               type="button"
+              className="btn sm"
+              disabled={busy}
+              onClick={() => add.mutate({ kind: "folder", folder: target })}
+            >
+              <FolderPlus />
+              {t("Add folder")}
+            </button>
+            <button
+              type="button"
               className="btn p"
-              disabled={uploading}
-              onClick={() => inputRef.current?.click()}
+              disabled={busy}
+              onClick={() => add.mutate({ kind: "files", folder: target })}
             >
               <Upload />
-              {uploading ? t("Importing…") : t("Import")}
+              {busy ? t("Copying…") : t("Add files")}
             </button>
           </span>
         </div>
         <button
           type="button"
           className={cn("card row dim files-drop", dropping && "on")}
-          onClick={() => inputRef.current?.click()}
+          onClick={() => add.mutate({ kind: "files", folder: target })}
           onDragOver={(event) => {
             event.preventDefault();
             setDropping(true);
@@ -297,8 +375,7 @@ export function FilesPage() {
           onDrop={onDrop}
         >
           <UploadCloud />
-          {t("Drop files here or click · goes to folder")}{" "}
-          {folder === "all" ? "Files" : folder}
+          {t("Drop files here or click · goes to folder")} {target}
         </button>
         <div className="files-list">
           {files.isPending ? (
@@ -313,14 +390,13 @@ export function FilesPage() {
                   <th>{t("Type")}</th>
                   <th>{t("Size")}</th>
                   <th>{t("Modified")}</th>
-                  <th>{t("Index")}</th>
+                  <th>Folder</th>
                   <th aria-label={t("Actions")} />
                 </tr>
               </thead>
               <tbody>
                 {visible.map((file) => {
                   const Icon = kindIcon[fileKind(file.name, file.mimeType)];
-                  const chip = indexChip(file.indexStatus);
                   return (
                     <tr
                       key={file.id}
@@ -346,10 +422,8 @@ export function FilesPage() {
                       </td>
                       <td className="mut">{formatSize(file.sizeBytes)}</td>
                       <td className="mut">{formatRelative(file.updatedAt)}</td>
-                      <td>
-                        <span className={cn("chip", chip.tone)}>
-                          {chip.label}
-                        </span>
+                      <td className="mut trunc" title={file.folder}>
+                        {file.folder || "Files"}
                       </td>
                       <td>
                         <span className="row files-acts">
@@ -422,6 +496,8 @@ export function FilesPage() {
                 <span className="note">{t("Loading preview…")}</span>
               ) : preview.error ? (
                 <span className="note">{preview.error.message}</span>
+              ) : preview.data?.dataUrl ? (
+                <img src={preview.data.dataUrl} alt={current.name} />
               ) : preview.data?.text ? (
                 <pre>{preview.data.text}</pre>
               ) : (
@@ -430,9 +506,40 @@ export function FilesPage() {
                 </span>
               )}
             </div>
-            <h2 className="h2 wrap" style={{ marginTop: 12 }}>
-              {current.name}
-            </h2>
+            {rename === null ? (
+              <h2 className="h2 wrap" style={{ marginTop: 12 }}>
+                {current.name}
+              </h2>
+            ) : (
+              <form
+                className="files-newdir"
+                style={{ marginTop: 12 }}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const name = rename.trim();
+                  if (!name || name === current.name) return setRename(null);
+                  moveFile.mutate(
+                    { id: current.id, name, folder: current.folder },
+                    { onSuccess: () => setRename(null) },
+                  );
+                }}
+              >
+                <input
+                  // biome-ignore lint/a11y/noAutofocus: kolom ini dibuka untuk langsung mengetik
+                  autoFocus
+                  value={rename}
+                  aria-label={t("File name")}
+                  onChange={(event) => setRename(event.target.value)}
+                  onBlur={() => setRename(null)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setRename(null);
+                  }}
+                />
+                <span className="note">
+                  {t("Enter to save, Esc to cancel")}
+                </span>
+              </form>
+            )}
             <p className="note">
               {fileExtension(current.name).toUpperCase() || "File"} ·{" "}
               {formatSize(current.sizeBytes)}
@@ -447,19 +554,18 @@ export function FilesPage() {
                 <span>{t("Imported")}</span>
                 <span>{formatRelative(current.updatedAt)}</span>
               </div>
-              <div className="prop">
-                <span>{t("Index")}</span>
-                {indexChip(current.indexStatus).tone === "g" ? (
-                  <span className="okc row" style={{ gap: 5 }}>
-                    <Check />
-                    {t("searchable by Assistant")}
-                  </span>
-                ) : (
-                  <span className="mut">
-                    {indexChip(current.indexStatus).label}
-                  </span>
-                )}
-              </div>
+              {owner ? (
+                <div className="prop">
+                  <span>Project</span>
+                  <button
+                    type="button"
+                    className="tl"
+                    onClick={() => navigate(`/projects?project=${owner.id}`)}
+                  >
+                    {owner.name}
+                  </button>
+                </div>
+              ) : null}
             </div>
             <div className="eyebrow" style={{ margin: "14px 0 6px" }}>
               {t("Location on this computer")}
@@ -523,6 +629,29 @@ export function FilesPage() {
               >
                 <FolderSearch />
                 {t("Show in folder")}
+              </button>
+            </div>
+            <div className="row files-open">
+              <button
+                type="button"
+                className="btn sm grow center"
+                disabled={current.availability === "missing"}
+                onClick={() => setRename(current.name)}
+              >
+                {t("Rename")}
+              </button>
+              <button
+                type="button"
+                className="btn sm grow center"
+                onClick={() => {
+                  if (!confirmDelete) return setConfirmDelete(true);
+                  setConfirmDelete(false);
+                  deleteFile.mutate(current.id);
+                }}
+                onBlur={() => setConfirmDelete(false)}
+              >
+                <Trash2 />
+                {confirmDelete ? t("Delete from disk?") : t("Delete")}
               </button>
             </div>
             <p className="note" style={{ marginTop: 6 }}>

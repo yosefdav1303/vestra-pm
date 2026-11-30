@@ -3390,3 +3390,69 @@ html.win-frameless.win-max #root {
   flex-shrink: 0;
   line-height: 28px;
 }
+
+/* File milik project / sprint */
+.shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: 10px;
+  outline: 2px dashed transparent;
+  outline-offset: 4px;
+}
+.shelf.on {
+  outline-color: var(--fg);
+}
+.shelf-bar {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.shelf-dir {
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg2);
+}
+.shelf-dir svg,
+.shelf-file .tl svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.shelf-file {
+  gap: 6px;
+}
+.shelf-file.in {
+  padding-left: 18px;
+}
+.shelf-file .tl {
+  min-width: 0;
+  gap: 8px;
+  text-align: left;
+}
+.shelf-file .dim {
+  font-size: 11px;
+  flex: none;
+}
+.files-newdir {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px;
+}
+.files-newdir input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.files-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
