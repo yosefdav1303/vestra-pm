@@ -13,6 +13,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const CODEX_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.12.1";
@@ -146,12 +147,18 @@ fn install_npm(home: &Path, package: &str) -> Result<(), String> {
     command
         .args(["install", "--no-audit", "--no-fund", "--prefix"])
         .arg(home)
+        // Cache npm ikut di folder ini dan dibuang setelah selesai, supaya
+        // tidak ada sisa unduhan di luar data Vestra.
+        .arg("--cache")
+        .arg(home.join(".npm-cache"))
         .arg(package)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     quiet(&mut command);
-    let output = command.output().map_err(|error| error.to_string())?;
+    let output = command.output();
+    let _ = std::fs::remove_dir_all(home.join(".npm-cache"));
+    let output = output.map_err(|error| error.to_string())?;
     if output.status.success() {
         return Ok(());
     }
@@ -204,7 +211,39 @@ async fn install_agy(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Penyedia yang sedang dipasang; pemasangan kedua untuk penyedia yang sama
+/// ditolak supaya dua proses tidak menulis folder yang sama.
+static INSTALLING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct Installing(String);
+
+impl Installing {
+    fn begin(provider: &str) -> Option<Self> {
+        let mut running = INSTALLING.lock().ok()?;
+        if running.iter().any(|name| name == provider) {
+            return None;
+        }
+        running.push(provider.to_string());
+        Some(Self(provider.to_string()))
+    }
+}
+
+impl Drop for Installing {
+    fn drop(&mut self) {
+        if let Ok(mut running) = INSTALLING.lock() {
+            running.retain(|name| name != &self.0);
+        }
+    }
+}
+
+pub fn installing(provider: &str) -> bool {
+    INSTALLING
+        .lock()
+        .is_ok_and(|running| running.iter().any(|name| name == provider))
+}
+
 pub async fn install(root: PathBuf, provider: String) -> Result<(), String> {
+    let _guard = Installing::begin(&provider).ok_or("Already installing")?;
     let home = root.join(&provider);
     match provider.as_str() {
         "antigravity" => install_agy(&home).await?,

@@ -72,11 +72,17 @@ function Card({
     enabled: connection.installed,
     staleTime: 5 * 60_000,
   });
+  // Pemasangan tetap berjalan saat halaman ditinggalkan, jadi statusnya
+  // dibaca dari backend, bukan dari komponen ini.
   const install = useMutation({
-    mutationFn: () => aiInstall(connection.id),
-    onSuccess: refresh,
+    mutationFn: async () => {
+      const done = aiInstall(connection.id).finally(refresh);
+      void refresh();
+      await done;
+    },
     onError: (error) => toast.error(String(error)),
   });
+  const installing = install.isPending || connection.installing;
   const login = useMutation({
     mutationFn: () => aiLogin(connection.id),
     onSettled: () =>
@@ -102,7 +108,7 @@ function Card({
           <p className="note">
             {!connection.supported
               ? t("Not available for this computer. Use an API key.")
-              : install.isPending
+              : installing
                 ? t("Installing… this can take several minutes.")
                 : !connection.installed
                   ? connection.needsNode
@@ -141,7 +147,7 @@ function Card({
           <button
             type="button"
             className="btn sm"
-            disabled={connection.needsNode || install.isPending}
+            disabled={connection.needsNode || installing}
             onClick={() => install.mutate()}
           >
             {t("Install")}
@@ -247,6 +253,11 @@ export function AiConnections() {
   const connections = useQuery({
     queryKey: AI_CONNECTIONS_KEY,
     queryFn: aiConnections,
+    // Pemasangan yang dimulai sebelum halaman ini dibuka: pantau sampai selesai.
+    refetchInterval: (query) =>
+      query.state.data?.some((connection) => connection.installing)
+        ? 2000
+        : false,
   });
   const [choice, setChoice] = useState(readAiChoice);
   const usable = choiceUsable(choice, connections.data) ? choice : null;

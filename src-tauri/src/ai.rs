@@ -19,6 +19,8 @@ pub struct AiConnection {
     pub id: String,
     /// Agen ACP penyedia sudah terpasang lewat tombol Install.
     pub installed: bool,
+    /// Pemasangan sedang berjalan.
+    pub installing: bool,
     /// Jalur langganan bisa dipasang di komputer ini.
     pub supported: bool,
     /// Pemasangan butuh Node.js yang belum ada.
@@ -61,7 +63,9 @@ pub fn ai_connections<R: Runtime>(app: AppHandle<R>) -> Result<Vec<AiConnection>
         .iter()
         .map(|provider| AiConnection {
             id: provider.to_string(),
-            installed: ai_acp::installed(&root, provider),
+            // Folder yang masih ditulis npm belum dihitung terpasang.
+            installed: !ai_acp::installing(provider) && ai_acp::installed(&root, provider),
+            installing: ai_acp::installing(provider),
             supported: ai_acp::supported(provider),
             needs_node: *provider != "antigravity" && !node,
             has_key: matches!(read_key(provider), Ok(Some(_))),

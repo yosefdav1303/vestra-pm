@@ -75,6 +75,16 @@ fn picks_the_strictest_mode_an_agent_offers() {
 }
 
 #[test]
+fn one_install_per_provider_at_a_time() {
+    let first = Installing::begin("test-provider").unwrap();
+    assert!(installing("test-provider"));
+    assert!(Installing::begin("test-provider").is_none());
+    drop(first);
+    assert!(!installing("test-provider"));
+    assert!(Installing::begin("test-provider").is_some());
+}
+
+#[test]
 fn nothing_is_installed_in_an_empty_folder() {
     let dir = std::env::temp_dir().join(format!("vestra-ai-empty-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
