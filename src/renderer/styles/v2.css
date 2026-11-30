@@ -3669,3 +3669,142 @@ html.win-frameless.win-max #root {
   gap: 4px;
   padding: 3px 0 6px;
 }
+
+@layer components {
+  /* Frame mengikuti warna yang dipilih; zinc tetap netral. */
+  .cv-frame {
+    --cv-hue: var(--bd2);
+    border-color: var(--cv-hue);
+  }
+  .cv-frame.amber {
+    --cv-hue: oklch(0.83 0.14 84);
+  }
+  .cv-frame.emerald {
+    --cv-hue: oklch(0.75 0.16 155);
+  }
+  .cv-frame.red {
+    --cv-hue: oklch(0.704 0.191 22);
+  }
+  .cv-frame.blue {
+    --cv-hue: oklch(0.72 0.14 250);
+  }
+  .cv-frame.violet {
+    --cv-hue: oklch(0.7 0.16 295);
+  }
+  .cv-frame.pink {
+    --cv-hue: oklch(0.72 0.18 350);
+  }
+  .cv-frame.orange {
+    --cv-hue: oklch(0.76 0.16 55);
+  }
+  .cv-frame:not(.zinc) {
+    border-color: color-mix(in oklab, var(--cv-hue) 70%, transparent);
+    background: color-mix(in oklab, var(--cv-hue) 6%, var(--card));
+  }
+  .cv-frame.dashed {
+    border-style: dashed;
+    border-width: 2px;
+    background: transparent;
+  }
+  .cv-frame.filled {
+    background: color-mix(in oklab, var(--cv-hue) 22%, var(--card));
+  }
+  .cv-frame.filled.zinc {
+    background: oklch(var(--tint) / 10%);
+  }
+
+  /* Model sticky. */
+  .cv-sticky.round {
+    border-radius: 18px;
+  }
+  .cv-sticky.circle {
+    border-radius: 50%;
+    padding: 22px 26px;
+    justify-content: center;
+    text-align: center;
+  }
+  .cv-sticky.solid {
+    border-width: 2px;
+    box-shadow: 0 6px 16px oklch(0 0 0 / 22%);
+    background-image: linear-gradient(
+      oklch(var(--tint) / 12%),
+      oklch(var(--tint) / 12%)
+    );
+  }
+
+  .cv-models {
+    gap: 4px;
+    padding-left: 8px;
+    border-left: 1px solid var(--bd);
+  }
+  .cv-model {
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    border: 1px solid transparent;
+  }
+  .cv-model:hover {
+    background: oklch(var(--tint) / 8%);
+  }
+  .cv-model.on {
+    border-color: var(--fg);
+  }
+  .cv-model i {
+    width: 14px;
+    height: 11px;
+    border: 1.5px solid var(--fg);
+    border-radius: 1px;
+  }
+  .cv-model i.round {
+    border-radius: 4px;
+  }
+  .cv-model i.circle {
+    border-radius: 50%;
+  }
+  .cv-model i.solid,
+  .cv-model i.filled {
+    background: var(--fg);
+  }
+  .cv-model i.dashed {
+    border-style: dashed;
+  }
+
+  /* Titik sambung di tengah tiap sisi item terpilih. */
+  .cv-port {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--bg);
+    border: 2px solid var(--blue);
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .cv-port:hover {
+    background: var(--blue);
+  }
+  .cv-port.t {
+    top: -7px;
+    left: calc(50% - 6px);
+  }
+  .cv-port.b {
+    bottom: -7px;
+    left: calc(50% - 6px);
+  }
+  .cv-port.l {
+    left: -7px;
+    top: calc(50% - 6px);
+  }
+  .cv-port.r {
+    right: -7px;
+    top: calc(50% - 6px);
+  }
+  .cv-link-draft {
+    stroke: var(--blue);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 4;
+    fill: none;
+  }
+}

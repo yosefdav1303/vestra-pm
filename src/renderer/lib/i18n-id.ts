@@ -1108,4 +1108,12 @@ export const ID: Record<string, string> = {
   "Break is over. Ready for the next focus?":
     "Istirahat selesai. Siap fokus lagi?",
   OK: "OK",
+  Square: "Kotak",
+  Rounded: "Sudut bulat",
+  Circle: "Lingkaran",
+  Solid: "Tebal",
+  Outline: "Garis",
+  Dashed: "Putus-putus",
+  Filled: "Berisi warna",
+  "Drag to another item to connect": "Seret ke benda lain untuk menyambung",
 };

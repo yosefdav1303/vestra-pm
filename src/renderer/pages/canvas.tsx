@@ -62,6 +62,38 @@ const STROKE_HEX: Record<string, string> = {
   zinc: "#d4d4d8",
 };
 const INK_KEY = "vestra.canvas.ink";
+
+// Model sticky dan frame ikut di kolom warna sebagai "warna:model", supaya
+// item lama (hanya "warna") tetap terbaca tanpa mengubah database.
+const MODELS: Record<string, string[]> = {
+  sticky: ["square", "round", "circle", "solid"],
+  frame: ["line", "dashed", "filled"],
+};
+const MODEL_LABEL: Record<string, string> = {
+  square: "Square",
+  round: "Rounded",
+  circle: "Circle",
+  solid: "Solid",
+  line: "Outline",
+  dashed: "Dashed",
+  filled: "Filled",
+};
+function hueOf(color: string) {
+  return color.split(":")[0];
+}
+function modelOf(item: { kind: string; color: string }) {
+  const options = MODELS[item.kind];
+  if (!options) return "";
+  const saved = item.color.split(":")[1] ?? "";
+  return options.includes(saved) ? saved : options[0];
+}
+function withModel(kind: string, hue: string, model: string) {
+  return MODELS[kind] && model && model !== MODELS[kind][0]
+    ? `${hue}:${model}`
+    : hue;
+}
+/** Jenis item yang bisa jadi ujung konektor. */
+const LINKABLE = new Set(["sticky", "frame", "task", "shape", "text"]);
 /** Jenis item yang warnanya bisa diganti. */
 const COLORABLE = new Set(["sticky", "frame", "stroke", "shape", "text"]);
 
@@ -134,6 +166,12 @@ export function CanvasPage() {
   const cameraRef = useRef<Camera>({ x: 80, y: 60, zoom: 1 });
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [linkFromId, setLinkFromId] = useState<number | null>(null);
+  // Garis sementara saat menarik dari titik sambung item terpilih.
+  const [linkDrag, setLinkDrag] = useState<{
+    fromId: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const editingRef = useRef<{ id: number; text: string } | null>(null);
@@ -883,6 +921,56 @@ export function CanvasPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId, editingId]);
 
+  const onPortPointerDown = (event: React.PointerEvent, item: CanvasItem) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const toWorld = (clientX: number, clientY: number) => {
+      const rect = viewportRef.current?.getBoundingClientRect();
+      const view = cameraRef.current;
+      return {
+        x: (clientX - (rect?.left ?? 0) - view.x) / view.zoom,
+        y: (clientY - (rect?.top ?? 0) - view.y) / view.zoom,
+      };
+    };
+    setLinkDrag({ fromId: item.id, ...toWorld(event.clientX, event.clientY) });
+    const move = (ev: PointerEvent) =>
+      setLinkDrag({ fromId: item.id, ...toWorld(ev.clientX, ev.clientY) });
+    const stop = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      setLinkDrag(null);
+      if (ev.type !== "pointerup") return;
+      const target = document
+        .elementsFromPoint(ev.clientX, ev.clientY)
+        .map((el) => el.closest<HTMLElement>("[data-canvas-item]"))
+        .map((el) => (el ? nodeById.get(Number(el.dataset.canvasItem)) : null))
+        .find((hit) => hit && hit.id !== item.id && LINKABLE.has(hit.kind));
+      if (!target) return;
+      const exists = connectors.some(
+        (link) =>
+          (link.fromId === item.id && link.toId === target.id) ||
+          (link.fromId === target.id && link.toId === item.id),
+      );
+      if (exists) return;
+      addItem({
+        kind: "connector",
+        x: 0,
+        y: 0,
+        w: 0,
+        h: 0,
+        text: "",
+        color: "amber",
+        fromId: item.id,
+        toId: target.id,
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  };
+
   const selectedItem =
     selectedId !== null
       ? (nodeById.get(selectedId) ??
@@ -1051,18 +1139,52 @@ export function CanvasPage() {
                   className={cn(
                     "cv-swatch",
                     (selectedItem && COLORABLE.has(selectedItem.kind)
-                      ? selectedItem.color
+                      ? hueOf(selectedItem.color)
                       : ink) === color && "on",
                   )}
                   style={{ background: STROKE_HEX[color] }}
                   onClick={() => {
                     setInk(color);
                     if (selectedItem && COLORABLE.has(selectedItem.kind))
-                      commitItem(selectedItem, { color });
+                      commitItem(selectedItem, {
+                        color: withModel(
+                          selectedItem.kind,
+                          color,
+                          modelOf(selectedItem),
+                        ),
+                      });
                   }}
                 />
               ))
             : null}
+          {selectedItem && MODELS[selectedItem.kind] ? (
+            <span className="row cv-models">
+              {MODELS[selectedItem.kind].map((model) => (
+                <button
+                  key={model}
+                  type="button"
+                  title={t(MODEL_LABEL[model])}
+                  aria-label={t(MODEL_LABEL[model])}
+                  aria-pressed={modelOf(selectedItem) === model}
+                  className={cn(
+                    "cv-model",
+                    modelOf(selectedItem) === model && "on",
+                  )}
+                  onClick={() =>
+                    commitItem(selectedItem, {
+                      color: withModel(
+                        selectedItem.kind,
+                        hueOf(selectedItem.color),
+                        model,
+                      ),
+                    })
+                  }
+                >
+                  <i className={model} />
+                </button>
+              ))}
+            </span>
+          ) : null}
           {selectedItem &&
           (selectedItem.kind === "sticky" || selectedItem.kind === "frame") &&
           selectedItem.text.trim() ? (
@@ -1227,6 +1349,20 @@ export function CanvasPage() {
                 </g>
               );
             })}
+            {(() => {
+              const from = linkDrag ? nodeById.get(linkDrag.fromId) : null;
+              if (!linkDrag || !from) return null;
+              const at = posOf(from);
+              return (
+                <line
+                  x1={at.x + from.w / 2}
+                  y1={at.y + heightOf(from) / 2}
+                  x2={linkDrag.x}
+                  y2={linkDrag.y}
+                  className="cv-link-draft"
+                />
+              );
+            })()}
             {penPoints && penPoints.length > 1 ? (
               <polyline
                 points={penPoints.map((pt) => pt.join(",")).join(" ")}
@@ -1257,8 +1393,10 @@ export function CanvasPage() {
                 className={cn(
                   "absolute flex flex-col",
                   item.kind === "stroke" && "pointer-events-none",
-                  item.kind === "sticky" && cn("cv-sticky", item.color),
-                  item.kind === "frame" && "card pad cv-frame",
+                  item.kind === "sticky" &&
+                    cn("cv-sticky", hueOf(item.color), modelOf(item)),
+                  item.kind === "frame" &&
+                    cn("card pad cv-frame", hueOf(item.color), modelOf(item)),
                   item.kind === "text" && "cv-text",
                   item.kind === "task" && "card cv-task",
                   isSelected && "cv-sel",
@@ -1290,7 +1428,7 @@ export function CanvasPage() {
                       : undefined,
                   color:
                     item.kind === "text"
-                      ? (STROKE_HEX[item.color] ?? STROKE_HEX.zinc)
+                      ? (STROKE_HEX[hueOf(item.color)] ?? STROKE_HEX.zinc)
                       : undefined,
                   height:
                     item.kind === "stroke"
@@ -1315,7 +1453,8 @@ export function CanvasPage() {
                     } catch {
                       points = [];
                     }
-                    const hex = STROKE_HEX[item.color] ?? STROKE_HEX.amber;
+                    const hex =
+                      STROKE_HEX[hueOf(item.color)] ?? STROKE_HEX.amber;
                     return (
                       <svg
                         className="h-full w-full overflow-visible"
@@ -1345,7 +1484,8 @@ export function CanvasPage() {
                   })()
                 ) : item.kind === "shape" ? (
                   (() => {
-                    const hex = STROKE_HEX[item.color] ?? STROKE_HEX.amber;
+                    const hex =
+                      STROKE_HEX[hueOf(item.color)] ?? STROKE_HEX.amber;
                     const common = {
                       fill: `${hex}22`,
                       stroke: hex,
@@ -1494,6 +1634,23 @@ export function CanvasPage() {
                         : t("Empty sticky — double-click"))}
                   </p>
                 )}
+                {isSelected &&
+                tool === "select" &&
+                !isEditing &&
+                LINKABLE.has(item.kind)
+                  ? (["t", "r", "b", "l"] as const).map((side) => (
+                      // biome-ignore lint/a11y/noStaticElementInteractions: titik sambung berbasis pointer events, sama seperti pegangan resize
+                      <span
+                        key={side}
+                        className={cn("cv-port", side)}
+                        title={t("Drag to another item to connect")}
+                        onPointerDown={(event) =>
+                          onPortPointerDown(event, item)
+                        }
+                        onDoubleClick={(event) => event.stopPropagation()}
+                      />
+                    ))
+                  : null}
                 {isSelected &&
                 tool === "select" &&
                 !isEditing &&
