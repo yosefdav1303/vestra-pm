@@ -3515,7 +3515,8 @@ html.win-frameless.win-max #root {
   gap: 2px;
   min-width: 0;
 }
-.pw-title input {
+.pw-title input,
+.pw-title textarea {
   border: 0;
   background: transparent;
   padding: 0;

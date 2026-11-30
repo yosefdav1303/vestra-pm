@@ -235,8 +235,9 @@ export function ProjectWorkspace({
               if (event.key === "Enter") event.currentTarget.blur();
             }}
           />
-          <input
-            className="mut"
+          <textarea
+            className="mut proj-desc"
+            rows={Math.max(1, draft.description.split("\n").length)}
             value={draft.description}
             aria-label={t("Project description")}
             placeholder={t("Add a short description")}
@@ -244,9 +245,6 @@ export function ProjectWorkspace({
               setDraft({ ...draft, description: event.target.value })
             }
             onBlur={saveDraft}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-            }}
           />
         </div>
         <Pick
