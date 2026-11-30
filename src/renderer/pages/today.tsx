@@ -448,7 +448,17 @@ export function TodayPage() {
           <h2 className="h2">{t("Schedule")}</h2>
           <span className="note sp">{t("focus sessions today")}</span>
         </div>
-        <div className="sched">
+        <div
+          className="sched"
+          // Sesi menjelang tengah malam melewati baris terakhir; kisi ikut
+          // memanjang supaya bloknya utuh tanpa menimpa sesi lain.
+          style={{
+            minHeight: Math.max(
+              0,
+              ...blocks.map((block) => block.top + block.height + 2),
+            ),
+          }}
+        >
           {hours.map((hour) => (
             <div key={hour} className="sched-row">
               <span className="note">{String(hour).padStart(2, "0")}:00</span>
@@ -462,14 +472,7 @@ export function TodayPage() {
                 block.tone,
                 block.height < 44 && "short",
               )}
-              style={{
-                // Sesi menjelang tengah malam tetap utuh di dalam kisi.
-                top: Math.max(
-                  0,
-                  Math.min(block.top, rows * ROW_HEIGHT - block.height),
-                ),
-                height: block.height,
-              }}
+              style={{ top: block.top, height: block.height }}
             >
               <b className="trunc">{block.title}</b>
               <div className="note">{block.sub}</div>
