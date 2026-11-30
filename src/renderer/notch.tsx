@@ -475,15 +475,25 @@ function NotchApp() {
     setExpanded(false);
   };
 
+  // Home dan Inbox juga menulis daftar ini; tanpa event storage Notch
+  // menimpa tambahan mereka dengan salinan lamanya.
   useEffect(() => {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem("vestra-notch-reminders") ?? "[]",
-      );
-      if (Array.isArray(saved)) setReminders(saved);
-    } catch {
-      setReminders([]);
-    }
+    const read = () => {
+      try {
+        const saved = JSON.parse(
+          localStorage.getItem("vestra-notch-reminders") ?? "[]",
+        );
+        if (Array.isArray(saved)) setReminders(saved);
+      } catch {
+        setReminders([]);
+      }
+    };
+    read();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "vestra-notch-reminders") read();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   const saveReminders = (next: Reminder[]) => {
