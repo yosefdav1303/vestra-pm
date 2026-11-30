@@ -15,7 +15,8 @@ import {
   StickyNote,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CanvasSwitcher } from "@/renderer/components/app/canvas-switcher";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { PRIORITY_CHIP } from "@/renderer/components/app/v2";
 import {
@@ -52,11 +53,24 @@ function clampZoom(zoom: number) {
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom));
 }
 
+const ACTIVE_CANVAS_KEY = "vestra.canvas.active";
+
 export function CanvasPage() {
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
-  const itemsQuery = useCanvasItems();
+  const [canvasId, setCanvasId] = useState(() => {
+    const saved = Number(localStorage.getItem(ACTIVE_CANVAS_KEY));
+    return Number.isInteger(saved) && saved > 0 ? saved : 1;
+  });
+  const selectCanvas = useCallback((id: number) => {
+    localStorage.setItem(ACTIVE_CANVAS_KEY, String(id));
+    setCanvasId(id);
+    setSelectedId(null);
+    setLinkFromId(null);
+    setEditingId(null);
+  }, []);
+  const itemsQuery = useCanvasItems(canvasId);
   const tasksQuery = useTasks();
-  const createItem = useCreateCanvasItem();
+  const createItem = useCreateCanvasItem(canvasId);
   const updateItem = useUpdateCanvasItem();
   const deleteItem = useDeleteCanvasItem();
 
@@ -608,6 +622,7 @@ export function CanvasPage() {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       >
+        <CanvasSwitcher activeId={canvasId} onSelect={selectCanvas} />
         {itemsQuery.isLoading ? (
           <div className="grid h-full place-items-center text-muted-foreground">
             <Loader2 className="size-5 animate-spin" />

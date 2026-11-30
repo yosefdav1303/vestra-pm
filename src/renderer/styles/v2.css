@@ -2810,3 +2810,111 @@ html.win-frameless.win-max #root {
     pointer-events: none;
   }
 }
+
+/* pemilih canvas */
+@layer components {
+  .cv-switch {
+    position: absolute;
+    left: 14px;
+    top: 12px;
+    z-index: 30;
+  }
+  .cv-switch-btn {
+    height: 30px;
+    padding: 0 10px;
+    gap: 6px;
+    border-radius: 9px;
+    max-width: 260px;
+    font-size: 13px;
+  }
+  .cv-switch-btn svg {
+    width: 14px;
+    height: 14px;
+    color: var(--mut);
+    flex: none;
+  }
+  .cv-switch-menu {
+    position: absolute;
+    left: 0;
+    top: 36px;
+    width: 280px;
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 360px;
+    overflow-y: auto;
+  }
+  .cv-switch-row {
+    padding: 0 4px 0 0;
+    gap: 2px;
+  }
+  .cv-switch-open {
+    gap: 8px;
+    height: 100%;
+    padding-left: 8px;
+    min-width: 0;
+    text-align: left;
+  }
+  .cv-switch-check {
+    width: 14px;
+    flex: none;
+  }
+  .cv-switch-check svg {
+    width: 14px;
+    height: 14px;
+  }
+  .cv-switch-row .ib {
+    width: 24px;
+    height: 24px;
+    opacity: 0;
+  }
+  .cv-switch-row:hover .ib,
+  .cv-switch-row .ib:focus-visible {
+    opacity: 1;
+  }
+  .cv-switch-confirm {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .cv-switch-menu .inp {
+    margin: 2px;
+    height: 30px;
+  }
+}
+@layer components {
+  .bt.danger {
+    color: var(--red);
+  }
+}
+
+@layer components {
+  .tpl-work {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    justify-content: center;
+  }
+  .tpl-task {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tpl-task i {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    border: 1px solid oklch(var(--tint) / 45%);
+    flex: none;
+  }
+  .tpl-task b {
+    height: 4px;
+    border-radius: 2px;
+    display: block;
+    background: oklch(var(--tint) / 22%);
+    flex: 1;
+  }
+  .tpl-task:nth-child(even) b {
+    flex: 0.65;
+  }
+}

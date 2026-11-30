@@ -389,7 +389,23 @@ export function BlockEditor({
 
   const insertAfter = (index: number) => {
     const next = applyEdit(index, editText);
-    next.splice(index + 1, 0, { type: "text", text: "" });
+    const current = next[index];
+    const isList = current?.type === "bullet" || current?.type === "todo";
+    // Enter di butir kosong keluar dari daftar: butir itu jadi teks biasa.
+    if (isList && current.text === "") {
+      next[index] = { type: "text", text: "" };
+      commit(next);
+      setSlashQuery(null);
+      return;
+    }
+    // Daftar berlanjut ke baris berikutnya dengan jenis yang sama.
+    next.splice(
+      index + 1,
+      0,
+      current?.type === "todo"
+        ? { type: "todo", text: "", checked: false }
+        : { type: isList ? "bullet" : "text", text: "" },
+    );
     commit(next);
     setSlashQuery(null);
     setEditing(index + 1);

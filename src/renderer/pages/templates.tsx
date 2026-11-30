@@ -1,11 +1,15 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   BookOpen,
   CalendarCheck,
   FileText,
   FlaskConical,
+  FolderKanban,
   ListChecks,
+  Loader2,
   Plus,
   RotateCcw,
+  Timer,
   Trash2,
   Users,
   X,
@@ -15,7 +19,11 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useNotes } from "@/renderer/hooks/use-notes";
-import { t } from "@/renderer/lib/i18n";
+import { plural, t } from "@/renderer/lib/i18n";
+import { createProject } from "@/renderer/lib/ipc/projects";
+import { createSprint, setSprintDates } from "@/renderer/lib/ipc/sprints";
+import { createTask } from "@/renderer/lib/ipc/tasks";
+import { queryKeys } from "@/renderer/lib/query/keys";
 import {
   BUILTIN_TEMPLATES,
   loadCustomTemplates,
@@ -23,6 +31,11 @@ import {
   saveCustomTemplates,
 } from "@/renderer/lib/templates";
 import { cn } from "@/renderer/lib/utils";
+import {
+  SPRINT_DAYS,
+  WORK_TEMPLATES,
+  type WorkTemplate,
+} from "@/renderer/lib/work-templates";
 
 const ICONS: Record<string, typeof FileText> = {
   meeting: Users,
@@ -32,6 +45,9 @@ const ICONS: Record<string, typeof FileText> = {
   research: FlaskConical,
   checklist: ListChecks,
 };
+
+const taskCount = (template: WorkTemplate) =>
+  `${template.tasks.length} ${plural(template.tasks.length, "task")}`;
 
 /** Miniatur struktur template: satu balok per baris isi. */
 function Thumb({ body }: { body: string }) {
@@ -63,7 +79,9 @@ export function TemplatesPage() {
   const navigate = useNavigate();
   const [custom, setCustom] = useState<NoteTemplate[]>(loadCustomTemplates);
   const [source, setSource] = useState("none");
-  const [tab, setTab] = useState<"all" | "builtin" | "custom">("all");
+  const [tab, setTab] = useState<"all" | "builtin" | "custom" | "work">("all");
+  const queryClient = useQueryClient();
+  const [creating, setCreating] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [preview, setPreview] = useState<NoteTemplate | null>(null);
 
@@ -107,13 +125,69 @@ export function TemplatesPage() {
 
   const use = (template: NoteTemplate) =>
     navigate(`/notes?new=1&template=${encodeURIComponent(template.id)}`);
-  const all = [...custom, ...BUILTIN_TEMPLATES];
+  // Template project membuat project + sprint pertama; template sprint
+  // hanya membuat sprint. Task awalnya masuk ke sprint itu.
+  const applyWork = async (template: WorkTemplate) => {
+    if (creating) return;
+    setCreating(template.id);
+    try {
+      const name = t(template.name);
+      const project =
+        template.kind === "project"
+          ? await createProject(name, t(template.description))
+          : null;
+      const sprint = await createSprint(
+        project ? t("{0}: sprint 1", name) : name,
+        t(template.goal),
+        project?.id ?? null,
+      );
+      const start = Math.floor(Date.now() / 1000);
+      await setSprintDates(
+        sprint.id,
+        start,
+        start + (SPRINT_DAYS[template.id] ?? 14) * 86400,
+      );
+      for (const task of template.tasks) {
+        await createTask({
+          title: t(task.title),
+          description: "",
+          priority: task.priority,
+          projectId: project?.id ?? null,
+          sprintId: sprint.id,
+        });
+      }
+      toast.success(t('"{0}" created with {1}', name, taskCount(template)));
+      navigate(project ? "/projects" : "/scrum");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      for (const key of [
+        queryKeys.projects,
+        queryKeys.sprints,
+        queryKeys.tasks,
+      ]) {
+        queryClient.invalidateQueries({ queryKey: key });
+      }
+      setCreating(null);
+    }
+  };
+
+  const pages = [...custom, ...BUILTIN_TEMPLATES];
+  const all = pages;
   const shown =
-    tab === "custom" ? custom : tab === "builtin" ? BUILTIN_TEMPLATES : all;
+    tab === "custom"
+      ? custom
+      : tab === "builtin"
+        ? BUILTIN_TEMPLATES
+        : tab === "work"
+          ? []
+          : pages;
+  const showWork = tab === "all" || tab === "work";
   const tabs: Array<[typeof tab, string, number]> = [
-    ["all", t("All"), all.length],
+    ["all", t("All"), all.length + WORK_TEMPLATES.length],
     ["builtin", t("Built-in"), BUILTIN_TEMPLATES.length],
     ["custom", t("Mine"), custom.length],
+    ["work", t("Projects and sprints"), WORK_TEMPLATES.length],
   ];
 
   return (
@@ -181,7 +255,7 @@ export function TemplatesPage() {
           </button>
         ))}
       </div>
-      {shown.length === 0 ? (
+      {shown.length === 0 && tab === "custom" ? (
         <p className="mut">
           {t(
             "You have no templates of your own yet. Save a page as a template with the button at the top right.",
@@ -239,6 +313,51 @@ export function TemplatesPage() {
             </div>
           );
         })}
+        {showWork
+          ? WORK_TEMPLATES.map((template) => {
+              const Icon = template.kind === "project" ? FolderKanban : Timer;
+              return (
+                <div key={template.id} className="card row tpl-card">
+                  <div className="tpl-thumb tpl-work" aria-hidden="true">
+                    {template.tasks.slice(0, 5).map((task) => (
+                      <span key={task.title} className="tpl-task">
+                        <i />
+                        <b />
+                      </span>
+                    ))}
+                  </div>
+                  <div className="col grow tpl-body">
+                    <div className="row">
+                      <span className="pg-ic">
+                        <Icon />
+                      </span>
+                      <b className="display trunc" style={{ fontSize: 13.5 }}>
+                        {t(template.name)}
+                      </b>
+                      <span className="chip sq sp">
+                        {template.kind === "project" ? "Project" : "Sprint"}
+                      </span>
+                    </div>
+                    <p className="mut tpl-desc">{t(template.description)}</p>
+                    <div className="row" style={{ marginTop: "auto" }}>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        disabled={creating !== null}
+                        onClick={() => applyWork(template)}
+                      >
+                        {creating === template.id ? (
+                          <Loader2 className="animate-spin" />
+                        ) : null}
+                        {t("Use")}
+                      </button>
+                      <span className="note">{taskCount(template)}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          : null}
       </div>
       {preview ? (
         // biome-ignore lint/a11y/noStaticElementInteractions: klik latar menutup pratinjau, tombol Tutup tersedia untuk keyboard

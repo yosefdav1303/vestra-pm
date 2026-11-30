@@ -16,7 +16,7 @@ mod system;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -398,6 +398,34 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                 )
                 .map_err(|error| error.to_string())?;
         }
+        if version < 7 {
+            // Beberapa canvas: item lama masuk ke canvas pertama, tidak ada yang dihapus.
+            transaction
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS canvases (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         name TEXT NOT NULL,
+                         created_at INTEGER NOT NULL
+                     );
+                     INSERT OR IGNORE INTO canvases(id, name, created_at) VALUES (1, 'Main canvas', strftime('%s','now'));
+                     CREATE TABLE IF NOT EXISTS canvas_items (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         kind TEXT NOT NULL DEFAULT 'sticky',
+                         x REAL NOT NULL DEFAULT 0,
+                         y REAL NOT NULL DEFAULT 0,
+                         w REAL NOT NULL DEFAULT 170,
+                         h REAL NOT NULL DEFAULT 0,
+                         text TEXT NOT NULL DEFAULT '',
+                         color TEXT NOT NULL DEFAULT 'amber',
+                         from_id INTEGER REFERENCES canvas_items(id) ON DELETE CASCADE,
+                         to_id INTEGER REFERENCES canvas_items(id) ON DELETE CASCADE,
+                         updated_at INTEGER NOT NULL
+                     );
+                     ALTER TABLE canvas_items ADD COLUMN canvas_id INTEGER NOT NULL DEFAULT 1;
+                     CREATE INDEX IF NOT EXISTS idx_canvas_items_canvas_id ON canvas_items(canvas_id);",
+                )
+                .map_err(|error| error.to_string())?;
+        }
         transaction
             .execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
@@ -765,15 +793,18 @@ fn valid_canvas_kind(kind: &str) -> bool {
 }
 
 #[tauri::command]
-fn list_canvas_items<R: Runtime>(app: AppHandle<R>) -> Result<Vec<CanvasItem>, String> {
+fn list_canvas_items<R: Runtime>(
+    app: AppHandle<R>,
+    canvas_id: Option<i64>,
+) -> Result<Vec<CanvasItem>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
         .prepare(&format!(
-            "SELECT {CANVAS_COLS} FROM canvas_items ORDER BY id ASC"
+            "SELECT {CANVAS_COLS} FROM canvas_items WHERE canvas_id = ?1 ORDER BY id ASC"
         ))
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([], map_canvas_row)
+        .query_map(params![canvas_id.unwrap_or(1)], map_canvas_row)
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
@@ -791,6 +822,7 @@ fn create_canvas_item<R: Runtime>(
     color: String,
     from_id: Option<i64>,
     to_id: Option<i64>,
+    canvas_id: Option<i64>,
 ) -> Result<CanvasItem, String> {
     if !valid_canvas_kind(&kind) {
         return Err("Unknown canvas item kind".to_string());
@@ -802,8 +834,8 @@ fn create_canvas_item<R: Runtime>(
     let updated_at = now_unix();
     connection
         .execute(
-            "INSERT INTO canvas_items(kind, x, y, w, h, text, color, from_id, to_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![kind, x, y, w, h, text, color, from_id, to_id, updated_at],
+            "INSERT INTO canvas_items(kind, x, y, w, h, text, color, from_id, to_id, updated_at, canvas_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![kind, x, y, w, h, text, color, from_id, to_id, updated_at, canvas_id.unwrap_or(1)],
         )
         .map_err(|error| error.to_string())?;
     let id = connection.last_insert_rowid();
@@ -844,6 +876,97 @@ fn update_canvas_item<R: Runtime>(
             map_canvas_row,
         )
         .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct Canvas {
+    pub id: i64,
+    pub name: String,
+    pub items: i64,
+}
+
+fn clean_canvas_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Canvas name cannot be empty".to_string());
+    }
+    Ok(name.chars().take(80).collect())
+}
+
+#[tauri::command]
+fn list_canvases<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Canvas>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT c.id, c.name, (SELECT COUNT(*) FROM canvas_items i WHERE i.canvas_id = c.id AND i.kind != 'connector')
+             FROM canvases c ORDER BY c.id ASC",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(Canvas {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                items: row.get(2)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_canvas<R: Runtime>(app: AppHandle<R>, name: String) -> Result<Canvas, String> {
+    let name = clean_canvas_name(&name)?;
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "INSERT INTO canvases(name, created_at) VALUES (?1, ?2)",
+            params![name, now_unix()],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(Canvas {
+        id: connection.last_insert_rowid(),
+        name,
+        items: 0,
+    })
+}
+
+#[tauri::command]
+fn rename_canvas<R: Runtime>(app: AppHandle<R>, canvas_id: i64, name: String) -> Result<(), String> {
+    let name = clean_canvas_name(&name)?;
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE canvases SET name = ?1 WHERE id = ?2",
+            params![name, canvas_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Canvas not found".to_string());
+    }
+    Ok(())
+}
+
+/// Menghapus canvas beserta isinya. Canvas pertama tidak bisa dihapus supaya
+/// selalu ada satu canvas.
+#[tauri::command]
+fn delete_canvas<R: Runtime>(app: AppHandle<R>, canvas_id: i64) -> Result<(), String> {
+    if canvas_id == 1 {
+        return Err("The main canvas cannot be deleted".to_string());
+    }
+    let (_, mut connection) = open_workspace_database(&app)?;
+    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    transaction
+        .execute("DELETE FROM canvas_items WHERE canvas_id = ?1", params![canvas_id])
+        .map_err(|error| error.to_string())?;
+    let changed = transaction
+        .execute("DELETE FROM canvases WHERE id = ?1", params![canvas_id])
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Canvas not found".to_string());
+    }
+    transaction.commit().map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2005,6 +2128,10 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         create_canvas_item,
         update_canvas_item,
         delete_canvas_item,
+        list_canvases,
+        create_canvas,
+        rename_canvas,
+        delete_canvas,
         list_notes,
         create_note,
         update_note,

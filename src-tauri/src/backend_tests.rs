@@ -549,3 +549,37 @@ fn sesi_fokus_tersimpan_dan_tanggal_sprint_bisa_diatur() {
     assert_eq!(dated["starts_at"], 100);
     harness.err("set_sprint_dates", json!({ "sprintId": id, "startsAt": 200, "endsAt": 100 }));
 }
+
+#[test]
+fn canvas_terpisah_per_canvas_dan_item_lama_tetap_di_canvas_utama() {
+    let app = Harness::new();
+    app.ok("bootstrap_workspace", json!({}));
+    let item = |canvas_id: Value, text: &str| {
+        json!({ "kind": "sticky", "x": 0.0, "y": 0.0, "w": 160.0, "h": 110.0,
+                "text": text, "color": "amber", "fromId": null, "toId": null, "canvasId": canvas_id })
+    };
+    // Tanpa canvasId (pemanggil lama) item masuk canvas utama.
+    app.ok("create_canvas_item", item(Value::Null, "utama"));
+    let second = app.ok("create_canvas", json!({ "name": "  Alur checkout " }));
+    assert_eq!(second["name"], "Alur checkout");
+    app.ok("create_canvas_item", item(second["id"].clone(), "kedua"));
+
+    let main_items = app.ok("list_canvas_items", json!({ "canvasId": 1 }));
+    assert_eq!(main_items.as_array().unwrap().len(), 1);
+    assert_eq!(main_items[0]["text"], "utama");
+    let second_items = app.ok("list_canvas_items", json!({ "canvasId": second["id"] }));
+    assert_eq!(second_items[0]["text"], "kedua");
+
+    app.ok("rename_canvas", json!({ "canvasId": second["id"], "name": "Flow" }));
+    let canvases = app.ok("list_canvases", json!({}));
+    assert_eq!(canvases.as_array().unwrap().len(), 2);
+    assert_eq!(canvases[1]["name"], "Flow");
+    assert_eq!(canvases[1]["items"], 1);
+
+    app.err("delete_canvas", json!({ "canvasId": 1 }));
+    app.err("create_canvas", json!({ "name": "   " }));
+    app.ok("delete_canvas", json!({ "canvasId": second["id"] }));
+    assert_eq!(app.ok("list_canvases", json!({})).as_array().unwrap().len(), 1);
+    // Menghapus canvas kedua tidak menyentuh canvas utama.
+    assert_eq!(app.ok("list_canvas_items", json!({ "canvasId": 1 })).as_array().unwrap().len(), 1);
+}
