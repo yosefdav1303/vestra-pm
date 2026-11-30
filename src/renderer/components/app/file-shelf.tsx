@@ -106,6 +106,13 @@ export function FileShelf({
     const paths = droppedPaths(event.dataTransfer);
     if (paths.length > 0)
       return add.mutate({ kind: "files", folder, owner, paths });
+    if (event.dataTransfer.files.length === 0) {
+      // Sebagian file manager tidak menyerahkan file ke WebView.
+      toast.info(
+        t("The dropped file could not be read. Pick it here instead."),
+      );
+      return add.mutate({ kind: "files", folder, owner });
+    }
     for (const file of Array.from(event.dataTransfer.files)) {
       await importFile
         .mutateAsync({ file, folder, owner })

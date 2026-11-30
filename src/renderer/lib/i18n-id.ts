@@ -1040,6 +1040,8 @@ export const ID: Record<string, string> = {
   "1 page imported.": "1 halaman diimpor.",
   "{0} pages imported.": "{0} halaman diimpor.",
   "{0} added": "{0} ditambahkan",
+  "The dropped file could not be read. Pick it here instead.":
+    "File yang dijatuhkan tidak terbaca. Pilih filenya di sini.",
   "{0} files added": "{0} file ditambahkan",
   "File deleted": "File dihapus",
   Files: "File",

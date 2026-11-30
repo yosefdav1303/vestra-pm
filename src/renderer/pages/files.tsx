@@ -157,7 +157,15 @@ export function FilesPage() {
     setDropping(false);
     const paths = droppedPaths(event.dataTransfer);
     if (paths.length > 0) add.mutate({ kind: "files", folder: target, paths });
-    else void onUpload(event.dataTransfer.files);
+    else if (event.dataTransfer.files.length > 0)
+      void onUpload(event.dataTransfer.files);
+    else {
+      // Sebagian file manager tidak menyerahkan file ke WebView.
+      toast.info(
+        t("The dropped file could not be read. Pick it here instead."),
+      );
+      add.mutate({ kind: "files", folder: target });
+    }
   };
 
   const totalBytes = all.reduce((sum, file) => sum + file.sizeBytes, 0);
