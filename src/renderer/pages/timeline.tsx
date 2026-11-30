@@ -53,7 +53,16 @@ const TONE: Record<string, string> = {
   g: "var(--ok)",
   a: "var(--amber)",
   r: "var(--red)",
+  b: "var(--blue)",
   n: "oklch(0.6 0 0)",
+};
+
+/** Warna task di Timeline sama dengan kolomnya di Board. */
+const STATUS_BAR: Record<string, string> = {
+  todo: "b",
+  in_progress: "a",
+  blocked: "r",
+  done: "g",
 };
 
 function short(date: Date, withYear = false): string {
@@ -554,7 +563,12 @@ export function TimelinePage() {
                 const span =
                   row.task.startDate !== null &&
                   row.task.startDate < (row.task.dueDate ?? 0)
-                    ? bar(row.task.startDate, row.task.dueDate, "n", false)
+                    ? bar(
+                        row.task.startDate,
+                        row.task.dueDate,
+                        STATUS_BAR[row.task.status] ?? "n",
+                        false,
+                      )
                     : null;
                 return (
                   <div key={row.key} className="tl-lane">
@@ -568,7 +582,7 @@ export function TimelinePage() {
                       >
                         <i
                           className={cn(
-                            row.task.status === "done" && "done",
+                            `st-${row.task.status}`,
                             row.task.status !== "done" &&
                               row.task.dueDate !== null &&
                               row.task.dueDate < today &&

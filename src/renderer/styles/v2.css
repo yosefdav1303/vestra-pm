@@ -2266,11 +2266,23 @@ html .stage {
     border-radius: 2px;
     flex: none;
   }
-  .tl-ms i.done {
+  /* Warna mengikuti status, sama dengan kolom Board. */
+  .tl-ms i.st-todo {
+    background: var(--blue);
+  }
+  .tl-ms i.st-in_progress {
+    background: var(--amber);
+  }
+  .tl-ms i.st-blocked {
+    background: var(--red);
+  }
+  .tl-ms i.st-done {
     background: var(--ok);
   }
+  /* Lewat tenggat: cincin merah, warna status tetap terbaca. */
   .tl-ms i.late {
-    background: var(--red);
+    outline: 2px solid var(--red);
+    outline-offset: 2px;
   }
   .tl-hint {
     position: absolute;
@@ -3713,17 +3725,29 @@ html.win-frameless.win-max #root {
     top: 9px;
     height: 18px;
     border-radius: 6px;
-    background: var(--blue-bg);
-    border: 1px solid var(--blue);
+    background: oklch(var(--tint) / 8%);
+    border: 1px solid var(--bd);
     cursor: default;
   }
-  .pw-tl-bar.done {
+  .pw-tl-bar.st-todo {
+    background: var(--blue-bg);
+    border-color: var(--blue);
+  }
+  .pw-tl-bar.st-in_progress {
+    background: var(--amber-bg);
+    border-color: var(--amber);
+  }
+  .pw-tl-bar.st-blocked {
+    background: var(--red-bg);
+    border-color: var(--red);
+  }
+  .pw-tl-bar.st-done {
     background: var(--ok-bg);
     border-color: var(--ok);
   }
   .pw-tl-bar.late {
-    background: var(--amber-bg);
-    border-color: var(--amber);
+    outline: 2px solid var(--red);
+    outline-offset: 1px;
   }
 }
 

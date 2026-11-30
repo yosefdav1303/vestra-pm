@@ -165,10 +165,7 @@ export function ProjectTimeline({ items, onOpen }: Props) {
               <i className="pw-tl-now" style={{ left: `${at(today)}%` }} />
               <button
                 type="button"
-                className={cn(
-                  "pw-tl-bar",
-                  task.status === "done" ? "done" : late && "late",
-                )}
+                className={cn("pw-tl-bar", `st-${task.status}`, late && "late")}
                 style={{
                   left: `${at(start)}%`,
                   width: `${Math.max(1.5, at(end + DAY_SECS) - at(start))}%`,
