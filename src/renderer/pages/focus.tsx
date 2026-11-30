@@ -171,8 +171,14 @@ export function FocusPage() {
                   setEditingTime(false);
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === "Escape")
-                    event.currentTarget.blur();
+                  if (event.key === "Enter") event.currentTarget.blur();
+                  if (event.key === "Escape") {
+                    setCustom({
+                      focus: String(Math.round(focus.focusSeconds / 60)),
+                      rest: String(Math.round(focus.breakSeconds / 60)),
+                    });
+                    setEditingTime(false);
+                  }
                 }}
               />
             ) : (

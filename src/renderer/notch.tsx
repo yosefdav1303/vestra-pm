@@ -111,6 +111,7 @@ type Captured = {
   id: number;
   kind: "task" | "note" | "reminder";
   text: string;
+  noteId?: number;
 };
 
 /** "in 12 min", "in 3 h", atau jam kalau lebih dari sehari. */
@@ -304,6 +305,7 @@ function NotchApp() {
 
   // Jendela utama punya cache sendiri, jadi task di sini disegarkan berkala.
   const refetchTasks = tasks.refetch;
+  const refetchNotes = notes.refetch;
   useEffect(() => {
     const timer = window.setInterval(() => void refetchTasks(), 30_000);
     return () => window.clearInterval(timer);
@@ -314,9 +316,10 @@ function NotchApp() {
     if (expanded && !wasExpanded.current) {
       setPage(settings.defaultTab);
       void refetchTasks();
+      void refetchNotes();
     }
     wasExpanded.current = expanded;
-  }, [expanded, settings.defaultTab, refetchTasks]);
+  }, [expanded, settings.defaultTab, refetchTasks, refetchNotes]);
 
   const [, setFocusBeat] = useState(0);
   useEffect(() => {
@@ -358,8 +361,12 @@ function NotchApp() {
     );
     return () => window.clearTimeout(timer);
   }, [rotates, clockTurn]);
-  const pill: PillState =
-    rotates && clockTurn
+  // Pengingat yang jatuh tempo menang atas isi pil lain sampai ditandai
+  // selesai atau ditunda.
+  const dueReminder = reminders.find((reminder) => isDue(reminder, Date.now()));
+  const pill: PillState = dueReminder
+    ? { kind: "agenda", text: dueReminder.text }
+    : rotates && clockTurn
       ? pillState({ ...pillInput, overdue: 0, dueToday: 0 })
       : livePill;
   const pillWidth = PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width;
@@ -545,6 +552,7 @@ function NotchApp() {
   const submitCapture = async () => {
     const text = captureText.trim();
     if (!text || createTask.isPending || createNote.isPending) return;
+    let noteId: number | undefined;
     try {
       if (capture === "task") {
         await createTask.mutateAsync({
@@ -556,12 +564,13 @@ function NotchApp() {
         });
         setCaptureInfo(t("Task added to Tasks."));
       } else if (capture === "note") {
-        await createNote.mutateAsync({
+        const note = await createNote.mutateAsync({
           title: text.split("\n")[0].slice(0, 60),
           folder: "Work",
           tags: "",
           body: text,
         });
+        noteId = note.id;
         setCaptureInfo(t("Note saved in the Work folder."));
       } else {
         saveReminders([
@@ -571,7 +580,7 @@ function NotchApp() {
         setCaptureInfo(t("Reminder added."));
       }
       setCaptured((list) =>
-        [{ id: Date.now(), kind: capture, text }, ...list].slice(0, 3),
+        [{ id: Date.now(), kind: capture, text, noteId }, ...list].slice(0, 3),
       );
       setCaptureText("");
       notifyMain();
@@ -600,10 +609,12 @@ function NotchApp() {
   const addReminder = (at?: number) => {
     const text = reminderText.trim();
     if (!text) return;
-    const parsed = parseReminder(text, Date.now());
+    // Tombol cepat sudah menentukan waktunya; teks disimpan apa adanya.
     saveReminders([
       ...reminders,
-      { id: Date.now(), ...parsed, ...(at ? { at } : {}) },
+      at
+        ? { id: Date.now(), text, at }
+        : { id: Date.now(), ...parseReminder(text, Date.now()) },
     ]);
     setReminderText("");
   };
@@ -924,7 +935,11 @@ function NotchApp() {
                         item.kind === "reminder"
                           ? setPage(6)
                           : void openInApp(
-                              item.kind === "task" ? "/tasks" : "/notes",
+                              item.kind === "task"
+                                ? "/tasks"
+                                : item.noteId
+                                  ? `/notes?note=${item.noteId}`
+                                  : "/notes",
                             )
                       }
                     >
@@ -1645,6 +1660,11 @@ function NotchApp() {
               <span className="sp np-mini">
                 <i style={{ width: `${focusPct}%` }} />
               </span>
+            </>
+          ) : dueReminder ? (
+            <>
+              <Bell style={{ color: "var(--red)" }} />
+              <span className="trunc">{pill.text}</span>
             </>
           ) : pill.kind === "agenda" ? (
             <>
