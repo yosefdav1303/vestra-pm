@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { emit } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -12,12 +13,14 @@ import {
   Music4,
   Palette,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Sun,
   Timer,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import {
@@ -26,7 +29,16 @@ import {
 } from "@/renderer/hooks/use-settings";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
 import { dateLocale, getLang, setLang, t } from "@/renderer/lib/i18n";
+import { openExternal } from "@/renderer/lib/ipc/integrations";
 import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
+import {
+  autoUpdateEnabled,
+  checkUpdate,
+  downloadUpdate,
+  launchUpdate,
+  setAutoUpdate,
+  type UpdateInfo,
+} from "@/renderer/lib/ipc/updates";
 import {
   checkWorkspaceIntegrity,
   exportWorkspaceBackup,
@@ -53,6 +65,7 @@ type Section =
   | "workspace"
   | "backup"
   | "provider"
+  | "updates"
   | "about";
 
 const NAV: Array<{
@@ -75,7 +88,13 @@ const NAV: Array<{
       ["provider", "AI provider", Sparkles],
     ],
   },
-  { group: t("Other"), items: [["about", t("About"), Info]] },
+  {
+    group: t("Other"),
+    items: [
+      ["updates", t("Updates"), RefreshCw],
+      ["about", t("About"), Info],
+    ],
+  },
 ];
 const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge];
 const SHORTCUTS: Array<[string, string[]]> = [
@@ -180,6 +199,54 @@ export function SettingsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [integrity, setIntegrity] = useState<string>("");
   const [section, setSection] = useState<Section>("appearance");
+  // Notifikasi versi baru membuka /settings?section=updates.
+  const { search } = useLocation();
+  useEffect(() => {
+    if (new URLSearchParams(search).get("section") === "updates") {
+      setSection("updates");
+    }
+  }, [search]);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updateError, setUpdateError] = useState("");
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion()
+      .then(setVersion)
+      .catch(() => undefined);
+  }, []);
+  const [autoUpdate, setAutoUpdateState] = useState(autoUpdateEnabled);
+
+  const lookForUpdate = async () => {
+    setBusy("update-check");
+    setUpdateError("");
+    try {
+      setUpdate(await checkUpdate());
+    } catch (error) {
+      setUpdateError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Halaman Notes sudah menyimpan ketikan saat ditinggalkan, jadi di sini
+  // aman menutup aplikasi untuk installer.
+  const installUpdate = async () => {
+    if (!update) return;
+    if (!update.installable) {
+      void openExternal(update.page).catch(() => undefined);
+      return;
+    }
+    setBusy("update-install");
+    setUpdateError("");
+    try {
+      await downloadUpdate();
+      await launchUpdate();
+    } catch (error) {
+      setUpdateError(error instanceof Error ? error.message : String(error));
+      setBusy(null);
+    }
+  };
+
   const [theme, setThemeState] = useState<Theme>(getTheme);
 
   useEffect(() => {
@@ -784,6 +851,107 @@ export function SettingsPage() {
                   {save.isPending ? t("Saving…") : t("Save provider")}
                 </button>
               </div>
+            </>
+          ) : null}
+
+          {section === "updates" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                {t("Updates")}
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t(
+                  "New versions come from GitHub Releases. Updating keeps your notes and workspace.",
+                )}
+              </p>
+              <SetRow title={t("Installed version")}>
+                <span className="chip sq">
+                  {(update?.current ?? version)
+                    ? `v${update?.current ?? version}`
+                    : "—"}
+                </span>
+              </SetRow>
+              <SetRow
+                title={t("Latest version")}
+                note={
+                  updateError ||
+                  (update
+                    ? update.available
+                      ? t("Version {0} is ready to install", update.latest)
+                      : t("Vestra is up to date")
+                    : t("Not checked yet"))
+                }
+              >
+                <div className="row" style={{ gap: 8 }}>
+                  {update ? (
+                    <span className={cn("chip sq", update.available && "g")}>
+                      v{update.latest}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={lookForUpdate}
+                  >
+                    {busy === "update-check"
+                      ? t("Checking…")
+                      : t("Check for updates")}
+                  </button>
+                </div>
+              </SetRow>
+              {update?.available ? (
+                <SetRow
+                  title={t("Install update")}
+                  note={
+                    update.installable
+                      ? t(
+                          "Downloads the installer ({0} MB), closes Vestra, installs, and opens it again",
+                          (update.size / 1_048_576).toFixed(1),
+                        )
+                      : t("Opens the download page in your browser")
+                  }
+                >
+                  <button
+                    type="button"
+                    className="btn p"
+                    disabled={busy !== null}
+                    onClick={installUpdate}
+                  >
+                    {busy === "update-install"
+                      ? t("Downloading…")
+                      : update.installable
+                        ? t("Update now")
+                        : t("Open download page")}
+                  </button>
+                </SetRow>
+              ) : null}
+              <SetRow
+                title={t("Check automatically")}
+                note={t("Looks for a new version when Vestra starts")}
+              >
+                <Switch
+                  on={autoUpdate}
+                  label={t("Check for updates automatically")}
+                  onChange={(value) => {
+                    setAutoUpdate(value);
+                    setAutoUpdateState(value);
+                  }}
+                />
+              </SetRow>
+              {update?.available && update.notes.trim() ? (
+                <>
+                  <div className="eyebrow" style={{ margin: "16px 0 6px" }}>
+                    {t("What's new")}
+                  </div>
+                  <p
+                    className="mut"
+                    style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}
+                  >
+                    {update.notes.trim()}
+                  </p>
+                </>
+              ) : null}
             </>
           ) : null}
 

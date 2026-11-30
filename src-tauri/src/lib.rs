@@ -12,6 +12,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 mod integrations;
 mod system;
+mod updater;
 
 #[cfg(test)]
 mod backend_tests;
@@ -2395,6 +2396,9 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         integrations::web_search,
         integrations::github_search,
         integrations::open_external,
+        updater::check_update,
+        updater::download_update,
+        updater::launch_update,
         integrations::fetch_lyrics,
         resize_notch,
         system::system_status

@@ -611,7 +611,7 @@ export const ID: Record<string, string> = {
   "Copying…": "Menyalin…",
   "Integrity check": "Cek integritas",
   "Runs the SQLite check": "Menjalankan pemeriksaan SQLite",
-  "Checking…": "Memeriksa…",
+  "Checking…": "Mengecek…",
   Check: "Cek",
   "Choose a backup .db file": "Pilih file .db hasil backup",
   "Restoring…": "Memulihkan…",
@@ -856,4 +856,28 @@ export const ID: Record<string, string> = {
     "Judul boleh kosong. Ctrl+Enter menyimpan dan membuka note di editor.",
   "Stop the focus timer before changing the location":
     "Hentikan timer fokus sebelum mengubah lokasi",
+  Updates: "Updates",
+  "New versions come from GitHub Releases. Updating keeps your notes and workspace.":
+    "Versi baru diambil dari GitHub Releases. Update tidak mengubah notes dan workspace.",
+  "Installed version": "Versi terpasang",
+  "Latest version": "Versi terbaru",
+  "Version {0} is ready to install": "Versi {0} siap dipasang",
+  "Vestra is up to date": "Vestra sudah versi terbaru",
+  "Not checked yet": "Belum dicek",
+  "Check for updates": "Cek update",
+  "Install update": "Pasang update",
+  "Downloads the installer ({0} MB), closes Vestra, installs, and opens it again":
+    "Mengunduh installer ({0} MB), menutup Vestra, memasang, lalu membukanya lagi",
+  "Opens the download page in your browser":
+    "Membuka halaman unduhan di browser",
+  "Downloading…": "Mengunduh…",
+  "Update now": "Update sekarang",
+  "Open download page": "Buka halaman unduhan",
+  "Check automatically": "Cek otomatis",
+  "Looks for a new version when Vestra starts":
+    "Mencari versi baru saat Vestra dibuka",
+  "Check for updates automatically": "Cek update otomatis",
+  "What's new": "Yang baru",
+  "Vestra {0} is available": "Vestra {0} tersedia",
+  "View update": "Lihat update",
 };

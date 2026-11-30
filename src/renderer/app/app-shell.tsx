@@ -26,6 +26,7 @@ import { WindowControls } from "@/renderer/components/app/window-controls";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useTasks } from "@/renderer/hooks/use-tasks";
 import { dateLocale, t } from "@/renderer/lib/i18n";
+import { checkUpdateIfDue } from "@/renderer/lib/ipc/updates";
 import { toggleNotchWindow } from "@/renderer/lib/notch-window";
 import { bucketTasks } from "@/renderer/lib/planning";
 import { cn } from "@/renderer/lib/utils";
@@ -102,6 +103,29 @@ export function AppShell() {
       unlistenData.then((stop) => stop?.()).catch(() => undefined);
     };
   }, [navigate, queryClient]);
+
+  // Cek versi baru sekali saat aplikasi dibuka. Pemasangan dilakukan dari
+  // Settings, supaya halaman Notes sempat menyimpan ketikan terakhir.
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
+      return;
+    let active = true;
+    checkUpdateIfDue()
+      .then((info) => {
+        if (!active || !info?.available) return;
+        toast(t("Vestra {0} is available", info.latest), {
+          duration: 15_000,
+          action: {
+            label: t("View update"),
+            onClick: () => navigate("/settings?section=updates"),
+          },
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [navigate]);
 
   const triageCount =
     tasks.data?.filter((task) => task.needsTriage).length ?? 0;
