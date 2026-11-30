@@ -224,10 +224,7 @@ export function ScrumPage() {
                 : late
                   ? t(
                       "{0} days overdue",
-                      Math.max(
-                        1,
-                        Math.floor((start - task.dueDate) / DAY_SECS),
-                      ),
+                      Math.ceil((start - task.dueDate) / DAY_SECS),
                     )
                   : today
                     ? t("today")
