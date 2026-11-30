@@ -114,7 +114,7 @@ export function paletteVars(tone: Tone, theme: Theme): Record<string, string> {
   const card = mix(neutral, ink, dark ? 6 : 3);
   const side = dark ? mix(neutral, "#000", 22) : mix(neutral, ink, 4);
   const sec = mix(neutral, ink, dark ? 12 : 8);
-  const mut = mix(ink, neutral, dark ? 24 : 26);
+  const mut = mix(ink, neutral, dark ? 22 : 20);
   const pop = dark ? mix(neutral, ink, 5) : neutral;
   const onPrimary = dark ? neutral : "#fff";
   return {
@@ -125,7 +125,7 @@ export function paletteVars(tone: Tone, theme: Theme): Record<string, string> {
     "--side": side,
     "--sec": sec,
     "--mut": mut,
-    "--dim": mix(ink, neutral, dark ? 36 : 36),
+    "--dim": mix(ink, neutral, dark ? 30 : 24),
     "--pop": pop,
     "--primary": primary,
     "--primary-fg": onPrimary,
