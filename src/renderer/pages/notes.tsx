@@ -156,10 +156,9 @@ export function NotesPage() {
       // Judul: gulir wadahnya sampai paling atas, bukan hanya sampai judul.
       let box = target?.parentElement ?? null;
       while (box && box.scrollTop === 0) box = box.parentElement;
-      if (box) {
-        box.scrollTo({ top: 0, behavior: "smooth" });
-        return;
-      }
+      // Sudah paling atas: tidak ada yang perlu digulir.
+      box?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
     }
     target?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
