@@ -75,9 +75,14 @@ export function FileShelf({
   const folder =
     mine
       .filter((file) => owner.sprintId != null || file.sprintId === null)
-      .map((file) => file.folder)
-      .filter((name) => name.startsWith("Projects/"))
-      .sort((a, b) => a.length - b.length)[0] ?? fallback;
+      .filter((file) => file.folder.startsWith("Projects/"))
+      // Akar project dua tingkat, akar sprint tiga; sisanya subfolder impor.
+      .map((file) =>
+        file.folder
+          .split("/")
+          .slice(0, owner.sprintId != null ? 3 : 2)
+          .join("/"),
+      )[0] ?? fallback;
   // Dikelompokkan per subfolder supaya folder yang ditambahkan tetap terlihat
   // sebagai folder.
   const groups = new Map<string, typeof mine>();
