@@ -34,6 +34,7 @@ export function AiModelPicker({
     })),
   });
 
+  const defaults = new Map<string, string>();
   const groups = connections.flatMap((connection) => {
     const info = AI_INFO[connection.id];
     const status = statuses[installed.indexOf(connection)]?.data;
@@ -42,6 +43,13 @@ export function AiModelPicker({
       const models = status.models.length
         ? status.models
         : [{ id: "", name: t("Default model") }];
+      // Pilihan langganan tanpa model berarti model bawaan agen.
+      defaults.set(
+        connection.id,
+        models.some((model) => model.id === status.current)
+          ? status.current
+          : (models[0]?.id ?? ""),
+      );
       for (const model of models) {
         options.push({
           choice: {
@@ -67,24 +75,19 @@ export function AiModelPicker({
   });
 
   const all = groups.flatMap((group) => group.options);
-  if (all.length === 0) return <span className="sp note">{fallback}</span>;
+  if (all.length === 0 && !choice) {
+    return <span className="sp note">{fallback}</span>;
+  }
   const byValue = new Map(all.map((option) => [encode(option.choice), option]));
-  // Pilihan langganan tanpa model berarti model bawaan agen.
-  const current = choice
-    ? byValue.has(encode(choice))
-      ? encode(choice)
-      : (all.find(
-          (option) =>
-            option.choice.provider === choice.provider &&
-            option.choice.via === choice.via,
-        )?.choice ?? null)
-    : null;
-  const value =
-    current === null
-      ? ""
-      : typeof current === "string"
-        ? current
-        : encode(current);
+  const wanted =
+    choice?.via === "subscription" && choice.model === ""
+      ? { ...choice, model: defaults.get(choice.provider) ?? "" }
+      : choice;
+  // Pilihan yang sedang dipakai tetapi belum (atau tidak lagi) terdaftar,
+  // mis. login-nya masih diperiksa atau sudah keluar: tetap ditampilkan
+  // supaya pengguna bisa pindah ke pilihan lain.
+  const pending = wanted && !byValue.has(encode(wanted)) ? wanted : null;
+  const value = wanted ? encode(wanted) : "";
 
   return (
     <select
@@ -92,10 +95,20 @@ export function AiModelPicker({
       aria-label={t("AI model")}
       value={value}
       onChange={(event) =>
-        onChange(byValue.get(event.target.value)?.choice ?? null)
+        onChange(
+          event.target.value === value
+            ? choice
+            : (byValue.get(event.target.value)?.choice ?? null),
+        )
       }
     >
       <option value="">{fallback}</option>
+      {pending ? (
+        <option value={encode(pending)}>
+          {AI_INFO[pending.provider].name} ·{" "}
+          {pending.via === "key" ? t("API key") : t("Subscription")}
+        </option>
+      ) : null}
       {groups.map((group) => (
         <optgroup key={group.name} label={group.name}>
           {group.options.map((option) => (
