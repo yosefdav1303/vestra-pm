@@ -58,6 +58,12 @@ import {
   formatDay,
   formatTimer,
 } from "@/renderer/lib/planning";
+import {
+  isDue,
+  parseReminder,
+  type Reminder,
+  SNOOZE_MS,
+} from "@/renderer/lib/reminders";
 import { cn } from "@/renderer/lib/utils";
 import {
   focusDisplay,
@@ -186,9 +192,7 @@ function NotchApp() {
   );
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricPosition, setLyricPosition] = useState(0);
-  const [reminders, setReminders] = useState<{ id: number; text: string }[]>(
-    [],
-  );
+  const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderText, setReminderText] = useState("");
   const [hitFilter, setHitFilter] = useState<string>("all");
 
@@ -318,7 +322,11 @@ function NotchApp() {
   const [hovered, setHovered] = useState(false);
   const [tucked, setTucked] = useState(false);
   const canTuck =
-    settings.autoHide && pill.kind === "idle" && !expanded && !hovered;
+    settings.autoHide &&
+    pill.kind === "idle" &&
+    !expanded &&
+    !hovered &&
+    !reminders.some((reminder) => isDue(reminder, Date.now()));
   useEffect(() => {
     if (!canTuck) {
       setTucked(false);
@@ -393,7 +401,7 @@ function NotchApp() {
     }
   }, []);
 
-  const saveReminders = (next: { id: number; text: string }[]) => {
+  const saveReminders = (next: Reminder[]) => {
     setReminders(next);
     localStorage.setItem("vestra-notch-reminders", JSON.stringify(next));
   };
@@ -436,7 +444,10 @@ function NotchApp() {
         });
         setCaptureInfo(t("Note saved in the Work folder."));
       } else {
-        saveReminders([...reminders, { id: Date.now(), text }]);
+        saveReminders([
+          ...reminders,
+          { id: Date.now(), ...parseReminder(text, Date.now()) },
+        ]);
         setCaptureInfo(t("Reminder added."));
       }
       setCaptureText("");
@@ -465,7 +476,10 @@ function NotchApp() {
   const addReminder = () => {
     const text = reminderText.trim();
     if (!text) return;
-    saveReminders([...reminders, { id: Date.now(), text }]);
+    saveReminders([
+      ...reminders,
+      { id: Date.now(), ...parseReminder(text, Date.now()) },
+    ]);
     setReminderText("");
   };
 
@@ -1070,7 +1084,7 @@ function NotchApp() {
                   <input
                     value={reminderText}
                     onChange={(event) => setReminderText(event.target.value)}
-                    placeholder={t("Remind me…")}
+                    placeholder={t("Remind me… (add 14:30 for a time)")}
                     aria-label={t("Add reminder")}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") addReminder();
@@ -1088,7 +1102,43 @@ function NotchApp() {
                       <Bell />
                       <span className="grow trunc">
                         <b>{reminder.text}</b>
+                        {reminder.at ? (
+                          <span
+                            className="sm2"
+                            style={
+                              isDue(reminder, Date.now())
+                                ? { color: "var(--red)" }
+                                : undefined
+                            }
+                          >
+                            {" · "}
+                            {isDue(reminder, Date.now()) ? t("due ") : ""}
+                            {new Date(reminder.at).toLocaleTimeString(
+                              dateLocale(),
+                              { hour: "2-digit", minute: "2-digit" },
+                            )}
+                          </span>
+                        ) : null}
                       </span>
+                      {isDue(reminder, Date.now()) ? (
+                        <button
+                          type="button"
+                          className="bt"
+                          style={{ height: 24 }}
+                          aria-label={t("Snooze {0}", reminder.text)}
+                          onClick={() =>
+                            saveReminders(
+                              reminders.map((item) =>
+                                item.id === reminder.id
+                                  ? { ...item, at: Date.now() + SNOOZE_MS }
+                                  : item,
+                              ),
+                            )
+                          }
+                        >
+                          {t("+10 min")}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="bt p"

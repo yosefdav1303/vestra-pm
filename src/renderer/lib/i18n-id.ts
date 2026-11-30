@@ -786,4 +786,9 @@ export const ID: Record<string, string> = {
   "{0} more pages": "{0} halaman lainnya",
   Minimize: "Kecilkan",
   Maximize: "Perbesar",
+  "Remind me… (add 14:30 for a time)":
+    "Ingatkan saya… (tambah 14:30 untuk jam)",
+  "due ": "jatuh tempo ",
+  "Snooze {0}": "Tunda {0}",
+  "+10 min": "+10 mnt",
 };
