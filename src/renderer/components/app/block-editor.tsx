@@ -270,6 +270,11 @@ function TableRowEditor({
   const cells = tableCells(blocks[index].text);
   while (cells.length < columns) cells.push("");
   const rowRef = useRef<HTMLDivElement>(null);
+  // Sel yang sedang diketik: spasi di ujung tidak ikut tersimpan, jadi
+  // ketikan aslinya ditahan di sini sampai fokus pindah.
+  const [draft, setDraft] = useState<{ column: number; value: string } | null>(
+    null,
+  );
 
   const mapRows = (change: (row: string[]) => string[]) =>
     blocks.map((block, i) => {
@@ -313,9 +318,13 @@ function TableRowEditor({
           <input
             // biome-ignore lint/suspicious/noArrayIndexKey: sel bersifat posisional
             key={column}
-            value={cell}
+            value={draft?.column === column ? draft.value : cell}
             aria-label={t("Table cell")}
-            onChange={(event) => setCell(column, event.target.value)}
+            onChange={(event) => {
+              setDraft({ column, value: event.target.value });
+              setCell(column, event.target.value);
+            }}
+            onBlur={() => setDraft(null)}
             onKeyDown={(event) => {
               if (event.key !== "Enter") return;
               event.preventDefault();
@@ -955,15 +964,23 @@ export function BlockEditor({
                       );
                     }
                     // Baris pemisah header tabel Markdown bukan baris data.
-                    for (let i = inserted.length - 1; i > 0; i -= 1) {
-                      if (
-                        inserted[i].type === "table" &&
-                        inserted[i - 1].type === "table" &&
-                        isTableSeparator(inserted[i].text)
-                      ) {
-                        inserted.splice(i, 1);
-                      }
+                    // Baris pertama tempelan bisa jadi header tabelnya.
+                    if (next[index]?.type === "text") {
+                      const first = parseLine(next[index].text);
+                      if (first.type === "table") next[index] = first;
                     }
+                    // Baris pemisah tepat di bawah header bukan baris data.
+                    const context = [...next.slice(0, index + 1), ...inserted];
+                    const separator = inserted.findIndex((block, i) => {
+                      const at = index + 1 + i;
+                      return (
+                        block.type === "table" &&
+                        context[at - 1]?.type === "table" &&
+                        context[at - 2]?.type !== "table" &&
+                        isTableSeparator(block.text)
+                      );
+                    });
+                    if (separator >= 0) inserted.splice(separator, 1);
                     // Paste berakhir divider → tambahkan blok teks lanjutan,
                     // karena divider tidak punya input untuk difokuskan.
                     if (inserted[inserted.length - 1]?.type === "divider") {
@@ -978,7 +995,8 @@ export function BlockEditor({
                       0,
                       (next[target]?.text ?? "").length - after.length,
                     );
-                    setEditing(target);
+                    // Baris tabel punya input per sel, bukan mode edit blok.
+                    setEditing(next[target]?.type === "table" ? null : target);
                     setEditText(next[target]?.text ?? "");
                   }}
                   onKeyDown={(event) => {
