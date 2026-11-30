@@ -309,7 +309,7 @@ function NotchApp() {
   /** Resize hanya saat mode ukuran berubah, bukan setiap posisi media bergerak. */
   const hasLyrics = Boolean(activeMedia && lyrics.length > 0);
   const buckets = useMemo(() => bucketTasks(tasks.data ?? []), [tasks.data]);
-  const livePill = pillState({
+  const pillInput = {
     settings,
     overdue: buckets.overdue.length,
     dueToday: buckets.today.length,
@@ -320,8 +320,10 @@ function NotchApp() {
       ? (lyrics[activeLyricIndex(lyricPosition, lyrics)]?.text ?? null)
       : null,
     time,
-  });
-  // Info task tidak menetap di pil: tampil 5 detik, lalu jam 30 detik, berulang.
+  };
+  const livePill = pillState(pillInput);
+  // Info task tidak menetap di pil: tampil 5 detik, lalu 30 detik giliran
+  // timer fokus, lirik, atau jam, berulang.
   const rotates = livePill.kind === "agenda" || livePill.kind === "overdue";
   const [clockTurn, setClockTurn] = useState(false);
   useEffect(() => {
@@ -336,7 +338,9 @@ function NotchApp() {
     return () => window.clearTimeout(timer);
   }, [rotates, clockTurn]);
   const pill: PillState =
-    rotates && clockTurn ? { kind: "idle", text: time } : livePill;
+    rotates && clockTurn
+      ? pillState({ ...pillInput, overdue: 0, dueToday: 0 })
+      : livePill;
   const pillWidth = PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width;
   // Pulau melayang butuh jarak dari tepi atas layar.
   const gap = settings.style === "bar" ? 0 : ISLAND_GAP;
