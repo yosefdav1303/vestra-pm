@@ -951,11 +951,13 @@ function NotchApp() {
                     </button>
                   );
                 })}
-                <div className="row sm2 np-foot" style={{ gap: 5 }}>
-                  <span className="kbd">Enter</span> {t("save")}
-                  <span className="kbd">Tab</span> {t("switch type")}
-                  <span className="kbd">Esc</span> {t("close")}
-                </div>
+                {captured.length < 2 ? (
+                  <div className="row sm2 np-foot" style={{ gap: 5 }}>
+                    <span className="kbd">Enter</span> {t("save")}
+                    <span className="kbd">Tab</span> {t("switch type")}
+                    <span className="kbd">Esc</span> {t("close")}
+                  </div>
+                ) : null}
               </>
             ) : null}
 
