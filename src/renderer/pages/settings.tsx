@@ -22,6 +22,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
+import { AiConnections } from "@/renderer/components/app/ai-connections";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useProviderSettings,
@@ -909,7 +910,16 @@ export function SettingsPage() {
               </h1>
               <p className="mut" style={{ margin: "4px 0 14px" }}>
                 {t(
-                  "Only used by Assistant. The API key lives in this session's memory and is never written to SQLite or localStorage.",
+                  "Only used by Assistant. Use a subscription through the provider's own app, or an API key.",
+                )}
+              </p>
+              <AiConnections />
+              <h2 className="h2" style={{ margin: "22px 0 2px" }}>
+                {t("Other provider")}
+              </h2>
+              <p className="mut" style={{ margin: "0 0 10px" }}>
+                {t(
+                  "For Ollama or a custom URL. This API key lives in this session's memory only.",
                 )}
               </p>
               <SetRow title="Provider">

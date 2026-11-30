@@ -11,6 +11,7 @@ use tauri::PhysicalPosition;
 use tauri::{AppHandle, Manager, Runtime};
 
 mod autostart;
+mod ai;
 mod integrations;
 mod system;
 mod updater;
@@ -2945,6 +2946,10 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         move_workspace,
         check_workspace_integrity,
         restore_workspace_backup,
+        ai::ai_connections,
+        ai::ai_save_key,
+        ai::ai_delete_key,
+        ai::ai_ask,
         get_provider_settings,
         save_provider_settings,
         search_workspace,

@@ -3596,3 +3596,49 @@ html.win-frameless.win-max #root {
   padding: 6px 14px 10px;
   border-top: 1px solid var(--bd);
 }
+
+/* Settings → AI provider: satu kartu per penyedia. */
+.ai-cards {
+  display: grid;
+  gap: 10px;
+}
+.ai-card {
+  padding: 12px 14px;
+  border: 1px solid var(--bd2);
+  border-radius: 12px;
+}
+.ai-card.on {
+  border-color: var(--blue);
+}
+.ai-card header svg,
+.ai-card .lnk svg {
+  width: 12px;
+  height: 12px;
+}
+.ai-way {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--bd2);
+}
+.ai-way b {
+  font-weight: 600;
+}
+.ai-way code {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 2px 7px;
+  font-size: 12px;
+  border-radius: 6px;
+  background: var(--hover);
+  user-select: all;
+}
+.ai-cards .lnk {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--blue);
+}

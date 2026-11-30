@@ -1096,4 +1096,29 @@ export const ID: Record<string, string> = {
   "{0} open": "{0} terbuka",
   Planned: "Direncanakan",
   "On hold": "Ditunda",
+  "Only used by Assistant. Use a subscription through the provider's own app, or an API key.":
+    "Hanya dipakai Assistant. Pakai langganan lewat program resmi penyedia, atau API key.",
+  "Other provider": "Penyedia lain",
+  "For Ollama or a custom URL. This API key lives in this session's memory only.":
+    "Untuk Ollama atau URL sendiri. API key ini hanya ada di memori sesi ini.",
+  "API key saved": "API key tersimpan",
+  "Used by Assistant": "Dipakai Assistant",
+  Subscription: "Langganan",
+  "Not available yet for this provider. Use an API key for now.":
+    "Belum tersedia untuk penyedia ini. Pakai API key dulu.",
+  "{0} found on this computer.": "{0} ditemukan di komputer ini.",
+  "If answers fail, sign in by running: {0}":
+    "Kalau jawaban gagal, login dengan menjalankan: {0}",
+  "{0} is not installed.": "{0} belum terpasang.",
+  "Install it, sign in, then reopen Vestra:":
+    "Pasang, login, lalu buka ulang Vestra:",
+  "Saved in this computer's credential store.":
+    "Tersimpan di penyimpanan kredensial komputer ini.",
+  "Pay per use. Stored in this computer's credential store.":
+    "Bayar per pemakaian. Disimpan di penyimpanan kredensial komputer ini.",
+  "Get a key": "Ambil key",
+  "{0} model": "Model {0}",
+  "Remove key": "Hapus key",
+  "Paste the key here": "Tempel key di sini",
+  "Stop using these in Assistant": "Berhenti memakai ini di Assistant",
 };

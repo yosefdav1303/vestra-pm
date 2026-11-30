@@ -1,4 +1,5 @@
 import { t } from "@/renderer/lib/i18n";
+import { type AiChoice, aiAsk } from "./ipc/ai";
 import type { ProviderSettings, SearchHit } from "./ipc/schemas";
 
 const SYSTEM_PROMPT =
@@ -67,6 +68,19 @@ export function buildContext(hits: SearchHit[]): string {
         `[${hit.entityType}] ${hit.title}\n${hit.snippet || "No snippet available."}`,
     )
     .join("\n\n");
+}
+
+/** Bertanya lewat sambungan AI (langganan atau API key di backend). */
+export function askConnection(
+  choice: AiChoice,
+  question: string,
+  hits: SearchHit[],
+): Promise<string> {
+  return aiAsk(
+    choice,
+    SYSTEM_PROMPT,
+    `Workspace context:\n${buildContext(hits)}\n\nQuestion: ${question}`,
+  );
 }
 
 export async function callProvider(

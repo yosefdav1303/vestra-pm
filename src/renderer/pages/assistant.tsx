@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUp,
   Check,
@@ -13,10 +14,12 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { AI_CONNECTIONS_KEY } from "@/renderer/components/app/ai-connections";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
 import {
+  askConnection,
   buildContext,
   callProvider,
   keywords,
@@ -24,6 +27,12 @@ import {
   providerReady,
 } from "@/renderer/lib/assistant";
 import { t } from "@/renderer/lib/i18n";
+import {
+  AI_INFO,
+  aiConnections,
+  choiceUsable,
+  readAiChoice,
+} from "@/renderer/lib/ipc/ai";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
@@ -93,7 +102,13 @@ export function AssistantPage() {
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
 
-  const ready = providerReady(provider.data ?? null, apiKey);
+  const connections = useQuery({
+    queryKey: AI_CONNECTIONS_KEY,
+    queryFn: aiConnections,
+  });
+  const [stored] = useState(readAiChoice);
+  const choice = choiceUsable(stored, connections.data) ? stored : null;
+  const ready = choice !== null || providerReady(provider.data ?? null, apiKey);
 
   const collectHits = async (value: string): Promise<SearchHit[]> => {
     const merged = new Map<string, SearchHit>();
@@ -128,8 +143,9 @@ export function AssistantPage() {
 
     try {
       const hits = await collectHits(trimmed);
-      const answer =
-        provider.data && ready
+      const answer = choice
+        ? await askConnection(choice, trimmed, hits)
+        : provider.data && ready
           ? await callProvider(provider.data, apiKey, trimmed, hits)
           : localAnswer(trimmed, hits);
 
@@ -415,9 +431,15 @@ export function AssistantPage() {
                 </span>
               ))}
               <span className="sp note">
-                {ready && provider.data
-                  ? `${provider.data.name} · ${provider.data.model}`
-                  : t("Local mode")}
+                {choice
+                  ? `${AI_INFO[choice.provider].name} · ${
+                      choice.via === "subscription"
+                        ? t("Subscription")
+                        : choice.model
+                    }`
+                  : ready && provider.data
+                    ? `${provider.data.name} · ${provider.data.model}`
+                    : t("Local mode")}
               </span>
               {ready ? null : (
                 <Link
