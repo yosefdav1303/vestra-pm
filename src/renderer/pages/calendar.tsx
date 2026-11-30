@@ -198,7 +198,7 @@ export function CalendarPage() {
       <Crumbs items={["Work", "Calendar"]} />
       <div className="col" style={{ minWidth: 0, minHeight: 0 }}>
         <div className="row" style={{ padding: "14px 20px" }}>
-          <h1 className="h1 cap" style={{ fontSize: 22 }}>
+          <h1 className="h1" style={{ fontSize: 22 }}>
             {title}
           </h1>
           <button

@@ -21,6 +21,8 @@ import { CommandPalette } from "@/renderer/components/app/command-palette";
 import { QuickAdd } from "@/renderer/components/app/quick-add";
 import { SidebarPages } from "@/renderer/components/app/sidebar-pages";
 import { TopbarProvider } from "@/renderer/components/app/topbar";
+import { VestraMark } from "@/renderer/components/app/vestra-mark";
+import { WindowControls } from "@/renderer/components/app/window-controls";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useTasks } from "@/renderer/hooks/use-tasks";
 import { dateLocale, t } from "@/renderer/lib/i18n";
@@ -157,8 +159,8 @@ export function AppShell() {
       {(slots) => (
         <div className={cn("shell", collapsed && "is-collapsed")}>
           <aside className="side">
-            <div className="ws">
-              <div className="ws-mark">V</div>
+            <div className="ws" data-tauri-drag-region>
+              <VestraMark className="ws-mark" />
               {collapsed ? null : (
                 <>
                   <b>Vestra</b>
@@ -218,13 +220,13 @@ export function AppShell() {
           </aside>
 
           <div className="main">
-            <header className="top">
+            <header className="top" data-tauri-drag-region>
               <div className="crumbs" ref={slots.crumbs}>
                 <b className="crumb-fallback">
                   {pageTitles[location.pathname] ?? "Home"}
                 </b>
               </div>
-              <span className="sp" />
+              <span className="sp top-drag" data-tauri-drag-region />
               <div className="top-actions" ref={slots.actions} />
               <button
                 type="button"
@@ -253,6 +255,7 @@ export function AppShell() {
                 <Plus />
                 {t("New")}
               </button>
+              <WindowControls />
             </header>
             <main
               className={cn("content", FLUSH.has(location.pathname) && "flush")}
