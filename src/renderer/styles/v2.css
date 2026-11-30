@@ -3577,6 +3577,7 @@ html.win-frameless.win-max #root {
   min-width: 0;
 }
 .pw-table {
+  flex: none;
   overflow: hidden;
 }
 .pw-table tbody tr {
