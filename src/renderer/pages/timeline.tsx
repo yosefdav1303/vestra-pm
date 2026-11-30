@@ -64,6 +64,11 @@ function short(date: Date, withYear = false): string {
   });
 }
 
+/** Titik task di timeline: tenggatnya, atau tanggal mulai kalau belum ada tenggat. */
+function taskDay(task: Task): number | null {
+  return task.dueDate ?? task.startDate;
+}
+
 export function TimelinePage() {
   const tasks = useTasks();
   const sprints = useSprints();
@@ -183,8 +188,8 @@ export function TimelinePage() {
     const taskRows = (items: Task[]): Row[] =>
       milestones
         ? items
-            .filter((task) => task.dueDate !== null)
-            .sort((a, b) => (a.dueDate ?? 0) - (b.dueDate ?? 0))
+            .filter((task) => taskDay(task) !== null)
+            .sort((a, b) => (taskDay(a) ?? 0) - (taskDay(b) ?? 0))
             .map((task) => ({
               kind: "task",
               key: `t${task.id}`,
@@ -542,7 +547,8 @@ export function TimelinePage() {
             ) : null}
             {rows.map((row) => {
               if (row.kind === "task") {
-                const index = dayIndex(row.task.dueDate ?? 0);
+                const at = taskDay(row.task) ?? 0;
+                const index = dayIndex(at);
                 const inRange = index >= 0 && index < days;
                 // Task dengan tanggal mulai tampil sebagai rentang mulai–tenggat.
                 const span =
@@ -557,14 +563,15 @@ export function TimelinePage() {
                       <button
                         type="button"
                         className="tl-ms"
-                        style={{ left: `${position(row.task.dueDate ?? 0)}%` }}
+                        style={{ left: `${position(at)}%` }}
                         onClick={() => setOpenId(row.task.id)}
                       >
                         <i
                           className={cn(
                             row.task.status === "done" && "done",
                             row.task.status !== "done" &&
-                              (row.task.dueDate ?? 0) < today &&
+                              row.task.dueDate !== null &&
+                              row.task.dueDate < today &&
                               "late",
                           )}
                         />
