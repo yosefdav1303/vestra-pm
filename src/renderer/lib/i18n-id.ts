@@ -1145,4 +1145,25 @@ export const ID: Record<string, string> = {
   "Break is over. Ready for the next focus?":
     "Istirahat selesai. Siap fokus lagi?",
   OK: "OK",
+  Document: "Dokumen",
+  "Write a document you can edit on the right":
+    "Tulis dokumen yang bisa diedit di panel kanan",
+  "a proposal for the new onboarding flow": "proposal kerja sama dengan vendor",
+  Summarize: "Ringkas",
+  "Key points from your notes or pasted text":
+    "Poin penting dari catatan atau teks yang ditempel",
+  "this week's meeting notes": "catatan rapat minggu ini",
+  Paraphrase: "Parafrase",
+  "Rewrite pasted text in other words": "Tulis ulang teks dengan kata lain",
+  "paste the text to rewrite": "tempel teks yang mau ditulis ulang",
+  "Add what you need after the skill, for example: /{0} {1}":
+    "Tulis permintaanmu setelah nama skill, contoh: /{0} {1}",
+  "Skills need an AI model. Connect one in Settings → AI provider, then pick it below.":
+    "Skill butuh model AI. Sambungkan di Settings → Penyedia AI, lalu pilih modelnya di bawah.",
+  "Document · open to edit or export": "Dokumen · buka untuk edit atau ekspor",
+  "Ask, or type / for skills…": "Tanya, atau ketik / untuk skill…",
+  "Save to Notes": "Simpan ke Notes",
+  "Saved to {0}": "Tersimpan di {0}",
+  "Close document": "Tutup dokumen",
+  "Document title": "Judul dokumen",
 };

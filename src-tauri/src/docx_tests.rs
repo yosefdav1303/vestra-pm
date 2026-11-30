@@ -1,0 +1,66 @@
+use super::*;
+use std::io::Read;
+
+#[test]
+fn headings_lists_and_formatting_become_word_paragraphs() {
+    let xml = document_xml(
+        "Rencana <A&B>",
+        "## Latar\nTeks **tebal** dan *miring* dan `kode`.\n- satu\n  - dua\n1. a\n1. b\n- [x] beres",
+    );
+    assert!(xml.contains(r#"<w:pStyle w:val="Title"/>"#));
+    assert!(xml.contains("Rencana &lt;A&amp;B&gt;"));
+    assert!(xml.contains(r#"<w:pStyle w:val="Heading2"/>"#));
+    assert!(xml.contains(r#"<w:rPr><w:b/></w:rPr><w:t xml:space="preserve">tebal</w:t>"#));
+    assert!(xml.contains(r#"<w:rPr><w:i/></w:rPr><w:t xml:space="preserve">miring</w:t>"#));
+    assert!(xml.contains("•\tsatu"));
+    assert!(xml.contains(r#"<w:ind w:left="720" w:hanging="360"/>"#));
+    assert!(xml.contains("1.\ta") && xml.contains("2.\tb"));
+    assert!(xml.contains("☑\tberes"));
+}
+
+#[test]
+fn unpaired_markers_stay_as_text() {
+    let xml = document_xml("", "2 * 3 dan **belum tutup");
+    assert!(xml.contains("2 * 3 dan **belum tutup"));
+}
+
+#[test]
+fn a_markdown_table_becomes_a_word_table_without_its_separator() {
+    let xml = document_xml(
+        "",
+        "| Nama | Kota |\n| --- | --- |\n| Ana | a \\| b |\n| - | - |",
+    );
+    assert_eq!(xml.matches("<w:tr>").count(), 3);
+    assert_eq!(xml.matches("<w:tc>").count(), 6);
+    assert!(xml.contains("a | b"));
+    assert!(!xml.contains("---"));
+}
+
+#[test]
+fn the_file_is_a_zip_with_the_parts_word_needs() {
+    let bytes = docx_bytes("Judul", "Isi").unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    for name in [
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "word/_rels/document.xml.rels",
+        "word/styles.xml",
+        "word/document.xml",
+    ] {
+        assert!(archive.by_name(name).is_ok(), "{name}");
+    }
+    let mut document = String::new();
+    archive
+        .by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut document)
+        .unwrap();
+    assert!(document.contains("Judul") && document.contains("Isi"));
+}
+
+#[test]
+fn file_names_drop_characters_windows_rejects() {
+    assert_eq!(file_name("Rencana: Q3/Q4?"), "Rencana Q3 Q4");
+    assert_eq!(file_name("  ...  "), "Document");
+    assert_eq!(file_name("Laporan."), "Laporan");
+}
