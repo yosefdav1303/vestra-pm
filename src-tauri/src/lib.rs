@@ -679,6 +679,8 @@ fn safe_segment(value: &str, fallback: &str) -> String {
     }
 }
 
+const MAX_FOLDER_DEPTH: usize = 16;
+
 /// Folder di dalam workspace, mis. `Files/Invoices` atau `Projects/Website`.
 /// Bagian pertama harus salah satu folder akar; selain itu jatuh ke `Files`.
 fn workspace_file_folder(value: &str) -> String {
@@ -686,7 +688,7 @@ fn workspace_file_folder(value: &str) -> String {
         .split(['/', '\\'])
         .map(|part| safe_segment(part, ""))
         .filter(|part| !part.is_empty())
-        .take(6)
+        .take(MAX_FOLDER_DEPTH)
         .collect();
     match parts.first().map(String::as_str) {
         Some("Notes" | "Projects" | "Files" | "Exports") => parts.join("/"),
