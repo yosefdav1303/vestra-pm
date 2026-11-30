@@ -9,7 +9,9 @@ export type BlockType =
   | "quote"
   | "callout"
   | "code"
-  | "divider";
+  | "divider"
+  /** Satu baris tabel Markdown: `| a | b |`. Baris berurutan = satu tabel. */
+  | "table";
 
 export interface Block {
   type: BlockType;
@@ -26,7 +28,10 @@ export function isListType(type: BlockType): boolean {
   return type === "bullet" || type === "todo" || type === "numbered";
 }
 
-const PREFIX: Record<Exclude<BlockType, "text" | "divider">, string> = {
+const PREFIX: Record<
+  Exclude<BlockType, "text" | "divider" | "table">,
+  string
+> = {
   h1: "# ",
   h2: "## ",
   h3: "### ",
@@ -40,7 +45,7 @@ const PREFIX: Record<Exclude<BlockType, "text" | "divider">, string> = {
 };
 
 export function lineFor(block: Block): string {
-  if (block.type === "text") return block.text;
+  if (block.type === "text" || block.type === "table") return block.text;
   if (block.type === "divider") return "---";
   const pad = isListType(block.type) ? "  ".repeat(block.indent ?? 0) : "";
   if (block.type === "todo") {
@@ -49,13 +54,46 @@ export function lineFor(block: Block): string {
   return `${pad}${PREFIX[block.type]}${block.text}`;
 }
 
+/** Isi sel sebuah baris tabel; `\|` di dalam sel adalah garis tegak biasa. */
+export function tableCells(text: string): string[] {
+  const inner = text.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return inner
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replace(/\\\|/g, "|"));
+}
+
+export function tableRow(cells: string[]): string {
+  return `| ${cells.map((cell) => cell.replace(/\|/g, "\\|")).join(" | ")} |`;
+}
+
+/** Baris pemisah header Markdown: `| --- | :---: |`. */
+export function isTableSeparator(text: string): boolean {
+  const cells = tableCells(text);
+  return cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell));
+}
+
+/**
+ * Baris pemisah header tidak disimpan sebagai blok: ditulis otomatis setelah
+ * baris pertama tiap tabel supaya isi note tetap Markdown yang sah.
+ */
 export function serializeBlocks(blocks: Block[]): string {
-  return blocks.map(lineFor).join("\n");
+  const lines: string[] = [];
+  blocks.forEach((block, index) => {
+    lines.push(lineFor(block));
+    if (block.type === "table" && blocks[index - 1]?.type !== "table") {
+      const columns = tableCells(block.text).length;
+      lines.push(tableRow(Array.from({ length: columns }, () => "---")));
+    }
+  });
+  return lines.join("\n");
 }
 
 export function parseLine(rawLine: string): Block {
   const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
   if (/^-{3,}\s*$/.test(line)) return { type: "divider", text: "" };
+  if (/^\s*\|.*\|\s*$/.test(line) && line.trim().length > 1) {
+    return { type: "table", text: tableRow(tableCells(line)) };
+  }
   if (line.startsWith("### ")) return { type: "h3", text: line.slice(4) };
   if (line.startsWith("## ")) return { type: "h2", text: line.slice(3) };
   if (line.startsWith("# ")) return { type: "h1", text: line.slice(2) };
@@ -90,7 +128,20 @@ export function parseLine(rawLine: string): Block {
 
 export function parseBlocks(body: string): Block[] {
   if (!body) return [];
-  return body.split("\n").map(parseLine);
+  const blocks: Block[] = [];
+  // Hanya baris tepat di bawah header yang boleh dianggap pemisah.
+  let afterHeader = false;
+  for (const line of body.split("\n")) {
+    const block = parseLine(line);
+    if (afterHeader && block.type === "table" && isTableSeparator(block.text)) {
+      afterHeader = false;
+      continue;
+    }
+    afterHeader =
+      block.type === "table" && blocks[blocks.length - 1]?.type !== "table";
+    blocks.push(block);
+  }
+  return blocks;
 }
 
 /**

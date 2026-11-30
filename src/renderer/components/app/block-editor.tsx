@@ -12,9 +12,12 @@ import {
   ListOrdered,
   ListTodo,
   Minus,
+  Plus,
   Quote,
+  Table,
   Trash2,
   Type,
+  X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -23,6 +26,7 @@ import {
   detectLanguage,
   detectShortcut,
   isListType,
+  isTableSeparator,
   MAX_INDENT,
   normalizeOrdered,
   numberAt,
@@ -30,6 +34,8 @@ import {
   parseInline,
   parseLine,
   serializeBlocks,
+  tableCells,
+  tableRow,
 } from "@/renderer/lib/blocks";
 import { t } from "@/renderer/lib/i18n";
 import { cn } from "@/renderer/lib/utils";
@@ -55,6 +61,7 @@ const textSize: Record<BlockType, string> = {
   code: "be-t be-mono",
   text: "be-t",
   divider: "be-t",
+  table: "be-t",
 };
 
 interface SlashItem {
@@ -135,6 +142,13 @@ const SLASH_ITEMS: SlashItem[] = [
     hint: t("Program code or a query"),
     keywords: "code kode sql query program script mono",
     icon: <Code2 className="size-4" />,
+  },
+  {
+    type: "table",
+    label: t("Table"),
+    hint: t("Rows and columns"),
+    keywords: "table tabel grid kolom baris column row",
+    icon: <Table className="size-4" />,
   },
   {
     type: "divider",
@@ -229,6 +243,154 @@ function InlineText({
 }
 
 /** Editor selalu bekerja dengan minimal satu blok — body kosong = satu blok teks kosong. */
+/** Awal dan akhir tabel yang memuat baris `index`. */
+function tableRange(blocks: Block[], index: number): [number, number] {
+  let start = index;
+  let end = index;
+  while (blocks[start - 1]?.type === "table") start -= 1;
+  while (blocks[end + 1]?.type === "table") end += 1;
+  return [start, end];
+}
+
+/** Satu baris tabel: tiap sel langsung bisa diketik, tanpa mode edit. */
+function TableRowEditor({
+  blocks,
+  index,
+  onChange,
+}: {
+  blocks: Block[];
+  index: number;
+  onChange: (next: Block[]) => void;
+}) {
+  const [start, end] = tableRange(blocks, index);
+  const columns = Math.max(
+    1,
+    ...blocks.slice(start, end + 1).map((row) => tableCells(row.text).length),
+  );
+  const cells = tableCells(blocks[index].text);
+  while (cells.length < columns) cells.push("");
+  const rowRef = useRef<HTMLDivElement>(null);
+  // Sel yang sedang diketik: spasi di ujung tidak ikut tersimpan, jadi
+  // ketikan aslinya ditahan di sini sampai fokus pindah.
+  const [draft, setDraft] = useState<{ column: number; value: string } | null>(
+    null,
+  );
+
+  const mapRows = (change: (row: string[]) => string[]) =>
+    blocks.map((block, i) => {
+      if (i < start || i > end) return block;
+      const row = tableCells(block.text);
+      while (row.length < columns) row.push("");
+      return { ...block, text: tableRow(change(row)) };
+    });
+  const setCell = (column: number, value: string) => {
+    const next = [...cells];
+    next[column] = value.replace(/\n/g, " ");
+    onChange(
+      blocks.map((block, i) =>
+        i === index ? { ...block, text: tableRow(next) } : block,
+      ),
+    );
+  };
+  const addRow = () => {
+    const next = [...blocks];
+    next.splice(index + 1, 0, {
+      type: "table",
+      text: tableRow(Array.from({ length: columns }, () => "")),
+    });
+    onChange(next);
+  };
+  const removeRow = () => {
+    const next = blocks.filter((_, i) => i !== index);
+    onChange(next.length > 0 ? next : [{ type: "text", text: "" }]);
+  };
+  const focusCell = (row: Element | null | undefined, column: number) => {
+    row?.querySelectorAll<HTMLInputElement>("input")[column]?.focus();
+  };
+
+  return (
+    <div className="be-trow" ref={rowRef}>
+      <div
+        className="be-tcells"
+        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+      >
+        {cells.map((cell, column) => (
+          <input
+            // biome-ignore lint/suspicious/noArrayIndexKey: sel bersifat posisional
+            key={column}
+            value={
+              // Draf hanya berlaku selama masih cocok dengan isi tersimpan
+              // (mis. setelah Undo, isi tersimpan yang tampil).
+              draft?.column === column && draft.value.trim() === cell
+                ? draft.value
+                : cell
+            }
+            aria-label={t("Table cell")}
+            onChange={(event) => {
+              setDraft({ column, value: event.target.value });
+              setCell(column, event.target.value);
+            }}
+            onBlur={() => setDraft(null)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              const wrapper = rowRef.current?.closest(".be-table");
+              if (index === end) {
+                addRow();
+                window.setTimeout(
+                  () => focusCell(wrapper?.nextElementSibling, column),
+                  0,
+                );
+              } else {
+                focusCell(wrapper?.nextElementSibling, column);
+              }
+            }}
+          />
+        ))}
+      </div>
+      <div className="be-tact">
+        <button
+          type="button"
+          aria-label={t("Add row below")}
+          title={t("Add row below")}
+          onClick={addRow}
+        >
+          <Plus />
+        </button>
+        <button
+          type="button"
+          aria-label={t("Delete row")}
+          title={t("Delete row")}
+          onClick={removeRow}
+        >
+          <X />
+        </button>
+      </div>
+      {index === end ? (
+        <div className="be-tfoot">
+          <button type="button" onClick={addRow}>
+            <Plus /> {t("Row")}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange(mapRows((row) => [...row, ""]))}
+          >
+            <Plus /> {t("Column")}
+          </button>
+          {columns > 1 ? (
+            <button
+              type="button"
+              onClick={() => onChange(mapRows((row) => row.slice(0, -1)))}
+            >
+              <Minus /> {t("Column")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function normalizeBlocks(parsed: Block[]): Block[] {
   return parsed.length > 0 ? parsed : [{ type: "text", text: "" }];
 }
@@ -441,6 +603,21 @@ export function BlockEditor({
     const next = committedRef.current.map((block, i) =>
       i === index ? converted : block,
     );
+    if (item.type === "table") {
+      const empty = tableRow(["", "", ""]);
+      next.splice(
+        index,
+        1,
+        { type: "table", text: empty },
+        { type: "table", text: empty },
+        { type: "table", text: empty },
+        { type: "text", text: remainder },
+      );
+      commit(next);
+      setSlashQuery(null);
+      setEditing(null);
+      return;
+    }
     if (item.type === "divider") {
       // Divider tidak punya teks — lanjutkan ke blok baru di bawahnya.
       // Array final dibangun SEBELUM commit tunggal: splice setelah commit
@@ -617,6 +794,10 @@ export function BlockEditor({
               block.type === "quote" && "be-quote",
               block.type === "callout" && "be-callout",
               block.type === "code" && "be-code",
+              block.type === "table" && "be-table",
+              block.type === "table" &&
+                blocks[index - 1]?.type !== "table" &&
+                "be-table-head",
               block.type === "code" &&
                 blocks[index - 1]?.type !== "code" &&
                 "be-code-first",
@@ -724,7 +905,9 @@ export function BlockEditor({
               </span>
             ) : null}
 
-            {isDivider ? (
+            {block.type === "table" ? (
+              <TableRowEditor blocks={blocks} index={index} onChange={commit} />
+            ) : isDivider ? (
               // Divider tidak punya teks — tidak masuk mode edit (input akan
               // membuang ketikan karena lineFor tidak menyimpan teks divider).
               // Hapus/ubah lewat menu handle ⋮⋮.
@@ -786,6 +969,34 @@ export function BlockEditor({
                         asBlock(rawLines[rawLines.length - 1] + after),
                       );
                     }
+                    // Baris pemisah header tabel Markdown bukan baris data.
+                    // Baris pertama tempelan bisa jadi header tabelnya.
+                    if (next[index]?.type === "text") {
+                      const first = parseLine(next[index].text);
+                      if (first.type === "table") next[index] = first;
+                    }
+                    // Baris pemisah tepat di bawah header bukan baris data.
+                    // Tempelan bisa memuat lebih dari satu tabel.
+                    const kept = next.slice(0, index + 1);
+                    const base = kept.length;
+                    const isHeader = (at: number) =>
+                      kept[at]?.type === "table" &&
+                      kept[at - 1]?.type !== "table";
+                    // Hanya satu baris tepat di bawah header yang dibuang.
+                    let afterHeader = isHeader(kept.length - 1);
+                    for (const block of inserted) {
+                      if (
+                        afterHeader &&
+                        block.type === "table" &&
+                        isTableSeparator(block.text)
+                      ) {
+                        afterHeader = false;
+                        continue;
+                      }
+                      kept.push(block);
+                      afterHeader = isHeader(kept.length - 1);
+                    }
+                    inserted.splice(0, inserted.length, ...kept.slice(base));
                     // Paste berakhir divider → tambahkan blok teks lanjutan,
                     // karena divider tidak punya input untuk difokuskan.
                     if (inserted[inserted.length - 1]?.type === "divider") {
@@ -800,7 +1011,8 @@ export function BlockEditor({
                       0,
                       (next[target]?.text ?? "").length - after.length,
                     );
-                    setEditing(target);
+                    // Baris tabel punya input per sel, bukan mode edit blok.
+                    setEditing(next[target]?.type === "table" ? null : target);
                     setEditText(next[target]?.text ?? "");
                   }}
                   onKeyDown={(event) => {

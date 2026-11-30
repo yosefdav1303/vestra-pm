@@ -1096,6 +1096,12 @@ export const ID: Record<string, string> = {
   "{0} open": "{0} terbuka",
   Planned: "Direncanakan",
   "On hold": "Ditunda",
+  "Rows and columns": "Baris dan kolom",
+  "Table cell": "Sel tabel",
+  "Add row below": "Tambah baris di bawah",
+  "Delete row": "Hapus baris",
+  Row: "Baris",
+  Column: "Kolom",
   "Time's up": "Waktu habis",
   "Focus session finished. Take a break?":
     "Sesi fokus selesai. Istirahat dulu?",

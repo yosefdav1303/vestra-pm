@@ -145,4 +145,15 @@ describe("notion-style blocks", () => {
     const page = importMarkdown(["- a", "    more", "    - b"].join("\n"), "f");
     expect(page.body.split("\n")).toEqual(["- a", "    more", "  - b"]);
   });
+
+  it("keeps a Notion table as a table", () => {
+    const page = importMarkdown(
+      ["# T", "", "| A | B |", "| --- | --- |", "| 1 | 2 |"].join("\n"),
+      "f",
+    );
+    expect(parseBlocks(page.body)).toEqual([
+      { type: "table", text: "| A | B |" },
+      { type: "table", text: "| 1 | 2 |" },
+    ]);
+  });
 });
