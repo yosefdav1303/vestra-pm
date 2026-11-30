@@ -1,4 +1,4 @@
-import { dateLocale } from "@/renderer/lib/i18n";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 
 export const DAY_SECS = 86_400;
 
@@ -148,7 +148,9 @@ export function formatDuration(seconds: number): string {
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes}m`;
   const rest = minutes % 60;
-  return rest ? `${Math.floor(minutes / 60)}j ${rest}m` : `${minutes / 60}j`;
+  return rest
+    ? t("{0}h {1}m", Math.floor(minutes / 60), rest)
+    : t("{0}h", minutes / 60);
 }
 
 export function formatTimer(seconds: number): string {

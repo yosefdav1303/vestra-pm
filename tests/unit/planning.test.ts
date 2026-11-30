@@ -112,8 +112,8 @@ describe("focusStats", () => {
 describe("format", () => {
   it("memformat durasi dan timer", () => {
     expect(formatDuration(1500)).toBe("25m");
-    expect(formatDuration(4500)).toBe("1j 15m");
-    expect(formatDuration(7200)).toBe("2j");
+    expect(formatDuration(4500)).toBe("1h 15m");
+    expect(formatDuration(7200)).toBe("2h");
     expect(formatTimer(65)).toBe("01:05");
     expect(formatTimer(-3)).toBe("00:00");
   });

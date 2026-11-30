@@ -197,9 +197,9 @@ export function OverviewPage() {
     event.preventDefault();
     let text = capture.trim();
     let target = kind;
-    const prefix = text.match(/^\/(task|note|ingat)\s+/);
+    const prefix = text.match(/^\/(task|note|ingat|remind)\s+/);
     if (prefix) {
-      target = prefix[1] as CaptureKind;
+      target = (prefix[1] === "remind" ? "ingat" : prefix[1]) as CaptureKind;
       text = text.slice(prefix[0].length).trim();
     }
     if (!text) return;
@@ -354,7 +354,7 @@ export function OverviewPage() {
               aria-pressed={kind === item}
               onClick={() => setKind(item)}
             >
-              /{item}
+              /{item === "ingat" ? t("remind") : item}
             </button>
           ))}
           <span className="kbd">Enter</span>

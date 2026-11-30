@@ -760,4 +760,17 @@ export const ID: Record<string, string> = {
   Reminders: "Ingat",
   System: "Sistem",
   " (optional)": " (tidak wajib)",
+  "{0}h {1}m": "{0}j {1}m",
+  "{0}h": "{0}j",
+  remind: "ingat",
+  Appearance: "Tampilan",
+  "Language and theme of the main window.": "Bahasa dan tema jendela utama.",
+  Language: "Bahasa",
+  "Menu names stay in English. The app reloads to apply.":
+    "Nama menu tetap berbahasa Inggris. Aplikasi dimuat ulang untuk menerapkan.",
+  Theme: "Tema",
+  "Applies to this window only. The Notch always stays dark.":
+    "Hanya untuk jendela ini. Notch selalu gelap.",
+  Dark: "Gelap",
+  Light: "Terang",
 };

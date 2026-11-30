@@ -8,6 +8,7 @@ import {
   Keyboard,
   MonitorPlay,
   Music4,
+  Palette,
   Plus,
   Search,
   Sparkles,
@@ -22,7 +23,7 @@ import {
   useSaveProviderSettings,
 } from "@/renderer/hooks/use-settings";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
-import { dateLocale, t } from "@/renderer/lib/i18n";
+import { dateLocale, getLang, setLang, t } from "@/renderer/lib/i18n";
 import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
 import {
   checkWorkspaceIntegrity,
@@ -37,10 +38,12 @@ import {
   type NotchSettings,
   saveNotchSettings,
 } from "@/renderer/lib/notch-settings";
+import { getTheme, setTheme, type Theme } from "@/renderer/lib/theme";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 type Section =
+  | "appearance"
   | "notch"
   | "shortcuts"
   | "workspace"
@@ -55,6 +58,7 @@ const NAV: Array<{
   {
     group: t("App"),
     items: [
+      ["appearance", t("Appearance"), Palette],
       ["notch", "Notch", MonitorPlay],
       ["shortcuts", t("Shortcuts"), Keyboard],
     ],
@@ -171,7 +175,8 @@ export function SettingsPage() {
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [integrity, setIntegrity] = useState<string>("");
-  const [section, setSection] = useState<Section>("notch");
+  const [section, setSection] = useState<Section>("appearance");
+  const [theme, setThemeState] = useState<Theme>(getTheme);
 
   useEffect(() => {
     if (provider.data) setForm(provider.data);
@@ -332,6 +337,72 @@ export function SettingsPage() {
                   );
                 })}
               </div>
+            </>
+          ) : null}
+
+          {section === "appearance" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                {t("Appearance")}
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t("Language and theme of the main window.")}
+              </p>
+              <SetRow
+                title={t("Language")}
+                note={t(
+                  "Menu names stay in English. The app reloads to apply.",
+                )}
+              >
+                <span className="row" style={{ gap: 5 }}>
+                  {(
+                    [
+                      ["en", "English"],
+                      ["id", "Indonesia"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn("chip sq", getLang() === id && "pick")}
+                      aria-pressed={getLang() === id}
+                      onClick={() => {
+                        if (getLang() !== id) setLang(id);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
+              </SetRow>
+              <SetRow
+                title={t("Theme")}
+                note={t(
+                  "Applies to this window only. The Notch always stays dark.",
+                )}
+              >
+                <span className="row" style={{ gap: 5 }}>
+                  {(
+                    [
+                      ["dark", t("Dark")],
+                      ["light", t("Light")],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn("chip sq", theme === id && "pick")}
+                      aria-pressed={theme === id}
+                      onClick={() => {
+                        setTheme(id);
+                        setThemeState(id);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
+              </SetRow>
             </>
           ) : null}
 

@@ -12,9 +12,9 @@
   --sec: oklch(0.269 0 0);
   --mut: oklch(0.708 0 0);
   --dim: oklch(0.55 0 0);
-  --bd: oklch(1 0 0 / 10%);
-  --bd2: oklch(1 0 0 / 16%);
-  --hover: oklch(1 0 0 / 5%);
+  --bd: oklch(var(--tint) / 10%);
+  --bd2: oklch(var(--tint) / 16%);
+  --hover: oklch(var(--tint) / 5%);
   --red: oklch(0.75 0.16 22);
   --red-bg: oklch(0.704 0.191 22.216 / 15%);
   --amber: oklch(0.83 0.14 84);
@@ -25,6 +25,47 @@
   --ok-bg: oklch(0.75 0.16 155 / 14%);
   --notch-panel: #0a0a0c;
   --notch-ink: #e6e9f5;
+  --tint: 1 0 0;
+  --pop: oklch(0.19 0 0);
+  --fg2: oklch(0.9 0 0);
+  --shadow: oklch(0 0 0 / 60%);
+  color-scheme: dark;
+}
+
+/* Tema terang hanya untuk jendela utama; jendela Notch tidak pernah memasang atribut ini. */
+html[data-theme="light"] {
+  --bg: oklch(1 0 0);
+  --fg: oklch(0.2 0 0);
+  --fg2: oklch(0.27 0 0);
+  --card: oklch(0.985 0 0);
+  --side: oklch(0.97 0 0);
+  --primary: oklch(0.22 0 0);
+  --primary-fg: oklch(0.985 0 0);
+  --sec: oklch(0.93 0 0);
+  --mut: oklch(0.46 0 0);
+  --dim: oklch(0.6 0 0);
+  --bd: oklch(0 0 0 / 10%);
+  --bd2: oklch(0 0 0 / 17%);
+  --hover: oklch(0 0 0 / 5%);
+  --red: oklch(0.55 0.2 25);
+  --red-bg: oklch(0.6 0.2 25 / 12%);
+  --amber: oklch(0.56 0.13 70);
+  --amber-bg: oklch(0.75 0.15 80 / 20%);
+  --blue: oklch(0.5 0.14 245);
+  --blue-bg: oklch(0.6 0.14 245 / 12%);
+  --ok: oklch(0.5 0.14 155);
+  --ok-bg: oklch(0.6 0.15 155 / 14%);
+  --tint: 0 0 0;
+  --pop: oklch(1 0 0);
+  --shadow: oklch(0 0 0 / 18%);
+  color-scheme: light;
+}
+/* Pratinjau Notch di Settings tetap gelap. */
+html[data-theme="light"] .stage {
+  --tint: 1 0 0;
+  --ok: oklch(0.75 0.16 155);
+  --red: oklch(0.75 0.16 22);
+  --amber: oklch(0.83 0.14 84);
 }
 
 @layer components {
@@ -94,7 +135,7 @@
     border: 1px solid var(--bd2);
     border-radius: 5px;
     padding: 3px 5px;
-    background: oklch(1 0 0 / 4%);
+    background: oklch(var(--tint) / 4%);
   }
 
   /* shell */
@@ -254,7 +295,7 @@
     border-radius: 8px;
     color: var(--dim);
     font-size: 12px;
-    background: oklch(1 0 0 / 3%);
+    background: oklch(var(--tint) / 3%);
   }
   .ib {
     width: 28px;
@@ -382,7 +423,7 @@
     width: 15px;
     height: 15px;
     border-radius: 4px;
-    border: 1.5px solid oklch(1 0 0 / 28%);
+    border: 1.5px solid oklch(var(--tint) / 28%);
     flex: none;
     display: grid;
     place-items: center;
@@ -536,8 +577,8 @@
   .pop {
     border: 1px solid var(--bd2);
     border-radius: 12px;
-    background: oklch(0.19 0 0);
-    box-shadow: 0 24px 60px oklch(0 0 0 / 60%);
+    background: var(--pop);
+    box-shadow: 0 24px 60px var(--shadow);
   }
 
   /* notch */
@@ -560,7 +601,7 @@
     box-shadow: 0 6px 20px oklch(0 0 0 / 50%);
   }
   .pill small {
-    color: oklch(1 0 0 / 50%);
+    color: oklch(var(--tint) / 50%);
     font-weight: 500;
     font-size: 10.5px;
   }
@@ -569,7 +610,7 @@
     height: 390px;
     background: var(--notch-panel);
     border-radius: 0 0 26px 26px;
-    border: 1px solid oklch(1 0 0 / 9%);
+    border: 1px solid oklch(var(--tint) / 9%);
     border-top: 0;
     display: flex;
     flex-direction: column;
@@ -590,7 +631,7 @@
     font-size: 11.5px;
   }
   .np-head small {
-    color: oklch(1 0 0 / 45%);
+    color: oklch(var(--tint) / 45%);
     font-weight: 500;
   }
   .np-body {
@@ -605,7 +646,7 @@
   .np-rail {
     height: 46px;
     flex: none;
-    border-top: 1px solid oklch(1 0 0 / 8%);
+    border-top: 1px solid oklch(var(--tint) / 8%);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -617,11 +658,11 @@
     border-radius: 9px;
     display: grid;
     place-items: center;
-    color: oklch(1 0 0 / 42%);
+    color: oklch(var(--tint) / 42%);
     position: relative;
   }
   .np-t.on {
-    background: oklch(1 0 0 / 10%);
+    background: oklch(var(--tint) / 10%);
     color: #fff;
   }
   .np-t em {
@@ -640,8 +681,8 @@
     min-height: 36px;
     padding: 0 10px;
     border-radius: 10px;
-    background: oklch(1 0 0 / 5%);
-    border: 1px solid oklch(1 0 0 / 6%);
+    background: oklch(var(--tint) / 5%);
+    border: 1px solid oklch(var(--tint) / 6%);
   }
   .np-row.r {
     background: oklch(0.704 0.191 22.216 / 12%);
@@ -654,19 +695,19 @@
     height: 34px;
     padding: 0 10px;
     border-radius: 10px;
-    border: 1px solid oklch(1 0 0 / 14%);
-    background: oklch(1 0 0 / 4%);
-    color: oklch(1 0 0 / 40%);
+    border: 1px solid oklch(var(--tint) / 14%);
+    background: oklch(var(--tint) / 4%);
+    color: oklch(var(--tint) / 40%);
   }
   .np-k {
     font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.1em;
     text-transform: uppercase;
-    color: oklch(1 0 0 / 38%);
+    color: oklch(var(--tint) / 38%);
   }
   .np .cb {
-    border-color: oklch(1 0 0 / 35%);
+    border-color: oklch(var(--tint) / 35%);
   }
   .searchpill,
   .kbd {
@@ -694,7 +735,7 @@
   .doc .li {
     font-size: 14.5px;
     line-height: 1.65;
-    color: oklch(0.9 0 0);
+    color: var(--fg2);
   }
   .doc .li {
     display: flex;
@@ -749,7 +790,7 @@
   }
   /* board */
   .kcol {
-    background: oklch(1 0 0 / 2.5%);
+    background: oklch(var(--tint) / 2.5%);
     border: 1px solid var(--bd);
     border-radius: 12px;
     padding: 10px;
@@ -1133,7 +1174,7 @@
 /* inbox (mockup 12) */
 @layer components {
   .shell {
-    color-scheme: dark;
+    color-scheme: inherit;
   }
   .inbox {
     display: grid;
@@ -1349,11 +1390,11 @@
     color: var(--mut);
   }
   table.db td.grp {
-    background: oklch(1 0 0 / 3%);
+    background: oklch(var(--tint) / 3%);
     font-weight: 650;
   }
   table.db tr.sel td {
-    background: oklch(1 0 0 / 4%);
+    background: oklch(var(--tint) / 4%);
   }
   table.db td button.row,
   table.db th button {
@@ -1367,7 +1408,7 @@
   .cb.done.pick {
     background: var(--fg);
     border-color: var(--fg);
-    color: #111;
+    color: var(--bg);
   }
   .chip.status {
     position: relative;
@@ -1497,7 +1538,7 @@
     min-height: 118px;
   }
   .proj-card.on {
-    border-color: oklch(1 0 0 / 30%);
+    border-color: oklch(var(--tint) / 30%);
   }
   .proj-new {
     justify-content: center;
@@ -1610,7 +1651,7 @@
     padding: 0;
     margin-left: -26px;
     border-radius: 0;
-    color: oklch(0.9 0 0);
+    color: var(--fg2);
   }
   .doc-body .be-t {
     font-size: 14.5px;
@@ -1736,10 +1777,10 @@
     outline: none;
   }
   .cal-cell.wk {
-    background: oklch(1 0 0 / 1.5%);
+    background: oklch(var(--tint) / 1.5%);
   }
   .cal-cell.sel {
-    background: oklch(1 0 0 / 5%);
+    background: oklch(var(--tint) / 5%);
   }
   .cal-cell.drop {
     background: var(--blue-bg);
@@ -1754,7 +1795,7 @@
   }
   .cal-num .now {
     background: var(--fg);
-    color: #111;
+    color: var(--bg);
     border-radius: 99px;
     padding: 1px 7px;
   }
@@ -1852,7 +1893,7 @@
     width: 100%;
     height: 36px;
     padding: 0 14px 0 34px;
-    border-bottom: 1px solid oklch(1 0 0 / 5%);
+    border-bottom: 1px solid oklch(var(--tint) / 5%);
     color: var(--mut);
     font: inherit;
     font-size: 13px;
@@ -1864,7 +1905,7 @@
     padding: 0 14px;
     font-weight: 700;
     color: var(--fg);
-    background: oklch(1 0 0 / 2.5%);
+    background: oklch(var(--tint) / 2.5%);
   }
   .tl-row:hover {
     color: var(--fg);
@@ -1881,7 +1922,7 @@
     border-radius: 5px;
     padding: 0 4px;
     color: var(--fg);
-    color-scheme: dark;
+    color-scheme: inherit;
   }
   .tl-edit input::-webkit-calendar-picker-indicator {
     display: none;
@@ -1902,7 +1943,7 @@
     pointer-events: none;
   }
   .tl-lines > div {
-    border-right: 1px solid oklch(1 0 0 / 5%);
+    border-right: 1px solid oklch(var(--tint) / 5%);
   }
   .tl-now {
     position: absolute;
@@ -1925,11 +1966,11 @@
   .tl-lane {
     position: relative;
     height: 36px;
-    border-bottom: 1px solid oklch(1 0 0 / 5%);
+    border-bottom: 1px solid oklch(var(--tint) / 5%);
   }
   .tl-lane.p {
     height: 44px;
-    background: oklch(1 0 0 / 2.5%);
+    background: oklch(var(--tint) / 2.5%);
   }
   .tl-bar {
     position: absolute;
@@ -2302,7 +2343,7 @@
     gap: 14px;
   }
   .discover-item:hover {
-    border-color: oklch(1 0 0 / 28%);
+    border-color: oklch(var(--tint) / 28%);
   }
 }
 
@@ -2378,7 +2419,7 @@
     padding: 14px;
     border-radius: 4px;
     font-size: 12px;
-    background: oklch(1 0 0 / 8%);
+    background: oklch(var(--tint) / 8%);
     border: 1px solid var(--bd2);
   }
   .cv-sticky.amber {
@@ -2394,15 +2435,15 @@
     border-color: oklch(0.75 0.16 155 / 45%);
   }
   .cv-frame {
-    background: oklch(0.22 0 0);
+    background: var(--card);
   }
   .cv-task {
     padding: 10px 12px;
     background: var(--bg);
   }
   .cv-sel {
-    border-color: oklch(1 0 0 / 40%);
-    box-shadow: 0 0 0 3px oklch(1 0 0 / 8%);
+    border-color: oklch(var(--tint) / 40%);
+    box-shadow: 0 0 0 3px oklch(var(--tint) / 8%);
   }
 }
 
@@ -2424,7 +2465,7 @@
     height: 100%;
     padding: 14px;
     gap: 7px;
-    background: oklch(1 0 0 / 3%);
+    background: oklch(var(--tint) / 3%);
     border-right: 1px solid var(--bd);
     overflow: hidden;
   }
@@ -2436,16 +2477,16 @@
   .tpl-thumb .h {
     height: 7px;
     width: 55%;
-    background: oklch(1 0 0 / 55%);
+    background: oklch(var(--tint) / 55%);
   }
   .tpl-thumb .p {
     height: 4px;
-    background: oklch(1 0 0 / 16%);
+    background: oklch(var(--tint) / 16%);
   }
   .tpl-thumb .q {
     height: 14px;
-    border-left: 2px solid oklch(1 0 0 / 35%);
-    background: oklch(1 0 0 / 5%);
+    border-left: 2px solid oklch(var(--tint) / 35%);
+    background: oklch(var(--tint) / 5%);
     border-radius: 0;
   }
   .tpl-thumb .c {
@@ -2454,13 +2495,13 @@
   .tpl-thumb .c i {
     width: 7px;
     height: 7px;
-    border: 1px solid oklch(1 0 0 / 35%);
+    border: 1px solid oklch(var(--tint) / 35%);
     border-radius: 2px;
   }
   .tpl-thumb .c b {
     height: 4px;
     flex: 1;
-    background: oklch(1 0 0 / 16%);
+    background: oklch(var(--tint) / 16%);
     border-radius: 3px;
   }
   .tpl-body {
@@ -2478,7 +2519,7 @@
   }
   select.tpl-sel {
     max-width: 260px;
-    color-scheme: dark;
+    color-scheme: inherit;
   }
   .tpl-scrim {
     position: fixed;
@@ -2504,7 +2545,7 @@
     line-height: 1.6;
     padding: 12px;
     border-radius: 8px;
-    background: oklch(1 0 0 / 4%);
+    background: oklch(var(--tint) / 4%);
   }
 }
 
@@ -2523,7 +2564,7 @@
   button.cb.pick {
     background: var(--fg);
     border-color: var(--fg);
-    color: #111;
+    color: var(--bg);
   }
   .btn.red {
     color: var(--red);
@@ -2619,7 +2660,7 @@
     padding: 0 9px;
     border-radius: 7px;
     border: 1px solid var(--bd);
-    background: oklch(1 0 0 / 4%);
+    background: oklch(var(--tint) / 4%);
     color: var(--fg);
     font: inherit;
     outline: none;
@@ -2639,7 +2680,7 @@
     font-size: 11px;
     padding: 10px;
     border-radius: 8px;
-    background: oklch(1 0 0 / 4%);
+    background: oklch(var(--tint) / 4%);
   }
 }
 
