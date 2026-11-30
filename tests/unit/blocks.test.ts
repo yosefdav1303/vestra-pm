@@ -8,6 +8,8 @@ import {
   parseInline,
   parseLine,
   serializeBlocks,
+  tableCells,
+  tableRow,
 } from "@/renderer/lib/blocks";
 
 describe("parseLine", () => {
@@ -216,5 +218,37 @@ describe("code blocks", () => {
     expect(detectLanguage("def run():\n    print('x')")).toBe("Python");
     expect(detectLanguage('{ "name": "vestra" }')).toBe("JSON");
     expect(detectLanguage("just some words")).toBe("Code");
+  });
+});
+
+describe("tabel", () => {
+  const body = "Intro\n| Nama | Kota |\n| --- | --- |\n| Ana | Solo |\nAkhir";
+
+  it("membaca tabel Markdown tanpa menyimpan baris pemisah sebagai blok", () => {
+    expect(parseBlocks(body)).toEqual([
+      { type: "text", text: "Intro" },
+      { type: "table", text: "| Nama | Kota |" },
+      { type: "table", text: "| Ana | Solo |" },
+      { type: "text", text: "Akhir" },
+    ]);
+  });
+
+  it("menulis ulang isi yang sama persis", () => {
+    expect(serializeBlocks(parseBlocks(body))).toBe(body);
+  });
+
+  it("merapikan tabel rapat dan menjaga garis tegak di dalam sel", () => {
+    expect(parseBlocks("|a|b|\n|:--|--:|\n|1|2|")).toEqual([
+      { type: "table", text: "| a | b |" },
+      { type: "table", text: "| 1 | 2 |" },
+    ]);
+    const row = tableRow(["a|b", ""]);
+    expect(row).toBe("| a\\|b |  |");
+    expect(tableCells(row)).toEqual(["a|b", ""]);
+  });
+
+  it("tidak mengubah teks biasa yang memuat garis tegak", () => {
+    expect(parseLine("a | b")).toEqual({ type: "text", text: "a | b" });
+    expect(parseLine("|")).toEqual({ type: "text", text: "|" });
   });
 });
