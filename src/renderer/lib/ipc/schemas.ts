@@ -60,7 +60,15 @@ export const notesSchema = z.array(noteSchema);
 export const canvasItemSchema = z
   .object({
     id: int,
-    kind: z.enum(["sticky", "frame", "task", "connector", "stroke", "shape"]),
+    kind: z.enum([
+      "sticky",
+      "frame",
+      "task",
+      "connector",
+      "stroke",
+      "shape",
+      "text",
+    ]),
     x: z.number(),
     y: z.number(),
     w: z.number(),

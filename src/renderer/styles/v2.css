@@ -2,6 +2,12 @@
   Design system Vestra v2. Sumbernya design/vestra-pm-v2/v2.css; nama class
   sengaja sama dengan mockup supaya layar app bisa dicocokkan 1:1.
 */
+/* Font tulisan tangan whiteboard dari Excalidraw (github.com/excalidraw/virgil, OFL-1.1). */
+@font-face {
+  font-family: "Virgil";
+  src: url("../assets/Virgil.woff2") format("woff2");
+  font-display: swap;
+}
 :root {
   --bg: oklch(0.145 0 0);
   --fg: oklch(0.985 0 0);
@@ -2682,6 +2688,40 @@ html .stage {
   .cv-sticky.red {
     background: oklch(0.704 0.191 22 / 20%);
     border-color: oklch(0.704 0.191 22 / 45%);
+  }
+  .cv-sticky.blue {
+    background: oklch(0.72 0.14 250 / 20%);
+    border-color: oklch(0.72 0.14 250 / 45%);
+  }
+  .cv-sticky.violet {
+    background: oklch(0.7 0.16 295 / 20%);
+    border-color: oklch(0.7 0.16 295 / 45%);
+  }
+  .cv-sticky.pink {
+    background: oklch(0.72 0.18 350 / 20%);
+    border-color: oklch(0.72 0.18 350 / 45%);
+  }
+  .cv-sticky.orange {
+    background: oklch(0.76 0.16 55 / 20%);
+    border-color: oklch(0.76 0.16 55 / 45%);
+  }
+  .cv-text {
+    font-family: "Virgil", "Segoe Print", "Comic Sans MS", cursive;
+    font-size: 22px;
+    line-height: 1.35;
+    padding: 2px 4px;
+    border-radius: 6px;
+  }
+  .cv-text-out {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .cv-text-in {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    overflow: hidden;
+    caret-color: currentColor;
   }
   .cv-sticky.emerald {
     background: oklch(0.75 0.16 155 / 18%);

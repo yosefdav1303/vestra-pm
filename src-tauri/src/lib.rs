@@ -981,7 +981,7 @@ fn map_canvas_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanvasItem> {
 fn valid_canvas_kind(kind: &str) -> bool {
     matches!(
         kind,
-        "sticky" | "frame" | "task" | "connector" | "stroke" | "shape"
+        "sticky" | "frame" | "task" | "connector" | "stroke" | "shape" | "text"
     )
 }
 

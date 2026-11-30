@@ -15,6 +15,7 @@ import {
   Square,
   StickyNote,
   Trash2,
+  Type,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasSwitcher } from "@/renderer/components/app/canvas-switcher";
@@ -34,18 +35,34 @@ import { taskCode } from "@/renderer/pages/tasks";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 type Camera = { x: number; y: number; zoom: number };
-type Tool = "select" | "link" | "task" | "pen" | "shape" | "eraser";
+type Tool = "select" | "link" | "task" | "pen" | "shape" | "eraser" | "text";
 type ShapeKind = "rect" | "ellipse" | "diamond" | "arrow";
 
 // Sticky pastel ala mockup v-edgeless: kertas terang dengan teks gelap.
-const COLOR_ORDER = ["amber", "emerald", "red", "zinc"];
+const COLOR_ORDER = [
+  "amber",
+  "emerald",
+  "red",
+  "blue",
+  "violet",
+  "pink",
+  "orange",
+  "zinc",
+];
 
 const STROKE_HEX: Record<string, string> = {
   amber: "#fbbf24",
   emerald: "#34d399",
   red: "#f87171",
+  blue: "#60a5fa",
+  violet: "#a78bfa",
+  pink: "#f472b6",
+  orange: "#fb923c",
   zinc: "#d4d4d8",
 };
+const INK_KEY = "vestra.canvas.ink";
+/** Jenis item yang warnanya bisa diganti. */
+const COLORABLE = new Set(["sticky", "frame", "stroke", "shape", "text"]);
 
 const ZOOM_MIN = 0.3;
 const ZOOM_MAX = 2;
@@ -78,6 +95,16 @@ export function CanvasPage() {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [camera, setCamera] = useState<Camera>({ x: 80, y: 60, zoom: 1 });
   const [tool, setTool] = useState<Tool>("select");
+  // Warna untuk goresan pensil, bentuk, sticky, dan teks berikutnya.
+  const [ink, setInkState] = useState(() => {
+    const saved = localStorage.getItem(INK_KEY) ?? "";
+    return COLOR_ORDER.includes(saved) ? saved : "amber";
+  });
+  const setInk = (color: string) => {
+    localStorage.setItem(INK_KEY, color);
+    setInkState(color);
+  };
+  const cameraRef = useRef<Camera>({ x: 80, y: 60, zoom: 1 });
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [linkFromId, setLinkFromId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -169,6 +196,30 @@ export function CanvasPage() {
     return map;
   }, [nodes]);
 
+  cameraRef.current = camera;
+  // Scroll mouse memperbesar/memperkecil tepat di posisi kursor. Listener
+  // dipasang manual karena React mendaftarkan wheel sebagai passive.
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = viewport.getBoundingClientRect();
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      const current = cameraRef.current;
+      const zoom = clampZoom(current.zoom * Math.exp(-event.deltaY * 0.0015));
+      const ratio = zoom / current.zoom;
+      setCamera({
+        zoom,
+        x: px - (px - current.x) * ratio,
+        y: py - (py - current.y) * ratio,
+      });
+    };
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", onWheel);
+  }, []);
+
   const centerWorld = () => {
     const rect = viewportRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
@@ -187,7 +238,7 @@ export function CanvasPage() {
       w: kind === "frame" ? 280 : 170,
       h: 0,
       text: "",
-      color: kind === "frame" ? "zinc" : "amber",
+      color: kind === "frame" ? "zinc" : ink,
       fromId: null,
       toId: null,
     });
@@ -218,7 +269,7 @@ export function CanvasPage() {
       w: shape === "arrow" ? 160 : 140,
       h: shape === "arrow" ? 60 : 100,
       text: shape,
-      color: "amber",
+      color: ink,
       fromId: null,
       toId: null,
     });
@@ -339,6 +390,36 @@ export function CanvasPage() {
       beginStroke(event);
       return;
     }
+    if (tool === "text") {
+      const rect = viewportRef.current?.getBoundingClientRect();
+      if (!rect || event.button !== 0) return;
+      // Teks dibuat di titik klik dan langsung bisa diketik.
+      createItem.mutate(
+        {
+          kind: "text",
+          x: Math.round((event.clientX - rect.left - camera.x) / camera.zoom),
+          y: Math.round(
+            (event.clientY - rect.top - camera.y) / camera.zoom - 16,
+          ),
+          w: 260,
+          h: 0,
+          text: "",
+          color: ink,
+          fromId: null,
+          toId: null,
+        },
+        {
+          onSuccess: (item) => {
+            editingRef.current = { id: item.id, text: "" };
+            setEditingId(item.id);
+            setEditText("");
+            setSelectedId(item.id);
+          },
+        },
+      );
+      setTool("select");
+      return;
+    }
     dragRef.current = {
       kind: "pan",
       pointerId: event.pointerId,
@@ -426,7 +507,7 @@ export function CanvasPage() {
           text: JSON.stringify(
             points.map((p) => [p[0] - minX + pad, p[1] - minY + pad]),
           ),
-          color: "amber",
+          color: ink,
           fromId: null,
           toId: null,
         });
@@ -460,7 +541,8 @@ export function CanvasPage() {
   };
 
   const startEditing = (item: CanvasItem) => {
-    if (item.kind !== "sticky" && item.kind !== "frame") return;
+    if (item.kind !== "sticky" && item.kind !== "frame" && item.kind !== "text")
+      return;
     editingRef.current = { id: item.id, text: item.text };
     setEditingId(item.id);
     setEditText(item.text);
@@ -472,6 +554,12 @@ export function CanvasPage() {
     setEditingId(null);
     if (!editing) return;
     const item = nodeById.get(editing.id);
+    // Teks yang dibiarkan kosong tidak meninggalkan item tak terlihat.
+    if (item?.kind === "text" && !editing.text.trim()) {
+      deleteItem.mutate(item.id);
+      setSelectedId(null);
+      return;
+    }
     if (item && editing.text !== item.text) {
       commitItem(item, { text: editing.text });
     }
@@ -557,6 +645,7 @@ export function CanvasPage() {
     );
     if (el) return el.offsetHeight;
     if (item.kind === "stroke" || item.kind === "shape") return item.h;
+    if (item.kind === "text") return 36;
     return item.kind === "frame" ? 110 : item.kind === "task" ? 90 : 84;
   };
 
@@ -634,7 +723,8 @@ export function CanvasPage() {
       (id === "task" && tool === "task") ||
       (id === "pen" && tool === "pen") ||
       (id === "shape" && tool === "shape") ||
-      (id === "eraser" && tool === "eraser");
+      (id === "eraser" && tool === "eraser") ||
+      (id === "text" && tool === "text");
     return (
       <button
         type="button"
@@ -664,7 +754,9 @@ export function CanvasPage() {
           "cv relative min-h-0 flex-1 touch-none select-none overflow-hidden",
           tool === "link" || tool === "eraser"
             ? "cursor-crosshair"
-            : "cursor-default",
+            : tool === "text"
+              ? "cursor-text"
+              : "cursor-default",
         )}
         style={{
           backgroundImage:
@@ -690,19 +782,28 @@ export function CanvasPage() {
           <span className="note">
             {selectedItem ? t("1 selected") : t("{0} items", nodes.length)}
           </span>
-          {selectedItem &&
-          (selectedItem.kind === "sticky" || selectedItem.kind === "frame")
+          {(selectedItem && COLORABLE.has(selectedItem.kind)) ||
+          tool === "pen" ||
+          tool === "shape" ||
+          tool === "text"
             ? COLOR_ORDER.map((color) => (
                 <button
                   key={color}
                   type="button"
                   aria-label={t("Color {0}", color)}
+                  title={t("Color {0}", color)}
                   className={cn(
                     "cv-swatch",
-                    color,
-                    selectedItem.color === color && "on",
+                    (selectedItem && COLORABLE.has(selectedItem.kind)
+                      ? selectedItem.color
+                      : ink) === color && "on",
                   )}
-                  onClick={() => commitItem(selectedItem, { color })}
+                  style={{ background: STROKE_HEX[color] }}
+                  onClick={() => {
+                    setInk(color);
+                    if (selectedItem && COLORABLE.has(selectedItem.kind))
+                      commitItem(selectedItem, { color });
+                  }}
                 />
               ))
             : null}
@@ -743,6 +844,7 @@ export function CanvasPage() {
           {toolButton("sticky", <StickyNote />, t("Add sticky"))}
           {toolButton("frame", <Frame />, t("Add frame"))}
           {toolButton("task", <CheckSquare />, t("Add task card"))}
+          {toolButton("text", <Type />, t("Text: click the canvas and type"))}
           {toolButton("pen", <PenLine />, t("Freehand (pen)"))}
           {toolButton("shape", <Square />, t("Add shape"))}
           {toolButton(
@@ -863,7 +965,7 @@ export function CanvasPage() {
               <polyline
                 points={penPoints.map((pt) => pt.join(",")).join(" ")}
                 fill="none"
-                stroke="#fbbf24"
+                stroke={STROKE_HEX[ink] ?? STROKE_HEX.amber}
                 strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -890,6 +992,7 @@ export function CanvasPage() {
                   item.kind === "stroke" && "pointer-events-none",
                   item.kind === "sticky" && cn("cv-sticky", item.color),
                   item.kind === "frame" && "card pad cv-frame",
+                  item.kind === "text" && "cv-text",
                   item.kind === "task" && "card cv-task",
                   isSelected && "cv-sel",
                   isLinkSource && "ring-2 ring-amber-300",
@@ -902,7 +1005,15 @@ export function CanvasPage() {
                   top: pos.y,
                   width: item.w,
                   minHeight:
-                    item.kind === "frame" ? 110 : item.kind === "task" ? 0 : 84,
+                    item.kind === "frame"
+                      ? 110
+                      : item.kind === "task" || item.kind === "text"
+                        ? 0
+                        : 84,
+                  color:
+                    item.kind === "text"
+                      ? (STROKE_HEX[item.color] ?? STROKE_HEX.zinc)
+                      : undefined,
                   height:
                     item.kind === "stroke" || item.kind === "shape"
                       ? item.h
@@ -1062,10 +1173,19 @@ export function CanvasPage() {
                     onPointerDown={(event) => event.stopPropagation()}
                     placeholder={t("Write here…")}
                     className={cn(
-                      "min-h-[60px] w-full flex-1 resize-none rounded-md border p-2 text-[12px] leading-relaxed outline-none",
-                      "border-border/60 bg-background/70 text-foreground placeholder:text-muted-foreground/60",
+                      "w-full flex-1 resize-none outline-none",
+                      item.kind === "text"
+                        ? "cv-text-in"
+                        : "min-h-[60px] rounded-md border border-border/60 bg-background/70 p-2 text-[12px] leading-relaxed text-foreground placeholder:text-muted-foreground/60",
                     )}
+                    rows={
+                      item.kind === "text"
+                        ? Math.max(1, editText.split("\n").length)
+                        : undefined
+                    }
                   />
+                ) : item.kind === "text" ? (
+                  <p className="cv-text-out">{item.text}</p>
                 ) : item.kind === "frame" && item.text ? (
                   <>
                     <p className="mb-1 text-[13px] font-bold text-foreground">
