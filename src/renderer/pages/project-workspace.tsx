@@ -104,7 +104,7 @@ export function ProjectWorkspace({
     null,
   );
   const daysLeft =
-    target === null ? null : Math.round((target - today) / DAY_SECS);
+    target === null ? null : Math.floor((target - today) / DAY_SECS);
   const milestones = items.filter((task) => task.dueDate !== null).sort(byDue);
   const pages = (notes.data ?? []).filter(
     (note) => note.folder === project.name,
