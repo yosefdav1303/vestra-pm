@@ -236,7 +236,7 @@ export function NotesPage() {
     setDraft({
       ...blankNote(
         parentNote ? parentNote.id : null,
-        template?.folder ?? parentNote?.folder,
+        template?.folder ?? (params.get("folder") || parentNote?.folder),
       ),
       title: template?.name ?? "",
       tags: template?.tags ?? "",

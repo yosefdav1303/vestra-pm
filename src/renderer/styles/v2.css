@@ -1639,7 +1639,7 @@ html .stage {
 @layer components {
   .proj-grid {
     display: grid;
-    grid-template-columns: 1fr 380px;
+    grid-template-columns: 1fr;
     gap: 14px;
     flex: 1;
     min-height: 0;
@@ -1650,7 +1650,7 @@ html .stage {
   }
   .proj-cards {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
     gap: 12px;
     align-content: start;
   }
@@ -1659,7 +1659,7 @@ html .stage {
     text-align: left;
     font: inherit;
     color: inherit;
-    cursor: default;
+    cursor: pointer;
     min-height: 118px;
   }
   .proj-card.on {
@@ -3488,4 +3488,103 @@ html.win-frameless.win-max #root {
 .seg-i.on {
   background: var(--sec);
   color: var(--fg);
+}
+
+/* Halaman satu project */
+.proj-card:hover {
+  border-color: oklch(var(--tint) / 30%);
+}
+.proj-foot {
+  font-size: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--bd);
+}
+.proj-foot svg {
+  width: 13px;
+  height: 13px;
+}
+.pw {
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+}
+.pw-head {
+  align-items: center;
+}
+.pw-title {
+  gap: 2px;
+  min-width: 0;
+}
+.pw-title input {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  width: 100%;
+  font-family: inherit;
+  outline: none;
+}
+.pw-title input.h1 {
+  font-size: 22px;
+  color: var(--fg);
+}
+.pw-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  gap: 12px;
+  padding-bottom: 16px;
+}
+.pw-kpi {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.pw-kpi .card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  font-size: 12.5px;
+}
+.pw-kpi b {
+  font-size: 24px;
+  line-height: 1.15;
+}
+.pw-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.pw-grid > .col {
+  gap: 12px;
+  min-width: 0;
+}
+.pw-add {
+  gap: 8px;
+  padding-top: 6px;
+}
+.pw-add > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--mut);
+}
+.pw-add input:not([type="date"]) {
+  border: 0;
+  background: transparent;
+  outline: none;
+  min-width: 0;
+}
+.pw-table {
+  overflow: hidden;
+}
+.pw-table tbody tr {
+  cursor: pointer;
+}
+.pw-table td {
+  white-space: nowrap;
+}
+.pw-addrow {
+  padding: 6px 14px 10px;
+  border-top: 1px solid var(--bd);
 }
