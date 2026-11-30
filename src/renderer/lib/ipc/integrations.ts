@@ -97,6 +97,31 @@ export function systemStatus(): Promise<SystemStatus> {
   );
 }
 
+/* ----------------------------------------------------------------- weather */
+
+export const weatherSchema = z.object({
+  city: z.string(),
+  country: z.string(),
+  temperature: z.number(),
+  feels_like: z.number(),
+  humidity: z.number(),
+  wind: z.number(),
+  code: z.number(),
+  is_day: z.boolean(),
+  high: z.number().nullable(),
+  low: z.number().nullable(),
+});
+export type Weather = z.infer<typeof weatherSchema>;
+
+/** Cuaca saat ini dari Open-Meteo. `null` berarti kotanya tidak ditemukan. */
+export function fetchWeather(city: string): Promise<Weather | null> {
+  return callParsed(
+    "fetch_weather",
+    (value) => weatherSchema.nullable().parse(value),
+    { city },
+  );
+}
+
 /* ------------------------------------------------------------------ lyrics */
 
 export const lyricLineSchema = z.object({

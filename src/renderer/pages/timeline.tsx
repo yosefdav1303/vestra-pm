@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { type CSSProperties, type FormEvent, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useProjects } from "@/renderer/hooks/use-projects";
@@ -338,7 +339,7 @@ export function TimelinePage() {
 
       {adding ? (
         <form className="row tl-add" onSubmit={add}>
-          <select
+          <Pick
             aria-label={t("Type")}
             value={form.kind}
             onChange={(event) =>
@@ -350,7 +351,7 @@ export function TimelinePage() {
           >
             <option value="task">{t("Task with a due date")}</option>
             <option value="sprint">Sprint</option>
-          </select>
+          </Pick>
           <input
             className="grow"
             // biome-ignore lint/a11y/noAutofocus: the form opens on request
@@ -364,7 +365,7 @@ export function TimelinePage() {
               setForm({ ...form, title: event.target.value })
             }
           />
-          <select
+          <Pick
             aria-label="Project"
             value={form.projectId}
             onChange={(event) =>
@@ -379,7 +380,7 @@ export function TimelinePage() {
                   {project.name}
                 </option>
               ))}
-          </select>
+          </Pick>
           <input
             type="date"
             aria-label={form.kind === "task" ? t("Due date") : t("Start date")}

@@ -1,16 +1,20 @@
 import {
+  Bell,
   ChevronLeft,
   ChevronRight,
   GripVertical,
   ListFilter,
+  Trash2,
 } from "lucide-react";
-import { type DragEvent, useMemo, useState } from "react";
+import { type DragEvent, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { Cb, STATUS_TONE } from "@/renderer/components/app/v2";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import {
+  useCreateTask,
   useSetTaskStatus,
   useTasks,
   useUpdateTask,
@@ -18,6 +22,12 @@ import {
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayKey, dayStart, monthGrid } from "@/renderer/lib/planning";
+import {
+  loadReminders,
+  REMINDERS_KEY,
+  type Reminder,
+  reminderAt,
+} from "@/renderer/lib/reminders";
 import { taskUpdateInput } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 import { taskCode } from "./tasks";
@@ -43,6 +53,34 @@ export function CalendarPage() {
   const projects = useProjects();
   const updateTask = useUpdateTask();
   const setStatus = useSetTaskStatus();
+  const createTask = useCreateTask();
+
+  // Pengingat dibagi dengan Notch lewat localStorage.
+  const [reminders, setReminders] = useState<Reminder[]>(loadReminders);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === REMINDERS_KEY) setReminders(loadReminders());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  const saveReminders = (change: (list: Reminder[]) => Reminder[]) => {
+    // Baca ulang dulu supaya tambahan dari Notch tidak tertimpa.
+    const next = change(loadReminders());
+    try {
+      localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
+      setReminders(next);
+      return true;
+    } catch {
+      toast.error(t("The reminder could not be saved."));
+      return false;
+    }
+  };
+  const [add, setAdd] = useState<{
+    kind: "task" | "reminder";
+    text: string;
+    time: string;
+  }>({ kind: "task", text: "", time: "09:00" });
 
   const now = new Date();
   const todayKey = dayKey(dayStart(now));
@@ -188,6 +226,56 @@ export function CalendarPage() {
     new Date(`${selected}T00:00:00`).getTime() / 1000,
   );
   const dayEntries = entries(selected);
+  const remindersByDay = new Map<string, Reminder[]>();
+  for (const reminder of reminders) {
+    if (reminder.at === undefined) continue;
+    const key = dayKey(Math.floor(reminder.at / 1000));
+    remindersByDay.set(key, [...(remindersByDay.get(key) ?? []), reminder]);
+  }
+  const dayReminders = (remindersByDay.get(selected) ?? []).sort(
+    (a, b) => (a.at ?? 0) - (b.at ?? 0),
+  );
+  const clock = (at: number) =>
+    new Date(at).toLocaleTimeString(dateLocale(), {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  const submitAdd = () => {
+    const text = add.text.trim();
+    if (!text) return;
+    if (add.kind === "reminder") {
+      const at = reminderAt(selected, add.time);
+      if (at === undefined) {
+        toast.error(t("Choose a time for the reminder."));
+        return;
+      }
+      if (saveReminders((list) => [{ id: Date.now(), text, at }, ...list])) {
+        setAdd({ ...add, text: "" });
+        toast.success(t("Reminder set for {0}", clock(at)));
+      }
+      return;
+    }
+    createTask.mutate(
+      {
+        title: text,
+        description: "",
+        priority: "medium",
+        projectId: null,
+        sprintId: null,
+      },
+      {
+        onSuccess: (task) => {
+          setAdd({ ...add, text: "" });
+          updateTask.mutate({
+            id: task.id,
+            input: taskUpdateInput(task, {
+              dueDate: selectedUnix + DAY_SECS / 2,
+            }),
+          });
+        },
+      },
+    );
+  };
   const filterLabel =
     [show.task && "Task", show.sprint && "Sprint"]
       .filter(Boolean)
@@ -400,6 +488,14 @@ export function CalendarPage() {
                       +{list.length - max} {t("more")}
                     </div>
                   ) : null}
+                  {(remindersByDay.get(cell.key) ?? [])
+                    .slice(0, 1)
+                    .map((item) => (
+                      <div key={item.id} className="cal-ev cal-rem trunc">
+                        <Bell />
+                        {clock(item.at ?? 0)} {item.text}
+                      </div>
+                    ))}
                 </div>
               );
             })}
@@ -409,6 +505,88 @@ export function CalendarPage() {
 
       <aside className="cal-side col">
         <div className="eyebrow">{selectedLabel}</div>
+        <form
+          className="card col cal-add"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submitAdd();
+          }}
+        >
+          <div className="row" style={{ gap: 5 }}>
+            {(
+              [
+                ["task", t("Task")],
+                ["reminder", t("Reminder")],
+              ] as const
+            ).map(([kind, label]) => (
+              <button
+                key={kind}
+                type="button"
+                className={cn("chip sq", add.kind === kind && "pick")}
+                aria-pressed={add.kind === kind}
+                onClick={() => setAdd({ ...add, kind })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <input
+            className="inp"
+            aria-label={t("Add to this date")}
+            placeholder={
+              add.kind === "task"
+                ? t("New task due on this date")
+                : t("Remind me to…")
+            }
+            maxLength={200}
+            value={add.text}
+            onChange={(event) => setAdd({ ...add, text: event.target.value })}
+          />
+          <div className="row" style={{ gap: 8 }}>
+            {add.kind === "reminder" ? (
+              <input
+                className="inp cal-time"
+                type="time"
+                required
+                aria-label={t("Time")}
+                value={add.time}
+                onChange={(event) =>
+                  setAdd({ ...add, time: event.target.value })
+                }
+              />
+            ) : null}
+            <button
+              type="submit"
+              className="btn p sm sp"
+              disabled={!add.text.trim() || createTask.isPending}
+            >
+              {t("Add")}
+            </button>
+          </div>
+        </form>
+        {dayReminders.length > 0 ? (
+          <div className="col" style={{ gap: 6, marginTop: 10 }}>
+            {dayReminders.map((reminder) => (
+              <div key={reminder.id} className="card row cal-item">
+                <Bell className="mut" />
+                <b className="cal-rem-time">{clock(reminder.at ?? 0)}</b>
+                <span className="trunc grow">{reminder.text}</span>
+                <button
+                  type="button"
+                  className="ib"
+                  aria-label={t("Delete reminder {0}", reminder.text)}
+                  onClick={() =>
+                    saveReminders((list) =>
+                      list.filter((item) => item.id !== reminder.id),
+                    )
+                  }
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <div className="col" style={{ gap: 6, marginTop: 10 }}>
           {dayEntries.length === 0 ? (
             <p className="note">{t("Nothing scheduled on this date.")}</p>
@@ -485,7 +663,7 @@ export function CalendarPage() {
         </div>
         <div className="note" style={{ marginTop: "auto", paddingTop: 10 }}>
           {t(
-            "The calendar only reads local data: task due dates and sprint ranges.",
+            "The calendar shows local data: task due dates, sprint ranges, and reminders.",
           )}
         </div>
       </aside>

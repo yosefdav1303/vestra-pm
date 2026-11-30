@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { cursorPosition } from "@tauri-apps/api/window";
 import {
   AppWindow,
@@ -10,12 +10,20 @@ import {
   Bell,
   CalendarDays,
   ChevronUp,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
+  CloudSun,
   Disc3,
   FileText,
   Gauge,
   Headphones,
   Image as ImageIcon,
   ListTodo,
+  Moon,
   Music4,
   Pause,
   Play,
@@ -28,8 +36,12 @@ import {
   SkipForward,
   SquareCheck,
   Sun,
+  SunDim,
   Timer,
   Trash2,
+  Volume1,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -41,8 +53,12 @@ import {
   useTasks,
 } from "@/renderer/hooks/use-tasks";
 import { dateLocale, days, LANG_KEY, t } from "@/renderer/lib/i18n";
-import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
-import { fetchLyrics, systemStatus } from "@/renderer/lib/ipc/integrations";
+import type { MediaInfo, Weather } from "@/renderer/lib/ipc/integrations";
+import {
+  fetchLyrics,
+  fetchWeather,
+  systemStatus,
+} from "@/renderer/lib/ipc/integrations";
 import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import {
@@ -51,6 +67,7 @@ import {
   NOTCH_TABS,
   type PillState,
   pillState,
+  saveNotchSettings,
 } from "@/renderer/lib/notch-settings";
 import {
   bucketTasks,
@@ -66,6 +83,7 @@ import {
   SNOOZE_MS,
 } from "@/renderer/lib/reminders";
 import { cn } from "@/renderer/lib/utils";
+import { levelPercent, weatherLook } from "@/renderer/lib/weather";
 import {
   focusDisplay,
   focusRemaining,
@@ -159,6 +177,28 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
 
+const WEATHER_ICONS = {
+  clear: Sun,
+  night: Moon,
+  partly: CloudSun,
+  cloud: Cloud,
+  fog: CloudFog,
+  drizzle: CloudDrizzle,
+  rain: CloudRain,
+  snow: CloudSnow,
+  storm: CloudLightning,
+} as const;
+const WEATHER_REFRESH_MS = 15 * 60_000;
+const HUD_MS = 1_800;
+const HUD_WIDTH = 250;
+const IDLE_WEATHER_WIDTH = 204;
+
+type LevelHud = {
+  kind: "volume" | "brightness";
+  value: number;
+  muted: boolean;
+};
+
 const PILL_TASK_MS = 5_000;
 const PILL_CLOCK_MS = 30_000;
 
@@ -223,6 +263,61 @@ function NotchApp() {
   const [captured, setCaptured] = useState<Captured[]>([]);
   const [agendaDay, setAgendaDay] = useState<number | null>(null);
   const notes = useNotes();
+
+  // Cuaca: diambil saat kota diatur, lalu disegarkan tiap 15 menit.
+  const [weather, setWeather] = useState<Weather | null>(null);
+  const [weatherState, setWeatherState] = useState<
+    "off" | "loading" | "ok" | "missing" | "error"
+  >("off");
+  const [cityDraft, setCityDraft] = useState("");
+  const city = settings.weatherCity;
+  useEffect(() => {
+    if (!city) {
+      setWeather(null);
+      setWeatherState("off");
+      return;
+    }
+    let cancelled = false;
+    setWeather(null);
+    setWeatherState("loading");
+    const load = () =>
+      fetchWeather(city)
+        .then((value) => {
+          if (cancelled) return;
+          setWeather(value);
+          setWeatherState(value ? "ok" : "missing");
+        })
+        .catch(() => {
+          // Gagal segarkan: data terakhir tetap ditampilkan.
+          if (!cancelled)
+            setWeatherState((state) => (state === "ok" ? "ok" : "error"));
+        });
+    void load();
+    const timer = window.setInterval(load, WEATHER_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [city]);
+
+  // Volume atau kecerahan berubah: tampilkan animasinya sebentar di Notch.
+  const [hud, setHud] = useState<LevelHud | null>(null);
+  useEffect(() => {
+    let timer = 0;
+    const stop = listen<LevelHud>("vestra:system-level", (event) => {
+      const { kind, value, muted } = event.payload;
+      if (kind !== "volume" && kind !== "brightness") return;
+      setHud({ kind, value: levelPercent(value), muted: Boolean(muted) });
+      setTucked(false);
+      setDodged(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setHud(null), HUD_MS);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      void stop.then((off) => off()).catch(() => undefined);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -368,7 +463,11 @@ function NotchApp() {
     : rotates && clockTurn
       ? pillState({ ...pillInput, overdue: 0, dueToday: 0 })
       : livePill;
-  const pillWidth = PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width;
+  const pillWidth = hud
+    ? HUD_WIDTH
+    : pill.kind === "idle" && weather
+      ? IDLE_WEATHER_WIDTH
+      : (PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width);
   // Pulau melayang butuh jarak dari tepi atas layar.
   const gap = settings.style === "bar" ? 0 : ISLAND_GAP;
 
@@ -772,6 +871,92 @@ function NotchApp() {
     </div>
   );
 
+  const look = weather ? weatherLook(weather.code, weather.is_day) : null;
+  const WeatherIcon = look ? WEATHER_ICONS[look.icon] : null;
+  const saveCity = () => {
+    const next = { ...settings, weatherCity: cityDraft.trim() };
+    setSettings(next);
+    try {
+      saveNotchSettings(next);
+    } catch {
+      // Berlaku sampai Notch dimuat ulang.
+    }
+  };
+  const weatherView =
+    weather && look && WeatherIcon ? (
+      <div className="np-wx" data-wx={look.icon}>
+        <span className="np-wx-ic">
+          <WeatherIcon />
+        </span>
+        <b>{Math.round(weather.temperature)}°</b>
+        <div className="grow">
+          <span className="trunc">
+            {look.label} · {weather.city}
+          </span>
+          <small className="trunc">
+            {t("Feels {0}°", Math.round(weather.feels_like))}
+            {weather.high !== null && weather.low !== null
+              ? ` · ${t("H {0}° L {1}°", Math.round(weather.high), Math.round(weather.low))}`
+              : ""}
+            {` · ${t("Humidity {0}%", Math.round(weather.humidity))}`}
+          </small>
+        </div>
+      </div>
+    ) : weatherState === "loading" ? (
+      <div className="np-wx sm2">{t("Loading weather…")}</div>
+    ) : (
+      <form
+        className="np-wx np-wx-set"
+        onSubmit={(event) => {
+          event.preventDefault();
+          saveCity();
+        }}
+      >
+        <CloudSun />
+        <input
+          aria-label={t("Weather city")}
+          placeholder={
+            weatherState === "missing"
+              ? t("City not found, try another")
+              : weatherState === "error"
+                ? t("Weather unavailable, check the connection")
+                : t("Your city for weather, e.g. Jakarta")
+          }
+          maxLength={60}
+          value={cityDraft}
+          onChange={(event) => setCityDraft(event.target.value)}
+        />
+        <button type="submit" disabled={!cityDraft.trim()}>
+          {t("Save")}
+        </button>
+      </form>
+    );
+  const HudIcon = !hud
+    ? null
+    : hud.kind === "brightness"
+      ? hud.value < 40
+        ? SunDim
+        : Sun
+      : hud.muted || hud.value === 0
+        ? VolumeX
+        : hud.value < 50
+          ? Volume1
+          : Volume2;
+  const hudView =
+    hud && HudIcon ? (
+      <span className="np-level" data-level={hud.kind}>
+        {/* key: ikon berdenyut ulang setiap nilainya berubah. */}
+        <span className="np-level-ic" key={`${hud.value}-${hud.muted}`}>
+          <HudIcon />
+        </span>
+        <small>{hud.kind === "volume" ? t("Volume") : t("Brightness")}</small>
+        <span className="np-level-bar">
+          <i style={{ width: `${hud.muted ? 0 : hud.value}%` }} />
+        </span>
+        <b>{hud.muted ? t("Muted") : `${hud.value}%`}</b>
+      </span>
+    ) : null;
+
   return (
     // Hover adalah interaksi utama notch; seluruh kontrol di dalamnya sudah
     // button/input sungguhan dengan gaya fokus sendiri.
@@ -847,9 +1032,11 @@ function NotchApp() {
             </span>
           </div>
 
+          {hud ? <div className="np-hud">{hudView}</div> : null}
           <div className="np-body">
             {page === 0 ? (
               <>
+                {weatherView}
                 <div className="np-tiles">
                   <div className={cn(buckets.overdue.length > 0 && "r")}>
                     <b>{buckets.overdue.length}</b>
@@ -1699,11 +1886,13 @@ function NotchApp() {
           type="button"
           className="pill notch-pill"
           hidden={tucked || dodged}
-          data-pill={pill.kind}
+          data-pill={hud ? "level" : pill.kind}
           title={pill.kind === "idle" ? t("Open notch") : pill.text}
           onClick={() => setExpanded(true)}
         >
-          {pill.kind === "overdue" ? (
+          {hud ? (
+            hudView
+          ) : pill.kind === "overdue" ? (
             <>
               <i className="dot r" />
               <span>
@@ -1766,6 +1955,12 @@ function NotchApp() {
                   weekday: "short",
                 })}
               </small>
+              {weather && WeatherIcon ? (
+                <small className="row np-wx-mini">
+                  <WeatherIcon />
+                  {Math.round(weather.temperature)}°
+                </small>
+              ) : null}
             </>
           )}
         </button>

@@ -21,3 +21,23 @@ export function parseReminder(
 
 export const isDue = (reminder: Reminder, now: number): boolean =>
   reminder.at !== undefined && reminder.at <= now;
+
+export const REMINDERS_KEY = "vestra-notch-reminders";
+
+/** Daftar pengingat bersama (Notch, Home, Calendar) di localStorage. */
+export function loadReminders(): Reminder[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(REMINDERS_KEY) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Waktu pengingat dari tanggal "YYYY-MM-DD" dan jam "HH:MM" lokal. */
+export function reminderAt(day: string, time: string): number | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}$/.test(time))
+    return undefined;
+  const at = new Date(`${day}T${time}:00`).getTime();
+  return Number.isFinite(at) ? at : undefined;
+}

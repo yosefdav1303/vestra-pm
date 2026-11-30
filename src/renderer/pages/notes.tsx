@@ -8,6 +8,7 @@ import {
   Hash,
   LayoutTemplate,
   Loader2,
+  PanelRight,
   Plus,
   Search,
   SquareCheckBig,
@@ -18,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { BlockEditor } from "@/renderer/components/app/block-editor";
+import { Pick } from "@/renderer/components/app/pick";
 import { Crumbs, TopActions } from "@/renderer/components/app/topbar";
 import {
   useArchiveNote,
@@ -114,6 +116,10 @@ function formatClock(date: Date): string {
   ).padStart(2, "0")}`;
 }
 
+// Kunci baru: pilihan lama direset supaya semua mulai dari font bawaan.
+const FONT_KEY = "vestra.notes.font2";
+const SIDE_KEY = "vestra.notes.side";
+
 export function NotesPage() {
   const notes = useNotes();
   const createNote = useCreateNote();
@@ -125,9 +131,26 @@ export function NotesPage() {
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const [showSide, setShowSide] = useState(() => {
+    try {
+      return localStorage.getItem(SIDE_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  // Klik daftar isi: gulir ke heading itu (-1 = judul halaman).
+  const jumpTo = (order: number) => {
+    const target =
+      order < 0
+        ? document.querySelector<HTMLElement>(".doc-title")
+        : document.querySelectorAll<HTMLElement>(
+            ".doc-body .be-h1, .doc-body .be-h2, .doc-body .be-h3",
+          )[order];
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   const [font, setFont] = useState(() => {
     try {
-      return localStorage.getItem("vestra.notes.font") ?? "default";
+      return localStorage.getItem(FONT_KEY) ?? "default";
     } catch {
       return "default";
     }
@@ -710,7 +733,7 @@ export function NotesPage() {
         : t("Saved automatically");
 
   return (
-    <div className="notes">
+    <div className={showSide ? "notes" : "notes no-side"}>
       <Crumbs
         items={[
           ...breadcrumb.map((note) => ({
@@ -722,7 +745,25 @@ export function NotesPage() {
       />
       <TopActions>
         <span className="note">{status}</span>
-        <select
+        <button
+          type="button"
+          className="ib"
+          title={showSide ? t("Hide page panel") : t("Show page panel")}
+          aria-label={showSide ? t("Hide page panel") : t("Show page panel")}
+          aria-pressed={showSide}
+          onClick={() => {
+            const next = !showSide;
+            setShowSide(next);
+            try {
+              localStorage.setItem(SIDE_KEY, next ? "1" : "0");
+            } catch {
+              // Berlaku untuk sesi ini saja.
+            }
+          }}
+        >
+          <PanelRight />
+        </button>
+        <Pick
           className="font-pick"
           aria-label={t("Font")}
           title={t("Font for notes")}
@@ -730,7 +771,7 @@ export function NotesPage() {
           onChange={(event) => {
             setFont(event.target.value);
             try {
-              localStorage.setItem("vestra.notes.font", event.target.value);
+              localStorage.setItem(FONT_KEY, event.target.value);
             } catch {
               // Pilihan tetap berlaku untuk sesi ini.
             }
@@ -739,7 +780,7 @@ export function NotesPage() {
           <option value="default">{t("Default font")}</option>
           <option value="serif">Serif</option>
           <option value="mono">Mono</option>
-        </select>
+        </Pick>
         {draft.id ? (
           <>
             <button
@@ -867,7 +908,7 @@ export function NotesPage() {
               </span>
               <span>
                 <span className="chip sq sel-wrap">
-                  <select
+                  <Pick
                     aria-label="Folder"
                     value={draft.folder || "Inbox"}
                     onChange={(event) =>
@@ -882,7 +923,7 @@ export function NotesPage() {
                     {folders.includes(draft.folder || "Inbox") ? null : (
                       <option value={draft.folder}>{draft.folder}</option>
                     )}
-                  </select>
+                  </Pick>
                 </span>
               </span>
             </div>
@@ -893,7 +934,7 @@ export function NotesPage() {
               </span>
               <span>
                 <span className="chip sq sel-wrap">
-                  <select
+                  <Pick
                     aria-label={t("Inside")}
                     value={
                       draft.parentId !== null &&
@@ -918,7 +959,7 @@ export function NotesPage() {
                         {`${"— ".repeat(Math.min(depth, 4))}${note.title}`}
                       </option>
                     ))}
-                  </select>
+                  </Pick>
                 </span>
               </span>
             </div>
@@ -988,81 +1029,96 @@ export function NotesPage() {
         </div>
       </div>
 
-      <aside className="notes-side col">
-        <div className="eyebrow" style={{ marginBottom: 8 }}>
-          {t("Contents")}
-        </div>
-        <div className="lr hv toc">{draft.title.trim() || t("Untitled")}</div>
-        {headings.map((heading) => (
-          <div
-            key={heading.index}
-            className="lr mut toc"
-            style={{ paddingLeft: 10 + heading.level * 12 }}
-          >
-            <span className="trunc">{heading.text}</span>
+      {showSide ? (
+        <aside className="notes-side col">
+          <div className="eyebrow" style={{ marginBottom: 8 }}>
+            {t("Contents")}
           </div>
-        ))}
-
-        {children.length > 0 ? (
-          <>
-            <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-              {t("Subpages ·")} {children.length}
-            </div>
-            {children.map((note) => (
-              <button
-                key={note.id}
-                type="button"
-                className="lr act bl"
-                onClick={() => select(note)}
-              >
-                <span className="pg-ic">
-                  <FileText />
-                </span>
-                <span className="trunc">{note.title}</span>
-              </button>
-            ))}
-          </>
-        ) : null}
-
-        <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-          Backlink · {backlinks.length}
-        </div>
-        {backlinks.length === 0 ? (
-          <div className="note">{t("No pages link here yet.")}</div>
-        ) : null}
-        {backlinks.map((note) => (
           <button
-            key={note.id}
             type="button"
-            className="lr act bl"
-            onClick={() => select(note)}
+            className="lr hv toc"
+            onClick={() => jumpTo(-1)}
           >
-            <span className="pg-ic">
-              <FileText />
-            </span>
-            <span className="trunc">{note.title}</span>
+            <span className="trunc">{draft.title.trim() || t("Untitled")}</span>
           </button>
-        ))}
+          {headings.map((heading, order) => (
+            <button
+              type="button"
+              key={heading.index}
+              className="lr mut toc"
+              style={{ paddingLeft: 10 + heading.level * 12 }}
+              onClick={() => jumpTo(order)}
+            >
+              <span className="trunc">{heading.text}</span>
+            </button>
+          ))}
+          {headings.length === 0 ? (
+            <div className="note">
+              {t("Headings you add with / appear here.")}
+            </div>
+          ) : null}
 
-        <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-          {t("To-dos on this page ·")} {todos.total}
-        </div>
-        <div className="row" style={{ marginBottom: 6 }}>
-          <span className="mut">
-            {todos.done} {t("of")} {todos.total} {t("done")}
-          </span>
-          <b className="sp">{todoPercent}%</b>
-        </div>
-        <div className="bar g">
-          <i style={{ width: `${todoPercent}%` }} />
-        </div>
+          {children.length > 0 ? (
+            <>
+              <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+                {t("Subpages ·")} {children.length}
+              </div>
+              {children.map((note) => (
+                <button
+                  key={note.id}
+                  type="button"
+                  className="lr act bl"
+                  onClick={() => select(note)}
+                >
+                  <span className="pg-ic">
+                    <FileText />
+                  </span>
+                  <span className="trunc">{note.title}</span>
+                </button>
+              ))}
+            </>
+          ) : null}
 
-        <div className="note" style={{ marginTop: "auto" }}>
-          {t("Type", "verb")} <span className="kbd">/</span> {t("for blocks,")}{" "}
-          <span className="kbd">[[</span> {t("for links,")}{" "}
-          <span className="kbd">Ctrl S</span> {t("to save.")}
-        </div>
-      </aside>
+          <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+            Backlink · {backlinks.length}
+          </div>
+          {backlinks.length === 0 ? (
+            <div className="note">{t("No pages link here yet.")}</div>
+          ) : null}
+          {backlinks.map((note) => (
+            <button
+              key={note.id}
+              type="button"
+              className="lr act bl"
+              onClick={() => select(note)}
+            >
+              <span className="pg-ic">
+                <FileText />
+              </span>
+              <span className="trunc">{note.title}</span>
+            </button>
+          ))}
+
+          <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+            {t("To-dos on this page ·")} {todos.total}
+          </div>
+          <div className="row" style={{ marginBottom: 6 }}>
+            <span className="mut">
+              {todos.done} {t("of")} {todos.total} {t("done")}
+            </span>
+            <b className="sp">{todoPercent}%</b>
+          </div>
+          <div className="bar g">
+            <i style={{ width: `${todoPercent}%` }} />
+          </div>
+
+          <div className="note" style={{ marginTop: "auto" }}>
+            {t("Type", "verb")} <span className="kbd">/</span>{" "}
+            {t("for blocks,")} <span className="kbd">[[</span> {t("for links,")}{" "}
+            <span className="kbd">Ctrl S</span> {t("to save.")}
+          </div>
+        </aside>
+      ) : null}
     </div>
   );
 }

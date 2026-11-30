@@ -2404,6 +2404,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         updater::download_update,
         updater::launch_update,
         integrations::fetch_lyrics,
+        integrations::fetch_weather,
         resize_notch,
         system::system_status
     ])
@@ -2426,6 +2427,7 @@ pub fn run() {
         .setup(|app| {
             create_notch_window(app.handle())?;
             autostart::enable_once(app.handle());
+            system::watch_levels(app.handle().clone());
             if let Some(window) = app.get_webview_window("main") {
                 let _ = fit_and_center(&window);
                 // Saat dijalankan Windows ketika login, hanya Notch yang tampil.

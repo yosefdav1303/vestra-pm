@@ -1,6 +1,6 @@
 [package]
 name = "vestra"
-version = "0.3.3"
+version = "0.3.4"
 description = "Vestra local-first productivity workspace"
 authors = ["Vestra"]
 edition = "2021"
@@ -30,8 +30,14 @@ windows = { version = "0.61", features = [
   "Foundation",
   "Media_Control",
   "Media_Devices",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
   "Win32_System_Power",
 ] }
+wmi = "0.18"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

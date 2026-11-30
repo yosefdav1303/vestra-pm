@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { Due, PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
@@ -508,7 +509,7 @@ export function TasksPage() {
                                     STATUS_TONE[task.status],
                                   )}
                                 />
-                                <select
+                                <Pick
                                   aria-label={t("Status {0}", task.title)}
                                   value={task.status}
                                   onChange={(event) =>
@@ -529,7 +530,7 @@ export function TasksPage() {
                                         {STATUS_LABEL[item]}
                                       </option>
                                     ))}
-                                </select>
+                                </Pick>
                               </span>
                             </td>
                           ) : null}
@@ -654,7 +655,7 @@ export function TasksPage() {
             <span>
               {picked.length} {t("selected")}
             </span>
-            <select
+            <Pick
               className="btn sm"
               aria-label={t("Change status")}
               value=""
@@ -668,8 +669,8 @@ export function TasksPage() {
                   {STATUS_LABEL[status]}
                 </option>
               ))}
-            </select>
-            <select
+            </Pick>
+            <Pick
               className="btn sm"
               aria-label={t("Move sprint")}
               value=""
@@ -684,7 +685,7 @@ export function TasksPage() {
                   {sprint.name}
                 </option>
               ))}
-            </select>
+            </Pick>
             <button type="button" className="btn sm" onClick={bulkArchive}>
               {t("Archive")}
             </button>

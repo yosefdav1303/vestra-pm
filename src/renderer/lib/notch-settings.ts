@@ -21,6 +21,8 @@ export type NotchSettings = {
   /** Bentuk notch: menempel di tepi atas, pulau melayang, atau pulau kaca. */
   style: NotchStyle;
   behavior: NotchBehavior;
+  /** Kota untuk cuaca di Notch; kosong berarti cuaca dimatikan. */
+  weatherCity: string;
 };
 
 /**
@@ -44,6 +46,7 @@ export const DEFAULT_NOTCH_SETTINGS: NotchSettings = {
   pillLyrics: true,
   style: "bar",
   behavior: "dodge",
+  weatherCity: "",
 };
 
 export function parseNotchSettings(raw: string | null): NotchSettings {
@@ -76,6 +79,10 @@ export function parseNotchSettings(raw: string | null): NotchSettings {
           value.autoHide === false
           ? "always"
           : "dodge",
+      weatherCity:
+        typeof value.weatherCity === "string"
+          ? value.weatherCity.trim().slice(0, 60)
+          : "",
     };
   } catch {
     return { ...DEFAULT_NOTCH_SETTINGS };

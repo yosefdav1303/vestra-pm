@@ -10,6 +10,7 @@ import {
   User,
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
+import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
@@ -346,7 +347,7 @@ export function ScrumPage() {
       <div className="row" style={{ alignItems: "flex-start" }}>
         <div>
           <div className="row">
-            <select
+            <Pick
               className="h1 sprint-pick"
               aria-label={t("Choose sprint")}
               value={sprint?.id ?? ""}
@@ -360,7 +361,7 @@ export function ScrumPage() {
                   {item.name}
                 </option>
               ))}
-            </select>
+            </Pick>
             {sprint ? (
               <span className={cn("chip", sprint.status === "active" && "g")}>
                 {sprint.status === "active" ? t("active") : sprint.status}
@@ -472,7 +473,7 @@ export function ScrumPage() {
         <span className="sp row" style={{ paddingBottom: 5 }}>
           <span className="btn sm sel-wrap">
             <User />
-            <select
+            <Pick
               aria-label={t("Filter by owner")}
               value={owner}
               onChange={(event) => setOwner(event.target.value)}
@@ -483,11 +484,11 @@ export function ScrumPage() {
                   {name}
                 </option>
               ))}
-            </select>
+            </Pick>
           </span>
           <span className="btn sm sel-wrap">
             <Briefcase />
-            <select
+            <Pick
               aria-label={t("Filter by project")}
               value={project}
               onChange={(event) => setProject(event.target.value)}
@@ -498,7 +499,7 @@ export function ScrumPage() {
                   {item.name}
                 </option>
               ))}
-            </select>
+            </Pick>
           </span>
           <button
             type="button"

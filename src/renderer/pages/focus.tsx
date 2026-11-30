@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Pause, Play, RotateCcw, SkipForward, SquareCheck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Pick } from "@/renderer/components/app/pick";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useFocusSessions } from "@/renderer/hooks/use-focus-sessions";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
@@ -50,15 +51,40 @@ export function FocusPage() {
         ? Math.min(240, Math.max(1, value))
         : fallback;
     };
-    const minutes = clamp(custom.focus, Math.round(focus.focusSeconds / 60));
-    const rest = clamp(custom.rest, Math.round(focus.breakSeconds / 60));
+    const shownFocus = Math.round(focus.focusSeconds / 60);
+    const shownRest = Math.round(focus.breakSeconds / 60);
+    const minutes = clamp(custom.focus, shownFocus);
+    const rest = clamp(custom.rest, shownRest);
     setCustom({ focus: String(minutes), rest: String(rest) });
-    if (
-      minutes * 60 !== focus.focusSeconds ||
-      rest * 60 !== focus.breakSeconds
-    ) {
-      focus.setPreset(minutes, rest);
+    // Kolom yang tidak diubah mempertahankan detik yang diatur lewat lingkaran.
+    if (minutes !== shownFocus || rest !== shownRest) {
+      focus.setPreset(
+        minutes === shownFocus ? focus.focusSeconds / 60 : minutes,
+        rest === shownRest ? focus.breakSeconds / 60 : rest,
+      );
     }
+  };
+  // Lingkaran menerima "25", "25:30", atau "1:05:00" (jam:menit:detik).
+  const [timeText, setTimeText] = useState("");
+  const applyTime = () => {
+    const parts = timeText
+      .trim()
+      .split(":")
+      .map((part) => Number(part));
+    if (
+      parts.length === 0 ||
+      parts.length > 3 ||
+      parts.some((part) => !Number.isFinite(part) || part < 0)
+    )
+      return;
+    const total =
+      parts.length === 1
+        ? parts[0] * 60
+        : parts.reduce((sum, part) => sum * 60 + part, 0);
+    const clamped = Math.min(240 * 60, Math.max(5, Math.round(total)));
+    if (focus.phase === "focus")
+      focus.setPreset(clamped / 60, focus.breakSeconds / 60);
+    else focus.setPreset(focus.focusSeconds / 60, clamped / 60);
   };
   const sessions = useFocusSessions();
   const tasks = useTasks();
@@ -152,55 +178,48 @@ export function FocusPage() {
             {editingTime ? (
               <input
                 className="display focus-time focus-edit"
-                type="number"
-                min={1}
-                max={240}
+                type="text"
+                inputMode="numeric"
                 // biome-ignore lint/a11y/noAutofocus: opens on click
                 autoFocus
-                aria-label={t("Minutes for this session")}
-                value={focus.phase === "focus" ? custom.focus : custom.rest}
+                aria-label={t("Time for this session, minutes:seconds")}
+                value={timeText}
+                onFocus={(event) => event.currentTarget.select()}
                 onChange={(event) =>
-                  setCustom(
-                    focus.phase === "focus"
-                      ? { ...custom, focus: event.target.value }
-                      : { ...custom, rest: event.target.value },
-                  )
+                  setTimeText(event.target.value.replace(/[^0-9:]/g, ""))
                 }
                 onBlur={() => {
-                  applyCustom();
+                  applyTime();
                   setEditingTime(false);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") event.currentTarget.blur();
-                  if (event.key === "Escape") {
-                    setCustom({
-                      focus: String(Math.round(focus.focusSeconds / 60)),
-                      rest: String(Math.round(focus.breakSeconds / 60)),
-                    });
-                    setEditingTime(false);
-                  }
+                  if (event.key === "Escape") setEditingTime(false);
                 }}
               />
             ) : (
               <button
                 type="button"
                 className="display focus-time"
-                title={t("Click to set the minutes")}
-                onClick={() => setEditingTime(true)}
+                title={t("Click to set the time")}
+                onClick={() => {
+                  setTimeText(formatTimer(total));
+                  setEditingTime(true);
+                }}
               >
                 {formatTimer(shown)}
               </button>
             )}
             <div className="mut" style={{ marginTop: 6 }}>
               {editingTime
-                ? t("minutes · Enter to save")
+                ? t("minutes:seconds · Enter to save")
                 : `${t("of")} ${formatTimer(total)}`}
             </div>
           </div>
         </div>
-        <label className="card row focus-task sel-wrap">
+        <div className="card row focus-task sel-wrap">
           <SquareCheck className="mut" />
-          <select
+          <Pick
             aria-label={t("Task to focus on")}
             value={selectedTask}
             onChange={(event) => {
@@ -216,8 +235,8 @@ export function FocusPage() {
                 {task.title}
               </option>
             ))}
-          </select>
-        </label>
+          </Pick>
+        </div>
         <div className="row">
           <button
             type="button"

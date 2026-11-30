@@ -17,6 +17,7 @@ import {
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { Pick } from "@/renderer/components/app/pick";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useNotes } from "@/renderer/hooks/use-notes";
 import { plural, t } from "@/renderer/lib/i18n";
@@ -208,7 +209,7 @@ export function TemplatesPage() {
         </span>
         {adding ? (
           <span className="sp row">
-            <select
+            <Pick
               className="btn tpl-sel"
               aria-label={t("Choose source page")}
               value={source}
@@ -220,7 +221,7 @@ export function TemplatesPage() {
                   {note.title}
                 </option>
               ))}
-            </select>
+            </Pick>
             <button
               type="button"
               className="btn p"

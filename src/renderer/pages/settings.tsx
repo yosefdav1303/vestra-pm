@@ -484,6 +484,26 @@ export function SettingsPage() {
                 />
               </SetRow>
               <SetRow
+                title={t("Weather city")}
+                note={t(
+                  "Shows temperature and conditions in the Notch. Only the city name is sent to Open-Meteo. Leave empty to turn weather off.",
+                )}
+              >
+                <input
+                  className="inp set-name"
+                  aria-label={t("Weather city")}
+                  placeholder={t("e.g. Jakarta")}
+                  maxLength={60}
+                  defaultValue={notch.weatherCity}
+                  onBlur={(event) =>
+                    updateNotch({ weatherCity: event.target.value.trim() })
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
+                />
+              </SetRow>
+              <SetRow
                 title={t("Notch style")}
                 note={t(
                   "Bar sits on the screen edge; the islands float below it",
