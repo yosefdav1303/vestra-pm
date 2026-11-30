@@ -43,6 +43,7 @@ import {
 } from "@/renderer/lib/notch-settings";
 import { getTheme, setTheme, type Theme } from "@/renderer/lib/theme";
 import { cn } from "@/renderer/lib/utils";
+import { useFocusStore } from "@/renderer/stores/focus-store";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
 type Section =
@@ -206,6 +207,11 @@ export function SettingsPage() {
   // Setelah pindah, jendela dimuat ulang supaya semua data dibaca dari
   // folder baru.
   const relocate = async (target: string) => {
+    // Sesi fokus menyimpan id task dari workspace lama.
+    if (useFocusStore.getState().running) {
+      toast.error(t("Stop the focus timer before changing the location"));
+      return;
+    }
     setBusy("move");
     try {
       const moved = await moveWorkspace(target);

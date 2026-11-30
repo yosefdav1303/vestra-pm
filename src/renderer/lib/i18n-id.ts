@@ -854,4 +854,6 @@ export const ID: Record<string, string> = {
     "Penghapus: klik atau seret melewati item",
   "The title can stay empty. Ctrl+Enter saves and opens the note in the editor.":
     "Judul boleh kosong. Ctrl+Enter menyimpan dan membuka note di editor.",
+  "Stop the focus timer before changing the location":
+    "Hentikan timer fokus sebelum mengubah lokasi",
 };
