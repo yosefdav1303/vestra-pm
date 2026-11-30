@@ -2501,7 +2501,6 @@ fn preview_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<Fil
             data_url,
         });
     }
-    let bytes = fs::read(&target).map_err(|error| error.to_string())?;
     let extension = target
         .extension()
         .and_then(|value| value.to_str())
@@ -2524,8 +2523,18 @@ fn preview_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<Fil
             data_url: None,
         });
     }
-    let truncated = bytes.len() > MAX_PREVIEW_BYTES;
-    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_PREVIEW_BYTES)]).to_string();
+    // Hanya bagian awal yang dibaca; file besar tidak dimuat seluruhnya.
+    let size = fs::metadata(&target)
+        .map_err(|error| error.to_string())?
+        .len();
+    let mut bytes = Vec::new();
+    fs::File::open(&target)
+        .map_err(|error| error.to_string())?
+        .take(MAX_PREVIEW_BYTES as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    let truncated = size > MAX_PREVIEW_BYTES as u64;
+    let text = String::from_utf8_lossy(&bytes).to_string();
     Ok(FilePreview {
         id: file_id,
         name,
