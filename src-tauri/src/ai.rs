@@ -121,7 +121,16 @@ fn run_cli(provider: &str, model: &str, prompt: &str) -> Result<String, String> 
             command.arg("-");
         }
         _ => {
-            command.args(["-p", "--output-format", "text"]);
+            // Hanya menjawab dari teks yang dikirim: tanpa alat baca file,
+            // shell, atau web, supaya isi note tidak bisa memerintahnya
+            // membuka file lain di komputer.
+            command.args([
+                "-p",
+                "--output-format",
+                "text",
+                "--disallowedTools",
+                "Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,NotebookEdit",
+            ]);
             if !model.is_empty() {
                 command.args(["--model", model]);
             }
