@@ -27,7 +27,7 @@ import {
   useTasks,
 } from "@/renderer/hooks/use-tasks";
 import { greeting } from "@/renderer/lib/format";
-import { dateLocale, plural, t } from "@/renderer/lib/i18n";
+import { dateLocale, days, plural, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import {
   bucketTasks,
@@ -263,8 +263,7 @@ export function OverviewPage() {
         <>
           {task.dueDate !== null && task.dueDate < start ? (
             <span className="chip r">
-              {Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))}{" "}
-              {t("days")}
+              {days(Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS)))}
             </span>
           ) : (
             <PriorityChip priority={task.priority} />
@@ -565,7 +564,7 @@ export function OverviewPage() {
                   <div className="mut" style={{ fontSize: 12 }}>
                     {stats.todayCount} {t("sessions done")}
                     <br />
-                    streak {stats.streak} {t("days")}
+                    streak {days(stats.streak)}
                   </div>
                 </div>
                 <div className="row focus-pips">

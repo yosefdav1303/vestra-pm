@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { t } from "@/renderer/lib/i18n";
+import { days, t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
 import { cn } from "@/renderer/lib/utils";
@@ -68,7 +68,7 @@ export function Due({ task }: { task: Task }) {
   if (open && task.dueDate < start) {
     return (
       <span className="chip r">
-        {Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))} {t("days")}
+        {days(Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS)))}
       </span>
     );
   }

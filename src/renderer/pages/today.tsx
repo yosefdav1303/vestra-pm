@@ -12,7 +12,7 @@ import {
   useTasks,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
-import { dateLocale, t } from "@/renderer/lib/i18n";
+import { dateLocale, days, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import {
   bucketTasks,
@@ -146,8 +146,7 @@ export function TodayPage() {
       )}
       {late && task.dueDate !== null ? (
         <span className="chip r">
-          {Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))}{" "}
-          {t("days")}
+          {days(Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS)))}
         </span>
       ) : (
         <PriorityChip priority={task.priority} />

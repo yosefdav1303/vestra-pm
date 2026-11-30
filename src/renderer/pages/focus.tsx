@@ -5,7 +5,7 @@ import { Crumbs } from "@/renderer/components/app/topbar";
 import { useFocusSessions } from "@/renderer/hooks/use-focus-sessions";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useTasks } from "@/renderer/hooks/use-tasks";
-import { dateLocale, t } from "@/renderer/lib/i18n";
+import { dateLocale, days, t } from "@/renderer/lib/i18n";
 import {
   dayKey,
   dayStart,
@@ -220,9 +220,7 @@ export function FocusPage() {
           </div>
           <div className="card pad">
             <div className="eyebrow">Streak</div>
-            <div className="display stat">
-              {stats.streak} {t("days")}
-            </div>
+            <div className="display stat">{days(stats.streak)}</div>
             <div className="note">
               total {formatDuration(stats.totalSeconds)}
             </div>

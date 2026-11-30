@@ -41,7 +41,7 @@ import {
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
-import { dateLocale, LANG_KEY, t } from "@/renderer/lib/i18n";
+import { dateLocale, days, LANG_KEY, t } from "@/renderer/lib/i18n";
 import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
 import { fetchLyrics, systemStatus } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
@@ -609,7 +609,7 @@ function NotchApp() {
       </button>
       {late ? (
         <span className="sm2" style={{ color: "var(--red)" }}>
-          {daysLate(task)} {t("days")}
+          {days(daysLate(task))}
         </span>
       ) : task.priority === "high" ? (
         <span className="chip a" style={{ height: 18 }}>

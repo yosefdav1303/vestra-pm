@@ -43,6 +43,11 @@ export function plural(count: number, noun: string): string {
   return lang === "id" || count === 1 ? noun : `${noun}s`;
 }
 
+/** "1 day", "3 days", "3 hari". */
+export function days(count: number): string {
+  return `${count} ${lang === "id" ? "hari" : count === 1 ? "day" : "days"}`;
+}
+
 export function setLang(next: Lang): void {
   try {
     localStorage.setItem(LANG_KEY, next);
