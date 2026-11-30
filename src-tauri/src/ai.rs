@@ -139,6 +139,16 @@ fn run_cli(provider: &str, model: &str, prompt: &str) -> Result<String, String> 
     // Folder kosong: program tidak punya file pengguna untuk dibaca/diubah.
     let scratch = std::env::temp_dir().join("vestra-ai");
     std::fs::create_dir_all(&scratch).map_err(|error| error.to_string())?;
+    // Jalur langganan tidak boleh diam-diam memakai (dan menagih) API key
+    // yang kebetulan ada di lingkungan.
+    for name in [
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+    ] {
+        command.env_remove(name);
+    }
     command
         .current_dir(&scratch)
         .stdin(Stdio::piped())
