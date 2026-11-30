@@ -1478,9 +1478,11 @@ function NotchApp() {
                 <div className="col np-scroll">
                   {[...reminders]
                     .sort(
+                      // Yang sedang berbunyi paling atas, lalu yang sudah jatuh tempo.
                       (a, b) =>
+                        Number(b.id === alertId) - Number(a.id === alertId) ||
                         Number(isDue(b, Date.now())) -
-                        Number(isDue(a, Date.now())),
+                          Number(isDue(a, Date.now())),
                     )
                     .map((reminder) => (
                       <div
