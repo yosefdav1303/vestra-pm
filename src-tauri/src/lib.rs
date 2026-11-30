@@ -832,7 +832,7 @@ fn record_file(
         .len() as i64;
     connection
         .execute(
-            "INSERT INTO file_assets(name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, created_at, updated_at, project_id, sprint_id) VALUES (?1, ?2, ?3, ?4, ?5, 'unsupported', 'queued', 'available', ?6, ?6, ?7, ?8) ON CONFLICT(relative_path) DO UPDATE SET size_bytes = excluded.size_bytes, mime_type = excluded.mime_type, updated_at = excluded.updated_at, availability = 'available', project_id = excluded.project_id, sprint_id = excluded.sprint_id",
+            "INSERT INTO file_assets(name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, created_at, updated_at, project_id, sprint_id) VALUES (?1, ?2, ?3, ?4, ?5, 'unsupported', 'queued', 'available', ?6, ?6, ?7, ?8) ON CONFLICT(relative_path) DO UPDATE SET size_bytes = excluded.size_bytes, mime_type = excluded.mime_type, updated_at = excluded.updated_at, availability = 'available', project_id = COALESCE(excluded.project_id, project_id), sprint_id = COALESCE(excluded.sprint_id, sprint_id)",
             params![name, relative_path, mime_type, size, folder, now_unix(), owner.project_id, owner.sprint_id],
         )
         .map_err(|error| error.to_string())?;
