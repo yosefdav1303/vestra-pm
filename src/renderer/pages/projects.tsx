@@ -510,10 +510,7 @@ export function ProjectsPage() {
                 <Cb
                   task={task}
                   onToggle={() =>
-                    // Task yang terblokir tidak bisa langsung selesai.
-                    task.status === "blocked"
-                      ? setOpenId(task.id)
-                      : setStatus.mutate({ id: task.id, nextStatus: "done" })
+                    setStatus.mutate({ id: task.id, nextStatus: "done" })
                   }
                 />
                 <button
