@@ -59,6 +59,18 @@ interface Draft {
   status: TaskStatus;
 }
 
+function inverted(draft: Draft): boolean {
+  return draft.start !== "" && draft.due !== "" && draft.start > draft.due;
+}
+
+/** Rentang terbalik: tanggal yang tidak sedang diedit mengikuti yang diedit. */
+function settled(draft: Draft, edited: "start" | "due"): Draft {
+  if (!inverted(draft)) return draft;
+  return edited === "start"
+    ? { ...draft, due: draft.start }
+    : { ...draft, start: draft.due };
+}
+
 function draftFromTask(task: Task): Draft {
   return {
     title: task.title,
@@ -101,11 +113,13 @@ export function TaskSheet({
   const asideRef = useRef<HTMLElement>(null);
   const taskRef = useRef(task);
   const editVersionRef = useRef(0);
+  const dateFieldRef = useRef<"start" | "due">("due");
   const lastTaskIdRef = useRef(task.id);
   draftRef.current = draft;
   taskRef.current = task;
 
-  const persist = (next: Draft, taskId?: number) => {
+  const persist = (draftToSave: Draft, taskId?: number) => {
+    const next = settled(draftToSave, dateFieldRef.current);
     const versionAtFire = editVersionRef.current;
     const fireTaskId = taskId ?? taskRef.current.id;
     updateTask.mutate(
@@ -159,6 +173,28 @@ export function TaskSheet({
     } else {
       timerRef.current = window.setTimeout(() => persist(next), 700);
     }
+  };
+
+  // Tanggal yang diketik bisa sesaat melewati tanggal satunya (mis. baru
+  // sebagian angka): rentang terbalik tidak disimpan sampai kolomnya
+  // ditinggalkan, baru tanggal satunya ikut digeser.
+  const editDate = (field: "start" | "due", value: string) => {
+    dateFieldRef.current = field;
+    const next = { ...draftRef.current, [field]: value };
+    if (!inverted(next)) {
+      edit({ [field]: value }, true);
+      return;
+    }
+    setDraft(next);
+    dirtyRef.current = true;
+    editVersionRef.current += 1;
+    window.clearTimeout(timerRef.current);
+  };
+  const settleDates = () => {
+    const current = draftRef.current;
+    if (!inverted(current)) return;
+    const next = settled(current, dateFieldRef.current);
+    edit({ start: next.start, due: next.due }, true);
   };
 
   // Flush edit yang masih dalam debounce saat sheet ditutup — tanpa ini
@@ -355,16 +391,8 @@ export function TaskSheet({
               <Input
                 type="date"
                 value={draft.start}
-                onChange={(event) => {
-                  // Mulai melewati tenggat: tenggat ikut mundur ke hari itu.
-                  const start = event.target.value;
-                  edit(
-                    draft.due && start > draft.due
-                      ? { start, due: start }
-                      : { start },
-                    true,
-                  );
-                }}
+                onChange={(event) => editDate("start", event.target.value)}
+                onBlur={settleDates}
                 className="h-8 text-[11px]"
               />
             </div>
@@ -373,13 +401,8 @@ export function TaskSheet({
               <Input
                 type="date"
                 value={draft.due}
-                onChange={(event) => {
-                  const due = event.target.value;
-                  edit(
-                    due && draft.start > due ? { due, start: due } : { due },
-                    true,
-                  );
-                }}
+                onChange={(event) => editDate("due", event.target.value)}
+                onBlur={settleDates}
                 className={cn(
                   "h-8 text-[11px]",
                   task.dueDate !== null &&
