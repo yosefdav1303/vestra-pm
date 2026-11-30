@@ -1083,12 +1083,10 @@ export const ID: Record<string, string> = {
   "Next: {0}": "Berikutnya: {0}",
   "No due dates yet": "Belum ada tenggat",
   "No notes in this project.": "Belum ada note di project ini.",
-  "No notes yet. In Notes, set a page's Folder to this project's name to list it here.":
-    "Belum ada note. Di Notes, isi Folder halaman dengan nama project ini supaya tampil di sini.",
   "No open tasks.": "Tidak ada task terbuka.",
   "No tasks here.": "Tidak ada task di sini.",
   "No tasks yet": "Belum ada task",
-  "Notes in the folder “{0}”.": "Note di folder “{0}”.",
+  "Notes in this project.": "Note di project ini.",
   "Nothing overdue": "Tidak ada yang terlambat",
   "Open as board": "Buka sebagai board",
   Overview: "Ringkasan",

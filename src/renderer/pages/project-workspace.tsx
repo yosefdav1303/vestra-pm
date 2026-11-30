@@ -107,7 +107,7 @@ export function ProjectWorkspace({
     target === null ? null : Math.floor((target - today) / DAY_SECS);
   const milestones = items.filter((task) => task.dueDate !== null).sort(byDue);
   const pages = (notes.data ?? []).filter(
-    (note) => note.folder === project.name,
+    (note) => note.projectId === project.id,
   );
   const fileCount = (files.data ?? []).filter(
     (file) => file.projectId === project.id,
@@ -535,17 +535,11 @@ export function ProjectWorkspace({
       {tab === "notes" ? (
         <div className="col pw-body">
           <div className="row">
-            <span className="mut">
-              {t("Notes in the folder “{0}”.", project.name)}
-            </span>
+            <span className="mut">{t("Notes in this project.")}</span>
             <button
               type="button"
               className="btn sm sp"
-              onClick={() =>
-                navigate(
-                  `/notes?new=1&folder=${encodeURIComponent(project.name)}`,
-                )
-              }
+              onClick={() => navigate(`/notes?new=1&project=${project.id}`)}
             >
               <Plus />
               {t("New note")}
@@ -553,11 +547,7 @@ export function ProjectWorkspace({
           </div>
           <div className="card pad col">
             {pages.length === 0 ? (
-              <div className="note">
-                {t(
-                  "No notes yet. In Notes, set a page's Folder to this project's name to list it here.",
-                )}
-              </div>
+              <div className="note">{t("No notes in this project.")}</div>
             ) : null}
             {pages.map((note) => (
               <button

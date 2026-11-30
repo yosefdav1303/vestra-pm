@@ -18,7 +18,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -41,10 +41,11 @@ pub struct Note {
     pub parent_id: Option<i64>,
     pub favorite: bool,
     pub deleted_at: Option<i64>,
+    pub project_id: Option<i64>,
 }
 
 pub const NOTE_COLS: &str =
-    "id, title, folder, tags, body, updated_at, parent_id, favorite, deleted_at";
+    "id, title, folder, tags, body, updated_at, parent_id, favorite, deleted_at, project_id";
 
 fn map_note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -57,6 +58,7 @@ fn map_note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         parent_id: row.get(6)?,
         favorite: row.get::<_, i64>(7)? != 0,
         deleted_at: row.get(8)?,
+        project_id: row.get(9)?,
     })
 }
 
@@ -625,6 +627,17 @@ fn open_database(path: &Path) -> Result<Connection, String> {
             // Task punya tanggal mulai selain tenggat.
             transaction
                 .execute_batch("ALTER TABLE tasks ADD COLUMN start_date INTEGER;")
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 10 {
+            // Note project dikaitkan lewat id, bukan nama folder yang bisa berubah.
+            transaction
+                .execute_batch(
+                    "ALTER TABLE notes ADD COLUMN project_id INTEGER;
+                     UPDATE notes SET project_id = (
+                         SELECT MIN(id) FROM projects WHERE projects.name = notes.folder
+                     ) WHERE folder <> 'Archive';",
+                )
                 .map_err(|error| error.to_string())?;
         }
         transaction
@@ -1746,6 +1759,7 @@ fn create_note<R: Runtime>(
     tags: String,
     body: String,
     parent_id: Option<i64>,
+    project_id: Option<i64>,
 ) -> Result<Note, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
@@ -1761,8 +1775,8 @@ fn create_note<R: Runtime>(
     let tags = tags.trim();
     connection
         .execute(
-            "INSERT INTO notes(title, folder, tags, body, updated_at, parent_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![title, folder, tags, body, now_unix(), parent_id],
+            "INSERT INTO notes(title, folder, tags, body, updated_at, parent_id, project_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![title, folder, tags, body, now_unix(), parent_id, project_id],
         )
         .map_err(|error| error.to_string())?;
     get_note(&connection, connection.last_insert_rowid())

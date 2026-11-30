@@ -46,9 +46,11 @@ export const noteSchema = z
     parent_id: int.nullable(),
     favorite: z.boolean(),
     deleted_at: int.nullable(),
+    project_id: int.nullable().default(null),
   })
-  .transform(({ updated_at, parent_id, deleted_at, ...rest }) => ({
+  .transform(({ updated_at, parent_id, deleted_at, project_id, ...rest }) => ({
     ...rest,
+    projectId: project_id,
     updatedAt: updated_at,
     parentId: parent_id,
     deletedAt: deleted_at,

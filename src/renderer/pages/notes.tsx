@@ -99,7 +99,11 @@ function clearUnsaved(id: number) {
 const hasContent = (note: Note) =>
   Boolean(note.title.trim() || note.body.trim());
 
-function blankNote(parentId: number | null, folder = "Work"): Note {
+function blankNote(
+  parentId: number | null,
+  folder = "Work",
+  projectId: number | null = null,
+): Note {
   return {
     id: 0,
     title: "",
@@ -110,6 +114,7 @@ function blankNote(parentId: number | null, folder = "Work"): Note {
     parentId,
     favorite: false,
     deletedAt: null,
+    projectId,
   };
 }
 
@@ -237,6 +242,7 @@ export function NotesPage() {
       ...blankNote(
         parentNote ? parentNote.id : null,
         template?.folder ?? (params.get("folder") || parentNote?.folder),
+        Number(params.get("project") ?? 0) || parentNote?.projectId || null,
       ),
       title: template?.name ?? "",
       tags: template?.tags ?? "",
@@ -403,6 +409,7 @@ export function NotesPage() {
         tags: note.tags,
         body: body || title,
         parentId: note.parentId,
+        projectId: note.projectId,
       });
       clearUnsaved(0);
       return created;
@@ -623,12 +630,16 @@ export function NotesPage() {
     }
   };
 
-  const newPage = (parentId: number | null, folderName?: string) => {
+  const newPage = (
+    parentId: number | null,
+    folderName?: string,
+    projectId: number | null = null,
+  ) => {
     flushDirty();
     previousOpenRef.current = activeId;
     setParams({});
     setDraftSeq((value) => value + 1);
-    setDraft(blankNote(parentId, folderName));
+    setDraft(blankNote(parentId, folderName, projectId));
   };
 
   const archiveCurrent = async () => {
@@ -872,7 +883,7 @@ export function NotesPage() {
               className="ib"
               aria-label={t("Subpage")}
               title={t("New subpage")}
-              onClick={() => newPage(draft.id, draft.folder)}
+              onClick={() => newPage(draft.id, draft.folder, draft.projectId)}
             >
               <FilePlus2 />
             </button>
