@@ -459,7 +459,8 @@ function NotchApp() {
     setTucked(false);
     setDodged(false);
     setExpanded(true);
-    setPage(2);
+    // Pengingat yang sedang tampil tidak digeser; lihat efek di bawah.
+    if (!reminderAlert.current) setPage(2);
   }, [focusEnded]);
 
   /** Resize hanya saat mode ukuran berubah, bukan setiap posisi media bergerak. */
@@ -524,6 +525,11 @@ function NotchApp() {
   // Pemberitahuan waktu fokus habis juga menahan panel sampai ditanggapi.
   alertRef.current = alertId !== null || focus.ended !== null;
   reminderAlert.current = alertId !== null;
+  // Setelah pengingat ditangani, pemberitahuan waktu habis yang tertunda tampil.
+  const reminderShown = alertId !== null;
+  useEffect(() => {
+    if (!reminderShown && useFocusStore.getState().ended) setPage(2);
+  }, [reminderShown]);
   useEffect(() => {
     const check = () => {
       const now = Date.now();
