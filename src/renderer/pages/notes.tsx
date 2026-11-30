@@ -404,6 +404,12 @@ export function NotesPage() {
     [],
   );
 
+  const adoptRef = useRef((_created: Note) => {});
+  adoptRef.current = (created) => {
+    setDraft(created);
+    setParams({ note: String(created.id) });
+  };
+
   // Menutup jendela sebelum autosave berjalan: simpan dulu, baru tutup.
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
@@ -414,9 +420,16 @@ export function NotesPage() {
       const isNew = latest.id === 0 && hasContent(latest);
       if (!isNew && (!latest.id || dirtyRef.current !== latest.id)) return true;
       window.clearTimeout(timerRef.current);
-      const saved = isNew
-        ? (await createDraftRef.current(latest)) !== null
-        : await persistRef.current(latest, versionRef.current);
+      let saved: boolean;
+      if (isNew) {
+        const created = await createDraftRef.current(latest);
+        saved = created !== null;
+        // Jendela hanya disembunyikan: draft harus menunjuk note yang baru
+        // tersimpan, supaya suntingan berikutnya tidak membuat note kedua.
+        if (created) adoptRef.current(created);
+      } else {
+        saved = await persistRef.current(latest, versionRef.current);
+      }
       return (
         saved ||
         window.confirm(t("The note could not be saved. Close without saving?"))
