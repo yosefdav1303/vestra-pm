@@ -2971,6 +2971,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         updater::launch_update,
         integrations::fetch_lyrics,
         integrations::fetch_weather,
+        integrations::session_locked,
         resize_notch,
         system::system_status
     ])

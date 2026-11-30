@@ -1133,4 +1133,16 @@ export const ID: Record<string, string> = {
   "Remove key": "Hapus key",
   "Paste the key here": "Tempel key di sini",
   "Stop using these in Assistant": "Berhenti memakai ini di Assistant",
+  "Rows and columns": "Baris dan kolom",
+  "Table cell": "Sel tabel",
+  "Add row below": "Tambah baris di bawah",
+  "Delete row": "Hapus baris",
+  Row: "Baris",
+  Column: "Kolom",
+  "Time's up": "Waktu habis",
+  "Focus session finished. Take a break?":
+    "Sesi fokus selesai. Istirahat dulu?",
+  "Break is over. Ready for the next focus?":
+    "Istirahat selesai. Siap fokus lagi?",
+  OK: "OK",
 };
