@@ -736,6 +736,10 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
         }
     }
     let (mut client, _) = open(root, provider)?;
+    // Dibatalkan selagi agen baru menyala: jangan sampai browser terbuka.
+    if slot.cancelled() {
+        return Err("Cancelled".to_string());
+    }
     let method = if provider == "chatgpt" {
         "chat-gpt"
     } else {
