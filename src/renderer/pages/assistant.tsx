@@ -113,6 +113,8 @@ export function AssistantPage() {
   const [chats, setChats] = useState<Chat[]>(readChats);
   const [chatId, setChatId] = useState<number>(() => Date.now());
   const [messages, setMessages] = useState<Message[]>([]);
+  const chatIdRef = useRef(chatId);
+  chatIdRef.current = chatId;
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [scope, setScope] = useState<Record<ScopeKey, boolean>>({
     work: true,
@@ -170,6 +172,35 @@ export function AssistantPage() {
       { id: nextMessageId.current++, role: "user", text: trimmed },
     ]);
     setBusy(true);
+    // Jawaban milik percakapan tempat pertanyaannya dikirim, walau pengguna
+    // sudah pindah ke percakapan lain sebelum jawabannya datang.
+    const origin = chatIdRef.current;
+    const deliver = (reply: Omit<Message, "id">): number | null => {
+      if (chatIdRef.current === origin) {
+        const id = nextMessageId.current++;
+        setMessages((current) => [...current, { ...reply, id }]);
+        return id;
+      }
+      setChats((current) => {
+        const next = current.map((chat) =>
+          chat.id === origin
+            ? {
+                ...chat,
+                messages: [
+                  ...chat.messages,
+                  {
+                    ...reply,
+                    id: Math.max(0, ...chat.messages.map((m) => m.id)) + 1,
+                  },
+                ],
+              }
+            : chat,
+        );
+        localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+        return next;
+      });
+      return null;
+    };
 
     try {
       const detected = detectSkill(trimmed);
@@ -191,10 +222,7 @@ export function AssistantPage() {
               )
             : null;
       if (refusal) {
-        setMessages((current) => [
-          ...current,
-          { id: nextMessageId.current++, role: "assistant", text: refusal },
-        ]);
+        deliver({ role: "assistant", text: refusal });
         return;
       }
 
@@ -210,7 +238,6 @@ export function AssistantPage() {
           ? await callProvider(provider.data, apiKey, trimmed, hits, task)
           : localAnswer(trimmed, hits);
 
-      const id = nextMessageId.current++;
       const doc =
         detected?.skill === "document"
           ? splitDocument(answer, detected.rest)
@@ -223,23 +250,22 @@ export function AssistantPage() {
         detected?.skill === "diagram" && !diagram
           ? `${t("The model did not return a diagram. Try again or pick another model.")}\n\n${answer}`
           : answer;
-      setMessages((current) => [
-        ...current,
-        { id, role: "assistant", text, sources: hits, doc, diagram },
-      ]);
-      if (doc || diagram) setOpenDoc(id);
+      const id = deliver({
+        role: "assistant",
+        text,
+        sources: hits,
+        doc,
+        diagram,
+      });
+      if (id !== null && (doc || diagram)) setOpenDoc(id);
     } catch (error) {
-      setMessages((current) => [
-        ...current,
-        {
-          id: nextMessageId.current++,
-          role: "assistant",
-          text: t(
-            "Could not answer: {0}",
-            error instanceof Error ? error.message : String(error),
-          ),
-        },
-      ]);
+      deliver({
+        role: "assistant",
+        text: t(
+          "Could not answer: {0}",
+          error instanceof Error ? error.message : String(error),
+        ),
+      });
     } finally {
       setBusy(false);
       requestAnimationFrame(() => {
@@ -485,7 +511,7 @@ export function AssistantPage() {
                     ) : (
                       <p>{message.text}</p>
                     )}
-                    <div className="row" style={{ marginTop: 12 }}>
+                    <div className="row asst-acts">
                       <button
                         type="button"
                         className="btn sm"

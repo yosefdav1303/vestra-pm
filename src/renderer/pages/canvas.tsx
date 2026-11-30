@@ -1215,9 +1215,8 @@ export function CanvasPage() {
                     strokeWidth={isSelected ? 2 : 1.5}
                     className={cn(
                       "pointer-events-auto cursor-pointer transition-colors",
-                      isSelected
-                        ? "stroke-white"
-                        : "stroke-white/40 hover:stroke-white/70",
+                      "cv-link",
+                      isSelected && "on",
                     )}
                     onPointerDown={(event) => {
                       event.stopPropagation();
@@ -1290,7 +1289,9 @@ export function CanvasPage() {
                       : undefined,
                   color:
                     item.kind === "text"
-                      ? (STROKE_HEX[item.color] ?? STROKE_HEX.zinc)
+                      ? item.color === "zinc"
+                        ? "var(--fg)"
+                        : (STROKE_HEX[item.color] ?? "var(--fg)")
                       : undefined,
                   height:
                     item.kind === "stroke"

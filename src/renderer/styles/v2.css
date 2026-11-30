@@ -3857,3 +3857,23 @@ html.win-frameless.win-max #root {
   gap: 4px;
   padding: 3px 0 6px;
 }
+
+@layer components {
+  /* Tombol di bawah jawaban turun ke baris berikutnya saat kolom chat sempit. */
+  .asst-acts {
+    margin-top: 12px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  /* Garis penghubung Canvas mengikuti warna teks tema, terang maupun gelap. */
+  .cv-link {
+    stroke: var(--fg);
+    stroke-opacity: 0.45;
+  }
+  .cv-link:hover {
+    stroke-opacity: 0.75;
+  }
+  .cv-link.on {
+    stroke-opacity: 1;
+  }
+}
