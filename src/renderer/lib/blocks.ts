@@ -59,7 +59,7 @@ export function parseLine(rawLine: string): Block {
   if (line.startsWith("### ")) return { type: "h3", text: line.slice(4) };
   if (line.startsWith("## ")) return { type: "h2", text: line.slice(3) };
   if (line.startsWith("# ")) return { type: "h1", text: line.slice(2) };
-  const list = /^([ \t]*)(- \[( |x|X)\] |- |\d+\. )(.*)$/.exec(line);
+  const list = /^([ \t]*)(- \[( |x|X)\] |- |1\. )(.*)$/.exec(line);
   if (list) {
     const width = list[1].replace(/\t/g, "  ").length;
     const level = Math.min(MAX_INDENT, Math.floor(width / 2));
@@ -146,7 +146,7 @@ export interface InlineSegment {
 }
 
 const INLINE_PATTERN =
-  /(\[\[[^\]]+\]\]|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|`[^`]+`|https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)])/g;
+  /(\[\[[^\]]+\]\]|\[[^\]\n]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\)|\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|`[^`]+`|https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?])/g;
 
 export function parseInline(text: string): InlineSegment[] {
   const segments: InlineSegment[] = [];
@@ -165,7 +165,17 @@ export function parseInline(text: string): InlineSegment[] {
         href: token.slice(split + 2, -1),
       });
     } else if (token.startsWith("http")) {
-      segments.push({ text: token, href: token });
+      // ")" penutup kalimat bukan bagian tautan, kecuali ada "(" pasangannya.
+      let url = token;
+      while (
+        url.endsWith(")") &&
+        url.split(")").length > url.split("(").length
+      ) {
+        url = url.slice(0, -1);
+      }
+      segments.push({ text: url, href: url });
+      last = index + url.length;
+      continue;
     } else if (token.startsWith("~~")) {
       segments.push({ text: token.slice(2, -2), strike: true });
     } else if (token.startsWith("**")) {
@@ -257,14 +267,22 @@ export function importMarkdown(
   const lines = source.replace(/^\uFEFF/, "").split(/\r?\n/);
   const out: string[] = [];
   let title = "";
-  let inCode = false;
+  // Panjang pagar pembuka; penutup harus sama panjang atau lebih.
+  let fence = 0;
   let inCallout = false;
+  // Lebar indentasi tiap tingkat daftar yang sedang terbuka.
+  let widths: number[] = [];
   for (const raw of lines) {
-    if (/^\s*```/.test(raw)) {
-      inCode = !inCode;
+    const ticks = /^\s*(`{3,})(.*)$/.exec(raw);
+    if (ticks && fence === 0) {
+      fence = ticks[1].length;
       continue;
     }
-    if (inCode) {
+    if (ticks && ticks[1].length >= fence && !ticks[2].trim()) {
+      fence = 0;
+      continue;
+    }
+    if (fence > 0) {
       out.push(`\`\`\` ${raw}`);
       continue;
     }
@@ -288,13 +306,17 @@ export function importMarkdown(
     }
     const list = /^([ \t]*)([-*+] |\d+[.)] )(.*)$/.exec(line);
     if (list) {
-      // Notion menjorok 4 spasi per tingkat; Vestra 2 spasi.
+      // Tingkat dihitung dari indentasi butir di atasnya, berapa pun
+      // lebarnya (Notion 4 spasi, editor lain 2).
       const width = list[1].replace(/\t/g, "    ").length;
-      const level = Math.min(MAX_INDENT, Math.floor(width / 4));
+      widths = widths.filter((other) => other < width);
+      const level = Math.min(MAX_INDENT, widths.length);
+      widths.push(width);
       const marker = /\d/.test(list[2]) ? "1. " : "- ";
       out.push(`${"  ".repeat(level)}${marker}${list[3]}`);
       continue;
     }
+    widths = [];
     // Heading 4–6 tidak ada di Vestra: jadikan heading 3.
     out.push(line.replace(/^#{4,6} /, "### "));
   }

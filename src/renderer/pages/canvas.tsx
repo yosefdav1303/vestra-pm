@@ -88,7 +88,7 @@ function clampZoom(zoom: number) {
 const ACTIVE_CANVAS_KEY = "vestra.canvas.active";
 
 const MIN_SIZE: Record<string, { w: number; h: number }> = {
-  sticky: { w: 110, h: 60 },
+  sticky: { w: 110, h: 84 },
   frame: { w: 160, h: 110 },
   task: { w: 150, h: 0 },
   text: { w: 80, h: 0 },
@@ -621,7 +621,7 @@ export function CanvasPage() {
       originW: item.w,
       // Item lama menyimpan h = 0 (tinggi mengikuti isi): mulai dari tinggi
       // yang sedang tampil.
-      originH: item.h > 0 ? item.h : (el?.offsetHeight ?? 0),
+      originH: item.kind === "shape" ? item.h : (el?.offsetHeight ?? item.h),
       itemId: item.id,
       item,
       moved: false,

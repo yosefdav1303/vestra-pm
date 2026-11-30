@@ -81,4 +81,46 @@ describe("notion-style blocks", () => {
     ]);
     expect(importMarkdown("plain", "file").title).toBe("file");
   });
+
+  it("keeps other leading numbers as text", () => {
+    expect(parseBlocks("2026. Review")[0]).toEqual({
+      type: "text",
+      text: "2026. Review",
+    });
+  });
+
+  it("keeps balanced parentheses in links", () => {
+    expect(parseInline("(https://a.b/x_(y)) [w](https://a.b/x_(y))")).toEqual([
+      { text: "(" },
+      { text: "https://a.b/x_(y)", href: "https://a.b/x_(y)" },
+      { text: ") " },
+      { text: "w", href: "https://a.b/x_(y)" },
+    ]);
+  });
+
+  it("imports 2-space nesting and nested fences", () => {
+    const page = importMarkdown(
+      [
+        "- a",
+        "  - b",
+        "    - c",
+        "- d",
+        "````md",
+        "```",
+        "x",
+        "```",
+        "````",
+      ].join("\n"),
+      "f",
+    );
+    expect(page.body.split("\n")).toEqual([
+      "- a",
+      "  - b",
+      "    - c",
+      "- d",
+      "``` ```",
+      "``` x",
+      "``` ```",
+    ]);
+  });
 });

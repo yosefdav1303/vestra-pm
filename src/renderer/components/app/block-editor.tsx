@@ -348,7 +348,12 @@ export function BlockEditor({
     );
     const current = next[index];
     const shortcut = detectShortcut(current.type, raw);
-    if (shortcut) next[index] = shortcut;
+    if (shortcut) {
+      next[index] =
+        current.indent && isListType(shortcut.type)
+          ? { ...shortcut, indent: current.indent }
+          : shortcut;
+    }
     return next;
   };
 
@@ -369,6 +374,9 @@ export function BlockEditor({
     const current = committedRef.current[index];
     const shortcut = current ? detectShortcut(current.type, raw) : null;
     if (shortcut) {
+      if (current?.indent && isListType(shortcut.type)) {
+        shortcut.indent = current.indent;
+      }
       const next = committedRef.current.map((block, i) =>
         i === index ? shortcut : block,
       );
@@ -421,6 +429,8 @@ export function BlockEditor({
             checked: committedRef.current[index]?.checked,
           }
         : { type: item.type, text: remainder };
+    const level = committedRef.current[index]?.indent;
+    if (level && isListType(item.type)) converted.indent = level;
     const next = committedRef.current.map((block, i) =>
       i === index ? converted : block,
     );
