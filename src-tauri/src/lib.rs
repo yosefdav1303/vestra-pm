@@ -969,6 +969,9 @@ async fn add_paths<R: Runtime>(
 ) -> Result<Vec<FileAsset>, String> {
     let sources: Vec<PathBuf> = paths
         .iter()
+        // Path jaringan ditolak sebelum disentuh: memeriksanya saja sudah
+        // membuat Windows mencoba login ke server itu.
+        .filter(|path| !path.starts_with("//") && !path.starts_with(r"\\"))
         .map(PathBuf::from)
         .filter(|path| path.is_absolute() && path.is_file())
         .collect();

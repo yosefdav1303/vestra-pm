@@ -52,12 +52,14 @@ export function droppedPaths(data: DataTransfer): string[] {
     .filter((line) => line.startsWith("file://"))
     .map((line) => {
       const url = new URL(line);
+      // Tautan ke komputer lain dilewati: membukanya bisa mengirim login
+      // Windows ke server yang tidak dikenal.
+      if (url.host) return "";
       const path = decodeURIComponent(url.pathname);
-      // Folder jaringan: `file://server/share/a` menjadi `//server/share/a`.
-      if (url.host) return `//${url.host}${path}`;
       // Windows: `/C:/a/b` menjadi `C:/a/b`.
       return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path;
-    });
+    })
+    .filter((path) => path !== "" && !path.startsWith("//"));
 }
 
 /** True bila yang dijatuhkan adalah tautan web, bukan file. */
