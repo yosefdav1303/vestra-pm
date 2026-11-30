@@ -102,13 +102,13 @@ export function documentHtml(title: string, body: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body>${heading}${out.join("")}</body></html>`;
 }
 
-/** Membuka dialog cetak untuk dokumen; "Save as PDF" ada di dialog itu. */
-export function printDocument(title: string, body: string): void {
+/** Membuka dialog cetak untuk sebuah halaman HTML; "Save as PDF" ada di sana. */
+export function printHtml(html: string): void {
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
   frame.style.cssText =
     "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
-  frame.srcdoc = documentHtml(title, body);
+  frame.srcdoc = html;
   frame.onload = () => {
     const view = frame.contentWindow;
     if (!view) return;
@@ -117,4 +117,14 @@ export function printDocument(title: string, body: string): void {
     view.print();
   };
   document.body.appendChild(frame);
+}
+
+export function printDocument(title: string, body: string): void {
+  printHtml(documentHtml(title, body));
+}
+
+/** Halaman cetak berisi satu gambar SVG (diagram) di bawah judulnya. */
+export function svgHtml(title: string, svg: string): string {
+  const safe = escapeHtml(title);
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${safe}</title><style>@page{margin:15mm}body{margin:0;font:11pt Calibri,"Segoe UI",Arial,sans-serif;color:#111}h1{font-size:18pt;margin:0 0 12pt}svg{max-width:100%;height:auto}</style></head><body><h1>${safe}</h1>${svg}</body></html>`;
 }

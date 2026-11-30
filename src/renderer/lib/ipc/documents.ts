@@ -7,3 +7,16 @@ export function exportDocx(
 ): Promise<string | null> {
   return call<string | null>("export_docx", { title, body });
 }
+
+/** Menyimpan gambar PNG/JPG; `null` bila dialog simpan dibatalkan. */
+export function exportImage(
+  title: string,
+  format: "png" | "jpg",
+  bytes: Uint8Array,
+): Promise<string | null> {
+  return call<string | null>("export_image", {
+    title,
+    format,
+    bytes: Array.from(bytes),
+  });
+}

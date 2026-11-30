@@ -2945,6 +2945,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         open_workspace_folder,
         export_workspace_backup,
         docx::export_docx,
+        docx::export_image,
         export_workspace_copy,
         move_workspace,
         check_workspace_integrity,

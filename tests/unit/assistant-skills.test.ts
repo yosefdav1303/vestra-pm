@@ -15,7 +15,7 @@ describe("assistant skills", () => {
   });
 
   it("matches English and Indonesian names", () => {
-    expect(matchSkills("").length).toBe(3);
+    expect(matchSkills("").length).toBe(4);
     expect(matchSkills("dok").map((skill) => skill.id)).toEqual(["document"]);
     expect(matchSkills("ring").map((skill) => skill.id)).toEqual(["summarize"]);
     expect(matchSkills("zzz")).toEqual([]);
@@ -73,5 +73,25 @@ describe("document html", () => {
       "<tr><th>H</th><th>I</th></tr><tr><td>x</td><td>y</td></tr>",
     );
     expect(html).not.toContain("---");
+  });
+});
+
+describe("diagram skill", () => {
+  it("is detected from /diagram and from plain requests, before documents", async () => {
+    const { detectSkill, skillTask } = await import(
+      "@/renderer/lib/assistant-skills"
+    );
+    expect(detectSkill("/diagram alur login")).toEqual({
+      skill: "diagram",
+      rest: "alur login",
+    });
+    expect(detectSkill("buatkan flowchart proses pesanan")?.skill).toBe(
+      "diagram",
+    );
+    expect(detectSkill("buatkan diagram rencana proyek")?.skill).toBe(
+      "diagram",
+    );
+    expect(detectSkill("apa itu diagram?")).toBeNull();
+    expect(skillTask("diagram", "x", []).system).toContain('"nodes"');
   });
 });

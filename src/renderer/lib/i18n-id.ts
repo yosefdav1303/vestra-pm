@@ -1166,4 +1166,23 @@ export const ID: Record<string, string> = {
   "Saved to {0}": "Tersimpan di {0}",
   "Close document": "Tutup dokumen",
   "Document title": "Judul dokumen",
+  "Draw a flowchart, mind map, ERD or other diagram you can edit":
+    "Gambar flowchart, mind map, ERD, atau diagram lain yang bisa diedit",
+  "the customer order process": "proses pesanan pelanggan",
+  "The model did not return a diagram. Try again or pick another model.":
+    "Model tidak mengembalikan diagram. Coba lagi atau pilih model lain.",
+  "Diagram · open to edit or export": "Diagram · buka untuk edit atau ekspor",
+  "Open in Canvas": "Buka di Canvas",
+  "Close diagram": "Tutup diagram",
+  "Diagram title": "Judul diagram",
+  "Step text": "Teks langkah",
+  Box: "Kotak",
+  Rounded: "Membulat",
+  Oval: "Oval",
+  Diamond: "Belah ketupat",
+  "Click a step to change its text, shape or color. Drag to move it.":
+    "Klik langkah untuk mengubah teks, bentuk, atau warnanya. Seret untuk memindahkan.",
+  "Add next step": "Tambah langkah berikutnya",
+  "Add step": "Tambah langkah",
+  "Delete step": "Hapus langkah",
 };

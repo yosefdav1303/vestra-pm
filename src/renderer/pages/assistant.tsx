@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Settings2,
+  Shapes,
   Sparkles,
   SquareCheck,
   Trash2,
@@ -17,6 +18,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { AI_CONNECTIONS_KEY } from "@/renderer/components/app/ai-connections";
 import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
+import { AssistantDiagram } from "@/renderer/components/app/assistant-diagram";
 import { AssistantDocument } from "@/renderer/components/app/assistant-document";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
@@ -38,6 +40,7 @@ import {
   slashQuery,
   splitDocument,
 } from "@/renderer/lib/assistant-skills";
+import { type Diagram, parseDiagram } from "@/renderer/lib/diagram";
 import { t } from "@/renderer/lib/i18n";
 import {
   type AiChoice,
@@ -59,6 +62,7 @@ type Message = {
   sources?: SearchHit[];
   /** Dokumen hasil skill; diedit di panel kanan dan disimpan bersama chat. */
   doc?: GeneratedDocument;
+  diagram?: Diagram;
 };
 type Chat = { id: number; title: string; at: number; messages: Message[] };
 type ScopeKey = "work" | "note" | "file";
@@ -207,11 +211,19 @@ export function AssistantPage() {
         detected?.skill === "document"
           ? splitDocument(answer, detected.rest)
           : undefined;
+      const diagram =
+        detected?.skill === "diagram"
+          ? (parseDiagram(answer, detected.rest) ?? undefined)
+          : undefined;
+      const text =
+        detected?.skill === "diagram" && !diagram
+          ? `${t("The model did not return a diagram. Try again or pick another model.")}\n\n${answer}`
+          : answer;
       setMessages((current) => [
         ...current,
-        { id, role: "assistant", text: answer, sources: hits, doc },
+        { id, role: "assistant", text, sources: hits, doc, diagram },
       ]);
-      if (doc) setOpenDoc(id);
+      if (doc || diagram) setOpenDoc(id);
     } catch (error) {
       setMessages((current) => [
         ...current,
@@ -315,7 +327,15 @@ export function AssistantPage() {
   const sources = lastAnswer?.sources ?? [];
   const title = messages[0]?.text.slice(0, 40) ?? t("New chat");
   const docMessage =
-    messages.find((message) => message.id === openDoc && message.doc) ?? null;
+    messages.find(
+      (message) => message.id === openDoc && (message.doc || message.diagram),
+    ) ?? null;
+  const changeDiagram = (diagram: Diagram) =>
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === openDoc ? { ...message, diagram } : message,
+      ),
+    );
   const changeDoc = (doc: GeneratedDocument) =>
     setMessages((current) =>
       current.map((message) =>
@@ -419,7 +439,24 @@ export function AssistantPage() {
                     <Sparkles />
                   </span>
                   <div className="asst-text">
-                    {message.doc ? (
+                    {message.diagram ? (
+                      <button
+                        type="button"
+                        className="card asst-doc-card"
+                        aria-pressed={openDoc === message.id}
+                        onClick={() => setOpenDoc(message.id)}
+                      >
+                        <Shapes />
+                        <span className="col" style={{ minWidth: 0 }}>
+                          <b className="trunc">
+                            {message.diagram.title || t("Untitled")}
+                          </b>
+                          <span className="note">
+                            {t("Diagram · open to edit or export")}
+                          </span>
+                        </span>
+                      </button>
+                    ) : message.doc ? (
                       <button
                         type="button"
                         className="card asst-doc-card"
@@ -610,7 +647,14 @@ export function AssistantPage() {
         </div>
       </div>
 
-      {docMessage?.doc ? (
+      {docMessage?.diagram ? (
+        <AssistantDiagram
+          key={docMessage.id}
+          diagram={docMessage.diagram}
+          onChange={changeDiagram}
+          onClose={() => setOpenDoc(null)}
+        />
+      ) : docMessage?.doc ? (
         <AssistantDocument
           key={docMessage.id}
           document={docMessage.doc}

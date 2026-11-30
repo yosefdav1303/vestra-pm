@@ -290,7 +290,7 @@ pub fn file_name(title: &str) -> String {
 
 /// Dialog simpan. `VESTRA_SAVE_PATH` (sebuah folder) menggantikan dialog saat
 /// pengujian otomatis.
-fn save_path<R: Runtime>(app: &AppHandle<R>, name: &str) -> Option<PathBuf> {
+fn save_path<R: Runtime>(app: &AppHandle<R>, name: &str, extension: &str) -> Option<PathBuf> {
     use tauri_plugin_dialog::DialogExt;
 
     if let Ok(folder) = std::env::var("VESTRA_SAVE_PATH") {
@@ -299,7 +299,7 @@ fn save_path<R: Runtime>(app: &AppHandle<R>, name: &str) -> Option<PathBuf> {
     app.dialog()
         .file()
         .set_file_name(name)
-        .add_filter("Word", &["docx"])
+        .add_filter(extension.to_uppercase(), &[extension])
         .blocking_save_file()
         .and_then(|path| path.into_path().ok())
 }
@@ -314,13 +314,44 @@ pub async fn export_docx<R: Runtime>(
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let name = format!("{}.docx", file_name(&title));
-        let Some(mut path) = save_path(&app, &name) else {
+        let Some(mut path) = save_path(&app, &name, "docx") else {
             return Ok(None);
         };
         if path.extension().is_none() {
             path.set_extension("docx");
         }
         let bytes = docx_bytes(&title, &body)?;
+        std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Menyimpan gambar diagram (PNG atau JPG) yang sudah dirender di renderer.
+#[tauri::command]
+pub async fn export_image<R: Runtime>(
+    app: AppHandle<R>,
+    title: String,
+    format: String,
+    bytes: Vec<u8>,
+) -> Result<Option<String>, String> {
+    let (extension, magic): (&str, &[u8]) = match format.as_str() {
+        "png" => ("png", b"\x89PNG"),
+        "jpg" => ("jpg", b"\xFF\xD8\xFF"),
+        _ => return Err("Unsupported image format".into()),
+    };
+    if !bytes.starts_with(magic) {
+        return Err("The image data is not valid".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = format!("{}.{extension}", file_name(&title));
+        let Some(mut path) = save_path(&app, &name, extension) else {
+            return Ok(None);
+        };
+        if path.extension().is_none() {
+            path.set_extension(extension);
+        }
         std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
         Ok(Some(path.display().to_string()))
     })
