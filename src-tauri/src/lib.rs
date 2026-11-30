@@ -2411,10 +2411,34 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             create_notch_window(app.handle())?;
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = fit_and_center(&window);
+            }
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running Vestra");
+}
+
+/// Jendela utama dibuka di tengah layar dan diperkecil kalau layarnya lebih
+/// kecil dari ukuran bawaan, supaya tidak ada bagian yang keluar layar.
+fn fit_and_center(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use tauri::{PhysicalPosition, PhysicalSize};
+
+    let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) else {
+        return window.center();
+    };
+    let area = monitor.work_area();
+    let size = window.outer_size()?;
+    let width = size.width.min(area.size.width.saturating_sub(48));
+    let height = size.height.min(area.size.height.saturating_sub(48));
+    if width != size.width || height != size.height {
+        window.set_size(PhysicalSize::new(width, height))?;
+    }
+    window.set_position(PhysicalPosition::new(
+        area.position.x + (area.size.width.saturating_sub(width) / 2) as i32,
+        area.position.y + (area.size.height.saturating_sub(height) / 2) as i32,
+    ))
 }
 
 /// Notch bergaya Dynamic Island: jendela transparan tanpa dekorasi di tengah atas.

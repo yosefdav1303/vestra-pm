@@ -241,7 +241,7 @@ export const ID: Record<string, string> = {
   "Trash is empty.": "Sampah kosong.",
   "Nothing archived.": "Tidak ada item diarsipkan.",
   Name: "Nama",
-  Type: "Tipe",
+  Type: "Jenis",
   "Original location": "Lokasi asal",
   Deleted: "Dihapus",
   "Select {0}": "Pilih {0}",
@@ -882,4 +882,18 @@ export const ID: Record<string, string> = {
   "View update": "Lihat update",
   "Update downloaded. Open Settings → Updates to install it.":
     "Update sudah diunduh. Buka Settings → Updates untuk memasangnya.",
+  "Pick valid dates first": "Pilih tanggal yang benar dulu",
+  '"{0}" added to the timeline': '"{0}" ditambahkan ke timeline',
+  Add: "Tambah",
+  "Task with a due date": "Task dengan tenggat",
+  "Task name": "Nama task",
+  "Due date": "Tenggat",
+  "Start date": "Tanggal mulai",
+  "End date": "Tanggal selesai",
+  "Nothing here yet. Use Add to put a task or sprint on the timeline.":
+    "Belum ada apa-apa. Pakai Tambah untuk menaruh task atau sprint di timeline.",
+  "New task in this project": "Task baru di project ini",
+  "Add a task to this project…": "Tambah task ke project ini…",
+  "min · Break": "mnt · Break",
+  min: "mnt",
 };

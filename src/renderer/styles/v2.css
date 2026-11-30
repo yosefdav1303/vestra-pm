@@ -1890,7 +1890,7 @@ html[data-theme="light"] .stage {
     width: 100%;
     height: 36px;
     padding: 0 14px 0 34px;
-    border-bottom: 1px solid oklch(var(--tint) / 5%);
+    border-bottom: 1px solid oklch(var(--tint) / 9%);
     color: var(--mut);
     font: inherit;
     font-size: 13px;
@@ -1940,7 +1940,51 @@ html[data-theme="light"] .stage {
     pointer-events: none;
   }
   .tl-lines > div {
-    border-right: 1px solid oklch(var(--tint) / 5%);
+    border-right: 1px solid oklch(var(--tint) / 11%);
+  }
+  .tl-add {
+    gap: 8px;
+    padding: 0 20px 12px;
+    flex-wrap: wrap;
+  }
+  .tl-add input,
+  .tl-add select,
+  .proj-add input,
+  .focus-custom input {
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--bd);
+    border-radius: 7px;
+    background: var(--sec);
+    color: var(--fg);
+    font: inherit;
+    font-size: 12.5px;
+    color-scheme: inherit;
+    min-width: 0;
+  }
+  .tl-add input:focus,
+  .tl-add select:focus,
+  .proj-add input:focus,
+  .focus-custom input:focus {
+    outline: none;
+    border-color: var(--bd2);
+  }
+  .proj-add {
+    gap: 6px;
+  }
+  .proj-add input[type="date"] {
+    width: 128px;
+    flex: none;
+  }
+  .focus-custom {
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--mut);
+  }
+  .focus-custom input {
+    width: 58px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
   .tl-now {
     position: absolute;
@@ -1963,7 +2007,7 @@ html[data-theme="light"] .stage {
   .tl-lane {
     position: relative;
     height: 36px;
-    border-bottom: 1px solid oklch(var(--tint) / 5%);
+    border-bottom: 1px solid oklch(var(--tint) / 9%);
   }
   .tl-lane.p {
     height: 44px;

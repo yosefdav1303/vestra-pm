@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Pause, Play, RotateCcw, SkipForward, SquareCheck } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useFocusSessions } from "@/renderer/hooks/use-focus-sessions";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
@@ -31,6 +31,34 @@ const PRESETS = [
 export function FocusPage() {
   const focus = useFocusStore();
   const remaining = useFocusTicker();
+  const [custom, setCustom] = useState({
+    focus: String(Math.round(focus.focusSeconds / 60)),
+    rest: String(Math.round(focus.breakSeconds / 60)),
+  });
+  useEffect(() => {
+    setCustom({
+      focus: String(Math.round(focus.focusSeconds / 60)),
+      rest: String(Math.round(focus.breakSeconds / 60)),
+    });
+  }, [focus.focusSeconds, focus.breakSeconds]);
+
+  const applyCustom = () => {
+    const clamp = (text: string, fallback: number) => {
+      const value = Math.round(Number(text));
+      return Number.isFinite(value) && value > 0
+        ? Math.min(240, Math.max(1, value))
+        : fallback;
+    };
+    const minutes = clamp(custom.focus, Math.round(focus.focusSeconds / 60));
+    const rest = clamp(custom.rest, Math.round(focus.breakSeconds / 60));
+    setCustom({ focus: String(minutes), rest: String(rest) });
+    if (
+      minutes * 60 !== focus.focusSeconds ||
+      rest * 60 !== focus.breakSeconds
+    ) {
+      focus.setPreset(minutes, rest);
+    }
+  };
   const sessions = useFocusSessions();
   const tasks = useTasks();
   const queryClient = useQueryClient();
@@ -198,6 +226,40 @@ export function FocusPage() {
             );
           })}
         </div>
+        <form
+          className="row focus-custom"
+          onSubmit={(event) => {
+            event.preventDefault();
+            applyCustom();
+          }}
+        >
+          <label htmlFor="focus-minutes">{t("Focus")}</label>
+          <input
+            id="focus-minutes"
+            type="number"
+            min={1}
+            max={240}
+            value={custom.focus}
+            onChange={(event) =>
+              setCustom({ ...custom, focus: event.target.value })
+            }
+            onBlur={applyCustom}
+          />
+          <label htmlFor="break-minutes">{t("min · Break")}</label>
+          <input
+            id="break-minutes"
+            type="number"
+            min={1}
+            max={240}
+            value={custom.rest}
+            onChange={(event) =>
+              setCustom({ ...custom, rest: event.target.value })
+            }
+            onBlur={applyCustom}
+          />
+          <span>{t("min")}</span>
+          <button type="submit" hidden />
+        </form>
       </div>
 
       <div className="col" style={{ gap: 16, minHeight: 0 }}>

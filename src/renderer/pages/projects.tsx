@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   Briefcase,
@@ -12,6 +13,8 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { Cb, shortAgo } from "@/renderer/components/app/v2";
 import { useNotes } from "@/renderer/hooks/use-notes";
@@ -25,7 +28,9 @@ import { useSprints } from "@/renderer/hooks/use-sprints";
 import { useSetTaskStatus, useTasks } from "@/renderer/hooks/use-tasks";
 import { dateLocale, plural, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
-import { dayStart, formatDay } from "@/renderer/lib/planning";
+import { createTask, triageTask } from "@/renderer/lib/ipc/tasks";
+import { dateInputToUnix, dayStart, formatDay } from "@/renderer/lib/planning";
+import { queryKeys } from "@/renderer/lib/query/keys";
 import { STATUS_LABEL } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 
@@ -54,6 +59,42 @@ export function ProjectsPage() {
   const [name, setName] = useState("");
   const [draft, setDraft] = useState({ name: "", description: "" });
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const queryClient = useQueryClient();
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskDue, setTaskDue] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [openId, setOpenId] = useState<number | null>(null);
+
+  const addTask = async (event: FormEvent, projectId: number) => {
+    event.preventDefault();
+    const title = taskTitle.trim();
+    if (!title || adding) return;
+    setAdding(true);
+    try {
+      const task = await createTask({
+        title,
+        description: "",
+        priority: "medium",
+        projectId,
+        sprintId: null,
+      });
+      // Task yang dibuat di dalam project tidak perlu lewat Inbox.
+      await triageTask(
+        task.id,
+        projectId,
+        null,
+        null,
+        dateInputToUnix(taskDue),
+      );
+      setTaskTitle("");
+      setTaskDue("");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      setAdding(false);
+    }
+  };
 
   const list = (projects.data ?? []).filter(
     (project) => project.status !== "archived",
@@ -161,6 +202,10 @@ export function ProjectsPage() {
     .filter((task) => task.dueDate !== null)
     .sort((a, b) => (a.dueDate ?? 0) - (b.dueDate ?? 0))
     .slice(0, 4);
+  const open = (detail?.items ?? [])
+    .filter((task) => task.status !== "done")
+    .slice(0, 6);
+  const openTask = (tasks.data ?? []).find((task) => task.id === openId);
   const activity = [...(detail?.items ?? [])]
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 3);
@@ -432,6 +477,51 @@ export function ProjectsPage() {
               </div>
             </div>
             <div className="hr" style={{ margin: "2px 0" }} />
+            <div className="eyebrow">Tasks · {detail.total}</div>
+            <form
+              className="row proj-add"
+              onSubmit={(event) => addTask(event, current.id)}
+            >
+              <input
+                className="grow"
+                aria-label={t("New task in this project")}
+                placeholder={t("Add a task to this project…")}
+                value={taskTitle}
+                onChange={(event) => setTaskTitle(event.target.value)}
+              />
+              <input
+                type="date"
+                aria-label={t("Due date")}
+                value={taskDue}
+                onChange={(event) => setTaskDue(event.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn p sm"
+                disabled={!taskTitle.trim() || adding}
+              >
+                {t("Add")}
+              </button>
+            </form>
+            {open.map((task) => (
+              <div key={task.id} className="lr ms">
+                <Cb
+                  task={task}
+                  onToggle={() =>
+                    setStatus.mutate({ id: task.id, nextStatus: "done" })
+                  }
+                />
+                <button
+                  type="button"
+                  className="tl grow trunc"
+                  onClick={() => setOpenId(task.id)}
+                >
+                  {task.title}
+                </button>
+                <span className="dim">{STATUS_LABEL[task.status]}</span>
+              </div>
+            ))}
+            <div className="hr" style={{ margin: "2px 0" }} />
             <div className="eyebrow">Milestone</div>
             {milestones.length === 0 ? (
               <div className="note">
@@ -557,6 +647,9 @@ export function ProjectsPage() {
           </div>
         )}
       </div>
+      {openTask ? (
+        <TaskSheet task={openTask} onClose={() => setOpenId(null)} />
+      ) : null}
     </div>
   );
 }

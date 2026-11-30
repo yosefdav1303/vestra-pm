@@ -707,6 +707,28 @@ export function BlockEditor({
                         return;
                       }
                     }
+                    if (
+                      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+                      !event.shiftKey &&
+                      !event.altKey &&
+                      !event.ctrlKey &&
+                      !event.metaKey
+                    ) {
+                      const step = event.key === "ArrowUp" ? -1 : 1;
+                      let target = index + step;
+                      while (blocks[target]?.type === "divider") target += step;
+                      if (!blocks[target]) return;
+                      event.preventDefault();
+                      const column =
+                        event.currentTarget.selectionStart ?? editText.length;
+                      flushEdit(index);
+                      const text = committedRef.current[target]?.text ?? "";
+                      caretTarget.current = Math.min(column, text.length);
+                      setSlashQuery(null);
+                      setEditing(target);
+                      setEditText(text);
+                      return;
+                    }
                     if (event.key === "Enter") {
                       event.preventDefault();
                       insertAfter(index);

@@ -75,6 +75,7 @@ body.notch-body {
   cursor: default;
   white-space: nowrap;
   overflow: hidden;
+  justify-content: center;
 }
 .notch-pill .trunc {
   min-width: 0;
