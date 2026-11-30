@@ -737,6 +737,10 @@ export function CanvasPage() {
           else {
             setTool(id as Tool);
             setLinkFromId(null);
+            // Warna yang dipilih untuk alat gambar tidak boleh mengubah item
+            // yang kebetulan masih terpilih.
+            if (id === "pen" || id === "shape" || id === "text")
+              setSelectedId(null);
           }
         }}
       >

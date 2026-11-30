@@ -381,6 +381,8 @@ function NotchApp() {
   // sampai ditandai selesai, ditunda, atau ditutup.
   const [alertId, setAlertId] = useState<number | null>(null);
   const alerted = useRef<Set<number>>(new Set());
+  // Pengingat yang peringatannya sudah ditutup lewat tombol tutup panel.
+  const dismissed = useRef<Set<number>>(new Set());
   const alertRef = useRef(false);
   alertRef.current = alertId !== null;
   useEffect(() => {
@@ -388,7 +390,10 @@ function NotchApp() {
       const now = Date.now();
       for (const id of alerted.current) {
         const item = reminders.find((reminder) => reminder.id === id);
-        if (!item || !isDue(item, now)) alerted.current.delete(id);
+        if (!item || !isDue(item, now)) {
+          alerted.current.delete(id);
+          dismissed.current.delete(id);
+        }
       }
       const fresh = reminders.find(
         (reminder) => isDue(reminder, now) && !alerted.current.has(reminder.id),
@@ -409,7 +414,11 @@ function NotchApp() {
             (reminder) => reminder.id === id && isDue(reminder, now),
           );
         if (current === null || due(current)) return current;
-        return [...alerted.current].find(due) ?? null;
+        return (
+          [...alerted.current].find(
+            (id) => due(id) && !dismissed.current.has(id),
+          ) ?? null
+        );
       });
     };
     check();
@@ -824,6 +833,7 @@ function NotchApp() {
                 className="np-ic"
                 aria-label={t("Close notch")}
                 onClick={() => {
+                  for (const id of alerted.current) dismissed.current.add(id);
                   setAlertId(null);
                   setExpanded(false);
                 }}

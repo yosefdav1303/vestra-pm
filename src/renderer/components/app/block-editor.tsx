@@ -329,8 +329,9 @@ export function BlockEditor({
 
   const handleChange = (index: number, raw: string) => {
     setEditText(raw);
-    // Slash menu aktif bila teks diawali "/" — query = sisanya.
-    if (raw.startsWith("/")) {
+    // Slash menu aktif bila teks diawali "/" — query = sisanya. Di blok kode
+    // "/" adalah isi kode biasa (mis. komentar //).
+    if (raw.startsWith("/") && committedRef.current[index]?.type !== "code") {
       setSlashQuery(raw.slice(1));
       setSlashIndex(0);
     } else {

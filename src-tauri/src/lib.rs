@@ -2415,7 +2415,12 @@ pub fn run() {
         // Vestra yang sudah jalan (mis. hanya Notch setelah login) dipakai
         // lagi; membuka app untuk kedua kalinya hanya memunculkan jendelanya.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            let _ = show_main(app);
+            // Membuat webview dari callback sinkron bisa macet di Windows
+            // (WebView2), jadi dikerjakan di thread lain.
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let _ = show_main(&app);
+            });
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -2459,8 +2464,10 @@ fn show_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     window.set_focus()
 }
 
+// `async` supaya tidak jalan di thread utama: membuat webview dari command
+// sinkron macet di Windows (WebView2).
 #[tauri::command]
-fn show_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+async fn show_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     show_main(&app).map_err(|error| error.to_string())
 }
 
