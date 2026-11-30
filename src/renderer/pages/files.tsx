@@ -290,7 +290,20 @@ export function FilesPage() {
         </div>
       </div>
 
-      <div className="col files-main">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: seluruh panel menerima file yang dijatuhkan */}
+      <div
+        className="col files-main"
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          setDropping(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node))
+            setDropping(false);
+        }}
+        onDrop={onDrop}
+      >
         <div className="row">
           <label className="searchpill" style={{ width: 280 }}>
             <Search />
@@ -369,12 +382,6 @@ export function FilesPage() {
           type="button"
           className={cn("card row dim files-drop", dropping && "on")}
           onClick={() => add.mutate({ kind: "files", folder: target })}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDropping(true);
-          }}
-          onDragLeave={() => setDropping(false)}
-          onDrop={onDrop}
         >
           <UploadCloud />
           {t("Drop files here or click · goes to folder")} {target}

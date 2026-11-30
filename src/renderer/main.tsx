@@ -12,6 +12,15 @@ if ("__TAURI_INTERNALS__" in window) {
   document.documentElement.classList.add("win-frameless");
 }
 
+// File yang dijatuhkan di luar area drop tidak boleh membuat WebView pindah
+// ke file itu dan menggantikan aplikasi.
+for (const type of ["dragover", "drop"]) {
+  window.addEventListener(type, (event) => {
+    if ((event as DragEvent).dataTransfer?.types.includes("Files"))
+      event.preventDefault();
+  });
+}
+
 const container = document.getElementById("root");
 if (!container) throw new Error("Elemen #root tidak ditemukan di index.html");
 

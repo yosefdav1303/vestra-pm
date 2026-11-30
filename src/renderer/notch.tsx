@@ -1980,6 +1980,15 @@ type RootContainer = HTMLElement & {
   [NOTCH_ROOT_KEY]?: ReturnType<typeof createRoot>;
 };
 
+// File yang dijatuhkan di luar area drop tidak boleh membuat WebView pindah
+// ke file itu dan menggantikan aplikasi.
+for (const type of ["dragover", "drop"]) {
+  window.addEventListener(type, (event) => {
+    if ((event as DragEvent).dataTransfer?.types.includes("Files"))
+      event.preventDefault();
+  });
+}
+
 export function renderNotch(container: HTMLElement): void {
   const rootContainer = container as RootContainer;
   const root = rootContainer[NOTCH_ROOT_KEY] ?? createRoot(container);
