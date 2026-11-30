@@ -38,6 +38,7 @@ function Card({
 }) {
   const info = AI_INFO[connection.id];
   const client = useQueryClient();
+  const byAccountOnly = connection.id === "antigravity";
   const [key, setKey] = useState("");
   const active = choice?.provider === connection.id ? choice : null;
   const [model, setModel] = useState(() =>
@@ -119,10 +120,12 @@ function Card({
 
       <div className="ai-way">
         <div className="grow">
-          <b>{t("Subscription")}</b>
+          <b>{byAccountOnly ? t("Google account") : t("Subscription")}</b>
           <p className="note">
             {!connection.supported
-              ? t("Not available for this computer. Use an API key.")
+              ? byAccountOnly
+                ? t("Not available for this computer.")
+                : t("Not available for this computer. Use an API key.")
               : installing
                 ? t("Installing… this can take several minutes.")
                 : !connection.installed
@@ -198,83 +201,86 @@ function Card({
         )}
       </div>
 
-      <div className="ai-way">
-        <div className="grow">
-          <b>{info.keyLabel}</b>
-          <p className="note">
-            {connection.hasKey
-              ? t("Saved in this computer's credential store.")
-              : t(
-                  "Pay per use. Stored in this computer's credential store.",
-                )}{" "}
-            <button
-              type="button"
-              className="lnk"
-              onClick={() => void openExternal(info.keyUrl)}
-            >
-              {t("Get a key")} <ExternalLink />
-            </button>
-          </p>
-          <div className="row" style={{ gap: 6, marginTop: 6 }}>
-            {connection.hasKey ? (
-              <>
-                <input
-                  className="set-inp"
-                  aria-label={t("{0} model", info.name)}
-                  value={model}
-                  onChange={(event) => setModel(event.target.value)}
-                  onBlur={() => {
-                    if (!model.trim()) return;
-                    writeKeyModel(connection.id, model.trim());
-                    if (active?.via === "key") use("key");
-                  }}
-                  placeholder={info.model}
-                />
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate()}
-                >
-                  {t("Remove key")}
-                </button>
-              </>
-            ) : (
-              <>
-                <input
-                  className="set-inp"
-                  type="password"
-                  autoComplete="off"
-                  aria-label={info.keyLabel}
-                  value={key}
-                  onChange={(event) => setKey(event.target.value)}
-                  placeholder={t("Paste the key here")}
-                />
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={!key.trim() || save.isPending}
-                  onClick={() => save.mutate()}
-                >
-                  {t("Save")}
-                </button>
-              </>
-            )}
+      {/* Antigravity hanya lewat login akun Google (ACP), tanpa API key. */}
+      {byAccountOnly ? null : (
+        <div className="ai-way">
+          <div className="grow">
+            <b>{info.keyLabel}</b>
+            <p className="note">
+              {connection.hasKey
+                ? t("Saved in this computer's credential store.")
+                : t(
+                    "Pay per use. Stored in this computer's credential store.",
+                  )}{" "}
+              <button
+                type="button"
+                className="lnk"
+                onClick={() => void openExternal(info.keyUrl)}
+              >
+                {t("Get a key")} <ExternalLink />
+              </button>
+            </p>
+            <div className="row" style={{ gap: 6, marginTop: 6 }}>
+              {connection.hasKey ? (
+                <>
+                  <input
+                    className="set-inp"
+                    aria-label={t("{0} model", info.name)}
+                    value={model}
+                    onChange={(event) => setModel(event.target.value)}
+                    onBlur={() => {
+                      if (!model.trim()) return;
+                      writeKeyModel(connection.id, model.trim());
+                      if (active?.via === "key") use("key");
+                    }}
+                    placeholder={info.model}
+                  />
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={remove.isPending}
+                    onClick={() => remove.mutate()}
+                  >
+                    {t("Remove key")}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <input
+                    className="set-inp"
+                    type="password"
+                    autoComplete="off"
+                    aria-label={info.keyLabel}
+                    value={key}
+                    onChange={(event) => setKey(event.target.value)}
+                    placeholder={t("Paste the key here")}
+                  />
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={!key.trim() || save.isPending}
+                    onClick={() => save.mutate()}
+                  >
+                    {t("Save")}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
+          <button
+            type="button"
+            className="btn sm"
+            disabled={
+              !connection.hasKey ||
+              !model.trim() ||
+              (active?.via === "key" && active.model === model.trim())
+            }
+            onClick={() => use("key")}
+          >
+            {t("Use")}
+          </button>
         </div>
-        <button
-          type="button"
-          className="btn sm"
-          disabled={
-            !connection.hasKey ||
-            !model.trim() ||
-            (active?.via === "key" && active.model === model.trim())
-          }
-          onClick={() => use("key")}
-        >
-          {t("Use")}
-        </button>
-      </div>
+      )}
     </section>
   );
 }

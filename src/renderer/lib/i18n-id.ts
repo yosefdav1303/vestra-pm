@@ -1188,4 +1188,6 @@ export const ID: Record<string, string> = {
   "Add next step": "Tambah langkah berikutnya",
   "Add step": "Tambah langkah",
   "Delete step": "Hapus langkah",
+  "Google account": "Akun Google",
+  "Not available for this computer.": "Tidak tersedia untuk komputer ini.",
 };
