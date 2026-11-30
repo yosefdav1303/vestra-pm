@@ -386,7 +386,7 @@ export function NotesPage() {
         .map((line) => {
           // Strip prefix markdown berulang: `- [ ] teks` kehilangan dash lalu
           // checkbox dalam satu pass, sisanya teks bersih untuk judul.
-          let cleaned = line;
+          let cleaned = line.trimStart();
           for (;;) {
             const next = cleaned.replace(/^(#{1,3}\s+|-\s+|\[[ xX]?\]\s+)/, "");
             if (next === cleaned) break;
