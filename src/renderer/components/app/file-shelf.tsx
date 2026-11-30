@@ -26,6 +26,7 @@ import {
   droppedPaths,
   type FileOwner,
   isFileDrag,
+  isLinkDrop,
 } from "@/renderer/lib/ipc/files";
 import { openWorkspaceFolder } from "@/renderer/lib/ipc/workspace";
 import { cn } from "@/renderer/lib/utils";
@@ -103,6 +104,7 @@ export function FileShelf({
   const onDrop = async (event: DragEvent) => {
     event.preventDefault();
     setDropping(false);
+    if (isLinkDrop(event.dataTransfer)) return;
     const paths = droppedPaths(event.dataTransfer);
     if (paths.length > 0)
       return add.mutate({ kind: "files", folder, owner, paths });

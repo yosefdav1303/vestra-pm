@@ -42,7 +42,7 @@ import {
   formatSize,
 } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
-import { droppedPaths, isFileDrag } from "@/renderer/lib/ipc/files";
+import { droppedPaths, isFileDrag, isLinkDrop } from "@/renderer/lib/ipc/files";
 import { openWorkspaceFolder } from "@/renderer/lib/ipc/workspace";
 import { cn } from "@/renderer/lib/utils";
 
@@ -155,6 +155,7 @@ export function FilesPage() {
   const onDrop = (event: DragEvent) => {
     event.preventDefault();
     setDropping(false);
+    if (isLinkDrop(event.dataTransfer)) return;
     const paths = droppedPaths(event.dataTransfer);
     if (paths.length > 0) add.mutate({ kind: "files", folder: target, paths });
     else if (event.dataTransfer.files.length > 0)

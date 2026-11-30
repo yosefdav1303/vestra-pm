@@ -51,10 +51,21 @@ export function droppedPaths(data: DataTransfer): string[] {
     .split(/\r?\n/)
     .filter((line) => line.startsWith("file://"))
     .map((line) => {
-      const path = decodeURIComponent(new URL(line).pathname);
+      const url = new URL(line);
+      const path = decodeURIComponent(url.pathname);
+      // Folder jaringan: `file://server/share/a` menjadi `//server/share/a`.
+      if (url.host) return `//${url.host}${path}`;
       // Windows: `/C:/a/b` menjadi `C:/a/b`.
       return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path;
     });
+}
+
+/** True bila yang dijatuhkan adalah tautan web, bukan file. */
+export function isLinkDrop(data: DataTransfer): boolean {
+  return (
+    data.files.length === 0 &&
+    /^(?!file:)[a-z][a-z0-9+.-]*:/im.test(data.getData("text/uri-list"))
+  );
 }
 
 /** True bila drag membawa file dari OS. */
