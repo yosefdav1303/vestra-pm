@@ -58,6 +58,23 @@ fn every_permission_request_is_refused() {
 }
 
 #[test]
+fn picks_the_strictest_mode_an_agent_offers() {
+    let codex = json!({ "modes": { "currentModeId": "auto", "availableModes": [
+        { "id": "read-only" }, { "id": "auto" }, { "id": "full-access" },
+    ] } });
+    assert_eq!(strict_mode(&codex), Some("read-only"));
+    let claude = json!({ "modes": { "currentModeId": "auto", "availableModes": [
+        { "id": "default" }, { "id": "auto" },
+    ] } });
+    assert_eq!(strict_mode(&claude), Some("default"));
+    let already = json!({ "modes": { "currentModeId": "default", "availableModes": [
+        { "id": "default" },
+    ] } });
+    assert_eq!(strict_mode(&already), None);
+    assert_eq!(strict_mode(&json!({})), None);
+}
+
+#[test]
 fn nothing_is_installed_in_an_empty_folder() {
     let dir = std::env::temp_dir().join(format!("vestra-ai-empty-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

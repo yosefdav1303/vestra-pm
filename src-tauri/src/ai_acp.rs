@@ -298,6 +298,16 @@ fn session_models(session: &Value) -> (Vec<AiModel>, String, ModelSwitch) {
     )
 }
 
+/// Mode yang harus dipilih supaya agen tidak bertindak sendiri; `None` bila
+/// sudah di mode itu atau agen tidak menawarkannya.
+fn strict_mode(session: &Value) -> Option<&'static str> {
+    let modes = session["modes"]["availableModes"].as_array()?;
+    let strict = ["read-only", "default"]
+        .into_iter()
+        .find(|id| modes.iter().any(|mode| mode["id"] == *id))?;
+    (session["modes"]["currentModeId"] != strict).then_some(strict)
+}
+
 /// Jawaban untuk permintaan izin agen: selalu menolak. Assistant hanya
 /// menjawab dari teks yang dikirim, jadi agen tidak perlu menjalankan apa pun.
 fn permission_reply(params: &Value) -> Value {
@@ -561,14 +571,12 @@ pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<Str
         .ok_or("The AI agent did not open a session")?
         .to_string();
     let (models, current, switch) = session_models(&session);
-    // Mode "tanya dulu" bila ada; setiap izin yang diminta lalu ditolak.
-    let modes = session["modes"]["availableModes"].as_array();
-    if modes.is_some_and(|modes| modes.iter().any(|mode| mode["id"] == "default"))
-        && session["modes"]["currentModeId"] != "default"
-    {
+    // Mode paling ketat yang ditawarkan agen (Codex: hanya-baca, Claude:
+    // tanya dulu); setiap izin yang diminta lalu ditolak.
+    if let Some(mode) = strict_mode(&session) {
         client.request(
             "session/set_mode",
-            json!({ "sessionId": id, "modeId": "default" }),
+            json!({ "sessionId": id, "modeId": mode }),
             Duration::from_secs(30),
         )?;
     }
