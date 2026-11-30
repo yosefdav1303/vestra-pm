@@ -171,7 +171,11 @@ export function ProjectsPage() {
           <button
             type="button"
             className="btn p"
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              // Form project baru ada di tampilan kartu.
+              setView("cards");
+              setCreating(true);
+            }}
           >
             <Plus />
             Project
@@ -300,7 +304,11 @@ export function ProjectsPage() {
                   const item = info(project.id);
                   const state = badge(project.status, item.late);
                   return (
-                    <tr key={project.id}>
+                    <tr
+                      key={project.id}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => setPicked(project.id)}
+                    >
                       <td style={{ fontWeight: 600 }}>
                         <button
                           type="button"
