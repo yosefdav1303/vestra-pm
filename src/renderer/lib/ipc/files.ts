@@ -1,3 +1,4 @@
+import { t } from "@/renderer/lib/i18n";
 import { call, callParsed } from "./client";
 import {
   type FileAsset,
@@ -50,7 +51,7 @@ export function importFileBytes(
 ): Promise<FileAsset> {
   if (bytes.length > MAX_IMPORT_BYTES) {
     return Promise.reject(
-      new Error(`${name} melebihi batas 50 MB dan tidak diimpor.`),
+      new Error(t("{0} exceeds the 50 MB limit and was not imported.", name)),
     );
   }
 
@@ -67,7 +68,9 @@ export async function importFile(
   folder: string,
 ): Promise<FileAsset> {
   if (file.size > MAX_IMPORT_BYTES) {
-    throw new Error(`${file.name} melebihi batas 50 MB dan tidak diimpor.`);
+    throw new Error(
+      t("{0} exceeds the 50 MB limit and was not imported.", file.name),
+    );
   }
 
   const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));

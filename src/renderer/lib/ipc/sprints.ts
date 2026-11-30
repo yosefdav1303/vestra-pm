@@ -16,3 +16,15 @@ export function createSprint(
     projectId,
   });
 }
+
+export function setSprintDates(
+  sprintId: number,
+  startsAt: number | null,
+  endsAt: number | null,
+): Promise<Sprint> {
+  return callParsed("set_sprint_dates", (value) => sprintSchema.parse(value), {
+    sprintId,
+    startsAt,
+    endsAt,
+  });
+}

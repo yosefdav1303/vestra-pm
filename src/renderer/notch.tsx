@@ -2,39 +2,118 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { cursorPosition } from "@tauri-apps/api/window";
 import {
+  AppWindow,
   ArrowUpRight,
   Battery,
   BatteryCharging,
   Bell,
+  CalendarDays,
   ChevronUp,
-  Loader2,
+  Disc3,
+  FileText,
+  Gauge,
+  Headphones,
+  Image as ImageIcon,
+  ListTodo,
   Music4,
   Pause,
   Play,
+  Plug,
   Plus,
+  RotateCcw,
   Search,
+  Settings2,
   SkipBack,
   SkipForward,
+  SquareCheck,
+  Sun,
   Timer,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useMediaControl, useNowPlaying } from "@/renderer/hooks/use-media";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
+import {
+  useCreateTask,
+  useSetTaskStatus,
+  useTasks,
+} from "@/renderer/hooks/use-tasks";
+import { dateLocale, days, LANG_KEY, t } from "@/renderer/lib/i18n";
 import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
 import { fetchLyrics, systemStatus } from "@/renderer/lib/ipc/integrations";
-import type { SearchHit } from "@/renderer/lib/ipc/schemas";
+import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
+import {
+  loadNotchSettings,
+  NOTCH_SETTINGS_KEY,
+  NOTCH_TABS,
+  type PillState,
+  pillState,
+} from "@/renderer/lib/notch-settings";
+import {
+  bucketTasks,
+  DAY_SECS,
+  dayStart,
+  formatDay,
+  formatTimer,
+} from "@/renderer/lib/planning";
+import {
+  isDue,
+  parseReminder,
+  type Reminder,
+  SNOOZE_MS,
+} from "@/renderer/lib/reminders";
 import { cn } from "@/renderer/lib/utils";
-import { focusRemaining, useFocusStore } from "@/renderer/stores/focus-store";
+import {
+  focusDisplay,
+  focusRemaining,
+  useFocusStore,
+} from "@/renderer/stores/focus-store";
 import "./styles/globals.css";
 import "./styles/notch.css";
 
 export const COLLAPSED_NOTCH = { width: 148, height: 36 } as const;
 export const LYRIC_NOTCH = { width: 280, height: 36 } as const;
 export const EXPANDED_NOTCH = { width: 420, height: 390 } as const;
+
+/** Lebar pil kolaps per keadaan, mengikuti mockup 19. */
+export const PILL_WIDTH: Record<string, number> = {
+  idle: 148,
+  overdue: 236,
+  focus: 250,
+  break: 250,
+  agenda: 236,
+  lyric: 280,
+};
+
+const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge];
+const HIT_ICONS = {
+  task: SquareCheck,
+  note: FileText,
+  file: ImageIcon,
+  project: ListTodo,
+} as const;
+const HIT_FILTERS = [
+  ["all", t("All")],
+  ["task", "Task"],
+  ["note", t("Pages")],
+  ["file", "File"],
+] as const;
+const CAPTURE_TYPES = [
+  ["task", "Task", SquareCheck],
+  ["note", "Note", FileText],
+  ["reminder", t("Reminder"), Bell],
+] as const;
+
+/** Garis tipis di tepi atas saat notch disembunyikan otomatis. */
+export const TUCKED_NOTCH = { width: 148, height: 6 } as const;
+const ISLAND_GAP = 8;
+const TUCK_DELAY_MS = 2500;
+const DODGE_MARGIN = 12;
+const TOP_EDGE_PX = 3;
 
 export function collapsedNotchSize(hasLyrics: boolean) {
   return hasLyrics ? LYRIC_NOTCH : COLLAPSED_NOTCH;
@@ -62,15 +141,18 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
 
+const PILL_TASK_MS = 5_000;
+const PILL_CLOCK_MS = 30_000;
+
 function clock(): string {
-  return new Date().toLocaleTimeString("id-ID", {
+  return new Date().toLocaleTimeString(dateLocale(), {
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
 function longDate(): string {
-  return new Date().toLocaleDateString("id-ID", {
+  return new Date().toLocaleDateString(dateLocale(), {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -91,7 +173,14 @@ function formatTime(value: number): string {
 
 function NotchApp() {
   const [expanded, setExpanded] = useState(false);
-  const [page, setPage] = useState(0);
+  const [settings, setSettings] = useState(loadNotchSettings);
+  const [page, setPage] = useState(settings.defaultTab);
+  const [capture, setCapture] = useState<"task" | "note" | "reminder">("task");
+  const [captureText, setCaptureText] = useState("");
+  const [captureInfo, setCaptureInfo] = useState("");
+  const tasks = useTasks();
+  const createTask = useCreateTask();
+  const setTaskStatus = useSetTaskStatus();
   const [time, setTime] = useState(clock);
   const [term, setTerm] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -110,11 +199,9 @@ function NotchApp() {
   );
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricPosition, setLyricPosition] = useState(0);
-  const [reminders, setReminders] = useState<{ id: number; text: string }[]>(
-    [],
-  );
+  const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderText, setReminderText] = useState("");
-  const [noteText, setNoteText] = useState("");
+  const [hitFilter, setHitFilter] = useState<string>("all");
 
   useEffect(() => {
     let cancelled = false;
@@ -183,20 +270,177 @@ function NotchApp() {
     return () => window.clearInterval(timer);
   }, [media?.playing, media?.position]);
 
+  // Pengaturan diubah dari jendela utama dan tiba lewat event storage.
   useEffect(() => {
-    const timer = window.setInterval(focus.tick, 1_000);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === NOTCH_SETTINGS_KEY) setSettings(loadNotchSettings());
+      // Bahasa dibaca sekali saat muat, jadi jendela Notch ikut dimuat ulang.
+      if (event.key === LANG_KEY) window.location.reload();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  // Jendela utama punya cache sendiri, jadi task di sini disegarkan berkala.
+  const refetchTasks = tasks.refetch;
+  useEffect(() => {
+    const timer = window.setInterval(() => void refetchTasks(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [refetchTasks]);
+
+  const wasExpanded = useRef(false);
+  useEffect(() => {
+    if (expanded && !wasExpanded.current) {
+      setPage(settings.defaultTab);
+      void refetchTasks();
+    }
+    wasExpanded.current = expanded;
+  }, [expanded, settings.defaultTab, refetchTasks]);
+
+  const [, setFocusBeat] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      focus.tick();
+      setFocusBeat((value) => value + 1);
+    }, 1_000);
     return () => window.clearInterval(timer);
   }, [focus.tick]);
 
   /** Resize hanya saat mode ukuran berubah, bukan setiap posisi media bergerak. */
   const hasLyrics = Boolean(activeMedia && lyrics.length > 0);
+  const buckets = useMemo(() => bucketTasks(tasks.data ?? []), [tasks.data]);
+  const pillInput = {
+    settings,
+    overdue: buckets.overdue.length,
+    dueToday: buckets.today.length,
+    focusRunning: focus.running,
+    focusPhase: focus.phase,
+    focusTimer: formatTimer(focusRemaining(focus)),
+    lyric: hasLyrics
+      ? (lyrics[activeLyricIndex(lyricPosition, lyrics)]?.text ?? null)
+      : null,
+    time,
+  };
+  const livePill = pillState(pillInput);
+  // Info task tidak menetap di pil: tampil 5 detik, lalu 30 detik giliran
+  // timer fokus, lirik, atau jam, berulang.
+  const rotates = livePill.kind === "agenda" || livePill.kind === "overdue";
+  const [clockTurn, setClockTurn] = useState(false);
   useEffect(() => {
-    const size = expanded ? EXPANDED_NOTCH : collapsedNotchSize(hasLyrics);
+    if (!rotates) {
+      setClockTurn(false);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setClockTurn((value) => !value),
+      clockTurn ? PILL_CLOCK_MS : PILL_TASK_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [rotates, clockTurn]);
+  const pill: PillState =
+    rotates && clockTurn
+      ? pillState({ ...pillInput, overdue: 0, dueToday: 0 })
+      : livePill;
+  const pillWidth = PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width;
+  // Pulau melayang butuh jarak dari tepi atas layar.
+  const gap = settings.style === "bar" ? 0 : ISLAND_GAP;
+
+  // Auto-hide: saat idle dan tidak disentuh, notch menyusut jadi garis tipis.
+  const [hovered, setHovered] = useState(false);
+  const [tucked, setTucked] = useState(false);
+  // Mode dodge: pil menyingkir selama kursor berada di areanya.
+  const [dodged, setDodged] = useState(false);
+  useEffect(() => {
+    if (!dodged) return;
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      cursorPosition()
+        .then((cursor) => {
+          const scale = window.devicePixelRatio || 1;
+          const x = cursor.x / scale - (window.screenX + window.innerWidth / 2);
+          const y = cursor.y / scale - window.screenY;
+          const inside =
+            Math.abs(x) <= pillWidth / 2 + DODGE_MARGIN &&
+            y <= COLLAPSED_NOTCH.height + gap + DODGE_MARGIN;
+          if (!inside) setDodged(false);
+        })
+        .catch(() => {
+          // Posisi kursor tidak tersedia: muncul lagi setelah jeda singkat.
+          if (Date.now() - started > 1500) setDodged(false);
+        });
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [dodged, pillWidth, gap]);
+  // Elemen yang dihapus tepat di bawah kursor (mis. tombol Done) bisa menelan
+  // mouseleave, jadi panel terbuka juga memeriksa posisi kursor sebenarnya.
+  useEffect(() => {
+    if (!expanded) return;
+    const timer = window.setInterval(() => {
+      cursorPosition()
+        .then((cursor) => {
+          const scale = window.devicePixelRatio || 1;
+          const x = cursor.x / scale - window.screenX;
+          const y = cursor.y / scale - window.screenY;
+          const outside =
+            x < -DODGE_MARGIN ||
+            x > window.innerWidth + DODGE_MARGIN ||
+            y > window.innerHeight + DODGE_MARGIN;
+          if (outside) {
+            setHovered(false);
+            setExpanded(false);
+          }
+        })
+        .catch(() => undefined);
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [expanded]);
+  useEffect(() => {
+    if (settings.behavior !== "dodge") setDodged(false);
+  }, [settings.behavior]);
+  const canTuck =
+    settings.behavior === "hide" &&
+    livePill.kind === "idle" &&
+    !expanded &&
+    !hovered &&
+    !reminders.some((reminder) => isDue(reminder, Date.now()));
+  useEffect(() => {
+    if (!canTuck) {
+      setTucked(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setTucked(true), TUCK_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [canTuck]);
+  // Elemen yang dihapus tepat di bawah kursor (mis. tombol Done) tidak memicu
+  // mouseleave pada shell, jadi keluarnya kursor dari jendela dipantau juga.
+  useEffect(() => {
+    const onLeave = () => {
+      setHovered(false);
+      setExpanded(false);
+    };
+    document.documentElement.addEventListener("mouseleave", onLeave);
+    return () =>
+      document.documentElement.removeEventListener("mouseleave", onLeave);
+  }, []);
+  // Setelah pil muncul kembali, kursor yang tetap diam di atasnya membuka panel.
+  useEffect(() => {
+    if (!hovered || tucked || expanded || settings.behavior !== "hide") return;
+    const timer = window.setTimeout(() => setExpanded(true), 350);
+    return () => window.clearTimeout(timer);
+  }, [hovered, tucked, expanded, settings.behavior]);
+  useEffect(() => {
+    const size = expanded
+      ? { width: EXPANDED_NOTCH.width, height: EXPANDED_NOTCH.height + gap }
+      : dodged
+        ? { width: TUCKED_NOTCH.width, height: TOP_EDGE_PX }
+        : tucked
+          ? TUCKED_NOTCH
+          : { width: pillWidth, height: COLLAPSED_NOTCH.height + gap };
     void invoke("resize_notch", {
       width: size.width,
       height: size.height,
     }).catch(() => undefined);
-  }, [expanded, hasLyrics]);
+  }, [expanded, pillWidth, gap, tucked, dodged]);
 
   useEffect(() => {
     const value = term.trim();
@@ -210,7 +454,7 @@ function NotchApp() {
     const timer = window.setTimeout(async () => {
       try {
         const result = await searchWorkspace(value);
-        if (!cancelled) setHits(result.slice(0, 5));
+        if (!cancelled) setHits(result.slice(0, 12));
       } catch {
         if (!cancelled) setHits([]);
       } finally {
@@ -235,38 +479,106 @@ function NotchApp() {
     setExpanded(false);
   };
 
+  // Home dan Inbox juga menulis daftar ini; tanpa event storage Notch
+  // menimpa tambahan mereka dengan salinan lamanya.
   useEffect(() => {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem("vestra-notch-reminders") ?? "[]",
-      );
-      if (Array.isArray(saved)) setReminders(saved);
-    } catch {
-      setReminders([]);
-    }
+    const read = () => {
+      try {
+        const saved = JSON.parse(
+          localStorage.getItem("vestra-notch-reminders") ?? "[]",
+        );
+        if (Array.isArray(saved)) setReminders(saved);
+      } catch {
+        setReminders([]);
+      }
+    };
+    read();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "vestra-notch-reminders") read();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const saveReminders = (next: { id: number; text: string }[]) => {
+  const saveReminders = (next: Reminder[]) => {
     setReminders(next);
     localStorage.setItem("vestra-notch-reminders", JSON.stringify(next));
   };
 
-  const addNote = async () => {
-    const body = noteText.trim();
-    if (!body || createNote.isPending) return;
-    await createNote.mutateAsync({
-      title: body.slice(0, 60),
-      folder: "Work",
-      tags: "",
-      body,
+  const notifyMain = () => {
+    void emit("vestra:data-changed").catch(() => undefined);
+  };
+
+  const completeTask = (task: Task) => {
+    setTaskStatus.mutate(
+      { id: task.id, nextStatus: "done" },
+      { onSuccess: notifyMain },
+    );
+  };
+
+  const focusOn = (task: Task) => {
+    focus.startTask({ id: task.id, title: task.title });
+    setPage(2);
+  };
+
+  const submitCapture = async () => {
+    const text = captureText.trim();
+    if (!text || createTask.isPending || createNote.isPending) return;
+    try {
+      if (capture === "task") {
+        await createTask.mutateAsync({
+          title: text.slice(0, 120),
+          description: text.length > 120 ? text : "",
+          priority: "medium",
+          projectId: null,
+          sprintId: null,
+        });
+        setCaptureInfo(t("Task added to Inbox."));
+      } else if (capture === "note") {
+        await createNote.mutateAsync({
+          title: text.split("\n")[0].slice(0, 60),
+          folder: "Work",
+          tags: "",
+          body: text,
+        });
+        setCaptureInfo(t("Note saved in the Work folder."));
+      } else {
+        saveReminders([
+          ...reminders,
+          { id: Date.now(), ...parseReminder(text, Date.now()) },
+        ]);
+        setCaptureInfo(t("Reminder added."));
+      }
+      setCaptureText("");
+      notifyMain();
+    } catch (error) {
+      setCaptureInfo(
+        error instanceof Error ? error.message : t("Could not save."),
+      );
+    }
+  };
+
+  const taskFromTerm = async () => {
+    const title = term.trim();
+    if (!title || createTask.isPending) return;
+    await createTask.mutateAsync({
+      title: title.slice(0, 120),
+      description: "",
+      priority: "medium",
+      projectId: null,
+      sprintId: null,
     });
-    setNoteText("");
+    setTerm("");
+    notifyMain();
   };
 
   const addReminder = () => {
     const text = reminderText.trim();
     if (!text) return;
-    saveReminders([...reminders, { id: Date.now(), text }]);
+    saveReminders([
+      ...reminders,
+      { id: Date.now(), ...parseReminder(text, Date.now()) },
+    ]);
     setReminderText("");
   };
 
@@ -278,416 +590,898 @@ function NotchApp() {
   }, [media?.title]);
   const lyricIndex = activeLyricIndex(lyricPosition, lyrics);
   const activeLyric = lyrics[lyricIndex]?.text;
-  const focusSeconds = focusRemaining(focus);
+  const focusSeconds = focusDisplay(focus);
+  const focusShown = focus.running ? focusRemaining(focus) : focusSeconds;
+  const focusFull =
+    focus.phase === "focus" ? focus.focusSeconds : focus.breakSeconds;
+  const focusPct = Math.min(
+    100,
+    Math.max(0, (1 - focusShown / Math.max(1, focusFull)) * 100),
+  );
+  const agendaEnd = dayStart() + 8 * DAY_SECS;
+  const agenda = buckets.upcoming
+    .filter((task) => (task.dueDate ?? 0) < agendaEnd)
+    .slice(0, 6);
+  const openCount = (tasks.data ?? []).filter(
+    (task) => task.status !== "done" && task.status !== "cancelled",
+  ).length;
+  const nextTask = [...buckets.overdue, ...buckets.today].find(
+    (task) => task.id !== focus.taskId,
+  );
+  const shownHits = hits
+    .filter((hit) => hitFilter === "all" || hit.entityType === hitFilter)
+    .slice(0, 5);
+  const daysLate = (task: Task) =>
+    Math.max(1, Math.round((dayStart() - (task.dueDate ?? 0)) / DAY_SECS));
+  const subtitle = [
+    t("{0} overdue · {1} today", buckets.overdue.length, buckets.today.length),
+    t("goes to Inbox"),
+    focus.phase === "focus" ? t("session {0}", focus.rounds + 1) : t("break"),
+    media ? media.artist || "media" : t("no media"),
+    longDate(),
+    t("local workspace"),
+    t("{0} active", reminders.length),
+    system?.charging ? t("charging") : t("device status"),
+  ][page];
+  const HeadIcon = TAB_ICONS[page] ?? Sun;
+
+  const taskRow = (task: Task, late: boolean) => (
+    <div className={cn("np-row", late && "r")} key={task.id}>
+      <button
+        type="button"
+        className="cb"
+        aria-label={t("Mark done: {0}", task.title)}
+        disabled={task.status === "blocked"}
+        onClick={() => completeTask(task)}
+      />
+      <button
+        type="button"
+        className="grow trunc np-title"
+        onClick={() => void openInApp("/today")}
+      >
+        {task.title}
+      </button>
+      {late ? (
+        <span className="sm2" style={{ color: "var(--red)" }}>
+          {days(daysLate(task))}
+        </span>
+      ) : task.priority === "high" ? (
+        <span className="chip a" style={{ height: 18 }}>
+          high
+        </span>
+      ) : null}
+      <button
+        type="button"
+        className="np-ic"
+        aria-label={t("Start focus: {0}", task.title)}
+        onClick={() => focusOn(task)}
+      >
+        <Play />
+      </button>
+    </div>
+  );
 
   return (
     // Hover adalah interaksi utama notch; seluruh kontrol di dalamnya sudah
     // button/input sungguhan dengan gaya fokus sendiri.
     // biome-ignore lint/a11y/noStaticElementInteractions: overlay pointer-driven
     <div
-      className={cn("notch-shell", expanded && "notch-shell--open")}
-      onMouseEnter={() => setExpanded(true)}
-      onMouseLeave={() => setExpanded(false)}
+      className={cn(
+        "notch-shell",
+        `notch-shell--${settings.style}`,
+        expanded && "notch-shell--open",
+        (tucked || dodged) && "notch-shell--tucked",
+      )}
+      onMouseEnter={(event) => {
+        setHovered(true);
+        if (settings.behavior === "dodge") {
+          // Kursor di tepi paling atas layar membuka panel; dari arah lain pil
+          // menyingkir supaya klik sampai ke aplikasi di bawahnya.
+          if (event.clientY <= TOP_EDGE_PX) {
+            setDodged(false);
+            setExpanded(true);
+          } else if (!expanded) {
+            setDodged(true);
+          }
+          return;
+        }
+        // Dari keadaan tersembunyi, sentuhan pertama hanya memunculkan pil.
+        if (tucked) setTucked(false);
+        else setExpanded(true);
+      }}
+      onMouseMove={(event) => {
+        // Garis tipis saat menyingkir lebih tinggi dari tepi pemicu, jadi
+        // kursor yang naik dari bawah baru membuka panel di tepi layar.
+        if (dodged && event.clientY <= TOP_EDGE_PX) {
+          setDodged(false);
+          setExpanded(true);
+        }
+      }}
+      onMouseLeave={() => {
+        setHovered(false);
+        setExpanded(false);
+      }}
     >
-      <div className="notch-bar">
-        {expanded ? (
-          <div className="notch-art" style={{ background: accent }}>
-            {activeMedia ? <Music4 className="size-3.5 text-white/90" /> : null}
-          </div>
-        ) : null}
-
-        {expanded ? (
-          <>
-            {activeMedia ? (
-              <div className="notch-meta">
-                <p className="notch-title">
-                  {activeMedia.title || "Tanpa judul"}
-                </p>
-                <p className="notch-sub">
-                  {activeMedia.artist || "Artis tidak diketahui"}
-                  {activeMedia.album ? ` · ${activeMedia.album}` : ""}
-                </p>
-              </div>
-            ) : (
-              <div className="notch-meta">
-                <p className="notch-title">Vestra</p>
-                <p className="notch-sub">Tidak ada media</p>
-              </div>
-            )}
-            <div className="notch-actions">
-              {activeMedia ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Sebelumnya"
-                    className="notch-btn"
-                    onClick={() => control.mutate("previous")}
-                  >
-                    <SkipBack className="size-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={activeMedia.playing ? "Jeda" : "Putar"}
-                    className="notch-btn notch-btn--primary"
-                    onClick={() => control.mutate("toggle")}
-                  >
-                    {activeMedia.playing ? (
-                      <Pause className="size-3.5" />
-                    ) : (
-                      <Play className="size-3.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Berikutnya"
-                    className="notch-btn"
-                    onClick={() => control.mutate("next")}
-                  >
-                    <SkipForward className="size-3.5" />
-                  </button>
-                </>
-              ) : null}
-              <span className="notch-clock">{time}</span>
+      {tucked || dodged ? (
+        <button
+          type="button"
+          className="notch-handle"
+          aria-label={t("Show notch")}
+          onClick={() => {
+            setTucked(false);
+            setDodged(false);
+          }}
+        />
+      ) : null}
+      {expanded ? (
+        <div className="np" data-page={page}>
+          <div className="np-head">
+            <HeadIcon />
+            <span>{t(NOTCH_TABS[page])}</span>
+            <small className="trunc">{subtitle}</small>
+            <span className="sp row" style={{ gap: 8 }}>
+              <small>{time}</small>
               <button
                 type="button"
-                aria-label="Tutup notch"
-                className="notch-btn"
+                className="np-ic"
+                aria-label={t("Close notch")}
                 onClick={() => setExpanded(false)}
               >
-                <ChevronUp className="size-3.5" />
+                <ChevronUp />
               </button>
-            </div>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="notch-clock notch-lyric-ticker notch-open-button"
-            title={activeLyric ?? "Buka notch"}
-            onClick={() => setExpanded(true)}
-          >
-            {activeMedia && activeLyric ? activeLyric : time}
-          </button>
-        )}
-      </div>
-
-      {activeMedia ? (
-        <div className="notch-progress">
-          <div
-            className="notch-progress-fill"
-            style={{ width: `${progress(activeMedia)}%` }}
-          />
-        </div>
-      ) : null}
-
-      {expanded ? (
-        <div className="notch-panel" data-page={page}>
-          <div className="notch-overview">
-            <div className="notch-mini-card">
-              <span>Jam</span>
-              <strong>{time}</strong>
-              <small>{longDate()}</small>
-            </div>
-            <div className="notch-mini-card">
-              <span>Baterai</span>
-              <strong>
-                {system?.battery_percent == null
-                  ? "--"
-                  : `${system.battery_percent}%`}
-              </strong>
-              <small>{system?.charging ? "sedang cas" : "status sistem"}</small>
-            </div>
-            <div className="notch-mini-card">
-              <span>Media</span>
-              <strong>
-                {media ? media.title || "Tanpa judul" : "Tidak ada"}
-              </strong>
-              <small>
-                {media
-                  ? media.artist || "Artis tidak diketahui"
-                  : "media Windows"}
-              </small>
-            </div>
-            <button
-              type="button"
-              className="notch-mini-card notch-mini-card--button"
-              onClick={focus.toggle}
-            >
-              <span>Fokus</span>
-              <strong>
-                {Math.floor(focusSeconds / 60)
-                  .toString()
-                  .padStart(2, "0")}
-                :{(focusSeconds % 60).toString().padStart(2, "0")}
-              </strong>
-              <small>{focus.running ? "klik untuk jeda" : "klik mulai"}</small>
-            </button>
+            </span>
           </div>
-          <div className="notch-pages" role="tablist" aria-label="Fitur notch">
-            {["Media", "Fokus", "Cari", "Ingat"].map((label, index) => (
-              <button
-                key={label}
-                type="button"
-                role="tab"
-                aria-selected={page === index}
-                className={cn(
-                  "notch-tab",
-                  page === index && "notch-tab--active",
-                )}
-                onClick={() => setPage(index)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {page === 0 && media ? (
-            <div className="notch-now">
-              <div className="notch-art-lg" style={{ background: accent }}>
-                <Music4 className="size-6 text-white/90" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[12.5px] font-bold text-white">
-                  {media.title || "Tanpa judul"}
-                </p>
-                <p className="truncate text-[10.5px] text-white/55">
-                  {media.artist || "Artis tidak diketahui"}
-                </p>
-                <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/15">
-                  <div
-                    className="h-full rounded-full bg-white/80"
-                    style={{ width: `${progress(media)}%` }}
-                  />
-                </div>
-                <div className="mt-1 flex justify-between text-[9px] text-white/40">
-                  <span>{formatTime(media.position)}</span>
-                  <span>{formatTime(media.duration)}</span>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Sebelumnya"
-                  className="notch-btn"
-                  onClick={() => control.mutate("previous")}
-                >
-                  <SkipBack className="size-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={media.playing ? "Jeda" : "Putar"}
-                  className="notch-btn notch-btn--primary notch-btn--lg"
-                  onClick={() => control.mutate("toggle")}
-                >
-                  {media.playing ? (
-                    <Pause className="size-4" />
-                  ) : (
-                    <Play className="size-4" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Berikutnya"
-                  className="notch-btn"
-                  onClick={() => control.mutate("next")}
-                >
-                  <SkipForward className="size-4" />
-                </button>
-              </div>
-            </div>
-          ) : page === 0 ? (
-            <p className="px-1 text-[10.5px] leading-5 text-white/45">
-              Tidak ada media aktif. Ringkasan jam, baterai, media, dan fokus
-              tetap tersedia di atas; putar musik untuk membuka kontrol playback
-              dan lirik di tab ini.
-            </p>
-          ) : null}
 
-          {page === 1 ? (
-            <div className="notch-tools">
-              <button
-                type="button"
-                className="notch-tool"
-                aria-label={
-                  focus.running ? "Jeda timer fokus" : "Mulai timer fokus"
-                }
-                onClick={focus.toggle}
-              >
-                <Timer className="size-3.5" />
-                <span>
-                  {Math.floor(focusRemaining(focus) / 60)
-                    .toString()
-                    .padStart(2, "0")}
-                  :{(focusRemaining(focus) % 60).toString().padStart(2, "0")}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="notch-tool"
-                aria-label="Lewati fase timer"
-                onClick={focus.skip}
-              >
-                {system?.charging ? (
-                  <BatteryCharging className="size-3.5" />
-                ) : (
-                  <Battery className="size-3.5" />
-                )}
-                <span>
-                  {system?.battery_percent == null
-                    ? "--"
-                    : `${system.battery_percent}%`}
-                </span>
-              </button>
-            </div>
-          ) : null}
-
-          {page === 0 && media ? (
-            <div className="notch-lyrics" role="status" aria-label="Lirik lagu">
-              {lyricsLoading ? <p>Mencari lirik...</p> : null}
-              {!lyricsLoading && lyrics.length === 0 ? (
-                <p>Lirik tidak tersedia untuk lagu ini.</p>
-              ) : null}
-              {!lyricsLoading && lyrics.length > 0 ? (
-                <>
-                  <p className="notch-lyrics-muted">
-                    {lyrics[lyricIndex - 1]?.text}
+          <div className="np-body">
+            {page === 0 ? (
+              <>
+                {buckets.overdue.length + buckets.today.length === 0 ? (
+                  <p className="sm2 np-empty">
+                    {t("No overdue tasks and nothing due today.")}
                   </p>
-                  <p>{activeLyric}</p>
-                  <p className="notch-lyrics-muted">
-                    {lyrics[lyricIndex + 1]?.text}
-                  </p>
-                </>
-              ) : null}
-            </div>
-          ) : null}
-
-          {page === 2 && (
-            <>
-              <div className="notch-quick-note">
-                <textarea
-                  value={noteText}
-                  onChange={(event) => setNoteText(event.target.value)}
-                  placeholder="Tulis note cepat..."
-                  onKeyDown={(event) => {
-                    if (
-                      (event.ctrlKey || event.metaKey) &&
-                      event.key === "Enter"
-                    )
-                      void addNote();
-                  }}
-                />
-                <button
-                  type="button"
-                  aria-label="Simpan note"
-                  onClick={() => void addNote()}
-                  disabled={!noteText.trim() || createNote.isPending}
-                >
-                  {createNote.isPending ? "Menyimpan..." : "Simpan note"}
-                </button>
-              </div>
-              <div className="notch-search">
-                <Search className="size-3.5 shrink-0 text-white/40" />
-                <input
-                  value={term}
-                  onChange={(event) => setTerm(event.target.value)}
-                  placeholder="Cari workspace…"
-                  className="w-full bg-transparent text-[11.5px] text-white outline-none placeholder:text-white/30"
-                />
-                {searching ? (
-                  <Loader2 className="size-3 animate-spin text-white/40" />
                 ) : null}
-              </div>
-            </>
-          )}
+                {buckets.overdue.length > 0 ? (
+                  <div className="np-k">{t("Overdue")}</div>
+                ) : null}
+                {buckets.overdue.slice(0, 2).map((task) => taskRow(task, true))}
+                {buckets.today.length > 0 ? (
+                  <div className="np-k">{t("Today")}</div>
+                ) : null}
+                {buckets.today
+                  .slice(0, buckets.overdue.length > 0 ? 3 : 5)
+                  .map((task) => taskRow(task, false))}
+                <div className="row sm2 np-foot">
+                  <span>
+                    {openCount}{" "}
+                    {openCount === 1 ? t("open task") : t("open tasks")}
+                  </span>
+                  <button
+                    type="button"
+                    className="sp"
+                    onClick={() => void openInApp("/today")}
+                  >
+                    {t("Open Today ↗")}
+                  </button>
+                </div>
+              </>
+            ) : null}
 
-          {page === 3 && (
-            <div className="notch-reminders">
-              <div className="notch-reminder-header">
-                <span>
-                  <Bell className="size-3" /> Pengingat
-                </span>
-                <span>{reminders.length}</span>
-              </div>
-              <div className="notch-reminder-add">
-                <input
-                  value={reminderText}
-                  onChange={(event) => setReminderText(event.target.value)}
-                  placeholder="Tambah pengingat..."
+            {page === 1 ? (
+              <>
+                <textarea
+                  className="np-in np-area"
+                  value={captureText}
+                  aria-label={t("Quick capture")}
+                  placeholder={t("Write a task, note, or reminder…")}
+                  onChange={(event) => {
+                    setCaptureText(event.target.value);
+                    setCaptureInfo("");
+                  }}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") addReminder();
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      void submitCapture();
+                    } else if (event.key === "Tab") {
+                      event.preventDefault();
+                      const order = CAPTURE_TYPES.map(([id]) => id);
+                      setCapture(
+                        order[(order.indexOf(capture) + 1) % order.length],
+                      );
+                    } else if (event.key === "Escape") {
+                      setExpanded(false);
+                    }
                   }}
                 />
-                <button
-                  type="button"
-                  aria-label="Tambah pengingat"
-                  onClick={addReminder}
-                >
-                  <Plus className="size-3.5" />
-                </button>
-              </div>
-              {reminders.length === 0 ? (
-                <p className="notch-empty">Belum ada pengingat.</p>
+                <div className="row" style={{ gap: 6 }}>
+                  {CAPTURE_TYPES.map(([id, label, Icon]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={capture === id}
+                      className={cn("bt", capture === id && "p")}
+                      onClick={() => setCapture(id)}
+                    >
+                      <Icon />
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="bt sp"
+                    disabled={
+                      !captureText.trim() ||
+                      createTask.isPending ||
+                      createNote.isPending
+                    }
+                    onClick={() => void submitCapture()}
+                  >
+                    {t("Save")}
+                  </button>
+                </div>
+                <p className="sm2" role="status">
+                  {captureInfo ||
+                    (capture === "task"
+                      ? t("Tasks go to Inbox with medium priority.")
+                      : capture === "note"
+                        ? t("Notes are saved in the Work folder.")
+                        : t("Reminders show up in the Reminders tab."))}
+                </p>
+                <div className="row sm2 np-foot" style={{ gap: 5 }}>
+                  <span className="kbd">Enter</span> {t("save")}
+                  <span className="kbd">Tab</span> {t("switch type")}
+                  <span className="kbd">Esc</span> {t("close")}
+                </div>
+              </>
+            ) : null}
+
+            {page === 2 ? (
+              <>
+                <div className="row" style={{ gap: 16, padding: "6px 0" }}>
+                  <div
+                    className="np-ring"
+                    style={{
+                      background: `conic-gradient(${focus.phase === "focus" ? "var(--amber)" : "var(--ok)"} 0 ${focusPct}%, oklch(1 0 0 / 10%) 0)`,
+                    }}
+                  >
+                    <div>{formatTimer(focusShown)}</div>
+                  </div>
+                  <div className="col grow" style={{ gap: 6, minWidth: 0 }}>
+                    <span className="np-k">
+                      {focus.phase === "focus"
+                        ? focus.running
+                          ? t("Working on")
+                          : t("Ready to focus")
+                        : t("Break")}
+                    </span>
+                    <b className="trunc" style={{ fontSize: 13.5 }}>
+                      {focus.taskId !== null && focus.taskTitle
+                        ? focus.taskTitle
+                        : t("Free session")}
+                    </b>
+                    {focus.taskId !== null ? (
+                      <button
+                        type="button"
+                        className="sm2 np-link"
+                        onClick={() => focus.setTask(null)}
+                      >
+                        {t("Detach task")}
+                      </button>
+                    ) : (
+                      <span className="sm2">
+                        {t("Pick a task from the Today tab.")}
+                      </span>
+                    )}
+                    <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                      <button
+                        type="button"
+                        className="bt p"
+                        aria-label={
+                          focus.running
+                            ? t("Pause focus timer")
+                            : t("Start focus timer")
+                        }
+                        onClick={focus.toggle}
+                      >
+                        {focus.running ? <Pause /> : <Play />}
+                        {focus.running ? t("Pause") : t("Start")}
+                      </button>
+                      <button
+                        type="button"
+                        className="bt"
+                        aria-label={t("Skip timer phase")}
+                        onClick={focus.skip}
+                      >
+                        <SkipForward />
+                      </button>
+                      <button
+                        type="button"
+                        className="bt"
+                        aria-label={t("Reset timer")}
+                        onClick={focus.reset}
+                      >
+                        <RotateCcw />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  {[
+                    [25, 5],
+                    [50, 10],
+                    [90, 15],
+                  ].map(([work, rest]) => {
+                    const on =
+                      focus.focusSeconds === work * 60 &&
+                      focus.breakSeconds === rest * 60;
+                    return (
+                      <button
+                        key={work}
+                        type="button"
+                        aria-pressed={on}
+                        className={cn("chip sq", on && "pick")}
+                        onClick={() => focus.setPreset(work, rest)}
+                      >
+                        {work} / {rest}
+                      </button>
+                    );
+                  })}
+                </div>
+                {nextTask ? (
+                  <>
+                    <div className="np-k" style={{ marginTop: 4 }}>
+                      {t("Up next")}
+                    </div>
+                    <div className="np-row">
+                      <span className="grow trunc">
+                        <b>{nextTask.title}</b>
+                      </span>
+                      <button
+                        type="button"
+                        className="np-ic"
+                        aria-label={t("Start focus: {0}", nextTask.title)}
+                        onClick={() => focusOn(nextTask)}
+                      >
+                        <Play />
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+                <div className="row sm2 np-foot">
+                  <span>
+                    {focus.rounds} {t("sessions done")}
+                  </span>
+                  <button
+                    type="button"
+                    className="sp"
+                    onClick={() => void openInApp("/focus")}
+                  >
+                    {t("Stats ↗")}
+                  </button>
+                </div>
+              </>
+            ) : null}
+
+            {page === 3 ? (
+              media ? (
+                <>
+                  <div className="row" style={{ gap: 12 }}>
+                    <div className="np-art" style={{ background: accent }}>
+                      <Disc3 />
+                    </div>
+                    <div className="col grow" style={{ gap: 2, minWidth: 0 }}>
+                      <b className="trunc" style={{ fontSize: 14 }}>
+                        {media.title || t("Untitled")}
+                      </b>
+                      <span className="sm2 trunc">
+                        {media.artist || t("Unknown artist")}
+                        {media.album ? ` · ${media.album}` : ""}
+                      </span>
+                      <div className="row" style={{ gap: 14, marginTop: 8 }}>
+                        <button
+                          type="button"
+                          className="np-ic"
+                          aria-label={t("Previous")}
+                          onClick={() => control.mutate("previous")}
+                        >
+                          <SkipBack />
+                        </button>
+                        <button
+                          type="button"
+                          className="bt p np-play"
+                          aria-label={media.playing ? t("Pause") : t("Play")}
+                          onClick={() => control.mutate("toggle")}
+                        >
+                          {media.playing ? <Pause /> : <Play />}
+                        </button>
+                        <button
+                          type="button"
+                          className="np-ic"
+                          aria-label={t("Up next")}
+                          onClick={() => control.mutate("next")}
+                        >
+                          <SkipForward />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="row sm2">
+                    <span>{formatTime(lyricPosition)}</span>
+                    <span className="grow np-bar">
+                      <i style={{ width: `${progress(media)}%` }} />
+                    </span>
+                    <span>{formatTime(media.duration)}</span>
+                  </div>
+                  <div
+                    className="col np-lyrics"
+                    role="status"
+                    aria-label={t("Song lyrics")}
+                  >
+                    {lyricsLoading && lyrics.length === 0 ? (
+                      <span className="sm2">{t("Looking for lyrics…")}</span>
+                    ) : lyrics.length === 0 ? (
+                      <span className="sm2">
+                        {t("No lyrics available for this song.")}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="sm2 trunc">
+                          {lyrics[lyricIndex - 1]?.text ?? "\u00a0"}
+                        </span>
+                        <b>{activeLyric}</b>
+                        <span className="sm2 trunc">
+                          {lyrics[lyricIndex + 1]?.text ?? "\u00a0"}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  {system?.has_audio_output ? (
+                    <div className="row np-foot">
+                      <span className="bt sp" style={{ height: 24 }}>
+                        <Headphones />
+                        <span className="trunc">
+                          {system.audio_device ?? t("Active device")}
+                        </span>
+                      </span>
+                    </div>
+                  ) : null}
+                </>
               ) : (
-                reminders.map((reminder) => (
-                  <div className="notch-reminder-row" key={reminder.id}>
-                    <span>{reminder.text}</span>
+                <p className="sm2 np-empty">
+                  {t(
+                    "Nothing is playing. Play a song in a Windows music app and its controls show up here.",
+                  )}
+                </p>
+              )
+            ) : null}
+
+            {page === 4 ? (
+              <>
+                {agenda.length === 0 ? (
+                  <p className="sm2 np-empty">
+                    {t("No tasks due in the next 7 days.")}
+                  </p>
+                ) : null}
+                {agenda.map((task, index) => (
+                  <div
+                    className={cn("np-row", index === 0 && "next")}
+                    key={task.id}
+                  >
+                    <span className="sm2" style={{ width: 52, flex: "none" }}>
+                      {formatDay(task.dueDate ?? 0)}
+                    </span>
                     <button
                       type="button"
-                      aria-label={`Hapus ${reminder.text}`}
+                      className="grow trunc np-title"
+                      onClick={() => void openInApp("/calendar")}
+                    >
+                      {task.title}
+                    </button>
+                    <button
+                      type="button"
+                      className="cb"
+                      aria-label={t("Mark done: {0}", task.title)}
+                      disabled={task.status === "blocked"}
+                      onClick={() => completeTask(task)}
+                    />
+                    <button
+                      type="button"
+                      className="np-ic"
+                      aria-label={t("Start focus: {0}", task.title)}
+                      onClick={() => focusOn(task)}
+                    >
+                      <Timer />
+                    </button>
+                  </div>
+                ))}
+                <div className="row sm2 np-foot">
+                  <span>{t("Next 7 days")}</span>
+                  <button
+                    type="button"
+                    className="sp"
+                    onClick={() => void openInApp("/calendar")}
+                  >
+                    {t("Open Calendar ↗")}
+                  </button>
+                </div>
+              </>
+            ) : null}
+
+            {page === 5 ? (
+              <>
+                <label className="np-in">
+                  <Search />
+                  <input
+                    value={term}
+                    onChange={(event) => setTerm(event.target.value)}
+                    placeholder={t("Search workspace…")}
+                    aria-label={t("Search workspace")}
+                    onKeyDown={(event) => {
+                      if (
+                        (event.ctrlKey || event.metaKey) &&
+                        event.key === "Enter"
+                      )
+                        void taskFromTerm();
+                    }}
+                  />
+                  {term.trim().length >= 2 ? (
+                    <span className="sp sm2">
+                      {searching
+                        ? t("searching…")
+                        : t("{0} results", shownHits.length)}
+                    </span>
+                  ) : null}
+                </label>
+                <div className="row" style={{ gap: 6 }}>
+                  {HIT_FILTERS.map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={hitFilter === id}
+                      className={cn("chip sq", hitFilter === id && "pick")}
+                      onClick={() => setHitFilter(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {term.trim().length < 2 ? (
+                  <p className="sm2">
+                    {t(
+                      "Type at least two letters to search notes, tasks, files, and projects.",
+                    )}
+                  </p>
+                ) : null}
+                {shownHits.map((hit) => {
+                  const Icon = HIT_ICONS[hit.entityType];
+                  return (
+                    <button
+                      key={`${hit.entityType}-${hit.id}`}
+                      type="button"
+                      className="np-row np-hit"
                       onClick={() =>
-                        saveReminders(
-                          reminders.filter((item) => item.id !== reminder.id),
+                        openInApp(
+                          hit.entityType === "note"
+                            ? `/notes?note=${hit.id}`
+                            : hit.entityType === "file"
+                              ? "/files"
+                              : hit.entityType === "task"
+                                ? "/tasks"
+                                : "/projects",
                         )
                       }
                     >
-                      <Trash2 className="size-3" />
+                      <Icon />
+                      <span className="grow trunc">
+                        <b>{hit.title}</b>
+                      </span>
+                      <ArrowUpRight style={{ opacity: 0.4 }} />
                     </button>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-
-          {page === 2 && (
-            <div className="notch-results">
-              {hits.length === 0 ? (
-                <p className="px-1 py-2 text-[10px] text-white/30">
-                  {term.trim().length < 2
-                    ? "Ketik minimal dua huruf untuk mencari note, task, file, dan project."
-                    : searching
-                      ? "Mencari…"
-                      : "Tidak ada hasil lokal."}
-                </p>
-              ) : (
-                hits.map((hit) => (
+                  );
+                })}
+                {term.trim().length >= 2 ? (
                   <button
-                    key={`${hit.entityType}-${hit.id}`}
                     type="button"
-                    className="notch-hit"
-                    onClick={() =>
-                      openInApp(
-                        hit.entityType === "note"
-                          ? `/notes?note=${hit.id}`
-                          : hit.entityType === "file"
-                            ? "/files"
-                            : hit.entityType === "task"
-                              ? "/scrum"
-                              : "/overview",
-                      )
-                    }
+                    className="np-row np-hit"
+                    disabled={createTask.isPending}
+                    onClick={() => void taskFromTerm()}
                   >
-                    <span className="truncate text-[11px] font-semibold text-white/85">
-                      {hit.title}
+                    <Plus />
+                    <span className="grow trunc">
+                      <b>
+                        {t('Create task "')}
+                        {term.trim()}"
+                      </b>
                     </span>
-                    <span className="shrink-0 text-[9px] uppercase tracking-wide text-white/35">
-                      {hit.entityType}
-                    </span>
-                    <ArrowUpRight className="size-3 shrink-0 text-white/25" />
+                    <span className="kbd">Ctrl Enter</span>
                   </button>
-                ))
-              )}
-            </div>
-          )}
+                ) : null}
+              </>
+            ) : null}
+
+            {page === 6 ? (
+              <>
+                <label className="np-in">
+                  <Plus />
+                  <input
+                    value={reminderText}
+                    onChange={(event) => setReminderText(event.target.value)}
+                    placeholder={t("Remind me… (add 14:30 for a time)")}
+                    aria-label={t("Add reminder")}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") addReminder();
+                    }}
+                  />
+                  <span className="sp kbd">Enter</span>
+                </label>
+                <div className="np-k">{t("Active")}</div>
+                {reminders.length === 0 ? (
+                  <p className="sm2">{t("No reminders yet.")}</p>
+                ) : null}
+                <div className="col np-scroll">
+                  {reminders.map((reminder) => (
+                    <div className="np-row" key={reminder.id}>
+                      <Bell />
+                      <span className="grow trunc">
+                        <b>{reminder.text}</b>
+                        {reminder.at ? (
+                          <span
+                            className="sm2"
+                            style={
+                              isDue(reminder, Date.now())
+                                ? { color: "var(--red)" }
+                                : undefined
+                            }
+                          >
+                            {" · "}
+                            {isDue(reminder, Date.now()) ? t("due ") : ""}
+                            {new Date(reminder.at).toLocaleTimeString(
+                              dateLocale(),
+                              { hour: "2-digit", minute: "2-digit" },
+                            )}
+                          </span>
+                        ) : null}
+                      </span>
+                      {isDue(reminder, Date.now()) ? (
+                        <button
+                          type="button"
+                          className="bt"
+                          style={{ height: 24 }}
+                          aria-label={t("Snooze {0}", reminder.text)}
+                          onClick={() =>
+                            saveReminders(
+                              reminders.map((item) =>
+                                item.id === reminder.id
+                                  ? { ...item, at: Date.now() + SNOOZE_MS }
+                                  : item,
+                              ),
+                            )
+                          }
+                        >
+                          {t("+10 min")}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="bt p"
+                        style={{ height: 24 }}
+                        aria-label={t("Done: {0}", reminder.text)}
+                        onClick={() =>
+                          saveReminders(
+                            reminders.filter((item) => item.id !== reminder.id),
+                          )
+                        }
+                      >
+                        {t("Done")}
+                      </button>
+                      <button
+                        type="button"
+                        className="np-ic"
+                        aria-label={t("Delete {0}", reminder.text)}
+                        onClick={() =>
+                          saveReminders(
+                            reminders.filter((item) => item.id !== reminder.id),
+                          )
+                        }
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : null}
+
+            {page === 7 ? (
+              <>
+                <div className="np-grid">
+                  <div className="np-row np-stat">
+                    <span className="row sm2" style={{ gap: 6 }}>
+                      {system?.charging ? <BatteryCharging /> : <Battery />}
+                      {t("Battery")}
+                    </span>
+                    <b>
+                      {system?.battery_percent == null
+                        ? "—"
+                        : `${system.battery_percent}%`}
+                    </b>
+                    <span className="sm2">
+                      {system?.battery_percent == null
+                        ? t("unavailable")
+                        : system.charging
+                          ? t("charging")
+                          : t("on battery")}
+                    </span>
+                  </div>
+                  <div className="np-row np-stat">
+                    <span className="row sm2" style={{ gap: 6 }}>
+                      <Plug />
+                      {t("Power")}
+                    </span>
+                    <b>
+                      {system == null
+                        ? "—"
+                        : system.on_ac
+                          ? "AC"
+                          : t("Battery")}
+                    </b>
+                    <span className="sm2">
+                      {system == null
+                        ? t("unavailable")
+                        : t("active power source")}
+                    </span>
+                  </div>
+                  <div className="np-row np-stat">
+                    <span className="row sm2" style={{ gap: 6 }}>
+                      <Headphones />
+                      Audio
+                    </span>
+                    <b className="trunc">
+                      {system?.has_audio_output ? t("Active") : t("None")}
+                    </b>
+                    <span className="sm2 trunc">
+                      {system?.has_audio_output
+                        ? (system.audio_device ?? t("active device"))
+                        : t("no output")}
+                    </span>
+                  </div>
+                  <div className="np-row np-stat">
+                    <span className="row sm2" style={{ gap: 6 }}>
+                      <SquareCheck />
+                      {t("Open tasks")}
+                    </span>
+                    <b>{openCount}</b>
+                    <span className="sm2">
+                      {buckets.overdue.length} {t("overdue")}
+                    </span>
+                  </div>
+                </div>
+                <div className="np-k" style={{ marginTop: 4 }}>
+                  {t("Quick actions")}
+                </div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="bt"
+                    onClick={() => void openInApp("/")}
+                  >
+                    <AppWindow />
+                    {t("Open Vestra")}
+                  </button>
+                  <button
+                    type="button"
+                    className="bt"
+                    onClick={() => void openInApp("/settings")}
+                  >
+                    <Settings2 />
+                    {t("Notch settings")}
+                  </button>
+                </div>
+                <div className="row sm2 np-foot">
+                  <i className="dot g" />
+                  {t("Local ·")} {time}
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          <div
+            className="np-rail"
+            role="tablist"
+            aria-label={t("Notch features")}
+          >
+            {NOTCH_TABS.map((label, index) => {
+              const Icon = TAB_ICONS[index];
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  role="tab"
+                  title={t(label)}
+                  aria-label={t(label)}
+                  aria-selected={page === index}
+                  className={cn("np-t", page === index && "on")}
+                  onClick={() => setPage(index)}
+                >
+                  <Icon />
+                  {index === 0 && page !== 0 && buckets.overdue.length > 0 ? (
+                    <em />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      ) : null}
+      ) : (
+        <button
+          type="button"
+          className="pill notch-pill"
+          hidden={tucked || dodged}
+          data-pill={pill.kind}
+          title={pill.kind === "idle" ? t("Open notch") : pill.text}
+          onClick={() => setExpanded(true)}
+        >
+          {pill.kind === "overdue" ? (
+            <>
+              <i className="dot r" />
+              <span>
+                {buckets.overdue.length} {t("overdue")}
+              </span>
+              {buckets.today.length > 0 ? (
+                <small>
+                  · {buckets.today.length} {t("today")}
+                </small>
+              ) : null}
+            </>
+          ) : pill.kind === "focus" || pill.kind === "break" ? (
+            <>
+              <Timer />
+              <span
+                style={{
+                  color: pill.kind === "focus" ? "var(--amber)" : "var(--ok)",
+                }}
+              >
+                {formatTimer(focusShown)}
+              </span>
+              <small className="trunc">
+                {pill.kind === "break"
+                  ? t("Break")
+                  : focus.taskTitle || t("Free session")}
+              </small>
+              <span className="sp np-mini">
+                <i style={{ width: `${focusPct}%` }} />
+              </span>
+            </>
+          ) : pill.kind === "agenda" ? (
+            <>
+              <CalendarDays />
+              <span>{pill.text}</span>
+            </>
+          ) : pill.kind === "lyric" ? (
+            <>
+              <span className="eq">
+                <i />
+                <i />
+                <i />
+              </span>
+              <small className="trunc" style={{ color: "#fff" }}>
+                {pill.text}
+              </small>
+              {/* Penyeimbang lebar ikon supaya lirik tepat di tengah pil. */}
+              <span className="eq-pad" />
+            </>
+          ) : (
+            <>
+              <i className="dot g" />
+              <span>{time}</span>
+              <small className="sp">
+                {new Date().toLocaleDateString(dateLocale(), {
+                  weekday: "short",
+                })}
+              </small>
+            </>
+          )}
+        </button>
+      )}
     </div>
   );
 }

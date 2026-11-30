@@ -1,46 +1,34 @@
 import {
-  Download,
-  ExternalLink,
-  Eye,
+  ArrowUpDown,
+  Check,
   FileText,
+  Folder,
   FolderOpen,
   Image as ImageIcon,
-  Loader2,
+  LayoutGrid,
+  List,
   Search,
   Sheet,
   Upload,
+  UploadCloud,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
-import { Badge } from "@/renderer/components/ui/badge";
-import { Button } from "@/renderer/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/renderer/components/ui/dialog";
-import { Input } from "@/renderer/components/ui/input";
-import { Label } from "@/renderer/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/renderer/components/ui/select";
+import { type DragEvent, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useFileAssets,
   useFilePreview,
   useImportFile,
   useOpenFileAsset,
 } from "@/renderer/hooks/use-files";
+import { useNotes } from "@/renderer/hooks/use-notes";
 import {
   fileExtension,
   fileKind,
   formatRelative,
   formatSize,
 } from "@/renderer/lib/format";
+import { t } from "@/renderer/lib/i18n";
 import { cn } from "@/renderer/lib/utils";
 
 const kindIcon = {
@@ -52,263 +40,420 @@ const kindIcon = {
 };
 
 const folders = ["Files", "Projects", "Notes", "Exports"];
+const TYPES = [
+  { id: "doc", label: t("Documents"), icon: FileText, kinds: ["text", "pdf"] },
+  { id: "image", label: t("Images"), icon: ImageIcon, kinds: ["image"] },
+  { id: "sheet", label: "Spreadsheet", icon: Sheet, kinds: ["sheet"] },
+];
+type Sort = "recent" | "name" | "size";
+const SORT_LABEL: Record<Sort, string> = {
+  recent: t("Newest"),
+  name: t("Name"),
+  size: "Ukuran",
+};
+const SORT_NEXT: Record<Sort, Sort> = {
+  recent: "name",
+  name: "size",
+  size: "recent",
+};
 
 export function FilesPage() {
   const files = useFileAssets();
+  const notes = useNotes();
   const importFile = useImportFile();
   const openFile = useOpenFileAsset();
+  const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [term, setTerm] = useState("");
   const [folder, setFolder] = useState("all");
-  const [uploadFolder, setUploadFolder] = useState("Files");
-  const [previewId, setPreviewId] = useState<number | null>(null);
+  const [type, setType] = useState<string | null>(null);
+  const [sort, setSort] = useState<Sort>("recent");
+  const [layout, setLayout] = useState<"list" | "grid">("list");
+  const [picked, setPicked] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
-  const preview = useFilePreview(previewId);
+  const [dropping, setDropping] = useState(false);
 
+  const all = files.data ?? [];
   const visible = useMemo(() => {
     const needle = term.trim().toLowerCase();
+    const kinds = TYPES.find((item) => item.id === type)?.kinds;
     return (files.data ?? [])
       .filter((file) => (folder === "all" ? true : file.folder === folder))
+      .filter((file) =>
+        kinds ? kinds.includes(fileKind(file.name, file.mimeType)) : true,
+      )
       .filter((file) =>
         needle
           ? `${file.name} ${file.mimeType}`.toLowerCase().includes(needle)
           : true,
       )
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [files.data, term, folder]);
+      .sort((a, b) =>
+        sort === "name"
+          ? a.name.localeCompare(b.name)
+          : sort === "size"
+            ? b.sizeBytes - a.sizeBytes
+            : b.updatedAt - a.updatedAt,
+      );
+  }, [files.data, term, folder, type, sort]);
+
+  const current = visible.find((file) => file.id === picked) ?? visible[0];
+  const preview = useFilePreview(current?.id ?? null);
 
   const onUpload = async (list: FileList | null) => {
     if (!list?.length) return;
     setUploading(true);
     try {
       for (const file of Array.from(list)) {
-        await importFile.mutateAsync({ file, folder: uploadFolder });
+        await importFile.mutateAsync({
+          file,
+          folder: folder === "all" ? "Files" : folder,
+        });
       }
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";
     }
   };
+  const onDrop = (event: DragEvent) => {
+    event.preventDefault();
+    setDropping(false);
+    void onUpload(event.dataTransfer.files);
+  };
 
-  const totalBytes = (files.data ?? []).reduce(
-    (sum, file) => sum + file.sizeBytes,
-    0,
-  );
+  const totalBytes = all.reduce((sum, file) => sum + file.sizeBytes, 0);
+  const usedIn = current
+    ? (notes.data ?? [])
+        .filter((note) =>
+          note.body.toLowerCase().includes(current.name.toLowerCase()),
+        )
+        .slice(0, 4)
+    : [];
+  const folderNames = [
+    ...folders,
+    ...[...new Set(all.map((file) => file.folder))].filter(
+      (name) => name && !folders.includes(name),
+    ),
+  ];
+  const indexChip = (status: string) =>
+    status === "indexed" || status === "ready"
+      ? { label: t("indexed"), tone: "g" }
+      : { label: status || t("not indexed"), tone: "" };
 
   return (
-    <div className="grid gap-4">
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Asset library
-          </p>
-          <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
-            Files
-          </h1>
-          <p className="mt-1.5 text-[12px] text-muted-foreground">
-            {files.data?.length ?? 0} file · {formatSize(totalBytes)} tersimpan
-            lokal
-          </p>
+    <div className="files">
+      <Crumbs
+        items={["Library", "Files", ...(folder === "all" ? [] : [folder])]}
+      />
+      <div className="files-nav">
+        <div className="eyebrow" style={{ padding: "0 8px 6px" }}>
+          Folder
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={uploadFolder} onValueChange={setUploadFolder}>
-            <SelectTrigger className="h-9 w-[130px] text-[11.5px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {folders.map((item) => (
-                <SelectItem key={item} value={item}>
-                  {item}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(event) => onUpload(event.target.files)}
-          />
-          <Button
-            size="sm"
-            className="h-9 text-[11.5px]"
-            disabled={uploading}
-            onClick={() => inputRef.current?.click()}
+        <button
+          type="button"
+          className={cn("ni", folder === "all" && "on")}
+          onClick={() => setFolder("all")}
+        >
+          {folder === "all" ? <FolderOpen /> : <Folder />}
+          {t("All files")}
+          <span className="n">{all.length}</span>
+        </button>
+        {folderNames.map((name) => (
+          <button
+            key={name}
+            type="button"
+            className={cn("ni", folder === name && "on")}
+            onClick={() => setFolder(name)}
           >
-            {uploading ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Upload className="size-3.5" />
-            )}
-            {uploading ? "Mengimpor…" : "Impor file"}
-          </Button>
+            {folder === name ? <FolderOpen /> : <Folder />}
+            {name}
+            <span className="n">
+              {all.filter((file) => file.folder === name).length}
+            </span>
+          </button>
+        ))}
+        <div className="eyebrow" style={{ padding: "16px 8px 6px" }}>
+          {t("Type")}
         </div>
-      </header>
-
-      <section className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-card/40 p-3">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={term}
-            onChange={(event) => setTerm(event.target.value)}
-            placeholder="Cari nama atau tipe file…"
-            className="h-9 pl-8 text-[12px]"
-          />
-        </div>
-        <div className="flex items-center gap-1.5">
-          {["all", ...folders].map((item) => (
-            <button
-              key={item}
-              type="button"
-              onClick={() => setFolder(item)}
-              className={cn(
-                "rounded-full px-2.5 py-1 text-[10px] font-bold transition-colors",
-                folder === item
-                  ? "bg-foreground text-background"
-                  : "bg-secondary text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {item === "all" ? "Semua" : item}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {files.isPending ? (
-        <p className="rounded-xl border border-dashed border-border/70 px-4 py-10 text-center text-[12px] text-muted-foreground">
-          Memuat file…
-        </p>
-      ) : visible.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border/70 px-4 py-14 text-center">
-          <FolderOpen className="mx-auto size-6 text-muted-foreground" />
-          <p className="mt-2 text-[13px] font-bold">
-            Belum ada file di filter ini
-          </p>
-          <p className="mt-1 text-[11.5px] text-muted-foreground">
-            Impor file (maks 50 MB per file) untuk menyimpannya di workspace
-            lokal.
-          </p>
-        </div>
-      ) : (
-        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-          {visible.map((file) => {
-            const kind = fileKind(file.name, file.mimeType);
-            const Icon = kindIcon[kind];
-            return (
-              <article
-                key={file.id}
-                className="group flex flex-col rounded-xl border border-border/70 bg-card/40 p-3.5 transition-colors hover:border-border"
-              >
-                <div className="flex items-start gap-2.5">
-                  <div className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-secondary text-muted-foreground">
-                    <Icon className="size-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12px] font-bold">
-                      {file.name}
-                    </p>
-                    <p className="mt-0.5 text-[10px] text-muted-foreground">
-                      {fileExtension(file.name).toUpperCase()} ·{" "}
-                      {formatSize(file.sizeBytes)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-2.5 flex items-center gap-1.5">
-                  <Badge variant="outline" className="h-4.5 text-[9px]">
-                    {file.folder}
-                  </Badge>
-                  <span className="truncate text-[9.5px] text-muted-foreground">
-                    {file.relativePath}
-                  </span>
-                </div>
-
-                <div className="mt-3 flex items-center gap-1.5 border-t border-border/50 pt-2.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 flex-1 text-[10px]"
-                    onClick={() => setPreviewId(file.id)}
-                  >
-                    <Eye className="size-3" /> Preview
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-[10px]"
-                    onClick={() => openFile.mutate(file.id)}
-                  >
-                    <ExternalLink className="size-3" /> Buka
-                  </Button>
-                  <span className="ml-auto shrink-0 text-[9px] text-muted-foreground">
-                    {formatRelative(file.updatedAt)}
-                  </span>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-
-      <Dialog
-        open={previewId !== null}
-        onOpenChange={(open) => (open ? null : setPreviewId(null))}
-      >
-        <DialogContent className="sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle className="truncate">
-              {preview.data?.name ?? "Preview"}
-            </DialogTitle>
-            <DialogDescription>
-              {preview.data?.relativePath ??
-                "Membaca file dari workspace lokal…"}
-            </DialogDescription>
-          </DialogHeader>
-
-          {preview.isPending ? (
-            <p className="py-10 text-center text-[12px] text-muted-foreground">
-              Membaca isi file…
-            </p>
-          ) : preview.error ? (
-            <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-[12px] text-destructive">
-              {preview.error.message}
-            </p>
-          ) : preview.data?.text ? (
-            <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-lg border border-border/60 bg-background/60 p-3 text-[11.5px] leading-6">
-              {preview.data.text}
-            </pre>
-          ) : (
-            <p className="rounded-lg border border-dashed border-border/70 px-3 py-8 text-center text-[12px] text-muted-foreground">
-              {preview.data?.message ||
-                "Preview teks tidak tersedia untuk file ini."}
-            </p>
-          )}
-
-          {preview.data?.truncated ? (
-            <p className="text-[10px] text-muted-foreground">
-              Preview dipotong pada 256 KB pertama.
-            </p>
-          ) : null}
-
-          <div className="flex justify-end gap-2">
-            <Button
-              variant="outline"
-              onClick={() => previewId !== null && openFile.mutate(previewId)}
-            >
-              <Download className="size-3.5" /> Buka di aplikasi default
-            </Button>
+        {TYPES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={cn("ni", type === item.id && "on")}
+            aria-pressed={type === item.id}
+            onClick={() => setType(type === item.id ? null : item.id)}
+          >
+            <item.icon />
+            {item.label}
+          </button>
+        ))}
+        <div className="card" style={{ marginTop: 20, padding: 10 }}>
+          <div className="row" style={{ fontSize: 11.5 }}>
+            <span className="mut">Disk workspace</span>
+            <b className="sp">{formatSize(totalBytes)}</b>
           </div>
-        </DialogContent>
-      </Dialog>
+          <div className="bar" style={{ marginTop: 6 }}>
+            <i
+              style={{
+                width: `${Math.min(100, (totalBytes / (500 * 1024 * 1024)) * 100)}%`,
+              }}
+            />
+          </div>
+        </div>
+      </div>
 
-      <p className="text-[10px] text-muted-foreground">
-        Isi file tidak diindeks; pencarian hanya mencocokkan nama dan tipe.
-        Preview dibaca saat diminta.
-      </p>
-      <Label className="sr-only">Folder impor</Label>
+      <div className="col files-main">
+        <div className="row">
+          <label className="searchpill" style={{ width: 280 }}>
+            <Search />
+            <input
+              className="inp grow"
+              value={term}
+              onChange={(event) => setTerm(event.target.value)}
+              placeholder={t("Search file names")}
+              aria-label={t("Search files")}
+            />
+          </label>
+          <span className="sp row">
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setSort(SORT_NEXT[sort])}
+            >
+              <ArrowUpDown />
+              {SORT_LABEL[sort]}
+            </button>
+            <button
+              type="button"
+              className={cn("ib", layout === "grid" && "b")}
+              aria-label={t("Card view")}
+              aria-pressed={layout === "grid"}
+              onClick={() => setLayout("grid")}
+            >
+              <LayoutGrid />
+            </button>
+            <button
+              type="button"
+              className={cn("ib", layout === "list" && "b")}
+              aria-label={t("List view")}
+              aria-pressed={layout === "list"}
+              onClick={() => setLayout("list")}
+            >
+              <List />
+            </button>
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(event) => onUpload(event.target.files)}
+            />
+            <button
+              type="button"
+              className="btn p"
+              disabled={uploading}
+              onClick={() => inputRef.current?.click()}
+            >
+              <Upload />
+              {uploading ? t("Importing…") : t("Import")}
+            </button>
+          </span>
+        </div>
+        <button
+          type="button"
+          className={cn("card row dim files-drop", dropping && "on")}
+          onClick={() => inputRef.current?.click()}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDropping(true);
+          }}
+          onDragLeave={() => setDropping(false)}
+          onDrop={onDrop}
+        >
+          <UploadCloud />
+          {t("Drop files here or click · goes to folder")}{" "}
+          {folder === "all" ? "Files" : folder}
+        </button>
+        <div className="files-list">
+          {files.isPending ? (
+            <p className="mut pad">{t("Loading files…")}</p>
+          ) : visible.length === 0 ? (
+            <p className="mut pad">{t("No files match this filter.")}</p>
+          ) : layout === "list" ? (
+            <table className="db">
+              <thead>
+                <tr>
+                  <th>{t("Name")}</th>
+                  <th>{t("Type")}</th>
+                  <th>{t("Size")}</th>
+                  <th>{t("Modified")}</th>
+                  <th>{t("Index")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((file) => {
+                  const Icon = kindIcon[fileKind(file.name, file.mimeType)];
+                  const chip = indexChip(file.indexStatus);
+                  return (
+                    <tr
+                      key={file.id}
+                      className={cn(file.id === current?.id && "sel")}
+                    >
+                      <td>
+                        <button
+                          type="button"
+                          className="row tl"
+                          onClick={() => setPicked(file.id)}
+                          onDoubleClick={() => openFile.mutate(file.id)}
+                        >
+                          <span className="pg-ic">
+                            <Icon />
+                          </span>
+                          <b className="trunc" style={{ fontWeight: 600 }}>
+                            {file.name}
+                          </b>
+                        </button>
+                      </td>
+                      <td className="mut">
+                        {fileExtension(file.name).toUpperCase() || "—"}
+                      </td>
+                      <td className="mut">{formatSize(file.sizeBytes)}</td>
+                      <td className="mut">{formatRelative(file.updatedAt)}</td>
+                      <td>
+                        <span className={cn("chip", chip.tone)}>
+                          {chip.label}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          ) : (
+            <div className="files-cards">
+              {visible.map((file) => {
+                const Icon = kindIcon[fileKind(file.name, file.mimeType)];
+                return (
+                  <button
+                    key={file.id}
+                    type="button"
+                    className={cn(
+                      "card pad col proj-card",
+                      file.id === current?.id && "on",
+                    )}
+                    style={{ minHeight: 0 }}
+                    onClick={() => setPicked(file.id)}
+                    onDoubleClick={() => openFile.mutate(file.id)}
+                  >
+                    <span className="pg-ic lg">
+                      <Icon />
+                    </span>
+                    <b className="trunc" style={{ fontWeight: 600 }}>
+                      {file.name}
+                    </b>
+                    <span className="note">
+                      {formatSize(file.sizeBytes)} ·{" "}
+                      {formatRelative(file.updatedAt)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <aside className="col files-side">
+        {current ? (
+          <>
+            <div className="card files-preview">
+              {preview.isPending ? (
+                <span className="note">{t("Loading preview…")}</span>
+              ) : preview.error ? (
+                <span className="note">{preview.error.message}</span>
+              ) : preview.data?.text ? (
+                <pre>{preview.data.text}</pre>
+              ) : (
+                <span className="note">
+                  {preview.data?.message || t("Preview not available.")}
+                </span>
+              )}
+            </div>
+            <h2 className="h2 wrap" style={{ marginTop: 12 }}>
+              {current.name}
+            </h2>
+            <p className="note">
+              {fileExtension(current.name).toUpperCase() || "File"} ·{" "}
+              {formatSize(current.sizeBytes)}
+              {preview.data?.truncated ? t(" · preview truncated") : ""}
+            </p>
+            <div style={{ marginTop: 10 }}>
+              <div className="prop">
+                <span>Folder</span>
+                <span>{current.folder || "Files"}</span>
+              </div>
+              <div className="prop">
+                <span>{t("Imported")}</span>
+                <span>{formatRelative(current.updatedAt)}</span>
+              </div>
+              <div className="prop">
+                <span>{t("Index")}</span>
+                {indexChip(current.indexStatus).tone === "g" ? (
+                  <span className="okc row" style={{ gap: 5 }}>
+                    <Check />
+                    {t("searchable by Assistant")}
+                  </span>
+                ) : (
+                  <span className="mut">
+                    {indexChip(current.indexStatus).label}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="eyebrow" style={{ margin: "14px 0 6px" }}>
+              {t("Used in")}
+            </div>
+            {usedIn.length === 0 ? (
+              <div className="note">{t("Not mentioned on any page yet.")}</div>
+            ) : null}
+            {usedIn.map((note) => (
+              <button
+                key={note.id}
+                type="button"
+                className="lr act ms"
+                onClick={() => navigate(`/notes?note=${note.id}`)}
+              >
+                <span className="pg-ic">
+                  <FileText />
+                </span>
+                <span className="trunc">{note.title}</span>
+              </button>
+            ))}
+            <div className="row" style={{ marginTop: "auto" }}>
+              <button
+                type="button"
+                className="btn grow center"
+                onClick={() => openFile.mutate(current.id)}
+              >
+                {t("Open")}
+              </button>
+              <button
+                type="button"
+                className="btn grow center"
+                onClick={() =>
+                  navigate(
+                    `/assistant?q=${encodeURIComponent(t("Summarize file {0}", current.name))}`,
+                  )
+                }
+              >
+                {t("Ask Assistant")}
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="note">{t("Select a file to preview it.")}</p>
+        )}
+      </aside>
     </div>
   );
 }

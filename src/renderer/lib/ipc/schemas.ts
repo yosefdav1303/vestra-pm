@@ -21,13 +21,15 @@ export type TaskStatus = z.infer<typeof taskStatusSchema>;
 export const workspaceStatusSchema = z
   .object({
     root: z.string(),
+    custom_root: z.boolean().default(false),
     database: z.string(),
     folders: z.array(z.string()),
     schema_version: int,
     has_provider: z.boolean(),
   })
-  .transform(({ schema_version, has_provider, ...rest }) => ({
+  .transform(({ schema_version, has_provider, custom_root, ...rest }) => ({
     ...rest,
+    customRoot: custom_root,
     schemaVersion: schema_version,
     hasProvider: has_provider,
   }));
@@ -41,8 +43,16 @@ export const noteSchema = z
     tags: z.string(),
     body: z.string(),
     updated_at: int,
+    parent_id: int.nullable(),
+    favorite: z.boolean(),
+    deleted_at: int.nullable(),
   })
-  .transform(({ updated_at, ...rest }) => ({ ...rest, updatedAt: updated_at }));
+  .transform(({ updated_at, parent_id, deleted_at, ...rest }) => ({
+    ...rest,
+    updatedAt: updated_at,
+    parentId: parent_id,
+    deletedAt: deleted_at,
+  }));
 export type Note = z.infer<typeof noteSchema>;
 
 export const notesSchema = z.array(noteSchema);
@@ -92,11 +102,15 @@ export const sprintSchema = z
     goal: z.string(),
     status: z.string(),
     updated_at: int,
+    starts_at: int.nullable(),
+    ends_at: int.nullable(),
   })
-  .transform(({ project_id, updated_at, ...rest }) => ({
+  .transform(({ project_id, updated_at, starts_at, ends_at, ...rest }) => ({
     ...rest,
     projectId: project_id,
     updatedAt: updated_at,
+    startsAt: starts_at,
+    endsAt: ends_at,
   }));
 export type Sprint = z.infer<typeof sprintSchema>;
 
@@ -117,6 +131,7 @@ export const taskSchema = z
     owner: z.string(),
     estimate: z.string(),
     requirement: z.string(),
+    completed_at: int.nullable(),
   })
   .transform(
     ({
@@ -125,8 +140,10 @@ export const taskSchema = z
       needs_triage,
       updated_at,
       due_date,
+      completed_at,
       ...rest
     }) => ({
+      completedAt: completed_at,
       ...rest,
       projectId: project_id,
       sprintId: sprint_id,
@@ -214,3 +231,19 @@ export const searchHitSchema = z
 export type SearchHit = z.infer<typeof searchHitSchema>;
 
 export const searchHitsSchema = z.array(searchHitSchema);
+
+export const focusSessionSchema = z
+  .object({
+    id: int,
+    task_id: int.nullable(),
+    started_at: int,
+    seconds: int,
+  })
+  .transform(({ task_id, started_at, ...rest }) => ({
+    ...rest,
+    taskId: task_id,
+    startedAt: started_at,
+  }));
+export type FocusSession = z.infer<typeof focusSessionSchema>;
+
+export const focusSessionsSchema = z.array(focusSessionSchema);

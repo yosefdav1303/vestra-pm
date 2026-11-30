@@ -41,21 +41,27 @@ fn read_windows_status() -> SystemStatus {
         charging,
         on_ac,
         has_audio_output: audio_device.is_some(),
-        audio_device,
+        audio_device: audio_device.filter(|name| !name.is_empty()),
     }
 }
 
 #[cfg(windows)]
 fn default_audio_device() -> Option<String> {
+    use windows::Devices::Enumeration::DeviceInformation;
     use windows::Media::Devices::{AudioDeviceRole, MediaDevice};
 
     let id = MediaDevice::GetDefaultAudioRenderId(AudioDeviceRole::Default).ok()?;
-    let id = id.to_string();
     if id.is_empty() {
-        None
-    } else {
-        Some(id)
+        return None;
     }
+    // ID mentah (\\?\SWD#MMDEVAPI#…) bukan untuk ditampilkan; ambil nama
+    // perangkatnya. Kalau gagal, string kosong berarti "aktif, tanpa nama".
+    let name = DeviceInformation::CreateFromIdAsync(&id)
+        .and_then(|operation| operation.get())
+        .and_then(|device| device.Name())
+        .map(|name| name.to_string())
+        .unwrap_or_default();
+    Some(name.trim().to_string())
 }
 
 #[cfg(not(windows))]

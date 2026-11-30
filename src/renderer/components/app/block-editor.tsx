@@ -23,6 +23,7 @@ import {
   parseLine,
   serializeBlocks,
 } from "@/renderer/lib/blocks";
+import { t } from "@/renderer/lib/i18n";
 import { cn } from "@/renderer/lib/utils";
 
 interface BlockEditorProps {
@@ -34,14 +35,14 @@ interface BlockEditorProps {
 }
 
 const textSize: Record<BlockType, string> = {
-  h1: "text-[21px] font-extrabold tracking-tight",
-  h2: "text-[17px] font-bold tracking-tight",
-  h3: "text-[14.5px] font-bold",
-  todo: "text-[13px]",
-  bullet: "text-[13px]",
-  quote: "text-[13px] italic text-muted-foreground",
-  text: "text-[13px]",
-  divider: "text-[13px]",
+  h1: "be-h1",
+  h2: "be-h2",
+  h3: "be-h3",
+  todo: "be-t",
+  bullet: "be-t",
+  quote: "be-t",
+  text: "be-t",
+  divider: "be-t",
 };
 
 interface SlashItem {
@@ -55,57 +56,57 @@ interface SlashItem {
 const SLASH_ITEMS: SlashItem[] = [
   {
     type: "text",
-    label: "Teks",
-    hint: "Paragraf biasa",
+    label: t("Text"),
+    hint: t("Plain paragraph"),
     keywords: "text teks paragraf plain",
     icon: <Type className="size-4" />,
   },
   {
     type: "h1",
     label: "Heading 1",
-    hint: "Judul besar",
+    hint: t("Large heading"),
     keywords: "h1 heading judul besar title",
     icon: <Heading1 className="size-4" />,
   },
   {
     type: "h2",
     label: "Heading 2",
-    hint: "Judul sedang",
+    hint: t("Medium heading"),
     keywords: "h2 heading judul sedang subtitle",
     icon: <Heading2 className="size-4" />,
   },
   {
     type: "h3",
     label: "Heading 3",
-    hint: "Judul kecil",
+    hint: t("Small heading"),
     keywords: "h3 heading judul kecil",
     icon: <Heading3 className="size-4" />,
   },
   {
     type: "todo",
     label: "To-do",
-    hint: "Daftar dengan checkbox",
+    hint: t("List with checkboxes"),
     keywords: "todo checkbox task tugas cek",
     icon: <ListTodo className="size-4" />,
   },
   {
     type: "bullet",
     label: "Bullet list",
-    hint: "Daftar berpoin",
+    hint: t("Bulleted list"),
     keywords: "bullet list daftar poin ul",
     icon: <List className="size-4" />,
   },
   {
     type: "quote",
     label: "Quote",
-    hint: "Kutipan",
+    hint: t("Quotation"),
     keywords: "quote kutipan blockquote",
     icon: <Quote className="size-4" />,
   },
   {
     type: "divider",
     label: "Divider",
-    hint: "Garis pembatas",
+    hint: t("Dividing line"),
     keywords: "divider pembatas garis hr rule separator",
     icon: <Minus className="size-4" />,
   },
@@ -123,7 +124,7 @@ const TURN_INTO_TYPES: BlockType[] = [
 ];
 
 function labelFor(type: BlockType): string {
-  return SLASH_ITEMS.find((item) => item.type === type)?.label ?? "Teks";
+  return SLASH_ITEMS.find((item) => item.type === type)?.label ?? t("Text");
 }
 
 function InlineText({
@@ -388,7 +389,23 @@ export function BlockEditor({
 
   const insertAfter = (index: number) => {
     const next = applyEdit(index, editText);
-    next.splice(index + 1, 0, { type: "text", text: "" });
+    const current = next[index];
+    const isList = current?.type === "bullet" || current?.type === "todo";
+    // Enter di butir kosong keluar dari daftar: butir itu jadi teks biasa.
+    if (isList && current.text === "") {
+      next[index] = { type: "text", text: "" };
+      commit(next);
+      setSlashQuery(null);
+      return;
+    }
+    // Daftar berlanjut ke baris berikutnya dengan jenis yang sama.
+    next.splice(
+      index + 1,
+      0,
+      current?.type === "todo"
+        ? { type: "todo", text: "", checked: false }
+        : { type: isList ? "bullet" : "text", text: "" },
+    );
     commit(next);
     setSlashQuery(null);
     setEditing(index + 1);
@@ -504,7 +521,7 @@ export function BlockEditor({
               "group relative flex items-start gap-1.5 rounded px-1 py-0.5",
               block.type === "h1" && "mt-2",
               (block.type === "h2" || block.type === "h3") && "mt-1.5",
-              block.type === "quote" && "border-l-2 border-border pl-2",
+              block.type === "quote" && "be-quote",
               dropTarget === index &&
                 "before:absolute before:inset-x-0 before:-top-0.5 before:h-0.5 before:rounded before:bg-amber-400 before:content-['']",
             )}
@@ -525,7 +542,7 @@ export function BlockEditor({
           >
             <button
               type="button"
-              aria-label="Menu blok"
+              aria-label={t("Block menu")}
               draggable
               onDragStart={(event) => {
                 dragFrom.current = index;
@@ -545,7 +562,7 @@ export function BlockEditor({
             {menuFor === index ? (
               <div className="absolute left-6 top-7 z-30 w-48 overflow-hidden rounded-md border border-border bg-popover shadow-lg">
                 <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Ubah jadi
+                  {t("Turn into")}
                 </div>
                 {TURN_INTO_TYPES.filter((type) => type !== block.type).map(
                   (type) => (
@@ -565,14 +582,14 @@ export function BlockEditor({
                   onClick={() => duplicateAt(index)}
                   className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] hover:bg-muted"
                 >
-                  <Copy className="size-3.5" /> Duplikat
+                  <Copy className="size-3.5" /> {t("Duplicate")}
                 </button>
                 <button
                   type="button"
                   onClick={() => removeAt(index)}
                   className="flex w-full items-center gap-2 px-2.5 py-1 pb-2 text-left text-[12px] text-red-400 hover:bg-muted"
                 >
-                  <Trash2 className="size-3.5" /> Hapus
+                  <Trash2 className="size-3.5" /> {t("Delete")}
                 </button>
               </div>
             ) : null}
@@ -580,14 +597,9 @@ export function BlockEditor({
             {block.type === "todo" ? (
               <button
                 type="button"
-                aria-label={block.checked ? "Belum selesai" : "Selesai"}
+                aria-label={block.checked ? t("Not done") : t("Done")}
                 onClick={() => toggleTodo(index)}
-                className={cn(
-                  "mt-1 grid size-4 shrink-0 place-items-center rounded border transition-colors",
-                  block.checked
-                    ? "border-emerald-500 bg-emerald-500 text-background"
-                    : "border-muted-foreground/50 hover:border-foreground",
-                )}
+                className={cn("cb be-cb", block.checked && "done")}
               >
                 {block.checked ? <Check className="size-3" /> : null}
               </button>
@@ -708,7 +720,7 @@ export function BlockEditor({
                   placeholder={
                     block.type === "todo"
                       ? "To-do"
-                      : "Ketik '/' untuk perintah…"
+                      : t("Type '/' for commands…")
                   }
                   className={cn(
                     "w-full bg-transparent leading-7 outline-none placeholder:text-muted-foreground/50",
@@ -716,9 +728,9 @@ export function BlockEditor({
                   )}
                 />
                 {slashQuery !== null && filteredSlash.length > 0 ? (
-                  <div className="absolute left-0 top-8 z-40 w-64 overflow-hidden rounded-md border border-border bg-popover shadow-xl">
-                    <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Blok dasar
+                  <div className="pop be-slash">
+                    <div className="eyebrow" style={{ padding: "6px 8px" }}>
+                      {t("Basic blocks")}
                     </div>
                     {filteredSlash.map((item, itemIndex) => (
                       <button
@@ -729,22 +741,11 @@ export function BlockEditor({
                           applySlash(index, item);
                         }}
                         onMouseEnter={() => setSlashIndex(itemIndex)}
-                        className={cn(
-                          "flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left",
-                          itemIndex === slashIndex && "bg-muted",
-                        )}
+                        className={cn("mi", itemIndex === slashIndex && "on")}
                       >
-                        <span className="grid size-8 shrink-0 place-items-center rounded border border-border bg-background text-muted-foreground">
-                          {item.icon}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-[12.5px] font-medium">
-                            {item.label}
-                          </span>
-                          <span className="block truncate text-[10.5px] text-muted-foreground">
-                            {item.hint}
-                          </span>
-                        </span>
+                        <span className="pg-ic">{item.icon}</span>
+                        <span className="grow">{item.label}</span>
+                        <span className="note trunc">{item.hint}</span>
                       </button>
                     ))}
                   </div>
@@ -766,11 +767,12 @@ export function BlockEditor({
                 {block.text ? (
                   <InlineText text={block.text} onOpenLink={onOpenLink} />
                 ) : block.type === "todo" ? (
-                  "To-do kosong"
+                  t("Empty to-do")
                 ) : index === 0 && blocks.length === 1 && placeholder ? (
                   placeholder
                 ) : (
-                  "Ketik untuk mengisi…"
+                  // Baris kosong tetap kosong; petunjuk hanya di baris aktif.
+                  "\u00a0"
                 )}
               </button>
             )}
@@ -784,8 +786,8 @@ export function BlockEditor({
           onClick={addTrailingBlock}
           className="flex h-6 w-full cursor-text items-center gap-1 text-left text-[11px] text-muted-foreground/0 transition-colors hover:text-muted-foreground/70"
         >
-          <Link2 className="size-3" /> + blok baru — ketik “/” untuk menu
-          perintah
+          <Link2 className="size-3" />{" "}
+          {t("+ new block — type “/” for the command menu")}
         </button>
       ) : null}
     </div>

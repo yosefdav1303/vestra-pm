@@ -12,7 +12,34 @@ export type NoteInput = {
   folder: string;
   tags: string;
   body: string;
+  parentId?: number | null;
 };
+
+export function listTrashedNotes(): Promise<Note[]> {
+  return callParsed("list_trashed_notes", (value) => notesSchema.parse(value));
+}
+
+export function setNoteMeta(
+  id: number,
+  parentId: number | null,
+  favorite: boolean,
+): Promise<Note> {
+  return callParsed("set_note_meta", (value) => noteSchema.parse(value), {
+    noteId: id,
+    parentId,
+    favorite,
+  });
+}
+
+export function restoreNote(id: number): Promise<Note> {
+  return callParsed("restore_note", (value) => noteSchema.parse(value), {
+    noteId: id,
+  });
+}
+
+export function purgeNote(id: number): Promise<void> {
+  return call<void>("purge_note", { noteId: id });
+}
 
 export function listNotes(): Promise<Note[]> {
   return callParsed("list_notes", (value) => notesSchema.parse(value));

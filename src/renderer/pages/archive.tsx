@@ -1,181 +1,356 @@
 import {
-  Archive as ArchiveIcon,
-  NotebookTabs,
-  RotateCcw,
-  SquareCheckBig,
+  Check,
+  FileText,
+  Search,
+  SquareCheck,
   Trash2,
+  Undo2,
 } from "lucide-react";
-import { Badge } from "@/renderer/components/ui/badge";
-import { Button } from "@/renderer/components/ui/button";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useDeleteNote,
   useNotes,
+  usePurgeNote,
+  useRestoreNote,
+  useTrashedNotes,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
+import { useProjects } from "@/renderer/hooks/use-projects";
 import { useRestoreTask, useTasks } from "@/renderer/hooks/use-tasks";
 import { formatRelative } from "@/renderer/lib/format";
+import { t } from "@/renderer/lib/i18n";
+import { cn } from "@/renderer/lib/utils";
+
+type Kind = "note" | "task";
+type Row = {
+  key: string;
+  kind: Kind;
+  id: number;
+  name: string;
+  origin: string;
+  at: number;
+};
+type Tab = "archived" | "trash";
 
 export function ArchivePage() {
   const notes = useNotes();
   const tasks = useTasks();
+  const projects = useProjects();
   const updateNote = useUpdateNote();
   const deleteNote = useDeleteNote();
   const restoreTask = useRestoreTask();
+  const trashed = useTrashedNotes();
+  const restoreNote = useRestoreNote();
+  const purgeNote = usePurgeNote();
+  const [tab, setTab] = useState<Tab>("archived");
+  const [type, setType] = useState<"all" | Kind>("all");
+  const [term, setTerm] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [confirm, setConfirm] = useState<string | null>(null);
 
-  const archivedNotes = (notes.data ?? [])
-    .filter((note) => note.folder === "Archive")
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const projectName = new Map(
+    (projects.data ?? []).map((project) => [project.id, project.name]),
+  );
+  const archived: Row[] = [
+    ...(notes.data ?? [])
+      .filter((note) => note.folder === "Archive")
+      .map(
+        (note): Row => ({
+          key: `note-${note.id}`,
+          kind: "note",
+          id: note.id,
+          name: note.title,
+          origin: t("Pages"),
+          at: note.updatedAt,
+        }),
+      ),
+    ...(tasks.data ?? [])
+      .filter((task) => task.status === "cancelled")
+      .map(
+        (task): Row => ({
+          key: `task-${task.id}`,
+          kind: "task",
+          id: task.id,
+          name: task.title,
+          origin:
+            (task.projectId !== null && projectName.get(task.projectId)) || "—",
+          at: task.updatedAt,
+        }),
+      ),
+  ].sort((a, b) => b.at - a.at);
+  const trash: Row[] = (trashed.data ?? []).map((note) => ({
+    key: `note-${note.id}`,
+    kind: "note",
+    id: note.id,
+    name: note.title,
+    origin: note.folder || "—",
+    at: note.deletedAt ?? note.updatedAt,
+  }));
 
-  const archivedTasks = (tasks.data ?? [])
-    .filter((task) => task.status === "cancelled")
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const needle = term.trim().toLowerCase();
+  const rows = (tab === "archived" ? archived : trash)
+    .filter((row) => (type === "all" ? true : row.kind === type))
+    .filter((row) => (needle ? row.name.toLowerCase().includes(needle) : true));
+  const chosen = rows.filter((row) => picked.has(row.key));
 
-  const total = archivedNotes.length + archivedTasks.length;
+  // Note arsip dipulihkan ke Inbox dengan isi yang sama persis; task kembali ke Todo.
+  const restore = (row: Row) => {
+    if (tab === "trash") return restoreNote.mutate(row.id);
+    if (row.kind === "task") return restoreTask.mutate(row.id);
+    const note = (notes.data ?? []).find((item) => item.id === row.id);
+    if (!note) return;
+    updateNote.mutate(
+      {
+        id: note.id,
+        input: {
+          title: note.title,
+          folder: "Inbox",
+          tags: note.tags,
+          body: note.body,
+        },
+      },
+      { onSuccess: () => toast.success(t("Note restored to Inbox")) },
+    );
+  };
+  const remove = (row: Row) => {
+    if (tab === "trash") purgeNote.mutate(row.id);
+    else if (row.kind === "note") deleteNote.mutate(row.id);
+  };
+  const switchTab = (next: Tab) => {
+    setTab(next);
+    setPicked(new Set());
+    setConfirm(null);
+  };
+  const toggle = (key: string) =>
+    setPicked((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const removable = chosen.filter(
+    (row) => tab === "trash" || row.kind === "note",
+  );
 
   return (
-    <div className="grid gap-4">
-      <header>
-        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-          Recovery
-        </p>
-        <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
+    <div className="col" style={{ height: "100%", gap: 12 }}>
+      <Crumbs items={["Library", "Archive"]} />
+      <div className="row">
+        <h1 className="h1" style={{ fontSize: 22 }}>
           Archive
         </h1>
-        <p className="mt-1.5 max-w-xl text-[12px] leading-6 text-muted-foreground">
-          {total} item diarsipkan. Note dikembalikan ke folder Inbox, task
-          kembali menjadi Todo dan masuk antrean triage.
-        </p>
-      </header>
-
-      {total === 0 ? (
-        <div className="rounded-xl border border-dashed border-border/70 px-4 py-14 text-center">
-          <ArchiveIcon className="mx-auto size-6 text-muted-foreground" />
-          <p className="mt-2 text-[13px] font-bold">Archive kosong</p>
-          <p className="mt-1 text-[11.5px] text-muted-foreground">
-            Note dan task yang diarsipkan akan muncul di sini.
+        <span className="mut">
+          {t("Notes in Trash stay there until you delete them permanently")}
+        </span>
+        <span className="sp row">
+          <label className="searchpill">
+            <Search />
+            <input
+              className="inp grow"
+              value={term}
+              onChange={(event) => setTerm(event.target.value)}
+              placeholder={t("Search the archive")}
+              aria-label={t("Search the archive")}
+            />
+          </label>
+          {confirm === "empty" ? (
+            <button
+              type="button"
+              className="btn red"
+              onClick={() => {
+                for (const row of trash) purgeNote.mutate(row.id);
+                setConfirm(null);
+              }}
+              onBlur={() => setConfirm(null)}
+            >
+              <Trash2 />
+              {t("Delete permanently")} {trash.length} {t("notes?")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              disabled={trash.length === 0}
+              onClick={() => {
+                switchTab("trash");
+                setConfirm("empty");
+              }}
+            >
+              <Trash2 />
+              {t("Empty trash")}
+            </button>
+          )}
+        </span>
+      </div>
+      <div className="tabs">
+        <button
+          type="button"
+          className={cn("tab", tab === "archived" && "on")}
+          onClick={() => switchTab("archived")}
+        >
+          {t("Archived")} <span className="dim">{archived.length}</span>
+        </button>
+        <button
+          type="button"
+          className={cn("tab", tab === "trash" && "on")}
+          onClick={() => switchTab("trash")}
+        >
+          {t("Trash")} <span className="dim">{trash.length}</span>
+        </button>
+        <span className="sp row" style={{ paddingBottom: 5 }}>
+          {(
+            [
+              ["all", t("All types")],
+              ["note", t("Pages")],
+              ["task", "Task"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={cn("btn sm", type !== id && "g")}
+              aria-pressed={type === id}
+              onClick={() => setType(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
+      </div>
+      <div className="arch-list">
+        {trashed.error && tab === "trash" ? (
+          <p className="red">{trashed.error.message}</p>
+        ) : rows.length === 0 ? (
+          <p className="mut" style={{ padding: "18px 4px" }}>
+            {tab === "trash" ? t("Trash is empty.") : t("Nothing archived.")}
           </p>
-        </div>
-      ) : (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <section className="rounded-xl border border-border/70 bg-card/40 p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <NotebookTabs className="size-4 text-muted-foreground" />
-                <h2 className="text-[13px] font-extrabold">Notes</h2>
-              </div>
-              <Badge variant="outline" className="text-[9.5px]">
-                {archivedNotes.length}
-              </Badge>
-            </div>
-
-            {archivedNotes.length === 0 ? (
-              <p className="px-2 py-6 text-center text-[11.5px] text-muted-foreground">
-                Tidak ada note diarsipkan.
-              </p>
-            ) : (
-              <div className="space-y-1">
-                {archivedNotes.map((note) => (
-                  <div
-                    key={note.id}
-                    className="flex items-start gap-2 rounded-[10px] px-2 py-2 transition-colors hover:bg-secondary/40"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11.5px] font-bold">
-                        {note.title}
-                      </p>
-                      <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
-                        {note.body.slice(0, 70)}
-                      </p>
-                      <p className="mt-0.5 text-[9.5px] text-muted-foreground">
-                        {formatRelative(note.updatedAt)}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-[9.5px]"
-                        onClick={() =>
-                          updateNote.mutate({
-                            id: note.id,
-                            input: {
-                              title: note.title,
-                              folder: "Inbox",
-                              tags: note.tags,
-                              body: note.body,
-                            },
-                          })
-                        }
+        ) : (
+          <table className="db">
+            <thead>
+              <tr>
+                <th style={{ width: 34 }} />
+                <th>{t("Name")}</th>
+                <th>{t("Type")}</th>
+                <th>{t("Original location")}</th>
+                <th>{tab === "trash" ? t("Deleted") : t("Archived")}</th>
+                <th style={{ width: 210 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const on = picked.has(row.key);
+                const Icon = row.kind === "note" ? FileText : SquareCheck;
+                return (
+                  <tr key={row.key} className={cn(on && "sel")}>
+                    <td>
+                      <button
+                        type="button"
+                        className={cn("cb", on && "pick")}
+                        aria-pressed={on}
+                        aria-label={t("Select {0}", row.name)}
+                        onClick={() => toggle(row.key)}
                       >
-                        <RotateCcw className="size-3" /> Pulihkan
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="size-7"
-                        aria-label="Hapus note"
-                        onClick={() => deleteNote.mutate(note.id)}
-                      >
-                        <Trash2 className="size-3" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="rounded-xl border border-border/70 bg-card/40 p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <SquareCheckBig className="size-4 text-muted-foreground" />
-                <h2 className="text-[13px] font-extrabold">Tasks</h2>
-              </div>
-              <Badge variant="outline" className="text-[9.5px]">
-                {archivedTasks.length}
-              </Badge>
-            </div>
-
-            {archivedTasks.length === 0 ? (
-              <p className="px-2 py-6 text-center text-[11.5px] text-muted-foreground">
-                Tidak ada task dibatalkan.
-              </p>
-            ) : (
-              <div className="space-y-1">
-                {archivedTasks.map((task) => (
-                  <div
-                    key={task.id}
-                    className="flex items-start gap-2 rounded-[10px] px-2 py-2 transition-colors hover:bg-secondary/40"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11.5px] font-bold">
-                        {task.title}
-                      </p>
-                      {task.description ? (
-                        <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
-                          {task.description}
-                        </p>
-                      ) : null}
-                      <p className="mt-0.5 text-[9.5px] text-muted-foreground">
-                        cancelled · {formatRelative(task.updatedAt)}
-                      </p>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 shrink-0 text-[9.5px]"
-                      disabled={restoreTask.isPending}
-                      onClick={() => restoreTask.mutate(task.id)}
-                    >
-                      <RotateCcw className="size-3" /> Pulihkan
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+                        {on ? <Check /> : null}
+                      </button>
+                    </td>
+                    <td>
+                      <span className="row">
+                        <span className="pg-ic">
+                          <Icon />
+                        </span>
+                        <b className="trunc" style={{ fontWeight: 600 }}>
+                          {row.name}
+                        </b>
+                      </span>
+                    </td>
+                    <td>
+                      <span className="chip sq">
+                        {row.kind === "note" ? t("Pages") : "Task"}
+                      </span>
+                    </td>
+                    <td className="mut">{row.origin}</td>
+                    <td className="mut">{formatRelative(row.at)}</td>
+                    <td>
+                      <span className="row">
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => restore(row)}
+                        >
+                          {t("Restore")}
+                        </button>
+                        {tab === "trash" ? (
+                          confirm === row.key ? (
+                            <button
+                              type="button"
+                              className="btn sm red"
+                              onClick={() => {
+                                remove(row);
+                                setConfirm(null);
+                              }}
+                            >
+                              {t("Really delete permanently?")}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn g sm"
+                              onClick={() => setConfirm(row.key)}
+                            >
+                              {t("Delete permanently")}
+                            </button>
+                          )
+                        ) : row.kind === "note" ? (
+                          <button
+                            type="button"
+                            className="btn g sm"
+                            onClick={() => remove(row)}
+                          >
+                            {t("Delete")}
+                          </button>
+                        ) : null}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {chosen.length > 0 ? (
+        <div className="row arch-bulk">
+          <span>
+            {chosen.length} {t("selected")}
+          </span>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              for (const row of chosen) restore(row);
+              setPicked(new Set());
+            }}
+          >
+            <Undo2 />
+            {t("Restore")}
+          </button>
+          {tab === "archived" && removable.length > 0 ? (
+            <button
+              type="button"
+              className="btn sm red"
+              onClick={() => {
+                for (const row of removable) remove(row);
+                setPicked(new Set());
+              }}
+            >
+              <Trash2 />
+              {t("Move to trash")}
+            </button>
+          ) : null}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

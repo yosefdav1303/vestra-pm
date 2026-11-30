@@ -1,43 +1,135 @@
+import { emit } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
-  CheckCircle2,
-  CircleAlert,
-  Copy,
+  Bell,
+  CalendarDays,
   Database,
-  Download,
-  FolderOpen,
+  Gauge,
   HardDriveDownload,
-  KeyRound,
-  Loader2,
-  Save,
-  ShieldCheck,
+  Info,
+  Keyboard,
+  MonitorPlay,
+  Music4,
+  Palette,
+  Plus,
+  Search,
+  Sparkles,
+  Sun,
+  Timer,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Button } from "@/renderer/components/ui/button";
-import { Input } from "@/renderer/components/ui/input";
-import { Label } from "@/renderer/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/renderer/components/ui/select";
+import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useProviderSettings,
   useSaveProviderSettings,
 } from "@/renderer/hooks/use-settings";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
-import { formatSize } from "@/renderer/lib/format";
+import { dateLocale, getLang, setLang, t } from "@/renderer/lib/i18n";
 import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
 import {
   checkWorkspaceIntegrity,
   exportWorkspaceBackup,
   exportWorkspaceCopy,
+  moveWorkspace,
   openWorkspaceFolder,
   restoreWorkspaceBackup,
 } from "@/renderer/lib/ipc/workspace";
+import {
+  loadNotchSettings,
+  NOTCH_TABS,
+  type NotchSettings,
+  saveNotchSettings,
+} from "@/renderer/lib/notch-settings";
+import { getTheme, setTheme, type Theme } from "@/renderer/lib/theme";
+import { cn } from "@/renderer/lib/utils";
+import { useFocusStore } from "@/renderer/stores/focus-store";
 import { useUiStore } from "@/renderer/stores/ui-store";
+
+type Section =
+  | "appearance"
+  | "notch"
+  | "shortcuts"
+  | "workspace"
+  | "backup"
+  | "provider"
+  | "about";
+
+const NAV: Array<{
+  group: string;
+  items: Array<[Section, string, typeof Info]>;
+}> = [
+  {
+    group: t("App"),
+    items: [
+      ["appearance", t("Appearance"), Palette],
+      ["notch", "Notch", MonitorPlay],
+      ["shortcuts", t("Shortcuts"), Keyboard],
+    ],
+  },
+  {
+    group: "Data",
+    items: [
+      ["workspace", "Workspace", Database],
+      ["backup", "Backup & restore", HardDriveDownload],
+      ["provider", "AI provider", Sparkles],
+    ],
+  },
+  { group: t("Other"), items: [["about", t("About"), Info]] },
+];
+const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge];
+const SHORTCUTS: Array<[string, string[]]> = [
+  [t("Open search and commands"), ["Ctrl", "K"]],
+  [t("Save the current page"), ["Ctrl", "S"]],
+  [t("Block menu in the editor"), ["/"]],
+  [t("Inbox: next / previous item"), ["J", "K"]],
+  [t("Inbox: save selected item"), ["E"]],
+  [t("Inbox: archive"), ["X"]],
+  [t("Inbox: turn into note"), ["N"]],
+];
+
+function Switch({
+  on,
+  label,
+  onChange,
+}: {
+  on: boolean;
+  label: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      className={cn("sw", on && "on")}
+      onClick={() => onChange(!on)}
+    >
+      <i />
+    </button>
+  );
+}
+
+function SetRow({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="row set-row">
+      <div className="grow">
+        <b style={{ fontWeight: 600 }}>{title}</b>
+        {note ? <p className="note">{note}</p> : null}
+      </div>
+      {children}
+    </div>
+  );
+}
 
 const providerPresets: Record<
   ProviderSettings["kind"],
@@ -62,6 +154,16 @@ const providerPresets: Record<
 };
 
 export function SettingsPage() {
+  const [notch, setNotch] = useState(loadNotchSettings);
+  const updateNotch = (patch: Partial<NotchSettings>) => {
+    const next = { ...notch, ...patch };
+    setNotch(next);
+    try {
+      saveNotchSettings(next);
+    } catch {
+      toast.error(t("Notch settings could not be saved."));
+    }
+  };
   const workspace = useWorkspace();
   const provider = useProviderSettings();
   const save = useSaveProviderSettings();
@@ -77,6 +179,8 @@ export function SettingsPage() {
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [integrity, setIntegrity] = useState<string>("");
+  const [section, setSection] = useState<Section>("appearance");
+  const [theme, setThemeState] = useState<Theme>(getTheme);
 
   useEffect(() => {
     if (provider.data) setForm(provider.data);
@@ -100,13 +204,50 @@ export function SettingsPage() {
     }
   };
 
+  // Setelah pindah, jendela dimuat ulang supaya semua data dibaca dari
+  // folder baru.
+  const relocate = async (target: string) => {
+    // Sesi fokus menyimpan id task dari workspace lama.
+    if (useFocusStore.getState().running) {
+      toast.error(t("Stop the focus timer before changing the location"));
+      return;
+    }
+    setBusy("move");
+    try {
+      const moved = await moveWorkspace(target);
+      toast.success(
+        moved.adopted
+          ? t("Now using the workspace already in {0}", moved.root)
+          : t("Workspace copied to {0}", moved.root),
+      );
+      void emit("vestra:data-changed").catch(() => undefined);
+      window.setTimeout(() => window.location.reload(), 1200);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+      setBusy(null);
+    }
+  };
+
+  const chooseLocation = async () => {
+    try {
+      const picked = await open({
+        directory: true,
+        multiple: false,
+        title: t("Choose a folder for your workspace"),
+      });
+      if (typeof picked === "string" && picked) await relocate(picked);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const onRestore = async (file: File | undefined) => {
     if (!file) return;
     setBusy("restore");
     try {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       const path = await restoreWorkspaceBackup(bytes);
-      toast.success(`Snapshot dipulihkan ke ${path}`);
+      toast.success(t("Snapshot restored to {0}", path));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -115,305 +256,602 @@ export function SettingsPage() {
     }
   };
 
+  const info = workspace.data;
+  const title = NAV.flatMap((group) => group.items).find(
+    ([id]) => id === section,
+  )?.[1];
+  const pillText = notch.pillOverdue
+    ? t("1 overdue")
+    : notch.pillAgenda
+      ? t("3 today")
+      : new Date().toLocaleTimeString(dateLocale(), {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+
   return (
-    <div className="grid gap-4">
-      <header>
-        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-          System
-        </p>
-        <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
-          Settings
-        </h1>
-        <p className="mt-1.5 max-w-2xl text-[12px] leading-6 text-muted-foreground">
-          Provider AI hanya dipakai Assistant. API key hidup di memori sesi ini
-          dan tidak pernah ditulis ke SQLite atau localStorage.
-        </p>
-      </header>
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <section className="rounded-xl border border-border/70 bg-card/40 p-4">
-          <div className="mb-3 flex items-center gap-2">
-            <KeyRound className="size-4 text-muted-foreground" />
-            <h2 className="text-[13px] font-extrabold">AI provider</h2>
+    <div className="set">
+      <Crumbs items={["Settings", title ?? ""]} />
+      <div className="set-nav">
+        {NAV.map((group, index) => (
+          <div key={group.group}>
+            <div
+              className="eyebrow"
+              style={{ padding: index ? "14px 8px 6px" : "0 8px 6px" }}
+            >
+              {group.group}
+            </div>
+            {group.items.map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                className={cn("ni", section === id && "on")}
+                onClick={() => setSection(id)}
+              >
+                <Icon />
+                {label}
+              </button>
+            ))}
           </div>
-
-          <div className="grid gap-3">
-            <div className="grid gap-1.5">
-              <Label htmlFor="provider-kind">Provider</Label>
-              <Select
-                value={form.kind}
-                onValueChange={(value) =>
-                  changeKind(value as ProviderSettings["kind"])
+        ))}
+      </div>
+      <div className="set-main">
+        <div className="col" style={{ gap: 0, minWidth: 0 }}>
+          {section === "notch" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                Notch
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t(
+                  "Control what the notch at the top center of the screen shows and does. Applies immediately.",
+                )}
+              </p>
+              <SetRow
+                title={t("Overdue tasks in the pill")}
+                note={t("Highest priority when collapsed")}
+              >
+                <Switch
+                  on={notch.pillOverdue}
+                  label={t("Show overdue task count in the pill")}
+                  onChange={(value) => updateNotch({ pillOverdue: value })}
+                />
+              </SetRow>
+              <SetRow
+                title={t("Focus timer in the pill")}
+                note={t("Time left in the running session")}
+              >
+                <Switch
+                  on={notch.pillFocus}
+                  label={t("Show focus timer in the pill")}
+                  onChange={(value) => updateNotch({ pillFocus: value })}
+                />
+              </SetRow>
+              <SetRow
+                title={t("Today's agenda in the pill")}
+                note={t("Number of tasks due today")}
+              >
+                <Switch
+                  on={notch.pillAgenda}
+                  label={t("Show today's task count in the pill")}
+                  onChange={(value) => updateNotch({ pillAgenda: value })}
+                />
+              </SetRow>
+              <SetRow
+                title={t("Lyrics while music plays")}
+                note={t("LRCLIB, only title and artist are sent")}
+              >
+                <Switch
+                  on={notch.pillLyrics}
+                  label={t("Show running lyrics in the pill")}
+                  onChange={(value) => updateNotch({ pillLyrics: value })}
+                />
+              </SetRow>
+              <SetRow
+                title={t("Notch style")}
+                note={t(
+                  "Bar sits on the screen edge; the islands float below it",
+                )}
+              >
+                <span className="row" style={{ gap: 5 }}>
+                  {(
+                    [
+                      ["bar", "Notch bar"],
+                      ["island", "Dynamic Island"],
+                      ["glass", "Glass Island"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn("chip sq", notch.style === id && "pick")}
+                      aria-pressed={notch.style === id}
+                      onClick={() => updateNotch({ style: id })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
+              </SetRow>
+              <SetRow
+                title={t("When the cursor comes near")}
+                note={
+                  notch.behavior === "dodge"
+                    ? t(
+                        "The notch stays visible and moves out of the way so it never covers browser tabs. Touch the very top edge of the screen to open it.",
+                      )
+                    : notch.behavior === "hide"
+                      ? t(
+                          "With nothing to show, the notch tucks into the top edge. Move the cursor to the top center to bring it back.",
+                        )
+                      : t(
+                          "The notch stays visible and opens as soon as you hover it.",
+                        )
                 }
               >
-                <SelectTrigger id="provider-kind" className="h-9 text-[12px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(providerPresets).map(([kind, preset]) => (
-                    <SelectItem key={kind} value={kind}>
-                      {preset.name}
-                    </SelectItem>
+                <span className="row" style={{ gap: 6 }}>
+                  {(
+                    [
+                      ["dodge", t("Step aside")],
+                      ["hide", t("Hide when idle")],
+                      ["always", t("Open on hover")],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn("chip sq", notch.behavior === id && "pick")}
+                      aria-pressed={notch.behavior === id}
+                      onClick={() => updateNotch({ behavior: id })}
+                    >
+                      {label}
+                    </button>
                   ))}
-                </SelectContent>
-              </Select>
-            </div>
+                </span>
+              </SetRow>
+              <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+                {t("Panel tabs — pick the one that opens first")}
+              </div>
+              <div
+                className="col"
+                style={{ gap: 6 }}
+                role="radiogroup"
+                aria-label={t("Tab shown when the Notch opens")}
+              >
+                {NOTCH_TABS.map((label, index) => {
+                  const Icon = TAB_ICONS[index];
+                  const on = notch.defaultTab === index;
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: baris kartu utuh jadi target klik, input radio tidak bisa memuat ikon dan chip
+                    <button
+                      key={label}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      className={cn("card row set-tab", on && "on")}
+                      onClick={() => updateNotch({ defaultTab: index })}
+                    >
+                      <Icon className="mut" />
+                      <span className="grow">{t(label)}</span>
+                      {on ? (
+                        <span className="chip g">{t("opens first")}</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="provider-model">Model</Label>
-                <Input
-                  id="provider-model"
+          {section === "appearance" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                {t("Appearance")}
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t("Language and theme of the main window.")}
+              </p>
+              <SetRow
+                title={t("Language")}
+                note={t(
+                  "Menu names stay in English. The app reloads to apply.",
+                )}
+              >
+                <span className="row" style={{ gap: 5 }}>
+                  {(
+                    [
+                      ["en", "English"],
+                      ["id", "Indonesia"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn("chip sq", getLang() === id && "pick")}
+                      aria-pressed={getLang() === id}
+                      onClick={() => {
+                        if (getLang() !== id) setLang(id);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
+              </SetRow>
+              <SetRow
+                title={t("Theme")}
+                note={t(
+                  "Applies to this window only. The Notch always stays dark.",
+                )}
+              >
+                <span className="row" style={{ gap: 5 }}>
+                  {(
+                    [
+                      ["dark", t("Dark")],
+                      ["light", t("Light")],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn("chip sq", theme === id && "pick")}
+                      aria-pressed={theme === id}
+                      onClick={() => {
+                        setTheme(id);
+                        setThemeState(id);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
+              </SetRow>
+            </>
+          ) : null}
+
+          {section === "shortcuts" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                {t("Shortcuts")}
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t("Keyboard shortcuts active in the main window.")}
+              </p>
+              {SHORTCUTS.map(([label, keys]) => (
+                <SetRow key={label} title={label}>
+                  <span className="row" style={{ gap: 4 }}>
+                    {keys.map((key) => (
+                      <span key={key} className="kbd">
+                        {key}
+                      </span>
+                    ))}
+                  </span>
+                </SetRow>
+              ))}
+            </>
+          ) : null}
+
+          {section === "workspace" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                Workspace
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t("All data is stored locally in this folder.")}
+              </p>
+              <p className="note" style={{ margin: "-6px 0 12px" }}>
+                {t(
+                  "Changing the location copies your notes, files, and database to the new folder. The old folder is kept as a backup.",
+                )}
+              </p>
+              <SetRow title="Root">
+                <span className="mut set-path">{info?.root ?? "—"}</span>
+              </SetRow>
+              <SetRow title="Database">
+                <span className="mut set-path">{info?.database ?? "—"}</span>
+              </SetRow>
+              <SetRow title={t("SQLite schema")}>
+                <span className="chip sq">v{info?.schemaVersion ?? "—"}</span>
+              </SetRow>
+              <SetRow title={t("AI provider saved")}>
+                <span className={cn("chip", info?.hasProvider && "g")}>
+                  {info?.hasProvider ? t("yes") : t("not yet")}
+                </span>
+              </SetRow>
+              <div className="row" style={{ marginTop: 14 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => run("open", () => openWorkspaceFolder(""))}
+                >
+                  {t("Open folder")}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    run("open", () => openWorkspaceFolder("Exports"))
+                  }
+                >
+                  {t("Open Exports")}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy !== null}
+                  onClick={chooseLocation}
+                >
+                  {t("Change location…")}
+                </button>
+                {info?.customRoot ? (
+                  <button
+                    type="button"
+                    className="btn g"
+                    disabled={busy !== null}
+                    onClick={() => relocate("")}
+                  >
+                    {t("Use default folder")}
+                  </button>
+                ) : null}
+              </div>
+              {info?.folders?.length ? (
+                <div
+                  className="row"
+                  style={{ marginTop: 14, flexWrap: "wrap", gap: 6 }}
+                >
+                  {info.folders.map((folder) => (
+                    <span key={folder} className="chip sq">
+                      {folder}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {section === "backup" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                Backup &amp; restore
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t(
+                  "Restore never overwrites the active workspace; the snapshot is restored into a Restored-<timestamp> folder.",
+                )}
+              </p>
+              <SetRow
+                title={t("Export SQLite backup")}
+                note={t("Database copy into the Exports folder")}
+              >
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    run("backup", async () => {
+                      const path = await exportWorkspaceBackup();
+                      return t("SQLite backup created: {0}", path);
+                    })
+                  }
+                >
+                  {busy === "backup" ? t("Creating…") : "Export"}
+                </button>
+              </SetRow>
+              <SetRow
+                title={t("Export workspace copy")}
+                note={t("Database plus attached files")}
+              >
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    run("copy", async () => {
+                      const path = await exportWorkspaceCopy();
+                      return t("Workspace copy created: {0}", path);
+                    })
+                  }
+                >
+                  {busy === "copy" ? t("Copying…") : "Export"}
+                </button>
+              </SetRow>
+              <SetRow
+                title={t("Integrity check")}
+                note={t("Runs the SQLite check")}
+              >
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={busy !== null}
+                  onClick={async () => {
+                    const message = await run(
+                      "integrity",
+                      checkWorkspaceIntegrity,
+                    );
+                    if (message) setIntegrity(message);
+                  }}
+                >
+                  {busy === "integrity" ? t("Checking…") : t("Check")}
+                </button>
+              </SetRow>
+              <SetRow
+                title={t("Restore snapshot")}
+                note={t("Choose a backup .db file")}
+              >
+                <input
+                  ref={restoreInput}
+                  type="file"
+                  accept=".db,application/x-sqlite3"
+                  hidden
+                  onChange={(event) => onRestore(event.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={busy !== null}
+                  onClick={() => restoreInput.current?.click()}
+                >
+                  {busy === "restore" ? t("Restoring…") : t("Choose file")}
+                </button>
+              </SetRow>
+              {integrity ? <pre className="set-pre">{integrity}</pre> : null}
+            </>
+          ) : null}
+
+          {section === "provider" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                AI provider
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t(
+                  "Only used by Assistant. The API key lives in this session's memory and is never written to SQLite or localStorage.",
+                )}
+              </p>
+              <SetRow title="Provider">
+                <span className="row" style={{ gap: 5 }}>
+                  {Object.entries(providerPresets).map(([kind, preset]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      className={cn("chip sq", form.kind === kind && "pick")}
+                      aria-pressed={form.kind === kind}
+                      onClick={() =>
+                        changeKind(kind as ProviderSettings["kind"])
+                      }
+                    >
+                      {preset.name}
+                    </button>
+                  ))}
+                </span>
+              </SetRow>
+              <SetRow title="Model">
+                <input
+                  className="set-inp"
+                  aria-label="Model"
                   value={form.model}
                   onChange={(event) =>
                     setForm({ ...form, model: event.target.value })
                   }
                   placeholder="gpt-4o-mini"
-                  className="h-9 text-[12px]"
                 />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="provider-name">Label</Label>
-                <Input
-                  id="provider-name"
+              </SetRow>
+              <SetRow title="Label">
+                <input
+                  className="set-inp"
+                  aria-label="Label"
                   value={form.name}
                   onChange={(event) =>
                     setForm({ ...form, name: event.target.value })
                   }
                   placeholder="OpenAI"
-                  className="h-9 text-[12px]"
                 />
+              </SetRow>
+              <SetRow title="Base URL">
+                <input
+                  className="set-inp"
+                  aria-label="Base URL"
+                  value={form.url}
+                  onChange={(event) =>
+                    setForm({ ...form, url: event.target.value })
+                  }
+                  placeholder="https://api.openai.com/v1"
+                />
+              </SetRow>
+              <SetRow
+                title={`API key${form.kind === "ollama" ? t(" (optional)") : ""}`}
+                note={t("Gone when the app closes")}
+              >
+                <input
+                  className="set-inp"
+                  aria-label="API key"
+                  type="password"
+                  value={apiKey}
+                  onChange={(event) => setApiKey(event.target.value)}
+                  placeholder={t("Kept in memory only")}
+                  autoComplete="off"
+                />
+              </SetRow>
+              <div className="row" style={{ marginTop: 14 }}>
+                <button
+                  type="button"
+                  className="btn p"
+                  disabled={
+                    save.isPending || !form.model.trim() || !form.url.trim()
+                  }
+                  onClick={() => save.mutate(form)}
+                >
+                  {save.isPending ? t("Saving…") : t("Save provider")}
+                </button>
               </div>
-            </div>
+            </>
+          ) : null}
 
-            <div className="grid gap-1.5">
-              <Label htmlFor="provider-url">Base URL</Label>
-              <Input
-                id="provider-url"
-                value={form.url}
-                onChange={(event) =>
-                  setForm({ ...form, url: event.target.value })
-                }
-                placeholder="https://api.openai.com/v1"
-                className="h-9 text-[12px]"
-              />
-            </div>
-
-            <div className="grid gap-1.5">
-              <Label htmlFor="provider-key">
-                API key {form.kind === "ollama" ? "(tidak wajib)" : ""}
-              </Label>
-              <Input
-                id="provider-key"
-                type="password"
-                value={apiKey}
-                onChange={(event) => setApiKey(event.target.value)}
-                placeholder="Hanya disimpan di memori"
-                className="h-9 text-[12px]"
-                autoComplete="off"
-              />
-              <p className="text-[10px] text-muted-foreground">
-                Hilang saat aplikasi ditutup. Tidak ada credential vault di
-                versi ini.
+          {section === "about" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                {t("About")}
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t("Vestra PM, a local workspace for notes and work.")}
               </p>
-            </div>
-
-            <Button
-              size="sm"
-              className="h-9 text-[11.5px]"
-              disabled={
-                save.isPending || !form.model.trim() || !form.url.trim()
-              }
-              onClick={() => save.mutate(form)}
+              <SetRow title={t("Interface")}>
+                <span className="mut">React 18 · TypeScript · Tailwind v4</span>
+              </SetRow>
+              <SetRow title="Backend">
+                <span className="mut">Tauri 2 · Rust · SQLite</span>
+              </SetRow>
+              <SetRow title={t("Storage")}>
+                <span className="mut">{t("Local on this device")}</span>
+              </SetRow>
+            </>
+          ) : null}
+        </div>
+        <div className="col" style={{ gap: 10 }}>
+          <div className="eyebrow">{t("Preview")}</div>
+          <div className="stage card set-stage">
+            <div
+              className="pill"
+              style={{
+                width: 250,
+                ...(notch.style === "bar"
+                  ? {}
+                  : { marginTop: 8, borderRadius: 18 }),
+                ...(notch.style === "glass"
+                  ? {
+                      background: "rgb(60 62 72 / 55%)",
+                      border: "1px solid rgb(255 255 255 / 22%)",
+                    }
+                  : {}),
+              }}
             >
-              {save.isPending ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Save className="size-3.5" />
-              )}
-              Simpan provider
-            </Button>
+              <i className={cn("dot", notch.pillOverdue ? "r" : "g")} />
+              <span>{pillText}</span>
+              {notch.pillOverdue && notch.pillAgenda ? (
+                <small>{t("· 3 today")}</small>
+              ) : null}
+              {notch.pillFocus ? (
+                <span className="sp row" style={{ gap: 5 }}>
+                  <Timer
+                    style={{ width: 12, height: 12, color: "var(--amber)" }}
+                  />
+                  18:12
+                </span>
+              ) : null}
+            </div>
           </div>
-        </section>
-
-        <div className="grid gap-4">
-          <section className="rounded-xl border border-border/70 bg-card/40 p-4">
-            <div className="mb-3 flex items-center gap-2">
-              <Database className="size-4 text-muted-foreground" />
-              <h2 className="text-[13px] font-extrabold">Workspace</h2>
+          <div className="card pad">
+            <div className="row">
+              <b>Workspace</b>
+              <span className="sp okc">
+                {t("SQLite schema v")}
+                {info?.schemaVersion ?? "—"}
+              </span>
             </div>
-
-            <dl className="grid gap-2 text-[11.5px]">
-              <div className="flex items-start justify-between gap-3">
-                <dt className="text-muted-foreground">Root</dt>
-                <dd className="max-w-[65%] break-all text-right font-medium">
-                  {workspace.data?.root ?? "—"}
-                </dd>
-              </div>
-              <div className="flex items-start justify-between gap-3">
-                <dt className="text-muted-foreground">Database</dt>
-                <dd className="max-w-[65%] break-all text-right font-medium">
-                  {workspace.data?.database ?? "—"}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <dt className="text-muted-foreground">Skema</dt>
-                <dd className="font-medium">
-                  v{workspace.data?.schemaVersion ?? "—"}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <dt className="text-muted-foreground">Provider tersimpan</dt>
-                <dd className="flex items-center gap-1.5 font-medium">
-                  {workspace.data?.hasProvider ? (
-                    <>
-                      <CheckCircle2 className="size-3.5 text-emerald-400" /> ya
-                    </>
-                  ) : (
-                    <>
-                      <CircleAlert className="size-3.5 text-muted-foreground" />{" "}
-                      belum
-                    </>
-                  )}
-                </dd>
-              </div>
-            </dl>
-
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-[10.5px]"
-                onClick={() => run("open", () => openWorkspaceFolder(""))}
-              >
-                <FolderOpen className="size-3.5" /> Buka folder
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-[10.5px]"
-                onClick={() =>
-                  run("open", () => openWorkspaceFolder("Exports"))
-                }
-              >
-                <FolderOpen className="size-3.5" /> Exports
-              </Button>
-            </div>
-
-            {workspace.data?.folders?.length ? (
-              <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border/60 pt-2.5">
-                {workspace.data.folders.map((folder) => (
-                  <span
-                    key={folder}
-                    className="rounded-full bg-secondary px-2 py-0.5 text-[9.5px] font-bold text-muted-foreground"
-                  >
-                    {folder}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </section>
-
-          <section className="rounded-xl border border-border/70 bg-card/40 p-4">
-            <div className="mb-3 flex items-center gap-2">
-              <ShieldCheck className="size-4 text-muted-foreground" />
-              <h2 className="text-[13px] font-extrabold">
-                Backup &amp; restore
-              </h2>
-            </div>
-
-            <div className="grid gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-9 justify-start text-[11px]"
-                disabled={busy !== null}
-                onClick={() =>
-                  run("backup", async () => {
-                    const path = await exportWorkspaceBackup();
-                    return `Backup SQLite dibuat: ${path}`;
-                  })
-                }
-              >
-                <Download className="size-3.5" /> Export backup SQLite
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-9 justify-start text-[11px]"
-                disabled={busy !== null}
-                onClick={() =>
-                  run("copy", async () => {
-                    const path = await exportWorkspaceCopy();
-                    return `Workspace copy dibuat: ${path}`;
-                  })
-                }
-              >
-                <Copy className="size-3.5" /> Export workspace copy
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-9 justify-start text-[11px]"
-                disabled={busy !== null}
-                onClick={async () => {
-                  const message = await run(
-                    "integrity",
-                    checkWorkspaceIntegrity,
-                  );
-                  if (message) setIntegrity(message);
-                }}
-              >
-                <HardDriveDownload className="size-3.5" /> Cek integritas
-              </Button>
-
-              <input
-                ref={restoreInput}
-                type="file"
-                accept=".db,application/x-sqlite3"
-                className="hidden"
-                onChange={(event) => onRestore(event.target.files?.[0])}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-9 justify-start text-[11px]"
-                disabled={busy !== null}
-                onClick={() => restoreInput.current?.click()}
-              >
-                {busy === "restore" ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Download className="size-3.5" />
-                )}
-                Restore snapshot
-              </Button>
-            </div>
-
-            {integrity ? (
-              <pre className="mt-2.5 max-h-24 overflow-auto whitespace-pre-wrap rounded-lg border border-border/60 bg-background/60 p-2 text-[10px] leading-5 text-muted-foreground">
-                {integrity}
-              </pre>
-            ) : null}
-
-            <p className="mt-2.5 text-[10px] leading-5 text-muted-foreground">
-              Restore tidak pernah menimpa workspace aktif; snapshot dipulihkan
-              ke folder{" "}
-              <span className="font-bold">Restored-&lt;timestamp&gt;</span>.
-            </p>
-          </section>
+            <p className="note set-path">{info?.root ?? "—"}</p>
+          </div>
         </div>
       </div>
-
-      <section className="rounded-xl border border-border/70 bg-card/40 p-4">
-        <h2 className="text-[13px] font-extrabold">Tentang build ini</h2>
-        <p className="mt-1.5 text-[11.5px] leading-6 text-muted-foreground">
-          Renderer baru memakai React 18, TypeScript, Vite, Tailwind v4,
-          shadcn/ui, Zustand, TanStack Query, dan React Router. Backend tetap
-          Rust + SQLite, jadi semua data lama tetap terbaca.{" "}
-          {formatSize(0) === "0 B" ? "" : ""}
-        </p>
-      </section>
     </div>
   );
 }

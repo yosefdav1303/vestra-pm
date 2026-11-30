@@ -1,0 +1,304 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Pause, Play, RotateCcw, SkipForward, SquareCheck } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { Crumbs } from "@/renderer/components/app/topbar";
+import { useFocusSessions } from "@/renderer/hooks/use-focus-sessions";
+import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
+import { useTasks } from "@/renderer/hooks/use-tasks";
+import { dateLocale, days, t } from "@/renderer/lib/i18n";
+import {
+  dayKey,
+  dayStart,
+  focusStats,
+  formatDuration,
+  formatTimer,
+} from "@/renderer/lib/planning";
+import { queryKeys } from "@/renderer/lib/query/keys";
+import { cn } from "@/renderer/lib/utils";
+import {
+  FOCUS_RECORDED_EVENT,
+  focusDisplay,
+  focusTotal,
+  useFocusStore,
+} from "@/renderer/stores/focus-store";
+
+const PRESETS = [
+  { focus: 25, rest: 5 },
+  { focus: 50, rest: 10 },
+  { focus: 90, rest: 15 },
+];
+
+export function FocusPage() {
+  const focus = useFocusStore();
+  const remaining = useFocusTicker();
+  const sessions = useFocusSessions();
+  const tasks = useTasks();
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const refresh = () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.focusSessions });
+    window.addEventListener(FOCUS_RECORDED_EVENT, refresh);
+    // Sesi yang dicatat dari jendela notch tiba lewat event storage.
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(FOCUS_RECORDED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, [queryClient]);
+
+  const stats = useMemo(() => focusStats(sessions.data ?? []), [sessions.data]);
+  const openTasks = (tasks.data ?? []).filter(
+    (task) => task.status !== "done" && task.status !== "cancelled",
+  );
+  const taskTitle = useMemo(
+    () => new Map((tasks.data ?? []).map((task) => [task.id, task.title])),
+    [tasks.data],
+  );
+
+  const total = focusTotal(focus);
+  const shown = focus.running ? remaining : focusDisplay(focus);
+  const progress = Math.min(1, Math.max(0, 1 - shown / total));
+  const circumference = 2 * Math.PI * 46;
+  const list = sessions.data ?? [];
+  const todayKey = dayKey(dayStart());
+  const weekKeys = new Set(stats.week.map((day) => day.key));
+  const weekSessions = list.filter((item) =>
+    weekKeys.has(dayKey(item.startedAt)),
+  );
+  const weekSeconds = stats.week.reduce((sum, day) => sum + day.seconds, 0);
+  const perDayCount = stats.week.map(
+    (day) => list.filter((item) => dayKey(item.startedAt) === day.key).length,
+  );
+  const peak = Math.max(4, ...perDayCount);
+  const perTask = useMemo(() => {
+    const map = new Map<number | null, number>();
+    for (const item of sessions.data ?? [])
+      map.set(item.taskId, (map.get(item.taskId) ?? 0) + item.seconds);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  }, [sessions.data]);
+  const taskPeak = Math.max(1, ...perTask.map(([, seconds]) => seconds));
+  const accent = focus.phase === "focus" ? "var(--amber)" : "var(--ok)";
+  const selectedTask =
+    focus.taskId !== null && openTasks.some((task) => task.id === focus.taskId)
+      ? String(focus.taskId)
+      : "none";
+
+  return (
+    <div className="focus-grid">
+      <Crumbs items={["Work", "Focus"]} />
+      <div className="card col focus-main">
+        <span className={cn("chip", focus.phase === "focus" ? "a" : "g")}>
+          {t("Session")} {focus.rounds + 1} ·{" "}
+          {focus.phase === "focus" ? t("focus") : t("break")}
+          {focus.running
+            ? ""
+            : focus.pausedRemaining !== null
+              ? t(" · paused")
+              : t(" · ready")}
+        </span>
+        <div className="focus-ring">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle
+              cx="50"
+              cy="50"
+              r="46"
+              fill="none"
+              stroke="oklch(0.269 0 0)"
+              strokeWidth="3"
+            />
+            <circle
+              cx="50"
+              cy="50"
+              r="46"
+              fill="none"
+              stroke={accent}
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={circumference * (1 - progress)}
+            />
+          </svg>
+          <div style={{ textAlign: "center" }}>
+            <div className="display focus-time">{formatTimer(shown)}</div>
+            <div className="mut" style={{ marginTop: 6 }}>
+              {t("of")} {formatTimer(total)}
+            </div>
+          </div>
+        </div>
+        <label className="card row focus-task sel-wrap">
+          <SquareCheck className="mut" />
+          <select
+            aria-label={t("Task to focus on")}
+            value={selectedTask}
+            onChange={(event) => {
+              const task = openTasks.find(
+                (item) => item.id === Number(event.target.value),
+              );
+              focus.setTask(task ? { id: task.id, title: task.title } : null);
+            }}
+          >
+            <option value="none">{t("No task")}</option>
+            {openTasks.map((task) => (
+              <option key={task.id} value={task.id}>
+                {task.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="row">
+          <button
+            type="button"
+            className="btn"
+            style={{ height: 36 }}
+            onClick={focus.reset}
+          >
+            <RotateCcw />
+            Reset
+          </button>
+          <button
+            type="button"
+            className="btn p"
+            style={{ height: 36, padding: "0 22px" }}
+            onClick={focus.toggle}
+          >
+            {focus.running ? <Pause /> : <Play />}
+            {focus.running
+              ? t("Pause")
+              : focus.pausedRemaining !== null
+                ? t("Resume")
+                : t("Start")}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            style={{ height: 36 }}
+            onClick={focus.skip}
+          >
+            <SkipForward />
+            {t("Skip")}
+          </button>
+        </div>
+        <div className="row note" style={{ gap: 14 }}>
+          {PRESETS.map((preset) => {
+            const active =
+              focus.focusSeconds === preset.focus * 60 &&
+              focus.breakSeconds === preset.rest * 60;
+            return (
+              <button
+                key={preset.focus}
+                type="button"
+                className={cn("preset", active && "on")}
+                aria-pressed={active}
+                onClick={() => focus.setPreset(preset.focus, preset.rest)}
+              >
+                {t("Focus")} {preset.focus}
+                {t("m · Break")} {preset.rest}m
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="col" style={{ gap: 16, minHeight: 0 }}>
+        <div className="focus-stats">
+          <div className="card pad">
+            <div className="eyebrow">{t("Today")}</div>
+            <div className="display stat">
+              {formatDuration(stats.todaySeconds)}
+            </div>
+            <div className="note">
+              {stats.todayCount} {t("sessions")}
+            </div>
+          </div>
+          <div className="card pad">
+            <div className="eyebrow">{t("This week")}</div>
+            <div className="display stat">{formatDuration(weekSeconds)}</div>
+            <div className="note">
+              {weekSessions.length} {t("sessions")}
+            </div>
+          </div>
+          <div className="card pad">
+            <div className="eyebrow">Streak</div>
+            <div className="display stat">{days(stats.streak)}</div>
+            <div className="note">
+              total {formatDuration(stats.totalSeconds)}
+            </div>
+          </div>
+        </div>
+        <div className="card pad">
+          <div className="row">
+            <h2 className="h2">{t("Last 7 days")}</h2>
+            <span className="sp note">{t("sessions per day · target 4")}</span>
+          </div>
+          <div className="row focus-chart">
+            {stats.week.map((day, index) => (
+              <div
+                key={day.key}
+                title={t(
+                  "{0} sessions · {1}",
+                  perDayCount[index],
+                  formatDuration(day.seconds),
+                )}
+                style={{
+                  height: `${(perDayCount[index] / peak) * 100}%`,
+                  background:
+                    day.key === todayKey
+                      ? "var(--amber)"
+                      : "oklch(0.83 0.14 84 / 35%)",
+                }}
+              />
+            ))}
+          </div>
+          <div className="row note" style={{ gap: 14, marginTop: 6 }}>
+            {stats.week.map((day) => (
+              <span key={day.key} style={{ flex: 1, textAlign: "center" }}>
+                {new Date(day.unix * 1000).toLocaleDateString(dateLocale(), {
+                  weekday: "short",
+                })}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="card pad col grow focus-tasks">
+          <h2 className="h2" style={{ marginBottom: 6 }}>
+            {t("Focus by task")}
+          </h2>
+          {sessions.error ? (
+            <p className="red">{sessions.error.message}</p>
+          ) : perTask.length === 0 ? (
+            <p className="note">
+              {t(
+                "No sessions yet. Finish one focus session to start tracking.",
+              )}
+            </p>
+          ) : (
+            perTask.map(([taskId, seconds]) => (
+              <div key={taskId ?? 0} className="lr" style={{ padding: 0 }}>
+                <span className="grow trunc">
+                  {taskId === null
+                    ? t("No task")
+                    : (taskTitle.get(taskId) ?? t("Deleted task"))}
+                </span>
+                <div
+                  className={cn("bar", taskId !== null && "a")}
+                  style={{ width: 140 }}
+                >
+                  <i
+                    style={{
+                      width: `${(seconds / taskPeak) * 100}%`,
+                      background: taskId === null ? "var(--dim)" : undefined,
+                    }}
+                  />
+                </div>
+                <span className="mut" style={{ width: 54, textAlign: "right" }}>
+                  {formatDuration(seconds)}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

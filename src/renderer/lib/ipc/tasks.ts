@@ -65,10 +65,7 @@ export type UpdateTaskInput = {
   dueDate: number | null;
 };
 
-export function updateTask(
-  id: number,
-  input: UpdateTaskInput,
-): Promise<Task> {
+export function updateTask(id: number, input: UpdateTaskInput): Promise<Task> {
   return callParsed("update_task", (value) => taskSchema.parse(value), {
     taskId: id,
     ...input,

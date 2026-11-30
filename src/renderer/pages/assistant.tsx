@@ -1,16 +1,20 @@
 import {
   ArrowUp,
-  Bot,
-  Loader2,
+  Check,
+  Copy,
+  FilePlus,
+  Plus,
+  RefreshCw,
   Settings2,
   Sparkles,
-  SquareCheckBig,
-  User,
+  SquareCheck,
+  Trash2,
 } from "lucide-react";
-import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { Button } from "@/renderer/components/ui/button";
-import { Textarea } from "@/renderer/components/ui/textarea";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+import { Crumbs } from "@/renderer/components/app/topbar";
+import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
 import {
   buildContext,
@@ -19,8 +23,10 @@ import {
   localAnswer,
   providerReady,
 } from "@/renderer/lib/assistant";
+import { t } from "@/renderer/lib/i18n";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
+import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -30,13 +36,37 @@ type Message = {
   text: string;
   sources?: SearchHit[];
 };
+type Chat = { id: number; title: string; at: number; messages: Message[] };
+type ScopeKey = "work" | "note" | "file";
+
+const CHATS_KEY = "vestra-assistant-chats";
+const SCOPES: Array<[ScopeKey, string, SearchHit["entityType"][]]> = [
+  ["work", t("Tasks & projects"), ["task", "project"]],
+  ["note", t("Pages"), ["note"]],
+  ["file", t("Indexed files"), ["file"]],
+];
+const TYPE_LABEL: Record<SearchHit["entityType"], string> = {
+  note: t("Pages"),
+  task: "Task",
+  file: "File",
+  project: "Project",
+};
 
 const suggestions = [
-  "Apa keputusan terakhir soal arsitektur?",
-  "Task apa yang masih blocked?",
-  "Ringkas note riset terbaru",
-  "File apa yang terkait sprint ini?",
+  t("What was the last architecture decision?"),
+  t("Which tasks are still blocked?"),
+  t("Summarize the latest research note"),
+  t("Which files relate to this sprint?"),
 ];
+
+function readChats(): Chat[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(CHATS_KEY) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
 
 export function AssistantPage() {
   const provider = useProviderSettings();
@@ -45,11 +75,23 @@ export function AssistantPage() {
   const setSeed = useUiStore((state) => state.setAssistantSeed);
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
+  const createNote = useCreateNote();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const [chats, setChats] = useState<Chat[]>(readChats);
+  const [chatId, setChatId] = useState<number>(() => Date.now());
   const [messages, setMessages] = useState<Message[]>([]);
-  const [question, setQuestion] = useState(seed);
+  const [question, setQuestion] = useState(seed || params.get("q") || "");
+  const [scope, setScope] = useState<Record<ScopeKey, boolean>>({
+    work: true,
+    note: true,
+    file: true,
+  });
   const [busy, setBusy] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const nextMessageId = useRef(1);
+  const messagesRef = useRef<Message[]>([]);
+  messagesRef.current = messages;
 
   const ready = providerReady(provider.data ?? null, apiKey);
 
@@ -64,7 +106,12 @@ export function AssistantPage() {
       push(await searchWorkspace(word));
     }
 
-    return [...merged.values()].slice(0, 6);
+    const allowed = new Set(
+      SCOPES.filter(([key]) => scope[key]).flatMap(([, , types]) => types),
+    );
+    return [...merged.values()]
+      .filter((hit) => allowed.has(hit.entityType))
+      .slice(0, 6);
   };
 
   const ask = async (value: string) => {
@@ -101,9 +148,10 @@ export function AssistantPage() {
         {
           id: nextMessageId.current++,
           role: "assistant",
-          text: `Gagal menjawab: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          text: t(
+            "Could not answer: {0}",
+            error instanceof Error ? error.message : String(error),
+          ),
         },
       ]);
     } finally {
@@ -117,203 +165,348 @@ export function AssistantPage() {
     }
   };
 
+  // Percakapan disimpan lokal supaya riwayat tetap ada setelah app ditutup.
+  useEffect(() => {
+    if (messages.length === 0) return;
+    setChats((current) => {
+      const title = messages[0].text.slice(0, 60);
+      const next = [
+        { id: chatId, title, at: Math.floor(Date.now() / 1000), messages },
+        ...current.filter((chat) => chat.id !== chatId),
+      ].slice(0, 30);
+      localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, [messages, chatId]);
+
+  useEffect(() => {
+    if (params.get("q")) setParams({}, { replace: true });
+  }, [params, setParams]);
+
+  const newChat = () => {
+    setChatId(Date.now());
+    setMessages([]);
+    setQuestion("");
+  };
+  const openChat = (chat: Chat) => {
+    setChatId(chat.id);
+    setMessages(chat.messages);
+    nextMessageId.current =
+      Math.max(0, ...chat.messages.map((message) => message.id)) + 1;
+  };
+  const removeChat = (id: number) => {
+    const next = chats.filter((chat) => chat.id !== id);
+    localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+    setChats(next);
+    if (id === chatId) newChat();
+  };
+  const retry = (message: Message) => {
+    const list = messagesRef.current;
+    const index = list.findIndex((item) => item.id === message.id);
+    const prompt = list[index - 1];
+    if (prompt?.role !== "user") return;
+    setMessages(list.slice(0, index - 1));
+    void ask(prompt.text);
+  };
+  const saveAsPage = async (message: Message) => {
+    const list = messagesRef.current;
+    const prompt = list[list.findIndex((item) => item.id === message.id) - 1];
+    const created = await createNote.mutateAsync({
+      title: (prompt?.text ?? t("Assistant answer")).slice(0, 80),
+      folder: "Inbox",
+      tags: "assistant",
+      body: message.text,
+      parentId: null,
+    });
+    navigate(`/notes?note=${created.id}`);
+  };
+
+  const today = dayStart();
+  const groups = [
+    { label: t("Today"), items: chats.filter((chat) => chat.at >= today) },
+    {
+      label: t("This week"),
+      items: chats.filter(
+        (chat) => chat.at < today && chat.at >= today - 7 * DAY_SECS,
+      ),
+    },
+    {
+      label: t("Older"),
+      items: chats.filter((chat) => chat.at < today - 7 * DAY_SECS),
+    },
+  ].filter((group) => group.items.length > 0);
+  const lastAnswer = [...messages]
+    .reverse()
+    .find((message) => message.role === "assistant");
+  const sources = lastAnswer?.sources ?? [];
+  const title = messages[0]?.text.slice(0, 40) ?? t("New chat");
+
   return (
-    <div className="grid gap-4">
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Context engine
-          </p>
-          <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
-            Assistant
-          </h1>
-          <p className="mt-1.5 max-w-2xl text-[12px] leading-6 text-muted-foreground">
-            Jawaban dibangun dari hasil{" "}
-            <span className="font-bold">search_workspace</span>. Tanpa provider,
-            assistant hanya merangkum sumber lokal dan tidak mengarang.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold",
-              ready
-                ? "bg-emerald-500/15 text-emerald-300"
-                : "bg-secondary text-muted-foreground",
-            )}
-          >
-            <Sparkles className="size-3" />
-            {ready
-              ? `${provider.data?.name ?? "Provider"} aktif`
-              : "Mode lokal"}
-          </span>
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="h-9 text-[11.5px]"
-          >
-            <Link to="/settings">
-              <Settings2 className="size-3.5" /> Provider
-            </Link>
-          </Button>
-        </div>
-      </header>
-
-      <section className="flex min-h-[420px] flex-col rounded-xl border border-border/70 bg-card/40">
-        <div
-          ref={scroller}
-          className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+    <div className="asst">
+      <Crumbs items={["Assistant", title]} />
+      <div className="asst-nav">
+        <button
+          type="button"
+          className="btn center"
+          style={{ width: "100%", marginBottom: 12 }}
+          onClick={newChat}
         >
-          {messages.length === 0 ? (
-            <div className="grid gap-3">
-              <div className="rounded-[12px] border border-border/60 bg-background/50 p-4">
-                <div className="flex items-center gap-2">
-                  <Bot className="size-4 text-muted-foreground" />
-                  <p className="text-[12px] font-bold">
-                    Tanya soal workspace kamu
-                  </p>
-                </div>
-                <p className="mt-1.5 max-w-lg text-[11.5px] leading-6 text-muted-foreground">
-                  {ready
-                    ? "Provider sudah siap, jadi jawaban datang dari model dengan konteks lokal."
-                    : "Belum ada provider siap. Assistant akan merangkum hasil pencarian lokal saja."}
-                </p>
-              </div>
-
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {suggestions.map((suggestion) => (
-                  <button
-                    key={suggestion}
-                    type="button"
-                    onClick={() => ask(suggestion)}
-                    className="rounded-[10px] border border-border/60 px-3 py-2 text-left text-[11.5px] text-muted-foreground transition-colors hover:border-border hover:bg-secondary/50 hover:text-foreground"
-                  >
-                    {suggestion}
-                  </button>
-                ))}
-              </div>
+          <Plus />
+          {t("New chat")}
+        </button>
+        {groups.length === 0 ? (
+          <p className="note" style={{ padding: "0 8px" }}>
+            {t("Your chat history shows up here.")}
+          </p>
+        ) : null}
+        {groups.map((group) => (
+          <div key={group.label}>
+            <div className="eyebrow" style={{ padding: "8px 8px 6px" }}>
+              {group.label}
             </div>
-          ) : (
-            messages.map((message) => (
+            {group.items.map((chat) => (
               <div
-                key={message.id}
-                className={cn(
-                  "flex gap-2.5",
-                  message.role === "user" ? "justify-end" : "justify-start",
-                )}
+                key={chat.id}
+                className={cn("ni asst-chat", chat.id === chatId && "on")}
               >
-                {message.role === "assistant" ? (
-                  <div className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-secondary">
-                    <Bot className="size-3.5" />
-                  </div>
-                ) : null}
-
-                <div
-                  className={cn(
-                    "max-w-[85%] rounded-[12px] px-3 py-2.5",
-                    message.role === "user"
-                      ? "bg-foreground text-background"
-                      : "border border-border/60 bg-background/60",
-                  )}
+                <button
+                  type="button"
+                  className="trunc grow"
+                  onClick={() => openChat(chat)}
                 >
-                  <pre className="whitespace-pre-wrap font-sans text-[12px] leading-6">
-                    {message.text}
-                  </pre>
+                  {chat.title}
+                </button>
+                <button
+                  type="button"
+                  className="del"
+                  aria-label={t("Delete chat {0}", chat.title)}
+                  onClick={() => removeChat(chat.id)}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
 
-                  {message.sources?.length ? (
-                    <div className="mt-2.5 border-t border-border/50 pt-2">
-                      <p className="mb-1 text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
-                        Sumber
-                      </p>
-                      <div className="grid gap-0.5">
-                        {message.sources.map((hit) => (
-                          <Link
-                            key={`${hit.entityType}-${hit.id}`}
-                            to={
-                              hit.entityType === "note"
-                                ? `/notes?note=${hit.id}`
-                                : hit.entityType === "file"
-                                  ? "/files"
-                                  : "/scrum"
-                            }
-                            className="truncate rounded px-1 py-0.5 text-[10.5px] text-muted-foreground hover:bg-secondary hover:text-foreground"
-                          >
-                            [{hit.entityType}] {hit.title}
-                          </Link>
-                        ))}
-                      </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="mt-2 h-7 text-[10px]"
+      <div className="col" style={{ minWidth: 0, minHeight: 0 }}>
+        <div ref={scroller} className="asst-scroll">
+          <div className="col asst-thread">
+            {messages.length === 0 ? (
+              <div className="col asst-empty">
+                <span className="pg-ic xl">
+                  <Sparkles />
+                </span>
+                <h2 className="h2">{t("Ask your workspace")}</h2>
+                <p className="mut">
+                  {t(
+                    "Answers are built from local notes, tasks, projects, and files.",
+                  )}
+                </p>
+                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  {suggestions.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      className="chip sq"
+                      onClick={() => ask(item)}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {messages.map((message) =>
+              message.role === "user" ? (
+                <div key={message.id} className="asst-user">
+                  {message.text}
+                </div>
+              ) : (
+                <div key={message.id} className="row asst-bot">
+                  <span className="pg-ic md">
+                    <Sparkles />
+                  </span>
+                  <div className="asst-text">
+                    <p>{message.text}</p>
+                    <div className="row" style={{ marginTop: 12 }}>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        disabled={createNote.isPending}
+                        onClick={() => saveAsPage(message)}
+                      >
+                        <FilePlus />
+                        {t("Save as page")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm"
                         onClick={() =>
                           openQuickAdd("task", {
-                            title: `Tindak lanjut: ${
-                              message.sources?.[0]?.title ?? "sumber workspace"
-                            }`,
+                            title: message.text.split("\n")[0].slice(0, 80),
                             description: buildContext(message.sources ?? []),
                           })
                         }
                       >
-                        <SquareCheckBig className="size-3" /> Draft task dari
-                        sumber
-                      </Button>
+                        <SquareCheck />
+                        {t("Create follow-up task")}
+                      </button>
+                      <button
+                        type="button"
+                        className="ib"
+                        aria-label={t("Copy answer")}
+                        onClick={() => {
+                          void navigator.clipboard.writeText(message.text);
+                          toast.success(t("Answer copied"));
+                        }}
+                      >
+                        <Copy />
+                      </button>
+                      <button
+                        type="button"
+                        className="ib"
+                        aria-label={t("Regenerate")}
+                        disabled={busy}
+                        onClick={() => retry(message)}
+                      >
+                        <RefreshCw />
+                      </button>
                     </div>
-                  ) : null}
-                </div>
-
-                {message.role === "user" ? (
-                  <div className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-gradient-to-br from-amber-200 to-rose-300 text-rose-900">
-                    <User className="size-3.5" />
                   </div>
-                ) : null}
+                </div>
+              ),
+            )}
+            {busy ? (
+              <div className="row asst-bot">
+                <span className="pg-ic md">
+                  <Sparkles />
+                </span>
+                <div className="asst-text mut">{t("Writing an answer…")}</div>
               </div>
-            ))
-          )}
-
-          {busy ? (
-            <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" />
-              Mencari sumber lokal{ready ? " dan memanggil provider…" : "…"}
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
-
-        <div className="border-t border-border/60 p-3">
-          <div className="flex items-end gap-2">
-            <Textarea
+        <div className="asst-input">
+          <form
+            className="card"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void ask(question);
+            }}
+          >
+            <textarea
               value={question}
+              aria-label={t("Question")}
+              placeholder={t("Ask about notes, tasks, or files…")}
               onChange={(event) => setQuestion(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
-                  ask(question);
+                  void ask(question);
                 }
               }}
-              placeholder="Tanya sesuatu tentang note, task, atau file…"
-              className="min-h-[44px] resize-none text-[12px]"
             />
-            <Button
-              size="icon"
-              className="size-10 shrink-0"
-              aria-label="Kirim pertanyaan"
-              disabled={busy || !question.trim()}
-              onClick={() => ask(question)}
-            >
-              {busy ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <ArrowUp className="size-4" />
+            <div className="row">
+              {SCOPES.filter(([key]) => scope[key]).map(([key, label]) => (
+                <span key={key} className="chip sq">
+                  {label}
+                </span>
+              ))}
+              <span className="sp note">
+                {ready && provider.data
+                  ? `${provider.data.name} · ${provider.data.model}`
+                  : t("Local mode")}
+              </span>
+              {ready ? null : (
+                <Link
+                  to="/settings"
+                  className="ib"
+                  aria-label={t("Set up provider")}
+                >
+                  <Settings2 />
+                </Link>
               )}
-            </Button>
-          </div>
-          <p className="mt-1.5 text-[9.5px] text-muted-foreground">
-            Enter mengirim, Shift+Enter menambah baris. Assistant tidak pernah
-            menulis ke database tanpa kamu menekan submit di dialog task.
+              <button
+                type="submit"
+                className="btn p sm asst-send"
+                aria-label={t("Send")}
+                disabled={busy || !question.trim()}
+              >
+                <ArrowUp />
+              </button>
+            </div>
+          </form>
+          <p className="note" style={{ textAlign: "center", marginTop: 8 }}>
+            {ready
+              ? t(
+                  "Only the selected source snippets are sent to the provider. Everything else stays on this device.",
+                )
+              : t(
+                  "Without a provider, answers come from local search. No data leaves this device.",
+                )}
           </p>
         </div>
-      </section>
+      </div>
+
+      <aside className="col asst-side">
+        <div className="eyebrow">
+          {t("Answer sources ·")} {sources.length}
+        </div>
+        <div className="col" style={{ gap: 8, marginTop: 10 }}>
+          {sources.length === 0 ? (
+            <p className="note">{t("Sources show up after an answer.")}</p>
+          ) : null}
+          {sources.map((hit, index) => (
+            <button
+              key={`${hit.entityType}-${hit.id}`}
+              type="button"
+              className="card asst-src"
+              onClick={() =>
+                navigate(
+                  hit.entityType === "note"
+                    ? `/notes?note=${hit.id}`
+                    : hit.entityType === "task"
+                      ? "/tasks"
+                      : hit.entityType === "file"
+                        ? "/files"
+                        : "/projects",
+                )
+              }
+            >
+              <div className="row">
+                <span className="chip sq">{index + 1}</span>
+                <b className="trunc">{hit.title}</b>
+              </div>
+              <p className="note" style={{ marginTop: 4 }}>
+                {TYPE_LABEL[hit.entityType]}
+                {hit.snippet ? ` · ${hit.snippet.slice(0, 90)}` : ""}
+              </p>
+            </button>
+          ))}
+        </div>
+        <div className="eyebrow" style={{ marginTop: 20 }}>
+          {t("Scope")}
+        </div>
+        {SCOPES.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className="lr"
+            style={{ padding: 0 }}
+            aria-pressed={scope[key]}
+            onClick={() =>
+              setScope((value) => ({ ...value, [key]: !value[key] }))
+            }
+          >
+            <span className={cn("cb", scope[key] && "done")}>
+              {scope[key] ? <Check /> : null}
+            </span>
+            {label}
+          </button>
+        ))}
+      </aside>
     </div>
   );
 }

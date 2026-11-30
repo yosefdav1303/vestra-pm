@@ -1,29 +1,73 @@
-import { ArrowRight, FileText, FolderOpen, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  Briefcase,
+  FileText,
+  Image,
+  type LucideIcon,
+  Plus,
+  Search,
+  Sparkles,
+  SquareCheck,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { navItems } from "@/renderer/app/nav";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from "@/renderer/components/ui/dialog";
 import { useSearch } from "@/renderer/hooks/use-search";
+import { t } from "@/renderer/lib/i18n";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
-const entityRoute: Record<string, string> = {
-  note: "/notes",
-  task: "/scrum",
-  file: "/files",
-  project: "/projects",
+type Scope = "all" | "note" | "task" | "file";
+type Entry = {
+  key: string;
+  group: string;
+  icon: LucideIcon;
+  label: string;
+  hint?: string;
+  kbd?: string;
+  run: () => void;
+};
+
+const SCOPES: Array<{ id: Scope; label: string }> = [
+  { id: "all", label: t("All") },
+  { id: "note", label: t("Pages") },
+  { id: "task", label: "Task" },
+  { id: "file", label: "File" },
+];
+
+const HIT: Record<
+  string,
+  { group: string; icon: LucideIcon; route: string; hint: string }
+> = {
+  task: { group: "Task", icon: SquareCheck, route: "/tasks", hint: "Task" },
+  note: {
+    group: t("Pages"),
+    icon: FileText,
+    route: "/notes",
+    hint: t("Pages"),
+  },
+  file: { group: "File", icon: Image, route: "/files", hint: "File" },
+  project: {
+    group: "Project",
+    icon: Briefcase,
+    route: "/projects",
+    hint: "Project",
+  },
 };
 
 export function CommandPalette() {
   const open = useUiStore((state) => state.commandOpen);
   const setOpen = useUiStore((state) => state.setCommandOpen);
+  const collapsed = useUiStore((state) => state.sidebarCollapsed);
+  const openQuickAdd = useUiStore((state) => state.openQuickAdd);
+  const setAssistantSeed = useUiStore((state) => state.setAssistantSeed);
   const navigate = useNavigate();
   const [term, setTerm] = useState("");
+  const [scope, setScope] = useState<Scope>("all");
+  const [index, setIndex] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
   const search = useSearch(term);
+  const needle = term.trim();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -32,119 +76,218 @@ export function CommandPalette() {
         setOpen(!useUiStore.getState().commandOpen);
       }
     };
-
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setOpen]);
 
   useEffect(() => {
-    if (!open) setTerm("");
+    if (!open) {
+      setTerm("");
+      setScope("all");
+    }
   }, [open]);
 
-  const pages = navItems.filter((item) =>
-    item.label.toLowerCase().includes(term.trim().toLowerCase()),
-  );
+  const entries = useMemo(() => {
+    const out: Entry[] = [];
+    const lower = needle.toLowerCase();
+    for (const hit of search.data ?? []) {
+      const meta = HIT[hit.entityType];
+      if (!meta) continue;
+      if (scope !== "all" && scope !== hit.entityType) continue;
+      out.push({
+        key: `${hit.entityType}-${hit.id}`,
+        group: meta.group,
+        icon: meta.icon,
+        label: hit.title,
+        hint: hit.snippet ? hit.snippet.slice(0, 28) : meta.hint,
+        run: () =>
+          navigate(
+            hit.entityType === "note" ? `/notes?note=${hit.id}` : meta.route,
+          ),
+      });
+    }
+    out.sort(
+      (a, b) =>
+        ["Task", t("Pages"), "File", "Project"].indexOf(a.group) -
+        ["Task", t("Pages"), "File", "Project"].indexOf(b.group),
+    );
+    if (scope === "all") {
+      const quoted = needle ? ` "${needle}"` : "";
+      const commands: Entry[] = [
+        {
+          key: "cmd-task",
+          group: t("Commands"),
+          icon: Plus,
+          label: t("Create task{0}", quoted),
+          kbd: "Ctrl Enter",
+          run: () =>
+            openQuickAdd(
+              "task",
+              needle ? { title: needle, description: "" } : undefined,
+            ),
+        },
+        {
+          key: "cmd-note",
+          group: t("Commands"),
+          icon: FileText,
+          label: t("New page"),
+          run: () => navigate("/notes?new=1"),
+        },
+        {
+          key: "cmd-ask",
+          group: t("Commands"),
+          icon: Sparkles,
+          label: t("Ask Assistant{0}", needle ? ` tentang "${needle}"` : ""),
+          kbd: "Tab",
+          run: () => {
+            setAssistantSeed(needle);
+            navigate("/assistant");
+          },
+        },
+      ];
+      out.push(...commands);
+      for (const item of navItems) {
+        if (lower && !item.label.toLowerCase().includes(lower)) continue;
+        out.push({
+          key: `nav-${item.to}`,
+          group: t("Open"),
+          icon: item.icon,
+          label: t("Open {0}", item.label),
+          run: () => navigate(item.to),
+        });
+      }
+    }
+    return out;
+  }, [needle, scope, search.data, navigate, openQuickAdd, setAssistantSeed]);
 
-  const go = (route: string, noteId?: number) => {
-    navigate(noteId ? `${route}?note=${noteId}` : route);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pilihan kembali ke atas saat hasil berubah
+  useEffect(() => setIndex(0), [needle, scope]);
+
+  useEffect(() => {
+    listRef.current
+      ?.querySelector(".mi.on")
+      ?.scrollIntoView({ block: "nearest" });
+  });
+
+  if (!open) return null;
+
+  const run = (entry: Entry | undefined) => {
+    if (!entry) return;
     setOpen(false);
+    entry.run();
   };
+  const byKey = (key: string) => entries.find((entry) => entry.key === key);
 
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="top-[12%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl">
-        <DialogTitle className="sr-only">Command palette</DialogTitle>
-        <div className="flex items-center gap-2.5 border-b border-border/70 px-4">
-          <Search className="size-4 shrink-0 text-muted-foreground" />
+  let lastGroup = "";
+  return createPortal(
+    <div
+      className={cn("palette", collapsed && "is-collapsed")}
+      role="dialog"
+      aria-label="Command palette"
+    >
+      <button
+        type="button"
+        className="scrim"
+        aria-label={t("Close")}
+        onClick={() => setOpen(false)}
+      />
+      <div className="pop palette-pop">
+        <div className="palette-in">
+          <Search className="mut" />
           <input
+            // biome-ignore lint/a11y/noAutofocus: palette dibuka untuk langsung mengetik
             autoFocus
             value={term}
+            placeholder={t("Search or run a command")}
             onChange={(event) => setTerm(event.target.value)}
-            placeholder="Cari halaman, note, task, atau file…"
-            className="h-12 w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setOpen(false);
+              else if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setIndex((value) => Math.min(entries.length - 1, value + 1));
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setIndex((value) => Math.max(0, value - 1));
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                run(event.ctrlKey ? byKey("cmd-task") : entries[index]);
+              } else if (event.key === "Tab") {
+                event.preventDefault();
+                run(byKey("cmd-ask"));
+              }
+            }}
           />
-          <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
-            ESC
-          </kbd>
+          {SCOPES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={cn("chip sq", scope !== item.id && "off")}
+              onClick={() => setScope(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
-
-        <div className="max-h-[380px] overflow-y-auto p-2">
-          {pages.length ? (
-            <div className="mb-2">
-              <p className="px-2 py-1.5 text-[9.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                Halaman
-              </p>
-              {pages.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.to}
-                    type="button"
-                    onClick={() => go(item.to)}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors hover:bg-secondary"
-                  >
-                    <Icon className="size-4 text-muted-foreground" />
-                    <span className="flex-1">{item.label}</span>
-                    <ArrowRight className="size-3.5 text-muted-foreground" />
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-
-          {term.trim().length >= 2 ? (
-            <div>
-              <p className="px-2 py-1.5 text-[9.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                Workspace
-              </p>
-              {search.isPending ? (
-                <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
-                  Mencari…
-                </p>
-              ) : null}
-              {search.error ? (
-                <p className="px-2.5 py-2 text-[12px] text-destructive">
-                  {search.error.message}
-                </p>
-              ) : null}
-              {search.data?.length === 0 ? (
-                <p className="px-2.5 py-2 text-[12px] text-muted-foreground">
-                  Tidak ada hasil lokal.
-                </p>
-              ) : null}
-              {search.data?.map((hit) => (
+        <div className="palette-list" ref={listRef}>
+          {entries.map((entry, position) => {
+            const Icon = entry.icon;
+            const heading = entry.group !== lastGroup ? entry.group : null;
+            lastGroup = entry.group;
+            const active = position === index;
+            return (
+              <div key={entry.key} className="contents">
+                {heading ? <div className="eyebrow">{heading}</div> : null}
                 <button
-                  key={`${hit.entityType}-${hit.id}`}
                   type="button"
-                  onClick={() =>
-                    go(
-                      entityRoute[hit.entityType] ?? "/overview",
-                      hit.entityType === "note" ? hit.id : undefined,
-                    )
-                  }
-                  className={cn(
-                    "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-secondary",
-                  )}
+                  className={cn("mi", active && "on")}
+                  onMouseMove={() => setIndex(position)}
+                  onClick={() => run(entry)}
                 >
-                  {hit.entityType === "file" ? (
-                    <FolderOpen className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12.5px] font-semibold">
-                      {hit.title}
-                    </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                      {hit.entityType} · {hit.snippet || "tanpa cuplikan"}
-                    </span>
+                  <span className="pg-ic">
+                    <Icon />
                   </span>
+                  <span className="grow trunc">
+                    {active ? <b>{entry.label}</b> : entry.label}
+                  </span>
+                  {entry.hint ? (
+                    <span className="note trunc">{entry.hint}</span>
+                  ) : null}
+                  {active ? (
+                    <span className="kbd">Enter</span>
+                  ) : entry.kbd ? (
+                    <span className="kbd">{entry.kbd}</span>
+                  ) : null}
                 </button>
-              ))}
-            </div>
-          ) : null}
+              </div>
+            );
+          })}
         </div>
-      </DialogContent>
-    </Dialog>
+        <div className="row note palette-foot">
+          <span className="row">
+            <span className="kbd">↑</span>
+            <span className="kbd">↓</span>
+            {t("select")}
+          </span>
+          <span className="row">
+            <span className="kbd">Enter</span>
+            {t("open")}
+          </span>
+          <span className="row">
+            <span className="kbd">Tab</span>
+            {t("ask")}
+          </span>
+          <span className="row">
+            <span className="kbd">Esc</span>
+            {t("close")}
+          </span>
+          <span className="sp">
+            {needle.length >= 2 && search.isPending
+              ? t("searching…")
+              : t("{0} results · local", entries.length)}
+          </span>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }

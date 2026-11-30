@@ -1,385 +1,653 @@
-import { ArrowRight, Check, Loader2, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
-import { Button } from "@/renderer/components/ui/button";
-import { Input } from "@/renderer/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/renderer/components/ui/select";
+  AlarmClock,
+  Briefcase,
+  Calendar,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  Flag,
+  Repeat,
+  Sparkles,
+  User,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { TaskSheet } from "@/renderer/components/app/task-sheet";
+import { Crumbs } from "@/renderer/components/app/topbar";
+import { PRIORITY_CHIP, shortAgo } from "@/renderer/components/app/v2";
+import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import {
   useArchiveTask,
-  useDismissTask,
   useTasks,
   useTriageTask,
+  useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
-import { formatRelative } from "@/renderer/lib/format";
+import { t } from "@/renderer/lib/i18n";
+import type { Task } from "@/renderer/lib/ipc/schemas";
+import {
+  DAY_SECS,
+  dateInputToUnix,
+  dayStart,
+  unixToDateInput,
+} from "@/renderer/lib/planning";
+import { taskUpdateInput } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
-import { useUiStore } from "@/renderer/stores/ui-store";
 
-const priorityTone: Record<string, string> = {
-  urgent: "bg-rose-500/15 text-rose-300",
-  high: "bg-amber-500/15 text-amber-300",
-  medium: "bg-sky-500/15 text-sky-300",
-  low: "bg-secondary text-muted-foreground",
-};
-
-interface Choice {
+type Choice = {
   project: string;
   sprint: string;
+  priority: string;
   owner: string;
   due: string;
+};
+type Tab = "triage" | "reminders" | "activity";
+type Reminder = { id: number; text: string };
+
+const REMINDERS_KEY = "vestra-notch-reminders";
+const PRIORITIES = ["low", "medium", "high", "urgent"];
+
+function readReminders(): Reminder[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(REMINDERS_KEY) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
 }
 
-function unixToDateInput(value: number | null): string {
-  if (!value) return "";
-  const date = new Date(value * 1000);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+/** Task lain yang judulnya berbagi kata penting dengan task ini. */
+function similarTask(task: Task, all: Task[]): Task | undefined {
+  const words = new Set(
+    task.title
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((word) => word.length > 3),
+  );
+  let best: Task | undefined;
+  let bestScore = 1;
+  for (const other of all) {
+    if (other.id === task.id || other.status === "cancelled") continue;
+    const score = other.title
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((word) => words.has(word)).length;
+    if (score > bestScore) {
+      best = other;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
-function dueToUnix(value: string): number | null {
-  if (!value) return null;
-  const date = new Date(`${value}T12:00:00`);
-  return Number.isNaN(date.getTime())
-    ? null
-    : Math.floor(date.getTime() / 1000);
-}
-
-/**
- * Triage queue sesuai design 07-inbox: tiap item punya pemilih project,
- * sprint, owner, dan due inline; centang beberapa untuk aksi massal.
- */
 export function InboxPage() {
   const tasks = useTasks();
   const projects = useProjects();
   const sprints = useSprints();
   const triage = useTriageTask();
   const archive = useArchiveTask();
-  const dismiss = useDismissTask();
-  const openQuickAdd = useUiStore((state) => state.openQuickAdd);
+  const updateTask = useUpdateTask();
+  const createNote = useCreateNote();
 
+  const [tab, setTab] = useState<Tab>("triage");
   const [choices, setChoices] = useState<Record<number, Choice>>({});
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [cursor, setCursor] = useState(0);
+  const [triaged, setTriaged] = useState<number[]>([]);
+  const [reminders, setReminders] = useState(readReminders);
+  const [openId, setOpenId] = useState<number | null>(null);
 
-  const pending = (tasks.data ?? [])
-    .filter((task) => task.needsTriage)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const all = tasks.data ?? [];
+  const pending = useMemo(
+    () =>
+      (tasks.data ?? [])
+        .filter((task) => task.needsTriage)
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [tasks.data],
+  );
+  const projectName = useMemo(
+    () => new Map((projects.data ?? []).map((item) => [item.id, item.name])),
+    [projects.data],
+  );
+  const start = dayStart();
+  const cursorIndex = Math.min(cursor, Math.max(0, pending.length - 1));
+  const current = pending[cursorIndex];
 
-  const seedChoice = (id: number): Choice => {
-    const task = (tasks.data ?? []).find((item) => item.id === id);
-    return {
-      project: task?.projectId ? String(task.projectId) : "none",
-      sprint: task?.sprintId ? String(task.sprintId) : "none",
-      owner: task?.owner ?? "",
-      due: unixToDateInput(task?.dueDate ?? null),
+  const readChoice = (task: Task): Choice =>
+    choices[task.id] ?? {
+      project: task.projectId ? String(task.projectId) : "none",
+      sprint: task.sprintId ? String(task.sprintId) : "none",
+      priority: task.priority,
+      owner: task.owner,
+      due: unixToDateInput(task.dueDate),
     };
-  };
-
-  const readChoice = (id: number) => choices[id] ?? seedChoice(id);
-
-  const updateChoice = (id: number, patch: Partial<Choice>) => {
-    setChoices((current) => ({
-      ...current,
-      [id]: { ...readChoice(id), ...patch },
+  const updateChoice = (task: Task, patch: Partial<Choice>) =>
+    setChoices((value) => ({
+      ...value,
+      [task.id]: { ...readChoice(task), ...patch },
     }));
-  };
 
-  const toggleSelected = (id: number) => {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const allSelected = pending.length > 0 && selected.size === pending.length;
-
-  const toggleAll = () => {
-    setSelected(allSelected ? new Set() : new Set(pending.map((t) => t.id)));
-  };
-
-  const triageOne = (id: number) => {
-    // Task yang sudah diarsip/dibuang/ditriage tidak lagi ada di inbox —
-    // jangan kirim ulang pilihan lama yang bisa menimpa assignment tersimpan.
-    if (!pending.some((task) => task.id === id)) return;
-    const choice = readChoice(id);
-    triage.mutate(
-      {
-        id,
+  const saveOne = async (task: Task) => {
+    // Task yang sudah keluar dari inbox tidak ditriage ulang dengan pilihan lama.
+    if (!pending.some((item) => item.id === task.id)) return;
+    const choice = readChoice(task);
+    try {
+      if (choice.priority !== task.priority) {
+        await updateTask.mutateAsync({
+          id: task.id,
+          input: taskUpdateInput(task, { priority: choice.priority }),
+        });
+      }
+      await triage.mutateAsync({
+        id: task.id,
         projectId: choice.project === "none" ? null : Number(choice.project),
         sprintId: choice.sprint === "none" ? null : Number(choice.sprint),
         owner: choice.owner.trim() || null,
-        dueDate: dueToUnix(choice.due),
-      },
+        dueDate: dateInputToUnix(choice.due),
+      });
+      setTriaged((value) => [task.id, ...value.filter((id) => id !== task.id)]);
+    } catch {
+      // Toast error sudah ditampilkan hook mutasi.
+    }
+  };
+
+  const saveAll = async () => {
+    for (const task of pending) await saveOne(task);
+  };
+
+  const toNote = (task: Task) =>
+    createNote.mutate(
       {
-        onSuccess: () =>
-          setSelected((current) => {
-            const next = new Set(current);
-            next.delete(id);
-            return next;
-          }),
+        title: task.title,
+        folder: "Inbox",
+        tags: "",
+        body: task.description,
       },
+      { onSuccess: () => archive.mutate(task.id) },
     );
+
+  const saveReminders = (next: Reminder[]) => {
+    localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
+    setReminders(next);
+  };
+  const remind = (task: Task) => {
+    saveReminders([...readReminders(), { id: Date.now(), text: task.title }]);
+    toast.success(t("Reminder saved, also shown in the Notch"));
   };
 
-  // Aksi massal: pakai pilihan per-item bila ada, fallback ke pilihan bersama.
-  const triageSelected = () => {
-    for (const id of selected) triageOne(id);
+  // Triage keyboard: J/K pindah, E atau Enter simpan, X abaikan, N jadi note.
+  const keyRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  keyRef.current = (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || tab !== "triage")
+      return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest(
+        "a, input, textarea, select, button, [contenteditable], [role=dialog], [role=listbox], [role=combobox]",
+      )
+    )
+      return;
+    if (!current) return;
+    const key = event.key.toLowerCase();
+    if (key === "j" || event.key === "ArrowDown") {
+      setCursor(Math.min(cursorIndex + 1, pending.length - 1));
+    } else if (key === "k" || event.key === "ArrowUp") {
+      setCursor(Math.max(cursorIndex - 1, 0));
+    } else if (key === "e" || event.key === "Enter") {
+      void saveOne(current);
+    } else if (key === "x") {
+      archive.mutate(current.id);
+    } else if (key === "n") {
+      toNote(current);
+    } else {
+      return;
+    }
+    event.preventDefault();
   };
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => keyRef.current(event);
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+  const currentId = current?.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: gulir hanya saat baris aktif berganti
+  useEffect(() => {
+    document
+      .querySelector("[data-inbox-active=true]")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [currentId]);
 
-  const fieldLabel =
-    "mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground";
-
-  const renderSelectors = (id: number, compact = false) => {
-    const choice = readChoice(id);
-    return (
-      <>
-        <div className="min-w-[130px] flex-1">
-          <span className={fieldLabel}>Project</span>
-          <Select
-            value={choice.project}
-            onValueChange={(value) => updateChoice(id, { project: value })}
-          >
-            <SelectTrigger className="h-8 text-[11px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Tanpa project</SelectItem>
-              {projects.data?.map((project) => (
-                <SelectItem key={project.id} value={String(project.id)}>
-                  {project.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="min-w-[130px] flex-1">
-          <span className={fieldLabel}>Sprint</span>
-          <Select
-            value={choice.sprint}
-            onValueChange={(value) => updateChoice(id, { sprint: value })}
-          >
-            <SelectTrigger className="h-8 text-[11px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Tanpa sprint</SelectItem>
-              {sprints.data?.map((sprint) => (
-                <SelectItem key={sprint.id} value={String(sprint.id)}>
-                  {sprint.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="w-[110px]">
-          <span className={fieldLabel}>Owner</span>
-          <Input
-            value={choice.owner}
-            onChange={(event) =>
-              updateChoice(id, { owner: event.target.value })
-            }
-            placeholder="nama"
-            className="h-8 text-[11px]"
-          />
-        </div>
-        <div className="w-[130px]">
-          <span className={fieldLabel}>Due</span>
-          <Input
-            type="date"
-            value={choice.due}
-            onChange={(event) => updateChoice(id, { due: event.target.value })}
-            className="h-8 text-[11px]"
-          />
-        </div>
-        {!compact ? (
-          <Button
-            size="sm"
-            className="h-8 text-[10.5px]"
-            disabled={triage.isPending}
-            onClick={() => triageOne(id)}
-          >
-            {triage.isPending ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : (
-              <ArrowRight className="size-3" />
-            )}
-            Triage
-          </Button>
-        ) : null}
-      </>
-    );
-  };
+  const triagedTasks = triaged
+    .map((id) => all.find((task) => task.id === id))
+    .filter((task): task is Task => Boolean(task && !task.needsTriage));
+  const activity = all
+    .filter((task) => task.updatedAt >= start - 6 * DAY_SECS)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 30);
+  const choice = current ? readChoice(current) : null;
+  const dueOptions = [
+    [t("Today"), unixToDateInput(start + DAY_SECS / 2)],
+    [t("Tomorrow"), unixToDateInput(start + DAY_SECS + DAY_SECS / 2)],
+    [
+      t("This week"),
+      unixToDateInput(
+        start + ((7 - new Date().getDay()) % 7) * DAY_SECS + DAY_SECS / 2,
+      ),
+    ],
+  ] as const;
+  const similar = current ? similarTask(current, all) : undefined;
+  const busy = triage.isPending || updateTask.isPending;
+  const openTask = all.find((task) => task.id === openId);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Triage queue
-          </p>
-          <h1 className="mt-1 font-display text-[clamp(22px,2.4vw,30px)] font-extrabold tracking-tight">
-            Inbox
+    <div className="inbox">
+      <Crumbs items={["Inbox"]} />
+      <div className="col inbox-list">
+        <div style={{ padding: "14px 16px 0" }}>
+          <div className="row">
+            <h1 className="h1" style={{ fontSize: 20 }}>
+              Inbox
+            </h1>
+            <button
+              type="button"
+              className="sp btn g sm"
+              disabled={pending.length === 0 || busy}
+              onClick={saveAll}
+            >
+              <CheckCheck />
+              {t("Select all")}
+            </button>
+          </div>
+          <div className="tabs" style={{ marginTop: 8 }}>
+            <button
+              type="button"
+              className={cn("tab", tab === "triage" && "on")}
+              onClick={() => setTab("triage")}
+            >
+              Triage{" "}
+              {pending.length > 0 ? (
+                <span className="chip r">{pending.length}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              className={cn("tab", tab === "reminders" && "on")}
+              onClick={() => {
+                setReminders(readReminders());
+                setTab("reminders");
+              }}
+            >
+              {t("Reminder")} <span className="dim">{reminders.length}</span>
+            </button>
+            <button
+              type="button"
+              className={cn("tab", tab === "activity" && "on")}
+              onClick={() => setTab("activity")}
+            >
+              {t("Activity")}
+            </button>
+          </div>
+        </div>
+
+        <div className="col inbox-rows">
+          {tab === "triage" ? (
+            <>
+              {pending.map((task, index) => (
+                <button
+                  key={task.id}
+                  type="button"
+                  data-inbox-active={index === cursorIndex}
+                  className={cn("lr item", index === cursorIndex && "hv")}
+                  onClick={() => setCursor(index)}
+                >
+                  <i className="dot a" />
+                  <div className="grow">
+                    <b>{task.title}</b>
+                    <p className="note">
+                      {task.priority} · {shortAgo(task.updatedAt)}
+                    </p>
+                  </div>
+                  {index < 9 && index === cursorIndex ? (
+                    <span className="kbd">{index + 1}</span>
+                  ) : null}
+                </button>
+              ))}
+              {pending.length === 0 ? (
+                <p className="note" style={{ padding: 10 }}>
+                  {tasks.isPending
+                    ? t("Loading inbox…")
+                    : t(
+                        "Inbox is clear. New captures from Home or the Notch land here.",
+                      )}
+                </p>
+              ) : null}
+              {triagedTasks.length > 0 ? (
+                <>
+                  <div className="eyebrow" style={{ padding: "14px 10px 4px" }}>
+                    {t("Triaged today")}
+                  </div>
+                  {triagedTasks.map((task) => (
+                    <button
+                      key={task.id}
+                      type="button"
+                      className="lr mut act"
+                      style={{ padding: "8px 10px" }}
+                      onClick={() => setOpenId(task.id)}
+                    >
+                      <span className="cb done">
+                        <Check />
+                      </span>
+                      <span className="grow trunc">{task.title}</span>
+                      <span className="note">
+                        →{" "}
+                        {(task.projectId && projectName.get(task.projectId)) ||
+                          t("No project")}
+                      </span>
+                    </button>
+                  ))}
+                </>
+              ) : null}
+            </>
+          ) : tab === "reminders" ? (
+            <>
+              {reminders.map((item) => (
+                <div key={item.id} className="lr item">
+                  <i className="dot a" />
+                  <div className="grow">
+                    <b>{item.text}</b>
+                    <p className="note">
+                      {t("Reminders ·")} {shortAgo(Math.floor(item.id / 1000))}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="ib"
+                    aria-label={t("Delete reminder {0}", item.text)}
+                    onClick={() =>
+                      saveReminders(
+                        readReminders().filter((entry) => entry.id !== item.id),
+                      )
+                    }
+                  >
+                    <X />
+                  </button>
+                </div>
+              ))}
+              {reminders.length === 0 ? (
+                <p className="note" style={{ padding: 10 }}>
+                  {t(
+                    "No reminders yet. Create one from the Notch, Home (/remind), or the Remind later button.",
+                  )}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {activity.map((task) => (
+                <button
+                  key={task.id}
+                  type="button"
+                  className="lr act"
+                  style={{ padding: "8px 10px" }}
+                  onClick={() => setOpenId(task.id)}
+                >
+                  <span className={cn("cb", task.status === "done" && "done")}>
+                    {task.status === "done" ? <Check /> : null}
+                  </span>
+                  <span className="grow trunc">{task.title}</span>
+                  <span className="note">{shortAgo(task.updatedAt)}</span>
+                </button>
+              ))}
+              {activity.length === 0 ? (
+                <p className="note" style={{ padding: 10 }}>
+                  {t("No activity this week.")}
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
+        <div className="note row inbox-keys">
+          <span className="kbd">J</span>
+          <span className="kbd">K</span>
+          {t("move")}
+          <span className="kbd">E</span>
+          {t("save")}
+          <span className="kbd">X</span>
+          {t("dismiss")}
+          <span className="kbd">N</span>
+          {t("to note")}
+        </div>
+      </div>
+
+      {current && choice ? (
+        <div className="col inbox-detail">
+          <div className="row">
+            <span className="chip a">{t("needs triage")}</span>
+            <span className="note">
+              {cursorIndex + 1} {t("of")} {pending.length}
+            </span>
+            <button
+              type="button"
+              className="sp ib b"
+              aria-label={t("Previous item")}
+              disabled={cursorIndex === 0}
+              onClick={() => setCursor(cursorIndex - 1)}
+            >
+              <ChevronUp />
+            </button>
+            <button
+              type="button"
+              className="ib b"
+              aria-label={t("Next item")}
+              disabled={cursorIndex >= pending.length - 1}
+              onClick={() => setCursor(cursorIndex + 1)}
+            >
+              <ChevronDown />
+            </button>
+          </div>
+          <h1 className="h1" style={{ fontSize: 24 }}>
+            {current.title}
           </h1>
-          <p className="mt-1.5 max-w-xl text-[12px] leading-6 text-muted-foreground">
-            Item di sini belum punya konteks. Pilih project &amp; sprint supaya
-            masuk board yang tepat.
+          <p className="mut" style={{ fontSize: 13.5 }}>
+            {current.description || t("No description.")}
           </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 text-[10.5px]"
-            onClick={toggleAll}
-            disabled={pending.length === 0}
-          >
-            <Check className="size-3.5" />
-            {allSelected ? "Batal pilih" : "Pilih semua"}
-          </Button>
-          <Button
-            size="sm"
-            className="h-8 text-[10.5px]"
-            onClick={() => openQuickAdd("task")}
-          >
-            <Plus className="size-3.5" /> Tambah task
-          </Button>
-        </div>
-      </header>
-
-      <section className="flex items-center gap-2.5 rounded-[10px] border border-border/70 bg-card/40 px-3.5 py-2.5">
-        <div className="grid size-8 place-items-center rounded-[9px] bg-amber-500/15 text-[13px] text-amber-300">
-          ▽
-        </div>
-        <div>
-          <p className="text-[12px] font-bold">
-            {pending.length} item menunggu triage
-          </p>
-          <p className="text-[10.5px] text-muted-foreground">
-            Task dari Quick add dan note hasil konversi masuk ke sini.
-          </p>
-        </div>
-        <span className="ml-auto text-[10.5px] text-muted-foreground">
-          Triage satu per satu, atau pilih beberapa → aksi massal
-        </span>
-      </section>
-
-      {selected.size > 0 ? (
-        <section className="flex flex-wrap items-center gap-2 rounded-[10px] border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5">
-          <span className="text-[11px] font-bold">{selected.size} dipilih</span>
-          <span className="text-[10.5px] text-muted-foreground">
-            — triage massal memakai pilihan project/sprint/owner/due di tiap
-            baris
-          </span>
-          <Button
-            size="sm"
-            className="ml-auto h-7 text-[10px]"
-            disabled={triage.isPending}
-            onClick={triageSelected}
-          >
-            {triage.isPending ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : (
-              <ArrowRight className="size-3" />
-            )}
-            Triage {selected.size} item
-          </Button>
-        </section>
-      ) : null}
-
-      {tasks.isPending ? (
-        <p className="rounded-xl border border-dashed border-border/70 px-4 py-10 text-center text-[12px] text-muted-foreground">
-          Memuat inbox…
-        </p>
-      ) : pending.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border/70 px-4 py-14 text-center">
-          <Check className="mx-auto size-6 text-emerald-400" />
-          <p className="mt-2 text-[13px] font-bold">Inbox bersih</p>
-          <p className="mt-1 text-[11.5px] text-muted-foreground">
-            Semua task sudah punya project atau sprint.
-          </p>
+          <div className="card pad">
+            <div className="eyebrow" style={{ marginBottom: 8 }}>
+              {t("Fill in, then save")}
+            </div>
+            <div className="prop tall">
+              <span>
+                <Briefcase />
+                Project
+              </span>
+              <span>
+                <select
+                  className="btn sm"
+                  aria-label="Project"
+                  value={choice.project}
+                  onChange={(event) =>
+                    updateChoice(current, { project: event.target.value })
+                  }
+                >
+                  <option value="none">{t("No project")}</option>
+                  {projects.data?.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </div>
+            <div className="prop tall">
+              <span>
+                <Repeat />
+                Sprint
+              </span>
+              <span>
+                <select
+                  className="btn sm"
+                  aria-label="Sprint"
+                  value={choice.sprint}
+                  onChange={(event) =>
+                    updateChoice(current, { sprint: event.target.value })
+                  }
+                >
+                  <option value="none">Backlog</option>
+                  {sprints.data?.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </div>
+            <div className="prop tall">
+              <span>
+                <Flag />
+                {t("Priority")}
+              </span>
+              <span className="row" style={{ gap: 5 }}>
+                {PRIORITIES.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    aria-pressed={choice.priority === item}
+                    className={cn(
+                      "chip",
+                      choice.priority === item &&
+                        `pick ${PRIORITY_CHIP[item] || "n"}`,
+                    )}
+                    onClick={() => updateChoice(current, { priority: item })}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </span>
+            </div>
+            <div className="prop tall">
+              <span>
+                <Calendar />
+                Due
+              </span>
+              <span className="row" style={{ gap: 5 }}>
+                {dueOptions.map(([label, value]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-pressed={choice.due === value}
+                    className={cn("chip sq", choice.due === value && "pick n")}
+                    onClick={() =>
+                      updateChoice(current, {
+                        due: choice.due === value ? "" : value,
+                      })
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+                <input
+                  type="date"
+                  aria-label={t("Pick a date")}
+                  className="chip sq date"
+                  value={choice.due}
+                  onChange={(event) =>
+                    updateChoice(current, { due: event.target.value })
+                  }
+                />
+              </span>
+            </div>
+            <div className="prop tall">
+              <span>
+                <User />
+                Owner
+              </span>
+              <span className="row">
+                <span className="av">
+                  {(choice.owner.trim()[0] ?? "?").toUpperCase()}
+                </span>
+                <input
+                  className="inp"
+                  aria-label="Owner"
+                  placeholder={t("name")}
+                  value={choice.owner}
+                  onChange={(event) =>
+                    updateChoice(current, { owner: event.target.value })
+                  }
+                />
+              </span>
+            </div>
+          </div>
+          <div className="row">
+            <button
+              type="button"
+              className="btn p"
+              disabled={busy}
+              onClick={() => saveOne(current)}
+            >
+              {t("Save as task")} <span className="kbd on-p">E</span>
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={createNote.isPending}
+              onClick={() => toNote(current)}
+            >
+              <FileText />
+              {t("Turn into note")}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => remind(current)}
+            >
+              <AlarmClock />
+              {t("Remind later")}
+            </button>
+            <button
+              type="button"
+              className="btn g sp"
+              onClick={() => archive.mutate(current.id)}
+            >
+              {t("Dismiss")}
+            </button>
+          </div>
+          {similar ? (
+            <div className="card pad row mut" style={{ marginTop: "auto" }}>
+              <Sparkles />
+              <span className="grow">
+                {t('Suggestion: similar to "')}
+                {similar.title}
+                {t('". Merge?')}
+              </span>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => setOpenId(similar.id)}
+              >
+                {t("View")}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : (
-        <div className="grid gap-2.5">
-          {pending.map((task) => (
-            <article
-              key={task.id}
-              className={cn(
-                "rounded-[10px] border border-border/70 bg-card/40 p-3.5 transition-colors",
-                selected.has(task.id) && "border-amber-500/40 bg-amber-500/5",
-              )}
-            >
-              <div className="flex items-start gap-2.5">
-                <input
-                  type="checkbox"
-                  className="mt-1 size-[15px] shrink-0 accent-foreground"
-                  checked={selected.has(task.id)}
-                  onChange={() => toggleSelected(task.id)}
-                  aria-label={`Pilih ${task.title}`}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-[7px]">
-                    <p className="truncate text-[12.5px] font-bold">
-                      {task.title}
-                    </p>
-                    <span
-                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
-                        priorityTone[task.priority] ?? priorityTone.low
-                      }`}
-                    >
-                      {task.priority}
-                    </span>
-                  </div>
-                  {task.description ? (
-                    <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-                      {task.description}
-                    </p>
-                  ) : null}
-                  <p className="mt-1 text-[9.5px] text-muted-foreground">
-                    {task.status.replace("_", " ")} ·{" "}
-                    {formatRelative(task.updatedAt)}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-[5px]">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-[10px]"
-                    onClick={() => archive.mutate(task.id)}
-                  >
-                    <X className="size-3" /> Arsip
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-[10px]"
-                    onClick={() => dismiss.mutate(task.id)}
-                  >
-                    <Trash2 className="size-3" /> Buang
-                  </Button>
-                </div>
-              </div>
-
-              <div className="mt-2.5 flex flex-wrap items-end gap-2 border-t border-border/50 pt-2.5 pl-6">
-                {renderSelectors(task.id)}
-              </div>
-            </article>
-          ))}
+        <div className="col inbox-detail">
+          <h1 className="h1" style={{ fontSize: 24 }}>
+            {t("Inbox clear")}
+          </h1>
+          <p className="mut" style={{ fontSize: 13.5 }}>
+            {t(
+              "Every capture has a place. Dismissed items can be restored from Archive.",
+            )}
+          </p>
         </div>
       )}
 
-      <p className="text-[10px] text-muted-foreground">
-        Arsipkan → status cancelled dan bisa dipulihkan dari Archive. Buang →
-        hanya mengisi dismissed_at, task tetap ada di board.
-      </p>
+      {openTask ? (
+        <TaskSheet task={openTask} onClose={() => setOpenId(null)} />
+      ) : null}
     </div>
   );
 }

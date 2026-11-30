@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { t } from "@/renderer/lib/i18n";
 import {
   getProviderSettings,
   type ProviderSettingsInput,
@@ -22,7 +23,7 @@ export function useSaveProviderSettings() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.provider });
       queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
-      toast.success("Provider disimpan");
+      toast.success(t("Provider saved"));
     },
     onError: (error) => toast.error(error.message),
   });

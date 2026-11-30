@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "@/renderer/lib/i18n";
 
 /** Error seragam untuk semua perintah IPC. Pesan asli dari Rust dipertahankan. */
 export class AppError extends Error {
@@ -28,7 +29,10 @@ export async function call<T>(
 ): Promise<T> {
   if (!isDesktop()) {
     throw new AppError(
-      `Perintah "${command}" hanya tersedia di aplikasi desktop. Jalankan \`bun run dev\`.`,
+      t(
+        'Command "{0}" is only available in the desktop app. Run `bun run dev`.',
+        command,
+      ),
       command,
     );
   }
@@ -55,7 +59,7 @@ export async function callParsed<T>(
     return parse(raw);
   } catch (error) {
     throw new AppError(
-      `Respons "${command}" tidak sesuai schema yang diharapkan.`,
+      t('Response "{0}" does not match the expected schema.', command),
       command,
       error,
     );

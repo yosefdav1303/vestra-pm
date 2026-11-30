@@ -1,0 +1,498 @@
+import {
+  ChevronLeft,
+  ChevronRight,
+  GripVertical,
+  ListFilter,
+} from "lucide-react";
+import { type DragEvent, useMemo, useState } from "react";
+import { TaskSheet } from "@/renderer/components/app/task-sheet";
+import { Crumbs } from "@/renderer/components/app/topbar";
+import { Cb, STATUS_TONE } from "@/renderer/components/app/v2";
+import { useProjects } from "@/renderer/hooks/use-projects";
+import { useSprints } from "@/renderer/hooks/use-sprints";
+import {
+  useSetTaskStatus,
+  useTasks,
+  useUpdateTask,
+} from "@/renderer/hooks/use-tasks";
+import { dateLocale, t } from "@/renderer/lib/i18n";
+import type { Task } from "@/renderer/lib/ipc/schemas";
+import { DAY_SECS, dayKey, dayStart, monthGrid } from "@/renderer/lib/planning";
+import { taskUpdateInput } from "@/renderer/lib/task-utils";
+import { cn } from "@/renderer/lib/utils";
+import { taskCode } from "./tasks";
+
+type View = "month" | "week" | "agenda";
+type Entry =
+  | { kind: "task"; key: string; tone: string; label: string; task: Task }
+  | { kind: "sprint"; key: string; tone: string; label: string };
+
+const WEEKDAYS = [
+  t("Mon"),
+  t("Tue"),
+  t("Wed"),
+  t("Thu"),
+  t("Fri"),
+  t("Sat"),
+  t("Sun"),
+];
+
+export function CalendarPage() {
+  const tasks = useTasks();
+  const sprints = useSprints();
+  const projects = useProjects();
+  const updateTask = useUpdateTask();
+  const setStatus = useSetTaskStatus();
+
+  const now = new Date();
+  const todayKey = dayKey(dayStart(now));
+  const [cursor, setCursor] = useState({
+    year: now.getFullYear(),
+    month: now.getMonth(),
+  });
+  const [selected, setSelected] = useState(todayKey);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [dropKey, setDropKey] = useState<string | null>(null);
+  const [view, setView] = useState<View>("month");
+  const [show, setShow] = useState({ task: true, sprint: true });
+  const [filterOpen, setFilterOpen] = useState(false);
+
+  const cells = useMemo(
+    () => monthGrid(cursor.year, cursor.month),
+    [cursor.year, cursor.month],
+  );
+
+  const live = useMemo(
+    () => (tasks.data ?? []).filter((task) => task.status !== "cancelled"),
+    [tasks.data],
+  );
+
+  const byDay = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const task of live) {
+      if (task.dueDate === null) continue;
+      const key = dayKey(task.dueDate);
+      const list = map.get(key);
+      if (list) list.push(task);
+      else map.set(key, [task]);
+    }
+    return map;
+  }, [live]);
+
+  const sprintMarks = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const sprint of sprints.data ?? []) {
+      for (const [unix, word] of [
+        [sprint.startsAt, t("starts")],
+        [sprint.endsAt, t("ends")],
+      ] as const) {
+        if (unix === null) continue;
+        const key = dayKey(unix);
+        map.set(key, [...(map.get(key) ?? []), `${sprint.name} ${word}`]);
+      }
+    }
+    return map;
+  }, [sprints.data]);
+
+  const projectName = useMemo(
+    () => new Map((projects.data ?? []).map((item) => [item.id, item.name])),
+    [projects.data],
+  );
+
+  const shift = (delta: number) => {
+    const date = new Date(cursor.year, cursor.month + delta, 1);
+    setCursor({ year: date.getFullYear(), month: date.getMonth() });
+  };
+
+  const moveTask = (taskId: number, unix: number) => {
+    const task = live.find((item) => item.id === taskId);
+    if (!task) return;
+    const dueDate = unix + DAY_SECS / 2;
+    if (task.dueDate !== null && dayKey(task.dueDate) === dayKey(dueDate))
+      return;
+    updateTask.mutate({
+      id: task.id,
+      input: taskUpdateInput(task, { dueDate }),
+    });
+  };
+
+  const title = new Date(cursor.year, cursor.month, 1).toLocaleDateString(
+    dateLocale(),
+    { month: "long", year: "numeric" },
+  );
+  const unscheduled = live.filter(
+    (task) => task.dueDate === null && task.status !== "done",
+  );
+  const openTask = live.find((task) => task.id === openId);
+  const selectedLabel = new Date(`${selected}T12:00:00`).toLocaleDateString(
+    dateLocale(),
+    { weekday: "long", day: "numeric", month: "long" },
+  );
+
+  const entries = (key: string): Entry[] => [
+    ...(show.sprint
+      ? (sprintMarks.get(key) ?? []).map(
+          (label): Entry => ({
+            kind: "sprint",
+            key: `s-${label}`,
+            tone: "g",
+            label,
+          }),
+        )
+      : []),
+    ...(show.task
+      ? (byDay.get(key) ?? []).map(
+          (task): Entry => ({
+            kind: "task",
+            key: `t-${task.id}`,
+            tone:
+              task.status === "done"
+                ? ""
+                : task.priority === "urgent" || task.priority === "high"
+                  ? "a"
+                  : "b",
+            label: task.title,
+            task,
+          }),
+        )
+      : []),
+  ];
+
+  // Baris minggu terakhir disembunyikan bila seluruhnya di luar bulan.
+  const monthCells = cells.slice(35).some((cell) => cell.inMonth)
+    ? cells
+    : cells.slice(0, 35);
+  const selectedIndex = Math.max(
+    0,
+    cells.findIndex((cell) => cell.key === selected),
+  );
+  const weekCells = cells.slice(
+    Math.floor(selectedIndex / 7) * 7,
+    Math.floor(selectedIndex / 7) * 7 + 7,
+  );
+  const gridCells = view === "week" ? weekCells : monthCells;
+  const agenda = cells.filter(
+    (cell) => cell.inMonth && entries(cell.key).length > 0,
+  );
+
+  const dragStart = (event: DragEvent, task: Task) => {
+    // WebKit (Tauri) butuh setData agar drag benar-benar dimulai.
+    event.dataTransfer.setData("text/plain", String(task.id));
+    event.dataTransfer.effectAllowed = "move";
+  };
+  const goToday = () => {
+    setCursor({ year: now.getFullYear(), month: now.getMonth() });
+    setSelected(todayKey);
+  };
+  const selectedUnix = Math.floor(
+    new Date(`${selected}T00:00:00`).getTime() / 1000,
+  );
+  const dayEntries = entries(selected);
+  const filterLabel =
+    [show.task && "Task", show.sprint && "Sprint"]
+      .filter(Boolean)
+      .join(" · ") || t("None");
+
+  return (
+    <div className="cal">
+      <Crumbs items={["Work", "Calendar"]} />
+      <div className="col" style={{ minWidth: 0, minHeight: 0 }}>
+        <div className="row" style={{ padding: "14px 20px" }}>
+          <h1 className="h1" style={{ fontSize: 22 }}>
+            {title}
+          </h1>
+          <button
+            type="button"
+            className="ib b"
+            aria-label={t("Previous month")}
+            onClick={() => shift(-1)}
+          >
+            <ChevronLeft />
+          </button>
+          <button
+            type="button"
+            className="ib b"
+            aria-label={t("Next month")}
+            onClick={() => shift(1)}
+          >
+            <ChevronRight />
+          </button>
+          <button type="button" className="btn sm" onClick={goToday}>
+            {t("Today")}
+          </button>
+          <span className="sp row">
+            {(
+              [
+                ["month", t("Month")],
+                ["week", t("Week")],
+                ["agenda", "Agenda"],
+              ] as const
+            ).map(([id, name]) => (
+              <button
+                key={id}
+                type="button"
+                className={cn("btn sm", view !== id && "g")}
+                aria-pressed={view === id}
+                onClick={() => setView(id)}
+              >
+                {name}
+              </button>
+            ))}
+            <span className="rel">
+              <button
+                type="button"
+                className="btn sm"
+                aria-expanded={filterOpen}
+                onClick={() => setFilterOpen((value) => !value)}
+              >
+                <ListFilter />
+                {filterLabel}
+              </button>
+              {filterOpen ? (
+                <div className="pop menu-pop">
+                  {(
+                    [
+                      ["task", "Task"],
+                      ["sprint", "Sprint"],
+                    ] as const
+                  ).map(([id, name]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className="mi"
+                      onClick={() =>
+                        setShow((value) => ({ ...value, [id]: !value[id] }))
+                      }
+                    >
+                      <span className={cn("cb", show[id] && "done")} />
+                      <span className="grow">{name}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </span>
+          </span>
+        </div>
+
+        {view === "agenda" ? (
+          <div className="cal-agenda">
+            {agenda.length === 0 ? (
+              <p className="mut pad">{t("Nothing scheduled this month.")}</p>
+            ) : null}
+            {agenda.map((cell) => (
+              <div key={cell.key} className="cal-agenda-day">
+                <button
+                  type="button"
+                  className="eyebrow"
+                  onClick={() => setSelected(cell.key)}
+                >
+                  {new Date(cell.unix * 1000).toLocaleDateString(dateLocale(), {
+                    weekday: "short",
+                    day: "numeric",
+                    month: "short",
+                  })}
+                </button>
+                <div className="col" style={{ gap: 3 }}>
+                  {entries(cell.key).map((entry) =>
+                    entry.kind === "task" ? (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        className="lr act"
+                        onClick={() => setOpenId(entry.task.id)}
+                      >
+                        <i className={cn("dot", entry.tone)} />
+                        <span className="trunc">{entry.label}</span>
+                        <span className="sp note">{taskCode(entry.task)}</span>
+                      </button>
+                    ) : (
+                      <div key={entry.key} className="lr">
+                        <i className="dot g" />
+                        <span className="trunc">{entry.label}</span>
+                      </div>
+                    ),
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div
+            className="cal-grid"
+            style={{
+              gridTemplateRows: `28px repeat(${gridCells.length / 7}, 1fr)`,
+            }}
+          >
+            {WEEKDAYS.map((name) => (
+              <div key={name} className="eyebrow cal-head">
+                {name}
+              </div>
+            ))}
+            {gridCells.map((cell, index) => {
+              const list = entries(cell.key);
+              const max = view === "week" ? 12 : 3;
+              return (
+                // biome-ignore lint/a11y/useSemanticElements: sel berisi tombol task, jadi tidak bisa <button>
+                <div
+                  key={cell.key}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={t("Date {0}", cell.key)}
+                  className={cn(
+                    "cal-cell",
+                    index % 7 > 4 && "wk",
+                    cell.key === selected && "sel",
+                    dropKey === cell.key && "drop",
+                  )}
+                  onClick={() => setSelected(cell.key)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") setSelected(cell.key);
+                  }}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setDropKey(cell.key);
+                  }}
+                  onDragLeave={() =>
+                    setDropKey((key) => (key === cell.key ? null : key))
+                  }
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDropKey(null);
+                    const id = Number(event.dataTransfer.getData("text/plain"));
+                    if (id) moveTask(id, cell.unix);
+                  }}
+                >
+                  <div className={cn("cal-num", !cell.inMonth && "out")}>
+                    {cell.key === todayKey ? (
+                      <span className="now">{cell.day}</span>
+                    ) : (
+                      cell.day
+                    )}
+                  </div>
+                  {list.slice(0, max).map((entry) =>
+                    entry.kind === "task" ? (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        draggable
+                        className={cn(
+                          "cal-ev trunc",
+                          entry.tone || "n",
+                          entry.task.status === "done" && "strike",
+                        )}
+                        onDragStart={(event) => dragStart(event, entry.task)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelected(cell.key);
+                          setOpenId(entry.task.id);
+                        }}
+                      >
+                        {entry.label}
+                      </button>
+                    ) : (
+                      <div key={entry.key} className="cal-ev trunc g">
+                        {entry.label}
+                      </div>
+                    ),
+                  )}
+                  {list.length > max ? (
+                    <div className="note">
+                      +{list.length - max} {t("more")}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <aside className="cal-side col">
+        <div className="eyebrow">{selectedLabel}</div>
+        <div className="col" style={{ gap: 6, marginTop: 10 }}>
+          {dayEntries.length === 0 ? (
+            <p className="note">{t("Nothing scheduled on this date.")}</p>
+          ) : null}
+          {dayEntries.map((entry) =>
+            entry.kind === "task" ? (
+              <div key={entry.key} className="card cal-item">
+                <div className="row">
+                  <Cb
+                    task={entry.task}
+                    onToggle={() =>
+                      setStatus.mutate({
+                        id: entry.task.id,
+                        nextStatus:
+                          entry.task.status === "done" ? "todo" : "done",
+                      })
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="trunc tl"
+                    style={{ fontWeight: 700 }}
+                    onClick={() => setOpenId(entry.task.id)}
+                  >
+                    {entry.label}
+                  </button>
+                  <i className={cn("dot sp", STATUS_TONE[entry.task.status])} />
+                </div>
+                <div className="note" style={{ marginLeft: 23 }}>
+                  Task · {taskCode(entry.task)}
+                  {entry.task.estimate
+                    ? t(" · {0} points", entry.task.estimate)
+                    : ""}
+                  {entry.task.projectId
+                    ? ` · ${projectName.get(entry.task.projectId) ?? ""}`
+                    : ""}
+                </div>
+              </div>
+            ) : (
+              <div key={entry.key} className="card cal-item">
+                <div className="row">
+                  <i className="dot g" />
+                  <b>{entry.label}</b>
+                </div>
+                <div className="note" style={{ marginLeft: 15 }}>
+                  Sprint
+                </div>
+              </div>
+            ),
+          )}
+        </div>
+        <div className="eyebrow" style={{ marginTop: 20 }}>
+          {t("Unscheduled ·")} {unscheduled.length}
+        </div>
+        <p className="note" style={{ margin: "4px 0 8px" }}>
+          {t(
+            "Drag onto a date to set a due date, or click to use the selected date.",
+          )}
+        </p>
+        <div className="col cal-unsched">
+          {unscheduled.map((task) => (
+            <button
+              key={task.id}
+              type="button"
+              draggable
+              className="lr card cal-drag"
+              onDragStart={(event) => dragStart(event, task)}
+              onClick={() => moveTask(task.id, selectedUnix)}
+            >
+              <GripVertical className="dim" />
+              <span className="trunc">{task.title}</span>
+            </button>
+          ))}
+        </div>
+        <div className="note" style={{ marginTop: "auto", paddingTop: 10 }}>
+          {t(
+            "The calendar only reads local data: task due dates and sprint ranges.",
+          )}
+        </div>
+      </aside>
+
+      {openTask ? (
+        <TaskSheet task={openTask} onClose={() => setOpenId(null)} />
+      ) : null}
+    </div>
+  );
+}

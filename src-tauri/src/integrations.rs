@@ -70,7 +70,9 @@ mod media {
             .map_err(|error| error.to_string())?
             .get()
             .map_err(|error| error.to_string())?;
-        let playback = session.GetPlaybackInfo().map_err(|error| error.to_string())?;
+        let playback = session
+            .GetPlaybackInfo()
+            .map_err(|error| error.to_string())?;
         let status = playback
             .PlaybackStatus()
             .map_err(|error| error.to_string())?;
@@ -237,14 +239,11 @@ fn unwrap_brave(url: &str) -> String {
 fn parse_brave(html: &str) -> Vec<WebResult> {
     let blocks: Vec<&str> = html.split("data-type=\"web\"").skip(1).collect();
     let link = Regex::new(r#"<a[^>]+href="([^"]+)""#).expect("valid link regex");
-    let title = Regex::new(
-        r#"(?s)class="title search-snippet-title[^"]*"[^>]*>(.*?)</div>"#,
-    )
-    .expect("valid title regex");
-    let snippet = Regex::new(
-        r#"(?s)class="content desktop-default-regular[^"]*"[^>]*>(.*?)</div>"#,
-    )
-    .expect("valid snippet regex");
+    let title = Regex::new(r#"(?s)class="title search-snippet-title[^"]*"[^>]*>(.*?)</div>"#)
+        .expect("valid title regex");
+    let snippet =
+        Regex::new(r#"(?s)class="content desktop-default-regular[^"]*"[^>]*>(.*?)</div>"#)
+            .expect("valid snippet regex");
 
     blocks
         .into_iter()
@@ -497,7 +496,11 @@ pub async fn fetch_lyrics(
         .map(str::to_string)
         .collect();
     let total = duration.unwrap_or_default().max(0.0);
-    let step = if lines.len() > 1 { total / lines.len() as f64 } else { 0.0 };
+    let step = if lines.len() > 1 {
+        total / lines.len() as f64
+    } else {
+        0.0
+    };
     Ok(lines
         .into_iter()
         .enumerate()
@@ -513,8 +516,7 @@ pub async fn fetch_lyrics(
 /// Format LRC: `[mm:ss.xx] teks`. Satu baris boleh punya beberapa timecode,
 /// dan tag metadata seperti `[ar:Artist]` diabaikan.
 fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
-    let stamp = Regex::new(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
-        .expect("valid lrc regex");
+    let stamp = Regex::new(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]").expect("valid lrc regex");
     let mut lines: Vec<LyricLine> = Vec::new();
 
     for raw in lrc.lines() {
@@ -533,9 +535,7 @@ fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
             let minutes: f64 = capture[1].parse().unwrap_or(0.0);
             let seconds: f64 = capture[2].parse().unwrap_or(0.0);
             let fraction: f64 = match capture.get(3).map(|value| value.as_str()) {
-                Some(value) if !value.is_empty() => {
-                    format!("0.{value}").parse().unwrap_or(0.0)
-                }
+                Some(value) if !value.is_empty() => format!("0.{value}").parse().unwrap_or(0.0),
                 _ => 0.0,
             };
 

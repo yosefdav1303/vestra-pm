@@ -1,3 +1,5 @@
+import { dateLocale, getLang, t } from "@/renderer/lib/i18n";
+
 export function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes)) return "—";
   if (bytes < 1024) return `${bytes} B`;
@@ -5,27 +7,30 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatAge(timestamp: number): string {
-  if (!timestamp) return "baru saja";
-  const date = new Date(timestamp * 1000);
-  return `Diperbarui ${date.toLocaleDateString("id-ID", {
+function shortDate(timestamp: number): string {
+  return new Date(timestamp * 1000).toLocaleDateString(dateLocale(), {
     day: "numeric",
     month: "short",
-  })}`;
+  });
+}
+
+export function formatAge(timestamp: number): string {
+  if (!timestamp) return t("just now");
+  return t("Updated {0}", shortDate(timestamp));
 }
 
 export function formatCount(value: number): string {
-  return new Intl.NumberFormat("id-ID").format(value);
+  return new Intl.NumberFormat(dateLocale()).format(value);
 }
 
 export function formatRelative(timestamp: number): string {
-  if (!timestamp) return "baru saja";
+  if (!timestamp) return t("just now");
   const seconds = Math.max(0, Math.floor(Date.now() / 1000) - timestamp);
-  if (seconds < 60) return "baru saja";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} menit lalu`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3600)} jam lalu`;
-  if (seconds < 604_800) return `${Math.floor(seconds / 86_400)} hari lalu`;
-  return formatAge(timestamp).replace("Diperbarui ", "");
+  if (seconds < 60) return t("just now");
+  if (seconds < 3600) return t("{0} min ago", Math.floor(seconds / 60));
+  if (seconds < 86_400) return t("{0} h ago", Math.floor(seconds / 3600));
+  if (seconds < 604_800) return t("{0} d ago", Math.floor(seconds / 86_400));
+  return shortDate(timestamp);
 }
 
 export function fileExtension(name: string): string {
@@ -45,7 +50,7 @@ export function fileKind(name: string, mimeType = ""): FileKind {
 }
 
 export function todayLabel(): string {
-  return new Date().toLocaleDateString("id-ID", {
+  return new Date().toLocaleDateString(dateLocale(), {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -55,8 +60,8 @@ export function todayLabel(): string {
 
 export function greeting(): string {
   const hour = new Date().getHours();
-  if (hour < 11) return "Selamat pagi";
-  if (hour < 15) return "Selamat siang";
-  if (hour < 19) return "Selamat sore";
-  return "Selamat malam";
+  if (hour < 11) return t("Good morning");
+  if (hour < 15) return t("Good afternoon");
+  if (hour < 19) return getLang() === "id" ? "Selamat sore" : "Good afternoon";
+  return t("Good evening");
 }

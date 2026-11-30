@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { t } from "@/renderer/lib/i18n";
 import {
   importFile,
   listFileAssets,
@@ -45,7 +46,7 @@ export function useRegisterFileAsset() {
     }) => registerFileAsset(sourcePath, folder),
     onSuccess: (asset) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.files });
-      toast.success(`${asset.name} didaftarkan`);
+      toast.success(t("{0} registered", asset.name));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -59,7 +60,7 @@ export function useImportFile() {
       importFile(file, folder),
     onSuccess: (asset) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.files });
-      toast.success(`${asset.name} disalin ke folder ${asset.folder}`);
+      toast.success(t("{0} copied to folder {1}", asset.name, asset.folder));
     },
     onError: (error) => toast.error(error.message),
   });

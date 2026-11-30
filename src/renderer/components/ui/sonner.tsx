@@ -11,7 +11,9 @@ import { Toaster as Sonner, type ToasterProps } from "sonner";
 const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
-      theme="dark"
+      theme={
+        document.documentElement.dataset.theme === "light" ? "light" : "dark"
+      }
       className="toaster group"
       icons={{
         success: <CircleCheckIcon className="size-4" />,

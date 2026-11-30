@@ -13,6 +13,7 @@ import { Textarea } from "@/renderer/components/ui/textarea";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import { useSetTaskStatus, useUpdateTask } from "@/renderer/hooks/use-tasks";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
@@ -264,7 +265,9 @@ export function TaskSheet({
             />
             {!draft.title.trim() ? (
               <p className="mt-0.5 text-[9.5px] font-semibold text-rose-300">
-                Judul wajib diisi — judul lama dipertahankan saat menyimpan
+                {t(
+                  "A title is required — the previous title is kept when saving",
+                )}
               </p>
             ) : null}
           </div>
@@ -273,7 +276,7 @@ export function TaskSheet({
             size="sm"
             className="size-[26px] shrink-0 p-0"
             onClick={onClose}
-            aria-label="Tutup"
+            aria-label={t("Close")}
           >
             <X className="size-3.5" />
           </Button>
@@ -281,12 +284,12 @@ export function TaskSheet({
 
         <div className="grid flex-1 content-start gap-3.5 overflow-y-auto px-4 py-3.5">
           <div>
-            <span className={fieldLabel}>Deskripsi</span>
+            <span className={fieldLabel}>{t("Description")}</span>
             <Textarea
               value={draft.description}
               onChange={(event) => edit({ description: event.target.value })}
               rows={3}
-              placeholder="Konteks, skenario, jalur pemulihan…"
+              placeholder={t("Context, scenarios, recovery path…")}
               className="text-[11.5px] leading-relaxed"
             />
           </div>
@@ -349,7 +352,7 @@ export function TaskSheet({
               <Input
                 value={draft.owner}
                 onChange={(event) => edit({ owner: event.target.value })}
-                placeholder="belum ditentukan"
+                placeholder={t("not set")}
                 className="h-8 text-[11px]"
               />
             </div>
@@ -378,7 +381,7 @@ export function TaskSheet({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">Tanpa project</SelectItem>
+                  <SelectItem value="none">{t("No project")}</SelectItem>
                   {projects.data?.map((project) => (
                     <SelectItem key={project.id} value={String(project.id)}>
                       {project.name}
@@ -397,7 +400,7 @@ export function TaskSheet({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">Tanpa sprint</SelectItem>
+                  <SelectItem value="none">{t("No sprint")}</SelectItem>
                   {sprints.data?.map((sprint) => (
                     <SelectItem key={sprint.id} value={String(sprint.id)}>
                       {sprint.name}
@@ -411,7 +414,7 @@ export function TaskSheet({
               <Input
                 value={draft.estimate}
                 onChange={(event) => edit({ estimate: event.target.value })}
-                placeholder="5 jam"
+                placeholder={t("5 hours")}
                 className="h-8 text-[11px]"
               />
             </div>
@@ -436,10 +439,16 @@ export function TaskSheet({
               )}
             />
             {updateTask.isPending
-              ? "menyimpan…"
+              ? t("saving…")
               : savedAt
-                ? `tersimpan ${new Date(savedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`
-                : "autosave aktif"}
+                ? t(
+                    "saved {0}",
+                    new Date(savedAt).toLocaleTimeString(dateLocale(), {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }),
+                  )
+                : t("autosave on")}
           </span>
           <div className="flex items-center gap-1.5">
             <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">

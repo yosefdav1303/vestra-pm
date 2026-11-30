@@ -1,12 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { t } from "@/renderer/lib/i18n";
 import {
   archiveNote,
   convertNoteToTask,
   createNote,
   deleteNote,
   listNotes,
+  listTrashedNotes,
   type NoteInput,
+  purgeNote,
+  restoreNote,
+  setNoteMeta,
   updateNote,
 } from "@/renderer/lib/ipc/notes";
 import { queryKeys } from "@/renderer/lib/query/keys";
@@ -25,7 +30,7 @@ export function useCreateNote() {
     mutationFn: (input: NoteInput) => createNote(input),
     onSuccess: (note) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success(`Note "${note.title}" dibuat`);
+      toast.success(t('Note "{0}" created', note.title));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -37,9 +42,10 @@ export function useUpdateNote() {
   return useMutation({
     mutationFn: ({ id, input }: { id: number; input: NoteInput }) =>
       updateNote(id, input),
-    onSuccess: (note) => {
+    // Tanpa toast: autosave berjalan terus saat mengetik, statusnya sudah
+    // tampil sebagai "Saved hh:mm" di editor.
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success(`Note "${note.title}" diperbarui`);
     },
     onError: (error) => toast.error(error.message),
   });
@@ -52,7 +58,7 @@ export function useArchiveNote() {
     mutationFn: (id: number) => archiveNote(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success("Note dipindah ke Archive");
+      toast.success(t("Note moved to Archive"));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -65,7 +71,7 @@ export function useDeleteNote() {
     mutationFn: (id: number) => deleteNote(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success("Note dihapus");
+      toast.success(t("Note moved to Trash"));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -79,7 +85,60 @@ export function useConvertNoteToTask() {
     onSuccess: (task) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      toast.success(`Task "${task.title}" dibuat dari note`);
+      toast.success(t('Task "{0}" created from note', task.title));
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useTrashedNotes() {
+  return useQuery({
+    queryKey: queryKeys.trashedNotes,
+    queryFn: listTrashedNotes,
+  });
+}
+
+export function useSetNoteMeta() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      parentId,
+      favorite,
+    }: {
+      id: number;
+      parentId: number | null;
+      favorite: boolean;
+    }) => setNoteMeta(id, parentId, favorite),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.notes });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useRestoreNote() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: number) => restoreNote(id),
+    onSuccess: (note) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.notes });
+      toast.success(t('Note "{0}" restored', note.title));
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function usePurgeNote() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: number) => purgeNote(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.notes });
+      toast.success(t("Note permanently deleted"));
     },
     onError: (error) => toast.error(error.message),
   });

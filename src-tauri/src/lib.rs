@@ -1,14 +1,14 @@
 use rusqlite::backup::Backup;
 use rusqlite::{params, Connection, OptionalExtension};
-use sha2::{Digest, Sha256};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, Runtime};
 use tauri::PhysicalPosition;
+use tauri::{AppHandle, Manager, Runtime};
 
 mod integrations;
 mod system;
@@ -16,11 +16,12 @@ mod system;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 7;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
     pub root: String,
+    pub custom_root: bool,
     pub database: String,
     pub folders: Vec<String>,
     pub schema_version: i64,
@@ -35,6 +36,44 @@ pub struct Note {
     pub tags: String,
     pub body: String,
     pub updated_at: i64,
+    pub parent_id: Option<i64>,
+    pub favorite: bool,
+    pub deleted_at: Option<i64>,
+}
+
+pub const NOTE_COLS: &str =
+    "id, title, folder, tags, body, updated_at, parent_id, favorite, deleted_at";
+
+fn map_note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
+    Ok(Note {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        folder: row.get(2)?,
+        tags: row.get(3)?,
+        body: row.get(4)?,
+        updated_at: row.get(5)?,
+        parent_id: row.get(6)?,
+        favorite: row.get::<_, i64>(7)? != 0,
+        deleted_at: row.get(8)?,
+    })
+}
+
+fn get_note(connection: &rusqlite::Connection, note_id: i64) -> Result<Note, String> {
+    connection
+        .query_row(
+            &format!("SELECT {NOTE_COLS} FROM notes WHERE id = ?1"),
+            params![note_id],
+            map_note_row,
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct FocusSession {
+    pub id: i64,
+    pub task_id: Option<i64>,
+    pub started_at: i64,
+    pub seconds: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,9 +100,10 @@ pub struct Task {
     pub owner: String,
     pub estimate: String,
     pub requirement: String,
+    pub completed_at: Option<i64>,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at";
 
 fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -80,6 +120,7 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         owner: row.get(10)?,
         estimate: row.get(11)?,
         requirement: row.get(12)?,
+        completed_at: row.get(13)?,
     })
 }
 
@@ -120,6 +161,8 @@ pub struct Sprint {
     pub goal: String,
     pub status: String,
     pub updated_at: i64,
+    pub starts_at: Option<i64>,
+    pub ends_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -172,11 +215,187 @@ fn workspace_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
         }
     }
 
+    // Lokasi pilihan pengguna (Settings → Workspace). Kalau foldernya tidak
+    // terjangkau, mis. drive dicabut, pakai lokasi bawaan dan biarkan
+    // penunjuknya, supaya workspace itu terpakai lagi saat drive kembali.
+    if let Some(custom) = read_workspace_pointer(app) {
+        if database_path(&custom).is_file() {
+            return Ok(custom);
+        }
+    }
+    default_workspace_root(app)
+}
+
+fn default_workspace_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let app_data = app
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
     Ok(app_data.join("workspace"))
+}
+
+fn workspace_pointer_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    Ok(app_data.join("workspace-location.txt"))
+}
+
+fn read_workspace_pointer<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    let text = fs::read_to_string(workspace_pointer_path(app).ok()?).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| PathBuf::from(text))
+}
+
+fn copy_dir_missing(source: &Path, target: &Path) -> Result<(), String> {
+    if !source.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(target).map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let destination = target.join(entry.file_name());
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_dir() {
+            copy_dir_missing(&entry.path(), &destination)?;
+        } else if kind.is_file() && !destination.exists() {
+            fs::copy(entry.path(), &destination).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn count_notes(connection: &Connection) -> Result<i64, String> {
+    connection
+        .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))
+        .map_err(|error| error.to_string())
+}
+
+/// Menyalin workspace ke folder tujuan tanpa menyentuh folder asal.
+/// Folder tujuan yang sudah berisi workspace dipakai apa adanya (`adopted`).
+/// Mengembalikan root baru; folder asal tetap utuh sebagai cadangan.
+pub(crate) fn relocate_workspace(
+    source_root: &Path,
+    target: &Path,
+) -> Result<(PathBuf, bool), String> {
+    if !target.is_absolute() {
+        return Err("Choose a full folder path".to_string());
+    }
+    let is_empty = |path: &Path| {
+        !path.exists()
+            || fs::read_dir(path)
+                .map(|mut entries| entries.next().is_none())
+                .unwrap_or(false)
+    };
+    let has_workspace = |path: &Path| database_path(path).is_file();
+    // Folder berisi file lain: workspace masuk ke subfolder "Vestra".
+    let destination = if has_workspace(target) || is_empty(target) {
+        target.to_path_buf()
+    } else {
+        target.join("Vestra")
+    };
+    let source_real = fs::canonicalize(source_root).map_err(|error| error.to_string())?;
+    // Diperiksa sebelum membuat folder, supaya penolakan tidak meninggalkan
+    // folder kosong di dalam workspace.
+    let mut existing = destination.as_path();
+    while !existing.exists() {
+        existing = existing
+            .parent()
+            .ok_or_else(|| "Choose a full folder path".to_string())?;
+    }
+    let existing_real = fs::canonicalize(existing).map_err(|error| error.to_string())?;
+    if existing_real == source_real && existing == destination.as_path() {
+        return Err("The workspace is already in this folder".to_string());
+    }
+    if existing_real.starts_with(&source_real) {
+        return Err("Choose a folder outside the current workspace".to_string());
+    }
+    fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
+    if has_workspace(&destination) {
+        return Ok((destination, true));
+    }
+    if !is_empty(&destination) {
+        return Err("The folder already has files in it. Choose an empty folder".to_string());
+    }
+
+    let source = open_database(&database_path(source_root))?;
+    ensure_layout(&destination)?;
+    let target_db = database_path(&destination);
+    let copied = (|| -> Result<(), String> {
+        {
+            let mut target_connection =
+                Connection::open(&target_db).map_err(|error| error.to_string())?;
+            let backup =
+                Backup::new(&source, &mut target_connection).map_err(|error| error.to_string())?;
+            backup
+                .run_to_completion(100, std::time::Duration::from_millis(10), None)
+                .map_err(|error| error.to_string())?;
+        }
+        for folder in ["Notes", "Projects", "Files", "Exports"] {
+            copy_dir_missing(&source_root.join(folder), &destination.join(folder))?;
+        }
+        // Pindah hanya dianggap berhasil kalau salinannya sehat dan lengkap.
+        let check = open_database(&target_db)?;
+        let integrity: String = check
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        if integrity != "ok" {
+            return Err(format!("The copied database failed its check: {integrity}"));
+        }
+        if count_notes(&check)? != count_notes(&source)? {
+            return Err("The copy does not have every note".to_string());
+        }
+        Ok(())
+    })();
+    if let Err(error) = copied {
+        let _ = fs::remove_dir_all(&destination);
+        return Err(error);
+    }
+    Ok((destination, false))
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceMove {
+    pub root: String,
+    pub adopted: bool,
+    pub previous: String,
+}
+
+#[tauri::command]
+fn move_workspace<R: Runtime>(app: AppHandle<R>, target: String) -> Result<WorkspaceMove, String> {
+    if std::env::var("VESTRA_WORKSPACE_ROOT").is_ok_and(|value| !value.trim().is_empty()) {
+        return Err("The workspace location is fixed by VESTRA_WORKSPACE_ROOT".to_string());
+    }
+    let current = workspace_root(&app)?;
+    ensure_layout(&current)?;
+    let pointer = workspace_pointer_path(&app)?;
+    let default_root = default_workspace_root(&app)?;
+    let target = target.trim();
+    // Target kosong: kembali ke lokasi bawaan.
+    let (root, adopted) = if target.is_empty() {
+        if current == default_root {
+            return Err("The workspace is already in the default folder".to_string());
+        }
+        relocate_workspace(&current, &default_root)?
+    } else {
+        relocate_workspace(&current, Path::new(target))?
+    };
+    if root == default_root {
+        if pointer.exists() {
+            fs::remove_file(&pointer).map_err(|error| error.to_string())?;
+        }
+    } else {
+        if let Some(parent) = pointer.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        fs::write(&pointer, root.display().to_string()).map_err(|error| error.to_string())?;
+    }
+    Ok(WorkspaceMove {
+        root: root.display().to_string(),
+        adopted,
+        previous: current.display().to_string(),
+    })
 }
 
 fn database_path(root: &Path) -> PathBuf {
@@ -297,9 +516,7 @@ fn open_database(path: &Path) -> Result<Connection, String> {
             .map_err(|error| error.to_string())?;
         if version < 2 {
             transaction
-                .execute_batch(
-                    "ALTER TABLE tasks ADD COLUMN dismissed_at INTEGER;",
-                )
+                .execute_batch("ALTER TABLE tasks ADD COLUMN dismissed_at INTEGER;")
                 .map_err(|error| error.to_string())?;
         }
         if version < 3 {
@@ -339,6 +556,52 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                 )
                 .map_err(|error| error.to_string())?;
         }
+        if version < 6 {
+            // Hanya menambah kolom/tabel: tidak ada baris notes yang diubah atau dihapus.
+            transaction
+                .execute_batch(
+                    "ALTER TABLE notes ADD COLUMN parent_id INTEGER;
+                     ALTER TABLE notes ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+                     ALTER TABLE notes ADD COLUMN deleted_at INTEGER;
+                     CREATE TABLE IF NOT EXISTS focus_sessions (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+                         started_at INTEGER NOT NULL,
+                         seconds INTEGER NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_focus_sessions_started_at ON focus_sessions(started_at DESC);
+                     CREATE INDEX IF NOT EXISTS idx_notes_parent_id ON notes(parent_id);",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 7 {
+            // Beberapa canvas: item lama masuk ke canvas pertama, tidak ada yang dihapus.
+            transaction
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS canvases (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         name TEXT NOT NULL,
+                         created_at INTEGER NOT NULL
+                     );
+                     INSERT OR IGNORE INTO canvases(id, name, created_at) VALUES (1, 'Main canvas', strftime('%s','now'));
+                     CREATE TABLE IF NOT EXISTS canvas_items (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         kind TEXT NOT NULL DEFAULT 'sticky',
+                         x REAL NOT NULL DEFAULT 0,
+                         y REAL NOT NULL DEFAULT 0,
+                         w REAL NOT NULL DEFAULT 170,
+                         h REAL NOT NULL DEFAULT 0,
+                         text TEXT NOT NULL DEFAULT '',
+                         color TEXT NOT NULL DEFAULT 'amber',
+                         from_id INTEGER REFERENCES canvas_items(id) ON DELETE CASCADE,
+                         to_id INTEGER REFERENCES canvas_items(id) ON DELETE CASCADE,
+                         updated_at INTEGER NOT NULL
+                     );
+                     ALTER TABLE canvas_items ADD COLUMN canvas_id INTEGER NOT NULL DEFAULT 1;
+                     CREATE INDEX IF NOT EXISTS idx_canvas_items_canvas_id ON canvas_items(canvas_id);",
+                )
+                .map_err(|error| error.to_string())?;
+        }
         transaction
             .execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
@@ -351,7 +614,9 @@ fn open_database(path: &Path) -> Result<Connection, String> {
     Ok(connection)
 }
 
-fn open_workspace_database<R: Runtime>(app: &AppHandle<R>) -> Result<(PathBuf, Connection), String> {
+fn open_workspace_database<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<(PathBuf, Connection), String> {
     let root = workspace_root(app)?;
     ensure_layout(&root)?;
     let path = database_path(&root);
@@ -567,7 +832,10 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
             return Err("Managed file checksum changed while exporting workspace copy".to_string());
         }
         let escaped = relative_path.replace('\\', "/").replace('"', "\\\"");
-        manifest.push_str(&format!("    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}{}\n", if index + 1 == files.len() { "" } else { "," }));
+        manifest.push_str(&format!(
+            "    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}{}\n",
+            if index + 1 == files.len() { "" } else { "," }
+        ));
     }
     manifest.push_str("  ]\n}\n");
     if let Err(error) = fs::write(copy_root.join("manifest.json"), manifest) {
@@ -580,7 +848,9 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
     if integrity != "ok" {
         drop(target);
         let _ = fs::remove_dir_all(&copy_root);
-        return Err(format!("Workspace copy integrity check failed: {integrity}"));
+        return Err(format!(
+            "Workspace copy integrity check failed: {integrity}"
+        ));
     }
     Ok(copy_root.display().to_string())
 }
@@ -599,7 +869,10 @@ fn check_workspace_integrity<R: Runtime>(app: AppHandle<R>) -> Result<String, St
 }
 
 #[tauri::command]
-fn restore_workspace_backup<R: Runtime>(app: AppHandle<R>, bytes: Vec<u8>) -> Result<String, String> {
+fn restore_workspace_backup<R: Runtime>(
+    app: AppHandle<R>,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
     const MAX_BACKUP_BYTES: usize = 100 * 1024 * 1024;
     if bytes.len() > MAX_BACKUP_BYTES {
         return Err("Backup files larger than 100 MB are not supported".to_string());
@@ -671,6 +944,9 @@ fn bootstrap_workspace<R: Runtime>(app: AppHandle<R>) -> Result<WorkspaceStatus,
     let (root, connection) = open_workspace_database(&app)?;
     let database = database_path(&root);
     Ok(WorkspaceStatus {
+        custom_root: default_workspace_root(&app)
+            .map(|default| default != root)
+            .unwrap_or(false),
         root: root.display().to_string(),
         database: database.display().to_string(),
         folders: ["Notes", "Projects", "Files", "Exports"]
@@ -681,7 +957,6 @@ fn bootstrap_workspace<R: Runtime>(app: AppHandle<R>) -> Result<WorkspaceStatus,
         has_provider: has_provider(&connection)?,
     })
 }
-
 
 const CANVAS_COLS: &str = "id, kind, x, y, w, h, text, color, from_id, to_id, updated_at";
 
@@ -702,19 +977,25 @@ fn map_canvas_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanvasItem> {
 }
 
 fn valid_canvas_kind(kind: &str) -> bool {
-    matches!(kind, "sticky" | "frame" | "task" | "connector" | "stroke" | "shape")
+    matches!(
+        kind,
+        "sticky" | "frame" | "task" | "connector" | "stroke" | "shape"
+    )
 }
 
 #[tauri::command]
-fn list_canvas_items<R: Runtime>(app: AppHandle<R>) -> Result<Vec<CanvasItem>, String> {
+fn list_canvas_items<R: Runtime>(
+    app: AppHandle<R>,
+    canvas_id: Option<i64>,
+) -> Result<Vec<CanvasItem>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
         .prepare(&format!(
-            "SELECT {CANVAS_COLS} FROM canvas_items ORDER BY id ASC"
+            "SELECT {CANVAS_COLS} FROM canvas_items WHERE canvas_id = ?1 ORDER BY id ASC"
         ))
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([], map_canvas_row)
+        .query_map(params![canvas_id.unwrap_or(1)], map_canvas_row)
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
@@ -732,6 +1013,7 @@ fn create_canvas_item<R: Runtime>(
     color: String,
     from_id: Option<i64>,
     to_id: Option<i64>,
+    canvas_id: Option<i64>,
 ) -> Result<CanvasItem, String> {
     if !valid_canvas_kind(&kind) {
         return Err("Unknown canvas item kind".to_string());
@@ -743,8 +1025,8 @@ fn create_canvas_item<R: Runtime>(
     let updated_at = now_unix();
     connection
         .execute(
-            "INSERT INTO canvas_items(kind, x, y, w, h, text, color, from_id, to_id, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![kind, x, y, w, h, text, color, from_id, to_id, updated_at],
+            "INSERT INTO canvas_items(kind, x, y, w, h, text, color, from_id, to_id, updated_at, canvas_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![kind, x, y, w, h, text, color, from_id, to_id, updated_at, canvas_id.unwrap_or(1)],
         )
         .map_err(|error| error.to_string())?;
     let id = connection.last_insert_rowid();
@@ -787,6 +1069,106 @@ fn update_canvas_item<R: Runtime>(
         .map_err(|error| error.to_string())
 }
 
+#[derive(Debug, Serialize)]
+pub struct Canvas {
+    pub id: i64,
+    pub name: String,
+    pub items: i64,
+}
+
+fn clean_canvas_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Canvas name cannot be empty".to_string());
+    }
+    Ok(name.chars().take(80).collect())
+}
+
+#[tauri::command]
+fn list_canvases<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Canvas>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT c.id, c.name, (SELECT COUNT(*) FROM canvas_items i WHERE i.canvas_id = c.id AND i.kind != 'connector')
+             FROM canvases c ORDER BY c.id ASC",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(Canvas {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                items: row.get(2)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_canvas<R: Runtime>(app: AppHandle<R>, name: String) -> Result<Canvas, String> {
+    let name = clean_canvas_name(&name)?;
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "INSERT INTO canvases(name, created_at) VALUES (?1, ?2)",
+            params![name, now_unix()],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(Canvas {
+        id: connection.last_insert_rowid(),
+        name,
+        items: 0,
+    })
+}
+
+#[tauri::command]
+fn rename_canvas<R: Runtime>(
+    app: AppHandle<R>,
+    canvas_id: i64,
+    name: String,
+) -> Result<(), String> {
+    let name = clean_canvas_name(&name)?;
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE canvases SET name = ?1 WHERE id = ?2",
+            params![name, canvas_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Canvas not found".to_string());
+    }
+    Ok(())
+}
+
+/// Menghapus canvas beserta isinya. Canvas pertama tidak bisa dihapus supaya
+/// selalu ada satu canvas.
+#[tauri::command]
+fn delete_canvas<R: Runtime>(app: AppHandle<R>, canvas_id: i64) -> Result<(), String> {
+    if canvas_id == 1 {
+        return Err("The main canvas cannot be deleted".to_string());
+    }
+    let (_, mut connection) = open_workspace_database(&app)?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "DELETE FROM canvas_items WHERE canvas_id = ?1",
+            params![canvas_id],
+        )
+        .map_err(|error| error.to_string())?;
+    let changed = transaction
+        .execute("DELETE FROM canvases WHERE id = ?1", params![canvas_id])
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Canvas not found".to_string());
+    }
+    transaction.commit().map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 fn delete_canvas_item<R: Runtime>(app: AppHandle<R>, item_id: i64) -> Result<(), String> {
     let (_, connection) = open_workspace_database(&app)?;
@@ -801,21 +1183,24 @@ fn delete_canvas_item<R: Runtime>(app: AppHandle<R>, item_id: i64) -> Result<(),
 
 #[tauri::command]
 fn list_notes<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Note>, String> {
-    let (_, connection) = open_workspace_database(&app)?;
+    list_notes_where(&app, "deleted_at IS NULL")
+}
+
+/// Note di Sampah. Tetap tersimpan sampai user menghapus permanen secara eksplisit.
+#[tauri::command]
+fn list_trashed_notes<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Note>, String> {
+    list_notes_where(&app, "deleted_at IS NOT NULL")
+}
+
+fn list_notes_where<R: Runtime>(app: &AppHandle<R>, filter: &str) -> Result<Vec<Note>, String> {
+    let (_, connection) = open_workspace_database(app)?;
     let mut statement = connection
-        .prepare("SELECT id, title, folder, tags, body, updated_at FROM notes ORDER BY updated_at DESC, id DESC")
+        .prepare(&format!(
+            "SELECT {NOTE_COLS} FROM notes WHERE {filter} ORDER BY updated_at DESC, id DESC"
+        ))
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([], |row| {
-            Ok(Note {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                folder: row.get(2)?,
-                tags: row.get(3)?,
-                body: row.get(4)?,
-                updated_at: row.get(5)?,
-            })
-        })
+        .query_map([], map_note_row)
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
@@ -828,6 +1213,7 @@ fn create_note<R: Runtime>(
     folder: String,
     tags: String,
     body: String,
+    parent_id: Option<i64>,
 ) -> Result<Note, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
@@ -841,21 +1227,13 @@ fn create_note<R: Runtime>(
         folder.trim()
     };
     let tags = tags.trim();
-    let updated_at = now_unix();
     connection
         .execute(
-            "INSERT INTO notes(title, folder, tags, body, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![title, folder, tags, body, updated_at],
+            "INSERT INTO notes(title, folder, tags, body, updated_at, parent_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![title, folder, tags, body, now_unix(), parent_id],
         )
         .map_err(|error| error.to_string())?;
-    Ok(Note {
-        id: connection.last_insert_rowid(),
-        title,
-        folder: folder.to_string(),
-        tags: tags.to_string(),
-        body,
-        updated_at,
-    })
+    get_note(&connection, connection.last_insert_rowid())
 }
 
 #[tauri::command]
@@ -877,33 +1255,59 @@ fn update_note<R: Runtime>(
         folder.trim().to_string()
     };
     let tags = tags.trim().to_string();
-    let updated_at = now_unix();
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
         .execute(
             "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
-            params![title, folder, tags, body, updated_at, note_id],
+            params![title, folder, tags, body, now_unix(), note_id],
         )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
         return Err("Note not found".to_string());
     }
-    connection
-        .query_row(
-            "SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id = ?1",
-            params![note_id],
-            |row| {
-                Ok(Note {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    folder: row.get(2)?,
-                    tags: row.get(3)?,
-                    body: row.get(4)?,
-                    updated_at: row.get(5)?,
-                })
-            },
+    get_note(&connection, note_id)
+}
+
+/// Ubah induk dan/atau status favorit tanpa menyentuh isi note.
+#[tauri::command]
+fn set_note_meta<R: Runtime>(
+    app: AppHandle<R>,
+    note_id: i64,
+    parent_id: Option<i64>,
+    favorite: bool,
+) -> Result<Note, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    // Cegah siklus: induk baru tidak boleh note itu sendiri atau turunannya.
+    let mut cursor = parent_id;
+    let mut depth = 0;
+    while let Some(current) = cursor {
+        if current == note_id {
+            return Err("A note cannot be nested inside itself".to_string());
+        }
+        depth += 1;
+        if depth > 64 {
+            return Err("Note nesting is too deep".to_string());
+        }
+        cursor = connection
+            .query_row(
+                "SELECT parent_id FROM notes WHERE id = ?1",
+                params![current],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Parent note not found".to_string())?;
+    }
+    let changed = connection
+        .execute(
+            "UPDATE notes SET parent_id = ?1, favorite = ?2 WHERE id = ?3",
+            params![parent_id, favorite as i64, note_id],
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    get_note(&connection, note_id)
 }
 
 #[tauri::command]
@@ -915,22 +1319,7 @@ fn archive_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, Str
             params![now_unix(), note_id],
         )
         .map_err(|error| error.to_string())?;
-    connection
-        .query_row(
-            "SELECT id, title, folder, tags, body, updated_at FROM notes WHERE id = ?1",
-            params![note_id],
-            |row| {
-                Ok(Note {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    folder: row.get(2)?,
-                    tags: row.get(3)?,
-                    body: row.get(4)?,
-                    updated_at: row.get(5)?,
-                })
-            },
-        )
-        .map_err(|error| error.to_string())
+    get_note(&connection, note_id)
 }
 
 #[tauri::command]
@@ -946,15 +1335,15 @@ fn convert_note_to_task<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<T
         .map_err(|error| error.to_string())?
     {
         return connection
-            .query_row(
-                &task_select("id = ?1"),
-                params![existing],
-                map_task_row,
-            )
+            .query_row(&task_select("id = ?1"), params![existing], map_task_row)
             .map_err(|error| error.to_string());
     }
     let (title, body): (String, String) = connection
-        .query_row("SELECT title, body FROM notes WHERE id = ?1", params![note_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_row(
+            "SELECT title, body FROM notes WHERE id = ?1",
+            params![note_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .map_err(|error| error.to_string())?;
     let now = now_unix();
     connection
@@ -966,15 +1355,70 @@ fn convert_note_to_task<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<T
         .map_err(|error| error.to_string())
 }
 
+/// Memindahkan note ke Sampah. Isi note tidak dihapus; lihat `purge_note`.
 #[tauri::command]
 fn delete_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
-        .execute("DELETE FROM notes WHERE id = ?1", params![note_id])
+        .execute(
+            "UPDATE notes SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![now_unix(), note_id],
+        )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
         return Err("Note not found".to_string());
     }
+    Ok(())
+}
+
+#[tauri::command]
+fn restore_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE notes SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2",
+            params![now_unix(), note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    get_note(&connection, note_id)
+}
+
+/// Hapus permanen. Hanya berlaku untuk note yang sudah ada di Sampah.
+#[tauri::command]
+fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
+    let (_, mut connection) = open_workspace_database(&app)?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let trashed: bool = transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL)",
+            params![note_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if !trashed {
+        return Err("Only notes in the trash can be deleted permanently".to_string());
+    }
+    transaction
+        .execute(
+            "UPDATE notes SET parent_id = NULL WHERE parent_id = ?1",
+            params![note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    let changed = transaction
+        .execute(
+            "DELETE FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL",
+            params![note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Only notes in the trash can be deleted permanently".to_string());
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -1000,7 +1444,11 @@ fn list_projects<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Project>, String> 
 }
 
 #[tauri::command]
-fn create_project<R: Runtime>(app: AppHandle<R>, name: String, description: String) -> Result<Project, String> {
+fn create_project<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    description: String,
+) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("A project needs a name".to_string());
@@ -1095,7 +1543,10 @@ fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Pro
 fn list_tasks<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Task>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
-        .prepare(&format!("{} ORDER BY updated_at DESC, id DESC", task_select("")))
+        .prepare(&format!(
+            "{} ORDER BY updated_at DESC, id DESC",
+            task_select("")
+        ))
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], map_task_row)
@@ -1195,7 +1646,11 @@ fn transition_allowed(current: &str, next: &str) -> bool {
 }
 
 #[tauri::command]
-fn set_task_status<R: Runtime>(app: AppHandle<R>, task_id: i64, next_status: String) -> Result<Task, String> {
+fn set_task_status<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    next_status: String,
+) -> Result<Task, String> {
     let next_status = next_status.trim().to_string();
     let (_, connection) = open_workspace_database(&app)?;
     let current_status: String = connection
@@ -1229,16 +1684,16 @@ fn set_task_status<R: Runtime>(app: AppHandle<R>, task_id: i64, next_status: Str
         )
         .map_err(|error| error.to_string())?;
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn set_task_sprint<R: Runtime>(app: AppHandle<R>, task_id: i64, sprint_id: Option<i64>) -> Result<Task, String> {
+fn set_task_sprint<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    sprint_id: Option<i64>,
+) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     if let Some(sprint_id) = sprint_id {
         let exists: bool = connection
@@ -1262,16 +1717,19 @@ fn set_task_sprint<R: Runtime>(app: AppHandle<R>, task_id: i64, sprint_id: Optio
         return Err("Task not found".to_string());
     }
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn triage_task<R: Runtime>(app: AppHandle<R>, task_id: i64, project_id: Option<i64>, sprint_id: Option<i64>, owner: Option<String>, due_date: Option<i64>) -> Result<Task, String> {
+fn triage_task<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+    owner: Option<String>,
+    due_date: Option<i64>,
+) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
@@ -1292,11 +1750,7 @@ fn archive_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
         )
         .map_err(|error| error.to_string())?;
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
@@ -1310,11 +1764,7 @@ fn dismiss_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
         )
         .map_err(|error| error.to_string())?;
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
@@ -1328,11 +1778,7 @@ fn restore_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
         )
         .map_err(|error| error.to_string())?;
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
@@ -1340,7 +1786,7 @@ fn restore_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
 fn list_sprints<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Sprint>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
-        .prepare("SELECT id, project_id, name, goal, status, updated_at FROM sprints ORDER BY updated_at DESC, id DESC")
+        .prepare("SELECT id, project_id, name, goal, status, updated_at, starts_at, ends_at FROM sprints ORDER BY updated_at DESC, id DESC")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| {
@@ -1351,11 +1797,120 @@ fn list_sprints<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Sprint>, String> {
                 goal: row.get(3)?,
                 status: row.get(4)?,
                 updated_at: row.get(5)?,
+                starts_at: row.get(6)?,
+                ends_at: row.get(7)?,
             })
         })
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_sprint_dates<R: Runtime>(
+    app: AppHandle<R>,
+    sprint_id: i64,
+    starts_at: Option<i64>,
+    ends_at: Option<i64>,
+) -> Result<Sprint, String> {
+    if let (Some(start), Some(end)) = (starts_at, ends_at) {
+        if end < start {
+            return Err("Sprint end must not be before its start".to_string());
+        }
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE sprints SET starts_at = ?1, ends_at = ?2, updated_at = ?3 WHERE id = ?4",
+            params![starts_at, ends_at, now_unix(), sprint_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Sprint not found".to_string());
+    }
+    connection
+        .query_row(
+            "SELECT id, project_id, name, goal, status, updated_at, starts_at, ends_at FROM sprints WHERE id = ?1",
+            params![sprint_id],
+            |row| {
+                Ok(Sprint {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    name: row.get(2)?,
+                    goal: row.get(3)?,
+                    status: row.get(4)?,
+                    updated_at: row.get(5)?,
+                    starts_at: row.get(6)?,
+                    ends_at: row.get(7)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_focus_sessions<R: Runtime>(app: AppHandle<R>) -> Result<Vec<FocusSession>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare("SELECT id, task_id, started_at, seconds FROM focus_sessions ORDER BY started_at DESC, id DESC LIMIT 2000")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(FocusSession {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                started_at: row.get(2)?,
+                seconds: row.get(3)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn add_focus_session<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: Option<i64>,
+    started_at: i64,
+    seconds: i64,
+) -> Result<FocusSession, String> {
+    if seconds <= 0 || seconds > 24 * 3600 {
+        return Err("Focus session length is out of range".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    // Jendela utama dan notch sama-sama menjalankan timer; sesi yang sama
+    // (started_at identik) hanya dicatat sekali.
+    let existing = connection
+        .query_row(
+            "SELECT id, task_id, started_at, seconds FROM focus_sessions WHERE started_at = ?1",
+            params![started_at],
+            |row| {
+                Ok(FocusSession {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    started_at: row.get(2)?,
+                    seconds: row.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    if let Some(session) = existing {
+        return Ok(session);
+    }
+    connection
+        .execute(
+            "INSERT INTO focus_sessions(task_id, started_at, seconds) VALUES (?1, ?2, ?3)",
+            params![task_id, started_at, seconds],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(FocusSession {
+        id: connection.last_insert_rowid(),
+        task_id,
+        started_at,
+        seconds,
+    })
 }
 
 #[tauri::command]
@@ -1385,6 +1940,8 @@ fn create_sprint<R: Runtime>(
         goal,
         status: "planned".to_string(),
         updated_at,
+        starts_at: None,
+        ends_at: None,
     })
 }
 
@@ -1618,7 +2175,9 @@ fn import_file_bytes<R: Runtime>(
 }
 
 #[tauri::command]
-fn get_provider_settings<R: Runtime>(app: AppHandle<R>) -> Result<Option<ProviderSettings>, String> {
+fn get_provider_settings<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Option<ProviderSettings>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let Some(kind) = read_setting(&connection, "provider.kind")? else {
         return Ok(None);
@@ -1667,7 +2226,10 @@ fn save_provider_settings<R: Runtime>(
 }
 
 #[tauri::command]
-fn search_workspace<R: Runtime>(app: AppHandle<R>, query: String) -> Result<Vec<SearchHit>, String> {
+fn search_workspace<R: Runtime>(
+    app: AppHandle<R>,
+    query: String,
+) -> Result<Vec<SearchHit>, String> {
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
@@ -1676,7 +2238,7 @@ fn search_workspace<R: Runtime>(app: AppHandle<R>, query: String) -> Result<Vec<
     let (_, connection) = open_workspace_database(&app)?;
     let mut hits = Vec::new();
     let mut notes = connection
-        .prepare("SELECT id, title, substr(body, 1, 180) FROM notes WHERE title LIKE ?1 OR body LIKE ?1 OR tags LIKE ?1 ORDER BY updated_at DESC LIMIT 20")
+        .prepare("SELECT id, title, substr(body, 1, 180) FROM notes WHERE deleted_at IS NULL AND (title LIKE ?1 OR body LIKE ?1 OR tags LIKE ?1) ORDER BY updated_at DESC LIMIT 20")
         .map_err(|error| error.to_string())?;
     let note_rows = notes
         .query_map(params![pattern.as_str()], |row| {
@@ -1782,12 +2344,23 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         create_canvas_item,
         update_canvas_item,
         delete_canvas_item,
+        list_canvases,
+        create_canvas,
+        rename_canvas,
+        delete_canvas,
         list_notes,
         create_note,
         update_note,
         archive_note,
         convert_note_to_task,
         delete_note,
+        list_trashed_notes,
+        set_note_meta,
+        restore_note,
+        purge_note,
+        set_sprint_dates,
+        list_focus_sessions,
+        add_focus_session,
         list_projects,
         create_project,
         update_project,
@@ -1811,6 +2384,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         open_workspace_folder,
         export_workspace_backup,
         export_workspace_copy,
+        move_workspace,
         check_workspace_integrity,
         restore_workspace_backup,
         get_provider_settings,
@@ -1830,6 +2404,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     app_builder(tauri::Builder::default())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             create_notch_window(app.handle())?;
             Ok(())
@@ -1845,10 +2420,34 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     let window = app
         .get_webview_window("notch")
         .ok_or_else(|| "Notch window tidak ditemukan".to_string())?;
+    // GTK mengunci ukuran jendela non-resizable lewat min=max dan menerapkan
+    // resize secara asinkron, jadi di Linux jendela dibiarkan resizable dan
+    // ukurannya dipaku lewat batas min/max.
+    #[cfg(target_os = "linux")]
+    {
+        let size = tauri::LogicalSize::new(width, height);
+        window
+            .set_resizable(true)
+            .map_err(|error| error.to_string())?;
+        window
+            .set_min_size(Some(tauri::LogicalSize::new(1.0, 1.0)))
+            .map_err(|error| error.to_string())?;
+        window
+            .set_max_size(Some(size))
+            .map_err(|error| error.to_string())?;
+        window.set_size(size).map_err(|error| error.to_string())?;
+        window
+            .set_min_size(Some(size))
+            .map_err(|error| error.to_string())?;
+    }
+    #[cfg(not(target_os = "linux"))]
     window
         .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|error| error.to_string())?;
-    if let Some(monitor) = window.current_monitor().map_err(|error| error.to_string())? {
+    if let Some(monitor) = window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+    {
         let scale = monitor.scale_factor();
         let physical_width = (width * scale).round() as i32;
         let monitor_size = monitor.size();

@@ -1,0 +1,13 @@
+{
+  "lang": "en",
+  "default": "sentence",
+  "names": [
+    "Vestra", "Vestra PM", "Notch", "Dynamic Island", "Glass Island",
+    "Home", "Inbox", "Today", "Assistant", "Projects", "Tasks", "Scrum",
+    "Calendar", "Timeline", "Canvas", "Focus", "Files", "Templates",
+    "Discover", "Archive", "Trash", "Settings", "Pages", "Favorites",
+    "Notes", "Agenda", "Media", "Capture", "Reminders", "System",
+    "Ollama", "SQLite", "LRCLIB", "Indonesia", "English"
+  ],
+  "ignore": ["src/renderer/lib/i18n-id.ts", "design/**", "legacy/**", "tests/**"]
+}
