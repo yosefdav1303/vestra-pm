@@ -64,3 +64,14 @@ fn file_names_drop_characters_windows_rejects() {
     assert_eq!(file_name("  ...  "), "Document");
     assert_eq!(file_name("Laporan."), "Laporan");
 }
+
+#[test]
+fn a_year_at_the_start_of_a_paragraph_is_not_a_list_number() {
+    let xml = document_xml(
+        "",
+        "2026. Tahun anggaran baru\n1. satu\n2. dua\n7. bukan lanjutan",
+    );
+    assert!(xml.contains("2026. Tahun anggaran baru"));
+    assert!(xml.contains("1.\tsatu") || xml.contains("1.</w:t>"));
+    assert!(xml.contains("7. bukan lanjutan"));
+}

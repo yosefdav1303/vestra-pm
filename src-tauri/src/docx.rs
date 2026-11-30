@@ -198,8 +198,10 @@ pub fn document_xml(title: &str, body: &str) -> String {
             continue;
         }
         index += 1;
+        // "1. " memulai daftar dan "2. ", "3. " melanjutkannya; angka lain
+        // di awal paragraf ("2026. ") tetap teks biasa seperti di editor.
         let ordered = trimmed.split_once(". ").filter(|(digits, _)| {
-            !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit())
+            *digits == "1" || (number > 0 && digits.parse::<u32>().ok() == Some(number + 1))
         });
         if let Some((_, text)) = ordered {
             number += 1;
