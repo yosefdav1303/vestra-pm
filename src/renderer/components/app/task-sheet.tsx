@@ -226,15 +226,15 @@ export function TaskSheet({
   };
 
   const fieldLabel =
-    "mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground";
+    "mb-1 block text-[11px] font-semibold text-muted-foreground";
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-6 backdrop-blur-[2px]">
       {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: backdrop visual, Esc ditangani window listener */}
       <div className="absolute inset-0" onClick={onClose} />
       <aside
         ref={asideRef}
-        className="relative flex h-full w-full max-w-[430px] flex-col border-l border-border bg-card shadow-2xl"
+        className="relative flex max-h-full w-full max-w-[560px] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
       >
         {/* Sentinel awal: Shift+Tab dari elemen pertama mendarat di sini lalu dilempar ke elemen terakhir. */}
         <button
@@ -283,7 +283,7 @@ export function TaskSheet({
         </div>
 
         <div className="grid flex-1 content-start gap-3.5 overflow-y-auto px-4 py-3.5">
-          <div>
+          <div className="order-last">
             <span className={fieldLabel}>{t("Description")}</span>
             <Textarea
               value={draft.description}
@@ -454,6 +454,13 @@ export function TaskSheet({
             <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
               Esc
             </kbd>
+            <Button
+              size="sm"
+              className="h-7 px-3 text-[11.5px]"
+              onClick={onClose}
+            >
+              {t("Done")}
+            </Button>
             {updateTask.isPending ? (
               <Loader2 className="size-3 animate-spin text-muted-foreground" />
             ) : null}
