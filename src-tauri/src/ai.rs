@@ -276,7 +276,8 @@ pub async fn ai_ask(
     prompt: String,
 ) -> Result<String, String> {
     known(&provider)?;
-    let model = model.trim().to_string();
+    // Gemini menampilkan nama model sebagai "models/<nama>".
+    let model = model.trim().trim_start_matches("models/").to_string();
     if !model
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || "-._:/".contains(c))
