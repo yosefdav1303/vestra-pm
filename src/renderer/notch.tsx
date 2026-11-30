@@ -903,7 +903,9 @@ function NotchApp() {
                     <div className="row np-foot">
                       <span className="bt sp" style={{ height: 24 }}>
                         <Headphones />
-                        {system.audio_device ?? t("Active device")}
+                        <span className="trunc">
+                          {system.audio_device ?? t("Active device")}
+                        </span>
                       </span>
                     </div>
                   ) : null}
@@ -1295,6 +1297,8 @@ function NotchApp() {
               <small className="trunc" style={{ color: "#fff" }}>
                 {pill.text}
               </small>
+              {/* Penyeimbang lebar ikon supaya lirik tepat di tengah pil. */}
+              <span className="eq-pad" />
             </>
           ) : (
             <>
