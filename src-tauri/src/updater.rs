@@ -5,6 +5,7 @@
 //! dijalankan.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -106,13 +107,24 @@ fn installer(release: &Release) -> Option<&ReleaseAsset> {
     })
 }
 
+/// Installer .exe memasang per pengguna di %LOCALAPPDATA%. Pemasangan MSI
+/// (Program Files, semua pengguna) tidak diganti dari sini.
+fn per_user_install() -> bool {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return false;
+    };
+    std::env::current_exe()
+        .map(|exe| exe.starts_with(PathBuf::from(local)))
+        .unwrap_or(false)
+}
+
 fn describe(release: &Release, current: &str) -> UpdateInfo {
     let asset = installer(release);
     UpdateInfo {
         current: current.to_string(),
         latest: release.tag_name.trim_start_matches(['v', 'V']).to_string(),
         available: is_newer(&release.tag_name, current),
-        installable: cfg!(windows) && asset.is_some(),
+        installable: cfg!(windows) && asset.is_some() && per_user_install(),
         notes: release.body.clone().unwrap_or_default(),
         page: release.html_url.clone(),
         size: asset.map(|asset| asset.size).unwrap_or(0),
@@ -123,6 +135,16 @@ fn describe(release: &Release, current: &str) -> UpdateInfo {
 pub async fn check_update<R: Runtime>(app: AppHandle<R>) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();
     Ok(describe(&latest_release().await?, &current))
+}
+
+/// SHA-256 installer yang lolos verifikasi; dicek lagi sebelum dijalankan.
+static VERIFIED: Mutex<Option<String>> = Mutex::new(None);
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn update_dir() -> PathBuf {
@@ -136,10 +158,7 @@ pub(crate) fn verify_download(bytes: &[u8], size: u64, digest: Option<&str>) -> 
     let expected = digest
         .and_then(|digest| digest.strip_prefix("sha256:"))
         .ok_or_else(|| "The release has no checksum, so it was not installed.".to_string())?;
-    let actual = Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let actual = sha256_hex(bytes);
     if !actual.eq_ignore_ascii_case(expected) {
         return Err("The download does not match the release checksum.".to_string());
     }
@@ -154,6 +173,11 @@ pub async fn download_update<R: Runtime>(app: AppHandle<R>) -> Result<String, St
     let release = latest_release().await?;
     if !is_newer(&release.tag_name, &current) {
         return Err("Vestra is already up to date.".to_string());
+    }
+    if !per_user_install() {
+        return Err(
+            "This install is shared by all users. Update it from the download page.".to_string(),
+        );
     }
     let asset =
         installer(&release).ok_or_else(|| "This release has no Windows installer.".to_string())?;
@@ -172,6 +196,7 @@ pub async fn download_update<R: Runtime>(app: AppHandle<R>) -> Result<String, St
     let folder = update_dir();
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
     std::fs::write(folder.join("Vestra-setup.exe"), &bytes).map_err(|error| error.to_string())?;
+    *VERIFIED.lock().map_err(|error| error.to_string())? = Some(sha256_hex(&bytes));
     Ok(release.tag_name.trim_start_matches(['v', 'V']).to_string())
 }
 
@@ -181,8 +206,14 @@ pub async fn download_update<R: Runtime>(app: AppHandle<R>) -> Result<String, St
 #[tauri::command]
 pub fn launch_update<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     let installer = update_dir().join("Vestra-setup.exe");
-    if !installer.is_file() {
-        return Err("Download the update first.".to_string());
+    let expected = VERIFIED
+        .lock()
+        .map_err(|error| error.to_string())?
+        .clone()
+        .ok_or_else(|| "Download the update first.".to_string())?;
+    let bytes = std::fs::read(&installer).map_err(|_| "Download the update first.".to_string())?;
+    if sha256_hex(&bytes) != expected {
+        return Err("The downloaded installer changed. Download it again.".to_string());
     }
     #[cfg(windows)]
     {

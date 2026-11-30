@@ -880,4 +880,6 @@ export const ID: Record<string, string> = {
   "What's new": "Yang baru",
   "Vestra {0} is available": "Vestra {0} tersedia",
   "View update": "Lihat update",
+  "Update downloaded. Open Settings → Updates to install it.":
+    "Update sudah diunduh. Buka Settings → Updates untuk memasangnya.",
 };

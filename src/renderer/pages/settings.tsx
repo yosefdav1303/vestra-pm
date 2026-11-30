@@ -216,6 +216,14 @@ export function SettingsPage() {
   }, []);
   const [autoUpdate, setAutoUpdateState] = useState(autoUpdateEnabled);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const lookForUpdate = async () => {
     setBusy("update-check");
     setUpdateError("");
@@ -240,6 +248,12 @@ export function SettingsPage() {
     setUpdateError("");
     try {
       await downloadUpdate();
+      // Pengguna pindah halaman selama unduhan: jangan tutup aplikasi di
+      // tengah pekerjaannya.
+      if (!mounted.current) {
+        toast(t("Update downloaded. Open Settings → Updates to install it."));
+        return;
+      }
       await launchUpdate();
     } catch (error) {
       setUpdateError(error instanceof Error ? error.message : String(error));
