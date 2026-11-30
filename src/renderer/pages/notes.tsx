@@ -374,7 +374,9 @@ export function NotesPage() {
   const createDraft = async (note: Note): Promise<Note | null> => {
     if (createdDrafts.current.has(note)) return null;
     createdDrafts.current.add(note);
-    const body = note.body.trim();
+    // Hanya baris kosong di tepi yang dibuang: spasi di ujung baris adalah
+    // bagian dari blok (mis. bullet kosong "- ").
+    const body = note.body.trim() ? note.body.replace(/^\n+|\n+$/g, "") : "";
     // Judul tidak wajib: ambil baris pertama isi note bila kosong — backend
     // menolak judul kosong, dan pengguna tidak seharusnya menemui tombol mati.
     const title =
