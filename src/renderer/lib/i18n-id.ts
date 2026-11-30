@@ -792,4 +792,11 @@ export const ID: Record<string, string> = {
   "Snooze {0}": "Tunda {0}",
   "+10 min": "+10 mnt",
   "Note restored to Inbox": "Note dipulihkan ke Inbox",
+  "When the cursor comes near": "Saat kursor mendekat",
+  "The notch stays visible and moves out of the way so it never covers browser tabs. Touch the very top edge of the screen to open it.":
+    "Notch tetap tampil dan menyingkir supaya tidak menutupi tab browser. Sentuhkan kursor ke tepi paling atas layar untuk membukanya.",
+  "The notch stays visible and opens as soon as you hover it.":
+    "Notch tetap tampil dan langsung terbuka saat disentuh kursor.",
+  "Step aside": "Menyingkir",
+  "Open on hover": "Buka saat disentuh",
 };

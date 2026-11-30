@@ -54,11 +54,12 @@ describe("parseNotchSettings", () => {
     expect(parseNotchSettings("{x")).toEqual(DEFAULT_NOTCH_SETTINGS);
     expect(
       parseNotchSettings('{"style":"glass","autoHide":false}'),
-    ).toMatchObject({ style: "glass", autoHide: false });
+    ).toMatchObject({ style: "glass", behavior: "always" });
     expect(parseNotchSettings('{"style":"neon"}')).toMatchObject({
       style: "bar",
-      autoHide: true,
+      behavior: "dodge",
     });
+    expect(parseNotchSettings('{"behavior":"hide"}').behavior).toBe("hide");
     expect(parseNotchSettings('{"defaultTab":42}').defaultTab).toBe(0);
     expect(
       parseNotchSettings('{"defaultTab":5,"pillLyrics":false}'),

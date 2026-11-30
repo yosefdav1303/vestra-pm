@@ -20,9 +20,16 @@ export type NotchSettings = {
   pillLyrics: boolean;
   /** Bentuk notch: menempel di tepi atas, pulau melayang, atau pulau kaca. */
   style: NotchStyle;
-  /** Saat idle notch menyusut ke tepi atas sampai kursor menyentuhnya. */
-  autoHide: boolean;
+  behavior: NotchBehavior;
 };
+
+/**
+ * dodge: selalu tampil, menyingkir saat kursor mendekat supaya tidak menutupi
+ * aplikasi di bawahnya; panel dibuka dari tepi paling atas layar.
+ * hide: menyusut saat idle. always: selalu tampil, hover membuka panel.
+ */
+export const NOTCH_BEHAVIORS = ["dodge", "hide", "always"] as const;
+export type NotchBehavior = (typeof NOTCH_BEHAVIORS)[number];
 
 export const NOTCH_STYLES = ["bar", "island", "glass"] as const;
 export type NotchStyle = (typeof NOTCH_STYLES)[number];
@@ -36,13 +43,15 @@ export const DEFAULT_NOTCH_SETTINGS: NotchSettings = {
   pillAgenda: true,
   pillLyrics: true,
   style: "bar",
-  autoHide: true,
+  behavior: "dodge",
 };
 
 export function parseNotchSettings(raw: string | null): NotchSettings {
   if (!raw) return { ...DEFAULT_NOTCH_SETTINGS };
   try {
-    const value = JSON.parse(raw) as Partial<NotchSettings>;
+    const value = JSON.parse(raw) as Partial<NotchSettings> & {
+      autoHide?: unknown;
+    };
     const flag = (input: unknown, fallback: boolean) =>
       typeof input === "boolean" ? input : fallback;
     const tab = value.defaultTab;
@@ -61,7 +70,12 @@ export function parseNotchSettings(raw: string | null): NotchSettings {
       style: NOTCH_STYLES.includes(value.style as NotchStyle)
         ? (value.style as NotchStyle)
         : "bar",
-      autoHide: flag(value.autoHide, true),
+      behavior: NOTCH_BEHAVIORS.includes(value.behavior as NotchBehavior)
+        ? (value.behavior as NotchBehavior)
+        : // Setelan lama: auto-hide dimatikan berarti notch selalu tampil.
+          value.autoHide === false
+          ? "always"
+          : "dodge",
     };
   } catch {
     return { ...DEFAULT_NOTCH_SETTINGS };

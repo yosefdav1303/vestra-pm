@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { cursorPosition } from "@tauri-apps/api/window";
 import {
   AppWindow,
   ArrowUpRight,
@@ -110,6 +111,8 @@ const CAPTURE_TYPES = [
 export const TUCKED_NOTCH = { width: 148, height: 6 } as const;
 const ISLAND_GAP = 8;
 const TUCK_DELAY_MS = 2500;
+const DODGE_MARGIN = 12;
+const TOP_EDGE_PX = 3;
 
 export function collapsedNotchSize(hasLyrics: boolean) {
   return hasLyrics ? LYRIC_NOTCH : COLLAPSED_NOTCH;
@@ -321,8 +324,34 @@ function NotchApp() {
   // Auto-hide: saat idle dan tidak disentuh, notch menyusut jadi garis tipis.
   const [hovered, setHovered] = useState(false);
   const [tucked, setTucked] = useState(false);
+  // Mode dodge: pil menyingkir selama kursor berada di areanya.
+  const [dodged, setDodged] = useState(false);
+  useEffect(() => {
+    if (!dodged) return;
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      cursorPosition()
+        .then((cursor) => {
+          const scale = window.devicePixelRatio || 1;
+          const x = cursor.x / scale - (window.screenX + window.innerWidth / 2);
+          const y = cursor.y / scale - window.screenY;
+          const inside =
+            Math.abs(x) <= pillWidth / 2 + DODGE_MARGIN &&
+            y <= COLLAPSED_NOTCH.height + gap + DODGE_MARGIN;
+          if (!inside) setDodged(false);
+        })
+        .catch(() => {
+          // Posisi kursor tidak tersedia: muncul lagi setelah jeda singkat.
+          if (Date.now() - started > 1500) setDodged(false);
+        });
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [dodged, pillWidth, gap]);
+  useEffect(() => {
+    if (settings.behavior !== "dodge") setDodged(false);
+  }, [settings.behavior]);
   const canTuck =
-    settings.autoHide &&
+    settings.behavior === "hide" &&
     pill.kind === "idle" &&
     !expanded &&
     !hovered &&
@@ -348,21 +377,21 @@ function NotchApp() {
   }, []);
   // Setelah pil muncul kembali, kursor yang tetap diam di atasnya membuka panel.
   useEffect(() => {
-    if (!hovered || tucked || expanded) return;
+    if (!hovered || tucked || expanded || settings.behavior !== "hide") return;
     const timer = window.setTimeout(() => setExpanded(true), 350);
     return () => window.clearTimeout(timer);
-  }, [hovered, tucked, expanded]);
+  }, [hovered, tucked, expanded, settings.behavior]);
   useEffect(() => {
     const size = expanded
       ? { width: EXPANDED_NOTCH.width, height: EXPANDED_NOTCH.height + gap }
-      : tucked
+      : tucked || dodged
         ? TUCKED_NOTCH
         : { width: pillWidth, height: COLLAPSED_NOTCH.height + gap };
     void invoke("resize_notch", {
       width: size.width,
       height: size.height,
     }).catch(() => undefined);
-  }, [expanded, pillWidth, gap, tucked]);
+  }, [expanded, pillWidth, gap, tucked, dodged]);
 
   useEffect(() => {
     const value = term.trim();
@@ -582,10 +611,21 @@ function NotchApp() {
         "notch-shell",
         `notch-shell--${settings.style}`,
         expanded && "notch-shell--open",
-        tucked && "notch-shell--tucked",
+        (tucked || dodged) && "notch-shell--tucked",
       )}
-      onMouseEnter={() => {
+      onMouseEnter={(event) => {
         setHovered(true);
+        if (settings.behavior === "dodge") {
+          // Kursor di tepi paling atas layar membuka panel; dari arah lain pil
+          // menyingkir supaya klik sampai ke aplikasi di bawahnya.
+          if (dodged || event.clientY <= TOP_EDGE_PX) {
+            setDodged(false);
+            setExpanded(true);
+          } else if (!expanded) {
+            setDodged(true);
+          }
+          return;
+        }
         // Dari keadaan tersembunyi, sentuhan pertama hanya memunculkan pil.
         if (tucked) setTucked(false);
         else setExpanded(true);
@@ -595,12 +635,15 @@ function NotchApp() {
         setExpanded(false);
       }}
     >
-      {tucked ? (
+      {tucked || dodged ? (
         <button
           type="button"
           className="notch-handle"
           aria-label={t("Show notch")}
-          onClick={() => setTucked(false)}
+          onClick={() => {
+            setTucked(false);
+            setDodged(false);
+          }}
         />
       ) : null}
       {expanded ? (
@@ -1305,7 +1348,7 @@ function NotchApp() {
         <button
           type="button"
           className="pill notch-pill"
-          hidden={tucked}
+          hidden={tucked || dodged}
           data-pill={pill.kind}
           title={pill.kind === "idle" ? t("Open notch") : pill.text}
           onClick={() => setExpanded(true)}

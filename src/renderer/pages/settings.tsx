@@ -333,16 +333,40 @@ export function SettingsPage() {
                 </span>
               </SetRow>
               <SetRow
-                title={t("Hide when idle")}
-                note={t(
-                  "With nothing to show, the notch tucks into the top edge. Move the cursor to the top center to bring it back.",
-                )}
+                title={t("When the cursor comes near")}
+                note={
+                  notch.behavior === "dodge"
+                    ? t(
+                        "The notch stays visible and moves out of the way so it never covers browser tabs. Touch the very top edge of the screen to open it.",
+                      )
+                    : notch.behavior === "hide"
+                      ? t(
+                          "With nothing to show, the notch tucks into the top edge. Move the cursor to the top center to bring it back.",
+                        )
+                      : t(
+                          "The notch stays visible and opens as soon as you hover it.",
+                        )
+                }
               >
-                <Switch
-                  on={notch.autoHide}
-                  label={t("Hide the notch when idle")}
-                  onChange={(value) => updateNotch({ autoHide: value })}
-                />
+                <span className="row" style={{ gap: 6 }}>
+                  {(
+                    [
+                      ["dodge", t("Step aside")],
+                      ["hide", t("Hide when idle")],
+                      ["always", t("Open on hover")],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn("chip sq", notch.behavior === id && "pick")}
+                      aria-pressed={notch.behavior === id}
+                      onClick={() => updateNotch({ behavior: id })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
               </SetRow>
               <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
                 {t("Panel tabs — pick the one that opens first")}
