@@ -906,12 +906,15 @@ fn pick_paths<R: Runtime>(app: &AppHandle<R>, folder: bool) -> Vec<PathBuf> {
 const MAX_FOLDER_FILES: usize = 2000;
 
 /// Semua file di dalam `dir` (rekursif), tanpa mengikuti symlink.
-fn walk_files(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
+fn walk_files(dir: &Path, found: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in fs::read_dir(dir).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         let kind = entry.file_type().map_err(|error| error.to_string())?;
         if kind.is_dir() {
-            walk_files(&entry.path(), found)?;
+            if dirs.len() < MAX_FOLDER_FILES {
+                dirs.push(entry.path());
+            }
+            walk_files(&entry.path(), found, dirs)?;
         } else if kind.is_file() {
             found.push(entry.path());
             if found.len() > MAX_FOLDER_FILES {
@@ -968,7 +971,8 @@ async fn add_folder<R: Runtime>(
         return Err("This folder is already inside the Vestra workspace".to_string());
     }
     let mut sources = Vec::new();
-    walk_files(&source, &mut sources)?;
+    let mut dirs = Vec::new();
+    walk_files(&source, &mut sources, &mut dirs)?;
     let base = workspace_file_folder(&folder);
     let name = source
         .file_name()
@@ -986,6 +990,14 @@ async fn add_folder<R: Runtime>(
         project_id,
         sprint_id,
     };
+    // Subfolder kosong ikut dibuat supaya susunan foldernya utuh.
+    for dir in &dirs {
+        if let Ok(inner) = dir.strip_prefix(&source) {
+            let inner = inner.to_string_lossy().replace('\\', "/");
+            let target = workspace_file_folder(&format!("{top_relative}/{inner}"));
+            fs::create_dir_all(root.join(target)).map_err(|error| error.to_string())?;
+        }
+    }
     let mut added = Vec::new();
     for file in &sources {
         let inner = file
