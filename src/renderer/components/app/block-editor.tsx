@@ -754,7 +754,12 @@ export function BlockEditor({
                     const end = input.selectionEnd ?? editText.length;
                     const before = editText.slice(0, start);
                     const after = editText.slice(end);
-                    const lines = normalizeOrdered(pasted.split(/\r?\n/));
+                    const pastedLines = pasted.split(/\r?\n/);
+                    // Di blok kode, angka di awal baris adalah isi kode.
+                    const lines =
+                      committedRef.current[index]?.type === "code"
+                        ? pastedLines
+                        : normalizeOrdered(pastedLines);
                     const next = applyEdit(index, before + lines[0]);
                     // Parse dari baris MENTAH: baris terakhir digabung dengan
                     // sisa teks SEBELUM di-parse. Versi lama me-parse ulang teks

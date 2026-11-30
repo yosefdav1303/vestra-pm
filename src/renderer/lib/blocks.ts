@@ -317,7 +317,7 @@ export function importMarkdown(
       continue;
     }
     // Paragraf lanjutan yang menjorok masih bagian dari butir di atasnya.
-    if (!/^\s/.test(raw)) widths = [];
+    if (!/^( {2,}|\t)/.test(raw)) widths = [];
     // Heading 4–6 tidak ada di Vestra: jadikan heading 3.
     out.push(line.replace(/^#{4,6} /, "### "));
   }
