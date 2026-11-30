@@ -1819,6 +1819,12 @@ html .stage {
     z-index: 40;
     width: 300px;
     padding: 6px;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+  .be-slash.up {
+    top: auto;
+    bottom: 30px;
   }
   .be-slash .mi {
     width: 100%;

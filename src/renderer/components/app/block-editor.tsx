@@ -252,6 +252,7 @@ export function BlockEditor({
   const [editText, setEditText] = useState("");
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [slashUp, setSlashUp] = useState(false);
   const [menuFor, setMenuFor] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
   const inputRefs = useRef(new Map<number, HTMLInputElement>());
@@ -369,6 +370,9 @@ export function BlockEditor({
     if (raw.startsWith("/") && committedRef.current[index]?.type !== "code") {
       setSlashQuery(raw.slice(1));
       setSlashIndex(0);
+      // Dekat tepi bawah jendela, menu dibuka ke atas agar tidak terpotong.
+      const box = inputRefs.current.get(index)?.getBoundingClientRect();
+      setSlashUp(box ? window.innerHeight - box.bottom < 340 : false);
     } else {
       setSlashQuery(null);
     }
@@ -911,6 +915,25 @@ export function BlockEditor({
                     if (event.key === "Enter") {
                       event.preventDefault();
                       insertAfter(index);
+                    } else if (
+                      event.key === "Backspace" &&
+                      event.currentTarget.selectionStart === 0 &&
+                      event.currentTarget.selectionEnd === 0 &&
+                      block.type !== "text" &&
+                      block.type !== "code"
+                    ) {
+                      // Backspace di awal baris melepas format dulu (bullet,
+                      // to-do, heading): butir menjorok naik satu tingkat,
+                      // sisanya jadi teks biasa. Teksnya tetap.
+                      event.preventDefault();
+                      const level = block.indent ?? 0;
+                      const next = applyEdit(index, editText);
+                      next[index] =
+                        level > 0
+                          ? { ...next[index], indent: level - 1 }
+                          : { type: "text", text: editText };
+                      commit(next);
+                      setSlashQuery(null);
                     } else if (event.key === "Backspace" && editText === "") {
                       event.preventDefault();
                       removeAt(index);
@@ -929,7 +952,7 @@ export function BlockEditor({
                   )}
                 />
                 {slashQuery !== null && filteredSlash.length > 0 ? (
-                  <div className="pop be-slash">
+                  <div className={cn("pop be-slash", slashUp && "up")}>
                     <div className="eyebrow" style={{ padding: "6px 8px" }}>
                       {t("Basic blocks")}
                     </div>
