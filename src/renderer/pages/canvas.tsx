@@ -16,6 +16,7 @@ import {
   StickyNote,
   Trash2,
   Type,
+  Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasSwitcher } from "@/renderer/components/app/canvas-switcher";
@@ -64,6 +65,19 @@ const INK_KEY = "vestra.canvas.ink";
 /** Jenis item yang warnanya bisa diganti. */
 const COLORABLE = new Set(["sticky", "frame", "stroke", "shape", "text"]);
 
+type ItemState = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text: string;
+  color: string;
+};
+type UndoEntry =
+  | { type: "create"; id: number }
+  | { type: "update"; id: number; before: ItemState }
+  | { type: "delete"; item: CanvasItem; links: CanvasItem[] };
+
 const ZOOM_MIN = 0.3;
 const ZOOM_MAX = 2;
 
@@ -82,6 +96,8 @@ export function CanvasPage() {
   const selectCanvas = useCallback((id: number) => {
     localStorage.setItem(ACTIVE_CANVAS_KEY, String(id));
     setCanvasId(id);
+    undoRef.current = [];
+    setUndoCount(0);
     setSelectedId(null);
     setLinkFromId(null);
     setEditingId(null);
@@ -149,6 +165,8 @@ export function CanvasPage() {
   >({});
 
   const items = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const nodes = useMemo(
     () => items.filter((item) => item.kind !== "connector"),
     [items],
@@ -231,7 +249,7 @@ export function CanvasPage() {
 
   const addNode = (kind: "sticky" | "frame") => {
     const center = centerWorld();
-    createItem.mutate({
+    addItem({
       kind,
       x: Math.round(center.x - (kind === "frame" ? 140 : 85)),
       y: Math.round(center.y - 60),
@@ -246,7 +264,7 @@ export function CanvasPage() {
 
   const addTaskCard = (task: Task) => {
     const center = centerWorld();
-    createItem.mutate({
+    addItem({
       kind: "task",
       x: Math.round(center.x - 100),
       y: Math.round(center.y - 40),
@@ -262,7 +280,7 @@ export function CanvasPage() {
 
   const addShape = (shape: ShapeKind) => {
     const center = centerWorld();
-    createItem.mutate({
+    addItem({
       kind: "shape",
       x: Math.round(center.x - 80),
       y: Math.round(center.y - 50),
@@ -274,6 +292,94 @@ export function CanvasPage() {
       toId: null,
     });
     setTool("select");
+  };
+
+  // ── Undo ──────────────────────────────────────────────────────────────
+  const undoRef = useRef<UndoEntry[]>([]);
+  const [undoCount, setUndoCount] = useState(0);
+  const pushUndo = (entry: UndoEntry) => {
+    undoRef.current = [...undoRef.current.slice(-99), entry];
+    setUndoCount(undoRef.current.length);
+  };
+
+  const addItem = (
+    input: Parameters<typeof createItem.mutate>[0],
+    options?: { onSuccess?: (item: CanvasItem) => void },
+  ) =>
+    createItem.mutate(input, {
+      onSuccess: (item) => {
+        pushUndo({ type: "create", id: item.id });
+        options?.onSuccess?.(item);
+      },
+    });
+
+  const removeItem = (id: number) => {
+    const item = itemsRef.current.find((entry) => entry.id === id);
+    const last = undoRef.current[undoRef.current.length - 1];
+    if (last?.type === "create" && last.id === id) {
+      // Item yang baru dibuat lalu langsung dibuang tidak perlu dua langkah undo.
+      undoRef.current = undoRef.current.slice(0, -1);
+      setUndoCount(undoRef.current.length);
+    } else if (item) {
+      pushUndo({
+        type: "delete",
+        item,
+        // Menghapus item ikut menghapus garis penghubungnya.
+        links: itemsRef.current.filter(
+          (entry) =>
+            entry.kind === "connector" &&
+            (entry.fromId === id || entry.toId === id),
+        ),
+      });
+    }
+    delete latestRef.current[id];
+    deleteItem.mutate(id);
+  };
+
+  const undo = () => {
+    const entry = undoRef.current[undoRef.current.length - 1];
+    if (!entry) return;
+    undoRef.current = undoRef.current.slice(0, -1);
+    setUndoCount(undoRef.current.length);
+    setSelectedId(null);
+    if (entry.type === "create") {
+      delete latestRef.current[entry.id];
+      deleteItem.mutate(entry.id);
+      return;
+    }
+    if (entry.type === "update") {
+      latestRef.current[entry.id] = entry.before;
+      updateItem.mutate({ id: entry.id, input: entry.before });
+      return;
+    }
+    const { item, links } = entry;
+    const input = (
+      source: CanvasItem,
+      swap?: { from: number; to: number },
+    ) => ({
+      kind: source.kind,
+      x: source.x,
+      y: source.y,
+      w: source.w,
+      h: source.h,
+      text: source.text,
+      color: source.color,
+      fromId: source.fromId === swap?.from ? swap.to : source.fromId,
+      toId: source.toId === swap?.from ? swap.to : source.toId,
+    });
+    createItem.mutate(input(item), {
+      onSuccess: (restored) => {
+        // Item kembali dengan id baru: langkah undo yang lebih lama dan garis
+        // penghubungnya diarahkan ke id itu.
+        const swap = { from: item.id, to: restored.id };
+        undoRef.current = undoRef.current.map((older) =>
+          older.type !== "delete" && older.id === swap.from
+            ? { ...older, id: swap.to }
+            : older,
+        );
+        for (const link of links) createItem.mutate(input(link, swap));
+      },
+    });
   };
 
   const commitItem = (
@@ -290,6 +396,7 @@ export function CanvasPage() {
     };
     const merged = { ...base, ...patch };
     latestRef.current[item.id] = merged;
+    pushUndo({ type: "update", id: item.id, before: base });
     updateItem.mutate({ id: item.id, input: merged });
   };
 
@@ -301,7 +408,7 @@ export function CanvasPage() {
     const id = Number(host.getAttribute("data-canvas-item"));
     if (!id || erasedRef.current.has(id)) return;
     erasedRef.current.add(id);
-    deleteItem.mutate(id);
+    removeItem(id);
   };
 
   const onItemPointerDown = (event: React.PointerEvent, item: CanvasItem) => {
@@ -326,7 +433,7 @@ export function CanvasPage() {
       if (linkFromId === null) {
         setLinkFromId(item.id);
       } else if (linkFromId !== item.id) {
-        createItem.mutate({
+        addItem({
           kind: "connector",
           x: 0,
           y: 0,
@@ -394,7 +501,7 @@ export function CanvasPage() {
       const rect = viewportRef.current?.getBoundingClientRect();
       if (!rect || event.button !== 0) return;
       // Teks dibuat di titik klik dan langsung bisa diketik.
-      createItem.mutate(
+      addItem(
         {
           kind: "text",
           x: Math.round((event.clientX - rect.left - camera.x) / camera.zoom),
@@ -498,7 +605,7 @@ export function CanvasPage() {
         const minX = Math.min(...xs);
         const minY = Math.min(...ys);
         const pad = 4;
-        createItem.mutate({
+        addItem({
           kind: "stroke",
           x: Math.round(minX - pad),
           y: Math.round(minY - pad),
@@ -556,7 +663,7 @@ export function CanvasPage() {
     const item = nodeById.get(editing.id);
     // Teks yang dibiarkan kosong tidak meninggalkan item tak terlihat.
     if (item?.kind === "text" && !editing.text.trim()) {
-      deleteItem.mutate(item.id);
+      removeItem(item.id);
       setSelectedId(null);
       return;
     }
@@ -567,7 +674,7 @@ export function CanvasPage() {
 
   const removeSelected = () => {
     if (selectedId === null) return;
-    deleteItem.mutate(selectedId);
+    removeItem(selectedId);
     setSelectedId(null);
   };
 
@@ -604,6 +711,10 @@ export function CanvasPage() {
     });
   };
 
+  const undoLatest = useRef(undo);
+  undoLatest.current = undo;
+  const removeLatest = useRef(removeItem);
+  removeLatest.current = removeItem;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (editingId !== null) return;
@@ -618,7 +729,7 @@ export function CanvasPage() {
         )
           return;
         event.preventDefault();
-        deleteItem.mutate(selectedId);
+        removeLatest.current(selectedId);
         setSelectedId(null);
       }
       if (event.key === "Escape") {
@@ -626,10 +737,24 @@ export function CanvasPage() {
         setLinkFromId(null);
         setTool("select");
       }
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "z"
+      ) {
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+        )
+          return;
+        event.preventDefault();
+        undoLatest.current();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, editingId, deleteItem.mutate]);
+  }, [selectedId, editingId]);
 
   const selectedItem =
     selectedId !== null
@@ -857,6 +982,16 @@ export function CanvasPage() {
             t("Eraser: click or drag across items"),
           )}
           {toolButton("link", <Link2 />, t("Connect"))}
+          <button
+            type="button"
+            className="ib"
+            title={t("Undo (Ctrl+Z)")}
+            aria-label={t("Undo")}
+            disabled={undoCount === 0}
+            onClick={undo}
+          >
+            <Undo2 />
+          </button>
         </div>
 
         {/* Task picker saat tool task aktif */}

@@ -972,4 +972,6 @@ export const ID: Record<string, string> = {
     "Setelah login, Vestra jalan di latar belakang dan hanya Notch yang muncul.",
   "Start Vestra when Windows starts": "Jalankan Vestra saat Windows menyala",
   "Text: click the canvas and type": "Teks: klik canvas lalu ketik",
+  "Undo (Ctrl+Z)": "Urungkan (Ctrl+Z)",
+  Undo: "Urungkan",
 };
