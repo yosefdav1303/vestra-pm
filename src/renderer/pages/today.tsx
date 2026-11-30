@@ -227,10 +227,15 @@ export function TodayPage() {
     (min, item) => Math.min(min, (item.startedAt - start) / 3600),
     nowHours,
   );
+  // Mulai dari sesi paling pagi (paling lambat pukul 9) dan memanjang sampai
+  // lewat jam sekarang, supaya sesi pagi tidak hilang saat hari makin sore.
   const firstHour = Math.max(
     0,
     Math.min(24 - ROWS, Math.floor(Math.min(9, earliest))),
-    Math.floor(nowHours) - ROWS + 2,
+  );
+  const rows = Math.min(
+    24 - firstHour,
+    Math.max(ROWS, Math.floor(nowHours) + 2 - firstHour),
   );
   const top = (hours: number) => (hours - firstHour) * ROW_HEIGHT;
   const blocks = todaySessions.map((item) => {
@@ -296,7 +301,7 @@ export function TodayPage() {
     }
   };
   const nowTop = top(nowHours);
-  const hours = Array.from({ length: ROWS }, (_, index) => firstHour + index);
+  const hours = Array.from({ length: rows }, (_, index) => firstHour + index);
   const openTask = all.find((task) => task.id === openId);
 
   return (
@@ -463,7 +468,7 @@ export function TodayPage() {
               <div className="note">{block.sub}</div>
             </div>
           ))}
-          {nowTop >= 0 && nowTop <= ROWS * ROW_HEIGHT ? (
+          {nowTop >= 0 && nowTop <= rows * ROW_HEIGHT ? (
             <div className="sched-now" style={{ top: nowTop }}>
               <i />
             </div>
