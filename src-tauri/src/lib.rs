@@ -1159,21 +1159,7 @@ fn open_workspace_folder<R: Runtime>(app: AppHandle<R>, folder: String) -> Resul
     let folder = workspace_file_folder(&folder);
     let target = root.join(folder);
     fs::create_dir_all(&target).map_err(|error| error.to_string())?;
-    #[cfg(target_os = "windows")]
-    Command::new("explorer.exe")
-        .arg(&target)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    #[cfg(target_os = "macos")]
-    Command::new("open")
-        .arg(&target)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    #[cfg(all(unix, not(target_os = "macos")))]
-    Command::new("xdg-open")
-        .arg(&target)
-        .spawn()
-        .map_err(|error| error.to_string())?;
+    open_in_os(&target)?;
     Ok(target.display().to_string())
 }
 
@@ -1405,10 +1391,14 @@ fn display_path(path: &Path) -> String {
 /// Membuka file atau folder dengan aplikasi bawaan sistem operasi.
 fn open_in_os(target: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    Command::new("explorer.exe")
-        .arg(display_path(target))
-        .spawn()
-        .map_err(|error| error.to_string())?;
+    {
+        use std::os::windows::process::CommandExt;
+        // Selalu dikutip: Explorer memecah path tanpa kutip pada koma.
+        Command::new("explorer.exe")
+            .raw_arg(format!("\"{}\"", display_path(target)))
+            .spawn()
+            .map_err(|error| error.to_string())?;
+    }
     #[cfg(target_os = "macos")]
     Command::new("open")
         .arg(target)
