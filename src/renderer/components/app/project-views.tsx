@@ -147,7 +147,11 @@ export function ProjectTimeline({ items, onOpen }: Props) {
         </span>
       </div>
       {dated.map(({ task, start, end }) => {
-        const late = task.status !== "done" && end < today;
+        // Terlambat hanya kalau tenggatnya lewat; tanggal mulai bukan tenggat.
+        const late =
+          task.status !== "done" &&
+          task.dueDate !== null &&
+          task.dueDate < today;
         return (
           <div key={task.id} className="pw-tl-row">
             <button
