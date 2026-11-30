@@ -3675,6 +3675,8 @@ html.win-frameless.win-max #root {
   .cv-frame {
     --cv-hue: var(--bd2);
     border-color: var(--cv-hue);
+    /* Kelas warna (.red, .amber, .blue) tidak boleh ikut mewarnai teks. */
+    color: var(--fg);
   }
   .cv-frame.amber {
     --cv-hue: oklch(0.83 0.14 84);
