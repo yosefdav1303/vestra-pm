@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
   addNode,
+  type Box,
   DIAGRAM_COLORS,
   DIAGRAM_SHAPES,
   type Diagram,
@@ -130,7 +131,13 @@ export function AssistantDiagram({
   const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const box = diagramBounds(diagram);
+  // Selama menyeret, bingkai gambar dibekukan supaya simpul mengikuti kursor.
+  const [held, setHeld] = useState<Box | null>(null);
+  const box = held ?? diagramBounds(diagram);
+  const release = () => {
+    drag.current = null;
+    setHeld(null);
+  };
   const node = diagram.nodes.find((item) => item.id === selected) ?? null;
 
   const patch = (id: string, change: Partial<DiagramNode>) =>
@@ -317,12 +324,8 @@ export function AssistantDiagram({
               y: Math.round(at.y - drag.current.dy),
             });
           }}
-          onPointerUp={() => {
-            drag.current = null;
-          }}
-          onPointerLeave={() => {
-            drag.current = null;
-          }}
+          onPointerUp={release}
+          onPointerLeave={release}
         >
           <defs>
             <marker
@@ -394,6 +397,7 @@ export function AssistantDiagram({
                     dx: at.x - item.x,
                     dy: at.y - item.y,
                   };
+                  setHeld(box);
                   setSelected(item.id);
                 }}
               >
