@@ -52,4 +52,22 @@ describe("jeda timer fokus", () => {
     expect(focusDisplay(resumed)).toBeLessThanOrEqual(600);
     useFocusStore.getState().reset();
   });
+
+  it("berhenti saat waktu habis, tidak lanjut sendiri ke fase berikutnya", async () => {
+    const { useFocusStore, focusDisplay } = await import(
+      "@/renderer/stores/focus-store"
+    );
+    useFocusStore.getState().reset();
+    useFocusStore.getState().start();
+    useFocusStore.setState({ endsAt: Date.now() - 1 });
+    useFocusStore.getState().tick();
+    const ended = useFocusStore.getState();
+    expect(ended.running).toBe(false);
+    expect(ended.endsAt).toBeNull();
+    expect(ended.phase).toBe("break");
+    expect(focusDisplay(ended)).toBe(ended.breakSeconds);
+    useFocusStore.getState().tick();
+    expect(useFocusStore.getState().phase).toBe("break");
+    useFocusStore.getState().reset();
+  });
 });

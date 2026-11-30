@@ -36,7 +36,7 @@ type FocusState = Persisted & {
   reset: () => void;
   toggle: () => void;
   skip: () => void;
-  /** Dipanggil tiap detik oleh timer UI untuk memutar fase. */
+  /** Dipanggil tiap detik oleh timer UI; menghentikan timer saat waktu habis. */
   tick: () => void;
 };
 
@@ -258,11 +258,14 @@ export const useFocusStore = create<FocusState>((set, get) => ({
 
     const phase: FocusPhase = current.phase === "focus" ? "break" : "focus";
     record(current, current.focusSeconds);
+    // Waktu habis: timer berhenti di fase berikutnya dan menunggu Start.
     set({
       ...current,
       phase,
-      startedAt: Date.now(),
-      endsAt: Date.now() + durationFor(phase, current) * 1000,
+      running: false,
+      pausedRemaining: null,
+      startedAt: null,
+      endsAt: null,
       rounds: current.rounds + (current.phase === "focus" ? 1 : 0),
     });
   },
