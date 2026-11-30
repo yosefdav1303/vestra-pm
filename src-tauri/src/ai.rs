@@ -21,6 +21,8 @@ pub struct AiConnection {
     pub installed: bool,
     /// Pemasangan sedang berjalan.
     pub installing: bool,
+    /// Login di browser sedang ditunggu.
+    pub signing_in: bool,
     /// Jalur langganan bisa dipasang di komputer ini.
     pub supported: bool,
     /// Pemasangan butuh Node.js yang belum ada.
@@ -66,6 +68,7 @@ pub fn ai_connections<R: Runtime>(app: AppHandle<R>) -> Result<Vec<AiConnection>
             // Folder yang masih ditulis npm belum dihitung terpasang.
             installed: !ai_acp::installing(provider) && ai_acp::installed(&root, provider),
             installing: ai_acp::installing(provider),
+            signing_in: ai_acp::signing_in(provider),
             supported: ai_acp::supported(provider),
             needs_node: *provider != "antigravity" && !node,
             has_key: matches!(read_key(provider), Ok(Some(_))),
@@ -86,6 +89,13 @@ pub async fn ai_login<R: Runtime>(app: AppHandle<R>, provider: String) -> Result
     tauri::async_runtime::spawn_blocking(move || ai_acp::login(&root, &provider))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn ai_cancel_login(provider: String) -> Result<(), String> {
+    known(&provider)?;
+    ai_acp::cancel_login(Some(&provider));
+    Ok(())
 }
 
 /// Login dan daftar model sebuah penyedia yang sudah terpasang.

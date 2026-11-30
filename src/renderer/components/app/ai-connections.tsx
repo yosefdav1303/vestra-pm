@@ -8,6 +8,7 @@ import {
   type AiChoice,
   type AiConnection,
   type AiVia,
+  aiCancelLogin,
   aiConnections,
   aiDeleteKey,
   aiInstall,
@@ -84,11 +85,22 @@ function Card({
   });
   const installing = install.isPending || connection.installing;
   const login = useMutation({
-    mutationFn: () => aiLogin(connection.id),
-    onSettled: () =>
-      client.invalidateQueries({ queryKey: aiStatusKey(connection.id) }),
-    onError: (error) => toast.error(String(error)),
+    mutationFn: async () => {
+      const done = aiLogin(connection.id).finally(() => {
+        void refresh();
+        void client.invalidateQueries({
+          queryKey: aiStatusKey(connection.id),
+        });
+      });
+      void refresh();
+      await done;
+    },
+    onError: (error) => {
+      if (String(error).includes("Cancelled")) return;
+      toast.error(String(error));
+    },
   });
+  const signingIn = login.isPending || connection.signingIn;
   const signedIn = status.data?.signedIn === true;
 
   return (
@@ -118,7 +130,7 @@ function Card({
                         info.app,
                         info.size,
                       )
-                  : login.isPending
+                  : signingIn
                     ? t("Finish signing in in your browser…")
                     : status.isLoading
                       ? t("Checking sign-in…")
@@ -165,10 +177,14 @@ function Card({
           <button
             type="button"
             className="btn sm"
-            disabled={login.isPending || status.isLoading}
-            onClick={() => login.mutate()}
+            disabled={!signingIn && status.isLoading}
+            onClick={() =>
+              signingIn
+                ? void aiCancelLogin(connection.id).then(refresh)
+                : login.mutate()
+            }
           >
-            {t("Sign in")}
+            {signingIn ? t("Cancel") : t("Sign in")}
           </button>
         )}
       </div>
@@ -198,6 +214,11 @@ function Card({
                   aria-label={t("{0} model", info.name)}
                   value={model}
                   onChange={(event) => setModel(event.target.value)}
+                  onBlur={() => {
+                    if (!model.trim()) return;
+                    writeKeyModel(connection.id, model.trim());
+                    if (active?.via === "key") use("key");
+                  }}
                   placeholder={info.model}
                 />
                 <button
@@ -255,7 +276,9 @@ export function AiConnections() {
     queryFn: aiConnections,
     // Pemasangan yang dimulai sebelum halaman ini dibuka: pantau sampai selesai.
     refetchInterval: (query) =>
-      query.state.data?.some((connection) => connection.installing)
+      query.state.data?.some(
+        (connection) => connection.installing || connection.signingIn,
+      )
         ? 2000
         : false,
   });

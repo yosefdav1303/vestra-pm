@@ -10,12 +10,14 @@ const connectionSchema = z
     id: z.enum(AI_PROVIDERS),
     installed: z.boolean(),
     installing: z.boolean(),
+    signing_in: z.boolean(),
     supported: z.boolean(),
     needs_node: z.boolean(),
     has_key: z.boolean(),
   })
-  .transform(({ has_key, needs_node, ...rest }) => ({
+  .transform(({ has_key, needs_node, signing_in, ...rest }) => ({
     ...rest,
+    signingIn: signing_in,
     needsNode: needs_node,
     hasKey: has_key,
   }));
@@ -82,6 +84,10 @@ export function aiInstall(provider: AiProvider): Promise<void> {
 /** Membuka halaman login penyedia di browser; selesai saat login tersimpan. */
 export function aiLogin(provider: AiProvider): Promise<void> {
   return call<void>("ai_login", { provider });
+}
+
+export function aiCancelLogin(provider: AiProvider): Promise<void> {
+  return call<void>("ai_cancel_login", { provider });
 }
 
 const statusSchema = z

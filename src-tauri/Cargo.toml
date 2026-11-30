@@ -26,6 +26,9 @@ tauri-plugin-single-instance = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
   "Devices_Enumeration",
@@ -38,6 +41,9 @@ windows = { version = "0.61", features = [
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Variant",
   "Win32_System_Power",
+  "Win32_System_JobObjects",
+  "Win32_Security",
+  "Win32_Foundation",
 ] }
 wmi = "0.18"
 webview2-com = "0.38"

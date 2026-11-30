@@ -12,8 +12,9 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CODEX_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.12.1";
@@ -60,8 +61,102 @@ fn quiet(command: &mut Command) {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    #[cfg(not(windows))]
-    let _ = command;
+    // Anak proses ikut mati bila Vestra dimatikan paksa. Setiap anak hanya
+    // dipakai di dalam panggilan yang membuatnya, jadi thread pembuatnya
+    // hidup selama anak itu dibutuhkan.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+}
+
+/// Windows: satu Job untuk semua anak proses, ditutup (dan anak-anaknya
+/// dimatikan) saat Vestra berakhir dengan cara apa pun.
+#[cfg(windows)]
+fn adopt(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    static JOB: OnceLock<Option<isize>> = OnceLock::new();
+    let job = JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(None, None).ok()?;
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&limits).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .ok()?;
+        Some(job.0 as isize)
+    });
+    if let Some(job) = job {
+        unsafe {
+            let _ = AssignProcessToJobObject(
+                HANDLE(*job as *mut _),
+                HANDLE(child.as_raw_handle().cast()),
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn adopt(_child: &Child) {}
+
+/// Login yang sedang berjalan per penyedia, dengan tanda batalnya.
+static LOGINS: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+pub fn signing_in(provider: &str) -> bool {
+    LOGINS
+        .lock()
+        .is_ok_and(|running| running.iter().any(|(name, _)| name == provider))
+}
+
+/// Batalkan login yang berjalan (semua penyedia bila `None`).
+pub fn cancel_login(provider: Option<&str>) {
+    if let Ok(running) = LOGINS.lock() {
+        for (name, cancel) in running.iter() {
+            if provider.is_none_or(|wanted| wanted == name) {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+struct LoginSlot(String, Arc<AtomicBool>);
+
+impl LoginSlot {
+    fn begin(provider: &str) -> Option<Self> {
+        let mut running = LOGINS.lock().ok()?;
+        if running.iter().any(|(name, _)| name == provider) {
+            return None;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        running.push((provider.to_string(), cancel.clone()));
+        Some(Self(provider.to_string(), cancel))
+    }
+
+    fn cancelled(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for LoginSlot {
+    fn drop(&mut self) {
+        if let Ok(mut running) = LOGINS.lock() {
+            running.retain(|(name, _)| name != &self.0);
+        }
+    }
 }
 
 struct Agent {
@@ -156,7 +251,10 @@ fn install_npm(home: &Path, package: &str) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     quiet(&mut command);
-    let output = command.output();
+    let output = command.spawn().and_then(|child| {
+        adopt(&child);
+        child.wait_with_output()
+    });
     let _ = std::fs::remove_dir_all(home.join(".npm-cache"));
     let output = output.map_err(|error| error.to_string())?;
     if output.status.success() {
@@ -397,6 +495,7 @@ impl Client {
         }
         quiet(&mut command);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
+        adopt(&child);
         let stdin = child.stdin.take().ok_or("Agent has no input")?;
         let stdout = child.stdout.take().ok_or("Agent has no output")?;
         let (sender, incoming) = mpsc::channel();
@@ -462,19 +561,38 @@ impl Client {
     }
 
     fn request(&mut self, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
+        self.request_until(method, params, wait, &|| false)
+    }
+
+    fn request_until(
+        &mut self,
+        method: &str,
+        params: Value,
+        wait: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Value, String> {
         self.next += 1;
         let id = self.next;
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?;
         let deadline = Instant::now() + wait;
         loop {
+            if cancelled() {
+                return Err("Cancelled".to_string());
+            }
             let left = deadline.saturating_duration_since(Instant::now());
-            let message = self
+            if left.is_zero() {
+                return Err("The AI agent took too long to answer".to_string());
+            }
+            let message = match self
                 .incoming
-                .recv_timeout(left)
-                .map_err(|error| match error {
-                    mpsc::RecvTimeoutError::Timeout => "The AI agent took too long to answer",
-                    mpsc::RecvTimeoutError::Disconnected => "The AI agent stopped unexpectedly",
-                })?;
+                .recv_timeout(left.min(Duration::from_millis(300)))
+            {
+                Ok(message) => message,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("The AI agent stopped unexpectedly".to_string());
+                }
+            };
             let asks = message.get("method").and_then(Value::as_str);
             match (message.get("id"), asks) {
                 (Some(their), Some(name)) => {
@@ -571,6 +689,18 @@ pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
 
 /// Membuka halaman login penyedia di browser dan menunggu sampai selesai.
 pub fn login(root: &Path, provider: &str) -> Result<(), String> {
+    // Klik Sign in lagi mengganti login yang masih menunggu.
+    cancel_login(Some(provider));
+    let started = Instant::now();
+    let slot = loop {
+        if let Some(slot) = LoginSlot::begin(provider) {
+            break slot;
+        }
+        if started.elapsed() > Duration::from_secs(5) {
+            return Err("A sign-in is still running. Try again in a moment.".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
     let wait = Duration::from_secs(300);
     if provider == "claude" {
         let program = bundled_claude(root).ok_or("Install this provider first")?;
@@ -585,15 +715,21 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
         }
         quiet(&mut command);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
+        adopt(&child);
         let deadline = Instant::now() + wait;
         loop {
             match child.try_wait().map_err(|error| error.to_string())? {
                 Some(code) if code.success() => return Ok(()),
                 Some(_) => return Err("Sign-in did not finish".to_string()),
-                None if Instant::now() > deadline => {
+                None if slot.cancelled() || Instant::now() > deadline => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("Sign-in timed out".to_string());
+                    return Err(if slot.cancelled() {
+                        "Cancelled"
+                    } else {
+                        "Sign-in timed out"
+                    }
+                    .to_string());
                 }
                 None => std::thread::sleep(Duration::from_millis(300)),
             }
@@ -606,7 +742,9 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
         "oauth-personal"
     };
     client
-        .request("authenticate", json!({ "methodId": method }), wait)
+        .request_until("authenticate", json!({ "methodId": method }), wait, &|| {
+            slot.cancelled()
+        })
         .map(|_| ())
 }
 

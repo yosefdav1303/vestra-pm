@@ -2953,6 +2953,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         ai::ai_ask,
         ai::ai_install,
         ai::ai_login,
+        ai::ai_cancel_login,
         ai::ai_status,
         get_provider_settings,
         save_provider_settings,
