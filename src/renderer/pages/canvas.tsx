@@ -93,7 +93,10 @@ export function CanvasPage() {
     const saved = Number(localStorage.getItem(ACTIVE_CANVAS_KEY));
     return Number.isInteger(saved) && saved > 0 ? saved : 1;
   });
+  const canvasIdRef = useRef(canvasId);
+  canvasIdRef.current = canvasId;
   const selectCanvas = useCallback((id: number) => {
+    if (id === canvasIdRef.current) return;
     localStorage.setItem(ACTIVE_CANVAS_KEY, String(id));
     setCanvasId(id);
     undoRef.current = [];
@@ -305,13 +308,18 @@ export function CanvasPage() {
   const addItem = (
     input: Parameters<typeof createItem.mutate>[0],
     options?: { onSuccess?: (item: CanvasItem) => void },
-  ) =>
+  ) => {
+    const owner = canvasIdRef.current;
     createItem.mutate(input, {
       onSuccess: (item) => {
+        // Canvas sudah diganti sebelum item selesai dibuat: jangan masuk ke
+        // riwayat undo canvas yang lain.
+        if (owner !== canvasIdRef.current) return;
         pushUndo({ type: "create", id: item.id });
         options?.onSuccess?.(item);
       },
     });
+  };
 
   const removeItem = (id: number) => {
     const item = itemsRef.current.find((entry) => entry.id === id);
@@ -352,11 +360,8 @@ export function CanvasPage() {
       updateItem.mutate({ id: entry.id, input: entry.before });
       return;
     }
-    const { item, links } = entry;
-    const input = (
-      source: CanvasItem,
-      swap?: { from: number; to: number },
-    ) => ({
+    const owner = canvasIdRef.current;
+    const input = (source: CanvasItem) => ({
       kind: source.kind,
       x: source.x,
       y: source.y,
@@ -364,20 +369,37 @@ export function CanvasPage() {
       h: source.h,
       text: source.text,
       color: source.color,
-      fromId: source.fromId === swap?.from ? swap.to : source.fromId,
-      toId: source.toId === swap?.from ? swap.to : source.toId,
+      fromId: source.fromId,
+      toId: source.toId,
     });
-    createItem.mutate(input(item), {
-      onSuccess: (restored) => {
-        // Item kembali dengan id baru: langkah undo yang lebih lama dan garis
-        // penghubungnya diarahkan ke id itu.
-        const swap = { from: item.id, to: restored.id };
-        undoRef.current = undoRef.current.map((older) =>
-          older.type !== "delete" && older.id === swap.from
-            ? { ...older, id: swap.to }
+    // Item yang dipulihkan mendapat id baru: semua langkah undo yang lebih
+    // lama (termasuk garis penghubung yang ikut terhapus) diarahkan ke id itu.
+    const swapId = (from: number, to: number) => {
+      const fix = (source: CanvasItem): CanvasItem => ({
+        ...source,
+        id: source.id === from ? to : source.id,
+        fromId: source.fromId === from ? to : source.fromId,
+        toId: source.toId === from ? to : source.toId,
+      });
+      undoRef.current = undoRef.current.map((older) =>
+        older.type === "delete"
+          ? { ...older, item: fix(older.item), links: older.links.map(fix) }
+          : older.id === from
+            ? { ...older, id: to }
             : older,
-        );
-        for (const link of links) createItem.mutate(input(link, swap));
+      );
+      return fix;
+    };
+    createItem.mutate(input(entry.item), {
+      onSuccess: (restored) => {
+        if (owner !== canvasIdRef.current) return;
+        const fix = swapId(entry.item.id, restored.id);
+        for (const link of entry.links)
+          createItem.mutate(input(fix(link)), {
+            onSuccess: (line) => {
+              if (owner === canvasIdRef.current) swapId(link.id, line.id);
+            },
+          });
       },
     });
   };
@@ -395,8 +417,20 @@ export function CanvasPage() {
       color: item.color,
     };
     const merged = { ...base, ...patch };
+    if (
+      merged.x === base.x &&
+      merged.y === base.y &&
+      merged.text === base.text &&
+      merged.color === base.color
+    )
+      return;
     latestRef.current[item.id] = merged;
-    pushUndo({ type: "update", id: item.id, before: base });
+    const last = undoRef.current[undoRef.current.length - 1];
+    // Teks pertama pada item yang baru dibuat menyatu dengan langkah
+    // pembuatannya, supaya undo tidak menyisakan item kosong.
+    const firstText =
+      last?.type === "create" && last.id === item.id && base.text === "";
+    if (!firstText) pushUndo({ type: "update", id: item.id, before: base });
     updateItem.mutate({ id: item.id, input: merged });
   };
 
