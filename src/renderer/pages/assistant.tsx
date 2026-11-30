@@ -181,24 +181,24 @@ export function AssistantPage() {
         setMessages((current) => [...current, { ...reply, id }]);
         return id;
       }
-      setChats((current) => {
-        const next = current.map((chat) =>
-          chat.id === origin
-            ? {
-                ...chat,
-                messages: [
-                  ...chat.messages,
-                  {
-                    ...reply,
-                    id: Math.max(0, ...chat.messages.map((m) => m.id)) + 1,
-                  },
-                ],
-              }
-            : chat,
-        );
-        localStorage.setItem(CHATS_KEY, JSON.stringify(next));
-        return next;
-      });
+      // Baca dari penyimpanan, bukan dari state: halaman ini bisa sudah
+      // ditutup, dan state lamanya tidak boleh menimpa riwayat yang lebih baru.
+      const next = readChats().map((chat) =>
+        chat.id === origin
+          ? {
+              ...chat,
+              messages: [
+                ...chat.messages,
+                {
+                  ...reply,
+                  id: Math.max(0, ...chat.messages.map((m) => m.id)) + 1,
+                },
+              ],
+            }
+          : chat,
+      );
+      localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+      setChats(next);
       return null;
     };
 
