@@ -79,10 +79,15 @@ export function ScrumPage() {
     [tasks.data],
   );
   const sprintList = sprints.data ?? [];
+  // Saat board disaring ke satu project, sprint bawaannya dari project itu.
+  const ownSprints = sprintList.filter(
+    (item) => String(item.projectId ?? 0) === project,
+  );
+  const candidates = ownSprints.length > 0 ? ownSprints : sprintList;
   const sprint =
     sprintList.find((item) => item.id === picked) ??
-    sprintList.find((item) => item.status === "active") ??
-    sprintList[0];
+    candidates.find((item) => item.status === "active") ??
+    candidates[0];
   const start = dayStart();
   const owners = [...new Set(all.map((task) => task.owner).filter(Boolean))];
   const projectName = useMemo(
