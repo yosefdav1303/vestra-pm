@@ -335,6 +335,17 @@ function NotchApp() {
     const timer = window.setTimeout(() => setTucked(true), TUCK_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [canTuck]);
+  // Elemen yang dihapus tepat di bawah kursor (mis. tombol Done) tidak memicu
+  // mouseleave pada shell, jadi keluarnya kursor dari jendela dipantau juga.
+  useEffect(() => {
+    const onLeave = () => {
+      setHovered(false);
+      setExpanded(false);
+    };
+    document.documentElement.addEventListener("mouseleave", onLeave);
+    return () =>
+      document.documentElement.removeEventListener("mouseleave", onLeave);
+  }, []);
   // Setelah pil muncul kembali, kursor yang tetap diam di atasnya membuka panel.
   useEffect(() => {
     if (!hovered || tucked || expanded) return;

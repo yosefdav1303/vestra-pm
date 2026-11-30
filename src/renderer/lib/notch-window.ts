@@ -20,5 +20,7 @@ export async function toggleNotchWindow(): Promise<"shown" | "hidden"> {
   }
 
   await window.show();
+  // Beberapa window manager melepas always-on-top saat jendela disembunyikan.
+  await window.setAlwaysOnTop(true);
   return "shown";
 }

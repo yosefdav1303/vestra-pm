@@ -109,7 +109,7 @@ export function SidebarPages() {
     setMenu({
       id,
       x: Math.min(event.clientX, window.innerWidth - 200),
-      y: Math.min(event.clientY, window.innerHeight - 190),
+      y: Math.min(event.clientY, window.innerHeight - 212),
     });
   };
   // Tinggalkan editor dulu supaya ketikan terakhir tersimpan sebelum dipindah.

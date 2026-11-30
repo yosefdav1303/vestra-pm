@@ -2801,3 +2801,12 @@ html.win-frameless.win-max #root {
     color: #fff;
   }
 }
+
+/* seluruh header sidebar menyeret jendela, termasuk logo dan nama */
+@layer components {
+  .ws > b,
+  .ws > .ws-mark,
+  .ws > svg {
+    pointer-events: none;
+  }
+}
