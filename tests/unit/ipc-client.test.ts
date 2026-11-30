@@ -91,6 +91,6 @@ describe("callParsed", () => {
     });
 
     await expect(failure).rejects.toBeInstanceOf(AppError);
-    await expect(failure).rejects.toThrow(/tidak sesuai schema/);
+    await expect(failure).rejects.toThrow(/does not match the expected schema/);
   });
 });

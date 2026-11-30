@@ -1,3 +1,4 @@
+import { t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import type { UpdateTaskInput } from "@/renderer/lib/ipc/tasks";
 
@@ -15,7 +16,7 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   in_progress: "In progress",
   blocked: "Blocked",
   done: "Done",
-  cancelled: "Diarsipkan",
+  cancelled: t("Archived"),
 };
 
 export const STATUS_DOT: Record<TaskStatus, string> = {

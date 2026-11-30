@@ -27,6 +27,7 @@ import {
   useTriageTask,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
+import { t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import {
   DAY_SECS,
@@ -174,7 +175,7 @@ export function InboxPage() {
   };
   const remind = (task: Task) => {
     saveReminders([...readReminders(), { id: Date.now(), text: task.title }]);
-    toast.success("Pengingat disimpan, tampil juga di Notch");
+    toast.success(t("Reminder saved, also shown in the Notch"));
   };
 
   // Triage keyboard: J/K pindah, E atau Enter simpan, X abaikan, N jadi note.
@@ -228,10 +229,10 @@ export function InboxPage() {
     .slice(0, 30);
   const choice = current ? readChoice(current) : null;
   const dueOptions = [
-    ["Hari ini", unixToDateInput(start + DAY_SECS / 2)],
-    ["Besok", unixToDateInput(start + DAY_SECS + DAY_SECS / 2)],
+    [t("Today"), unixToDateInput(start + DAY_SECS / 2)],
+    [t("Tomorrow"), unixToDateInput(start + DAY_SECS + DAY_SECS / 2)],
     [
-      "Minggu ini",
+      t("This week"),
       unixToDateInput(
         start + ((7 - new Date().getDay()) % 7) * DAY_SECS + DAY_SECS / 2,
       ),
@@ -257,7 +258,7 @@ export function InboxPage() {
               onClick={saveAll}
             >
               <CheckCheck />
-              Tandai semua
+              {t("Select all")}
             </button>
           </div>
           <div className="tabs" style={{ marginTop: 8 }}>
@@ -279,14 +280,14 @@ export function InboxPage() {
                 setTab("reminders");
               }}
             >
-              Pengingat <span className="dim">{reminders.length}</span>
+              {t("Reminder")} <span className="dim">{reminders.length}</span>
             </button>
             <button
               type="button"
               className={cn("tab", tab === "activity" && "on")}
               onClick={() => setTab("activity")}
             >
-              Aktivitas
+              {t("Activity")}
             </button>
           </div>
         </div>
@@ -317,14 +318,16 @@ export function InboxPage() {
               {pending.length === 0 ? (
                 <p className="note" style={{ padding: 10 }}>
                   {tasks.isPending
-                    ? "Memuat inbox…"
-                    : "Inbox bersih. Tangkapan baru dari Home atau Notch masuk ke sini."}
+                    ? t("Loading inbox…")
+                    : t(
+                        "Inbox is clear. New captures from Home or the Notch land here.",
+                      )}
                 </p>
               ) : null}
               {triagedTasks.length > 0 ? (
                 <>
                   <div className="eyebrow" style={{ padding: "14px 10px 4px" }}>
-                    Sudah ditriage hari ini
+                    {t("Triaged today")}
                   </div>
                   {triagedTasks.map((task) => (
                     <button
@@ -341,7 +344,7 @@ export function InboxPage() {
                       <span className="note">
                         →{" "}
                         {(task.projectId && projectName.get(task.projectId)) ||
-                          "Tanpa project"}
+                          t("No project")}
                       </span>
                     </button>
                   ))}
@@ -356,13 +359,13 @@ export function InboxPage() {
                   <div className="grow">
                     <b>{item.text}</b>
                     <p className="note">
-                      Pengingat · {shortAgo(Math.floor(item.id / 1000))}
+                      {t("Reminders ·")} {shortAgo(Math.floor(item.id / 1000))}
                     </p>
                   </div>
                   <button
                     type="button"
                     className="ib"
-                    aria-label={`Hapus pengingat ${item.text}`}
+                    aria-label={t("Delete reminder {0}", item.text)}
                     onClick={() =>
                       saveReminders(
                         readReminders().filter((entry) => entry.id !== item.id),
@@ -375,8 +378,9 @@ export function InboxPage() {
               ))}
               {reminders.length === 0 ? (
                 <p className="note" style={{ padding: 10 }}>
-                  Belum ada pengingat. Buat dari Notch, Home (/ingat), atau
-                  tombol Ingatkan nanti.
+                  {t(
+                    "No reminders yet. Create one from the Notch, Home (/remind), or the Remind later button.",
+                  )}
                 </p>
               ) : null}
             </>
@@ -399,7 +403,7 @@ export function InboxPage() {
               ))}
               {activity.length === 0 ? (
                 <p className="note" style={{ padding: 10 }}>
-                  Belum ada aktivitas minggu ini.
+                  {t("No activity this week.")}
                 </p>
               ) : null}
             </>
@@ -407,24 +411,28 @@ export function InboxPage() {
         </div>
         <div className="note row inbox-keys">
           <span className="kbd">J</span>
-          <span className="kbd">K</span>pindah
-          <span className="kbd">E</span>simpan
-          <span className="kbd">X</span>abaikan
-          <span className="kbd">N</span>jadi note
+          <span className="kbd">K</span>
+          {t("move")}
+          <span className="kbd">E</span>
+          {t("save")}
+          <span className="kbd">X</span>
+          {t("dismiss")}
+          <span className="kbd">N</span>
+          {t("to note")}
         </div>
       </div>
 
       {current && choice ? (
         <div className="col inbox-detail">
           <div className="row">
-            <span className="chip a">perlu triage</span>
+            <span className="chip a">{t("needs triage")}</span>
             <span className="note">
-              {cursorIndex + 1} dari {pending.length}
+              {cursorIndex + 1} {t("of")} {pending.length}
             </span>
             <button
               type="button"
               className="sp ib b"
-              aria-label="Item sebelumnya"
+              aria-label={t("Previous item")}
               disabled={cursorIndex === 0}
               onClick={() => setCursor(cursorIndex - 1)}
             >
@@ -433,7 +441,7 @@ export function InboxPage() {
             <button
               type="button"
               className="ib b"
-              aria-label="Item berikutnya"
+              aria-label={t("Next item")}
               disabled={cursorIndex >= pending.length - 1}
               onClick={() => setCursor(cursorIndex + 1)}
             >
@@ -444,11 +452,11 @@ export function InboxPage() {
             {current.title}
           </h1>
           <p className="mut" style={{ fontSize: 13.5 }}>
-            {current.description || "Tanpa deskripsi."}
+            {current.description || t("No description.")}
           </p>
           <div className="card pad">
             <div className="eyebrow" style={{ marginBottom: 8 }}>
-              Lengkapi lalu simpan
+              {t("Fill in, then save")}
             </div>
             <div className="prop tall">
               <span>
@@ -464,7 +472,7 @@ export function InboxPage() {
                     updateChoice(current, { project: event.target.value })
                   }
                 >
-                  <option value="none">Tanpa project</option>
+                  <option value="none">{t("No project")}</option>
                   {projects.data?.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}
@@ -499,7 +507,7 @@ export function InboxPage() {
             <div className="prop tall">
               <span>
                 <Flag />
-                Prioritas
+                {t("Priority")}
               </span>
               <span className="row" style={{ gap: 5 }}>
                 {PRIORITIES.map((item) => (
@@ -542,7 +550,7 @@ export function InboxPage() {
                 ))}
                 <input
                   type="date"
-                  aria-label="Pilih tanggal"
+                  aria-label={t("Pick a date")}
                   className="chip sq date"
                   value={choice.due}
                   onChange={(event) =>
@@ -563,7 +571,7 @@ export function InboxPage() {
                 <input
                   className="inp"
                   aria-label="Owner"
-                  placeholder="nama"
+                  placeholder={t("name")}
                   value={choice.owner}
                   onChange={(event) =>
                     updateChoice(current, { owner: event.target.value })
@@ -579,7 +587,7 @@ export function InboxPage() {
               disabled={busy}
               onClick={() => saveOne(current)}
             >
-              Simpan sebagai task <span className="kbd on-p">E</span>
+              {t("Save as task")} <span className="kbd on-p">E</span>
             </button>
             <button
               type="button"
@@ -588,7 +596,7 @@ export function InboxPage() {
               onClick={() => toNote(current)}
             >
               <FileText />
-              Jadikan note
+              {t("Turn into note")}
             </button>
             <button
               type="button"
@@ -596,28 +604,30 @@ export function InboxPage() {
               onClick={() => remind(current)}
             >
               <AlarmClock />
-              Ingatkan nanti
+              {t("Remind later")}
             </button>
             <button
               type="button"
               className="btn g sp"
               onClick={() => archive.mutate(current.id)}
             >
-              Abaikan
+              {t("Dismiss")}
             </button>
           </div>
           {similar ? (
             <div className="card pad row mut" style={{ marginTop: "auto" }}>
               <Sparkles />
               <span className="grow">
-                Saran: mirip dengan "{similar.title}". Gabungkan?
+                {t('Suggestion: similar to "')}
+                {similar.title}
+                {t('". Merge?')}
               </span>
               <button
                 type="button"
                 className="btn sm"
                 onClick={() => setOpenId(similar.id)}
               >
-                Lihat
+                {t("View")}
               </button>
             </div>
           ) : null}
@@ -625,11 +635,12 @@ export function InboxPage() {
       ) : (
         <div className="col inbox-detail">
           <h1 className="h1" style={{ fontSize: 24 }}>
-            Inbox bersih
+            {t("Inbox clear")}
           </h1>
           <p className="mut" style={{ fontSize: 13.5 }}>
-            Semua tangkapan sudah punya tempat. Item yang diabaikan bisa
-            dipulihkan dari Archive.
+            {t(
+              "Every capture has a place. Dismissed items can be restored from Archive.",
+            )}
           </p>
         </div>
       )}

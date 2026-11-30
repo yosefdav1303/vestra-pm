@@ -1,4 +1,5 @@
 import { Check } from "lucide-react";
+import { t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
 import { cn } from "@/renderer/lib/utils";
@@ -41,11 +42,11 @@ export function Cb({
       type="button"
       className={cn("cb", done && "done")}
       aria-label={
-        done ? `Buka lagi: ${task.title}` : `Tandai selesai: ${task.title}`
+        done ? t("Reopen: {0}", task.title) : t("Mark done: {0}", task.title)
       }
       title={
         task.status === "blocked"
-          ? "Task blocked — buka blokirnya dulu"
+          ? t("Task is blocked — unblock it first")
           : undefined
       }
       disabled={!onToggle || task.status === "blocked"}
@@ -67,12 +68,12 @@ export function Due({ task }: { task: Task }) {
   if (open && task.dueDate < start) {
     return (
       <span className="chip r">
-        {Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))} hari
+        {Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))} {t("days")}
       </span>
     );
   }
   if (task.dueDate < start + DAY_SECS && task.dueDate >= start) {
-    return <span className="chip a">hari ini</span>;
+    return <span className="chip a">{t("today")}</span>;
   }
   return <span className="dim">{formatDay(task.dueDate)}</span>;
 }
@@ -80,9 +81,9 @@ export function Due({ task }: { task: Task }) {
 /** "12 mnt", "2 jam", "kemarin", lalu tanggal. */
 export function shortAgo(unix: number): string {
   const seconds = Math.max(0, Math.floor(Date.now() / 1000) - unix);
-  if (seconds < 60) return "baru";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} mnt`;
-  if (seconds < DAY_SECS) return `${Math.floor(seconds / 3600)} jam`;
-  if (seconds < 2 * DAY_SECS) return "kemarin";
+  if (seconds < 60) return t("new");
+  if (seconds < 3600) return t("{0} min", Math.floor(seconds / 60));
+  if (seconds < DAY_SECS) return t("{0} h", Math.floor(seconds / 3600));
+  if (seconds < 2 * DAY_SECS) return t("yesterday");
   return formatDay(unix);
 }

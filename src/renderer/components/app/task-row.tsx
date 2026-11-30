@@ -1,5 +1,6 @@
 import { Check, Timer } from "lucide-react";
 import type { ReactNode } from "react";
+import { t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
 import { priorityClass } from "@/renderer/lib/task-utils";
@@ -23,9 +24,12 @@ export function DueBadge({ task }: { task: Task }) {
       )}
     >
       {late
-        ? `${Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))} hari`
+        ? t(
+            "{0} days",
+            Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS)),
+          )
         : today
-          ? "hari ini"
+          ? t("today")
           : formatDay(task.dueDate)}
     </span>
   );
@@ -59,7 +63,7 @@ export function TaskRow({
     >
       <button
         type="button"
-        aria-label={done ? "Sudah selesai" : `Tandai selesai: ${task.title}`}
+        aria-label={done ? t("Already done") : t("Mark done: {0}", task.title)}
         disabled={done || !onComplete || task.status === "blocked"}
         onClick={onComplete}
         className={cn(
@@ -104,7 +108,7 @@ export function TaskRow({
       {onFocus && !done ? (
         <button
           type="button"
-          aria-label={`Mulai fokus: ${task.title}`}
+          aria-label={t("Start focus: {0}", task.title)}
           onClick={onFocus}
           className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-secondary hover:text-amber-300 focus-visible:opacity-100 group-hover:opacity-100"
         >

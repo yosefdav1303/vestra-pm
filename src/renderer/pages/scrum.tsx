@@ -21,6 +21,7 @@ import {
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
+import { t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
 import {
@@ -195,7 +196,7 @@ export function ScrumPage() {
           <div className="row red" style={{ fontSize: 11.5 }}>
             <OctagonAlert />
             {task.description
-              ? `Menunggu: ${task.description.slice(0, 60)}`
+              ? t("Waiting on: {0}", task.description.slice(0, 60))
               : "Blocked"}
           </div>
         ) : null}
@@ -206,17 +207,23 @@ export function ScrumPage() {
           >
             <Calendar />
             {task.status === "done" && task.completedAt
-              ? `selesai ${formatDay(task.completedAt)}`
+              ? t("done {0}", formatDay(task.completedAt))
               : task.dueDate === null
-                ? "tanpa due"
+                ? t("no due date")
                 : late
-                  ? `terlambat ${Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))} hari`
+                  ? t(
+                      "{0} days overdue",
+                      Math.max(
+                        1,
+                        Math.floor((start - task.dueDate) / DAY_SECS),
+                      ),
+                    )
                   : today
-                    ? "hari ini"
+                    ? t("today")
                     : formatDay(task.dueDate)}
           </span>
           <span className="sp mut">
-            {task.estimate ? `${task.estimate} poin` : ""}
+            {task.estimate ? t("{0} points", task.estimate) : ""}
           </span>
           {task.owner ? (
             <span className="av">{task.owner[0].toUpperCase()}</span>
@@ -264,7 +271,7 @@ export function ScrumPage() {
             <button
               type="button"
               className="sp dim row"
-              aria-label={`Tambah task ${STATUS_LABEL[status]}`}
+              aria-label={t("Add task {0}", STATUS_LABEL[status])}
               onClick={() => {
                 setTitle("");
                 setAddingIn(status);
@@ -282,8 +289,8 @@ export function ScrumPage() {
               autoFocus
               className="inp"
               value={title}
-              aria-label="Judul task"
-              placeholder="Judul task, lalu Enter"
+              aria-label={t("Task title")}
+              placeholder={t("Task title, then Enter")}
               onChange={(event) => setTitle(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") setAddingIn(null);
@@ -302,8 +309,8 @@ export function ScrumPage() {
               onClick={() => setShowAllDone((value) => !value)}
             >
               {showAllDone
-                ? "Ringkas"
-                : `+ ${list.length - DONE_VISIBLE} task selesai lainnya`}
+                ? t("Compact")
+                : t("+ {0} more done tasks", list.length - DONE_VISIBLE)}
             </button>
           ) : null
         ) : status !== "blocked" ? (
@@ -317,7 +324,7 @@ export function ScrumPage() {
             }}
           >
             <Plus />
-            Tambah task
+            {t("Add task")}
           </button>
         ) : null}
       </div>
@@ -327,7 +334,7 @@ export function ScrumPage() {
   const lanes = swimlane
     ? [...new Set(visible.map((task) => task.projectId ?? 0))].map((id) => ({
         key: id,
-        name: projectName.get(id) ?? "Tanpa project",
+        name: projectName.get(id) ?? t("No project"),
         items: visible.filter((task) => (task.projectId ?? 0) === id),
       }))
     : [{ key: -1, name: "", items: visible }];
@@ -335,18 +342,18 @@ export function ScrumPage() {
 
   return (
     <div className="col" style={{ height: "100%", gap: 14 }}>
-      <Crumbs items={["Kerja", "Scrum", sprint?.name ?? "Semua task"]} />
+      <Crumbs items={["Work", "Scrum", sprint?.name ?? t("All tasks")]} />
       <div className="row" style={{ alignItems: "flex-start" }}>
         <div>
           <div className="row">
             <select
               className="h1 sprint-pick"
-              aria-label="Pilih sprint"
+              aria-label={t("Choose sprint")}
               value={sprint?.id ?? ""}
               onChange={(event) => setPicked(Number(event.target.value))}
             >
               {sprintList.length === 0 ? (
-                <option value="">Belum ada sprint</option>
+                <option value="">{t("No sprint yet")}</option>
               ) : null}
               {sprintList.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -356,7 +363,7 @@ export function ScrumPage() {
             </select>
             {sprint ? (
               <span className={cn("chip", sprint.status === "active" && "g")}>
-                {sprint.status === "active" ? "aktif" : sprint.status}
+                {sprint.status === "active" ? t("active") : sprint.status}
               </span>
             ) : null}
             {sprint?.startsAt && sprint.endsAt ? (
@@ -364,14 +371,14 @@ export function ScrumPage() {
                 {formatDay(sprint.startsAt)} – {formatDay(sprint.endsAt)}
                 {daysLeft !== null
                   ? daysLeft >= 0
-                    ? ` · sisa ${daysLeft} hari`
-                    : ` · lewat ${-daysLeft} hari`
+                    ? t(" · {0} days left", daysLeft)
+                    : t(" · {0} days over", -daysLeft)
                   : ""}
               </span>
             ) : null}
           </div>
           <p className="mut" style={{ marginTop: 3 }}>
-            Goal: {sprint?.goal || "belum diisi."}
+            Goal: {sprint?.goal || t("not set.")}
           </p>
         </div>
         <div className="sp row">
@@ -379,7 +386,7 @@ export function ScrumPage() {
             <div className="row" style={{ fontSize: 12, marginBottom: 5 }}>
               <span className="mut">
                 {done.length} / {inSprint.length} task · {points(done)} /{" "}
-                {points(inSprint)} poin
+                {points(inSprint)} {t("points")}
               </span>
               <b className="sp">{percent}%</b>
             </div>
@@ -393,7 +400,7 @@ export function ScrumPage() {
             onClick={() => setSprintForm({ name: "", goal: "" })}
           >
             <Plus />
-            Sprint baru
+            {t("New sprint")}
           </button>
         </div>
       </div>
@@ -404,16 +411,16 @@ export function ScrumPage() {
             // biome-ignore lint/a11y/noAutofocus: form ini dibuka untuk langsung mengetik
             autoFocus
             style={{ flex: "0 0 180px" }}
-            aria-label="Nama sprint"
-            placeholder="Nama sprint"
+            aria-label={t("Sprint name")}
+            placeholder={t("Sprint name")}
             value={sprintForm.name}
             onChange={(event) =>
               setSprintForm({ ...sprintForm, name: event.target.value })
             }
           />
           <input
-            aria-label="Goal sprint"
-            placeholder="Goal: apa yang ingin selesai?"
+            aria-label={t("Sprint goal")}
+            placeholder={t("Goal: what should get done?")}
             value={sprintForm.goal}
             onChange={(event) =>
               setSprintForm({ ...sprintForm, goal: event.target.value })
@@ -424,14 +431,14 @@ export function ScrumPage() {
             className="btn g sm"
             onClick={() => setSprintForm(null)}
           >
-            Batal
+            {t("Cancel")}
           </button>
           <button
             type="submit"
             className="btn p sm"
             disabled={createSprint.isPending || !sprintForm.name.trim()}
           >
-            Buat sprint
+            {t("Create sprint")}
           </button>
         </form>
       ) : null}
@@ -459,17 +466,17 @@ export function ScrumPage() {
           onClick={() => setTab("past")}
         >
           <History />
-          Sprint lain
+          {t("Other sprints")}
         </button>
         <span className="sp row" style={{ paddingBottom: 5 }}>
           <span className="btn sm sel-wrap">
             <User />
             <select
-              aria-label="Filter owner"
+              aria-label={t("Filter by owner")}
               value={owner}
               onChange={(event) => setOwner(event.target.value)}
             >
-              <option value="all">Semua owner</option>
+              <option value="all">{t("All owners")}</option>
               {owners.map((name) => (
                 <option key={name} value={name}>
                   {name}
@@ -480,11 +487,11 @@ export function ScrumPage() {
           <span className="btn sm sel-wrap">
             <Briefcase />
             <select
-              aria-label="Filter project"
+              aria-label={t("Filter by project")}
               value={project}
               onChange={(event) => setProject(event.target.value)}
             >
-              <option value="all">Semua project</option>
+              <option value="all">{t("All projects")}</option>
               {projects.data?.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
@@ -499,7 +506,7 @@ export function ScrumPage() {
             onClick={() => setSwimlane((value) => !value)}
           >
             <Rows3 />
-            Swimlane: {swimlane ? "project" : "tidak"}
+            Swimlane: {swimlane ? "project" : t("off")}
           </button>
         </span>
       </div>
@@ -518,7 +525,7 @@ export function ScrumPage() {
       ) : tab === "backlog" ? (
         <div className="card list-card">
           {backlog.length === 0 ? (
-            <p className="mut pad">Backlog kosong.</p>
+            <p className="mut pad">{t("Backlog is empty.")}</p>
           ) : null}
           {backlog.map((task) => (
             <div key={task.id} className="lr act">
@@ -546,7 +553,7 @@ export function ScrumPage() {
                     setSprint.mutate({ id: task.id, sprintId: sprint.id })
                   }
                 >
-                  Ke {sprint.name}
+                  {t("To")} {sprint.name}
                 </button>
               ) : null}
             </div>
@@ -555,7 +562,7 @@ export function ScrumPage() {
       ) : (
         <div className="card list-card">
           {past.length === 0 ? (
-            <p className="mut pad">Belum ada sprint lain.</p>
+            <p className="mut pad">{t("No other sprints yet.")}</p>
           ) : null}
           {past.map((item) => {
             const items = all.filter((task) => task.sprintId === item.id);

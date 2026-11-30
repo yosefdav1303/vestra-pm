@@ -11,6 +11,7 @@ import { Crumbs } from "@/renderer/components/app/topbar";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSetSprintDates, useSprints } from "@/renderer/hooks/use-sprints";
 import { useTasks } from "@/renderer/hooks/use-tasks";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Sprint, Task } from "@/renderer/lib/ipc/schemas";
 import {
   DAY_SECS,
@@ -22,9 +23,9 @@ import { cn } from "@/renderer/lib/utils";
 
 type Zoom = "week" | "month" | "quarter";
 const ZOOM: Record<Zoom, { weeks: number; label: string }> = {
-  week: { weeks: 6, label: "Minggu" },
-  month: { weeks: 12, label: "Bulan" },
-  quarter: { weeks: 24, label: "Kuartal" },
+  week: { weeks: 6, label: t("Week") },
+  month: { weeks: 12, label: t("Month") },
+  quarter: { weeks: 24, label: t("Quarter") },
 };
 
 type Row =
@@ -48,7 +49,7 @@ const TONE: Record<string, string> = {
 };
 
 function short(date: Date, withYear = false): string {
-  return date.toLocaleDateString("id-ID", {
+  return date.toLocaleDateString(dateLocale(), {
     day: withYear ? undefined : "numeric",
     month: "short",
     year: withYear ? "numeric" : undefined,
@@ -141,7 +142,7 @@ export function TimelinePage() {
         id: project.id as number | null,
         name: project.name,
       })),
-      { id: null, name: "Tanpa project" },
+      { id: null, name: t("No project") },
     ];
     for (const group of groups) {
       const items = live.filter(
@@ -207,7 +208,7 @@ export function TimelinePage() {
 
   return (
     <div className="col" style={{ height: "100%" }}>
-      <Crumbs items={["Kerja", "Timeline"]} />
+      <Crumbs items={["Work", "Timeline"]} />
       <div className="row" style={{ padding: "14px 20px" }}>
         <h1 className="h1" style={{ fontSize: 22 }}>
           Timeline
@@ -216,7 +217,7 @@ export function TimelinePage() {
         <button
           type="button"
           className="ib b"
-          aria-label="Mundur"
+          aria-label={t("Back")}
           onClick={() => setOffset((value) => value - Math.ceil(weeks / 3))}
         >
           <ChevronLeft />
@@ -224,14 +225,14 @@ export function TimelinePage() {
         <button
           type="button"
           className="ib b"
-          aria-label="Maju"
+          aria-label={t("Forward")}
           onClick={() => setOffset((value) => value + Math.ceil(weeks / 3))}
         >
           <ChevronRight />
         </button>
         {offset !== 0 ? (
           <button type="button" className="btn sm" onClick={() => setOffset(0)}>
-            Hari ini
+            {t("Today")}
           </button>
         ) : null}
         <span className="sp row">
@@ -253,7 +254,7 @@ export function TimelinePage() {
             onClick={() => setGrouped((value) => !value)}
           >
             <Rows3 />
-            Grup: {grouped ? "Project" : "tidak"}
+            {t("Group:")} {grouped ? "Project" : t("off")}
           </button>
           <button
             type="button"
@@ -295,7 +296,7 @@ export function TimelinePage() {
                   <div key={row.key} className="row tl-row tl-edit">
                     <input
                       type="date"
-                      aria-label={`Mulai ${row.name}`}
+                      aria-label={t("Start {0}", row.name)}
                       value={unixToDateInput(row.sprint.startsAt)}
                       onChange={(event) =>
                         setDates.mutate({
@@ -307,7 +308,7 @@ export function TimelinePage() {
                     />
                     <input
                       type="date"
-                      aria-label={`Selesai ${row.name}`}
+                      aria-label={t("End {0}", row.name)}
                       value={unixToDateInput(row.sprint.endsAt)}
                       onChange={(event) =>
                         setDates.mutate({
@@ -330,13 +331,13 @@ export function TimelinePage() {
                     key={row.key}
                     type="button"
                     className="row tl-row"
-                    title="Klik untuk mengatur tanggal sprint"
+                    title={t("Click to set the sprint dates")}
                     onClick={() => setEditing(row.sprint.id)}
                   >
                     <span className="trunc">{row.name}</span>
                     {row.sprint.startsAt === null ||
                     row.sprint.endsAt === null ? (
-                      <span className="sp note">atur tanggal</span>
+                      <span className="sp note">{t("set dates")}</span>
                     ) : null}
                   </button>
                 )
@@ -389,7 +390,7 @@ export function TimelinePage() {
                 className="tl-now"
                 style={{ left: `${((todayIndex + 0.5) / days) * 100}%` }}
               >
-                <span>Hari ini</span>
+                <span>{t("Today")}</span>
               </div>
             ) : null}
             {rows.map((row) => {
@@ -449,7 +450,7 @@ export function TimelinePage() {
                     (row.sprint.startsAt === null ||
                       row.sprint.endsAt === null) ? (
                     <span className="note tl-hint">
-                      Belum punya tanggal — klik nama sprint di kiri.
+                      {t("No dates yet — click the sprint name on the left.")}
                     </span>
                   ) : null}
                 </div>
@@ -459,7 +460,7 @@ export function TimelinePage() {
         </div>
         {rows.length === 0 ? (
           <p className="mut pad">
-            Belum ada sprint atau task berjatuh tempo untuk ditampilkan.
+            {t("No sprints or dated tasks to show yet.")}
           </p>
         ) : null}
       </div>

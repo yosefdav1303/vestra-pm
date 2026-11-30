@@ -15,6 +15,7 @@ import {
   useTasks,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayKey, dayStart, monthGrid } from "@/renderer/lib/planning";
 import { taskUpdateInput } from "@/renderer/lib/task-utils";
@@ -26,7 +27,15 @@ type Entry =
   | { kind: "task"; key: string; tone: string; label: string; task: Task }
   | { kind: "sprint"; key: string; tone: string; label: string };
 
-const WEEKDAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+const WEEKDAYS = [
+  t("Mon"),
+  t("Tue"),
+  t("Wed"),
+  t("Thu"),
+  t("Fri"),
+  t("Sat"),
+  t("Sun"),
+];
 
 export function CalendarPage() {
   const tasks = useTasks();
@@ -74,8 +83,8 @@ export function CalendarPage() {
     const map = new Map<string, string[]>();
     for (const sprint of sprints.data ?? []) {
       for (const [unix, word] of [
-        [sprint.startsAt, "mulai"],
-        [sprint.endsAt, "berakhir"],
+        [sprint.startsAt, t("starts")],
+        [sprint.endsAt, t("ends")],
       ] as const) {
         if (unix === null) continue;
         const key = dayKey(unix);
@@ -108,7 +117,7 @@ export function CalendarPage() {
   };
 
   const title = new Date(cursor.year, cursor.month, 1).toLocaleDateString(
-    "id-ID",
+    dateLocale(),
     { month: "long", year: "numeric" },
   );
   const unscheduled = live.filter(
@@ -116,7 +125,7 @@ export function CalendarPage() {
   );
   const openTask = live.find((task) => task.id === openId);
   const selectedLabel = new Date(`${selected}T12:00:00`).toLocaleDateString(
-    "id-ID",
+    dateLocale(),
     { weekday: "long", day: "numeric", month: "long" },
   );
 
@@ -182,11 +191,11 @@ export function CalendarPage() {
   const filterLabel =
     [show.task && "Task", show.sprint && "Sprint"]
       .filter(Boolean)
-      .join(" · ") || "Tidak ada";
+      .join(" · ") || t("None");
 
   return (
     <div className="cal">
-      <Crumbs items={["Kerja", "Calendar"]} />
+      <Crumbs items={["Work", "Calendar"]} />
       <div className="col" style={{ minWidth: 0, minHeight: 0 }}>
         <div className="row" style={{ padding: "14px 20px" }}>
           <h1 className="h1 cap" style={{ fontSize: 22 }}>
@@ -195,7 +204,7 @@ export function CalendarPage() {
           <button
             type="button"
             className="ib b"
-            aria-label="Bulan sebelumnya"
+            aria-label={t("Previous month")}
             onClick={() => shift(-1)}
           >
             <ChevronLeft />
@@ -203,19 +212,19 @@ export function CalendarPage() {
           <button
             type="button"
             className="ib b"
-            aria-label="Bulan berikutnya"
+            aria-label={t("Next month")}
             onClick={() => shift(1)}
           >
             <ChevronRight />
           </button>
           <button type="button" className="btn sm" onClick={goToday}>
-            Hari ini
+            {t("Today")}
           </button>
           <span className="sp row">
             {(
               [
-                ["month", "Bulan"],
-                ["week", "Minggu"],
+                ["month", t("Month")],
+                ["week", t("Week")],
                 ["agenda", "Agenda"],
               ] as const
             ).map(([id, name]) => (
@@ -268,7 +277,7 @@ export function CalendarPage() {
         {view === "agenda" ? (
           <div className="cal-agenda">
             {agenda.length === 0 ? (
-              <p className="mut pad">Tidak ada agenda di bulan ini.</p>
+              <p className="mut pad">{t("Nothing scheduled this month.")}</p>
             ) : null}
             {agenda.map((cell) => (
               <div key={cell.key} className="cal-agenda-day">
@@ -277,7 +286,7 @@ export function CalendarPage() {
                   className="eyebrow"
                   onClick={() => setSelected(cell.key)}
                 >
-                  {new Date(cell.unix * 1000).toLocaleDateString("id-ID", {
+                  {new Date(cell.unix * 1000).toLocaleDateString(dateLocale(), {
                     weekday: "short",
                     day: "numeric",
                     month: "short",
@@ -328,7 +337,7 @@ export function CalendarPage() {
                   key={cell.key}
                   role="button"
                   tabIndex={0}
-                  aria-label={`Tanggal ${cell.key}`}
+                  aria-label={t("Date {0}", cell.key)}
                   className={cn(
                     "cal-cell",
                     index % 7 > 4 && "wk",
@@ -387,7 +396,9 @@ export function CalendarPage() {
                     ),
                   )}
                   {list.length > max ? (
-                    <div className="note">+{list.length - max} lagi</div>
+                    <div className="note">
+                      +{list.length - max} {t("more")}
+                    </div>
                   ) : null}
                 </div>
               );
@@ -400,7 +411,7 @@ export function CalendarPage() {
         <div className="eyebrow">{selectedLabel}</div>
         <div className="col" style={{ gap: 6, marginTop: 10 }}>
           {dayEntries.length === 0 ? (
-            <p className="note">Tidak ada agenda di tanggal ini.</p>
+            <p className="note">{t("Nothing scheduled on this date.")}</p>
           ) : null}
           {dayEntries.map((entry) =>
             entry.kind === "task" ? (
@@ -428,7 +439,9 @@ export function CalendarPage() {
                 </div>
                 <div className="note" style={{ marginLeft: 23 }}>
                   Task · {taskCode(entry.task)}
-                  {entry.task.estimate ? ` · ${entry.task.estimate} poin` : ""}
+                  {entry.task.estimate
+                    ? t(" · {0} points", entry.task.estimate)
+                    : ""}
                   {entry.task.projectId
                     ? ` · ${projectName.get(entry.task.projectId) ?? ""}`
                     : ""}
@@ -448,11 +461,12 @@ export function CalendarPage() {
           )}
         </div>
         <div className="eyebrow" style={{ marginTop: 20 }}>
-          Belum dijadwalkan · {unscheduled.length}
+          {t("Unscheduled ·")} {unscheduled.length}
         </div>
         <p className="note" style={{ margin: "4px 0 8px" }}>
-          Seret ke tanggal untuk memberi due date, atau klik untuk tanggal
-          terpilih.
+          {t(
+            "Drag onto a date to set a due date, or click to use the selected date.",
+          )}
         </p>
         <div className="col cal-unsched">
           {unscheduled.map((task) => (
@@ -470,7 +484,9 @@ export function CalendarPage() {
           ))}
         </div>
         <div className="note" style={{ marginTop: "auto", paddingTop: 10 }}>
-          Kalender hanya membaca data lokal: due date task dan rentang sprint.
+          {t(
+            "The calendar only reads local data: task due dates and sprint ranges.",
+          )}
         </div>
       </aside>
 

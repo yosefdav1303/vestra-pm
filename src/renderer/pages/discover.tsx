@@ -20,6 +20,7 @@ import {
 } from "@/renderer/hooks/use-discovery";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { formatCount } from "@/renderer/lib/format";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import { cn } from "@/renderer/lib/utils";
 
 const SAVED_KEY = "vestra-discover-saved";
@@ -38,7 +39,7 @@ function relativeDate(value?: string): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString("id-ID", {
+  return date.toLocaleDateString(dateLocale(), {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -82,7 +83,7 @@ export function DiscoverPage() {
       (repo): Item => ({
         url: repo.htmlUrl,
         title: repo.fullName,
-        text: repo.description || "Tanpa deskripsi.",
+        text: repo.description || t("No description."),
         kind: "github",
         stars: repo.stars,
         language: repo.language ?? undefined,
@@ -110,7 +111,7 @@ export function DiscoverPage() {
       body: `${item.text}\n\n${item.url}`,
       parentId: null,
     });
-    toast.success("Note dibuat dari hasil pencarian");
+    toast.success(t("Note created from search result"));
     navigate(`/notes?note=${created.id}`);
   };
 
@@ -119,7 +120,7 @@ export function DiscoverPage() {
   const tabs: Array<[Tab, string, typeof Globe, number | null]> = [
     ["web", "Web", Globe, submitted ? webItems.length : null],
     ["github", "GitHub", Github, submitted ? repoItems.length : null],
-    ["saved", "Tersimpan", Bookmark, saved.length],
+    ["saved", t("Saved"), Bookmark, saved.length],
   ];
 
   return (
@@ -134,8 +135,8 @@ export function DiscoverPage() {
           onKeyDown={(event) => {
             if (event.key === "Enter") setSubmitted(term.trim());
           }}
-          placeholder="Cari dokumentasi, library, atau repo…"
-          aria-label="Cari di web dan GitHub"
+          placeholder={t("Search docs, libraries, or repos…")}
+          aria-label={t("Search the web and GitHub")}
           // biome-ignore lint/a11y/noAutofocus: kolom cari adalah tujuan utama halaman ini
           autoFocus
         />
@@ -162,32 +163,32 @@ export function DiscoverPage() {
               onClick={() => setByStars((value) => !value)}
             >
               <ArrowUpDown />
-              {byStars ? "Bintang" : "Terbaru"}
+              {byStars ? t("Stars") : t("Newest")}
             </button>
           ) : null}
           <span className="note">
             {tab === "github"
-              ? "GitHub tanpa token: 10 permintaan / menit"
+              ? t("GitHub without a token: 10 requests / minute")
               : tab === "web"
-                ? "Web lewat Brave Search"
-                : "Tersimpan di perangkat ini"}
+                ? t("Web via Brave Search")
+                : t("Saved on this device")}
           </span>
         </span>
       </div>
       <div className="col discover-list">
         {tab !== "saved" && submitted.length < 2 ? (
           <p className="mut">
-            Ketik minimal 2 karakter lalu tekan Enter untuk mencari.
+            {t("Type at least 2 characters, then press Enter to search.")}
           </p>
         ) : query?.isPending ? (
-          <p className="mut">Mencari…</p>
+          <p className="mut">{t("Searching…")}</p>
         ) : query?.error ? (
           <p className="red">{query.error.message}</p>
         ) : items.length === 0 ? (
           <p className="mut">
             {tab === "saved"
-              ? "Belum ada yang disimpan."
-              : `Tidak ada hasil untuk "${submitted}".`}
+              ? t("Nothing saved yet.")
+              : t('No results for "{0}".', submitted)}
           </p>
         ) : (
           items.map((item) => {
@@ -214,7 +215,9 @@ export function DiscoverPage() {
                         </span>
                         {item.language ? <span>{item.language}</span> : null}
                         {item.updated ? (
-                          <span>diperbarui {relativeDate(item.updated)}</span>
+                          <span>
+                            {t("updated")} {relativeDate(item.updated)}
+                          </span>
                         ) : null}
                       </>
                     ) : (
@@ -229,7 +232,7 @@ export function DiscoverPage() {
                   onClick={() => toggleSaved(item)}
                 >
                   <Bookmark />
-                  {isSaved ? "Tersimpan" : "Simpan"}
+                  {isSaved ? t("Saved") : t("Save")}
                 </button>
                 <button
                   type="button"
@@ -238,12 +241,12 @@ export function DiscoverPage() {
                   onClick={() => toNote(item)}
                 >
                   <FilePlus />
-                  Jadi note
+                  {t("To note")}
                 </button>
                 <button
                   type="button"
                   className="ib b"
-                  aria-label={`Buka ${item.title} di browser`}
+                  aria-label={t("Open {0} in the browser", item.title)}
                   onClick={() => openExternal.mutate(item.url)}
                 >
                   <ExternalLink />

@@ -35,6 +35,7 @@ import {
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
+import { t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { dayStart } from "@/renderer/lib/planning";
 import {
@@ -59,27 +60,27 @@ type Column =
 
 const SORTS: Array<[SortKey, string]> = [
   ["due", "Due date"],
-  ["priority", "Prioritas"],
-  ["updated", "Terakhir diubah"],
-  ["title", "Judul"],
+  ["priority", t("Priority")],
+  ["updated", t("Last modified")],
+  ["title", t("Title")],
 ];
 const FILTERS: Array<[StatusFilter, string]> = [
-  ["open", "belum selesai"],
-  ["all", "semua"],
-  ["done", "selesai"],
+  ["open", t("not done")],
+  ["all", t("all")],
+  ["done", t("done")],
 ];
 const GROUPS: Array<[GroupKey, string]> = [
   ["project", "Project"],
   ["status", "Status"],
-  ["none", "tidak ada"],
+  ["none", t("none")],
 ];
 const COLUMNS: Array<[Column, string]> = [
   ["id", "ID"],
   ["status", "Status"],
-  ["priority", "Prioritas"],
+  ["priority", t("Priority")],
   ["due", "Due"],
   ["owner", "Owner"],
-  ["estimate", "Estimasi"],
+  ["estimate", t("Estimate")],
   ["sprint", "Sprint"],
 ];
 const STATUS_ORDER: TaskStatus[] = ["in_progress", "todo", "blocked", "done"];
@@ -178,12 +179,12 @@ export function TasksPage() {
     if (groupBy === "project") {
       for (const project of projects.data ?? [])
         push(`p${project.id}`, project.name, project.id);
-      push("p0", "Tanpa project", null);
+      push("p0", t("No project"), null);
     } else if (groupBy === "status") {
       for (const status of STATUS_ORDER)
         push(status, STATUS_LABEL[status], null);
     } else {
-      push("all", "Semua task", null);
+      push("all", t("All tasks"), null);
     }
     return out;
   }, [rows, groupBy, projects.data]);
@@ -254,7 +255,7 @@ export function TasksPage() {
 
   return (
     <div className="col" style={{ height: "100%" }}>
-      <Crumbs items={["Kerja", "Tasks"]} />
+      <Crumbs items={["Work", "Tasks"]} />
       <div style={{ padding: "18px 24px 0" }}>
         <div className="row">
           <h1 className="h1" style={{ fontSize: 22 }}>
@@ -271,7 +272,7 @@ export function TasksPage() {
             onClick={() => setView("table")}
           >
             <Table2 />
-            Tabel
+            {t("Table")}
           </button>
           <button
             type="button"
@@ -287,7 +288,7 @@ export function TasksPage() {
             onClick={() => navigate("/calendar")}
           >
             <CalendarDays />
-            Kalender
+            {t("Calendar")}
           </button>
           <button
             type="button"
@@ -303,7 +304,7 @@ export function TasksPage() {
             onClick={() => setView("list")}
           >
             <List />
-            Daftar
+            {t("List")}
           </button>
           <span className="sp row" style={{ paddingBottom: 5 }}>
             <button
@@ -328,7 +329,7 @@ export function TasksPage() {
               onClick={() => setGroupBy(next(GROUPS, groupBy))}
             >
               <Rows3 />
-              Grup: {label(GROUPS, groupBy)}
+              {t("Group:")} {label(GROUPS, groupBy)}
             </button>
             <span className="rel">
               <button
@@ -338,7 +339,7 @@ export function TasksPage() {
                 onClick={() => setColumnMenu((value) => !value)}
               >
                 <Settings2 />
-                Properti
+                {t("Properties")}
               </button>
               {columnMenu ? (
                 <div className="pop menu-pop">
@@ -395,7 +396,7 @@ export function TasksPage() {
               {show("priority") ? (
                 <th>
                   <Flag />
-                  Prioritas
+                  {t("Priority")}
                 </th>
               ) : null}
               {show("due") ? (
@@ -413,7 +414,7 @@ export function TasksPage() {
               {show("estimate") ? (
                 <th>
                   <Gauge />
-                  Estimasi
+                  {t("Estimate")}
                 </th>
               ) : null}
               {show("sprint") ? (
@@ -425,7 +426,7 @@ export function TasksPage() {
               <th style={{ width: 40 }}>
                 <button
                   type="button"
-                  aria-label="Task baru"
+                  aria-label={t("New task")}
                   onClick={() => setAddingIn(groups[0]?.key ?? null)}
                 >
                   <Plus />
@@ -469,7 +470,7 @@ export function TasksPage() {
                             <button
                               type="button"
                               className={cn("cb", on && "done pick")}
-                              aria-label={`Pilih ${task.title}`}
+                              aria-label={t("Select {0}", task.title)}
                               aria-pressed={on}
                               onClick={() => toggleSelected(task.id)}
                             >
@@ -506,7 +507,7 @@ export function TasksPage() {
                                   )}
                                 />
                                 <select
-                                  aria-label={`Status ${task.title}`}
+                                  aria-label={t("Status {0}", task.title)}
                                   value={task.status}
                                   onChange={(event) =>
                                     setStatus.mutate({
@@ -569,7 +570,9 @@ export function TasksPage() {
                           ) : null}
                           {show("estimate") ? (
                             <td className="mut">
-                              {task.estimate ? `${task.estimate} poin` : "—"}
+                              {task.estimate
+                                ? t("{0} points", task.estimate)
+                                : "—"}
                             </td>
                           ) : null}
                           {show("sprint") ? (
@@ -605,8 +608,8 @@ export function TasksPage() {
                             autoFocus
                             className="inp grow"
                             value={title}
-                            aria-label={`Task baru di ${group.name}`}
-                            placeholder="Judul task, lalu Enter"
+                            aria-label={t("New task in {0}", group.name)}
+                            placeholder={t("Task title, then Enter")}
                             onChange={(event) => setTitle(event.target.value)}
                             onKeyDown={(event) => {
                               if (event.key === "Escape") setAddingIn(null);
@@ -626,7 +629,7 @@ export function TasksPage() {
                           }}
                         >
                           <Plus />
-                          Task baru
+                          {t("New task")}
                         </button>
                       )}
                     </td>
@@ -638,7 +641,7 @@ export function TasksPage() {
         </table>
         {tasks.isPending ? (
           <p className="note" style={{ padding: 12 }}>
-            Memuat task…
+            {t("Loading tasks…")}
           </p>
         ) : null}
       </div>
@@ -646,15 +649,17 @@ export function TasksPage() {
       <div className="row db-foot">
         {picked.length > 0 ? (
           <>
-            <span>{picked.length} dipilih</span>
+            <span>
+              {picked.length} {t("selected")}
+            </span>
             <select
               className="btn sm"
-              aria-label="Ubah status"
+              aria-label={t("Change status")}
               value=""
               onChange={(event) => bulkStatus(event.target.value as TaskStatus)}
             >
               <option value="" disabled>
-                Ubah status
+                {t("Change status")}
               </option>
               {STATUS_ORDER.map((status) => (
                 <option key={status} value={status}>
@@ -664,12 +669,12 @@ export function TasksPage() {
             </select>
             <select
               className="btn sm"
-              aria-label="Pindah sprint"
+              aria-label={t("Move sprint")}
               value=""
               onChange={(event) => bulkSprint(event.target.value)}
             >
               <option value="" disabled>
-                Pindah sprint
+                {t("Move sprint")}
               </option>
               <option value="none">Backlog</option>
               {sprints.data?.map((sprint) => (
@@ -679,14 +684,15 @@ export function TasksPage() {
               ))}
             </select>
             <button type="button" className="btn sm" onClick={bulkArchive}>
-              Arsipkan
+              {t("Archive")}
             </button>
           </>
         ) : (
-          <span>Centang task untuk aksi massal</span>
+          <span>{t("Tick tasks for bulk actions")}</span>
         )}
         <span className="sp">
-          Estimasi terbuka: {openEstimate} poin · Terlambat: {lateCount}
+          {t("Open estimate:")} {openEstimate} {t("points · Overdue:")}{" "}
+          {lateCount}
         </span>
       </div>
 

@@ -23,17 +23,18 @@ import {
 } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import { useSetTaskStatus, useTasks } from "@/renderer/hooks/use-tasks";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { dayStart, formatDay } from "@/renderer/lib/planning";
 import { STATUS_LABEL } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 
 const STATUS: Record<string, { label: string; tone: string }> = {
-  active: { label: "aktif", tone: "g" },
-  planned: { label: "direncanakan", tone: "" },
-  paused: { label: "ditahan", tone: "" },
-  done: { label: "selesai", tone: "b" },
-  archived: { label: "diarsipkan", tone: "" },
+  active: { label: t("active"), tone: "g" },
+  planned: { label: t("planned"), tone: "" },
+  paused: { label: t("on hold"), tone: "" },
+  done: { label: t("done"), tone: "b" },
+  archived: { label: t("archived"), tone: "" },
 };
 
 export function ProjectsPage() {
@@ -106,7 +107,7 @@ export function ProjectsPage() {
   };
   const badge = (status: string, late: number) =>
     late > 0
-      ? { label: "berisiko", tone: "r" }
+      ? { label: t("at risk"), tone: "r" }
       : (STATUS[status] ?? { label: status, tone: "" });
 
   const counts = list.reduce<Record<string, number>>((sum, project) => {
@@ -169,7 +170,7 @@ export function ProjectsPage() {
 
   return (
     <div className="col" style={{ height: "100%", gap: 14 }}>
-      <Crumbs items={["Kerja", "Projects"]} />
+      <Crumbs items={["Work", "Projects"]} />
       <div className="row">
         <h1 className="h1" style={{ fontSize: 22 }}>
           Projects
@@ -177,7 +178,7 @@ export function ProjectsPage() {
         <span className="mut">
           {Object.entries(counts)
             .map(([key, value]) => `${value} ${key}`)
-            .join(" · ") || "belum ada project"}
+            .join(" · ") || t("no projects yet")}
         </span>
         <span className="sp row">
           <button
@@ -186,7 +187,7 @@ export function ProjectsPage() {
             onClick={() => setView("cards")}
           >
             <LayoutGrid />
-            Kartu
+            {t("Cards")}
           </button>
           <button
             type="button"
@@ -194,7 +195,7 @@ export function ProjectsPage() {
             onClick={() => setView("table")}
           >
             <Table2 />
-            Tabel
+            {t("Table")}
           </button>
           <button
             type="button"
@@ -236,7 +237,7 @@ export function ProjectsPage() {
                       </span>
                     </div>
                     <p className="mut">
-                      {project.description || "Belum ada deskripsi."}
+                      {project.description || t("No description yet.")}
                     </p>
                     <div className={cn("bar", state.tone === "r" ? "a" : "g")}>
                       <i style={{ width: `${item.percent}%` }} />
@@ -261,8 +262,8 @@ export function ProjectsPage() {
                     className="display"
                     style={{ fontSize: 14, fontWeight: 700 }}
                     value={name}
-                    aria-label="Nama project"
-                    placeholder="Nama project, lalu Enter"
+                    aria-label={t("Project name")}
+                    placeholder={t("Project name, then Enter")}
                     onChange={(event) => setName(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === "Escape") setCreating(false);
@@ -274,14 +275,14 @@ export function ProjectsPage() {
                       className="btn g sm sp"
                       onClick={() => setCreating(false)}
                     >
-                      Batal
+                      {t("Cancel")}
                     </button>
                     <button
                       type="submit"
                       className="btn p sm"
                       disabled={createProject.isPending || !name.trim()}
                     >
-                      Buat
+                      {t("Create")}
                     </button>
                   </div>
                 </form>
@@ -293,15 +294,15 @@ export function ProjectsPage() {
                     onClick={() => setCreating(true)}
                   >
                     <Plus />
-                    Project baru
+                    {t("New project")}
                   </button>
-                  <span>atau</span>
+                  <span>{t("or")}</span>
                   <button
                     type="button"
                     className="link"
                     onClick={() => navigate("/templates")}
                   >
-                    dari template
+                    {t("from a template")}
                   </button>
                 </div>
               )}
@@ -312,7 +313,7 @@ export function ProjectsPage() {
                 <tr>
                   <th>Project</th>
                   <th>Status</th>
-                  <th>Progres</th>
+                  <th>{t("Progress")}</th>
                   <th>Task</th>
                   <th>Target</th>
                 </tr>
@@ -367,7 +368,7 @@ export function ProjectsPage() {
               </span>
               <input
                 className="h2 grow"
-                aria-label="Nama project"
+                aria-label={t("Project name")}
                 value={draft.name}
                 onChange={(event) =>
                   setDraft({ ...draft, name: event.target.value })
@@ -382,8 +383,8 @@ export function ProjectsPage() {
             </div>
             <textarea
               className="mut inp proj-desc"
-              aria-label="Deskripsi project"
-              placeholder="Tulis tujuan project ini."
+              aria-label={t("Project description")}
+              placeholder={t("Write what this project is for.")}
               rows={2}
               value={draft.description}
               onChange={(event) =>
@@ -416,7 +417,7 @@ export function ProjectsPage() {
                 <span>
                   {detail.target
                     ? new Date(detail.target * 1000).toLocaleDateString(
-                        "id-ID",
+                        dateLocale(),
                         { day: "numeric", month: "short", year: "numeric" },
                       )
                     : "—"}
@@ -425,7 +426,7 @@ export function ProjectsPage() {
               <div className="prop">
                 <span>
                   <Repeat />
-                  Sprint aktif
+                  {t("Active sprint")}
                 </span>
                 <span>{activeSprint?.name ?? "—"}</span>
               </div>
@@ -434,7 +435,9 @@ export function ProjectsPage() {
             <div className="eyebrow">Milestone</div>
             {milestones.length === 0 ? (
               <div className="note">
-                Task berjatuh tempo di project ini tampil sebagai milestone.
+                {t(
+                  "Tasks with a due date in this project show up as milestones.",
+                )}
               </div>
             ) : null}
             {milestones.map((task) => (
@@ -467,7 +470,7 @@ export function ProjectsPage() {
               </div>
             ))}
             <div className="hr" style={{ margin: "2px 0" }} />
-            <div className="eyebrow">Terhubung</div>
+            <div className="eyebrow">{t("Connected")}</div>
             <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
               <button
                 type="button"
@@ -483,7 +486,7 @@ export function ProjectsPage() {
                 onClick={() => navigate("/notes")}
               >
                 <FileText />
-                {pageCount} halaman
+                {pageCount} {t("pages")}
               </button>
               <span className="chip sq">
                 <Repeat />
@@ -496,10 +499,10 @@ export function ProjectsPage() {
               </span>
             </div>
             <div className="eyebrow" style={{ marginTop: 4 }}>
-              Aktivitas
+              {t("Activity")}
             </div>
             {activity.length === 0 ? (
-              <div className="note">Belum ada aktivitas.</div>
+              <div className="note">{t("No activity yet.")}</div>
             ) : null}
             {activity.map((task) => (
               <div key={task.id} className="note trunc">
@@ -513,14 +516,14 @@ export function ProjectsPage() {
                 className="btn grow center"
                 onClick={() => navigate("/scrum")}
               >
-                Buka board
+                {t("Open board")}
               </button>
               <button
                 type="button"
                 className="btn grow center"
                 onClick={() => navigate("/notes")}
               >
-                Buka halaman
+                {t("Open page")}
               </button>
               {confirmArchive ? (
                 <button
@@ -528,14 +531,14 @@ export function ProjectsPage() {
                   className="btn"
                   onClick={() => archiveProject.mutate(current.id)}
                 >
-                  Arsipkan?
+                  {t("Archive?")}
                 </button>
               ) : (
                 <button
                   type="button"
                   className="ib b"
-                  aria-label="Arsipkan project"
-                  title="Arsipkan project"
+                  aria-label={t("Archive project")}
+                  title={t("Archive project")}
                   onClick={() => setConfirmArchive(true)}
                 >
                   <Archive />
@@ -545,11 +548,11 @@ export function ProjectsPage() {
           </div>
         ) : (
           <div className="card pad col proj-detail">
-            <h2 className="h2">Belum ada project</h2>
+            <h2 className="h2">{t("No projects yet")}</h2>
             <p className="mut">
               {projects.isPending
-                ? "Memuat project…"
-                : "Buat project untuk mengelompokkan task, sprint, dan halaman."}
+                ? t("Loading projects…")
+                : t("Create a project to group tasks, sprints, and pages.")}
             </p>
           </div>
         )}

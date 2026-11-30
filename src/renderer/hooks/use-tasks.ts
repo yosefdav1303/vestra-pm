@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { t } from "@/renderer/lib/i18n";
 import type { TaskStatus } from "@/renderer/lib/ipc/schemas";
 import {
   archiveTask,
@@ -30,7 +31,7 @@ export function useCreateTask() {
     mutationFn: (input: TaskInput) => createTask(input),
     onSuccess: (task) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      toast.success(`Task "${task.title}" dibuat`);
+      toast.success(t('Task "{0}" created', task.title));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -58,7 +59,7 @@ export function useSetTaskSprint() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       queryClient.invalidateQueries({ queryKey: queryKeys.sprints });
-      toast.success("Sprint task diperbarui");
+      toast.success(t("Task sprint updated"));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -83,7 +84,7 @@ export function useTriageTask() {
     }) => triageTask(id, projectId, sprintId, owner, dueDate),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      toast.success("Task di-triage");
+      toast.success(t("Task triaged"));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -109,7 +110,7 @@ export function useArchiveTask() {
     mutationFn: (id: number) => archiveTask(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      toast.success("Task diarsipkan");
+      toast.success(t("Task archived"));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -122,7 +123,7 @@ export function useDismissTask() {
     mutationFn: (id: number) => dismissTask(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      toast.success("Task dibatalkan");
+      toast.success(t("Task cancelled"));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -135,7 +136,7 @@ export function useRestoreTask() {
     mutationFn: (id: number) => restoreTask(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      toast.success("Task dipulihkan");
+      toast.success(t("Task restored"));
     },
     onError: (error) => toast.error(error.message),
   });

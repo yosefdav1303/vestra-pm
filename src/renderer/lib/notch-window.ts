@@ -1,4 +1,5 @@
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { t } from "@/renderer/lib/i18n";
 import { isDesktop } from "./ipc/client";
 
 /**
@@ -7,11 +8,11 @@ import { isDesktop } from "./ipc/client";
  */
 export async function toggleNotchWindow(): Promise<"shown" | "hidden"> {
   if (!isDesktop()) {
-    throw new Error("Notch hanya tersedia di aplikasi desktop.");
+    throw new Error(t("The Notch is only available in the desktop app."));
   }
 
   const window = await WebviewWindow.getByLabel("notch");
-  if (!window) throw new Error("Jendela notch tidak ditemukan.");
+  if (!window) throw new Error(t("Notch window not found."));
 
   if (await window.isVisible()) {
     await window.hide();

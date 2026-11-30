@@ -27,6 +27,7 @@ import {
   useTasks,
 } from "@/renderer/hooks/use-tasks";
 import { greeting } from "@/renderer/lib/format";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import {
   bucketTasks,
@@ -44,17 +45,21 @@ const FOCUS_TARGET = 4;
 const REMINDERS_KEY = "vestra-notch-reminders";
 const WIDGETS_KEY = "vestra-home-widgets";
 const WIDGETS = [
-  ["today", "Hari ini"],
+  ["today", t("Today")],
   ["sprint", "Sprint"],
-  ["recent", "Terakhir dibuka"],
-  ["focus", "Fokus"],
+  ["recent", t("Recently opened")],
+  ["focus", t("Focus")],
   ["agenda", "Agenda"],
   ["assistant", "Assistant"],
 ] as const;
 type WidgetId = (typeof WIDGETS)[number][0];
 type CaptureKind = "task" | "note" | "ingat";
 
-const PROMPTS = ["Rangkum sprint aktif", "Apa yang blocked?", "Draft retro"];
+const PROMPTS = [
+  t("Summarize the active sprint"),
+  t("What is blocked?"),
+  t("Draft a retro"),
+];
 
 function readList<T>(key: string): T[] {
   try {
@@ -151,13 +156,13 @@ export function OverviewPage() {
   const agenda = [
     ...buckets.today.slice(0, 2).map((task) => ({
       key: `t${task.id}`,
-      when: "Hari ini",
+      when: t("Today"),
       tone: "b",
       text: task.title,
     })),
     ...reminders.slice(0, 2).map((item) => ({
       key: `r${item.id}`,
-      when: "Ingat",
+      when: t("Reminder"),
       tone: "a",
       text: item.text,
     })),
@@ -167,7 +172,7 @@ export function OverviewPage() {
             key: "sprint",
             when: formatDay(sprint.endsAt),
             tone: "g",
-            text: `${sprint.name} berakhir`,
+            text: t("{0} ends", sprint.name),
           },
         ]
       : []),
@@ -223,7 +228,7 @@ export function OverviewPage() {
       ];
       localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
       setReminders(next);
-      toast.success("Pengingat disimpan");
+      toast.success(t("Reminder saved"));
       done();
     }
   };
@@ -258,7 +263,8 @@ export function OverviewPage() {
         <>
           {task.dueDate !== null && task.dueDate < start ? (
             <span className="chip r">
-              {Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))} hari
+              {Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))}{" "}
+              {t("days")}
             </span>
           ) : (
             <PriorityChip priority={task.priority} />
@@ -284,7 +290,7 @@ export function OverviewPage() {
       <div className="row home-head">
         <div>
           <div className="eyebrow">
-            {new Date().toLocaleDateString("id-ID", {
+            {new Date().toLocaleDateString(dateLocale(), {
               weekday: "long",
               day: "numeric",
               month: "long",
@@ -295,7 +301,7 @@ export function OverviewPage() {
         <div className="sp row">
           <button type="button" className="btn" onClick={startFocus}>
             <Timer />
-            Mulai fokus 25m
+            {t("Start 25m focus")}
           </button>
           <div className="rel">
             <button
@@ -305,7 +311,7 @@ export function OverviewPage() {
               onClick={() => setWidgetMenu((value) => !value)}
             >
               <SlidersHorizontal />
-              Atur widget
+              {t("Customize widgets")}
             </button>
             {widgetMenu ? (
               <div className="pop menu-pop">
@@ -334,8 +340,10 @@ export function OverviewPage() {
           onKeyDown={(event) => {
             if (event.key === "Escape") setCapture("");
           }}
-          aria-label="Tangkap cepat"
-          placeholder="Tangkap cepat — ketik task, note, atau pengingat lalu Enter"
+          aria-label={t("Quick capture")}
+          placeholder={t(
+            "Quick capture — type a task, note, or reminder, then Enter",
+          )}
         />
         <span className="sp row">
           {(["task", "note", "ingat"] as const).map((item) => (
@@ -357,21 +365,21 @@ export function OverviewPage() {
         {show("today") ? (
           <div className="card pad col" style={{ gap: 4 }}>
             <div className="row" style={{ marginBottom: 6 }}>
-              <h2 className="h2">Hari ini</h2>
+              <h2 className="h2">{t("Today")}</h2>
               <span className="chip">{planned} task</span>
               <button
                 type="button"
                 className="sp btn g sm"
                 onClick={() => navigate("/today")}
               >
-                Buka Hari Ini
+                {t("Open Today")}
                 <ArrowUpRight />
               </button>
             </div>
             {buckets.overdue.length > 0 ? (
               <>
                 <div className="eyebrow red" style={{ margin: "4px 0" }}>
-                  Terlambat · {buckets.overdue.length}
+                  {t("Overdue ·")} {buckets.overdue.length}
                 </div>
                 {buckets.overdue
                   .slice(0, 3)
@@ -381,7 +389,7 @@ export function OverviewPage() {
             {buckets.today.length > 0 ? (
               <>
                 <div className="eyebrow amber" style={{ margin: "10px 0 4px" }}>
-                  Jatuh tempo hari ini · {buckets.today.length}
+                  {t("Due today ·")} {buckets.today.length}
                 </div>
                 {buckets.today.slice(0, 4).map((task) => row(task, "priority"))}
               </>
@@ -389,7 +397,7 @@ export function OverviewPage() {
             {upcoming.length > 0 ? (
               <>
                 <div className="eyebrow" style={{ margin: "10px 0 4px" }}>
-                  Berikutnya · {upcoming.length}
+                  {t("Up next ·")} {upcoming.length}
                 </div>
                 {upcoming.map((task) => row(task, "date"))}
               </>
@@ -397,8 +405,10 @@ export function OverviewPage() {
             {planned === 0 && upcoming.length === 0 ? (
               <p className="mut" style={{ padding: "8px 0" }}>
                 {tasks.isPending
-                  ? "Memuat task…"
-                  : "Belum ada task berjatuh tempo. Beri tanggal dari Tasks atau Calendar."}
+                  ? t("Loading tasks…")
+                  : t(
+                      "No tasks with a due date yet. Set dates from Tasks or Calendar.",
+                    )}
               </p>
             ) : null}
             <div className="hr" style={{ marginTop: "auto" }} />
@@ -406,15 +416,15 @@ export function OverviewPage() {
               <Inbox className="mut" />
               <span>
                 {triage > 0
-                  ? `${triage} item menunggu triage di Inbox`
-                  : "Inbox kosong"}
+                  ? t("{0} items waiting for triage in Inbox", triage)
+                  : t("Inbox is empty")}
               </span>
               <button
                 type="button"
                 className="sp btn sm"
                 onClick={() => navigate("/inbox")}
               >
-                {triage > 0 ? "Triage sekarang" : "Buka Inbox"}
+                {triage > 0 ? t("Triage now") : t("Open Inbox")}
               </button>
             </div>
           </div>
@@ -434,22 +444,24 @@ export function OverviewPage() {
                           sprint.status === "active" && "g",
                         )}
                       >
-                        {sprint.status === "active" ? "aktif" : sprint.status}
+                        {sprint.status === "active"
+                          ? t("active")
+                          : sprint.status}
                       </span>
                       {daysLeft !== null ? (
                         <span className="sp mut">
                           {daysLeft >= 0
-                            ? `sisa ${daysLeft} hari`
-                            : `lewat ${-daysLeft} hari`}
+                            ? t("{0} days left", daysLeft)
+                            : t("{0} days over", -daysLeft)}
                         </span>
                       ) : null}
                     </div>
                     <p className="mut" style={{ margin: "4px 0 12px" }}>
-                      Goal: {sprint.goal || "belum diisi."}
+                      Goal: {sprint.goal || t("not set.")}
                     </p>
                     <div className="row" style={{ marginBottom: 6 }}>
                       <span>
-                        {sprintDone} dari {sprintTasks.length} task
+                        {sprintDone} {t("of")} {sprintTasks.length} task
                       </span>
                       <b className="sp">{sprintPercent}%</b>
                     </div>
@@ -484,12 +496,13 @@ export function OverviewPage() {
                         className="sp btn sm"
                         onClick={() => navigate("/scrum")}
                       >
-                        Buat sprint
+                        {t("Create sprint")}
                       </button>
                     </div>
                     <p className="mut" style={{ marginTop: 4 }}>
-                      Belum ada sprint. Buat di Scrum untuk melihat progresnya
-                      di sini.
+                      {t(
+                        "No sprint yet. Create one in Scrum to see its progress here.",
+                      )}
                     </p>
                   </>
                 )}
@@ -498,17 +511,17 @@ export function OverviewPage() {
             {show("recent") ? (
               <div className="card pad col grow" style={{ gap: 2 }}>
                 <div className="row" style={{ marginBottom: 6 }}>
-                  <h2 className="h2">Terakhir dibuka</h2>
+                  <h2 className="h2">{t("Recently opened")}</h2>
                   <button
                     type="button"
                     className="sp btn g sm"
                     onClick={() => navigate("/notes")}
                   >
-                    Semua
+                    {t("All")}
                   </button>
                 </div>
                 {recent.length === 0 ? (
-                  <p className="mut">Belum ada halaman atau file.</p>
+                  <p className="mut">{t("No pages or files yet.")}</p>
                 ) : null}
                 {recent.map((item) => {
                   const Icon = item.icon;
@@ -537,17 +550,19 @@ export function OverviewPage() {
             {show("focus") ? (
               <div className="card pad">
                 <div className="row">
-                  <h2 className="h2">Fokus</h2>
-                  <span className="sp mut">target {FOCUS_TARGET} sesi</span>
+                  <h2 className="h2">{t("Focus")}</h2>
+                  <span className="sp mut">
+                    target {FOCUS_TARGET} {t("sessions")}
+                  </span>
                 </div>
                 <div className="row" style={{ marginTop: 10, gap: 14 }}>
                   <div className="display focus-big">
                     {formatDuration(stats.todaySeconds)}
                   </div>
                   <div className="mut" style={{ fontSize: 12 }}>
-                    {stats.todayCount} sesi selesai
+                    {stats.todayCount} {t("sessions done")}
                     <br />
-                    streak {stats.streak} hari
+                    streak {stats.streak} {t("days")}
                   </div>
                 </div>
                 <div className="row focus-pips">
@@ -574,7 +589,7 @@ export function OverviewPage() {
                   </button>
                 </div>
                 {agenda.length === 0 ? (
-                  <p className="mut">Tidak ada agenda terdekat.</p>
+                  <p className="mut">{t("Nothing coming up.")}</p>
                 ) : null}
                 {agenda.map((item) => (
                   <div key={item.key} className="lr" style={{ padding: 0 }}>
@@ -592,8 +607,9 @@ export function OverviewPage() {
                   <Sparkles className="sp mut" />
                 </div>
                 <p className="mut">
-                  Menjawab dari note, task, dan file lokal. Sumber selalu
-                  ditampilkan.
+                  {t(
+                    "Answers from local notes, tasks, and files. Sources are always shown.",
+                  )}
                 </p>
                 <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
                   {PROMPTS.map((prompt) => (
@@ -618,10 +634,10 @@ export function OverviewPage() {
                     className="grow"
                     value={ask}
                     onChange={(event) => setAsk(event.target.value)}
-                    aria-label="Tanya Assistant"
-                    placeholder="Tanya tentang workspace…"
+                    aria-label={t("Ask Assistant")}
+                    placeholder={t("Ask about your workspace…")}
                   />
-                  <button type="submit" aria-label="Kirim" className="row">
+                  <button type="submit" aria-label={t("Send")} className="row">
                     <ArrowUp className="mut" />
                   </button>
                 </form>

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { t } from "@/renderer/lib/i18n";
 import {
   createSprint,
   listSprints,
@@ -29,7 +30,7 @@ export function useCreateSprint() {
     }) => createSprint(name, goal, projectId),
     onSuccess: (sprint) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.sprints });
-      toast.success(`Sprint "${sprint.name}" dibuat`);
+      toast.success(t('Sprint "{0}" created', sprint.name));
     },
     onError: (error) => toast.error(error.message),
   });

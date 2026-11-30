@@ -38,15 +38,15 @@ describe("format", () => {
     expect(formatSize(Number.NaN)).toBe("—");
   });
 
-  it("memakai pemisah ribuan locale Indonesia", () => {
-    expect(formatCount(1234567)).toBe("1.234.567");
+  it("memakai pemisah ribuan sesuai bahasa aktif", () => {
+    expect(formatCount(1234567)).toBe("1,234,567");
   });
 
   it("menampilkan waktu relatif tanpa nilai negatif", () => {
     const now = Math.floor(Date.now() / 1000);
-    expect(formatRelative(now + 60)).toBe("baru saja");
-    expect(formatRelative(now - 120)).toBe("2 menit lalu");
-    expect(formatRelative(now - 7200)).toBe("2 jam lalu");
+    expect(formatRelative(now + 60)).toBe("just now");
+    expect(formatRelative(now - 120)).toBe("2 min ago");
+    expect(formatRelative(now - 7200)).toBe("2 h ago");
   });
 
   it("mengenali jenis file dari ekstensi dan mime", () => {
@@ -110,7 +110,7 @@ describe("assistant grounding", () => {
 
   it("menjawab hanya dari sumber dan mengaku bila kosong", () => {
     const empty = localAnswer("apa itu", []);
-    expect(empty).toContain("tidak menemukan sumber lokal");
+    expect(empty).toContain("found no local source");
 
     const grounded = localAnswer("arsitektur", [hit()]);
     expect(grounded).toContain("[note] Keputusan arsitektur");

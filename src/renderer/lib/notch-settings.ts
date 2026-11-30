@@ -1,12 +1,14 @@
+import { t } from "@/renderer/lib/i18n";
+
 export const NOTCH_TABS = [
-  "Hari Ini",
-  "Tangkap",
-  "Fokus",
+  "Today",
+  "Capture",
+  "Focus",
   "Media",
   "Agenda",
-  "Cari",
-  "Ingat",
-  "Sistem",
+  "Search",
+  "Reminders",
+  "System",
 ] as const;
 
 export type NotchSettings = {
@@ -86,15 +88,15 @@ export function pillState(input: {
 }): PillState {
   const { settings } = input;
   if (settings.pillOverdue && input.overdue > 0) {
-    return { kind: "overdue", text: `${input.overdue} terlambat` };
+    return { kind: "overdue", text: t("{0} overdue", input.overdue) };
   }
   if (settings.pillFocus && input.focusRunning) {
     return input.focusPhase === "focus"
-      ? { kind: "focus", text: `Fokus ${input.focusTimer}` }
-      : { kind: "break", text: `Istirahat ${input.focusTimer}` };
+      ? { kind: "focus", text: t("Focus {0}", input.focusTimer) }
+      : { kind: "break", text: t("Break {0}", input.focusTimer) };
   }
   if (settings.pillAgenda && input.dueToday > 0) {
-    return { kind: "agenda", text: `${input.dueToday} task hari ini` };
+    return { kind: "agenda", text: t("{0} tasks today", input.dueToday) };
   }
   if (settings.pillLyrics && input.lyric) {
     return { kind: "lyric", text: input.lyric };

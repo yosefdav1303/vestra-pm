@@ -1,3 +1,5 @@
+import { t } from "@/renderer/lib/i18n";
+
 export type NoteTemplate = {
   id: string;
   name: string;
@@ -13,56 +15,66 @@ const STORAGE_KEY = "vestra.templates";
 export const BUILTIN_TEMPLATES: NoteTemplate[] = [
   {
     id: "meeting",
-    name: "Notulen rapat",
-    description: "Agenda, keputusan, dan tindak lanjut.",
+    name: t("Meeting notes"),
+    description: t("Agenda, decisions, and follow-ups."),
     folder: "Work",
     tags: "rapat",
-    body: "## Agenda\n- \n\n## Keputusan\n- \n\n## Tindak lanjut\n- [ ] ",
+    body: t("## Agenda\n- \n\n## Decisions\n- \n\n## Follow-ups\n- [ ] "),
     builtin: true,
   },
   {
     id: "daily",
-    name: "Jurnal harian",
-    description: "Tiga prioritas, catatan, dan refleksi.",
+    name: t("Daily journal"),
+    description: t("Three priorities, notes, and reflection."),
     folder: "Personal",
     tags: "jurnal",
-    body: "## Prioritas hari ini\n- [ ] \n- [ ] \n- [ ] \n\n## Catatan\n\n\n## Refleksi\n",
+    body: t(
+      "## Today's priorities\n- [ ] \n- [ ] \n- [ ] \n\n## Notes\n\n\n## Reflection\n",
+    ),
     builtin: true,
   },
   {
     id: "prd",
-    name: "Spesifikasi fitur",
-    description: "Masalah, tujuan, cakupan, dan kriteria selesai.",
+    name: t("Feature spec"),
+    description: t("Problem, goals, scope, and done criteria."),
     folder: "Work",
     tags: "spec",
-    body: "## Masalah\n\n\n## Tujuan\n- \n\n## Di luar cakupan\n- \n\n## Kriteria selesai\n- [ ] ",
+    body: t(
+      "## Problem\n\n\n## Goals\n- \n\n## Out of scope\n- \n\n## Done criteria\n- [ ] ",
+    ),
     builtin: true,
   },
   {
     id: "retro",
-    name: "Retrospektif sprint",
-    description: "Yang berjalan baik, yang tidak, dan aksi.",
+    name: t("Sprint retrospective"),
+    description: t("What went well, what didn't, and actions."),
     folder: "Work",
     tags: "retro",
-    body: "## Berjalan baik\n- \n\n## Perlu diperbaiki\n- \n\n## Aksi sprint berikutnya\n- [ ] ",
+    body: t(
+      "## Went well\n- \n\n## Needs improvement\n- \n\n## Next sprint actions\n- [ ] ",
+    ),
     builtin: true,
   },
   {
     id: "research",
-    name: "Catatan riset",
-    description: "Pertanyaan, sumber, temuan, dan kesimpulan.",
+    name: t("Research notes"),
+    description: t("Questions, sources, findings, and conclusions."),
     folder: "Research",
     tags: "riset",
-    body: "## Pertanyaan\n\n\n## Sumber\n- \n\n## Temuan\n- \n\n## Kesimpulan\n",
+    body: t(
+      "## Questions\n\n\n## Sources\n- \n\n## Findings\n- \n\n## Conclusions\n",
+    ),
     builtin: true,
   },
   {
     id: "checklist",
-    name: "Checklist rilis",
-    description: "Langkah sebelum dan sesudah rilis.",
+    name: t("Release checklist"),
+    description: t("Steps before and after a release."),
     folder: "Work",
     tags: "rilis",
-    body: "## Sebelum rilis\n- [ ] Tes lulus\n- [ ] Changelog ditulis\n- [ ] Backup workspace\n\n## Sesudah rilis\n- [ ] Pantau error\n- [ ] Umumkan",
+    body: t(
+      "## Before release\n- [ ] Tests pass\n- [ ] Changelog written\n- [ ] Workspace backed up\n\n## After release\n- [ ] Watch for errors\n- [ ] Announce",
+    ),
     builtin: true,
   },
 ];

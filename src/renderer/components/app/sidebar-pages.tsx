@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, FileText, Plus, Star } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useNotes } from "@/renderer/hooks/use-notes";
+import { t } from "@/renderer/lib/i18n";
 import { noteTree } from "@/renderer/lib/notes-tree";
 import { cn } from "@/renderer/lib/utils";
 
@@ -59,7 +60,7 @@ export function SidebarPages() {
     <>
       {favorites.length > 0 ? (
         <>
-          <div className="nl">Favorit</div>
+          <div className="nl">Favorites</div>
           {favorites.map((note) => (
             <button
               key={note.id}
@@ -76,11 +77,11 @@ export function SidebarPages() {
 
       <div className="nl">
         <button type="button" onClick={() => navigate("/notes")}>
-          Halaman
+          Pages
         </button>
         <button
           type="button"
-          aria-label="Halaman baru"
+          aria-label={t("New page")}
           className="nl-add"
           onClick={() => navigate("/notes?new=1")}
         >
@@ -89,7 +90,7 @@ export function SidebarPages() {
       </div>
       {rows.length === 0 ? (
         <p className="note" style={{ padding: "2px 8px" }}>
-          {notes.isPending ? "Memuat…" : "Belum ada halaman."}
+          {notes.isPending ? t("Loading…") : t("No pages yet.")}
         </p>
       ) : (
         <div className="pages">
@@ -107,7 +108,9 @@ export function SidebarPages() {
                     type="button"
                     className="pg-chev"
                     aria-label={
-                      expanded ? `Tutup ${note.title}` : `Buka ${note.title}`
+                      expanded
+                        ? t("Close {0}", note.title)
+                        : t("Open {0}", note.title)
                     }
                     aria-expanded={expanded}
                     onClick={() => toggle(note.id)}
@@ -130,7 +133,7 @@ export function SidebarPages() {
                 <button
                   type="button"
                   className="pg-add"
-                  aria-label={`Sub-halaman baru di ${note.title}`}
+                  aria-label={t("New subpage in {0}", note.title)}
                   onClick={() => {
                     setOpen((current) => new Set(current).add(note.id));
                     navigate(`/notes?new=1&parent=${note.id}`);

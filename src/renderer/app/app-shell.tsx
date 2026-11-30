@@ -23,6 +23,7 @@ import { SidebarPages } from "@/renderer/components/app/sidebar-pages";
 import { TopbarProvider } from "@/renderer/components/app/topbar";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useTasks } from "@/renderer/hooks/use-tasks";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import { toggleNotchWindow } from "@/renderer/lib/notch-window";
 import { bucketTasks } from "@/renderer/lib/planning";
 import { cn } from "@/renderer/lib/utils";
@@ -43,7 +44,7 @@ const FLUSH = new Set([
 ]);
 
 function clock(time: number): string {
-  return new Date(time).toLocaleTimeString("id-ID", {
+  return new Date(time).toLocaleTimeString(dateLocale(), {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
@@ -109,9 +110,7 @@ export function AppShell() {
     setNotchBusy(true);
     try {
       const state = await toggleNotchWindow();
-      toast.success(
-        state === "shown" ? "Notch ditampilkan" : "Notch disembunyikan",
-      );
+      toast.success(state === "shown" ? t("Notch shown") : t("Notch hidden"));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -143,7 +142,7 @@ export function AppShell() {
                 {count}
               </span>
             ) : item.isNew ? (
-              <span className="badge-new">BARU</span>
+              <span className="badge-new">{t("NEW")}</span>
             ) : null}
           </>
         )}
@@ -170,7 +169,9 @@ export function AppShell() {
                 type="button"
                 className="sp side-toggle"
                 onClick={toggleSidebar}
-                aria-label={collapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
+                aria-label={
+                  collapsed ? t("Expand sidebar") : t("Collapse sidebar")
+                }
               >
                 {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
               </button>
@@ -180,12 +181,12 @@ export function AppShell() {
                 type="button"
                 className="ni"
                 onClick={() => setCommandOpen(true)}
-                title={collapsed ? "Cari" : undefined}
+                title={collapsed ? t("Search") : undefined}
               >
                 <Search />
                 {collapsed ? null : (
                   <>
-                    <span className="trunc">Cari</span>
+                    <span className="trunc">{t("Search")}</span>
                     <span className="n">
                       <span className="kbd">Ctrl K</span>
                     </span>
@@ -210,7 +211,7 @@ export function AppShell() {
               {collapsed ? null : (
                 <div className="sync">
                   <i />
-                  Lokal · tersimpan {clock(savedAt)}
+                  {t("Local · saved")} {clock(savedAt)}
                 </div>
               )}
             </div>
@@ -231,14 +232,14 @@ export function AppShell() {
                 onClick={() => setCommandOpen(true)}
               >
                 <Search />
-                <span>Cari atau jalankan perintah</span>
+                <span>{t("Search or run a command")}</span>
                 <span className="sp kbd">Ctrl K</span>
               </button>
               <button
                 type="button"
                 className="ib b"
                 title="Notch"
-                aria-label="Tampilkan notch"
+                aria-label={t("Show notch")}
                 disabled={notchBusy}
                 onClick={onToggleNotch}
               >
@@ -250,7 +251,7 @@ export function AppShell() {
                 onClick={() => openQuickAdd("note")}
               >
                 <Plus />
-                Baru
+                {t("New")}
               </button>
             </header>
             <main

@@ -29,6 +29,7 @@ import {
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
 import { formatRelative } from "@/renderer/lib/format";
+import { t } from "@/renderer/lib/i18n";
 import type { Note } from "@/renderer/lib/ipc/schemas";
 import {
   noteAncestors,
@@ -242,7 +243,7 @@ export function NotesPage() {
         await updateNote.mutateAsync({
           id: note.id,
           input: {
-            title: note.title.trim() || "Tanpa judul",
+            title: note.title.trim() || t("Untitled"),
             folder: note.folder,
             tags: note.tags,
             body: note.body,
@@ -303,7 +304,10 @@ export function NotesPage() {
       if (dirtyRef.current === note.id && draftRef.current?.id !== note.id)
         dirtyRef.current = null;
       toast.error(
-        `"${note.title.trim() || "Tanpa judul"}" gagal disimpan. Ketikan terakhir dicadangkan dan bisa dipulihkan saat note dibuka lagi.`,
+        t(
+          '"{0}" could not be saved. Your latest typing was backed up and can be restored when the note is opened again.',
+          note.title.trim() || t("Untitled"),
+        ),
       );
     });
   };
@@ -332,7 +336,7 @@ export function NotesPage() {
           return cleaned.trim();
         })
         .find(Boolean) ||
-      "Tanpa judul";
+      t("Untitled");
     try {
       const created = await createNote.mutateAsync({
         title,
@@ -347,7 +351,9 @@ export function NotesPage() {
       createdDrafts.current.delete(note);
       stashUnsaved(note);
       toast.error(
-        "Note baru gagal disimpan. Isinya dicadangkan dan bisa dipulihkan dari halaman baru.",
+        t(
+          "The new note could not be saved. Its content was backed up and can be restored from a new page.",
+        ),
       );
       return null;
     }
@@ -360,7 +366,7 @@ export function NotesPage() {
   const leaveNew = (note: Note) => {
     if (note.id !== 0 || !hasContent(note)) return;
     void createDraftRef.current(note).then((created) => {
-      if (created) toast.success(`Draft disimpan sebagai "${created.title}"`);
+      if (created) toast.success(t('Draft saved as "{0}"', created.title));
     });
   };
   const leaveNewRef = useRef(leaveNew);
@@ -396,7 +402,9 @@ export function NotesPage() {
           : await persistRef.current(latest, versionRef.current);
         if (
           !saved &&
-          !window.confirm("Note gagal disimpan. Tutup tanpa menyimpan?")
+          !window.confirm(
+            t("The note could not be saved. Close without saving?"),
+          )
         )
           return;
         await appWindow.destroy();
@@ -538,7 +546,7 @@ export function NotesPage() {
     const pending = dirtyRef.current === draft.id;
     window.clearTimeout(timerRef.current);
     if (pending && !(await persist(draft, versionRef.current))) {
-      toast.error("Note gagal disimpan, belum diarsipkan");
+      toast.error(t("The note could not be saved, so it was not archived"));
       return;
     }
     archiveNote.mutate(draft.id);
@@ -550,7 +558,7 @@ export function NotesPage() {
     const pending = dirtyRef.current === draft.id;
     window.clearTimeout(timerRef.current);
     if (pending && !(await persist(draft, versionRef.current))) {
-      toast.error("Note gagal disimpan, belum dihapus");
+      toast.error(t("The note could not be saved, so it was not deleted"));
       return;
     }
     setParams({});
@@ -561,7 +569,7 @@ export function NotesPage() {
   if (!draft) {
     return (
       <div className="col" style={{ height: "100%" }}>
-        <Crumbs items={["Halaman"]} />
+        <Crumbs items={["Pages"]} />
         <TopActions>
           <button
             type="button"
@@ -577,15 +585,17 @@ export function NotesPage() {
             onClick={() => newPage(null)}
           >
             <FilePlus2 />
-            Halaman baru
+            {t("New page")}
           </button>
         </TopActions>
         <div style={{ padding: "18px 24px 0" }}>
           <div className="row">
             <h1 className="h1" style={{ fontSize: 22 }}>
-              Halaman
+              {t("Pages")}
             </h1>
-            <span className="mut">{active.length} halaman</span>
+            <span className="mut">
+              {active.length} {t("pages")}
+            </span>
           </div>
           <div className="row" style={{ marginTop: 12 }}>
             <label className="search grow" style={{ maxWidth: 360 }}>
@@ -594,8 +604,8 @@ export function NotesPage() {
                 className="inp grow"
                 value={term}
                 onChange={(event) => setTerm(event.target.value)}
-                placeholder="Cari note…"
-                aria-label="Cari note"
+                placeholder={t("Search notes…")}
+                aria-label={t("Search notes")}
               />
             </label>
             {["all", ...folders].map((item) => (
@@ -606,16 +616,16 @@ export function NotesPage() {
                 aria-pressed={folder === item}
                 onClick={() => setFolder(item)}
               >
-                {item === "all" ? "Semua" : item}
+                {item === "all" ? t("All") : item}
               </button>
             ))}
           </div>
         </div>
         <div className="db-wrap" style={{ paddingTop: 10 }}>
           {notes.isPending ? (
-            <p className="mut pad">Memuat note…</p>
+            <p className="mut pad">{t("Loading notes…")}</p>
           ) : rows.length === 0 ? (
-            <p className="mut pad">Tidak ada note di filter ini.</p>
+            <p className="mut pad">{t("No notes match this filter.")}</p>
           ) : (
             rows.map(({ note, depth }) => (
               <button
@@ -661,12 +671,12 @@ export function NotesPage() {
       ? unsaved
       : null;
   const status = !draft.id
-    ? "Belum disimpan"
+    ? t("Not saved yet")
     : saving
-      ? "Menyimpan…"
+      ? t("Saving…")
       : savedAt
-        ? `Tersimpan ${formatClock(new Date(savedAt))}`
-        : "Tersimpan otomatis";
+        ? t("Saved {0}", formatClock(new Date(savedAt)))
+        : t("Saved automatically");
 
   return (
     <div className="notes">
@@ -676,7 +686,7 @@ export function NotesPage() {
             label: note.title,
             onClick: () => select(note),
           })),
-          draft.title.trim() || "Tanpa judul",
+          draft.title.trim() || t("Untitled"),
         ]}
       />
       <TopActions>
@@ -687,9 +697,13 @@ export function NotesPage() {
               type="button"
               className="ib"
               aria-label={
-                draft.favorite ? "Hapus dari favorit" : "Tambah ke favorit"
+                draft.favorite
+                  ? t("Remove from favorites")
+                  : t("Add to favorites")
               }
-              title={draft.favorite ? "Hapus dari favorit" : "Favorit"}
+              title={
+                draft.favorite ? t("Remove from favorites") : t("Favorites")
+              }
               aria-pressed={draft.favorite}
               onClick={() => changeMeta(draft.parentId, !draft.favorite)}
             >
@@ -698,8 +712,8 @@ export function NotesPage() {
             <button
               type="button"
               className="ib"
-              aria-label="Sub-halaman"
-              title="Sub-halaman baru"
+              aria-label={t("Subpage")}
+              title={t("New subpage")}
               onClick={() => newPage(draft.id, draft.folder)}
             >
               <FilePlus2 />
@@ -707,8 +721,8 @@ export function NotesPage() {
             <button
               type="button"
               className="ib"
-              aria-label="Jadi task"
-              title="Jadikan task"
+              aria-label={t("To task")}
+              title={t("Turn into task")}
               disabled={convert.isPending}
               onClick={() => convert.mutate(draft.id)}
             >
@@ -717,8 +731,8 @@ export function NotesPage() {
             <button
               type="button"
               className="ib"
-              aria-label="Arsip"
-              title="Arsipkan"
+              aria-label={t("Archive")}
+              title={t("Archive")}
               onClick={archiveCurrent}
             >
               <Archive />
@@ -726,8 +740,8 @@ export function NotesPage() {
             <button
               type="button"
               className="ib"
-              aria-label="Hapus note"
-              title="Pindahkan ke Sampah"
+              aria-label={t("Delete note")}
+              title={t("Move to Trash")}
               onClick={trashCurrent}
             >
               <Trash2 />
@@ -744,7 +758,7 @@ export function NotesPage() {
             onClick={addNote}
           >
             {createNote.isPending ? <Loader2 className="spin" /> : <Plus />}
-            Buat note
+            {t("Create note")}
           </button>
         )}
       </TopActions>
@@ -754,7 +768,7 @@ export function NotesPage() {
           {recoverable ? (
             <div className="card row note-recover" role="alert">
               <span className="grow">
-                Ada ketikan yang gagal tersimpan pada{" "}
+                {t("Some typing failed to save at")}{" "}
                 {formatClock(new Date(recoverable.at))}.
               </span>
               <button
@@ -772,7 +786,7 @@ export function NotesPage() {
                   setStashTick((value) => value + 1);
                 }}
               >
-                Pulihkan
+                {t("Restore")}
               </button>
               <button
                 type="button"
@@ -782,7 +796,7 @@ export function NotesPage() {
                   setStashTick((value) => value + 1);
                 }}
               >
-                Buang
+                {t("Discard")}
               </button>
             </div>
           ) : null}
@@ -793,8 +807,8 @@ export function NotesPage() {
             className="doc-title"
             value={draft.title}
             onChange={(event) => edit({ ...draft, title: event.target.value })}
-            placeholder="Judul note"
-            aria-label="Judul note"
+            placeholder={t("Note title")}
+            aria-label={t("Note title")}
           />
           <div style={{ margin: "14px 0 6px" }}>
             <div className="prop">
@@ -826,12 +840,12 @@ export function NotesPage() {
             <div className="prop">
               <span>
                 <CornerDownRight />
-                Di dalam
+                {t("Inside")}
               </span>
               <span>
                 <span className="chip sq sel-wrap">
                   <select
-                    aria-label="Di dalam"
+                    aria-label={t("Inside")}
                     value={
                       draft.parentId !== null &&
                       parentOptions.some(
@@ -849,7 +863,7 @@ export function NotesPage() {
                       )
                     }
                   >
-                    <option value="none">Tingkat teratas</option>
+                    <option value="none">{t("Top level")}</option>
                     {parentOptions.map(({ note, depth }) => (
                       <option key={note.id} value={note.id}>
                         {`${"— ".repeat(Math.min(depth, 4))}${note.title}`}
@@ -870,8 +884,8 @@ export function NotesPage() {
                     key={tag}
                     type="button"
                     className="chip"
-                    title="Klik untuk menghapus tag"
-                    aria-label={`Hapus tag ${tag}`}
+                    title={t("Click to remove the tag")}
+                    aria-label={t("Remove tag {0}", tag)}
                     onClick={() =>
                       edit({
                         ...draft,
@@ -884,7 +898,7 @@ export function NotesPage() {
                 ))}
                 <input
                   className="inp grow"
-                  aria-label="Tambah tag"
+                  aria-label={t("Add tag")}
                   value={tagDraft}
                   onChange={(event) => setTagDraft(event.target.value)}
                   onKeyDown={(event) => {
@@ -894,17 +908,17 @@ export function NotesPage() {
                     }
                   }}
                   onBlur={addTag}
-                  placeholder="+ tambah"
+                  placeholder={t("+ add")}
                 />
               </span>
             </div>
             <div className="prop">
               <span>
                 <Clock />
-                Diubah
+                {t("Modified")}
               </span>
               <span className="mut">
-                {draft.updatedAt ? formatRelative(draft.updatedAt) : "baru"}
+                {draft.updatedAt ? formatRelative(draft.updatedAt) : t("new")}
               </span>
             </div>
           </div>
@@ -918,7 +932,7 @@ export function NotesPage() {
               if (draftRef.current !== draft) return;
               edit({ ...draft, body });
             }}
-            placeholder="Tulis konteks, keputusan, atau observasi…"
+            placeholder={t("Write context, a decision, or an observation…")}
             className="doc-body"
             onOpenLink={openLinkedNote}
           />
@@ -927,9 +941,9 @@ export function NotesPage() {
 
       <aside className="notes-side col">
         <div className="eyebrow" style={{ marginBottom: 8 }}>
-          Daftar isi
+          {t("Contents")}
         </div>
-        <div className="lr hv toc">{draft.title.trim() || "Tanpa judul"}</div>
+        <div className="lr hv toc">{draft.title.trim() || t("Untitled")}</div>
         {headings.map((heading) => (
           <div
             key={heading.index}
@@ -943,7 +957,7 @@ export function NotesPage() {
         {children.length > 0 ? (
           <>
             <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-              Sub-halaman · {children.length}
+              {t("Subpages ·")} {children.length}
             </div>
             {children.map((note) => (
               <button
@@ -965,7 +979,7 @@ export function NotesPage() {
           Backlink · {backlinks.length}
         </div>
         {backlinks.length === 0 ? (
-          <div className="note">Belum ada halaman yang menautkan ke sini.</div>
+          <div className="note">{t("No pages link here yet.")}</div>
         ) : null}
         {backlinks.map((note) => (
           <button
@@ -982,11 +996,11 @@ export function NotesPage() {
         ))}
 
         <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-          To-do di halaman ini · {todos.total}
+          {t("To-dos on this page ·")} {todos.total}
         </div>
         <div className="row" style={{ marginBottom: 6 }}>
           <span className="mut">
-            {todos.done} dari {todos.total} selesai
+            {todos.done} {t("of")} {todos.total} {t("done")}
           </span>
           <b className="sp">{todoPercent}%</b>
         </div>
@@ -995,9 +1009,9 @@ export function NotesPage() {
         </div>
 
         <div className="note" style={{ marginTop: "auto" }}>
-          Ketik <span className="kbd">/</span> untuk blok,{" "}
-          <span className="kbd">[[</span> untuk tautan,{" "}
-          <span className="kbd">Ctrl S</span> simpan.
+          {t("Type")} <span className="kbd">/</span> {t("for blocks,")}{" "}
+          <span className="kbd">[[</span> {t("for links,")}{" "}
+          <span className="kbd">Ctrl S</span> {t("to save.")}
         </div>
       </aside>
     </div>

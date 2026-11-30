@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { navItems } from "@/renderer/app/nav";
 import { useSearch } from "@/renderer/hooks/use-search";
+import { t } from "@/renderer/lib/i18n";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -28,8 +29,8 @@ type Entry = {
 };
 
 const SCOPES: Array<{ id: Scope; label: string }> = [
-  { id: "all", label: "Semua" },
-  { id: "note", label: "Halaman" },
+  { id: "all", label: t("All") },
+  { id: "note", label: t("Pages") },
   { id: "task", label: "Task" },
   { id: "file", label: "File" },
 ];
@@ -39,7 +40,12 @@ const HIT: Record<
   { group: string; icon: LucideIcon; route: string; hint: string }
 > = {
   task: { group: "Task", icon: SquareCheck, route: "/tasks", hint: "Task" },
-  note: { group: "Halaman", icon: FileText, route: "/notes", hint: "Halaman" },
+  note: {
+    group: t("Pages"),
+    icon: FileText,
+    route: "/notes",
+    hint: t("Pages"),
+  },
   file: { group: "File", icon: Image, route: "/files", hint: "File" },
   project: {
     group: "Project",
@@ -102,17 +108,17 @@ export function CommandPalette() {
     }
     out.sort(
       (a, b) =>
-        ["Task", "Halaman", "File", "Project"].indexOf(a.group) -
-        ["Task", "Halaman", "File", "Project"].indexOf(b.group),
+        ["Task", t("Pages"), "File", "Project"].indexOf(a.group) -
+        ["Task", t("Pages"), "File", "Project"].indexOf(b.group),
     );
     if (scope === "all") {
       const quoted = needle ? ` "${needle}"` : "";
       const commands: Entry[] = [
         {
           key: "cmd-task",
-          group: "Perintah",
+          group: t("Commands"),
           icon: Plus,
-          label: `Buat task${quoted}`,
+          label: t("Create task{0}", quoted),
           kbd: "Ctrl Enter",
           run: () =>
             openQuickAdd(
@@ -122,16 +128,16 @@ export function CommandPalette() {
         },
         {
           key: "cmd-note",
-          group: "Perintah",
+          group: t("Commands"),
           icon: FileText,
-          label: "Halaman baru",
+          label: t("New page"),
           run: () => navigate("/notes?new=1"),
         },
         {
           key: "cmd-ask",
-          group: "Perintah",
+          group: t("Commands"),
           icon: Sparkles,
-          label: `Tanya Assistant${needle ? ` tentang "${needle}"` : ""}`,
+          label: t("Ask Assistant{0}", needle ? ` tentang "${needle}"` : ""),
           kbd: "Tab",
           run: () => {
             setAssistantSeed(needle);
@@ -144,9 +150,9 @@ export function CommandPalette() {
         if (lower && !item.label.toLowerCase().includes(lower)) continue;
         out.push({
           key: `nav-${item.to}`,
-          group: "Buka",
+          group: t("Open"),
           icon: item.icon,
-          label: `Buka ${item.label}`,
+          label: t("Open {0}", item.label),
           run: () => navigate(item.to),
         });
       }
@@ -182,7 +188,7 @@ export function CommandPalette() {
       <button
         type="button"
         className="scrim"
-        aria-label="Tutup"
+        aria-label={t("Close")}
         onClick={() => setOpen(false)}
       />
       <div className="pop palette-pop">
@@ -192,7 +198,7 @@ export function CommandPalette() {
             // biome-ignore lint/a11y/noAutofocus: palette dibuka untuk langsung mengetik
             autoFocus
             value={term}
-            placeholder="Cari atau jalankan perintah"
+            placeholder={t("Search or run a command")}
             onChange={(event) => setTerm(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") setOpen(false);
@@ -259,21 +265,25 @@ export function CommandPalette() {
         <div className="row note palette-foot">
           <span className="row">
             <span className="kbd">↑</span>
-            <span className="kbd">↓</span>pilih
+            <span className="kbd">↓</span>
+            {t("select")}
           </span>
           <span className="row">
-            <span className="kbd">Enter</span>buka
+            <span className="kbd">Enter</span>
+            {t("open")}
           </span>
           <span className="row">
-            <span className="kbd">Tab</span>tanya
+            <span className="kbd">Tab</span>
+            {t("ask")}
           </span>
           <span className="row">
-            <span className="kbd">Esc</span>tutup
+            <span className="kbd">Esc</span>
+            {t("close")}
           </span>
           <span className="sp">
             {needle.length >= 2 && search.isPending
-              ? "mencari…"
-              : `${entries.length} hasil · lokal`}
+              ? t("searching…")
+              : t("{0} results · local", entries.length)}
           </span>
         </div>
       </div>

@@ -30,7 +30,7 @@ describe("pillState", () => {
       focusRunning: true,
       lyric: "la la",
     };
-    expect(pillState(busy)).toEqual({ kind: "overdue", text: "2 terlambat" });
+    expect(pillState(busy)).toEqual({ kind: "overdue", text: "2 overdue" });
     expect(pillState({ ...busy, overdue: 0 }).kind).toBe("focus");
     expect(
       pillState({ ...busy, overdue: 0, focusPhase: "break" as const }).kind,

@@ -22,6 +22,7 @@ import {
   useSaveProviderSettings,
 } from "@/renderer/hooks/use-settings";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
 import {
   checkWorkspaceIntegrity,
@@ -52,10 +53,10 @@ const NAV: Array<{
   items: Array<[Section, string, typeof Info]>;
 }> = [
   {
-    group: "Aplikasi",
+    group: t("App"),
     items: [
       ["notch", "Notch", MonitorPlay],
-      ["shortcuts", "Pintasan", Keyboard],
+      ["shortcuts", t("Shortcuts"), Keyboard],
     ],
   },
   {
@@ -66,17 +67,17 @@ const NAV: Array<{
       ["provider", "AI provider", Sparkles],
     ],
   },
-  { group: "Lainnya", items: [["about", "Tentang", Info]] },
+  { group: t("Other"), items: [["about", t("About"), Info]] },
 ];
 const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge];
 const SHORTCUTS: Array<[string, string[]]> = [
-  ["Buka pencarian dan perintah", ["Ctrl", "K"]],
-  ["Simpan halaman sekarang", ["Ctrl", "S"]],
-  ["Menu blok di editor", ["/"]],
-  ["Inbox: item berikutnya / sebelumnya", ["J", "K"]],
-  ["Inbox: simpan item terpilih", ["E"]],
-  ["Inbox: arsipkan", ["X"]],
-  ["Inbox: jadikan note", ["N"]],
+  [t("Open search and commands"), ["Ctrl", "K"]],
+  [t("Save the current page"), ["Ctrl", "S"]],
+  [t("Block menu in the editor"), ["/"]],
+  [t("Inbox: next / previous item"), ["J", "K"]],
+  [t("Inbox: save selected item"), ["E"]],
+  [t("Inbox: archive"), ["X"]],
+  [t("Inbox: turn into note"), ["N"]],
 ];
 
 function Switch({
@@ -152,7 +153,7 @@ export function SettingsPage() {
     try {
       saveNotchSettings(next);
     } catch {
-      toast.error("Pengaturan Notch tidak bisa disimpan.");
+      toast.error(t("Notch settings could not be saved."));
     }
   };
   const workspace = useWorkspace();
@@ -200,7 +201,7 @@ export function SettingsPage() {
     try {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       const path = await restoreWorkspaceBackup(bytes);
-      toast.success(`Snapshot dipulihkan ke ${path}`);
+      toast.success(t("Snapshot restored to {0}", path));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -214,10 +215,10 @@ export function SettingsPage() {
     ([id]) => id === section,
   )?.[1];
   const pillText = notch.pillOverdue
-    ? "1 terlambat"
+    ? t("1 overdue")
     : notch.pillAgenda
-      ? "3 hari ini"
-      : new Date().toLocaleTimeString("id-ID", {
+      ? t("3 today")
+      : new Date().toLocaleTimeString(dateLocale(), {
           hour: "2-digit",
           minute: "2-digit",
         });
@@ -256,57 +257,58 @@ export function SettingsPage() {
                 Notch
               </h1>
               <p className="mut" style={{ margin: "4px 0 14px" }}>
-                Atur isi dan perilaku notch di tengah atas layar. Berlaku
-                langsung.
+                {t(
+                  "Control what the notch at the top center of the screen shows and does. Applies immediately.",
+                )}
               </p>
               <SetRow
-                title="Task terlambat di pil"
-                note="Prioritas tertinggi saat kolaps"
+                title={t("Overdue tasks in the pill")}
+                note={t("Highest priority when collapsed")}
               >
                 <Switch
                   on={notch.pillOverdue}
-                  label="Tampilkan jumlah task terlambat di pil"
+                  label={t("Show overdue task count in the pill")}
                   onChange={(value) => updateNotch({ pillOverdue: value })}
                 />
               </SetRow>
               <SetRow
-                title="Timer fokus di pil"
-                note="Sisa waktu sesi yang berjalan"
+                title={t("Focus timer in the pill")}
+                note={t("Time left in the running session")}
               >
                 <Switch
                   on={notch.pillFocus}
-                  label="Tampilkan timer fokus di pil"
+                  label={t("Show focus timer in the pill")}
                   onChange={(value) => updateNotch({ pillFocus: value })}
                 />
               </SetRow>
               <SetRow
-                title="Agenda hari ini di pil"
-                note="Jumlah task yang jatuh tempo hari ini"
+                title={t("Today's agenda in the pill")}
+                note={t("Number of tasks due today")}
               >
                 <Switch
                   on={notch.pillAgenda}
-                  label="Tampilkan jumlah task hari ini di pil"
+                  label={t("Show today's task count in the pill")}
                   onChange={(value) => updateNotch({ pillAgenda: value })}
                 />
               </SetRow>
               <SetRow
-                title="Lirik saat musik diputar"
-                note="LRCLIB, hanya judul dan artis yang dikirim"
+                title={t("Lyrics while music plays")}
+                note={t("LRCLIB, only title and artist are sent")}
               >
                 <Switch
                   on={notch.pillLyrics}
-                  label="Tampilkan lirik berjalan di pil"
+                  label={t("Show running lyrics in the pill")}
                   onChange={(value) => updateNotch({ pillLyrics: value })}
                 />
               </SetRow>
               <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-                Tab panel — pilih yang terbuka pertama
+                {t("Panel tabs — pick the one that opens first")}
               </div>
               <div
                 className="col"
                 style={{ gap: 6 }}
                 role="radiogroup"
-                aria-label="Tab saat Notch dibuka"
+                aria-label={t("Tab shown when the Notch opens")}
               >
                 {NOTCH_TABS.map((label, index) => {
                   const Icon = TAB_ICONS[index];
@@ -322,9 +324,9 @@ export function SettingsPage() {
                       onClick={() => updateNotch({ defaultTab: index })}
                     >
                       <Icon className="mut" />
-                      <span className="grow">{label}</span>
+                      <span className="grow">{t(label)}</span>
                       {on ? (
-                        <span className="chip g">dibuka pertama</span>
+                        <span className="chip g">{t("opens first")}</span>
                       ) : null}
                     </button>
                   );
@@ -336,10 +338,10 @@ export function SettingsPage() {
           {section === "shortcuts" ? (
             <>
               <h1 className="h1" style={{ fontSize: 22 }}>
-                Pintasan
+                {t("Shortcuts")}
               </h1>
               <p className="mut" style={{ margin: "4px 0 14px" }}>
-                Pintasan keyboard yang aktif di jendela utama.
+                {t("Keyboard shortcuts active in the main window.")}
               </p>
               {SHORTCUTS.map(([label, keys]) => (
                 <SetRow key={label} title={label}>
@@ -361,7 +363,7 @@ export function SettingsPage() {
                 Workspace
               </h1>
               <p className="mut" style={{ margin: "4px 0 14px" }}>
-                Semua data tersimpan lokal di folder ini.
+                {t("All data is stored locally in this folder.")}
               </p>
               <SetRow title="Root">
                 <span className="mut set-path">{info?.root ?? "—"}</span>
@@ -369,12 +371,12 @@ export function SettingsPage() {
               <SetRow title="Database">
                 <span className="mut set-path">{info?.database ?? "—"}</span>
               </SetRow>
-              <SetRow title="Skema SQLite">
+              <SetRow title={t("SQLite schema")}>
                 <span className="chip sq">v{info?.schemaVersion ?? "—"}</span>
               </SetRow>
-              <SetRow title="Provider AI tersimpan">
+              <SetRow title={t("AI provider saved")}>
                 <span className={cn("chip", info?.hasProvider && "g")}>
-                  {info?.hasProvider ? "ya" : "belum"}
+                  {info?.hasProvider ? t("yes") : t("not yet")}
                 </span>
               </SetRow>
               <div className="row" style={{ marginTop: 14 }}>
@@ -383,7 +385,7 @@ export function SettingsPage() {
                   className="btn"
                   onClick={() => run("open", () => openWorkspaceFolder(""))}
                 >
-                  Buka folder
+                  {t("Open folder")}
                 </button>
                 <button
                   type="button"
@@ -392,7 +394,7 @@ export function SettingsPage() {
                     run("open", () => openWorkspaceFolder("Exports"))
                   }
                 >
-                  Buka Exports
+                  {t("Open Exports")}
                 </button>
               </div>
               {info?.folders?.length ? (
@@ -416,12 +418,13 @@ export function SettingsPage() {
                 Backup &amp; restore
               </h1>
               <p className="mut" style={{ margin: "4px 0 14px" }}>
-                Restore tidak pernah menimpa workspace aktif; snapshot
-                dipulihkan ke folder Restored-&lt;timestamp&gt;.
+                {t(
+                  "Restore never overwrites the active workspace; the snapshot is restored into a Restored-<timestamp> folder.",
+                )}
               </p>
               <SetRow
-                title="Export backup SQLite"
-                note="Salinan database ke folder Exports"
+                title={t("Export SQLite backup")}
+                note={t("Database copy into the Exports folder")}
               >
                 <button
                   type="button"
@@ -430,16 +433,16 @@ export function SettingsPage() {
                   onClick={() =>
                     run("backup", async () => {
                       const path = await exportWorkspaceBackup();
-                      return `Backup SQLite dibuat: ${path}`;
+                      return t("SQLite backup created: {0}", path);
                     })
                   }
                 >
-                  {busy === "backup" ? "Membuat…" : "Export"}
+                  {busy === "backup" ? t("Creating…") : "Export"}
                 </button>
               </SetRow>
               <SetRow
-                title="Export workspace copy"
-                note="Database beserta file lampiran"
+                title={t("Export workspace copy")}
+                note={t("Database plus attached files")}
               >
                 <button
                   type="button"
@@ -448,16 +451,16 @@ export function SettingsPage() {
                   onClick={() =>
                     run("copy", async () => {
                       const path = await exportWorkspaceCopy();
-                      return `Workspace copy dibuat: ${path}`;
+                      return t("Workspace copy created: {0}", path);
                     })
                   }
                 >
-                  {busy === "copy" ? "Menyalin…" : "Export"}
+                  {busy === "copy" ? t("Copying…") : "Export"}
                 </button>
               </SetRow>
               <SetRow
-                title="Cek integritas"
-                note="Menjalankan pemeriksaan SQLite"
+                title={t("Integrity check")}
+                note={t("Runs the SQLite check")}
               >
                 <button
                   type="button"
@@ -471,12 +474,12 @@ export function SettingsPage() {
                     if (message) setIntegrity(message);
                   }}
                 >
-                  {busy === "integrity" ? "Memeriksa…" : "Cek"}
+                  {busy === "integrity" ? t("Checking…") : t("Check")}
                 </button>
               </SetRow>
               <SetRow
-                title="Restore snapshot"
-                note="Pilih file .db hasil backup"
+                title={t("Restore snapshot")}
+                note={t("Choose a backup .db file")}
               >
                 <input
                   ref={restoreInput}
@@ -491,7 +494,7 @@ export function SettingsPage() {
                   disabled={busy !== null}
                   onClick={() => restoreInput.current?.click()}
                 >
-                  {busy === "restore" ? "Memulihkan…" : "Pilih file"}
+                  {busy === "restore" ? t("Restoring…") : t("Choose file")}
                 </button>
               </SetRow>
               {integrity ? <pre className="set-pre">{integrity}</pre> : null}
@@ -504,8 +507,9 @@ export function SettingsPage() {
                 AI provider
               </h1>
               <p className="mut" style={{ margin: "4px 0 14px" }}>
-                Hanya dipakai Assistant. API key hidup di memori sesi ini dan
-                tidak pernah ditulis ke SQLite atau localStorage.
+                {t(
+                  "Only used by Assistant. The API key lives in this session's memory and is never written to SQLite or localStorage.",
+                )}
               </p>
               <SetRow title="Provider">
                 <span className="row" style={{ gap: 5 }}>
@@ -558,8 +562,8 @@ export function SettingsPage() {
                 />
               </SetRow>
               <SetRow
-                title={`API key${form.kind === "ollama" ? " (tidak wajib)" : ""}`}
-                note="Hilang saat aplikasi ditutup"
+                title={`API key${form.kind === "ollama" ? t(" (optional)") : ""}`}
+                note={t("Gone when the app closes")}
               >
                 <input
                   className="set-inp"
@@ -567,7 +571,7 @@ export function SettingsPage() {
                   type="password"
                   value={apiKey}
                   onChange={(event) => setApiKey(event.target.value)}
-                  placeholder="Hanya disimpan di memori"
+                  placeholder={t("Kept in memory only")}
                   autoComplete="off"
                 />
               </SetRow>
@@ -580,7 +584,7 @@ export function SettingsPage() {
                   }
                   onClick={() => save.mutate(form)}
                 >
-                  {save.isPending ? "Menyimpan…" : "Simpan provider"}
+                  {save.isPending ? t("Saving…") : t("Save provider")}
                 </button>
               </div>
             </>
@@ -589,31 +593,31 @@ export function SettingsPage() {
           {section === "about" ? (
             <>
               <h1 className="h1" style={{ fontSize: 22 }}>
-                Tentang
+                {t("About")}
               </h1>
               <p className="mut" style={{ margin: "4px 0 14px" }}>
-                Vestra PM, workspace lokal untuk catatan dan pekerjaan.
+                {t("Vestra PM, a local workspace for notes and work.")}
               </p>
-              <SetRow title="Antarmuka">
+              <SetRow title={t("Interface")}>
                 <span className="mut">React 18 · TypeScript · Tailwind v4</span>
               </SetRow>
               <SetRow title="Backend">
                 <span className="mut">Tauri 2 · Rust · SQLite</span>
               </SetRow>
-              <SetRow title="Penyimpanan">
-                <span className="mut">Lokal di perangkat ini</span>
+              <SetRow title={t("Storage")}>
+                <span className="mut">{t("Local on this device")}</span>
               </SetRow>
             </>
           ) : null}
         </div>
         <div className="col" style={{ gap: 10 }}>
-          <div className="eyebrow">Pratinjau</div>
+          <div className="eyebrow">{t("Preview")}</div>
           <div className="stage card set-stage">
             <div className="pill" style={{ width: 250 }}>
               <i className={cn("dot", notch.pillOverdue ? "r" : "g")} />
               <span>{pillText}</span>
               {notch.pillOverdue && notch.pillAgenda ? (
-                <small>· 3 hari ini</small>
+                <small>{t("· 3 today")}</small>
               ) : null}
               {notch.pillFocus ? (
                 <span className="sp row" style={{ gap: 5 }}>
@@ -629,7 +633,8 @@ export function SettingsPage() {
             <div className="row">
               <b>Workspace</b>
               <span className="sp okc">
-                SQLite skema v{info?.schemaVersion ?? "—"}
+                {t("SQLite schema v")}
+                {info?.schemaVersion ?? "—"}
               </span>
             </div>
             <p className="note set-path">{info?.root ?? "—"}</p>

@@ -5,6 +5,7 @@ import { Crumbs } from "@/renderer/components/app/topbar";
 import { useFocusSessions } from "@/renderer/hooks/use-focus-sessions";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useTasks } from "@/renderer/hooks/use-tasks";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import {
   dayKey,
   dayStart,
@@ -85,16 +86,16 @@ export function FocusPage() {
 
   return (
     <div className="focus-grid">
-      <Crumbs items={["Kerja", "Focus"]} />
+      <Crumbs items={["Work", "Focus"]} />
       <div className="card col focus-main">
         <span className={cn("chip", focus.phase === "focus" ? "a" : "g")}>
-          Sesi {focus.rounds + 1} ·{" "}
-          {focus.phase === "focus" ? "fokus" : "istirahat"}
+          {t("Session")} {focus.rounds + 1} ·{" "}
+          {focus.phase === "focus" ? t("focus") : t("break")}
           {focus.running
             ? ""
             : focus.pausedRemaining !== null
-              ? " · dijeda"
-              : " · siap"}
+              ? t(" · paused")
+              : t(" · ready")}
         </span>
         <div className="focus-ring">
           <svg viewBox="0 0 100 100" aria-hidden="true">
@@ -121,14 +122,14 @@ export function FocusPage() {
           <div style={{ textAlign: "center" }}>
             <div className="display focus-time">{formatTimer(shown)}</div>
             <div className="mut" style={{ marginTop: 6 }}>
-              dari {formatTimer(total)}
+              {t("of")} {formatTimer(total)}
             </div>
           </div>
         </div>
         <label className="card row focus-task sel-wrap">
           <SquareCheck className="mut" />
           <select
-            aria-label="Task yang difokuskan"
+            aria-label={t("Task to focus on")}
             value={selectedTask}
             onChange={(event) => {
               const task = openTasks.find(
@@ -137,7 +138,7 @@ export function FocusPage() {
               focus.setTask(task ? { id: task.id, title: task.title } : null);
             }}
           >
-            <option value="none">Tanpa task</option>
+            <option value="none">{t("No task")}</option>
             {openTasks.map((task) => (
               <option key={task.id} value={task.id}>
                 {task.title}
@@ -163,10 +164,10 @@ export function FocusPage() {
           >
             {focus.running ? <Pause /> : <Play />}
             {focus.running
-              ? "Jeda"
+              ? t("Pause")
               : focus.pausedRemaining !== null
-                ? "Lanjut"
-                : "Mulai"}
+                ? t("Resume")
+                : t("Start")}
           </button>
           <button
             type="button"
@@ -175,7 +176,7 @@ export function FocusPage() {
             onClick={focus.skip}
           >
             <SkipForward />
-            Lewati
+            {t("Skip")}
           </button>
         </div>
         <div className="row note" style={{ gap: 14 }}>
@@ -191,7 +192,8 @@ export function FocusPage() {
                 aria-pressed={active}
                 onClick={() => focus.setPreset(preset.focus, preset.rest)}
               >
-                Fokus {preset.focus}m · Istirahat {preset.rest}m
+                {t("Focus")} {preset.focus}
+                {t("m · Break")} {preset.rest}m
               </button>
             );
           })}
@@ -201,20 +203,26 @@ export function FocusPage() {
       <div className="col" style={{ gap: 16, minHeight: 0 }}>
         <div className="focus-stats">
           <div className="card pad">
-            <div className="eyebrow">Hari ini</div>
+            <div className="eyebrow">{t("Today")}</div>
             <div className="display stat">
               {formatDuration(stats.todaySeconds)}
             </div>
-            <div className="note">{stats.todayCount} sesi</div>
+            <div className="note">
+              {stats.todayCount} {t("sessions")}
+            </div>
           </div>
           <div className="card pad">
-            <div className="eyebrow">Minggu ini</div>
+            <div className="eyebrow">{t("This week")}</div>
             <div className="display stat">{formatDuration(weekSeconds)}</div>
-            <div className="note">{weekSessions.length} sesi</div>
+            <div className="note">
+              {weekSessions.length} {t("sessions")}
+            </div>
           </div>
           <div className="card pad">
             <div className="eyebrow">Streak</div>
-            <div className="display stat">{stats.streak} hari</div>
+            <div className="display stat">
+              {stats.streak} {t("days")}
+            </div>
             <div className="note">
               total {formatDuration(stats.totalSeconds)}
             </div>
@@ -222,14 +230,18 @@ export function FocusPage() {
         </div>
         <div className="card pad">
           <div className="row">
-            <h2 className="h2">7 hari terakhir</h2>
-            <span className="sp note">sesi per hari · target 4</span>
+            <h2 className="h2">{t("Last 7 days")}</h2>
+            <span className="sp note">{t("sessions per day · target 4")}</span>
           </div>
           <div className="row focus-chart">
             {stats.week.map((day, index) => (
               <div
                 key={day.key}
-                title={`${perDayCount[index]} sesi · ${formatDuration(day.seconds)}`}
+                title={t(
+                  "{0} sessions · {1}",
+                  perDayCount[index],
+                  formatDuration(day.seconds),
+                )}
                 style={{
                   height: `${(perDayCount[index] / peak) * 100}%`,
                   background:
@@ -243,7 +255,7 @@ export function FocusPage() {
           <div className="row note" style={{ gap: 14, marginTop: 6 }}>
             {stats.week.map((day) => (
               <span key={day.key} style={{ flex: 1, textAlign: "center" }}>
-                {new Date(day.unix * 1000).toLocaleDateString("id-ID", {
+                {new Date(day.unix * 1000).toLocaleDateString(dateLocale(), {
                   weekday: "short",
                 })}
               </span>
@@ -252,21 +264,23 @@ export function FocusPage() {
         </div>
         <div className="card pad col grow focus-tasks">
           <h2 className="h2" style={{ marginBottom: 6 }}>
-            Fokus per task
+            {t("Focus by task")}
           </h2>
           {sessions.error ? (
             <p className="red">{sessions.error.message}</p>
           ) : perTask.length === 0 ? (
             <p className="note">
-              Belum ada sesi. Selesaikan satu sesi fokus untuk mulai mencatat.
+              {t(
+                "No sessions yet. Finish one focus session to start tracking.",
+              )}
             </p>
           ) : (
             perTask.map(([taskId, seconds]) => (
               <div key={taskId ?? 0} className="lr" style={{ padding: 0 }}>
                 <span className="grow trunc">
                   {taskId === null
-                    ? "Tanpa task"
-                    : (taskTitle.get(taskId) ?? "Task dihapus")}
+                    ? t("No task")
+                    : (taskTitle.get(taskId) ?? t("Deleted task"))}
                 </span>
                 <div
                   className={cn("bar", taskId !== null && "a")}

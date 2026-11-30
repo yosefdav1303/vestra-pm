@@ -19,6 +19,7 @@ import {
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useRestoreTask, useTasks } from "@/renderer/hooks/use-tasks";
 import { formatRelative } from "@/renderer/lib/format";
+import { t } from "@/renderer/lib/i18n";
 import { cn } from "@/renderer/lib/utils";
 
 type Kind = "note" | "task";
@@ -60,7 +61,7 @@ export function ArchivePage() {
           kind: "note",
           id: note.id,
           name: note.title,
-          origin: "Halaman",
+          origin: t("Pages"),
           at: note.updatedAt,
         }),
       ),
@@ -137,7 +138,7 @@ export function ArchivePage() {
           Archive
         </h1>
         <span className="mut">
-          Note di Sampah tetap tersimpan sampai kamu menghapusnya permanen
+          {t("Notes in Trash stay there until you delete them permanently")}
         </span>
         <span className="sp row">
           <label className="searchpill">
@@ -146,8 +147,8 @@ export function ArchivePage() {
               className="inp grow"
               value={term}
               onChange={(event) => setTerm(event.target.value)}
-              placeholder="Cari di arsip"
-              aria-label="Cari di arsip"
+              placeholder={t("Search the archive")}
+              aria-label={t("Search the archive")}
             />
           </label>
           {confirm === "empty" ? (
@@ -161,7 +162,7 @@ export function ArchivePage() {
               onBlur={() => setConfirm(null)}
             >
               <Trash2 />
-              Hapus permanen {trash.length} note?
+              {t("Delete permanently")} {trash.length} {t("notes?")}
             </button>
           ) : (
             <button
@@ -174,7 +175,7 @@ export function ArchivePage() {
               }}
             >
               <Trash2 />
-              Kosongkan sampah
+              {t("Empty trash")}
             </button>
           )}
         </span>
@@ -185,20 +186,20 @@ export function ArchivePage() {
           className={cn("tab", tab === "archived" && "on")}
           onClick={() => switchTab("archived")}
         >
-          Diarsipkan <span className="dim">{archived.length}</span>
+          {t("Archived")} <span className="dim">{archived.length}</span>
         </button>
         <button
           type="button"
           className={cn("tab", tab === "trash" && "on")}
           onClick={() => switchTab("trash")}
         >
-          Sampah <span className="dim">{trash.length}</span>
+          {t("Trash")} <span className="dim">{trash.length}</span>
         </button>
         <span className="sp row" style={{ paddingBottom: 5 }}>
           {(
             [
-              ["all", "Semua tipe"],
-              ["note", "Halaman"],
+              ["all", t("All types")],
+              ["note", t("Pages")],
               ["task", "Task"],
             ] as const
           ).map(([id, label]) => (
@@ -219,17 +220,17 @@ export function ArchivePage() {
           <p className="red">{trashed.error.message}</p>
         ) : rows.length === 0 ? (
           <p className="mut" style={{ padding: "18px 4px" }}>
-            {tab === "trash" ? "Sampah kosong." : "Tidak ada item diarsipkan."}
+            {tab === "trash" ? t("Trash is empty.") : t("Nothing archived.")}
           </p>
         ) : (
           <table className="db">
             <thead>
               <tr>
                 <th style={{ width: 34 }} />
-                <th>Nama</th>
-                <th>Tipe</th>
-                <th>Lokasi asal</th>
-                <th>{tab === "trash" ? "Dihapus" : "Diarsipkan"}</th>
+                <th>{t("Name")}</th>
+                <th>{t("Type")}</th>
+                <th>{t("Original location")}</th>
+                <th>{tab === "trash" ? t("Deleted") : t("Archived")}</th>
                 <th style={{ width: 210 }} />
               </tr>
             </thead>
@@ -244,7 +245,7 @@ export function ArchivePage() {
                         type="button"
                         className={cn("cb", on && "pick")}
                         aria-pressed={on}
-                        aria-label={`Pilih ${row.name}`}
+                        aria-label={t("Select {0}", row.name)}
                         onClick={() => toggle(row.key)}
                       >
                         {on ? <Check /> : null}
@@ -262,7 +263,7 @@ export function ArchivePage() {
                     </td>
                     <td>
                       <span className="chip sq">
-                        {row.kind === "note" ? "Halaman" : "Task"}
+                        {row.kind === "note" ? t("Pages") : "Task"}
                       </span>
                     </td>
                     <td className="mut">{row.origin}</td>
@@ -274,7 +275,7 @@ export function ArchivePage() {
                           className="btn sm"
                           onClick={() => restore(row)}
                         >
-                          Pulihkan
+                          {t("Restore")}
                         </button>
                         {tab === "trash" ? (
                           confirm === row.key ? (
@@ -286,7 +287,7 @@ export function ArchivePage() {
                                 setConfirm(null);
                               }}
                             >
-                              Yakin hapus permanen?
+                              {t("Really delete permanently?")}
                             </button>
                           ) : (
                             <button
@@ -294,7 +295,7 @@ export function ArchivePage() {
                               className="btn g sm"
                               onClick={() => setConfirm(row.key)}
                             >
-                              Hapus permanen
+                              {t("Delete permanently")}
                             </button>
                           )
                         ) : row.kind === "note" ? (
@@ -303,7 +304,7 @@ export function ArchivePage() {
                             className="btn g sm"
                             onClick={() => remove(row)}
                           >
-                            Hapus
+                            {t("Delete")}
                           </button>
                         ) : null}
                       </span>
@@ -317,7 +318,9 @@ export function ArchivePage() {
       </div>
       {chosen.length > 0 ? (
         <div className="row arch-bulk">
-          <span>{chosen.length} dipilih</span>
+          <span>
+            {chosen.length} {t("selected")}
+          </span>
           <button
             type="button"
             className="btn sm"
@@ -327,7 +330,7 @@ export function ArchivePage() {
             }}
           >
             <Undo2 />
-            Pulihkan
+            {t("Restore")}
           </button>
           {tab === "archived" && removable.length > 0 ? (
             <button
@@ -339,7 +342,7 @@ export function ArchivePage() {
               }}
             >
               <Trash2 />
-              Pindah ke sampah
+              {t("Move to trash")}
             </button>
           ) : null}
         </div>

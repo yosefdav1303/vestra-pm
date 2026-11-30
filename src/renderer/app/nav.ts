@@ -30,7 +30,7 @@ export type NavItem = {
 export const navItems: NavItem[] = [
   { to: "/overview", label: "Home", icon: House, group: "main" },
   { to: "/inbox", label: "Inbox", icon: Inbox, group: "main" },
-  { to: "/today", label: "Hari Ini", icon: Sun, group: "main" },
+  { to: "/today", label: "Today", icon: Sun, group: "main" },
   { to: "/assistant", label: "Assistant", icon: Sparkles, group: "main" },
   { to: "/projects", label: "Projects", icon: Briefcase, group: "work" },
   { to: "/tasks", isNew: true, label: "Tasks", icon: Table2, group: "work" },
@@ -67,12 +67,12 @@ export const navItems: NavItem[] = [
 /** Grup `main` tampil tanpa judul; pohon halaman disisipkan setelahnya. */
 export const navGroups: Array<{ id: NavItem["group"]; label: string }> = [
   { id: "main", label: "" },
-  { id: "work", label: "Kerja" },
+  { id: "work", label: "Work" },
   { id: "library", label: "Library" },
   { id: "system", label: "System" },
 ];
 
 export const pageTitles: Record<string, string> = {
   ...Object.fromEntries(navItems.map((item) => [item.to, item.label])),
-  "/notes": "Halaman",
+  "/notes": "Pages",
 };

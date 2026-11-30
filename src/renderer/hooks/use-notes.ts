@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { t } from "@/renderer/lib/i18n";
 import {
   archiveNote,
   convertNoteToTask,
@@ -29,7 +30,7 @@ export function useCreateNote() {
     mutationFn: (input: NoteInput) => createNote(input),
     onSuccess: (note) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success(`Note "${note.title}" dibuat`);
+      toast.success(t('Note "{0}" created', note.title));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -43,7 +44,7 @@ export function useUpdateNote() {
       updateNote(id, input),
     onSuccess: (note) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success(`Note "${note.title}" diperbarui`);
+      toast.success(t('Note "{0}" updated', note.title));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -56,7 +57,7 @@ export function useArchiveNote() {
     mutationFn: (id: number) => archiveNote(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success("Note dipindah ke Archive");
+      toast.success(t("Note moved to Archive"));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -69,7 +70,7 @@ export function useDeleteNote() {
     mutationFn: (id: number) => deleteNote(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success("Note dipindah ke Sampah");
+      toast.success(t("Note moved to Trash"));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -83,7 +84,7 @@ export function useConvertNoteToTask() {
     onSuccess: (task) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      toast.success(`Task "${task.title}" dibuat dari note`);
+      toast.success(t('Task "{0}" created from note', task.title));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -123,7 +124,7 @@ export function useRestoreNote() {
     mutationFn: (id: number) => restoreNote(id),
     onSuccess: (note) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success(`Note "${note.title}" dipulihkan`);
+      toast.success(t('Note "{0}" restored', note.title));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -136,7 +137,7 @@ export function usePurgeNote() {
     mutationFn: (id: number) => purgeNote(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success("Note dihapus permanen");
+      toast.success(t("Note permanently deleted"));
     },
     onError: (error) => toast.error(error.message),
   });

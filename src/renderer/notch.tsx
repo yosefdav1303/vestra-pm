@@ -40,6 +40,7 @@ import {
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
 import { fetchLyrics, systemStatus } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
@@ -88,15 +89,15 @@ const HIT_ICONS = {
   project: ListTodo,
 } as const;
 const HIT_FILTERS = [
-  ["all", "Semua"],
+  ["all", t("All")],
   ["task", "Task"],
-  ["note", "Halaman"],
+  ["note", t("Pages")],
   ["file", "File"],
 ] as const;
 const CAPTURE_TYPES = [
   ["task", "Task", SquareCheck],
   ["note", "Note", FileText],
-  ["reminder", "Pengingat", Bell],
+  ["reminder", t("Reminder"), Bell],
 ] as const;
 
 export function collapsedNotchSize(hasLyrics: boolean) {
@@ -126,14 +127,14 @@ const queryClient = new QueryClient({
 });
 
 function clock(): string {
-  return new Date().toLocaleTimeString("id-ID", {
+  return new Date().toLocaleTimeString(dateLocale(), {
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
 function longDate(): string {
-  return new Date().toLocaleDateString("id-ID", {
+  return new Date().toLocaleDateString(dateLocale(), {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -394,7 +395,7 @@ function NotchApp() {
           projectId: null,
           sprintId: null,
         });
-        setCaptureInfo("Task masuk Inbox.");
+        setCaptureInfo(t("Task added to Inbox."));
       } else if (capture === "note") {
         await createNote.mutateAsync({
           title: text.split("\n")[0].slice(0, 60),
@@ -402,16 +403,16 @@ function NotchApp() {
           tags: "",
           body: text,
         });
-        setCaptureInfo("Note tersimpan di folder Work.");
+        setCaptureInfo(t("Note saved in the Work folder."));
       } else {
         saveReminders([...reminders, { id: Date.now(), text }]);
-        setCaptureInfo("Pengingat ditambahkan.");
+        setCaptureInfo(t("Reminder added."));
       }
       setCaptureText("");
       notifyMain();
     } catch (error) {
       setCaptureInfo(
-        error instanceof Error ? error.message : "Gagal menyimpan.",
+        error instanceof Error ? error.message : t("Could not save."),
       );
     }
   };
@@ -469,14 +470,14 @@ function NotchApp() {
   const daysLate = (task: Task) =>
     Math.max(1, Math.round((dayStart() - (task.dueDate ?? 0)) / DAY_SECS));
   const subtitle = [
-    `${buckets.overdue.length} terlambat · ${buckets.today.length} hari ini`,
-    "masuk ke Inbox",
-    focus.phase === "focus" ? `sesi ${focus.rounds + 1}` : "istirahat",
-    media ? media.artist || "media" : "tidak ada media",
+    t("{0} overdue · {1} today", buckets.overdue.length, buckets.today.length),
+    t("goes to Inbox"),
+    focus.phase === "focus" ? t("session {0}", focus.rounds + 1) : t("break"),
+    media ? media.artist || "media" : t("no media"),
     longDate(),
-    "workspace lokal",
-    `${reminders.length} aktif`,
-    system?.charging ? "sedang cas" : "status perangkat",
+    t("local workspace"),
+    t("{0} active", reminders.length),
+    system?.charging ? t("charging") : t("device status"),
   ][page];
   const HeadIcon = TAB_ICONS[page] ?? Sun;
 
@@ -485,7 +486,7 @@ function NotchApp() {
       <button
         type="button"
         className="cb"
-        aria-label={`Tandai selesai: ${task.title}`}
+        aria-label={t("Mark done: {0}", task.title)}
         disabled={task.status === "blocked"}
         onClick={() => completeTask(task)}
       />
@@ -498,7 +499,7 @@ function NotchApp() {
       </button>
       {late ? (
         <span className="sm2" style={{ color: "var(--red)" }}>
-          {daysLate(task)} hari
+          {daysLate(task)} {t("days")}
         </span>
       ) : task.priority === "high" ? (
         <span className="chip a" style={{ height: 18 }}>
@@ -508,7 +509,7 @@ function NotchApp() {
       <button
         type="button"
         className="np-ic"
-        aria-label={`Mulai fokus: ${task.title}`}
+        aria-label={t("Start focus: {0}", task.title)}
         onClick={() => focusOn(task)}
       >
         <Play />
@@ -529,14 +530,14 @@ function NotchApp() {
         <div className="np" data-page={page}>
           <div className="np-head">
             <HeadIcon />
-            <span>{NOTCH_TABS[page]}</span>
+            <span>{t(NOTCH_TABS[page])}</span>
             <small className="trunc">{subtitle}</small>
             <span className="sp row" style={{ gap: 8 }}>
               <small>{time}</small>
               <button
                 type="button"
                 className="np-ic"
-                aria-label="Tutup notch"
+                aria-label={t("Close notch")}
                 onClick={() => setExpanded(false)}
               >
                 <ChevronUp />
@@ -549,27 +550,29 @@ function NotchApp() {
               <>
                 {buckets.overdue.length + buckets.today.length === 0 ? (
                   <p className="sm2 np-empty">
-                    Tidak ada task terlambat atau jatuh tempo hari ini.
+                    {t("No overdue tasks and nothing due today.")}
                   </p>
                 ) : null}
                 {buckets.overdue.length > 0 ? (
-                  <div className="np-k">Terlambat</div>
+                  <div className="np-k">{t("Overdue")}</div>
                 ) : null}
                 {buckets.overdue.slice(0, 2).map((task) => taskRow(task, true))}
                 {buckets.today.length > 0 ? (
-                  <div className="np-k">Hari ini</div>
+                  <div className="np-k">{t("Today")}</div>
                 ) : null}
                 {buckets.today
                   .slice(0, buckets.overdue.length > 0 ? 3 : 5)
                   .map((task) => taskRow(task, false))}
                 <div className="row sm2 np-foot">
-                  <span>{openCount} task terbuka</span>
+                  <span>
+                    {openCount} {t("open tasks")}
+                  </span>
                   <button
                     type="button"
                     className="sp"
                     onClick={() => void openInApp("/today")}
                   >
-                    Buka Hari Ini ↗
+                    {t("Open Today ↗")}
                   </button>
                 </div>
               </>
@@ -580,8 +583,8 @@ function NotchApp() {
                 <textarea
                   className="np-in np-area"
                   value={captureText}
-                  aria-label="Tangkap cepat"
-                  placeholder="Tulis task, note, atau pengingat…"
+                  aria-label={t("Quick capture")}
+                  placeholder={t("Write a task, note, or reminder…")}
                   onChange={(event) => {
                     setCaptureText(event.target.value);
                     setCaptureInfo("");
@@ -624,21 +627,21 @@ function NotchApp() {
                     }
                     onClick={() => void submitCapture()}
                   >
-                    Simpan
+                    {t("Save")}
                   </button>
                 </div>
                 <p className="sm2" role="status">
                   {captureInfo ||
                     (capture === "task"
-                      ? "Task masuk Inbox dengan prioritas medium."
+                      ? t("Tasks go to Inbox with medium priority.")
                       : capture === "note"
-                        ? "Note disimpan di folder Work."
-                        : "Pengingat tampil di tab Ingat.")}
+                        ? t("Notes are saved in the Work folder.")
+                        : t("Reminders show up in the Reminders tab."))}
                 </p>
                 <div className="row sm2 np-foot" style={{ gap: 5 }}>
-                  <span className="kbd">Enter</span> simpan
-                  <span className="kbd">Tab</span> ganti tipe
-                  <span className="kbd">Esc</span> tutup
+                  <span className="kbd">Enter</span> {t("save")}
+                  <span className="kbd">Tab</span> {t("switch type")}
+                  <span className="kbd">Esc</span> {t("close")}
                 </div>
               </>
             ) : null}
@@ -658,14 +661,14 @@ function NotchApp() {
                     <span className="np-k">
                       {focus.phase === "focus"
                         ? focus.running
-                          ? "Sedang dikerjakan"
-                          : "Siap fokus"
-                        : "Istirahat"}
+                          ? t("Working on")
+                          : t("Ready to focus")
+                        : t("Break")}
                     </span>
                     <b className="trunc" style={{ fontSize: 13.5 }}>
                       {focus.taskId !== null && focus.taskTitle
                         ? focus.taskTitle
-                        : "Sesi bebas"}
+                        : t("Free session")}
                     </b>
                     {focus.taskId !== null ? (
                       <button
@@ -673,10 +676,12 @@ function NotchApp() {
                         className="sm2 np-link"
                         onClick={() => focus.setTask(null)}
                       >
-                        Lepas task
+                        {t("Detach task")}
                       </button>
                     ) : (
-                      <span className="sm2">Pilih task dari tab Hari Ini.</span>
+                      <span className="sm2">
+                        {t("Pick a task from the Today tab.")}
+                      </span>
                     )}
                     <div className="row" style={{ gap: 6, marginTop: 4 }}>
                       <button
@@ -684,18 +689,18 @@ function NotchApp() {
                         className="bt p"
                         aria-label={
                           focus.running
-                            ? "Jeda timer fokus"
-                            : "Mulai timer fokus"
+                            ? t("Pause focus timer")
+                            : t("Start focus timer")
                         }
                         onClick={focus.toggle}
                       >
                         {focus.running ? <Pause /> : <Play />}
-                        {focus.running ? "Jeda" : "Mulai"}
+                        {focus.running ? t("Pause") : t("Start")}
                       </button>
                       <button
                         type="button"
                         className="bt"
-                        aria-label="Lewati fase timer"
+                        aria-label={t("Skip timer phase")}
                         onClick={focus.skip}
                       >
                         <SkipForward />
@@ -703,7 +708,7 @@ function NotchApp() {
                       <button
                         type="button"
                         className="bt"
-                        aria-label="Reset timer"
+                        aria-label={t("Reset timer")}
                         onClick={focus.reset}
                       >
                         <RotateCcw />
@@ -736,7 +741,7 @@ function NotchApp() {
                 {nextTask ? (
                   <>
                     <div className="np-k" style={{ marginTop: 4 }}>
-                      Berikutnya
+                      {t("Up next")}
                     </div>
                     <div className="np-row">
                       <span className="grow trunc">
@@ -745,7 +750,7 @@ function NotchApp() {
                       <button
                         type="button"
                         className="np-ic"
-                        aria-label={`Mulai fokus: ${nextTask.title}`}
+                        aria-label={t("Start focus: {0}", nextTask.title)}
                         onClick={() => focusOn(nextTask)}
                       >
                         <Play />
@@ -754,13 +759,15 @@ function NotchApp() {
                   </>
                 ) : null}
                 <div className="row sm2 np-foot">
-                  <span>{focus.rounds} sesi selesai</span>
+                  <span>
+                    {focus.rounds} {t("sessions done")}
+                  </span>
                   <button
                     type="button"
                     className="sp"
                     onClick={() => void openInApp("/focus")}
                   >
-                    Statistik ↗
+                    {t("Stats ↗")}
                   </button>
                 </div>
               </>
@@ -775,17 +782,17 @@ function NotchApp() {
                     </div>
                     <div className="col grow" style={{ gap: 2, minWidth: 0 }}>
                       <b className="trunc" style={{ fontSize: 14 }}>
-                        {media.title || "Tanpa judul"}
+                        {media.title || t("Untitled")}
                       </b>
                       <span className="sm2 trunc">
-                        {media.artist || "Artis tidak diketahui"}
+                        {media.artist || t("Unknown artist")}
                         {media.album ? ` · ${media.album}` : ""}
                       </span>
                       <div className="row" style={{ gap: 14, marginTop: 8 }}>
                         <button
                           type="button"
                           className="np-ic"
-                          aria-label="Sebelumnya"
+                          aria-label={t("Previous")}
                           onClick={() => control.mutate("previous")}
                         >
                           <SkipBack />
@@ -793,7 +800,7 @@ function NotchApp() {
                         <button
                           type="button"
                           className="bt p np-play"
-                          aria-label={media.playing ? "Jeda" : "Putar"}
+                          aria-label={media.playing ? t("Pause") : t("Play")}
                           onClick={() => control.mutate("toggle")}
                         >
                           {media.playing ? <Pause /> : <Play />}
@@ -801,7 +808,7 @@ function NotchApp() {
                         <button
                           type="button"
                           className="np-ic"
-                          aria-label="Berikutnya"
+                          aria-label={t("Up next")}
                           onClick={() => control.mutate("next")}
                         >
                           <SkipForward />
@@ -819,13 +826,13 @@ function NotchApp() {
                   <div
                     className="col np-lyrics"
                     role="status"
-                    aria-label="Lirik lagu"
+                    aria-label={t("Song lyrics")}
                   >
                     {lyricsLoading && lyrics.length === 0 ? (
-                      <span className="sm2">Mencari lirik…</span>
+                      <span className="sm2">{t("Looking for lyrics…")}</span>
                     ) : lyrics.length === 0 ? (
                       <span className="sm2">
-                        Lirik tidak tersedia untuk lagu ini.
+                        {t("No lyrics available for this song.")}
                       </span>
                     ) : (
                       <>
@@ -843,15 +850,16 @@ function NotchApp() {
                     <div className="row np-foot">
                       <span className="bt sp" style={{ height: 24 }}>
                         <Headphones />
-                        {system.audio_device ?? "Perangkat aktif"}
+                        {system.audio_device ?? t("Active device")}
                       </span>
                     </div>
                   ) : null}
                 </>
               ) : (
                 <p className="sm2 np-empty">
-                  Tidak ada media yang diputar. Putar lagu di aplikasi musik
-                  Windows dan kontrolnya tampil di sini.
+                  {t(
+                    "Nothing is playing. Play a song in a Windows music app and its controls show up here.",
+                  )}
                 </p>
               )
             ) : null}
@@ -860,7 +868,7 @@ function NotchApp() {
               <>
                 {agenda.length === 0 ? (
                   <p className="sm2 np-empty">
-                    Tidak ada task berjatuh tempo dalam 7 hari ke depan.
+                    {t("No tasks due in the next 7 days.")}
                   </p>
                 ) : null}
                 {agenda.map((task, index) => (
@@ -881,14 +889,14 @@ function NotchApp() {
                     <button
                       type="button"
                       className="cb"
-                      aria-label={`Tandai selesai: ${task.title}`}
+                      aria-label={t("Mark done: {0}", task.title)}
                       disabled={task.status === "blocked"}
                       onClick={() => completeTask(task)}
                     />
                     <button
                       type="button"
                       className="np-ic"
-                      aria-label={`Mulai fokus: ${task.title}`}
+                      aria-label={t("Start focus: {0}", task.title)}
                       onClick={() => focusOn(task)}
                     >
                       <Timer />
@@ -896,13 +904,13 @@ function NotchApp() {
                   </div>
                 ))}
                 <div className="row sm2 np-foot">
-                  <span>7 hari ke depan</span>
+                  <span>{t("Next 7 days")}</span>
                   <button
                     type="button"
                     className="sp"
                     onClick={() => void openInApp("/calendar")}
                   >
-                    Buka Calendar ↗
+                    {t("Open Calendar ↗")}
                   </button>
                 </div>
               </>
@@ -915,8 +923,8 @@ function NotchApp() {
                   <input
                     value={term}
                     onChange={(event) => setTerm(event.target.value)}
-                    placeholder="Cari workspace…"
-                    aria-label="Cari workspace"
+                    placeholder={t("Search workspace…")}
+                    aria-label={t("Search workspace")}
                     onKeyDown={(event) => {
                       if (
                         (event.ctrlKey || event.metaKey) &&
@@ -927,7 +935,9 @@ function NotchApp() {
                   />
                   {term.trim().length >= 2 ? (
                     <span className="sp sm2">
-                      {searching ? "mencari…" : `${shownHits.length} hasil`}
+                      {searching
+                        ? t("searching…")
+                        : t("{0} results", shownHits.length)}
                     </span>
                   ) : null}
                 </label>
@@ -946,8 +956,9 @@ function NotchApp() {
                 </div>
                 {term.trim().length < 2 ? (
                   <p className="sm2">
-                    Ketik minimal dua huruf untuk mencari note, task, file, dan
-                    project.
+                    {t(
+                      "Type at least two letters to search notes, tasks, files, and projects.",
+                    )}
                   </p>
                 ) : null}
                 {shownHits.map((hit) => {
@@ -986,7 +997,10 @@ function NotchApp() {
                   >
                     <Plus />
                     <span className="grow trunc">
-                      <b>Buat task "{term.trim()}"</b>
+                      <b>
+                        {t('Create task "')}
+                        {term.trim()}"
+                      </b>
                     </span>
                     <span className="kbd">Ctrl Enter</span>
                   </button>
@@ -1001,17 +1015,17 @@ function NotchApp() {
                   <input
                     value={reminderText}
                     onChange={(event) => setReminderText(event.target.value)}
-                    placeholder="Ingatkan saya…"
-                    aria-label="Tambah pengingat"
+                    placeholder={t("Remind me…")}
+                    aria-label={t("Add reminder")}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") addReminder();
                     }}
                   />
                   <span className="sp kbd">Enter</span>
                 </label>
-                <div className="np-k">Aktif</div>
+                <div className="np-k">{t("Active")}</div>
                 {reminders.length === 0 ? (
-                  <p className="sm2">Belum ada pengingat.</p>
+                  <p className="sm2">{t("No reminders yet.")}</p>
                 ) : null}
                 <div className="col np-scroll">
                   {reminders.map((reminder) => (
@@ -1024,19 +1038,19 @@ function NotchApp() {
                         type="button"
                         className="bt p"
                         style={{ height: 24 }}
-                        aria-label={`Selesai: ${reminder.text}`}
+                        aria-label={t("Done: {0}", reminder.text)}
                         onClick={() =>
                           saveReminders(
                             reminders.filter((item) => item.id !== reminder.id),
                           )
                         }
                       >
-                        Selesai
+                        {t("Done")}
                       </button>
                       <button
                         type="button"
                         className="np-ic"
-                        aria-label={`Hapus ${reminder.text}`}
+                        aria-label={t("Delete {0}", reminder.text)}
                         onClick={() =>
                           saveReminders(
                             reminders.filter((item) => item.id !== reminder.id),
@@ -1057,7 +1071,7 @@ function NotchApp() {
                   <div className="np-row np-stat">
                     <span className="row sm2" style={{ gap: 6 }}>
                       {system?.charging ? <BatteryCharging /> : <Battery />}
-                      Baterai
+                      {t("Battery")}
                     </span>
                     <b>
                       {system?.battery_percent == null
@@ -1066,22 +1080,28 @@ function NotchApp() {
                     </b>
                     <span className="sm2">
                       {system?.battery_percent == null
-                        ? "tidak terbaca"
+                        ? t("unavailable")
                         : system.charging
-                          ? "sedang mengisi"
-                          : "memakai baterai"}
+                          ? t("charging")
+                          : t("on battery")}
                     </span>
                   </div>
                   <div className="np-row np-stat">
                     <span className="row sm2" style={{ gap: 6 }}>
                       <Plug />
-                      Daya
+                      {t("Power")}
                     </span>
                     <b>
-                      {system == null ? "—" : system.on_ac ? "AC" : "Baterai"}
+                      {system == null
+                        ? "—"
+                        : system.on_ac
+                          ? "AC"
+                          : t("Battery")}
                     </b>
                     <span className="sm2">
-                      {system == null ? "tidak terbaca" : "sumber daya aktif"}
+                      {system == null
+                        ? t("unavailable")
+                        : t("active power source")}
                     </span>
                   </div>
                   <div className="np-row np-stat">
@@ -1090,27 +1110,27 @@ function NotchApp() {
                       Audio
                     </span>
                     <b className="trunc">
-                      {system?.has_audio_output ? "Aktif" : "Tidak ada"}
+                      {system?.has_audio_output ? t("Active") : t("None")}
                     </b>
                     <span className="sm2 trunc">
                       {system?.has_audio_output
-                        ? (system.audio_device ?? "perangkat aktif")
-                        : "tidak ada output"}
+                        ? (system.audio_device ?? t("active device"))
+                        : t("no output")}
                     </span>
                   </div>
                   <div className="np-row np-stat">
                     <span className="row sm2" style={{ gap: 6 }}>
                       <SquareCheck />
-                      Task terbuka
+                      {t("Open tasks")}
                     </span>
                     <b>{openCount}</b>
                     <span className="sm2">
-                      {buckets.overdue.length} terlambat
+                      {buckets.overdue.length} {t("overdue")}
                     </span>
                   </div>
                 </div>
                 <div className="np-k" style={{ marginTop: 4 }}>
-                  Cepat
+                  {t("Quick actions")}
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                   <button
@@ -1119,7 +1139,7 @@ function NotchApp() {
                     onClick={() => void openInApp("/")}
                   >
                     <AppWindow />
-                    Buka Vestra
+                    {t("Open Vestra")}
                   </button>
                   <button
                     type="button"
@@ -1127,18 +1147,22 @@ function NotchApp() {
                     onClick={() => void openInApp("/settings")}
                   >
                     <Settings2 />
-                    Atur notch
+                    {t("Notch settings")}
                   </button>
                 </div>
                 <div className="row sm2 np-foot">
                   <i className="dot g" />
-                  Lokal · {time}
+                  {t("Local ·")} {time}
                 </div>
               </>
             ) : null}
           </div>
 
-          <div className="np-rail" role="tablist" aria-label="Fitur notch">
+          <div
+            className="np-rail"
+            role="tablist"
+            aria-label={t("Notch features")}
+          >
             {NOTCH_TABS.map((label, index) => {
               const Icon = TAB_ICONS[index];
               return (
@@ -1146,8 +1170,8 @@ function NotchApp() {
                   key={label}
                   type="button"
                   role="tab"
-                  title={label}
-                  aria-label={label}
+                  title={t(label)}
+                  aria-label={t(label)}
                   aria-selected={page === index}
                   className={cn("np-t", page === index && "on")}
                   onClick={() => setPage(index)}
@@ -1166,15 +1190,19 @@ function NotchApp() {
           type="button"
           className="pill notch-pill"
           data-pill={pill.kind}
-          title={pill.kind === "idle" ? "Buka notch" : pill.text}
+          title={pill.kind === "idle" ? t("Open notch") : pill.text}
           onClick={() => setExpanded(true)}
         >
           {pill.kind === "overdue" ? (
             <>
               <i className="dot r" />
-              <span>{buckets.overdue.length} terlambat</span>
+              <span>
+                {buckets.overdue.length} {t("overdue")}
+              </span>
               {buckets.today.length > 0 ? (
-                <small>· {buckets.today.length} hari ini</small>
+                <small>
+                  · {buckets.today.length} {t("today")}
+                </small>
               ) : null}
             </>
           ) : pill.kind === "focus" || pill.kind === "break" ? (
@@ -1189,8 +1217,8 @@ function NotchApp() {
               </span>
               <small className="trunc">
                 {pill.kind === "break"
-                  ? "Istirahat"
-                  : focus.taskTitle || "Sesi bebas"}
+                  ? t("Break")
+                  : focus.taskTitle || t("Free session")}
               </small>
               <span className="sp np-mini">
                 <i style={{ width: `${focusPct}%` }} />
@@ -1199,7 +1227,9 @@ function NotchApp() {
           ) : pill.kind === "agenda" ? (
             <>
               <CalendarDays />
-              <span>{buckets.today.length} task hari ini</span>
+              <span>
+                {buckets.today.length} {t("tasks today")}
+              </span>
             </>
           ) : pill.kind === "lyric" ? (
             <>
@@ -1217,7 +1247,9 @@ function NotchApp() {
               <i className="dot g" />
               <span>{time}</span>
               <small className="sp">
-                {new Date().toLocaleDateString("id-ID", { weekday: "short" })}
+                {new Date().toLocaleDateString(dateLocale(), {
+                  weekday: "short",
+                })}
               </small>
             </>
           )}

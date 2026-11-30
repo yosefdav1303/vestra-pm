@@ -25,6 +25,7 @@ import {
   useUpdateCanvasItem,
 } from "@/renderer/hooks/use-canvas";
 import { useTasks } from "@/renderer/hooks/use-tasks";
+import { t } from "@/renderer/lib/i18n";
 import type { CanvasItem, Task } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
 import { taskCode } from "@/renderer/pages/tasks";
@@ -590,7 +591,7 @@ export function CanvasPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <Crumbs items={["Kerja", "Canvas"]} />
+      <Crumbs items={["Work", "Canvas"]} />
       <div
         ref={viewportRef}
         className={cn(
@@ -618,7 +619,7 @@ export function CanvasPage() {
           onPointerDown={(event) => event.stopPropagation()}
         >
           <span className="note">
-            {selectedItem ? "1 dipilih" : `${nodes.length} item`}
+            {selectedItem ? t("1 selected") : t("{0} items", nodes.length)}
           </span>
           {selectedItem &&
           (selectedItem.kind === "sticky" || selectedItem.kind === "frame")
@@ -626,7 +627,7 @@ export function CanvasPage() {
                 <button
                   key={color}
                   type="button"
-                  aria-label={`Warna ${color}`}
+                  aria-label={t("Color {0}", color)}
                   className={cn(
                     "cv-swatch",
                     color,
@@ -649,14 +650,14 @@ export function CanvasPage() {
                 })
               }
             >
-              Jadikan task
+              {t("Turn into task")}
             </button>
           ) : null}
           <button
             type="button"
             className="ib"
-            title="Hapus item terpilih"
-            aria-label="Hapus item terpilih"
+            title={t("Delete selected item")}
+            aria-label={t("Delete selected item")}
             disabled={selectedId === null || deleteItem.isPending}
             onClick={removeSelected}
           >
@@ -669,13 +670,13 @@ export function CanvasPage() {
           className="pop col cv-tools"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          {toolButton("select", <MousePointer2 />, "Pilih")}
-          {toolButton("sticky", <StickyNote />, "Tambah sticky")}
-          {toolButton("frame", <Frame />, "Tambah frame")}
-          {toolButton("task", <CheckSquare />, "Tambah task card")}
-          {toolButton("pen", <PenLine />, "Gambar bebas (pen)")}
-          {toolButton("shape", <Square />, "Tambah shape")}
-          {toolButton("link", <Link2 />, "Hubungkan")}
+          {toolButton("select", <MousePointer2 />, t("Select"))}
+          {toolButton("sticky", <StickyNote />, t("Add sticky"))}
+          {toolButton("frame", <Frame />, t("Add frame"))}
+          {toolButton("task", <CheckSquare />, t("Add task card"))}
+          {toolButton("pen", <PenLine />, t("Freehand (pen)"))}
+          {toolButton("shape", <Square />, t("Add shape"))}
+          {toolButton("link", <Link2 />, t("Connect"))}
         </div>
 
         {/* Task picker saat tool task aktif */}
@@ -685,14 +686,16 @@ export function CanvasPage() {
             style={{ width: 200 }}
             onPointerDown={(event) => event.stopPropagation()}
           >
-            <p className="eyebrow px-1.5 pb-1.5">Taruh shape di canvas</p>
+            <p className="eyebrow px-1.5 pb-1.5">
+              {t("Place a shape on the canvas")}
+            </p>
             <div className="grid grid-cols-2 gap-1">
               {(
                 [
-                  ["rect", Square, "Kotak"],
-                  ["ellipse", Circle, "Lingkaran"],
+                  ["rect", Square, t("Rectangle")],
+                  ["ellipse", Circle, t("Ellipse")],
                   ["diamond", Diamond, "Diamond"],
-                  ["arrow", ArrowRight, "Panah"],
+                  ["arrow", ArrowRight, t("Arrow")],
                 ] as Array<[ShapeKind, typeof Square, string]>
               ).map(([kind, Icon, label]) => (
                 <button
@@ -715,11 +718,13 @@ export function CanvasPage() {
             style={{ width: 240 }}
             onPointerDown={(event) => event.stopPropagation()}
           >
-            <p className="eyebrow px-1.5 pb-1.5">Taruh task di canvas</p>
+            <p className="eyebrow px-1.5 pb-1.5">
+              {t("Place a task on the canvas")}
+            </p>
             <div className="max-h-[280px] overflow-y-auto">
               {pickableTasks.length === 0 ? (
                 <p className="px-1.5 py-2 text-[11px] text-muted-foreground/70">
-                  Tidak ada task aktif yang belum ditaruh.
+                  {t("No active tasks left to place.")}
                 </p>
               ) : (
                 pickableTasks.map((task) => (
@@ -755,7 +760,7 @@ export function CanvasPage() {
             height="1"
             role="img"
           >
-            <title>Konektor antar item canvas</title>
+            <title>{t("Connectors between canvas items")}</title>
             {connectors.map((connector) => {
               const path = connectorPath(connector);
               if (!path) return null;
@@ -850,7 +855,7 @@ export function CanvasPage() {
                       <svg
                         className="h-full w-full overflow-visible"
                         role="img"
-                        aria-label="Goresan pen"
+                        aria-label={t("Pen stroke")}
                       >
                         <polyline
                           points={points.map((pt) => pt.join(",")).join(" ")}
@@ -960,7 +965,7 @@ export function CanvasPage() {
                     </>
                   ) : (
                     <p className="text-[11.5px] italic text-muted-foreground">
-                      Task tidak ditemukan — mungkin sudah dihapus.
+                      {t("Task not found — it may have been deleted.")}
                     </p>
                   )
                 ) : isEditing ? (
@@ -981,7 +986,7 @@ export function CanvasPage() {
                       }
                     }}
                     onPointerDown={(event) => event.stopPropagation()}
-                    placeholder="Tulis di sini…"
+                    placeholder={t("Write here…")}
                     className={cn(
                       "min-h-[60px] w-full flex-1 resize-none rounded-md border p-2 text-[12px] leading-relaxed outline-none",
                       "border-border/60 bg-background/70 text-foreground placeholder:text-muted-foreground/60",
@@ -1011,8 +1016,8 @@ export function CanvasPage() {
                   >
                     {item.text ||
                       (item.kind === "frame"
-                        ? "Frame kosong — klik dua kali untuk menulis"
-                        : "Sticky kosong — klik dua kali")}
+                        ? t("Empty frame — double-click to write")
+                        : t("Empty sticky — double-click"))}
                   </p>
                 )}
               </div>
@@ -1024,11 +1029,12 @@ export function CanvasPage() {
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
             <div className="text-center">
               <p className="text-[13px] font-semibold text-muted-foreground">
-                Canvas masih kosong
+                {t("The canvas is empty")}
               </p>
               <p className="mt-1 text-[11px] text-muted-foreground/70">
-                Tambah sticky, frame, atau task card dari toolbar kiri.
-                Hubungkan dengan tool link.
+                {t(
+                  "Add a sticky, frame, or task card from the left toolbar. Connect them with the link tool.",
+                )}
               </p>
             </div>
           </div>
@@ -1041,7 +1047,7 @@ export function CanvasPage() {
           <button
             type="button"
             className="ib"
-            aria-label="Perkecil"
+            aria-label={t("Zoom out")}
             onClick={() =>
               setCamera((current) => ({
                 ...current,
@@ -1057,7 +1063,7 @@ export function CanvasPage() {
           <button
             type="button"
             className="ib"
-            aria-label="Perbesar"
+            aria-label={t("Zoom in")}
             onClick={() =>
               setCamera((current) => ({
                 ...current,
@@ -1070,7 +1076,7 @@ export function CanvasPage() {
           <button
             type="button"
             className="ib"
-            aria-label="Paskan ke layar"
+            aria-label={t("Fit to screen")}
             onClick={fitView}
           >
             <Maximize />
@@ -1080,8 +1086,8 @@ export function CanvasPage() {
         {tool === "link" ? (
           <div className="chip a cv-hint">
             {linkFromId === null
-              ? "Klik item pertama untuk memulai koneksi"
-              : "Klik item kedua untuk menyelesaikan koneksi"}
+              ? t("Click the first item to start a connection")
+              : t("Click the second item to finish the connection")}
           </div>
         ) : null}
       </div>

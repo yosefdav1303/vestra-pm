@@ -12,6 +12,7 @@ import {
   useTasks,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import {
   bucketTasks,
@@ -28,7 +29,7 @@ const ROWS = 10;
 const REMINDERS_KEY = "vestra-notch-reminders";
 
 function hhmm(unix: number): string {
-  return new Date(unix * 1000).toLocaleTimeString("id-ID", {
+  return new Date(unix * 1000).toLocaleTimeString(dateLocale(), {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
@@ -131,13 +132,13 @@ export function TodayPage() {
       {focusing(task) ? (
         <span className="chip a">
           <Timer />
-          fokus {formatTimer(focusRemaining(focus))}
+          {t("focus")} {formatTimer(focusRemaining(focus))}
         </span>
       ) : (
         <button
           type="button"
           className="ib hover-only"
-          aria-label={`Mulai fokus: ${task.title}`}
+          aria-label={t("Start focus: {0}", task.title)}
           onClick={() => startFocus(task)}
         >
           <Timer />
@@ -145,7 +146,8 @@ export function TodayPage() {
       )}
       {late && task.dueDate !== null ? (
         <span className="chip r">
-          {Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))} hari
+          {Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS))}{" "}
+          {t("days")}
         </span>
       ) : (
         <PriorityChip priority={task.priority} />
@@ -153,7 +155,11 @@ export function TodayPage() {
       {task.requirement ? (
         <span className="chip sq">{task.requirement}</span>
       ) : null}
-      {task.estimate ? <span className="mut">{task.estimate} poin</span> : null}
+      {task.estimate ? (
+        <span className="mut">
+          {task.estimate} {t("points")}
+        </span>
+      ) : null}
       {late ? (
         <button
           type="button"
@@ -161,7 +167,7 @@ export function TodayPage() {
           onClick={() => moveTo(task, 0)}
         >
           <Calendar />
-          Jadwal ulang
+          {t("Reschedule")}
         </button>
       ) : (
         <button
@@ -169,7 +175,7 @@ export function TodayPage() {
           className="btn sm hover-only"
           onClick={() => moveTo(task, 1)}
         >
-          Besok
+          {t("Tomorrow")}
         </button>
       )}
     </div>
@@ -199,8 +205,13 @@ export function TodayPage() {
       height: Math.max(30, (item.seconds / 3600) * ROW_HEIGHT - 4),
       tone: "ok",
       title:
-        (item.taskId && titleOf.get(item.taskId)) || "Sesi fokus tanpa task",
-      sub: `${hhmm(item.startedAt)} – ${hhmm(item.startedAt + item.seconds)} · selesai`,
+        (item.taskId && titleOf.get(item.taskId)) ||
+        t("Focus session without a task"),
+      sub: t(
+        "{0} – {1} · done",
+        hhmm(item.startedAt),
+        hhmm(item.startedAt + item.seconds),
+      ),
     };
   });
   if (focus.running && focus.phase === "focus" && focus.startedAt) {
@@ -210,8 +221,12 @@ export function TodayPage() {
       top: top(startedHours) + 2,
       height: Math.max(30, (focus.focusSeconds / 3600) * ROW_HEIGHT - 4),
       tone: "amber",
-      title: focus.taskTitle || "Sesi fokus",
-      sub: `${hhmm(focus.startedAt / 1000)} · sisa ${formatTimer(focusRemaining(focus))}`,
+      title: focus.taskTitle || t("Focus session"),
+      sub: t(
+        "{0} · {1} left",
+        hhmm(focus.startedAt / 1000),
+        formatTimer(focusRemaining(focus)),
+      ),
     });
   }
   let reminders: Array<{ id: number; text: string }> = [];
@@ -227,24 +242,24 @@ export function TodayPage() {
 
   return (
     <div className="today">
-      <Crumbs items={["Hari Ini"]} />
+      <Crumbs items={[t("Today")]} />
       <div className="col today-main">
         <div className="row" style={{ marginBottom: 8 }}>
           <div>
             <div className="eyebrow">
-              {new Date().toLocaleDateString("id-ID", {
+              {new Date().toLocaleDateString(dateLocale(), {
                 weekday: "long",
                 day: "numeric",
                 month: "long",
               })}
             </div>
             <h1 className="h1" style={{ marginTop: 4 }}>
-              Hari Ini
+              {t("Today")}
             </h1>
           </div>
           <span className="sp row">
             <span className="mut">
-              {doneToday.length} dari {total} selesai
+              {doneToday.length} {t("of")} {total} {t("done")}
             </span>
             <div className="bar g" style={{ width: 120 }}>
               <i style={{ width: `${percent}%` }} />
@@ -255,14 +270,14 @@ export function TodayPage() {
         {buckets.overdue.length > 0 ? (
           <>
             <div className="eyebrow red" style={{ marginTop: 6 }}>
-              Terlambat
+              {t("Overdue")}
             </div>
             {buckets.overdue.map((task) => card(task, true))}
           </>
         ) : null}
 
         <div className="eyebrow amber" style={{ marginTop: 12 }}>
-          Hari ini
+          {t("Today")}
         </div>
         {buckets.today.map((task) => card(task, false))}
         {adding ? (
@@ -273,8 +288,8 @@ export function TodayPage() {
               autoFocus
               className="grow"
               value={title}
-              aria-label="Judul task"
-              placeholder="Judul task, lalu Enter"
+              aria-label={t("Task title")}
+              placeholder={t("Task title, then Enter")}
               onChange={(event) => setTitle(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") setAdding(false);
@@ -291,14 +306,14 @@ export function TodayPage() {
             onClick={() => setAdding(true)}
           >
             <Plus />
-            Tambah task untuk hari ini
+            {t("Add a task for today")}
           </button>
         )}
 
         {doneToday.length > 0 ? (
           <>
             <div className="eyebrow" style={{ marginTop: 12 }}>
-              Selesai
+              {t("Done")}
             </div>
             {doneToday.map((task) => (
               <div key={task.id} className="lr mut">
@@ -326,9 +341,11 @@ export function TodayPage() {
         <div className="card pad row" style={{ marginTop: "auto" }}>
           <Moon className="mut" />
           <div className="grow">
-            <b>Tutup hari</b>
+            <b>{t("Close the day")}</b>
             <p className="note">
-              Pindahkan sisa task ke besok dan tulis catatan singkat.
+              {t(
+                "Move the remaining tasks to tomorrow and write a short note.",
+              )}
             </p>
           </div>
           {closing ? (
@@ -338,7 +355,7 @@ export function TodayPage() {
                 className="btn g"
                 onClick={() => setClosing(false)}
               >
-                Batal
+                {t("Cancel")}
               </button>
               <button
                 type="button"
@@ -347,7 +364,7 @@ export function TodayPage() {
                 onClick={closeDay}
               >
                 <Check />
-                Pindahkan {open.length} task ke besok
+                {t("Move")} {open.length} {t("tasks to tomorrow")}
               </button>
             </>
           ) : (
@@ -356,7 +373,7 @@ export function TodayPage() {
               className="btn"
               onClick={() => setClosing(true)}
             >
-              Mulai review
+              {t("Start review")}
             </button>
           )}
         </div>
@@ -364,8 +381,8 @@ export function TodayPage() {
 
       <aside className="col today-side">
         <div className="row">
-          <h2 className="h2">Jadwal</h2>
-          <span className="note sp">sesi fokus hari ini</span>
+          <h2 className="h2">{t("Schedule")}</h2>
+          <span className="note sp">{t("focus sessions today")}</span>
         </div>
         <div className="sched">
           {hours.map((hour) => (
@@ -393,7 +410,9 @@ export function TodayPage() {
           <div className="col" style={{ gap: 6, marginTop: 10 }}>
             {reminders.slice(0, 3).map((item) => (
               <div key={item.id} className="sched-block amber static">
-                <b className="trunc">Pengingat: {item.text}</b>
+                <b className="trunc">
+                  {t("Reminder:")} {item.text}
+                </b>
               </div>
             ))}
           </div>

@@ -29,6 +29,7 @@ import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import { useCreateTask } from "@/renderer/hooks/use-tasks";
+import { t } from "@/renderer/lib/i18n";
 import type { QuickAddTab } from "@/renderer/stores/ui-store";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -118,7 +119,7 @@ export function QuickAdd() {
         <DialogHeader>
           <DialogTitle>Quick add</DialogTitle>
           <DialogDescription>
-            Semua yang dibuat di sini langsung masuk ke SQLite lokal.
+            {t("Everything created here goes straight into local SQLite.")}
           </DialogDescription>
         </DialogHeader>
 
@@ -140,14 +141,14 @@ export function QuickAdd() {
 
           <TabsContent value="note" className="mt-4 grid gap-3">
             <div className="grid gap-1.5">
-              <Label htmlFor="qa-note-title">Judul</Label>
+              <Label htmlFor="qa-note-title">{t("Title")}</Label>
               <Input
                 id="qa-note-title"
                 value={note.title}
                 onChange={(event) =>
                   setNote({ ...note, title: event.target.value })
                 }
-                placeholder="Apa yang ada di pikiranmu?"
+                placeholder={t("What's on your mind?")}
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -182,14 +183,14 @@ export function QuickAdd() {
               </div>
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="qa-note-body">Isi</Label>
+              <Label htmlFor="qa-note-body">{t("Body")}</Label>
               <Textarea
                 id="qa-note-body"
                 value={note.body}
                 onChange={(event) =>
                   setNote({ ...note, body: event.target.value })
                 }
-                placeholder="Konteks, keputusan, atau observasi singkat…"
+                placeholder={t("Context, a decision, or a short observation…")}
                 className="min-h-[120px]"
               />
             </div>
@@ -200,25 +201,25 @@ export function QuickAdd() {
               {createNote.isPending ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : null}
-              Simpan note
+              {t("Save note")}
             </Button>
           </TabsContent>
 
           <TabsContent value="task" className="mt-4 grid gap-3">
             <div className="grid gap-1.5">
-              <Label htmlFor="qa-task-title">Judul</Label>
+              <Label htmlFor="qa-task-title">{t("Title")}</Label>
               <Input
                 id="qa-task-title"
                 value={task.title}
                 onChange={(event) =>
                   setTask({ ...task, title: event.target.value })
                 }
-                placeholder="Apa yang perlu maju?"
+                placeholder={t("What needs to move forward?")}
               />
             </div>
             <div className="grid grid-cols-3 gap-3">
               <div className="grid gap-1.5">
-                <Label htmlFor="qa-task-priority">Prioritas</Label>
+                <Label htmlFor="qa-task-priority">{t("Priority")}</Label>
                 <Select
                   value={task.priority}
                   onValueChange={(value) =>
@@ -248,7 +249,7 @@ export function QuickAdd() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">Tanpa project</SelectItem>
+                    <SelectItem value="none">{t("No project")}</SelectItem>
                     {projects.data?.map((project) => (
                       <SelectItem key={project.id} value={String(project.id)}>
                         {project.name}
@@ -269,7 +270,7 @@ export function QuickAdd() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">Tanpa sprint</SelectItem>
+                    <SelectItem value="none">{t("No sprint")}</SelectItem>
                     {sprints.data?.map((sprint) => (
                       <SelectItem key={sprint.id} value={String(sprint.id)}>
                         {sprint.name}
@@ -280,18 +281,18 @@ export function QuickAdd() {
               </div>
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="qa-task-description">Deskripsi</Label>
+              <Label htmlFor="qa-task-description">{t("Description")}</Label>
               <Textarea
                 id="qa-task-description"
                 value={task.description}
                 onChange={(event) =>
                   setTask({ ...task, description: event.target.value })
                 }
-                placeholder="Definisi selesai, sumber, atau catatan…"
+                placeholder={t("Definition of done, sources, or notes…")}
               />
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Task baru masuk Inbox dengan status Todo sampai kamu triage.
+              {t("New tasks land in Inbox as Todo until you triage them.")}
             </p>
             <Button
               onClick={submitTask}
@@ -300,13 +301,13 @@ export function QuickAdd() {
               {createTask.isPending ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : null}
-              Buat task
+              {t("Create task")}
             </Button>
           </TabsContent>
 
           <TabsContent value="file" className="mt-4 grid gap-3">
             <div className="grid gap-1.5">
-              <Label htmlFor="qa-file-folder">Folder tujuan</Label>
+              <Label htmlFor="qa-file-folder">{t("Destination folder")}</Label>
               <Select value={fileFolder} onValueChange={setFileFolder}>
                 <SelectTrigger id="qa-file-folder">
                   <SelectValue />
@@ -339,7 +340,9 @@ export function QuickAdd() {
                 <FileUp className="size-5" />
               )}
               <span className="text-[12px]">
-                {uploading ? "Mengimpor…" : "Pilih file (maks 50 MB per file)"}
+                {uploading
+                  ? t("Importing…")
+                  : t("Choose files (max 50 MB each)")}
               </span>
             </Button>
           </TabsContent>

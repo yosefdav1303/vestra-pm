@@ -23,6 +23,7 @@ import {
   localAnswer,
   providerReady,
 } from "@/renderer/lib/assistant";
+import { t } from "@/renderer/lib/i18n";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
@@ -40,22 +41,22 @@ type ScopeKey = "work" | "note" | "file";
 
 const CHATS_KEY = "vestra-assistant-chats";
 const SCOPES: Array<[ScopeKey, string, SearchHit["entityType"][]]> = [
-  ["work", "Task & project", ["task", "project"]],
-  ["note", "Halaman", ["note"]],
-  ["file", "File terindeks", ["file"]],
+  ["work", t("Tasks & projects"), ["task", "project"]],
+  ["note", t("Pages"), ["note"]],
+  ["file", t("Indexed files"), ["file"]],
 ];
 const TYPE_LABEL: Record<SearchHit["entityType"], string> = {
-  note: "Halaman",
+  note: t("Pages"),
   task: "Task",
   file: "File",
   project: "Project",
 };
 
 const suggestions = [
-  "Apa keputusan terakhir soal arsitektur?",
-  "Task apa yang masih blocked?",
-  "Ringkas note riset terbaru",
-  "File apa yang terkait sprint ini?",
+  t("What was the last architecture decision?"),
+  t("Which tasks are still blocked?"),
+  t("Summarize the latest research note"),
+  t("Which files relate to this sprint?"),
 ];
 
 function readChats(): Chat[] {
@@ -147,9 +148,10 @@ export function AssistantPage() {
         {
           id: nextMessageId.current++,
           role: "assistant",
-          text: `Gagal menjawab: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          text: t(
+            "Could not answer: {0}",
+            error instanceof Error ? error.message : String(error),
+          ),
         },
       ]);
     } finally {
@@ -210,7 +212,7 @@ export function AssistantPage() {
     const list = messagesRef.current;
     const prompt = list[list.findIndex((item) => item.id === message.id) - 1];
     const created = await createNote.mutateAsync({
-      title: (prompt?.text ?? "Jawaban Assistant").slice(0, 80),
+      title: (prompt?.text ?? t("Assistant answer")).slice(0, 80),
       folder: "Inbox",
       tags: "assistant",
       body: message.text,
@@ -221,15 +223,15 @@ export function AssistantPage() {
 
   const today = dayStart();
   const groups = [
-    { label: "Hari ini", items: chats.filter((chat) => chat.at >= today) },
+    { label: t("Today"), items: chats.filter((chat) => chat.at >= today) },
     {
-      label: "Minggu ini",
+      label: t("This week"),
       items: chats.filter(
         (chat) => chat.at < today && chat.at >= today - 7 * DAY_SECS,
       ),
     },
     {
-      label: "Lebih lama",
+      label: t("Older"),
       items: chats.filter((chat) => chat.at < today - 7 * DAY_SECS),
     },
   ].filter((group) => group.items.length > 0);
@@ -237,7 +239,7 @@ export function AssistantPage() {
     .reverse()
     .find((message) => message.role === "assistant");
   const sources = lastAnswer?.sources ?? [];
-  const title = messages[0]?.text.slice(0, 40) ?? "Percakapan baru";
+  const title = messages[0]?.text.slice(0, 40) ?? t("New chat");
 
   return (
     <div className="asst">
@@ -250,11 +252,11 @@ export function AssistantPage() {
           onClick={newChat}
         >
           <Plus />
-          Percakapan baru
+          {t("New chat")}
         </button>
         {groups.length === 0 ? (
           <p className="note" style={{ padding: "0 8px" }}>
-            Riwayat percakapan tampil di sini.
+            {t("Your chat history shows up here.")}
           </p>
         ) : null}
         {groups.map((group) => (
@@ -277,7 +279,7 @@ export function AssistantPage() {
                 <button
                   type="button"
                   className="del"
-                  aria-label={`Hapus percakapan ${chat.title}`}
+                  aria-label={t("Delete chat {0}", chat.title)}
                   onClick={() => removeChat(chat.id)}
                 >
                   <Trash2 />
@@ -296,9 +298,11 @@ export function AssistantPage() {
                 <span className="pg-ic xl">
                   <Sparkles />
                 </span>
-                <h2 className="h2">Tanya workspace kamu</h2>
+                <h2 className="h2">{t("Ask your workspace")}</h2>
                 <p className="mut">
-                  Jawaban disusun dari note, task, project, dan file lokal.
+                  {t(
+                    "Answers are built from local notes, tasks, projects, and files.",
+                  )}
                 </p>
                 <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
                   {suggestions.map((item) => (
@@ -334,7 +338,7 @@ export function AssistantPage() {
                         onClick={() => saveAsPage(message)}
                       >
                         <FilePlus />
-                        Simpan jadi halaman
+                        {t("Save as page")}
                       </button>
                       <button
                         type="button"
@@ -347,15 +351,15 @@ export function AssistantPage() {
                         }
                       >
                         <SquareCheck />
-                        Buat task tindak lanjut
+                        {t("Create follow-up task")}
                       </button>
                       <button
                         type="button"
                         className="ib"
-                        aria-label="Salin jawaban"
+                        aria-label={t("Copy answer")}
                         onClick={() => {
                           void navigator.clipboard.writeText(message.text);
-                          toast.success("Jawaban disalin");
+                          toast.success(t("Answer copied"));
                         }}
                       >
                         <Copy />
@@ -363,7 +367,7 @@ export function AssistantPage() {
                       <button
                         type="button"
                         className="ib"
-                        aria-label="Jawab ulang"
+                        aria-label={t("Regenerate")}
                         disabled={busy}
                         onClick={() => retry(message)}
                       >
@@ -379,7 +383,7 @@ export function AssistantPage() {
                 <span className="pg-ic md">
                   <Sparkles />
                 </span>
-                <div className="asst-text mut">Menyusun jawaban…</div>
+                <div className="asst-text mut">{t("Writing an answer…")}</div>
               </div>
             ) : null}
           </div>
@@ -394,8 +398,8 @@ export function AssistantPage() {
           >
             <textarea
               value={question}
-              aria-label="Pertanyaan"
-              placeholder="Tanya tentang note, task, atau file…"
+              aria-label={t("Question")}
+              placeholder={t("Ask about notes, tasks, or files…")}
               onChange={(event) => setQuestion(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
@@ -413,17 +417,21 @@ export function AssistantPage() {
               <span className="sp note">
                 {ready && provider.data
                   ? `${provider.data.name} · ${provider.data.model}`
-                  : "Mode lokal"}
+                  : t("Local mode")}
               </span>
               {ready ? null : (
-                <Link to="/settings" className="ib" aria-label="Atur provider">
+                <Link
+                  to="/settings"
+                  className="ib"
+                  aria-label={t("Set up provider")}
+                >
                   <Settings2 />
                 </Link>
               )}
               <button
                 type="submit"
                 className="btn p sm asst-send"
-                aria-label="Kirim"
+                aria-label={t("Send")}
                 disabled={busy || !question.trim()}
               >
                 <ArrowUp />
@@ -432,17 +440,23 @@ export function AssistantPage() {
           </form>
           <p className="note" style={{ textAlign: "center", marginTop: 8 }}>
             {ready
-              ? "Hanya potongan sumber yang dipilih yang dikirim ke provider. Sisanya tetap di perangkat."
-              : "Tanpa provider, jawaban disusun dari pencarian lokal. Tidak ada data yang dikirim keluar."}
+              ? t(
+                  "Only the selected source snippets are sent to the provider. Everything else stays on this device.",
+                )
+              : t(
+                  "Without a provider, answers come from local search. No data leaves this device.",
+                )}
           </p>
         </div>
       </div>
 
       <aside className="col asst-side">
-        <div className="eyebrow">Sumber jawaban · {sources.length}</div>
+        <div className="eyebrow">
+          {t("Answer sources ·")} {sources.length}
+        </div>
         <div className="col" style={{ gap: 8, marginTop: 10 }}>
           {sources.length === 0 ? (
-            <p className="note">Sumber tampil setelah ada jawaban.</p>
+            <p className="note">{t("Sources show up after an answer.")}</p>
           ) : null}
           {sources.map((hit, index) => (
             <button
@@ -473,7 +487,7 @@ export function AssistantPage() {
           ))}
         </div>
         <div className="eyebrow" style={{ marginTop: 20 }}>
-          Cakupan
+          {t("Scope")}
         </div>
         {SCOPES.map(([key, label]) => (
           <button

@@ -1,3 +1,5 @@
+import { dateLocale } from "@/renderer/lib/i18n";
+
 export const DAY_SECS = 86_400;
 
 /** Awal hari lokal (detik unix) untuk sebuah momen. */
@@ -27,7 +29,7 @@ export function unixToDateInput(value: number | null): string {
 }
 
 export function formatDay(unix: number): string {
-  return new Date(unix * 1000).toLocaleDateString("id-ID", {
+  return new Date(unix * 1000).toLocaleDateString(dateLocale(), {
     day: "numeric",
     month: "short",
   });

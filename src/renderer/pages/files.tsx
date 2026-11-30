@@ -28,6 +28,7 @@ import {
   formatRelative,
   formatSize,
 } from "@/renderer/lib/format";
+import { t } from "@/renderer/lib/i18n";
 import { cn } from "@/renderer/lib/utils";
 
 const kindIcon = {
@@ -40,14 +41,14 @@ const kindIcon = {
 
 const folders = ["Files", "Projects", "Notes", "Exports"];
 const TYPES = [
-  { id: "doc", label: "Dokumen", icon: FileText, kinds: ["text", "pdf"] },
-  { id: "image", label: "Gambar", icon: ImageIcon, kinds: ["image"] },
+  { id: "doc", label: t("Documents"), icon: FileText, kinds: ["text", "pdf"] },
+  { id: "image", label: t("Images"), icon: ImageIcon, kinds: ["image"] },
   { id: "sheet", label: "Spreadsheet", icon: Sheet, kinds: ["sheet"] },
 ];
 type Sort = "recent" | "name" | "size";
 const SORT_LABEL: Record<Sort, string> = {
-  recent: "Terbaru",
-  name: "Nama",
+  recent: t("Newest"),
+  name: t("Name"),
   size: "Ukuran",
 };
 const SORT_NEXT: Record<Sort, Sort> = {
@@ -136,8 +137,8 @@ export function FilesPage() {
   ];
   const indexChip = (status: string) =>
     status === "indexed" || status === "ready"
-      ? { label: "terindeks", tone: "g" }
-      : { label: status || "tidak diindeks", tone: "" };
+      ? { label: t("indexed"), tone: "g" }
+      : { label: status || t("not indexed"), tone: "" };
 
   return (
     <div className="files">
@@ -154,7 +155,8 @@ export function FilesPage() {
           onClick={() => setFolder("all")}
         >
           {folder === "all" ? <FolderOpen /> : <Folder />}
-          Semua file<span className="n">{all.length}</span>
+          {t("All files")}
+          <span className="n">{all.length}</span>
         </button>
         {folderNames.map((name) => (
           <button
@@ -171,7 +173,7 @@ export function FilesPage() {
           </button>
         ))}
         <div className="eyebrow" style={{ padding: "16px 8px 6px" }}>
-          Tipe
+          {t("Type")}
         </div>
         {TYPES.map((item) => (
           <button
@@ -208,8 +210,8 @@ export function FilesPage() {
               className="inp grow"
               value={term}
               onChange={(event) => setTerm(event.target.value)}
-              placeholder="Cari nama file"
-              aria-label="Cari file"
+              placeholder={t("Search file names")}
+              aria-label={t("Search files")}
             />
           </label>
           <span className="sp row">
@@ -224,7 +226,7 @@ export function FilesPage() {
             <button
               type="button"
               className={cn("ib", layout === "grid" && "b")}
-              aria-label="Tampilan kartu"
+              aria-label={t("Card view")}
               aria-pressed={layout === "grid"}
               onClick={() => setLayout("grid")}
             >
@@ -233,7 +235,7 @@ export function FilesPage() {
             <button
               type="button"
               className={cn("ib", layout === "list" && "b")}
-              aria-label="Tampilan daftar"
+              aria-label={t("List view")}
               aria-pressed={layout === "list"}
               onClick={() => setLayout("list")}
             >
@@ -253,7 +255,7 @@ export function FilesPage() {
               onClick={() => inputRef.current?.click()}
             >
               <Upload />
-              {uploading ? "Mengimpor…" : "Impor"}
+              {uploading ? t("Importing…") : t("Import")}
             </button>
           </span>
         </div>
@@ -269,23 +271,23 @@ export function FilesPage() {
           onDrop={onDrop}
         >
           <UploadCloud />
-          Seret file ke sini atau klik · masuk ke folder{" "}
+          {t("Drop files here or click · goes to folder")}{" "}
           {folder === "all" ? "Files" : folder}
         </button>
         <div className="files-list">
           {files.isPending ? (
-            <p className="mut pad">Memuat file…</p>
+            <p className="mut pad">{t("Loading files…")}</p>
           ) : visible.length === 0 ? (
-            <p className="mut pad">Tidak ada file di filter ini.</p>
+            <p className="mut pad">{t("No files match this filter.")}</p>
           ) : layout === "list" ? (
             <table className="db">
               <thead>
                 <tr>
-                  <th>Nama</th>
-                  <th>Tipe</th>
-                  <th>Ukuran</th>
-                  <th>Diubah</th>
-                  <th>Indeks</th>
+                  <th>{t("Name")}</th>
+                  <th>{t("Type")}</th>
+                  <th>{t("Size")}</th>
+                  <th>{t("Modified")}</th>
+                  <th>{t("Index")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -366,14 +368,14 @@ export function FilesPage() {
           <>
             <div className="card files-preview">
               {preview.isPending ? (
-                <span className="note">Memuat pratinjau…</span>
+                <span className="note">{t("Loading preview…")}</span>
               ) : preview.error ? (
                 <span className="note">{preview.error.message}</span>
               ) : preview.data?.text ? (
                 <pre>{preview.data.text}</pre>
               ) : (
                 <span className="note">
-                  {preview.data?.message || "Pratinjau tidak tersedia."}
+                  {preview.data?.message || t("Preview not available.")}
                 </span>
               )}
             </div>
@@ -383,7 +385,7 @@ export function FilesPage() {
             <p className="note">
               {fileExtension(current.name).toUpperCase() || "File"} ·{" "}
               {formatSize(current.sizeBytes)}
-              {preview.data?.truncated ? " · pratinjau dipotong" : ""}
+              {preview.data?.truncated ? t(" · preview truncated") : ""}
             </p>
             <div style={{ marginTop: 10 }}>
               <div className="prop">
@@ -391,15 +393,15 @@ export function FilesPage() {
                 <span>{current.folder || "Files"}</span>
               </div>
               <div className="prop">
-                <span>Diimpor</span>
+                <span>{t("Imported")}</span>
                 <span>{formatRelative(current.updatedAt)}</span>
               </div>
               <div className="prop">
-                <span>Indeks</span>
+                <span>{t("Index")}</span>
                 {indexChip(current.indexStatus).tone === "g" ? (
                   <span className="okc row" style={{ gap: 5 }}>
                     <Check />
-                    bisa dicari Assistant
+                    {t("searchable by Assistant")}
                   </span>
                 ) : (
                   <span className="mut">
@@ -409,10 +411,10 @@ export function FilesPage() {
               </div>
             </div>
             <div className="eyebrow" style={{ margin: "14px 0 6px" }}>
-              Dipakai di
+              {t("Used in")}
             </div>
             {usedIn.length === 0 ? (
-              <div className="note">Belum disebut di halaman mana pun.</div>
+              <div className="note">{t("Not mentioned on any page yet.")}</div>
             ) : null}
             {usedIn.map((note) => (
               <button
@@ -433,23 +435,23 @@ export function FilesPage() {
                 className="btn grow center"
                 onClick={() => openFile.mutate(current.id)}
               >
-                Buka
+                {t("Open")}
               </button>
               <button
                 type="button"
                 className="btn grow center"
                 onClick={() =>
                   navigate(
-                    `/assistant?q=${encodeURIComponent(`Ringkas file ${current.name}`)}`,
+                    `/assistant?q=${encodeURIComponent(t("Summarize file {0}", current.name))}`,
                   )
                 }
               >
-                Tanya Assistant
+                {t("Ask Assistant")}
               </button>
             </div>
           </>
         ) : (
-          <p className="note">Pilih file untuk melihat pratinjau.</p>
+          <p className="note">{t("Select a file to preview it.")}</p>
         )}
       </aside>
     </div>

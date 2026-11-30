@@ -15,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useNotes } from "@/renderer/hooks/use-notes";
+import { t } from "@/renderer/lib/i18n";
 import {
   BUILTIN_TEMPLATES,
   loadCustomTemplates,
@@ -76,7 +77,7 @@ export function TemplatesPage() {
       setCustom(next);
       return true;
     } catch {
-      toast.error("Template tidak bisa disimpan: penyimpanan lokal penuh.");
+      toast.error(t("The template could not be saved: local storage is full."));
       return false;
     }
   };
@@ -89,7 +90,7 @@ export function TemplatesPage() {
       {
         id: `custom-${Date.now()}`,
         name: note.title,
-        description: `Dari note "${note.title}"`,
+        description: t('From note "{0}"', note.title),
         folder: note.folder || "Work",
         tags: note.tags,
         body: note.body,
@@ -100,7 +101,7 @@ export function TemplatesPage() {
       setSource("none");
       setAdding(false);
       setTab("custom");
-      toast.success(`Template "${note.title}" disimpan`);
+      toast.success(t('Template "{0}" saved', note.title));
     }
   };
 
@@ -110,9 +111,9 @@ export function TemplatesPage() {
   const shown =
     tab === "custom" ? custom : tab === "builtin" ? BUILTIN_TEMPLATES : all;
   const tabs: Array<[typeof tab, string, number]> = [
-    ["all", "Semua", all.length],
-    ["builtin", "Bawaan", BUILTIN_TEMPLATES.length],
-    ["custom", "Buatan saya", custom.length],
+    ["all", t("All"), all.length],
+    ["builtin", t("Built-in"), BUILTIN_TEMPLATES.length],
+    ["custom", t("Mine"), custom.length],
   ];
 
   return (
@@ -122,16 +123,18 @@ export function TemplatesPage() {
         <h1 className="h1" style={{ fontSize: 22 }}>
           Templates
         </h1>
-        <span className="mut">Mulai halaman dari struktur siap pakai</span>
+        <span className="mut">
+          {t("Start a page from a ready-made structure")}
+        </span>
         {adding ? (
           <span className="sp row">
             <select
               className="btn tpl-sel"
-              aria-label="Pilih halaman sumber"
+              aria-label={t("Choose source page")}
               value={source}
               onChange={(event) => setSource(event.target.value)}
             >
-              <option value="none">Pilih halaman…</option>
+              <option value="none">{t("Choose a page…")}</option>
               {candidates.map((note) => (
                 <option key={note.id} value={note.id}>
                   {note.title}
@@ -144,12 +147,12 @@ export function TemplatesPage() {
               disabled={source === "none"}
               onClick={addFromNote}
             >
-              Simpan template
+              {t("Save template")}
             </button>
             <button
               type="button"
               className="ib"
-              aria-label="Batal"
+              aria-label={t("Cancel")}
               onClick={() => setAdding(false)}
             >
               <X />
@@ -162,7 +165,7 @@ export function TemplatesPage() {
             onClick={() => setAdding(true)}
           >
             <Plus />
-            Simpan halaman jadi template
+            {t("Save page as template")}
           </button>
         )}
       </div>
@@ -180,8 +183,9 @@ export function TemplatesPage() {
       </div>
       {shown.length === 0 ? (
         <p className="mut">
-          Belum ada template buatanmu. Simpan salah satu halaman sebagai
-          template lewat tombol di kanan atas.
+          {t(
+            "You have no templates of your own yet. Save a page as a template with the button at the top right.",
+          )}
         </p>
       ) : null}
       <div className="tpl-grid">
@@ -207,20 +211,20 @@ export function TemplatesPage() {
                     className="btn sm"
                     onClick={() => use(template)}
                   >
-                    Pakai
+                    {t("Use")}
                   </button>
                   <button
                     type="button"
                     className="btn g sm"
                     onClick={() => setPreview(template)}
                   >
-                    Pratinjau
+                    {t("Preview")}
                   </button>
                   {template.builtin ? null : (
                     <button
                       type="button"
                       className="ib sp"
-                      aria-label={`Hapus template ${template.name}`}
+                      aria-label={t("Delete template {0}", template.name)}
                       onClick={() =>
                         persist(
                           custom.filter((item) => item.id !== template.id),
@@ -246,7 +250,7 @@ export function TemplatesPage() {
           <div
             className="pop col tpl-preview"
             role="dialog"
-            aria-label={`Pratinjau ${preview.name}`}
+            aria-label={t("Preview {0}", preview.name)}
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
               if (event.key === "Escape") setPreview(null);
@@ -258,7 +262,7 @@ export function TemplatesPage() {
               <button
                 type="button"
                 className="ib sp"
-                aria-label="Tutup pratinjau"
+                aria-label={t("Close preview")}
                 // biome-ignore lint/a11y/noAutofocus: fokus masuk ke dialog saat dibuka
                 autoFocus
                 onClick={() => setPreview(null)}
@@ -267,14 +271,14 @@ export function TemplatesPage() {
               </button>
             </div>
             <p className="mut">{preview.description}</p>
-            <pre>{preview.body || "Template kosong."}</pre>
+            <pre>{preview.body || t("Empty template.")}</pre>
             <div className="row">
               <button
                 type="button"
                 className="btn p sp"
                 onClick={() => use(preview)}
               >
-                Pakai template
+                {t("Use template")}
               </button>
             </div>
           </div>

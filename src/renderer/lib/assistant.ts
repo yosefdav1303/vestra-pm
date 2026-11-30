@@ -1,3 +1,4 @@
+import { t } from "@/renderer/lib/i18n";
 import type { ProviderSettings, SearchHit } from "./ipc/schemas";
 
 const SYSTEM_PROMPT =
@@ -14,7 +15,7 @@ export function providerReady(
 function providerEndpoint(provider: ProviderSettings, apiKey: string): string {
   const url = new URL(provider.url);
   if (!["http:", "https:"].includes(url.protocol)) {
-    throw new Error("URL provider harus memakai HTTP atau HTTPS.");
+    throw new Error(t("Provider URL must use HTTP or HTTPS."));
   }
   const base = url.toString().replace(/\/+$/, "");
   if (provider.kind === "anthropic") {
@@ -75,7 +76,7 @@ export async function callProvider(
   hits: SearchHit[],
 ): Promise<string> {
   if (!providerReady(provider, apiKey)) {
-    throw new Error("Konfigurasikan provider dan API key di Settings dulu.");
+    throw new Error(t("Set up a provider and API key in Settings first."));
   }
 
   const context = buildContext(hits);
@@ -151,32 +152,37 @@ export async function callProvider(
     const message =
       typeof record.error === "string" ? record.error : record.error?.message;
     throw new Error(
-      message || `Provider mengembalikan HTTP ${response.status}`,
+      message || t("Provider returned HTTP {0}", response.status),
     );
   }
 
   const answer = providerText(data, provider.kind);
-  if (!answer) throw new Error("Provider tidak mengembalikan teks.");
+  if (!answer) throw new Error(t("Provider returned no text."));
   return answer;
 }
 
 export function localAnswer(question: string, hits: SearchHit[]): string {
   if (!hits.length) {
-    return `Saya tidak menemukan sumber lokal untuk “${question}”. Coba kata kunci lain, atau konfigurasikan provider di Settings untuk jawaban dari model.`;
+    return t(
+      "I found no local source for “{0}”. Try other keywords, or configure a provider in Settings for model answers.",
+      question,
+    );
   }
 
   const lines = hits
     .slice(0, 4)
     .map(
       (hit) =>
-        `• [${hit.entityType}] ${hit.title} — ${hit.snippet || "tanpa cuplikan"}`,
+        `• [${hit.entityType}] ${hit.title} — ${hit.snippet || t("no snippet")}`,
     );
 
   return [
-    "Dari workspace lokal:",
+    t("From the local workspace:"),
     ...lines,
     "",
-    "Ringkasan ini hanya memakai sumber di atas. Belum ada model yang dikonfigurasi, jadi tidak ada jawaban yang dikarang.",
+    t(
+      "This summary only uses the sources above. No model is configured, so nothing is made up.",
+    ),
   ].join("\n");
 }
 

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { t } from "@/renderer/lib/i18n";
 import {
   archiveProject,
   createProject,
@@ -27,7 +28,7 @@ export function useCreateProject() {
     }) => createProject(name, description),
     onSuccess: (project) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects });
-      toast.success(`Project "${project.name}" dibuat`);
+      toast.success(t('Project "{0}" created', project.name));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -45,7 +46,7 @@ export function useUpdateProject() {
     }) => updateProject(id, input),
     onSuccess: (project) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects });
-      toast.success(`Project "${project.name}" disimpan`);
+      toast.success(t('Project "{0}" saved', project.name));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -57,7 +58,7 @@ export function useArchiveProject() {
     mutationFn: (id: number) => archiveProject(id),
     onSuccess: (project) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects });
-      toast.success(`Project "${project.name}" diarsipkan`);
+      toast.success(t('Project "{0}" archived', project.name));
     },
     onError: (error) => toast.error(error.message),
   });
