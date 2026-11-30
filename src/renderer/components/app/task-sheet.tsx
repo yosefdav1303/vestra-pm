@@ -55,6 +55,7 @@ interface Draft {
   projectId: string;
   sprintId: string;
   due: string;
+  start: string;
   status: TaskStatus;
 }
 
@@ -70,6 +71,7 @@ function draftFromTask(task: Task): Draft {
     projectId: task.projectId ? String(task.projectId) : "none",
     sprintId: task.sprintId ? String(task.sprintId) : "none",
     due: unixToDateInput(task.dueDate),
+    start: unixToDateInput(task.startDate),
     status: task.status,
   };
 }
@@ -121,6 +123,7 @@ export function TaskSheet({
           projectId: next.projectId === "none" ? null : Number(next.projectId),
           sprintId: next.sprintId === "none" ? null : Number(next.sprintId),
           dueDate: dateInputToUnix(next.due),
+          startDate: dateInputToUnix(next.start),
         },
       },
       {
@@ -348,11 +351,12 @@ export function TaskSheet({
               </Select>
             </div>
             <div>
-              <span className={fieldLabel}>Owner</span>
+              <span className={fieldLabel}>Start date</span>
               <Input
-                value={draft.owner}
-                onChange={(event) => edit({ owner: event.target.value })}
-                placeholder={t("not set")}
+                type="date"
+                value={draft.start}
+                max={draft.due || undefined}
+                onChange={(event) => edit({ start: event.target.value }, true)}
                 className="h-8 text-[11px]"
               />
             </div>
@@ -361,6 +365,7 @@ export function TaskSheet({
               <Input
                 type="date"
                 value={draft.due}
+                min={draft.start || undefined}
                 onChange={(event) => edit({ due: event.target.value }, true)}
                 className={cn(
                   "h-8 text-[11px]",
@@ -369,6 +374,15 @@ export function TaskSheet({
                     task.status !== "done" &&
                     "text-rose-300",
                 )}
+              />
+            </div>
+            <div>
+              <span className={fieldLabel}>Owner</span>
+              <Input
+                value={draft.owner}
+                onChange={(event) => edit({ owner: event.target.value })}
+                placeholder={t("not set")}
+                className="h-8 text-[11px]"
               />
             </div>
             <div>
@@ -451,9 +465,6 @@ export function TaskSheet({
                 : t("autosave on")}
           </span>
           <div className="flex items-center gap-1.5">
-            <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
-              Esc
-            </kbd>
             <Button
               size="sm"
               className="h-7 px-3 text-[11.5px]"

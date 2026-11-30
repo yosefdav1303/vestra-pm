@@ -18,7 +18,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -103,9 +103,10 @@ pub struct Task {
     pub estimate: String,
     pub requirement: String,
     pub completed_at: Option<i64>,
+    pub start_date: Option<i64>,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date";
 
 fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -123,6 +124,7 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         estimate: row.get(11)?,
         requirement: row.get(12)?,
         completed_at: row.get(13)?,
+        start_date: row.get(14)?,
     })
 }
 
@@ -617,6 +619,12 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                     "ALTER TABLE file_assets ADD COLUMN project_id INTEGER;
                      ALTER TABLE file_assets ADD COLUMN sprint_id INTEGER;",
                 )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 9 {
+            // Task punya tanggal mulai selain tenggat.
+            transaction
+                .execute_batch("ALTER TABLE tasks ADD COLUMN start_date INTEGER;")
                 .map_err(|error| error.to_string())?;
         }
         transaction
@@ -2144,6 +2152,7 @@ fn update_task<R: Runtime>(
     project_id: Option<i64>,
     sprint_id: Option<i64>,
     due_date: Option<i64>,
+    start_date: Option<i64>,
 ) -> Result<Task, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
@@ -2156,7 +2165,7 @@ fn update_task<R: Runtime>(
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
         .execute(
-            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10 WHERE id = ?11",
+            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10, start_date = ?12 WHERE id = ?11",
             params![
                 title,
                 // Field teks bebas tidak di-trim: autosave menyimpan di tengah
@@ -2170,7 +2179,8 @@ fn update_task<R: Runtime>(
                 sprint_id,
                 due_date,
                 now_unix(),
-                task_id
+                task_id,
+                start_date
             ],
         )
         .map_err(|error| error.to_string())?;

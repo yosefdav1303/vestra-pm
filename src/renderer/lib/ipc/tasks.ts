@@ -63,6 +63,7 @@ export type UpdateTaskInput = {
   projectId: number | null;
   sprintId: number | null;
   dueDate: number | null;
+  startDate: number | null;
 };
 
 export function updateTask(id: number, input: UpdateTaskInput): Promise<Task> {

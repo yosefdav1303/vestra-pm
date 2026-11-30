@@ -56,6 +56,7 @@ export function taskUpdateInput(
     projectId: task.projectId,
     sprintId: task.sprintId,
     dueDate: task.dueDate,
+    startDate: task.startDate,
     ...patch,
   };
 }

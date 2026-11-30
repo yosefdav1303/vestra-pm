@@ -216,6 +216,7 @@ export function TimelinePage() {
       const points = [
         ...own.flatMap((sprint) => [sprint.startsAt, sprint.endsAt]),
         ...items.map((task) => task.dueDate),
+        ...items.map((task) => task.startDate),
       ].filter((value): value is number => value !== null);
       if (points.length === 0 && own.length === 0) continue;
       const done = items.filter((task) => task.status === "done").length;
@@ -543,8 +544,15 @@ export function TimelinePage() {
               if (row.kind === "task") {
                 const index = dayIndex(row.task.dueDate ?? 0);
                 const inRange = index >= 0 && index < days;
+                // Task dengan tanggal mulai tampil sebagai rentang mulai–tenggat.
+                const span =
+                  row.task.startDate !== null &&
+                  row.task.startDate < (row.task.dueDate ?? 0)
+                    ? bar(row.task.startDate, row.task.dueDate, "n", false)
+                    : null;
                 return (
                   <div key={row.key} className="tl-lane">
+                    {span ? <div className="tl-bar" style={span} /> : null}
                     {inRange ? (
                       <button
                         type="button"

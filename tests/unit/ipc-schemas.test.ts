@@ -100,6 +100,7 @@ describe("taskSchema", () => {
       estimate: "",
       requirement: "",
       completedAt: null,
+      startDate: null,
     });
   });
 

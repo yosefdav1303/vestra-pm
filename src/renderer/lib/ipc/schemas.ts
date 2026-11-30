@@ -140,6 +140,7 @@ export const taskSchema = z
     estimate: z.string(),
     requirement: z.string(),
     completed_at: int.nullable(),
+    start_date: int.nullable().default(null),
   })
   .transform(
     ({
@@ -149,8 +150,10 @@ export const taskSchema = z
       updated_at,
       due_date,
       completed_at,
+      start_date,
       ...rest
     }) => ({
+      startDate: start_date,
       completedAt: completed_at,
       ...rest,
       projectId: project_id,
