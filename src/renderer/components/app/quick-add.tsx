@@ -1,5 +1,6 @@
 import { FileUp, Loader2, NotebookPen, SquareCheckBig } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/renderer/components/ui/button";
 import {
   Dialog,
@@ -47,6 +48,7 @@ export function QuickAdd() {
   const createTask = useCreateTask();
   const importFile = useImportFile();
   const fileInput = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
 
   const [note, setNote] = useState({
     title: "",
@@ -77,15 +79,28 @@ export function QuickAdd() {
     setFileFolder("Files");
   }, [open, taskDraft]);
 
+  // Quick add note = capture cepat ala Notion: judul boleh kosong — diambil
+  // dari baris pertama isi. Setelah dibuat langsung dibuka di editor agar
+  // bisa dilanjutkan dengan block editor penuh.
   const submitNote = async () => {
-    if (!note.title.trim()) return;
-    await createNote.mutateAsync({
-      title: note.title.trim(),
+    const body = note.body.trim();
+    const derivedTitle = note.title.trim() || body.split("\n")[0]?.trim() || "";
+    if (!derivedTitle) return;
+    const created = await createNote.mutateAsync({
+      title: derivedTitle.slice(0, 80),
       folder: note.folder,
       tags: note.tags.trim(),
-      body: note.body.trim(),
+      body: note.body,
     });
     close();
+    navigate(`/notes?note=${created.id}`);
+  };
+
+  const onNoteKeyDown = (event: React.KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      submitNote();
+    }
   };
 
   const submitTask = async () => {
@@ -149,6 +164,8 @@ export function QuickAdd() {
                   setNote({ ...note, title: event.target.value })
                 }
                 placeholder={t("What's on your mind?")}
+                onKeyDown={onNoteKeyDown}
+                autoFocus
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -192,11 +209,20 @@ export function QuickAdd() {
                 }
                 placeholder={t("Context, a decision, or a short observation…")}
                 className="min-h-[120px]"
+                onKeyDown={onNoteKeyDown}
               />
             </div>
+            <p className="text-[10px] text-muted-foreground">
+              {t(
+                "The title can stay empty. Ctrl+Enter saves and opens the note in the editor.",
+              )}
+            </p>
             <Button
               onClick={submitNote}
-              disabled={createNote.isPending || !note.title.trim()}
+              disabled={
+                createNote.isPending ||
+                (!note.title.trim() && !note.body.trim())
+              }
             >
               {createNote.isPending ? (
                 <Loader2 className="size-4 animate-spin" />

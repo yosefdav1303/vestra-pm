@@ -132,7 +132,10 @@ fn bootstrap_membuat_workspace_dengan_skema_terbaru() {
 
     assert_eq!(status["schema_version"], SCHEMA_VERSION);
     assert!(status["root"].as_str().unwrap().contains("workspace"));
-    assert!(status["database"].as_str().unwrap().ends_with("workspace.db"));
+    assert!(status["database"]
+        .as_str()
+        .unwrap()
+        .ends_with("workspace.db"));
     assert!(status["has_provider"].as_bool().unwrap() == false);
 
     let folders: Vec<&str> = status["folders"]
@@ -184,7 +187,11 @@ fn catatan_bisa_dibuat_diubah_dicari_dan_dihapus() {
     assert!(stale.as_array().unwrap().is_empty());
 
     harness.ok("delete_note", json!({ "noteId": id }));
-    assert!(harness.ok("list_notes", json!({})).as_array().unwrap().is_empty());
+    assert!(harness
+        .ok("list_notes", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -234,18 +241,33 @@ fn transisi_status_mengikuti_aturan_backend() {
     let id = created["id"].as_i64().unwrap();
 
     // todo -> blocked tidak boleh langsung.
-    harness.err("set_task_status", json!({ "taskId": id, "nextStatus": "blocked" }));
+    harness.err(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "blocked" }),
+    );
 
-    let in_progress = harness.ok("set_task_status", json!({ "taskId": id, "nextStatus": "in_progress" }));
+    let in_progress = harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "in_progress" }),
+    );
     assert_eq!(in_progress["status"], "in_progress");
 
-    let done = harness.ok("set_task_status", json!({ "taskId": id, "nextStatus": "done" }));
+    let done = harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "done" }),
+    );
     assert_eq!(done["status"], "done");
 
     // done hanya bisa dibuka ke todo.
-    harness.err("set_task_status", json!({ "taskId": id, "nextStatus": "in_progress" }));
+    harness.err(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "in_progress" }),
+    );
 
-    let reopened = harness.ok("set_task_status", json!({ "taskId": id, "nextStatus": "todo" }));
+    let reopened = harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "todo" }),
+    );
     assert_eq!(reopened["status"], "todo");
 }
 
@@ -280,11 +302,19 @@ fn triage_menugaskan_project_dan_sprint_lalu_mengosongkan_antrean() {
     assert_eq!(triaged["sprint_id"], sprint_id);
 
     assert_eq!(
-        harness.ok("list_projects", json!({})).as_array().unwrap().len(),
+        harness
+            .ok("list_projects", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
     assert_eq!(
-        harness.ok("list_sprints", json!({})).as_array().unwrap().len(),
+        harness
+            .ok("list_sprints", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
 }
@@ -343,7 +373,11 @@ fn file_impor_bisa_dipreview_dan_dibuka() {
     assert!(Path::new(path.as_str().unwrap()).exists());
 
     assert_eq!(
-        harness.ok("list_file_assets", json!({})).as_array().unwrap().len(),
+        harness
+            .ok("list_file_assets", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
 }
@@ -383,7 +417,11 @@ fn backup_bisa_diekspor_dipulihkan_tanpa_menimpa_workspace_aktif() {
 
     // Workspace aktif harus tetap utuh.
     assert_eq!(
-        harness.ok("list_notes", json!({})).as_array().unwrap().len(),
+        harness
+            .ok("list_notes", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
 }
@@ -460,8 +498,16 @@ fn note_yang_dihapus_masuk_sampah_dan_bisa_dipulihkan_utuh() {
     harness.err("purge_note", json!({ "noteId": id }));
 
     harness.ok("delete_note", json!({ "noteId": id }));
-    assert!(harness.ok("list_notes", json!({})).as_array().unwrap().is_empty());
-    assert!(harness.ok("search_workspace", json!({ "query": "penting" })).as_array().unwrap().is_empty());
+    assert!(harness
+        .ok("list_notes", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(harness
+        .ok("search_workspace", json!({ "query": "penting" }))
+        .as_array()
+        .unwrap()
+        .is_empty());
 
     let trashed = harness.ok("list_trashed_notes", json!({}));
     assert_eq!(trashed.as_array().unwrap().len(), 1);
@@ -470,17 +516,31 @@ fn note_yang_dihapus_masuk_sampah_dan_bisa_dipulihkan_utuh() {
     let restored = harness.ok("restore_note", json!({ "noteId": id }));
     assert_eq!(restored["body"], "Isi yang tidak boleh hilang");
     assert!(restored["deleted_at"].is_null());
-    assert_eq!(harness.ok("list_notes", json!({})).as_array().unwrap().len(), 1);
+    assert_eq!(
+        harness
+            .ok("list_notes", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     harness.ok("delete_note", json!({ "noteId": id }));
     harness.ok("purge_note", json!({ "noteId": id }));
-    assert!(harness.ok("list_trashed_notes", json!({})).as_array().unwrap().is_empty());
+    assert!(harness
+        .ok("list_trashed_notes", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
 fn note_bisa_bersarang_difavoritkan_dan_menolak_siklus() {
     let harness = Harness::new();
-    let parent = harness.ok("create_note", json!({ "title": "Induk", "folder": "Work", "tags": "", "body": "a" }));
+    let parent = harness.ok(
+        "create_note",
+        json!({ "title": "Induk", "folder": "Work", "tags": "", "body": "a" }),
+    );
     let parent_id = parent["id"].as_i64().unwrap();
     let child = harness.ok(
         "create_note",
@@ -489,12 +549,21 @@ fn note_bisa_bersarang_difavoritkan_dan_menolak_siklus() {
     let child_id = child["id"].as_i64().unwrap();
     assert_eq!(child["parent_id"], parent_id);
 
-    let starred = harness.ok("set_note_meta", json!({ "noteId": child_id, "parentId": parent_id, "favorite": true }));
+    let starred = harness.ok(
+        "set_note_meta",
+        json!({ "noteId": child_id, "parentId": parent_id, "favorite": true }),
+    );
     assert_eq!(starred["favorite"], true);
     assert_eq!(starred["body"], "b");
 
-    harness.err("set_note_meta", json!({ "noteId": parent_id, "parentId": child_id, "favorite": false }));
-    harness.err("set_note_meta", json!({ "noteId": parent_id, "parentId": parent_id, "favorite": false }));
+    harness.err(
+        "set_note_meta",
+        json!({ "noteId": parent_id, "parentId": child_id, "favorite": false }),
+    );
+    harness.err(
+        "set_note_meta",
+        json!({ "noteId": parent_id, "parentId": parent_id, "favorite": false }),
+    );
 }
 
 #[test]
@@ -515,17 +584,42 @@ fn migrasi_v5_ke_v6_mempertahankan_semua_note() {
     }
     let connection = crate::open_database(&path).unwrap();
     let rows: Vec<(String, String, String, Option<i64>, i64, Option<i64>)> = connection
-        .prepare("SELECT title, folder, body, parent_id, favorite, deleted_at FROM notes ORDER BY id")
+        .prepare(
+            "SELECT title, folder, body, parent_id, favorite, deleted_at FROM notes ORDER BY id",
+        )
         .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)))
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })
         .unwrap()
         .map(Result::unwrap)
         .collect();
     assert_eq!(
         rows,
         vec![
-            ("Lama 1".to_string(), "Work".to_string(), "isi satu".to_string(), None, 0, None),
-            ("Lama 2".to_string(), "Archive".to_string(), "isi dua".to_string(), None, 0, None),
+            (
+                "Lama 1".to_string(),
+                "Work".to_string(),
+                "isi satu".to_string(),
+                None,
+                0,
+                None
+            ),
+            (
+                "Lama 2".to_string(),
+                "Archive".to_string(),
+                "isi dua".to_string(),
+                None,
+                0,
+                None
+            ),
         ]
     );
     drop(connection);
@@ -535,19 +629,37 @@ fn migrasi_v5_ke_v6_mempertahankan_semua_note() {
 #[test]
 fn sesi_fokus_tersimpan_dan_tanggal_sprint_bisa_diatur() {
     let harness = Harness::new();
-    harness.ok("add_focus_session", json!({ "taskId": null, "startedAt": 1_700_000_000, "seconds": 1500 }));
-    harness.err("add_focus_session", json!({ "taskId": null, "startedAt": 1_700_000_000, "seconds": 0 }));
+    harness.ok(
+        "add_focus_session",
+        json!({ "taskId": null, "startedAt": 1_700_000_000, "seconds": 1500 }),
+    );
+    harness.err(
+        "add_focus_session",
+        json!({ "taskId": null, "startedAt": 1_700_000_000, "seconds": 0 }),
+    );
     // Sesi yang sama dari jendela kedua tidak dicatat dua kali.
-    harness.ok("add_focus_session", json!({ "taskId": null, "startedAt": 1_700_000_000, "seconds": 1500 }));
+    harness.ok(
+        "add_focus_session",
+        json!({ "taskId": null, "startedAt": 1_700_000_000, "seconds": 1500 }),
+    );
     let sessions = harness.ok("list_focus_sessions", json!({}));
     assert_eq!(sessions.as_array().unwrap().len(), 1);
     assert_eq!(sessions[0]["seconds"], 1500);
 
-    let sprint = harness.ok("create_sprint", json!({ "name": "Sprint 1", "goal": "", "projectId": null }));
+    let sprint = harness.ok(
+        "create_sprint",
+        json!({ "name": "Sprint 1", "goal": "", "projectId": null }),
+    );
     let id = sprint["id"].as_i64().unwrap();
-    let dated = harness.ok("set_sprint_dates", json!({ "sprintId": id, "startsAt": 100, "endsAt": 200 }));
+    let dated = harness.ok(
+        "set_sprint_dates",
+        json!({ "sprintId": id, "startsAt": 100, "endsAt": 200 }),
+    );
     assert_eq!(dated["starts_at"], 100);
-    harness.err("set_sprint_dates", json!({ "sprintId": id, "startsAt": 200, "endsAt": 100 }));
+    harness.err(
+        "set_sprint_dates",
+        json!({ "sprintId": id, "startsAt": 200, "endsAt": 100 }),
+    );
 }
 
 #[test]
@@ -570,7 +682,10 @@ fn canvas_terpisah_per_canvas_dan_item_lama_tetap_di_canvas_utama() {
     let second_items = app.ok("list_canvas_items", json!({ "canvasId": second["id"] }));
     assert_eq!(second_items[0]["text"], "kedua");
 
-    app.ok("rename_canvas", json!({ "canvasId": second["id"], "name": "Flow" }));
+    app.ok(
+        "rename_canvas",
+        json!({ "canvasId": second["id"], "name": "Flow" }),
+    );
     let canvases = app.ok("list_canvases", json!({}));
     assert_eq!(canvases.as_array().unwrap().len(), 2);
     assert_eq!(canvases[1]["name"], "Flow");
@@ -579,9 +694,18 @@ fn canvas_terpisah_per_canvas_dan_item_lama_tetap_di_canvas_utama() {
     app.err("delete_canvas", json!({ "canvasId": 1 }));
     app.err("create_canvas", json!({ "name": "   " }));
     app.ok("delete_canvas", json!({ "canvasId": second["id"] }));
-    assert_eq!(app.ok("list_canvases", json!({})).as_array().unwrap().len(), 1);
+    assert_eq!(
+        app.ok("list_canvases", json!({})).as_array().unwrap().len(),
+        1
+    );
     // Menghapus canvas kedua tidak menyentuh canvas utama.
-    assert_eq!(app.ok("list_canvas_items", json!({ "canvasId": 1 })).as_array().unwrap().len(), 1);
+    assert_eq!(
+        app.ok("list_canvas_items", json!({ "canvasId": 1 }))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -603,11 +727,21 @@ fn pindah_workspace_menyalin_semua_note_dan_tidak_menyentuh_folder_asal() {
     assert!(!adopted);
     let moved = open_database(&database_path(&root)).unwrap();
     let body: String = moved
-        .query_row("SELECT body FROM notes WHERE title = 'Catatan penting'", [], |row| row.get(0))
+        .query_row(
+            "SELECT body FROM notes WHERE title = 'Catatan penting'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(body, "isi yang tidak boleh hilang");
-    assert_eq!(fs::read_to_string(root.join("Files").join("lampiran.txt")).unwrap(), "lampiran");
-    assert_eq!(fs::read_to_string(outside.path.join("foto.jpg")).unwrap(), "bukan milik Vestra");
+    assert_eq!(
+        fs::read_to_string(root.join("Files").join("lampiran.txt")).unwrap(),
+        "lampiran"
+    );
+    assert_eq!(
+        fs::read_to_string(outside.path.join("foto.jpg")).unwrap(),
+        "bukan milik Vestra"
+    );
 
     // Folder asal tetap utuh.
     let notes = app.ok("list_notes", json!({}));
@@ -622,5 +756,8 @@ fn pindah_workspace_menyalin_semua_note_dan_tidak_menyentuh_folder_asal() {
     assert!(relocate_workspace(&source, &source.join("Files").join("dalam")).is_err());
     assert!(relocate_workspace(&source, Path::new("relatif")).is_err());
     // Lokasi dikunci env di harness tes, jadi command menolak.
-    app.err("move_workspace", json!({ "target": outside.path.display().to_string() }));
+    app.err(
+        "move_workspace",
+        json!({ "target": outside.path.display().to_string() }),
+    );
 }

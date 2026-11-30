@@ -850,4 +850,8 @@ export const ID: Record<string, string> = {
     "Sekarang memakai workspace yang sudah ada di {0}",
   "Workspace copied to {0}": "Workspace disalin ke {0}",
   "Choose a folder for your workspace": "Pilih folder untuk workspace",
+  "Eraser: click or drag across items":
+    "Penghapus: klik atau seret melewati item",
+  "The title can stay empty. Ctrl+Enter saves and opens the note in the editor.":
+    "Judul boleh kosong. Ctrl+Enter menyimpan dan membuka note di editor.",
 };

@@ -222,6 +222,17 @@ export function NotesPage() {
         }
         return null;
       }
+      // Pindah ke note lain dengan edit yang belum tersimpan: flush dulu —
+      // tanpa ini ketikan di note lama hilang saat seleksi berganti (mis.
+      // quick add note baru yang langsung navigasi ke editor).
+      if (
+        current?.id &&
+        dirtyRef.current === current.id &&
+        current.id !== activeId
+      ) {
+        window.clearTimeout(timerRef.current);
+        void persistRef.current(current, versionRef.current);
+      }
       // Jangan timpa ketikan yang belum tersimpan saat daftar note me-refresh.
       if (dirtyRef.current === activeId && current?.id === activeId)
         return current;

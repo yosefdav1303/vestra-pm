@@ -1,14 +1,14 @@
 use rusqlite::backup::Backup;
 use rusqlite::{params, Connection, OptionalExtension};
-use sha2::{Digest, Sha256};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, Runtime};
 use tauri::PhysicalPosition;
+use tauri::{AppHandle, Manager, Runtime};
 
 mod integrations;
 mod system;
@@ -41,7 +41,8 @@ pub struct Note {
     pub deleted_at: Option<i64>,
 }
 
-pub const NOTE_COLS: &str = "id, title, folder, tags, body, updated_at, parent_id, favorite, deleted_at";
+pub const NOTE_COLS: &str =
+    "id, title, folder, tags, body, updated_at, parent_id, favorite, deleted_at";
 
 fn map_note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -274,7 +275,10 @@ fn count_notes(connection: &Connection) -> Result<i64, String> {
 /// Menyalin workspace ke folder tujuan tanpa menyentuh folder asal.
 /// Folder tujuan yang sudah berisi workspace dipakai apa adanya (`adopted`).
 /// Mengembalikan root baru; folder asal tetap utuh sebagai cadangan.
-pub(crate) fn relocate_workspace(source_root: &Path, target: &Path) -> Result<(PathBuf, bool), String> {
+pub(crate) fn relocate_workspace(
+    source_root: &Path,
+    target: &Path,
+) -> Result<(PathBuf, bool), String> {
     if !target.is_absolute() {
         return Err("Choose a full folder path".to_string());
     }
@@ -314,8 +318,8 @@ pub(crate) fn relocate_workspace(source_root: &Path, target: &Path) -> Result<(P
         {
             let mut target_connection =
                 Connection::open(&target_db).map_err(|error| error.to_string())?;
-            let backup = Backup::new(&source, &mut target_connection)
-                .map_err(|error| error.to_string())?;
+            let backup =
+                Backup::new(&source, &mut target_connection).map_err(|error| error.to_string())?;
             backup
                 .run_to_completion(100, std::time::Duration::from_millis(10), None)
                 .map_err(|error| error.to_string())?;
@@ -504,9 +508,7 @@ fn open_database(path: &Path) -> Result<Connection, String> {
             .map_err(|error| error.to_string())?;
         if version < 2 {
             transaction
-                .execute_batch(
-                    "ALTER TABLE tasks ADD COLUMN dismissed_at INTEGER;",
-                )
+                .execute_batch("ALTER TABLE tasks ADD COLUMN dismissed_at INTEGER;")
                 .map_err(|error| error.to_string())?;
         }
         if version < 3 {
@@ -604,7 +606,9 @@ fn open_database(path: &Path) -> Result<Connection, String> {
     Ok(connection)
 }
 
-fn open_workspace_database<R: Runtime>(app: &AppHandle<R>) -> Result<(PathBuf, Connection), String> {
+fn open_workspace_database<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<(PathBuf, Connection), String> {
     let root = workspace_root(app)?;
     ensure_layout(&root)?;
     let path = database_path(&root);
@@ -820,7 +824,10 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
             return Err("Managed file checksum changed while exporting workspace copy".to_string());
         }
         let escaped = relative_path.replace('\\', "/").replace('"', "\\\"");
-        manifest.push_str(&format!("    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}{}\n", if index + 1 == files.len() { "" } else { "," }));
+        manifest.push_str(&format!(
+            "    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}{}\n",
+            if index + 1 == files.len() { "" } else { "," }
+        ));
     }
     manifest.push_str("  ]\n}\n");
     if let Err(error) = fs::write(copy_root.join("manifest.json"), manifest) {
@@ -833,7 +840,9 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
     if integrity != "ok" {
         drop(target);
         let _ = fs::remove_dir_all(&copy_root);
-        return Err(format!("Workspace copy integrity check failed: {integrity}"));
+        return Err(format!(
+            "Workspace copy integrity check failed: {integrity}"
+        ));
     }
     Ok(copy_root.display().to_string())
 }
@@ -852,7 +861,10 @@ fn check_workspace_integrity<R: Runtime>(app: AppHandle<R>) -> Result<String, St
 }
 
 #[tauri::command]
-fn restore_workspace_backup<R: Runtime>(app: AppHandle<R>, bytes: Vec<u8>) -> Result<String, String> {
+fn restore_workspace_backup<R: Runtime>(
+    app: AppHandle<R>,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
     const MAX_BACKUP_BYTES: usize = 100 * 1024 * 1024;
     if bytes.len() > MAX_BACKUP_BYTES {
         return Err("Backup files larger than 100 MB are not supported".to_string());
@@ -924,7 +936,9 @@ fn bootstrap_workspace<R: Runtime>(app: AppHandle<R>) -> Result<WorkspaceStatus,
     let (root, connection) = open_workspace_database(&app)?;
     let database = database_path(&root);
     Ok(WorkspaceStatus {
-        custom_root: default_workspace_root(&app).map(|default| default != root).unwrap_or(false),
+        custom_root: default_workspace_root(&app)
+            .map(|default| default != root)
+            .unwrap_or(false),
         root: root.display().to_string(),
         database: database.display().to_string(),
         folders: ["Notes", "Projects", "Files", "Exports"]
@@ -935,7 +949,6 @@ fn bootstrap_workspace<R: Runtime>(app: AppHandle<R>) -> Result<WorkspaceStatus,
         has_provider: has_provider(&connection)?,
     })
 }
-
 
 const CANVAS_COLS: &str = "id, kind, x, y, w, h, text, color, from_id, to_id, updated_at";
 
@@ -956,7 +969,10 @@ fn map_canvas_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanvasItem> {
 }
 
 fn valid_canvas_kind(kind: &str) -> bool {
-    matches!(kind, "sticky" | "frame" | "task" | "connector" | "stroke" | "shape")
+    matches!(
+        kind,
+        "sticky" | "frame" | "task" | "connector" | "stroke" | "shape"
+    )
 }
 
 #[tauri::command]
@@ -1100,7 +1116,11 @@ fn create_canvas<R: Runtime>(app: AppHandle<R>, name: String) -> Result<Canvas, 
 }
 
 #[tauri::command]
-fn rename_canvas<R: Runtime>(app: AppHandle<R>, canvas_id: i64, name: String) -> Result<(), String> {
+fn rename_canvas<R: Runtime>(
+    app: AppHandle<R>,
+    canvas_id: i64,
+    name: String,
+) -> Result<(), String> {
     let name = clean_canvas_name(&name)?;
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
@@ -1123,9 +1143,14 @@ fn delete_canvas<R: Runtime>(app: AppHandle<R>, canvas_id: i64) -> Result<(), St
         return Err("The main canvas cannot be deleted".to_string());
     }
     let (_, mut connection) = open_workspace_database(&app)?;
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
     transaction
-        .execute("DELETE FROM canvas_items WHERE canvas_id = ?1", params![canvas_id])
+        .execute(
+            "DELETE FROM canvas_items WHERE canvas_id = ?1",
+            params![canvas_id],
+        )
         .map_err(|error| error.to_string())?;
     let changed = transaction
         .execute("DELETE FROM canvases WHERE id = ?1", params![canvas_id])
@@ -1256,7 +1281,11 @@ fn set_note_meta<R: Runtime>(
             return Err("Note nesting is too deep".to_string());
         }
         cursor = connection
-            .query_row("SELECT parent_id FROM notes WHERE id = ?1", params![current], |row| row.get::<_, Option<i64>>(0))
+            .query_row(
+                "SELECT parent_id FROM notes WHERE id = ?1",
+                params![current],
+                |row| row.get::<_, Option<i64>>(0),
+            )
             .optional()
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "Parent note not found".to_string())?;
@@ -1298,15 +1327,15 @@ fn convert_note_to_task<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<T
         .map_err(|error| error.to_string())?
     {
         return connection
-            .query_row(
-                &task_select("id = ?1"),
-                params![existing],
-                map_task_row,
-            )
+            .query_row(&task_select("id = ?1"), params![existing], map_task_row)
             .map_err(|error| error.to_string());
     }
     let (title, body): (String, String) = connection
-        .query_row("SELECT title, body FROM notes WHERE id = ?1", params![note_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_row(
+            "SELECT title, body FROM notes WHERE id = ?1",
+            params![note_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .map_err(|error| error.to_string())?;
     let now = now_unix();
     connection
@@ -1353,7 +1382,9 @@ fn restore_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, Str
 #[tauri::command]
 fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
     let (_, mut connection) = open_workspace_database(&app)?;
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
     let trashed: bool = transaction
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL)",
@@ -1365,7 +1396,10 @@ fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String>
         return Err("Only notes in the trash can be deleted permanently".to_string());
     }
     transaction
-        .execute("UPDATE notes SET parent_id = NULL WHERE parent_id = ?1", params![note_id])
+        .execute(
+            "UPDATE notes SET parent_id = NULL WHERE parent_id = ?1",
+            params![note_id],
+        )
         .map_err(|error| error.to_string())?;
     let changed = transaction
         .execute(
@@ -1402,7 +1436,11 @@ fn list_projects<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Project>, String> 
 }
 
 #[tauri::command]
-fn create_project<R: Runtime>(app: AppHandle<R>, name: String, description: String) -> Result<Project, String> {
+fn create_project<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    description: String,
+) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("A project needs a name".to_string());
@@ -1497,7 +1535,10 @@ fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Pro
 fn list_tasks<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Task>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
-        .prepare(&format!("{} ORDER BY updated_at DESC, id DESC", task_select("")))
+        .prepare(&format!(
+            "{} ORDER BY updated_at DESC, id DESC",
+            task_select("")
+        ))
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], map_task_row)
@@ -1597,7 +1638,11 @@ fn transition_allowed(current: &str, next: &str) -> bool {
 }
 
 #[tauri::command]
-fn set_task_status<R: Runtime>(app: AppHandle<R>, task_id: i64, next_status: String) -> Result<Task, String> {
+fn set_task_status<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    next_status: String,
+) -> Result<Task, String> {
     let next_status = next_status.trim().to_string();
     let (_, connection) = open_workspace_database(&app)?;
     let current_status: String = connection
@@ -1631,16 +1676,16 @@ fn set_task_status<R: Runtime>(app: AppHandle<R>, task_id: i64, next_status: Str
         )
         .map_err(|error| error.to_string())?;
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn set_task_sprint<R: Runtime>(app: AppHandle<R>, task_id: i64, sprint_id: Option<i64>) -> Result<Task, String> {
+fn set_task_sprint<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    sprint_id: Option<i64>,
+) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     if let Some(sprint_id) = sprint_id {
         let exists: bool = connection
@@ -1664,16 +1709,19 @@ fn set_task_sprint<R: Runtime>(app: AppHandle<R>, task_id: i64, sprint_id: Optio
         return Err("Task not found".to_string());
     }
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn triage_task<R: Runtime>(app: AppHandle<R>, task_id: i64, project_id: Option<i64>, sprint_id: Option<i64>, owner: Option<String>, due_date: Option<i64>) -> Result<Task, String> {
+fn triage_task<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+    owner: Option<String>,
+    due_date: Option<i64>,
+) -> Result<Task, String> {
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
@@ -1694,11 +1742,7 @@ fn archive_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
         )
         .map_err(|error| error.to_string())?;
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
@@ -1712,11 +1756,7 @@ fn dismiss_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
         )
         .map_err(|error| error.to_string())?;
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
@@ -1730,11 +1770,7 @@ fn restore_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
         )
         .map_err(|error| error.to_string())?;
     connection
-        .query_row(
-            &task_select("id = ?1"),
-            params![task_id],
-            map_task_row,
-        )
+        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
 }
 
@@ -2131,7 +2167,9 @@ fn import_file_bytes<R: Runtime>(
 }
 
 #[tauri::command]
-fn get_provider_settings<R: Runtime>(app: AppHandle<R>) -> Result<Option<ProviderSettings>, String> {
+fn get_provider_settings<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Option<ProviderSettings>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let Some(kind) = read_setting(&connection, "provider.kind")? else {
         return Ok(None);
@@ -2180,7 +2218,10 @@ fn save_provider_settings<R: Runtime>(
 }
 
 #[tauri::command]
-fn search_workspace<R: Runtime>(app: AppHandle<R>, query: String) -> Result<Vec<SearchHit>, String> {
+fn search_workspace<R: Runtime>(
+    app: AppHandle<R>,
+    query: String,
+) -> Result<Vec<SearchHit>, String> {
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
@@ -2377,7 +2418,9 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     #[cfg(target_os = "linux")]
     {
         let size = tauri::LogicalSize::new(width, height);
-        window.set_resizable(true).map_err(|error| error.to_string())?;
+        window
+            .set_resizable(true)
+            .map_err(|error| error.to_string())?;
         window
             .set_min_size(Some(tauri::LogicalSize::new(1.0, 1.0)))
             .map_err(|error| error.to_string())?;
@@ -2393,7 +2436,10 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     window
         .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|error| error.to_string())?;
-    if let Some(monitor) = window.current_monitor().map_err(|error| error.to_string())? {
+    if let Some(monitor) = window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+    {
         let scale = monitor.scale_factor();
         let physical_width = (width * scale).round() as i32;
         let monitor_size = monitor.size();
