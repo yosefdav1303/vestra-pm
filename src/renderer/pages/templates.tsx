@@ -141,7 +141,8 @@ export function TemplatesPage() {
         t(template.goal),
         project?.id ?? null,
       );
-      const start = Math.floor(Date.now() / 1000);
+      // Mulai dari awal hari ini supaya "N days left" sama dengan panjang sprint.
+      const start = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000);
       await setSprintDates(
         sprint.id,
         start,
