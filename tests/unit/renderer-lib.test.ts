@@ -114,7 +114,7 @@ describe("assistant grounding", () => {
 
     const grounded = localAnswer("arsitektur", [hit()]);
     expect(grounded).toContain("[note] Keputusan arsitektur");
-    expect(grounded).toContain("tidak ada jawaban yang dikarang");
+    expect(grounded).toContain("nothing is made up");
   });
 });
 
