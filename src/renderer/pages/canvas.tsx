@@ -740,9 +740,11 @@ export function CanvasPage() {
     if (drag.kind === "resize" && drag.itemId != null) {
       const size = sizeOffsets[drag.itemId];
       if (drag.item && drag.moved && size) {
+        // Seret melebar saja tidak mengunci tinggi yang mengikuti isi.
+        const tall = Math.round(size.h) !== Math.round(drag.originH ?? 0);
         commitItem(drag.item, {
           w: Math.round(size.w),
-          h: Math.round(size.h),
+          ...(tall ? { h: Math.round(size.h) } : {}),
         });
       }
       setSizeOffsets((current) => {

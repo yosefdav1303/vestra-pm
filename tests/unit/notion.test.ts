@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   importMarkdown,
+  normalizeOrdered,
   numberAt,
   parseBlocks,
   parseInline,
@@ -122,5 +123,26 @@ describe("notion-style blocks", () => {
       "``` x",
       "``` ```",
     ]);
+  });
+
+  it("normalizes pasted ordered lists only", () => {
+    expect(normalizeOrdered(["1. a", "2. b", "3) c", "2026. Review"])).toEqual([
+      "1. a",
+      "1. b",
+      "1. c",
+      "2026. Review",
+    ]);
+  });
+
+  it("drops sentence punctuation from bare links", () => {
+    expect(parseInline("(See https://example.com/docs.)")[1]).toEqual({
+      text: "https://example.com/docs",
+      href: "https://example.com/docs",
+    });
+  });
+
+  it("keeps nesting after an indented continuation", () => {
+    const page = importMarkdown(["- a", "    more", "    - b"].join("\n"), "f");
+    expect(page.body.split("\n")).toEqual(["- a", "    more", "  - b"]);
   });
 });

@@ -24,6 +24,7 @@ import {
   detectShortcut,
   isListType,
   MAX_INDENT,
+  normalizeOrdered,
   numberAt,
   parseBlocks,
   parseInline,
@@ -753,7 +754,7 @@ export function BlockEditor({
                     const end = input.selectionEnd ?? editText.length;
                     const before = editText.slice(0, start);
                     const after = editText.slice(end);
-                    const lines = pasted.split(/\r?\n/);
+                    const lines = normalizeOrdered(pasted.split(/\r?\n/));
                     const next = applyEdit(index, before + lines[0]);
                     // Parse dari baris MENTAH: baris terakhir digabung dengan
                     // sisa teks SEBELUM di-parse. Versi lama me-parse ulang teks

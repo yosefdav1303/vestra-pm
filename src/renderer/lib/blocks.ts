@@ -168,8 +168,8 @@ export function parseInline(text: string): InlineSegment[] {
       // ")" penutup kalimat bukan bagian tautan, kecuali ada "(" pasangannya.
       let url = token;
       while (
-        url.endsWith(")") &&
-        url.split(")").length > url.split("(").length
+        /[.,;:!?]$/.test(url) ||
+        (url.endsWith(")") && url.split(")").length > url.split("(").length)
       ) {
         url = url.slice(0, -1);
       }
@@ -316,9 +316,30 @@ export function importMarkdown(
       out.push(`${"  ".repeat(level)}${marker}${list[3]}`);
       continue;
     }
-    widths = [];
+    // Paragraf lanjutan yang menjorok masih bagian dari butir di atasnya.
+    if (!/^\s/.test(raw)) widths = [];
     // Heading 4–6 tidak ada di Vestra: jadikan heading 3.
     out.push(line.replace(/^#{4,6} /, "### "));
   }
   return { title: title || fallbackTitle, body: out.join("\n") };
+}
+
+/**
+ * Daftar bernomor yang ditempel ("1. a", "2. b", …) disimpan sebagai butir
+ * "1. " semua; nomor tampil dihitung ulang. Angka lain di awal baris yang
+ * bukan lanjutan urutan (mis. "2026. Review") dibiarkan apa adanya.
+ */
+export function normalizeOrdered(lines: string[]): string[] {
+  let expected = new Map<string, number>();
+  return lines.map((line) => {
+    const match = /^([ \t]*)(\d+)[.)] (.*)$/.exec(line);
+    if (!match) {
+      if (!/^\s/.test(line)) expected = new Map();
+      return line;
+    }
+    const value = Number(match[2]);
+    if (value !== 1 && expected.get(match[1]) !== value) return line;
+    expected.set(match[1], value + 1);
+    return `${match[1]}1. ${match[3]}`;
+  });
 }
