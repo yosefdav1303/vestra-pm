@@ -10,10 +10,16 @@ import {
   type AiVia,
   aiConnections,
   aiDeleteKey,
+  aiInstall,
+  aiLogin,
   aiSaveKey,
+  aiStatus,
+  aiStatusKey,
   choiceUsable,
   readAiChoice,
+  readKeyModel,
   writeAiChoice,
+  writeKeyModel,
 } from "@/renderer/lib/ipc/ai";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
 import { cn } from "@/renderer/lib/utils";
@@ -33,8 +39,8 @@ function Card({
   const client = useQueryClient();
   const [key, setKey] = useState("");
   const active = choice?.provider === connection.id ? choice : null;
-  const [model, setModel] = useState(
-    active?.via === "key" ? active.model : info.model,
+  const [model, setModel] = useState(() =>
+    active?.via === "key" ? active.model : readKeyModel(connection.id),
   );
   const refresh = () =>
     client.invalidateQueries({ queryKey: AI_CONNECTIONS_KEY });
@@ -52,13 +58,32 @@ function Card({
     onSuccess: refresh,
     onError: (error) => toast.error(String(error)),
   });
-  const use = (via: AiVia) =>
+  const use = (via: AiVia) => {
+    if (via === "key") writeKeyModel(connection.id, model.trim());
     onUse({
       provider: connection.id,
       via,
       model: via === "key" ? model.trim() : "",
     });
-  const installed = connection.cli !== null;
+  };
+  const status = useQuery({
+    queryKey: aiStatusKey(connection.id),
+    queryFn: () => aiStatus(connection.id),
+    enabled: connection.installed,
+    staleTime: 5 * 60_000,
+  });
+  const install = useMutation({
+    mutationFn: () => aiInstall(connection.id),
+    onSuccess: refresh,
+    onError: (error) => toast.error(String(error)),
+  });
+  const login = useMutation({
+    mutationFn: () => aiLogin(connection.id),
+    onSettled: () =>
+      client.invalidateQueries({ queryKey: aiStatusKey(connection.id) }),
+    onError: (error) => toast.error(String(error)),
+  });
+  const signedIn = status.data?.signedIn === true;
 
   return (
     <section className={cn("ai-card", active && "on")}>
@@ -74,36 +99,72 @@ function Card({
       <div className="ai-way">
         <div className="grow">
           <b>{t("Subscription")}</b>
-          {!connection.subscription ? (
-            <p className="note">
-              {t(
-                "Not available yet for this provider. Use an API key for now.",
-              )}
-            </p>
-          ) : installed ? (
-            <p className="note">
-              {t("{0} found on this computer.", info.app)}{" "}
-              {t("If answers fail, sign in by running: {0}", info.login)}
-            </p>
-          ) : (
-            <p className="note">
-              {t("{0} is not installed.", info.app)}{" "}
-              {t("Install it, sign in, then reopen Vestra:")}
-              <code>{info.install}</code>
-              <code>{info.login}</code>
-            </p>
-          )}
+          <p className="note">
+            {!connection.supported
+              ? t("Not available for this computer. Use an API key.")
+              : install.isPending
+                ? t("Installing… this can take several minutes.")
+                : !connection.installed
+                  ? connection.needsNode
+                    ? t("Needs Node.js on this computer first.")
+                    : t(
+                        "Installs the official {0} agent (about {1}).",
+                        info.app,
+                        info.size,
+                      )
+                  : login.isPending
+                    ? t("Finish signing in in your browser…")
+                    : status.isLoading
+                      ? t("Checking sign-in…")
+                      : status.isError
+                        ? String(status.error)
+                        : signedIn
+                          ? t("Signed in with your {0} account.", info.name)
+                          : t("Installed. Sign in to use your subscription.")}
+            {connection.supported &&
+            !connection.installed &&
+            connection.needsNode ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="lnk"
+                  onClick={() => void openExternal("https://nodejs.org/")}
+                >
+                  {t("Get Node.js")} <ExternalLink />
+                </button>
+              </>
+            ) : null}
+          </p>
         </div>
-        {connection.subscription ? (
+        {!connection.supported ? null : !connection.installed ? (
           <button
             type="button"
             className="btn sm"
-            disabled={!installed || active?.via === "subscription"}
+            disabled={connection.needsNode || install.isPending}
+            onClick={() => install.mutate()}
+          >
+            {t("Install")}
+          </button>
+        ) : signedIn ? (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={active?.via === "subscription"}
             onClick={() => use("subscription")}
           >
             {t("Use")}
           </button>
-        ) : null}
+        ) : (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={login.isPending || status.isLoading}
+            onClick={() => login.mutate()}
+          >
+            {t("Sign in")}
+          </button>
+        )}
       </div>
 
       <div className="ai-way">

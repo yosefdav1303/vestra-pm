@@ -1,16 +1,15 @@
 //! Sambungan AI untuk Assistant.
 //!
 //! Dua jalur per penyedia:
-//! - langganan: menjalankan program resmi penyedia yang sudah terpasang dan
-//!   login di komputer (Codex CLI, Claude Code). Vestra tidak pernah melihat
-//!   kredensial langganannya.
+//! - langganan: lewat agen ACP resmi penyedia (lihat `ai_acp`). Vestra tidak
+//!   pernah melihat kredensial langganannya.
 //! - API key: disimpan di penyimpanan kredensial OS (Windows Credential
 //!   Manager), tidak di SQLite dan tidak dikirim balik ke renderer.
 
+use crate::ai_acp::{self, AiStatus};
 use serde::Serialize;
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use tauri::{AppHandle, Manager, Runtime};
 
 const SERVICE: &str = "Vestra AI";
 const PROVIDERS: [&str; 3] = ["chatgpt", "claude", "antigravity"];
@@ -18,10 +17,12 @@ const PROVIDERS: [&str; 3] = ["chatgpt", "claude", "antigravity"];
 #[derive(Serialize)]
 pub struct AiConnection {
     pub id: String,
-    /// Program resmi yang ditemukan di PATH; `None` bila belum terpasang.
-    pub cli: Option<String>,
-    /// Jalur langganan tersedia untuk penyedia ini.
-    pub subscription: bool,
+    /// Agen ACP penyedia sudah terpasang lewat tombol Install.
+    pub installed: bool,
+    /// Jalur langganan bisa dipasang di komputer ini.
+    pub supported: bool,
+    /// Pemasangan butuh Node.js yang belum ada.
+    pub needs_node: bool,
     pub has_key: bool,
 }
 
@@ -31,34 +32,6 @@ fn known(provider: &str) -> Result<(), String> {
     } else {
         Err("Unknown AI provider".to_string())
     }
-}
-
-fn cli_name(provider: &str) -> Option<&'static str> {
-    match provider {
-        "chatgpt" => Some("codex"),
-        "claude" => Some("claude"),
-        _ => None,
-    }
-}
-
-pub(crate) fn find_program(name: &str, path: &str) -> Option<PathBuf> {
-    let extensions: &[&str] = if cfg!(windows) {
-        &[".exe", ".cmd", ".bat"]
-    } else {
-        &[""]
-    };
-    std::env::split_paths(path)
-        .flat_map(|dir| {
-            extensions
-                .iter()
-                .map(move |extension| dir.join(format!("{name}{extension}")))
-        })
-        .find(|candidate| candidate.is_file())
-}
-
-fn cli_path(provider: &str) -> Option<PathBuf> {
-    let name = cli_name(provider)?;
-    find_program(name, &std::env::var("PATH").unwrap_or_default())
 }
 
 fn entry(provider: &str) -> Result<keyring::Entry, String> {
@@ -73,17 +46,55 @@ fn read_key(provider: &str) -> Result<Option<String>, String> {
     }
 }
 
+fn ai_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("ai"))
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
-pub fn ai_connections() -> Vec<AiConnection> {
-    PROVIDERS
+pub fn ai_connections<R: Runtime>(app: AppHandle<R>) -> Result<Vec<AiConnection>, String> {
+    let root = ai_root(&app)?;
+    let node = ai_acp::has_node();
+    Ok(PROVIDERS
         .iter()
         .map(|provider| AiConnection {
             id: provider.to_string(),
-            cli: cli_path(provider).map(|path| path.display().to_string()),
-            subscription: cli_name(provider).is_some(),
+            installed: ai_acp::installed(&root, provider),
+            supported: ai_acp::supported(provider),
+            needs_node: *provider != "antigravity" && !node,
             has_key: matches!(read_key(provider), Ok(Some(_))),
         })
-        .collect()
+        .collect())
+}
+
+#[tauri::command]
+pub async fn ai_install<R: Runtime>(app: AppHandle<R>, provider: String) -> Result<(), String> {
+    known(&provider)?;
+    ai_acp::install(ai_root(&app)?, provider).await
+}
+
+#[tauri::command]
+pub async fn ai_login<R: Runtime>(app: AppHandle<R>, provider: String) -> Result<(), String> {
+    known(&provider)?;
+    let root = ai_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || ai_acp::login(&root, &provider))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Login dan daftar model sebuah penyedia yang sudah terpasang.
+#[tauri::command]
+pub async fn ai_status<R: Runtime>(
+    app: AppHandle<R>,
+    provider: String,
+) -> Result<AiStatus, String> {
+    known(&provider)?;
+    let root = ai_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || ai_acp::status(&root, &provider))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -107,94 +118,16 @@ pub fn ai_delete_key(provider: String) -> Result<(), String> {
     }
 }
 
-/// Menjalankan program resmi penyedia sekali jalan; prompt lewat stdin supaya
-/// tidak ada batas panjang argumen atau masalah kutip di Windows.
-fn run_cli(provider: &str, model: &str, prompt: &str) -> Result<String, String> {
-    let program = cli_path(provider).ok_or("The provider's app is not installed")?;
-    let mut command = Command::new(&program);
-    match provider {
-        "chatgpt" => {
-            command.args(["exec", "--skip-git-repo-check", "--sandbox", "read-only"]);
-            if !model.is_empty() {
-                command.args(["--model", model]);
-            }
-            command.arg("-");
-        }
-        _ => {
-            // Hanya menjawab dari teks yang dikirim: tanpa alat baca file,
-            // shell, atau web, supaya isi note tidak bisa memerintahnya
-            // membuka file lain di komputer.
-            command.args([
-                "-p",
-                "--output-format",
-                "text",
-                "--disallowedTools",
-                "Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,NotebookEdit",
-            ]);
-            if !model.is_empty() {
-                command.args(["--model", model]);
-            }
-        }
-    }
-    // Folder kosong: program tidak punya file pengguna untuk dibaca/diubah.
-    let scratch = std::env::temp_dir().join("vestra-ai");
-    std::fs::create_dir_all(&scratch).map_err(|error| error.to_string())?;
-    // Jalur langganan tidak boleh diam-diam memakai (dan menagih) API key
-    // yang kebetulan ada di lingkungan.
-    for name in [
-        "OPENAI_API_KEY",
-        "CODEX_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-    ] {
-        command.env_remove(name);
-    }
-    command
-        .current_dir(&scratch)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(prompt.as_bytes())
-            .map_err(|error| error.to_string())?;
-    }
-    let output = child.wait_with_output().map_err(|error| error.to_string())?;
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if output.status.success() && !text.is_empty() {
-        return Ok(text);
-    }
-    let detail = String::from_utf8_lossy(&output.stderr);
-    let detail = detail.trim();
-    let tail: String = detail
-        .chars()
-        .rev()
-        .take(400)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    Err(if tail.is_empty() {
-        "The provider's app returned no answer. Check that you are signed in.".to_string()
-    } else {
-        tail
-    })
-}
-
 fn api_text(provider: &str, data: &serde_json::Value) -> String {
     let parts = match provider {
         "claude" => data["content"].as_array(),
         "antigravity" => data["candidates"][0]["content"]["parts"].as_array(),
-        _ => return data["choices"][0]["message"]["content"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string(),
+        _ => {
+            return data["choices"][0]["message"]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        }
     };
     parts
         .map(|items| {
@@ -268,7 +201,8 @@ async fn run_api(
 }
 
 #[tauri::command]
-pub async fn ai_ask(
+pub async fn ai_ask<R: Runtime>(
+    app: AppHandle<R>,
     provider: String,
     via: String,
     model: String,
@@ -280,18 +214,18 @@ pub async fn ai_ask(
     let model = model.trim().trim_start_matches("models/").to_string();
     if !model
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-._:/".contains(c))
+        .all(|c| c.is_ascii_alphanumeric() || "-._:/[]".contains(c))
     {
         return Err("Model name has unsupported characters".to_string());
     }
     if via == "subscription" {
-        if cli_name(&provider).is_none() {
-            return Err("Subscription sign-in is not available for this provider".to_string());
-        }
+        let root = ai_root(&app)?;
         let full = format!("{system}\n\n{prompt}");
-        return tauri::async_runtime::spawn_blocking(move || run_cli(&provider, &model, &full))
-            .await
-            .map_err(|error| error.to_string())?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            ai_acp::ask(&root, &provider, &model, &full)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
     }
     if model.is_empty() {
         return Err("Choose a model first".to_string());
@@ -302,18 +236,6 @@ pub async fn ai_ask(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn finds_a_program_on_the_given_path_only() {
-        let dir = std::env::temp_dir().join(format!("vestra-ai-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
-        std::fs::write(dir.join(name), "").unwrap();
-        let path = dir.display().to_string();
-        assert_eq!(find_program("codex", &path), Some(dir.join(name)));
-        assert_eq!(find_program("claude", &path), None);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 
     #[test]
     fn reads_answer_text_per_provider() {

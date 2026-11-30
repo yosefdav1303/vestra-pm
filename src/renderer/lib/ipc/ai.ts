@@ -8,21 +8,25 @@ export type AiVia = "subscription" | "key";
 const connectionSchema = z
   .object({
     id: z.enum(AI_PROVIDERS),
-    cli: z.string().nullable(),
-    subscription: z.boolean(),
+    installed: z.boolean(),
+    supported: z.boolean(),
+    needs_node: z.boolean(),
     has_key: z.boolean(),
   })
-  .transform(({ has_key, ...rest }) => ({ ...rest, hasKey: has_key }));
+  .transform(({ has_key, needs_node, ...rest }) => ({
+    ...rest,
+    needsNode: needs_node,
+    hasKey: has_key,
+  }));
 export type AiConnection = z.infer<typeof connectionSchema>;
 
 export const AI_INFO: Record<
   AiProvider,
   {
     name: string;
-    /** Program resmi untuk jalur langganan. */
+    /** Agen ACP resmi untuk jalur langganan, dan kira-kira ukuran unduhannya. */
     app: string;
-    install: string;
-    login: string;
+    size: string;
     keyLabel: string;
     keyUrl: string;
     model: string;
@@ -30,27 +34,24 @@ export const AI_INFO: Record<
 > = {
   chatgpt: {
     name: "ChatGPT",
-    app: "Codex CLI",
-    install: "npm install -g @openai/codex",
-    login: "codex login",
+    app: "Codex",
+    size: "450 MB",
     keyLabel: "OpenAI API key",
     keyUrl: "https://platform.openai.com/api-keys",
     model: "gpt-4o-mini",
   },
   claude: {
     name: "Claude",
-    app: "Claude Code",
-    install: "npm install -g @anthropic-ai/claude-code",
-    login: "claude",
+    app: "Claude Agent",
+    size: "460 MB",
     keyLabel: "Anthropic API key",
     keyUrl: "https://console.anthropic.com/settings/keys",
     model: "claude-sonnet-4-5",
   },
   antigravity: {
     name: "Antigravity",
-    app: "Antigravity",
-    install: "",
-    login: "",
+    app: "Google Antigravity",
+    size: "830 MB",
     keyLabel: "Gemini API key",
     keyUrl: "https://aistudio.google.com/apikey",
     model: "gemini-2.5-flash",
@@ -70,6 +71,33 @@ export function aiSaveKey(provider: AiProvider, key: string): Promise<void> {
 
 export function aiDeleteKey(provider: AiProvider): Promise<void> {
   return call<void>("ai_delete_key", { provider });
+}
+
+/** Memasang agen ACP resmi penyedia ke folder data Vestra. */
+export function aiInstall(provider: AiProvider): Promise<void> {
+  return call<void>("ai_install", { provider });
+}
+
+/** Membuka halaman login penyedia di browser; selesai saat login tersimpan. */
+export function aiLogin(provider: AiProvider): Promise<void> {
+  return call<void>("ai_login", { provider });
+}
+
+const statusSchema = z
+  .object({
+    signed_in: z.boolean(),
+    models: z.array(z.object({ id: z.string(), name: z.string() })),
+    current: z.string(),
+  })
+  .transform(({ signed_in, ...rest }) => ({ ...rest, signedIn: signed_in }));
+export type AiStatus = z.infer<typeof statusSchema>;
+
+export const aiStatusKey = (provider: AiProvider) => ["ai-status", provider];
+
+export function aiStatus(provider: AiProvider): Promise<AiStatus> {
+  return callParsed("ai_status", (value) => statusSchema.parse(value), {
+    provider,
+  });
 }
 
 export type AiChoice = { provider: AiProvider; via: AiVia; model: string };
@@ -104,6 +132,32 @@ export function writeAiChoice(choice: AiChoice | null) {
   else window.localStorage.removeItem(CHOICE_KEY);
 }
 
+const KEY_MODELS = "vestra.ai.keyModels";
+
+/** Model yang dipakai dengan API key tiap penyedia. */
+export function readKeyModel(provider: AiProvider): string {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(KEY_MODELS) ?? "{}");
+    const model = saved?.[provider];
+    return typeof model === "string" && model.trim()
+      ? model
+      : AI_INFO[provider].model;
+  } catch {
+    return AI_INFO[provider].model;
+  }
+}
+
+export function writeKeyModel(provider: AiProvider, model: string) {
+  let saved: Record<string, string> = {};
+  try {
+    saved = JSON.parse(window.localStorage.getItem(KEY_MODELS) ?? "{}") ?? {};
+  } catch {
+    saved = {};
+  }
+  saved[provider] = model;
+  window.localStorage.setItem(KEY_MODELS, JSON.stringify(saved));
+}
+
 /** Pilihan masih bisa dipakai dengan sambungan yang ada sekarang. */
 export function choiceUsable(
   choice: AiChoice | null,
@@ -112,6 +166,6 @@ export function choiceUsable(
   const connection = connections?.find((item) => item.id === choice?.provider);
   if (!choice || !connection) return false;
   return choice.via === "subscription"
-    ? connection.subscription && connection.cli !== null
+    ? connection.installed
     : connection.hasKey && choice.model.trim().length > 0;
 }

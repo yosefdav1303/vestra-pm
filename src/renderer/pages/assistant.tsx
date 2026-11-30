@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { AI_CONNECTIONS_KEY } from "@/renderer/components/app/ai-connections";
+import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
@@ -28,10 +29,11 @@ import {
 } from "@/renderer/lib/assistant";
 import { t } from "@/renderer/lib/i18n";
 import {
-  AI_INFO,
+  type AiChoice,
   aiConnections,
   choiceUsable,
   readAiChoice,
+  writeAiChoice,
 } from "@/renderer/lib/ipc/ai";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
@@ -106,7 +108,11 @@ export function AssistantPage() {
     queryKey: AI_CONNECTIONS_KEY,
     queryFn: aiConnections,
   });
-  const [stored] = useState(readAiChoice);
+  const [stored, setStored] = useState(readAiChoice);
+  const pickChoice = (next: AiChoice | null) => {
+    writeAiChoice(next);
+    setStored(next);
+  };
   const choice = choiceUsable(stored, connections.data) ? stored : null;
   const ready = choice !== null || providerReady(provider.data ?? null, apiKey);
 
@@ -430,17 +436,16 @@ export function AssistantPage() {
                   {label}
                 </span>
               ))}
-              <span className="sp note">
-                {choice
-                  ? `${AI_INFO[choice.provider].name} · ${
-                      choice.via === "subscription"
-                        ? t("Subscription")
-                        : choice.model
-                    }`
-                  : ready && provider.data
+              <AiModelPicker
+                connections={connections.data ?? []}
+                choice={choice}
+                fallback={
+                  providerReady(provider.data ?? null, apiKey) && provider.data
                     ? `${provider.data.name} · ${provider.data.model}`
-                    : t("Local mode")}
-              </span>
+                    : t("Local mode")
+                }
+                onChange={pickChoice}
+              />
               {ready ? null : (
                 <Link
                   to="/settings"

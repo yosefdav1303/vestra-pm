@@ -10,8 +10,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::PhysicalPosition;
 use tauri::{AppHandle, Manager, Runtime};
 
-mod autostart;
 mod ai;
+mod ai_acp;
+mod autostart;
 mod integrations;
 mod system;
 mod updater;
@@ -2950,6 +2951,9 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         ai::ai_save_key,
         ai::ai_delete_key,
         ai::ai_ask,
+        ai::ai_install,
+        ai::ai_login,
+        ai::ai_status,
         get_provider_settings,
         save_provider_settings,
         search_workspace,

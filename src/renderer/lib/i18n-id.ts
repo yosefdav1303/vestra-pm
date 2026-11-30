@@ -1104,19 +1104,30 @@ export const ID: Record<string, string> = {
   "API key saved": "API key tersimpan",
   "Used by Assistant": "Dipakai Assistant",
   Subscription: "Langganan",
-  "Not available yet for this provider. Use an API key for now.":
-    "Belum tersedia untuk penyedia ini. Pakai API key dulu.",
-  "{0} found on this computer.": "{0} ditemukan di komputer ini.",
-  "If answers fail, sign in by running: {0}":
-    "Kalau jawaban gagal, login dengan menjalankan: {0}",
-  "{0} is not installed.": "{0} belum terpasang.",
-  "Install it, sign in, then reopen Vestra:":
-    "Pasang, login, lalu buka ulang Vestra:",
   "Saved in this computer's credential store.":
     "Tersimpan di penyimpanan kredensial komputer ini.",
   "Pay per use. Stored in this computer's credential store.":
     "Bayar per pemakaian. Disimpan di penyimpanan kredensial komputer ini.",
   "Get a key": "Ambil key",
+  "Not available for this computer. Use an API key.":
+    "Tidak tersedia untuk komputer ini. Pakai API key.",
+  "Installing… this can take several minutes.":
+    "Memasang… bisa beberapa menit.",
+  "Needs Node.js on this computer first.":
+    "Butuh Node.js di komputer ini dulu.",
+  "Installs the official {0} agent (about {1}).":
+    "Memasang agen resmi {0} (sekitar {1}).",
+  "Finish signing in in your browser…": "Selesaikan login di browser…",
+  "Checking sign-in…": "Memeriksa login…",
+  "Signed in with your {0} account.": "Sudah login dengan akun {0}.",
+  "Installed. Sign in to use your subscription.":
+    "Terpasang. Login untuk memakai langganan.",
+  "Get Node.js": "Ambil Node.js",
+  "API key": "API key",
+  "Sign in": "Login",
+  Install: "Pasang",
+  "Default model": "Model bawaan",
+  "AI model": "Model AI",
   "{0} model": "Model {0}",
   "Remove key": "Hapus key",
   "Paste the key here": "Tempel key di sini",
