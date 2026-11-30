@@ -1124,8 +1124,10 @@ function NotchApp() {
                 aria-label={t("Close notch")}
                 onClick={() => {
                   for (const id of alerted.current) dismissed.current.add(id);
+                  // Waktu habis yang tertunda di balik pengingat belum sempat
+                  // terlihat, jadi tetap tampil saat panel dibuka lagi.
+                  if (!reminderAlert.current) focus.dismissEnded();
                   setAlertId(null);
-                  focus.dismissEnded();
                   setExpanded(false);
                 }}
               >
