@@ -52,4 +52,45 @@ describe("jeda timer fokus", () => {
     expect(focusDisplay(resumed)).toBeLessThanOrEqual(600);
     useFocusStore.getState().reset();
   });
+
+  it("berhenti saat waktu habis, tidak lanjut sendiri ke fase berikutnya", async () => {
+    const { useFocusStore, focusDisplay } = await import(
+      "@/renderer/stores/focus-store"
+    );
+    useFocusStore.getState().reset();
+    useFocusStore.getState().start();
+    useFocusStore.setState({ endsAt: Date.now() - 1 });
+    useFocusStore.getState().tick();
+    const ended = useFocusStore.getState();
+    expect(ended.running).toBe(false);
+    expect(ended.endsAt).toBeNull();
+    expect(ended.phase).toBe("break");
+    expect(focusDisplay(ended)).toBe(ended.breakSeconds);
+    useFocusStore.getState().tick();
+    expect(useFocusStore.getState().phase).toBe("break");
+    useFocusStore.getState().reset();
+  });
+
+  it("menandai waktu habis dan jeda otomatis saat komputer dikunci", async () => {
+    const { useFocusStore } = await import("@/renderer/stores/focus-store");
+    const get = useFocusStore.getState;
+    get().reset();
+    get().start();
+    useFocusStore.setState({ endsAt: Date.now() + 300_000 });
+    get().setLocked(true);
+    expect(get().running).toBe(false);
+    expect(get().pausedRemaining).toBe(300);
+    get().setLocked(false);
+    expect(get().running).toBe(true);
+    get().pause();
+    get().setLocked(false);
+    expect(get().running).toBe(false);
+    get().start();
+    useFocusStore.setState({ endsAt: Date.now() - 1 });
+    get().tick();
+    expect(get().ended).toBe("focus");
+    get().start();
+    expect(get().ended).toBeNull();
+    get().reset();
+  });
 });

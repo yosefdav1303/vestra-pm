@@ -754,6 +754,28 @@ textarea.np-area {
   padding: 0 2px;
 }
 
+/* Pemberitahuan waktu fokus habis */
+.np-timeup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid oklch(0.79 0.16 84 / 40%);
+  background: oklch(0.79 0.16 84 / 14%);
+  color: var(--amber);
+}
+.np-timeup svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.np-timeup .grow {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
 /* Animasi volume dan kecerahan */
 .np-level {
   display: flex;

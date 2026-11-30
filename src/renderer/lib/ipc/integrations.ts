@@ -154,3 +154,8 @@ export function fetchLyrics(
     duration: duration ?? null,
   });
 }
+
+/** Benar saat layar komputer terkunci (hanya Windows; selain itu selalu false). */
+export function sessionLocked(): Promise<boolean> {
+  return call<boolean>("session_locked");
+}

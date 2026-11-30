@@ -253,7 +253,11 @@ export function OverviewPage() {
 
   const startFocus = () => {
     const state = useFocusStore.getState();
-    if (!state.running) state.start();
+    if (!state.running) {
+      // Tombol ini selalu memulai fokus, bukan jeda yang sedang menunggu.
+      if (state.phase === "break") state.skip();
+      useFocusStore.getState().start();
+    }
     navigate("/focus");
   };
 
