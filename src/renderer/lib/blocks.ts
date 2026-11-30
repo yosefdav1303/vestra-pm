@@ -129,14 +129,16 @@ export function parseLine(rawLine: string): Block {
 export function parseBlocks(body: string): Block[] {
   if (!body) return [];
   const blocks: Block[] = [];
+  // Hanya baris tepat di bawah header yang boleh dianggap pemisah.
+  let afterHeader = false;
   for (const line of body.split("\n")) {
     const block = parseLine(line);
-    const previous = blocks[blocks.length - 1];
-    const second =
-      previous?.type === "table" && blocks[blocks.length - 2]?.type !== "table";
-    if (block.type === "table" && second && isTableSeparator(block.text)) {
+    if (afterHeader && block.type === "table" && isTableSeparator(block.text)) {
+      afterHeader = false;
       continue;
     }
+    afterHeader =
+      block.type === "table" && blocks[blocks.length - 1]?.type !== "table";
     blocks.push(block);
   }
   return blocks;

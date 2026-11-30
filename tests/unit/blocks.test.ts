@@ -247,6 +247,12 @@ describe("tabel", () => {
     expect(tableCells(row)).toEqual(["a|b", ""]);
   });
 
+  it("baris data berisi tanda hubung tidak dianggap pemisah", () => {
+    const dashes = "| A | B |\n| --- | --- |\n| - | - |\n| --- | --- |";
+    expect(parseBlocks(dashes)).toHaveLength(3);
+    expect(serializeBlocks(parseBlocks(dashes))).toBe(dashes);
+  });
+
   it("tidak mengubah teks biasa yang memuat garis tegak", () => {
     expect(parseLine("a | b")).toEqual({ type: "text", text: "a | b" });
     expect(parseLine("|")).toEqual({ type: "text", text: "|" });
