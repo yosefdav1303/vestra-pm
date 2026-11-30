@@ -1097,7 +1097,7 @@ function NotchApp() {
           </div>
 
           {hud ? <div className="np-hud">{hudView}</div> : null}
-          <div className="np-body">
+          <div className={cn("np-body", page === 0 && "np-scroll")}>
             {page === 0 ? (
               <>
                 {weatherView}
