@@ -576,6 +576,7 @@ function NotchApp() {
     livePill.kind === "idle" &&
     !expanded &&
     !hovered &&
+    !hud &&
     !reminders.some((reminder) => isDue(reminder, Date.now()));
   useEffect(() => {
     if (!canTuck) {
