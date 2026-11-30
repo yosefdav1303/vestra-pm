@@ -409,6 +409,8 @@ textarea.np-area {
 /* ── Panel v3: warna aksen per tab, label tab, dan isi yang lebih informatif ── */
 .notch-shell .np {
   --np-accent: oklch(0.83 0.14 84);
+}
+.notch-shell:not(.notch-shell--glass) .np {
   background:
     radial-gradient(
       130% 55% at 50% 0,
@@ -433,7 +435,7 @@ textarea.np-area {
 .np[data-page="7"] {
   --np-accent: oklch(0.8 0.02 250);
 }
-.notch-shell .np .np-head {
+.notch-shell:not(.notch-shell--glass) .np .np-head {
   background: oklch(0 0 0 / 55%);
 }
 .np-head > svg:first-child {
