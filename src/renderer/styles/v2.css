@@ -3778,3 +3778,11 @@ html.win-frameless.win-max #root {
     border-top: 1px solid var(--bd);
   }
 }
+
+@layer components {
+  /* Pick sudah punya panahnya sendiri; panah latar hanya untuk <select>. */
+  .vsel.sprint-pick {
+    background-image: none;
+    padding-right: 0;
+  }
+}

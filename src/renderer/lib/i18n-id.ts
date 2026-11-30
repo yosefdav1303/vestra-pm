@@ -1120,4 +1120,6 @@ export const ID: Record<string, string> = {
     "Belum ada tanggal. Beri task tanggal mulai atau tenggat supaya muncul di timeline.",
   "{0} tasks without dates are not shown.":
     "{0} task tanpa tanggal tidak ditampilkan.",
+  "Project shown on this board": "Project yang tampil di board ini",
+  Owner: "Pemilik",
 };

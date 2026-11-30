@@ -57,7 +57,7 @@ type Column =
   | "sprint";
 
 const SORTS: Array<[SortKey, string]> = [
-  ["due", "Due date"],
+  ["due", t("Due date")],
   ["priority", t("Priority")],
   ["updated", t("Last modified")],
   ["title", t("Title")],
@@ -76,8 +76,8 @@ const COLUMNS: Array<[Column, string]> = [
   ["id", "ID"],
   ["status", "Status"],
   ["priority", t("Priority")],
-  ["due", "Due"],
-  ["owner", "Owner"],
+  ["due", t("Due")],
+  ["owner", t("Owner")],
   ["estimate", t("Estimate")],
   ["sprint", "Sprint"],
 ];

@@ -348,9 +348,21 @@ export function ScrumPage() {
     : [{ key: -1, name: "", items: visible }];
   const openTask = (tasks.data ?? []).find((task) => task.id === openId);
 
+  // Project yang sedang tampil: dari saringan, atau project milik sprint ini.
+  const openProject =
+    project === "0"
+      ? t("No project")
+      : project !== "all"
+        ? (projectName.get(Number(project)) ?? t("All projects"))
+        : sprint?.projectId
+          ? (projectName.get(sprint.projectId) ?? t("All projects"))
+          : t("All projects");
+
   return (
     <div className="col" style={{ height: "100%", gap: 14 }}>
-      <Crumbs items={["Work", "Tasks", sprint?.name ?? t("All tasks")]} />
+      <Crumbs
+        items={["Work", "Tasks", openProject, sprint?.name ?? t("All tasks")]}
+      />
       <WorkTabs />
       <div className="row" style={{ alignItems: "flex-start" }}>
         <div>
@@ -370,6 +382,13 @@ export function ScrumPage() {
                 </option>
               ))}
             </Pick>
+            <span
+              className="chip sq blue"
+              title={t("Project shown on this board")}
+            >
+              <Briefcase />
+              {openProject}
+            </span>
             {sprint ? (
               <span className={cn("chip", sprint.status === "active" && "g")}>
                 {sprint.status === "active" ? t("active") : sprint.status}
