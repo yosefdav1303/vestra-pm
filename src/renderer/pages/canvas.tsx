@@ -323,7 +323,14 @@ export function CanvasPage() {
 
   const removeItem = (id: number) => {
     const item = itemsRef.current.find((entry) => entry.id === id);
-    if (item) {
+    const last = undoRef.current[undoRef.current.length - 1];
+    const text = latestRef.current[id]?.text ?? item?.text ?? "";
+    if (last?.type === "create" && last.id === id && text === "") {
+      // Item baru yang masih kosong lalu dibuang: tidak ada yang perlu
+      // dipulihkan, langkah pembuatannya ikut dihapus dari riwayat.
+      undoRef.current = undoRef.current.slice(0, -1);
+      setUndoCount(undoRef.current.length);
+    } else if (item) {
       pushUndo({
         type: "delete",
         item,
