@@ -976,17 +976,27 @@ export function BlockEditor({
                       if (first.type === "table") next[index] = first;
                     }
                     // Baris pemisah tepat di bawah header bukan baris data.
-                    const context = [...next.slice(0, index + 1), ...inserted];
-                    const separator = inserted.findIndex((block, i) => {
-                      const at = index + 1 + i;
-                      return (
+                    // Tempelan bisa memuat lebih dari satu tabel.
+                    const kept = next.slice(0, index + 1);
+                    const base = kept.length;
+                    const isHeader = (at: number) =>
+                      kept[at]?.type === "table" &&
+                      kept[at - 1]?.type !== "table";
+                    // Hanya satu baris tepat di bawah header yang dibuang.
+                    let afterHeader = isHeader(kept.length - 1);
+                    for (const block of inserted) {
+                      if (
+                        afterHeader &&
                         block.type === "table" &&
-                        context[at - 1]?.type === "table" &&
-                        context[at - 2]?.type !== "table" &&
                         isTableSeparator(block.text)
-                      );
-                    });
-                    if (separator >= 0) inserted.splice(separator, 1);
+                      ) {
+                        afterHeader = false;
+                        continue;
+                      }
+                      kept.push(block);
+                      afterHeader = isHeader(kept.length - 1);
+                    }
+                    inserted.splice(0, inserted.length, ...kept.slice(base));
                     // Paste berakhir divider → tambahkan blok teks lanjutan,
                     // karena divider tidak punya input untuk difokuskan.
                     if (inserted[inserted.length - 1]?.type === "divider") {
