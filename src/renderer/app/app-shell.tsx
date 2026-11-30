@@ -25,6 +25,7 @@ import { SidebarPages } from "@/renderer/components/app/sidebar-pages";
 import { TopbarProvider } from "@/renderer/components/app/topbar";
 import { VestraMark } from "@/renderer/components/app/vestra-mark";
 import { WindowControls } from "@/renderer/components/app/window-controls";
+import { WORK_PATHS } from "@/renderer/components/app/work-tabs";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useTasks } from "@/renderer/hooks/use-tasks";
 import { mayClose } from "@/renderer/lib/close-guard";
@@ -177,7 +178,15 @@ export function AppShell() {
         key={item.to}
         to={item.to}
         title={collapsed ? item.label : undefined}
-        className={({ isActive }) => cn("ni", isActive && "on")}
+        className={({ isActive }) =>
+          cn(
+            "ni",
+            (isActive ||
+              (item.to === "/tasks" &&
+                WORK_PATHS.includes(location.pathname))) &&
+              "on",
+          )
+        }
       >
         <Icon />
         {collapsed ? null : (

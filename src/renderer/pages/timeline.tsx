@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
+import { WorkTabs } from "@/renderer/components/app/work-tabs";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSetSprintDates, useSprints } from "@/renderer/hooks/use-sprints";
 import { useTasks } from "@/renderer/hooks/use-tasks";
@@ -268,7 +269,8 @@ export function TimelinePage() {
 
   return (
     <div className="col" style={{ height: "100%" }}>
-      <Crumbs items={["Work", "Timeline"]} />
+      <Crumbs items={["Work", "Tasks", "Timeline"]} />
+      <WorkTabs flush />
       <div className="row" style={{ padding: "14px 20px" }}>
         <h1 className="h1" style={{ fontSize: 22 }}>
           Timeline

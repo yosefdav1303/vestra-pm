@@ -2,7 +2,6 @@ import {
   Archive,
   Briefcase,
   CalendarDays,
-  ChartGantt,
   FileText,
   FolderOpen,
   House,
@@ -10,7 +9,6 @@ import {
   Settings2,
   Shapes,
   Sparkles,
-  SquareKanban,
   Sun,
   Table2,
   Timer,
@@ -30,19 +28,11 @@ export const navItems: NavItem[] = [
   { to: "/assistant", label: "Assistant", icon: Sparkles, group: "main" },
   { to: "/projects", label: "Projects", icon: Briefcase, group: "work" },
   { to: "/tasks", label: "Tasks", icon: Table2, group: "work" },
-  { to: "/scrum", label: "Scrum", icon: SquareKanban, group: "work" },
   {
     to: "/calendar",
 
     label: "Calendar",
     icon: CalendarDays,
-    group: "work",
-  },
-  {
-    to: "/timeline",
-
-    label: "Timeline",
-    icon: ChartGantt,
     group: "work",
   },
   { to: "/canvas", label: "Canvas", icon: Shapes, group: "work" },

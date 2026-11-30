@@ -27,6 +27,7 @@ import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { Due, PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
+import { WorkTabs } from "@/renderer/components/app/work-tabs";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import {
@@ -256,7 +257,8 @@ export function TasksPage() {
 
   return (
     <div className="col" style={{ height: "100%" }}>
-      <Crumbs items={["Work", "Tasks"]} />
+      <Crumbs items={["Work", "Tasks", "List"]} />
+      <WorkTabs flush />
       <div style={{ padding: "18px 24px 0" }}>
         <div className="row">
           <h1 className="h1" style={{ fontSize: 22 }}>

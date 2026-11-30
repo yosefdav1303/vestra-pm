@@ -17,6 +17,7 @@ import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
+import { WorkTabs } from "@/renderer/components/app/work-tabs";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useCreateSprint, useSprints } from "@/renderer/hooks/use-sprints";
 import {
@@ -352,7 +353,8 @@ export function ScrumPage() {
 
   return (
     <div className="col" style={{ height: "100%", gap: 14 }}>
-      <Crumbs items={["Work", "Scrum", sprint?.name ?? t("All tasks")]} />
+      <Crumbs items={["Work", "Tasks", sprint?.name ?? t("All tasks")]} />
+      <WorkTabs />
       <div className="row" style={{ alignItems: "flex-start" }}>
         <div>
           <div className="row">
