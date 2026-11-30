@@ -15,6 +15,10 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { FileShelf, folderSegment } from "@/renderer/components/app/file-shelf";
 import { Pick } from "@/renderer/components/app/pick";
+import {
+  ProjectBoard,
+  ProjectTimeline,
+} from "@/renderer/components/app/project-views";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Cb, Due, PriorityChip, shortAgo } from "@/renderer/components/app/v2";
 import { useFileAssets } from "@/renderer/hooks/use-files";
@@ -40,7 +44,7 @@ import { STATUS_LABEL } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 import { taskCode } from "./tasks";
 
-type Tab = "overview" | "tasks" | "files" | "notes";
+type Tab = "overview" | "tasks" | "files" | "notes" | "board" | "timeline";
 type Filter = "open" | "done" | "late";
 
 const PROJECT_STATUS = ["planned", "active", "paused", "done"];
@@ -208,6 +212,8 @@ export function ProjectWorkspace({
     { id: "tasks", label: `Tasks · ${items.length}`, icon: SquareCheck },
     { id: "files", label: `${t("Files")} · ${fileCount}`, icon: Paperclip },
     { id: "notes", label: `Notes · ${pages.length}`, icon: FileText },
+    { id: "board", label: t("Board"), icon: SquareKanban },
+    { id: "timeline", label: "Timeline", icon: ChartGantt },
   ];
 
   return (
@@ -297,22 +303,6 @@ export function ProjectWorkspace({
             {label}
           </button>
         ))}
-        <button
-          type="button"
-          className="tab"
-          onClick={() => navigate(`/scrum?project=${project.id}`)}
-        >
-          <SquareKanban />
-          {t("Board")}
-        </button>
-        <button
-          type="button"
-          className="tab"
-          onClick={() => navigate("/timeline")}
-        >
-          <ChartGantt />
-          Timeline
-        </button>
       </div>
 
       {tab === "overview" ? (
@@ -459,7 +449,7 @@ export function ProjectWorkspace({
             <button
               type="button"
               className="btn sm sp"
-              onClick={() => navigate(`/scrum?project=${project.id}`)}
+              onClick={() => setTab("board")}
             >
               <SquareKanban />
               {t("Open as board")}
@@ -518,6 +508,18 @@ export function ProjectWorkspace({
             ) : null}
             <div className="pw-addrow">{addRow}</div>
           </div>
+        </div>
+      ) : null}
+
+      {tab === "board" ? (
+        <div className="col pw-body">
+          <ProjectBoard items={items} onOpen={setOpenId} />
+        </div>
+      ) : null}
+
+      {tab === "timeline" ? (
+        <div className="col pw-body">
+          <ProjectTimeline items={items} onOpen={setOpenId} />
         </div>
       ) : null}
 

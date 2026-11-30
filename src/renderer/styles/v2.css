@@ -3669,3 +3669,88 @@ html.win-frameless.win-max #root {
   gap: 4px;
   padding: 3px 0 6px;
 }
+
+/* board dan timeline di dalam halaman project */
+@layer components {
+  .pw-board {
+    align-items: start;
+    flex: none;
+  }
+  .pw-tl {
+    padding: 4px 0;
+  }
+  .pw-tl-head,
+  .pw-tl-row {
+    display: grid;
+    grid-template-columns: minmax(120px, 240px) 1fr;
+    gap: 12px;
+    align-items: center;
+    padding: 0 14px;
+  }
+  .pw-tl-head {
+    height: 30px;
+  }
+  .pw-tl-row {
+    height: 36px;
+    border-top: 1px solid var(--bd);
+  }
+  .pw-tl-row .tl {
+    text-align: left;
+  }
+  .pw-tl-track {
+    position: relative;
+    height: 100%;
+  }
+  .pw-tl-now {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1.5px;
+    background: var(--red);
+  }
+  .pw-tl-bar {
+    position: absolute;
+    top: 9px;
+    height: 18px;
+    border-radius: 6px;
+    background: var(--blue-bg);
+    border: 1px solid var(--blue);
+    cursor: default;
+  }
+  .pw-tl-bar.done {
+    background: var(--ok-bg);
+    border-color: var(--ok);
+  }
+  .pw-tl-bar.late {
+    background: var(--amber-bg);
+    border-color: var(--amber);
+  }
+}
+
+@layer components {
+  /* Blok jadwal pendek: judul dan jam sebaris supaya tidak terpotong. */
+  .sched-block.short {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+  }
+  .sched-block.short > b {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .today-rem-add {
+    gap: 8px;
+    padding: 10px;
+    margin-top: 8px;
+  }
+  .today-rem-add .cal-time {
+    width: 110px;
+    color-scheme: inherit;
+  }
+  .cal-nodate {
+    margin-top: 20px;
+    padding-top: 14px;
+    border-top: 1px solid var(--bd);
+  }
+}
