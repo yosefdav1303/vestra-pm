@@ -228,6 +228,7 @@ export function FocusPage() {
         </div>
         <form
           className="row focus-custom"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             applyCustom();
