@@ -237,7 +237,7 @@ export function ProjectWorkspace({
           />
           <textarea
             className="mut proj-desc"
-            rows={Math.max(1, draft.description.split("\n").length)}
+            rows={Math.min(4, draft.description.split("\n").length)}
             value={draft.description}
             aria-label={t("Project description")}
             placeholder={t("Add a short description")}
