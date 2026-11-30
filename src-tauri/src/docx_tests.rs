@@ -75,3 +75,21 @@ fn a_year_at_the_start_of_a_paragraph_is_not_a_list_number() {
     assert!(xml.contains("1.\tsatu") || xml.contains("1.</w:t>"));
     assert!(xml.contains("7. bukan lanjutan"));
 }
+
+#[test]
+fn blank_lines_and_nested_lists_keep_the_numbering() {
+    let xml = document_xml(
+        "",
+        "1. satu\n\n2. dua\n  1. anak\n  2. anak dua\n  - butir\n3. tiga\n\nParagraf\n2. bukan daftar",
+    );
+    for item in [
+        "1.\tsatu",
+        "2.\tdua",
+        "1.\tanak",
+        "2.\tanak dua",
+        "3.\ttiga",
+    ] {
+        assert!(xml.contains(item), "{item}");
+    }
+    assert!(xml.contains("2. bukan daftar"));
+}

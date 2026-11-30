@@ -182,7 +182,8 @@ pub fn document_xml(title: &str, body: &str) -> String {
     }
     let lines: Vec<&str> = body.lines().collect();
     let mut index = 0;
-    let mut number = 0;
+    // Hitungan daftar bernomor per tingkat indentasi.
+    let mut numbers: Vec<u32> = Vec::new();
     while index < lines.len() {
         let line = lines[index];
         let trimmed = line.trim_start();
@@ -194,17 +195,24 @@ pub fn document_xml(title: &str, body: &str) -> String {
                 .map_or(lines.len(), |offset| index + offset);
             out.push_str(&table(&lines[index..end]));
             index = end;
-            number = 0;
+            numbers.clear();
             continue;
         }
         index += 1;
         // "1. " memulai daftar dan "2. ", "3. " melanjutkannya; angka lain
         // di awal paragraf ("2026. ") tetap teks biasa seperti di editor.
+        // Baris kosong di antara butir tidak memutus daftar.
+        if trimmed.is_empty() {
+            continue;
+        }
+        let current = numbers.get(depth).copied().unwrap_or(0);
         let ordered = trimmed.split_once(". ").filter(|(digits, _)| {
-            *digits == "1" || (number > 0 && digits.parse::<u32>().ok() == Some(number + 1))
+            *digits == "1" || (current > 0 && digits.parse::<u32>().ok() == Some(current + 1))
         });
         if let Some((_, text)) = ordered {
-            number += 1;
+            let number = current + 1;
+            numbers.resize(depth + 1, 0);
+            numbers[depth] = number;
             out.push_str(&paragraph(
                 None,
                 depth + 1,
@@ -212,10 +220,8 @@ pub fn document_xml(title: &str, body: &str) -> String {
             ));
             continue;
         }
-        number = 0;
-        let block = if trimmed.is_empty() {
-            continue;
-        } else if let Some(text) = trimmed.strip_prefix("### ") {
+        numbers.truncate(depth);
+        let block = if let Some(text) = trimmed.strip_prefix("### ") {
             paragraph(Some("Heading3"), 0, &runs(text))
         } else if let Some(text) = trimmed.strip_prefix("## ") {
             paragraph(Some("Heading2"), 0, &runs(text))
