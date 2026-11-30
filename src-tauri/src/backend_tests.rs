@@ -583,3 +583,44 @@ fn canvas_terpisah_per_canvas_dan_item_lama_tetap_di_canvas_utama() {
     // Menghapus canvas kedua tidak menyentuh canvas utama.
     assert_eq!(app.ok("list_canvas_items", json!({ "canvasId": 1 })).as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn pindah_workspace_menyalin_semua_note_dan_tidak_menyentuh_folder_asal() {
+    let app = Harness::new();
+    app.ok("bootstrap_workspace", json!({}));
+    app.ok(
+        "create_note",
+        json!({ "title": "Catatan penting", "folder": "Work", "tags": "tag", "body": "isi yang tidak boleh hilang" }),
+    );
+    let source = PathBuf::from(std::env::var("VESTRA_WORKSPACE_ROOT").unwrap());
+    fs::write(source.join("Files").join("lampiran.txt"), "lampiran").unwrap();
+    let outside = TempWorkspace::new();
+
+    // Folder tujuan yang berisi file lain: workspace masuk ke subfolder Vestra.
+    fs::write(outside.path.join("foto.jpg"), "bukan milik Vestra").unwrap();
+    let (root, adopted) = relocate_workspace(&source, &outside.path).unwrap();
+    assert_eq!(root, outside.path.join("Vestra"));
+    assert!(!adopted);
+    let moved = open_database(&database_path(&root)).unwrap();
+    let body: String = moved
+        .query_row("SELECT body FROM notes WHERE title = 'Catatan penting'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(body, "isi yang tidak boleh hilang");
+    assert_eq!(fs::read_to_string(root.join("Files").join("lampiran.txt")).unwrap(), "lampiran");
+    assert_eq!(fs::read_to_string(outside.path.join("foto.jpg")).unwrap(), "bukan milik Vestra");
+
+    // Folder asal tetap utuh.
+    let notes = app.ok("list_notes", json!({}));
+    assert_eq!(notes.as_array().unwrap().len(), 1);
+
+    // Tujuan yang sudah berisi workspace dipakai apa adanya, tidak ditimpa.
+    let (again, adopted) = relocate_workspace(&source, &outside.path).unwrap();
+    assert_eq!(again, root);
+    assert!(adopted);
+
+    assert!(relocate_workspace(&source, &source).is_err());
+    assert!(relocate_workspace(&source, &source.join("Files").join("dalam")).is_err());
+    assert!(relocate_workspace(&source, Path::new("relatif")).is_err());
+    // Lokasi dikunci env di harness tes, jadi command menolak.
+    app.err("move_workspace", json!({ "target": outside.path.display().to_string() }));
+}

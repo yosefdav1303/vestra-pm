@@ -25,6 +25,7 @@ describe("workspaceStatusSchema", () => {
       folders: ["Notes", "Files"],
       schemaVersion: 3,
       hasProvider: true,
+      customRoot: false,
     });
   });
 

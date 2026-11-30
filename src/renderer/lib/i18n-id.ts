@@ -842,4 +842,12 @@ export const ID: Record<string, string> = {
   "Fix the high-priority bugs": "Perbaiki bug prioritas tinggi",
   "Verify the fixes": "Verifikasi perbaikan",
   "Note what caused the bugs": "Catat penyebab bug",
+  "Change location…": "Ubah lokasi…",
+  "Use default folder": "Pakai folder bawaan",
+  "Changing the location copies your notes, files, and database to the new folder. The old folder is kept as a backup.":
+    "Mengubah lokasi menyalin notes, file, dan database ke folder baru. Folder lama tetap disimpan sebagai cadangan.",
+  "Now using the workspace already in {0}":
+    "Sekarang memakai workspace yang sudah ada di {0}",
+  "Workspace copied to {0}": "Workspace disalin ke {0}",
+  "Choose a folder for your workspace": "Pilih folder untuk workspace",
 };

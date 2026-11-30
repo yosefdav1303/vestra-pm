@@ -1,3 +1,5 @@
+import { emit } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   Bell,
   CalendarDays,
@@ -29,6 +31,7 @@ import {
   checkWorkspaceIntegrity,
   exportWorkspaceBackup,
   exportWorkspaceCopy,
+  moveWorkspace,
   openWorkspaceFolder,
   restoreWorkspaceBackup,
 } from "@/renderer/lib/ipc/workspace";
@@ -197,6 +200,38 @@ export function SettingsPage() {
       return "";
     } finally {
       setBusy(null);
+    }
+  };
+
+  // Setelah pindah, jendela dimuat ulang supaya semua data dibaca dari
+  // folder baru.
+  const relocate = async (target: string) => {
+    setBusy("move");
+    try {
+      const moved = await moveWorkspace(target);
+      toast.success(
+        moved.adopted
+          ? t("Now using the workspace already in {0}", moved.root)
+          : t("Workspace copied to {0}", moved.root),
+      );
+      void emit("vestra:data-changed").catch(() => undefined);
+      window.setTimeout(() => window.location.reload(), 1200);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+      setBusy(null);
+    }
+  };
+
+  const chooseLocation = async () => {
+    try {
+      const picked = await open({
+        directory: true,
+        multiple: false,
+        title: t("Choose a folder for your workspace"),
+      });
+      if (typeof picked === "string" && picked) await relocate(picked);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -498,6 +533,11 @@ export function SettingsPage() {
               <p className="mut" style={{ margin: "4px 0 14px" }}>
                 {t("All data is stored locally in this folder.")}
               </p>
+              <p className="note" style={{ margin: "-6px 0 12px" }}>
+                {t(
+                  "Changing the location copies your notes, files, and database to the new folder. The old folder is kept as a backup.",
+                )}
+              </p>
               <SetRow title="Root">
                 <span className="mut set-path">{info?.root ?? "—"}</span>
               </SetRow>
@@ -529,6 +569,24 @@ export function SettingsPage() {
                 >
                   {t("Open Exports")}
                 </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy !== null}
+                  onClick={chooseLocation}
+                >
+                  {t("Change location…")}
+                </button>
+                {info?.customRoot ? (
+                  <button
+                    type="button"
+                    className="btn g"
+                    disabled={busy !== null}
+                    onClick={() => relocate("")}
+                  >
+                    {t("Use default folder")}
+                  </button>
+                ) : null}
               </div>
               {info?.folders?.length ? (
                 <div

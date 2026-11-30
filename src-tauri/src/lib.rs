@@ -21,6 +21,7 @@ pub const SCHEMA_VERSION: i64 = 7;
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
     pub root: String,
+    pub custom_root: bool,
     pub database: String,
     pub folders: Vec<String>,
     pub schema_version: i64,
@@ -213,11 +214,176 @@ fn workspace_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
         }
     }
 
+    // Lokasi pilihan pengguna (Settings → Workspace). Kalau foldernya tidak
+    // terjangkau, mis. drive dicabut, pakai lokasi bawaan dan biarkan
+    // penunjuknya, supaya workspace itu terpakai lagi saat drive kembali.
+    if let Some(custom) = read_workspace_pointer(app) {
+        if database_path(&custom).is_file() {
+            return Ok(custom);
+        }
+    }
+    default_workspace_root(app)
+}
+
+fn default_workspace_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let app_data = app
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
     Ok(app_data.join("workspace"))
+}
+
+fn workspace_pointer_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    Ok(app_data.join("workspace-location.txt"))
+}
+
+fn read_workspace_pointer<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    let text = fs::read_to_string(workspace_pointer_path(app).ok()?).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| PathBuf::from(text))
+}
+
+fn copy_dir_missing(source: &Path, target: &Path) -> Result<(), String> {
+    if !source.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(target).map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let destination = target.join(entry.file_name());
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_dir() {
+            copy_dir_missing(&entry.path(), &destination)?;
+        } else if kind.is_file() && !destination.exists() {
+            fs::copy(entry.path(), &destination).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn count_notes(connection: &Connection) -> Result<i64, String> {
+    connection
+        .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))
+        .map_err(|error| error.to_string())
+}
+
+/// Menyalin workspace ke folder tujuan tanpa menyentuh folder asal.
+/// Folder tujuan yang sudah berisi workspace dipakai apa adanya (`adopted`).
+/// Mengembalikan root baru; folder asal tetap utuh sebagai cadangan.
+pub(crate) fn relocate_workspace(source_root: &Path, target: &Path) -> Result<(PathBuf, bool), String> {
+    if !target.is_absolute() {
+        return Err("Choose a full folder path".to_string());
+    }
+    let is_empty = |path: &Path| {
+        !path.exists()
+            || fs::read_dir(path)
+                .map(|mut entries| entries.next().is_none())
+                .unwrap_or(false)
+    };
+    let has_workspace = |path: &Path| database_path(path).is_file();
+    // Folder berisi file lain: workspace masuk ke subfolder "Vestra".
+    let destination = if has_workspace(target) || is_empty(target) {
+        target.to_path_buf()
+    } else {
+        target.join("Vestra")
+    };
+    let source_real = fs::canonicalize(source_root).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
+    let destination_real = fs::canonicalize(&destination).map_err(|error| error.to_string())?;
+    if destination_real == source_real {
+        return Err("The workspace is already in this folder".to_string());
+    }
+    if destination_real.starts_with(&source_real) {
+        return Err("Choose a folder outside the current workspace".to_string());
+    }
+    if has_workspace(&destination) {
+        return Ok((destination, true));
+    }
+    if !is_empty(&destination) {
+        return Err("The folder already has files in it. Choose an empty folder".to_string());
+    }
+
+    let source = open_database(&database_path(source_root))?;
+    ensure_layout(&destination)?;
+    let target_db = database_path(&destination);
+    let copied = (|| -> Result<(), String> {
+        {
+            let mut target_connection =
+                Connection::open(&target_db).map_err(|error| error.to_string())?;
+            let backup = Backup::new(&source, &mut target_connection)
+                .map_err(|error| error.to_string())?;
+            backup
+                .run_to_completion(100, std::time::Duration::from_millis(10), None)
+                .map_err(|error| error.to_string())?;
+        }
+        for folder in ["Notes", "Projects", "Files", "Exports"] {
+            copy_dir_missing(&source_root.join(folder), &destination.join(folder))?;
+        }
+        // Pindah hanya dianggap berhasil kalau salinannya sehat dan lengkap.
+        let check = open_database(&target_db)?;
+        let integrity: String = check
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        if integrity != "ok" {
+            return Err(format!("The copied database failed its check: {integrity}"));
+        }
+        if count_notes(&check)? != count_notes(&source)? {
+            return Err("The copy does not have every note".to_string());
+        }
+        Ok(())
+    })();
+    if let Err(error) = copied {
+        let _ = fs::remove_dir_all(&destination);
+        return Err(error);
+    }
+    Ok((destination, false))
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceMove {
+    pub root: String,
+    pub adopted: bool,
+    pub previous: String,
+}
+
+#[tauri::command]
+fn move_workspace<R: Runtime>(app: AppHandle<R>, target: String) -> Result<WorkspaceMove, String> {
+    if std::env::var("VESTRA_WORKSPACE_ROOT").is_ok_and(|value| !value.trim().is_empty()) {
+        return Err("The workspace location is fixed by VESTRA_WORKSPACE_ROOT".to_string());
+    }
+    let current = workspace_root(&app)?;
+    ensure_layout(&current)?;
+    let pointer = workspace_pointer_path(&app)?;
+    let default_root = default_workspace_root(&app)?;
+    let target = target.trim();
+    // Target kosong: kembali ke lokasi bawaan.
+    let (root, adopted) = if target.is_empty() {
+        if current == default_root {
+            return Err("The workspace is already in the default folder".to_string());
+        }
+        relocate_workspace(&current, &default_root)?
+    } else {
+        relocate_workspace(&current, Path::new(target))?
+    };
+    if root == default_root {
+        if pointer.exists() {
+            fs::remove_file(&pointer).map_err(|error| error.to_string())?;
+        }
+    } else {
+        if let Some(parent) = pointer.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        fs::write(&pointer, root.display().to_string()).map_err(|error| error.to_string())?;
+    }
+    Ok(WorkspaceMove {
+        root: root.display().to_string(),
+        adopted,
+        previous: current.display().to_string(),
+    })
 }
 
 fn database_path(root: &Path) -> PathBuf {
@@ -758,6 +924,7 @@ fn bootstrap_workspace<R: Runtime>(app: AppHandle<R>) -> Result<WorkspaceStatus,
     let (root, connection) = open_workspace_database(&app)?;
     let database = database_path(&root);
     Ok(WorkspaceStatus {
+        custom_root: default_workspace_root(&app).map(|default| default != root).unwrap_or(false),
         root: root.display().to_string(),
         database: database.display().to_string(),
         folders: ["Notes", "Projects", "Files", "Exports"]
@@ -2168,6 +2335,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         open_workspace_folder,
         export_workspace_backup,
         export_workspace_copy,
+        move_workspace,
         check_workspace_integrity,
         restore_workspace_backup,
         get_provider_settings,
@@ -2187,6 +2355,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     app_builder(tauri::Builder::default())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             create_notch_window(app.handle())?;
             Ok(())

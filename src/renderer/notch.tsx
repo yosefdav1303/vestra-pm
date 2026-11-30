@@ -50,6 +50,7 @@ import {
   loadNotchSettings,
   NOTCH_SETTINGS_KEY,
   NOTCH_TABS,
+  type PillState,
   pillState,
 } from "@/renderer/lib/notch-settings";
 import {
@@ -139,6 +140,9 @@ export function fallbackLyrics(lines: string[], duration: number) {
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
+
+const PILL_TASK_MS = 5_000;
+const PILL_CLOCK_MS = 30_000;
 
 function clock(): string {
   return new Date().toLocaleTimeString(dateLocale(), {
@@ -305,7 +309,7 @@ function NotchApp() {
   /** Resize hanya saat mode ukuran berubah, bukan setiap posisi media bergerak. */
   const hasLyrics = Boolean(activeMedia && lyrics.length > 0);
   const buckets = useMemo(() => bucketTasks(tasks.data ?? []), [tasks.data]);
-  const pill = pillState({
+  const livePill = pillState({
     settings,
     overdue: buckets.overdue.length,
     dueToday: buckets.today.length,
@@ -317,6 +321,22 @@ function NotchApp() {
       : null,
     time,
   });
+  // Info task tidak menetap di pil: tampil 5 detik, lalu jam 30 detik, berulang.
+  const rotates = livePill.kind === "agenda" || livePill.kind === "overdue";
+  const [clockTurn, setClockTurn] = useState(false);
+  useEffect(() => {
+    if (!rotates) {
+      setClockTurn(false);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setClockTurn((value) => !value),
+      clockTurn ? PILL_CLOCK_MS : PILL_TASK_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [rotates, clockTurn]);
+  const pill: PillState =
+    rotates && clockTurn ? { kind: "idle", text: time } : livePill;
   const pillWidth = PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width;
   // Pulau melayang butuh jarak dari tepi atas layar.
   const gap = settings.style === "bar" ? 0 : ISLAND_GAP;
@@ -375,7 +395,7 @@ function NotchApp() {
   }, [settings.behavior]);
   const canTuck =
     settings.behavior === "hide" &&
-    pill.kind === "idle" &&
+    livePill.kind === "idle" &&
     !expanded &&
     !hovered &&
     !reminders.some((reminder) => isDue(reminder, Date.now()));
@@ -1420,9 +1440,7 @@ function NotchApp() {
           ) : pill.kind === "agenda" ? (
             <>
               <CalendarDays />
-              <span>
-                {buckets.today.length} {t("tasks today")}
-              </span>
+              <span>{pill.text}</span>
             </>
           ) : pill.kind === "lyric" ? (
             <>

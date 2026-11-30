@@ -21,13 +21,15 @@ export type TaskStatus = z.infer<typeof taskStatusSchema>;
 export const workspaceStatusSchema = z
   .object({
     root: z.string(),
+    custom_root: z.boolean().default(false),
     database: z.string(),
     folders: z.array(z.string()),
     schema_version: int,
     has_provider: z.boolean(),
   })
-  .transform(({ schema_version, has_provider, ...rest }) => ({
+  .transform(({ schema_version, has_provider, custom_root, ...rest }) => ({
     ...rest,
+    customRoot: custom_root,
     schemaVersion: schema_version,
     hasProvider: has_provider,
   }));
