@@ -1,6 +1,7 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { VestraMark } from "@/renderer/components/app/vestra-mark";
+import { WindowControls } from "@/renderer/components/app/window-controls";
 import { getLang, setLang, t } from "@/renderer/lib/i18n";
 import {
   finishOnboarding,
@@ -16,6 +17,15 @@ export function Onboarding() {
   const [open, setOpen] = useState(() => !isOnboarded());
   const [name, setDraft] = useState(getName);
   const [theme, setThemeState] = useState<Theme>(getTheme);
+  // Selama dialog terbuka, app di belakangnya tidak bisa difokus atau diklik.
+  useEffect(() => {
+    const root = document.getElementById("root");
+    if (!open || !root) return;
+    root.inert = true;
+    return () => {
+      root.inert = false;
+    };
+  }, [open]);
   if (!open) return null;
 
   const done = (event: FormEvent) => {
@@ -28,6 +38,9 @@ export function Onboarding() {
 
   return createPortal(
     <div className="onb" role="dialog" aria-modal="true" aria-label="Welcome">
+      <div className="onb-bar" data-tauri-drag-region>
+        <WindowControls />
+      </div>
       <form className="onb-card" onSubmit={done}>
         <VestraMark className="ws-mark onb-mark" />
         <h1 className="h1">{t("Welcome to Vestra")}</h1>

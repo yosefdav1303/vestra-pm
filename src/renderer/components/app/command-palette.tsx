@@ -14,6 +14,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { navItems } from "@/renderer/app/nav";
 import { useSearch } from "@/renderer/hooks/use-search";
 import { t } from "@/renderer/lib/i18n";
+import { isOnboarded } from "@/renderer/lib/profile";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -73,6 +74,7 @@ export function CommandPalette() {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        if (!isOnboarded()) return;
         setOpen(!useUiStore.getState().commandOpen);
       }
     };
