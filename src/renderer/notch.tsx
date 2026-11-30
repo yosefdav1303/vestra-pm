@@ -416,14 +416,16 @@ function NotchApp() {
   }, [refetchTasks]);
 
   const wasExpanded = useRef(false);
+  const reminderAlert = useRef(false);
   useEffect(() => {
     if (expanded && !wasExpanded.current) {
       setPage(
-        alertRef.current
-          ? useFocusStore.getState().ended
+        // Pengingat jatuh tempo didahulukan dari pemberitahuan waktu habis.
+        reminderAlert.current
+          ? 6
+          : useFocusStore.getState().ended
             ? 2
-            : 6
-          : settings.defaultTab,
+            : settings.defaultTab,
       );
       void refetchTasks();
       void refetchNotes();
@@ -521,6 +523,7 @@ function NotchApp() {
   const alertRef = useRef(false);
   // Pemberitahuan waktu fokus habis juga menahan panel sampai ditanggapi.
   alertRef.current = alertId !== null || focus.ended !== null;
+  reminderAlert.current = alertId !== null;
   useEffect(() => {
     const check = () => {
       const now = Date.now();
