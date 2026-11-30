@@ -42,9 +42,10 @@ export function useUpdateNote() {
   return useMutation({
     mutationFn: ({ id, input }: { id: number; input: NoteInput }) =>
       updateNote(id, input),
-    onSuccess: (note) => {
+    // Tanpa toast: autosave berjalan terus saat mengetik, statusnya sudah
+    // tampil sebagai "Saved hh:mm" di editor.
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
-      toast.success(t('Note "{0}" updated', note.title));
     },
     onError: (error) => toast.error(error.message),
   });

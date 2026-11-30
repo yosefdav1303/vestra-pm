@@ -791,4 +791,5 @@ export const ID: Record<string, string> = {
   "due ": "jatuh tempo ",
   "Snooze {0}": "Tunda {0}",
   "+10 min": "+10 mnt",
+  "Note restored to Inbox": "Note dipulihkan ke Inbox",
 };

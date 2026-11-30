@@ -7,6 +7,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useDeleteNote,
@@ -100,15 +101,18 @@ export function ArchivePage() {
     if (row.kind === "task") return restoreTask.mutate(row.id);
     const note = (notes.data ?? []).find((item) => item.id === row.id);
     if (!note) return;
-    updateNote.mutate({
-      id: note.id,
-      input: {
-        title: note.title,
-        folder: "Inbox",
-        tags: note.tags,
-        body: note.body,
+    updateNote.mutate(
+      {
+        id: note.id,
+        input: {
+          title: note.title,
+          folder: "Inbox",
+          tags: note.tags,
+          body: note.body,
+        },
       },
-    });
+      { onSuccess: () => toast.success(t("Note restored to Inbox")) },
+    );
   };
   const remove = (row: Row) => {
     if (tab === "trash") purgeNote.mutate(row.id);

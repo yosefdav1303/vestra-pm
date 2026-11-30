@@ -755,7 +755,8 @@ export function BlockEditor({
                 ) : index === 0 && blocks.length === 1 && placeholder ? (
                   placeholder
                 ) : (
-                  t("Type to fill in…")
+                  // Baris kosong tetap kosong; petunjuk hanya di baris aktif.
+                  "\u00a0"
                 )}
               </button>
             )}
