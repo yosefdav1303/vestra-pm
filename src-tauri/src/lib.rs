@@ -667,7 +667,13 @@ fn safe_segment(value: &str, fallback: &str) -> String {
         .trim()
         .chars()
         .filter(|character| {
-            character.is_alphanumeric() || matches!(character, '-' | '_' | '.' | ' ' | '(' | ')')
+            // Semua huruf dan tanda diterima kecuali yang dilarang nama file
+            // Windows.
+            !character.is_control()
+                && !matches!(
+                    character,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+                )
         })
         .collect();
     let segment = segment.trim().trim_matches('.');
@@ -3163,6 +3169,9 @@ mod tests {
             "Files/資料/Müller"
         );
         assert_eq!(super::workspace_file_folder("../etc"), "Files");
+        assert_eq!(super::safe_segment("a:b*c?.txt", "x"), "abc.txt");
+        assert_eq!(super::safe_segment("कला", "x"), "कला");
+        assert_eq!(super::safe_segment(" .. ", "x"), "x");
     }
 
     #[test]
