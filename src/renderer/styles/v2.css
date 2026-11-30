@@ -2597,6 +2597,15 @@ html .stage {
   .asst.with-doc {
     grid-template-columns: 200px minmax(320px, 1fr) minmax(380px, 1.25fr);
   }
+  /* Jendela sempit: daftar chat disembunyikan supaya panel kanan tidak terpotong. */
+  @media (max-width: 1340px) {
+    .asst.with-doc {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    }
+    .asst.with-doc .asst-nav {
+      display: none;
+    }
+  }
   .asst-skills {
     display: flex;
     flex-direction: column;
