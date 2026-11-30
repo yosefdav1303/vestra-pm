@@ -355,8 +355,16 @@ export function TaskSheet({
               <Input
                 type="date"
                 value={draft.start}
-                max={draft.due || undefined}
-                onChange={(event) => edit({ start: event.target.value }, true)}
+                onChange={(event) => {
+                  // Mulai melewati tenggat: tenggat ikut mundur ke hari itu.
+                  const start = event.target.value;
+                  edit(
+                    draft.due && start > draft.due
+                      ? { start, due: start }
+                      : { start },
+                    true,
+                  );
+                }}
                 className="h-8 text-[11px]"
               />
             </div>
@@ -365,8 +373,13 @@ export function TaskSheet({
               <Input
                 type="date"
                 value={draft.due}
-                min={draft.start || undefined}
-                onChange={(event) => edit({ due: event.target.value }, true)}
+                onChange={(event) => {
+                  const due = event.target.value;
+                  edit(
+                    due && draft.start > due ? { due, start: due } : { due },
+                    true,
+                  );
+                }}
                 className={cn(
                   "h-8 text-[11px]",
                   task.dueDate !== null &&
