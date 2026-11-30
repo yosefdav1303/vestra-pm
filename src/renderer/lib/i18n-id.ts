@@ -1113,9 +1113,9 @@ export const ID: Record<string, string> = {
   "Choose a time later today for the reminder.":
     "Pilih jam yang masih akan datang hari ini untuk pengingat.",
   "Layout:": "Tata letak:",
-  "Tasks without a date ·": "Task tanpa tanggal ·",
-  "These are not on the selected date. Drag one onto a date, or click it to schedule it on {0}.":
-    "Ini bukan isi tanggal yang dipilih. Seret ke sebuah tanggal, atau klik untuk menjadwalkannya pada {0}.",
+  "Tasks without a due date ·": "Task tanpa tenggat ·",
+  "These are not due on the selected date. Drag one onto a date, or click it to make it due on {0}.":
+    "Task ini tidak jatuh tempo pada tanggal yang dipilih. Seret ke sebuah tanggal, atau klik untuk menjadikan tenggatnya {0}.",
   "No dates yet. Give a task a start or due date to see it on the timeline.":
     "Belum ada tanggal. Beri task tanggal mulai atau tenggat supaya muncul di timeline.",
   "{0} tasks without dates are not shown.":

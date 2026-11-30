@@ -49,7 +49,14 @@ export function TodayPage() {
   const createTask = useCreateTask();
   const navigate = useNavigate();
   const focus = useFocusStore();
-  const now = useFocusTicker();
+  // Dipanggil supaya halaman ikut berdetak selama sesi fokus berjalan.
+  useFocusTicker();
+  // Garis "sekarang" mengikuti jam, juga saat tidak ada sesi fokus.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [openId, setOpenId] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");

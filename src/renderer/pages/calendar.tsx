@@ -649,11 +649,11 @@ export function CalendarPage() {
         </div>
         <div className="cal-nodate">
           <div className="eyebrow">
-            {t("Tasks without a date ·")} {unscheduled.length}
+            {t("Tasks without a due date ·")} {unscheduled.length}
           </div>
           <p className="note" style={{ margin: "4px 0 8px" }}>
             {t(
-              "These are not on the selected date. Drag one onto a date, or click it to schedule it on {0}.",
+              "These are not due on the selected date. Drag one onto a date, or click it to make it due on {0}.",
               selectedLabel,
             )}
           </p>
