@@ -936,18 +936,22 @@ export function CanvasPage() {
     setLinkDrag({ fromId: item.id, ...toWorld(event.clientX, event.clientY) });
     const move = (ev: PointerEvent) =>
       setLinkDrag({ fromId: item.id, ...toWorld(ev.clientX, ev.clientY) });
-    const stop = (ev: PointerEvent) => {
+    const stop = (ev: PointerEvent | KeyboardEvent) => {
+      if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", stop);
       window.removeEventListener("pointercancel", stop);
+      window.removeEventListener("keydown", stop, true);
       setLinkDrag(null);
-      if (ev.type !== "pointerup") return;
-      const target = document
+      if (!(ev instanceof PointerEvent) || ev.type !== "pointerup") return;
+      // Hanya benda teratas di bawah kursor; lapisan garis SVG dilewati.
+      const top = document
         .elementsFromPoint(ev.clientX, ev.clientY)
-        .map((el) => el.closest<HTMLElement>("[data-canvas-item]"))
-        .map((el) => (el ? nodeById.get(Number(el.dataset.canvasItem)) : null))
-        .find((hit) => hit && hit.id !== item.id && LINKABLE.has(hit.kind));
-      if (!target) return;
+        .find((el) => !(el instanceof SVGElement));
+      const hit = top?.closest<HTMLElement>("[data-canvas-item]");
+      const target = hit ? nodeById.get(Number(hit.dataset.canvasItem)) : null;
+      if (!target || target.id === item.id || !LINKABLE.has(target.kind))
+        return;
       const exists = connectors.some(
         (link) =>
           (link.fromId === item.id && link.toId === target.id) ||
@@ -969,6 +973,7 @@ export function CanvasPage() {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
     window.addEventListener("pointercancel", stop);
+    window.addEventListener("keydown", stop, true);
   };
 
   const selectedItem =
