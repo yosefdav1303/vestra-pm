@@ -597,6 +597,7 @@ export const ID: Record<string, string> = {
   "All data is stored locally in this folder.":
     "Semua data tersimpan lokal di folder ini.",
   "SQLite schema": "Skema SQLite",
+  "AI provider": "Penyedia AI",
   "AI provider saved": "Provider AI tersimpan",
   "Open folder": "Buka folder",
   "Open Exports": "Buka Exports",

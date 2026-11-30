@@ -96,7 +96,7 @@ const NAV: Array<{
     items: [
       ["workspace", "Workspace", Database],
       ["backup", "Backup & restore", HardDriveDownload],
-      ["provider", "AI provider", Sparkles],
+      ["provider", t("AI provider"), Sparkles],
     ],
   },
   {
@@ -906,7 +906,7 @@ export function SettingsPage() {
           {section === "provider" ? (
             <>
               <h1 className="h1" style={{ fontSize: 22 }}>
-                AI provider
+                {t("AI provider")}
               </h1>
               <p className="mut" style={{ margin: "4px 0 14px" }}>
                 {t(
