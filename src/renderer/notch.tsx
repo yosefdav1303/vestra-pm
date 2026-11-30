@@ -418,7 +418,13 @@ function NotchApp() {
   const wasExpanded = useRef(false);
   useEffect(() => {
     if (expanded && !wasExpanded.current) {
-      setPage(alertRef.current ? 6 : settings.defaultTab);
+      setPage(
+        alertRef.current
+          ? useFocusStore.getState().ended
+            ? 2
+            : 6
+          : settings.defaultTab,
+      );
       void refetchTasks();
       void refetchNotes();
     }
@@ -513,7 +519,8 @@ function NotchApp() {
   // Pengingat yang peringatannya sudah ditutup lewat tombol tutup panel.
   const dismissed = useRef<Set<number>>(new Set());
   const alertRef = useRef(false);
-  alertRef.current = alertId !== null;
+  // Pemberitahuan waktu fokus habis juga menahan panel sampai ditanggapi.
+  alertRef.current = alertId !== null || focus.ended !== null;
   useEffect(() => {
     const check = () => {
       const now = Date.now();
@@ -1109,6 +1116,7 @@ function NotchApp() {
                 onClick={() => {
                   for (const id of alerted.current) dismissed.current.add(id);
                   setAlertId(null);
+                  focus.dismissEnded();
                   setExpanded(false);
                 }}
               >
