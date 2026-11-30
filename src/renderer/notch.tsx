@@ -347,6 +347,29 @@ function NotchApp() {
     }, 150);
     return () => window.clearInterval(timer);
   }, [dodged, pillWidth, gap]);
+  // Elemen yang dihapus tepat di bawah kursor (mis. tombol Done) bisa menelan
+  // mouseleave, jadi panel terbuka juga memeriksa posisi kursor sebenarnya.
+  useEffect(() => {
+    if (!expanded) return;
+    const timer = window.setInterval(() => {
+      cursorPosition()
+        .then((cursor) => {
+          const scale = window.devicePixelRatio || 1;
+          const x = cursor.x / scale - window.screenX;
+          const y = cursor.y / scale - window.screenY;
+          const outside =
+            x < -DODGE_MARGIN ||
+            x > window.innerWidth + DODGE_MARGIN ||
+            y > window.innerHeight + DODGE_MARGIN;
+          if (outside) {
+            setHovered(false);
+            setExpanded(false);
+          }
+        })
+        .catch(() => undefined);
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [expanded]);
   useEffect(() => {
     if (settings.behavior !== "dodge") setDodged(false);
   }, [settings.behavior]);
