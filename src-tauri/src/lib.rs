@@ -2423,7 +2423,7 @@ pub fn run() {
 /// Jendela utama dibuka di tengah layar dan diperkecil kalau layarnya lebih
 /// kecil dari ukuran bawaan, supaya tidak ada bagian yang keluar layar.
 fn fit_and_center(window: &tauri::WebviewWindow) -> tauri::Result<()> {
-    use tauri::{PhysicalPosition, PhysicalSize};
+    use tauri::PhysicalSize;
 
     let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) else {
         return window.center();
@@ -2435,10 +2435,7 @@ fn fit_and_center(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     if width != size.width || height != size.height {
         window.set_size(PhysicalSize::new(width, height))?;
     }
-    window.set_position(PhysicalPosition::new(
-        area.position.x + (area.size.width.saturating_sub(width) / 2) as i32,
-        area.position.y + (area.size.height.saturating_sub(height) / 2) as i32,
-    ))
+    window.center()
 }
 
 /// Notch bergaya Dynamic Island: jendela transparan tanpa dekorasi di tengah atas.

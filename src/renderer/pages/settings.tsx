@@ -236,6 +236,16 @@ export function SettingsPage() {
     }
   };
 
+  // Membuka bagian Updates langsung memeriksa sekali, supaya tombol
+  // "Update now" muncul tanpa klik tambahan.
+  const checkedOnOpen = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once when the section opens
+  useEffect(() => {
+    if (section !== "updates" || checkedOnOpen.current) return;
+    checkedOnOpen.current = true;
+    void lookForUpdate();
+  }, [section]);
+
   // Halaman Notes sudah menyimpan ketikan saat ditinggalkan, jadi di sini
   // aman menutup aplikasi untuk installer.
   const installUpdate = async () => {
