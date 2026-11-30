@@ -372,7 +372,9 @@ export function BlockEditor({
       setSlashIndex(0);
       // Dekat tepi bawah jendela, menu dibuka ke atas agar tidak terpotong.
       const box = inputRefs.current.get(index)?.getBoundingClientRect();
-      setSlashUp(box ? window.innerHeight - box.bottom < 340 : false);
+      // Ke atas hanya kalau di bawah sempit dan di atas memang lebih lega.
+      const below = box ? window.innerHeight - box.bottom : 340;
+      setSlashUp(box ? below < 340 && box.top > below : false);
     } else {
       setSlashQuery(null);
     }
@@ -965,6 +967,12 @@ export function BlockEditor({
                           applySlash(index, item);
                         }}
                         onMouseEnter={() => setSlashIndex(itemIndex)}
+                        ref={
+                          itemIndex === slashIndex
+                            ? (node) =>
+                                node?.scrollIntoView({ block: "nearest" })
+                            : undefined
+                        }
                         className={cn("mi", itemIndex === slashIndex && "on")}
                       >
                         <span className="pg-ic">{item.icon}</span>
