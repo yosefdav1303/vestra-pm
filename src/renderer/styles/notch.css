@@ -693,6 +693,64 @@ textarea.np-area {
   color: oklch(1 0 0 / 75%);
 }
 
+.np-wx-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.np .np-wx-edit {
+  flex: none;
+  padding: 4px;
+  border-radius: 6px;
+  color: oklch(1 0 0 / 55%);
+}
+.np .np-wx-edit:hover {
+  color: #fff;
+  background: oklch(1 0 0 / 8%);
+}
+.np .np-wx-edit svg {
+  width: 13px;
+  height: 13px;
+}
+.np-wx-hours {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.np-wx-hours > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 0;
+  border-radius: 8px;
+  background: oklch(1 0 0 / 4%);
+  font-variant-numeric: tabular-nums;
+}
+.np-wx-hours span {
+  font-size: 9.5px;
+  color: oklch(1 0 0 / 50%);
+}
+.np .np-wx-hours svg {
+  width: 15px;
+  height: 15px;
+  color: #fff;
+}
+.np-wx-hours b {
+  font-size: 11.5px;
+  color: #fff;
+}
+.np-wx-hours small {
+  font-size: 9.5px;
+  color: oklch(0.75 0.12 240);
+}
+.np-wx-err {
+  font-size: 11px;
+  color: var(--red);
+  padding: 0 2px;
+}
+
 /* Animasi volume dan kecerahan */
 .np-level {
   display: flex;

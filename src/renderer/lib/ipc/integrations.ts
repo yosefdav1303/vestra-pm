@@ -110,6 +110,16 @@ export const weatherSchema = z.object({
   is_day: z.boolean(),
   high: z.number().nullable(),
   low: z.number().nullable(),
+  rain_chance: z.number().nullable(),
+  hours: z.array(
+    z.object({
+      hour: z.number(),
+      temperature: z.number(),
+      code: z.number(),
+      is_day: z.boolean(),
+      rain_chance: z.number().nullable(),
+    }),
+  ),
 });
 export type Weather = z.infer<typeof weatherSchema>;
 

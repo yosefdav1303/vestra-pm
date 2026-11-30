@@ -1000,9 +1000,12 @@ export const ID: Record<string, string> = {
   "H {0}° L {1}°": "T {0}° R {1}°",
   "Humidity {0}%": "Lembap {0}%",
   "Loading weather…": "Memuat cuaca…",
-  "City not found, try another": "Kota tidak ditemukan, coba yang lain",
-  "Weather unavailable, check the connection":
-    "Cuaca tidak tersedia, periksa koneksi",
+  "Rain {0}%": "Hujan {0}%",
+  "Change city": "Ganti kota",
+  '"{0}" was not found. Try the nearest city, e.g. Jakarta.':
+    '"{0}" tidak ditemukan. Coba kota terdekat, mis. Jakarta.',
+  "Could not load the weather. Check the internet connection, then press Save again.":
+    "Cuaca gagal dimuat. Periksa koneksi internet, lalu tekan Simpan lagi.",
   "Your city for weather, e.g. Jakarta": "Kotamu untuk cuaca, mis. Jakarta",
   Volume: "Volume",
   Brightness: "Kecerahan",

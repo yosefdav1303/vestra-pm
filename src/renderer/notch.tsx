@@ -26,6 +26,7 @@ import {
   Moon,
   Music4,
   Pause,
+  Pencil,
   Play,
   Plug,
   Plus,
@@ -271,11 +272,14 @@ function NotchApp() {
     "off" | "loading" | "ok" | "missing" | "error"
   >("off");
   const [cityDraft, setCityDraft] = useState("");
+  const [cityEdit, setCityEdit] = useState(false);
+  const [weatherTry, setWeatherTry] = useState(0);
   const city = settings.weatherCity;
   // Kota dihapus di Settings: kolom isian di sini ikut kosong.
   useEffect(() => {
-    if (!city) setCityDraft("");
+    setCityDraft(city);
   }, [city]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: weatherTry memicu ambil ulang untuk kota yang sama
   useEffect(() => {
     if (!city) {
       setWeather(null);
@@ -303,7 +307,7 @@ function NotchApp() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [city]);
+  }, [city, weatherTry]);
 
   // Volume atau kecerahan berubah: tampilkan animasinya sebentar di Notch.
   const [hud, setHud] = useState<LevelHud | null>(null);
@@ -881,6 +885,9 @@ function NotchApp() {
   const WeatherIcon = look ? WEATHER_ICONS[look.icon] : null;
   const saveCity = () => {
     const next = { ...settings, weatherCity: cityDraft.trim() };
+    setCityEdit(false);
+    // Kota yang sama disimpan lagi (mis. setelah gagal): coba ambil ulang.
+    setWeatherTry((value) => value + 1);
     setSettings(next);
     try {
       saveNotchSettings(next);
@@ -889,53 +896,104 @@ function NotchApp() {
     }
   };
   const weatherView =
-    weather && look && WeatherIcon ? (
-      <div className="np-wx" data-wx={look.icon}>
-        <span className="np-wx-ic">
-          <WeatherIcon />
-        </span>
-        <b>{Math.round(weather.temperature)}°</b>
-        <div className="grow">
-          <span className="trunc">
-            {look.label} · {weather.city}
+    weather && look && WeatherIcon && !cityEdit ? (
+      <div className="np-wx-card" data-wx={look.icon}>
+        <div className="np-wx">
+          <span className="np-wx-ic">
+            <WeatherIcon />
           </span>
-          <small className="trunc">
-            {t("Feels {0}°", Math.round(weather.feels_like))}
-            {weather.high !== null && weather.low !== null
-              ? ` · ${t("H {0}° L {1}°", Math.round(weather.high), Math.round(weather.low))}`
-              : ""}
-            {` · ${t("Humidity {0}%", Math.round(weather.humidity))}`}
-          </small>
+          <b>{Math.round(weather.temperature)}°</b>
+          <div className="grow">
+            <span className="trunc">
+              {look.label} · {weather.city}
+            </span>
+            <small className="trunc">
+              {t("Feels {0}°", Math.round(weather.feels_like))}
+              {weather.high !== null && weather.low !== null
+                ? ` · ${t("H {0}° L {1}°", Math.round(weather.high), Math.round(weather.low))}`
+                : ""}
+              {weather.rain_chance !== null
+                ? ` · ${t("Rain {0}%", Math.round(weather.rain_chance))}`
+                : ""}
+              {` · ${t("Humidity {0}%", Math.round(weather.humidity))}`}
+            </small>
+          </div>
+          <button
+            type="button"
+            className="np-wx-edit"
+            title={t("Change city")}
+            aria-label={t("Change city")}
+            onClick={() => {
+              setCityDraft(city);
+              setCityEdit(true);
+            }}
+          >
+            <Pencil />
+          </button>
         </div>
+        {weather.hours.length > 0 ? (
+          <div className="np-wx-hours">
+            {weather.hours.map((hour) => {
+              const hourLook = weatherLook(hour.code, hour.is_day);
+              const HourIcon = WEATHER_ICONS[hourLook.icon];
+              return (
+                <div key={hour.hour} title={hourLook.label}>
+                  <span>{String(hour.hour).padStart(2, "0")}:00</span>
+                  <HourIcon />
+                  <b>{Math.round(hour.temperature)}°</b>
+                  <small>
+                    {hour.rain_chance !== null
+                      ? `${Math.round(hour.rain_chance)}%`
+                      : "–"}
+                  </small>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
-    ) : weatherState === "loading" ? (
+    ) : weatherState === "loading" && !cityEdit ? (
       <div className="np-wx sm2">{t("Loading weather…")}</div>
     ) : (
-      <form
-        className="np-wx np-wx-set"
-        onSubmit={(event) => {
-          event.preventDefault();
-          saveCity();
-        }}
-      >
-        <CloudSun />
-        <input
-          aria-label={t("Weather city")}
-          placeholder={
-            weatherState === "missing"
-              ? t("City not found, try another")
-              : weatherState === "error"
-                ? t("Weather unavailable, check the connection")
-                : t("Your city for weather, e.g. Jakarta")
-          }
-          maxLength={60}
-          value={cityDraft}
-          onChange={(event) => setCityDraft(event.target.value)}
-        />
-        <button type="submit" disabled={!cityDraft.trim()}>
-          {t("Save")}
-        </button>
-      </form>
+      <div className="np-wx-card">
+        <form
+          className="np-wx np-wx-set"
+          onSubmit={(event) => {
+            event.preventDefault();
+            saveCity();
+          }}
+        >
+          <CloudSun />
+          <input
+            aria-label={t("Weather city")}
+            placeholder={t("Your city for weather, e.g. Jakarta")}
+            maxLength={60}
+            value={cityDraft}
+            onChange={(event) => setCityDraft(event.target.value)}
+          />
+          <button type="submit" disabled={!cityDraft.trim()}>
+            {t("Save")}
+          </button>
+          {cityEdit ? (
+            <button type="button" onClick={() => setCityEdit(false)}>
+              {t("Cancel")}
+            </button>
+          ) : null}
+        </form>
+        {!cityEdit &&
+        (weatherState === "missing" || weatherState === "error") ? (
+          <p className="np-wx-err" role="alert">
+            {weatherState === "missing"
+              ? t(
+                  '"{0}" was not found. Try the nearest city, e.g. Jakarta.',
+                  city,
+                )
+              : t(
+                  "Could not load the weather. Check the internet connection, then press Save again.",
+                )}
+          </p>
+        ) : null}
+      </div>
     );
   const HudIcon = !hud
     ? null
