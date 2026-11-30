@@ -676,6 +676,45 @@ fn city_candidates(city: &str) -> Vec<String> {
     names
 }
 
+/// Hasil pencarian yang paling cocok dengan nama yang diketik.
+///
+/// Kata yang dibuang dari nama (mis. "Ontario" pada "London Ontario") dipakai
+/// untuk memilih hasil yang wilayah atau negaranya cocok; tanpa kecocokan,
+/// hasil pertama (kota terbesar) yang dipakai.
+fn best_place<'a>(
+    city: &str,
+    searched: &str,
+    results: &'a [serde_json::Value],
+) -> Option<&'a serde_json::Value> {
+    let searched: Vec<String> = searched
+        .split_whitespace()
+        .map(|word| word.to_lowercase())
+        .collect();
+    let extra: Vec<String> = city
+        .split_whitespace()
+        .map(|word| word.trim_matches(',').to_lowercase())
+        .filter(|word| !word.is_empty() && !searched.contains(word))
+        .collect();
+    results
+        .iter()
+        .find(|place| {
+            ["admin1", "admin2", "country", "country_code"]
+                .iter()
+                .any(|key| {
+                    place
+                        .get(key)
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|value| {
+                            let value = value.to_lowercase();
+                            extra
+                                .iter()
+                                .any(|word| value.split_whitespace().any(|part| part == word))
+                        })
+                })
+        })
+        .or_else(|| results.first())
+}
+
 fn weather_from(
     city: &str,
     place: &serde_json::Value,
@@ -703,7 +742,12 @@ fn weather_from(
             .and_then(|hourly| hourly.get(key))
             .and_then(|list| list.get(index))
     };
-    // Indeks 0 adalah jam yang sedang berjalan.
+    // Indeks 0 adalah jam yang sedang berjalan. Peluang hujan Open-Meteo
+    // berlaku untuk satu jam SEBELUM cap waktunya, jadi peluang sebuah jam
+    // dibaca dari entri berikutnya.
+    let rain = |index: usize| {
+        hourly("precipitation_probability", index + 1).and_then(|value| value.as_f64())
+    };
     let hours = (1..=5)
         .filter_map(|index| {
             let time = hourly("time", index)?.as_str()?;
@@ -712,8 +756,7 @@ fn weather_from(
                 temperature: hourly("temperature_2m", index)?.as_f64()?,
                 code: hourly("weather_code", index)?.as_i64()?,
                 is_day: hourly("is_day", index).and_then(|value| value.as_i64()) != Some(0),
-                rain_chance: hourly("precipitation_probability", index)
-                    .and_then(|value| value.as_f64()),
+                rain_chance: rain(index),
             })
         })
         .collect();
@@ -734,7 +777,7 @@ fn weather_from(
         is_day: current.get("is_day").and_then(|value| value.as_i64()) != Some(0),
         high: daily("temperature_2m_max"),
         low: daily("temperature_2m_min"),
-        rain_chance: hourly("precipitation_probability", 0).and_then(|value| value.as_f64()),
+        rain_chance: rain(0),
         hours,
     })
 }
@@ -768,11 +811,16 @@ pub async fn fetch_weather(city: String) -> Result<Option<Weather>, String> {
     let mut found = None;
     for (index, name) in city_candidates(city).into_iter().enumerate() {
         let places = json(format!(
-            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language=en&format=json",
+            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language=en&format=json",
             percent_encode(&name)
         ))
         .await?;
-        if let Some(place) = places.get("results").and_then(|list| list.get(0)) {
+        let results = places
+            .get("results")
+            .and_then(|list| list.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if let Some(place) = best_place(city, &name, &results) {
             found = Some((index, place.clone()));
             break;
         }
@@ -790,7 +838,7 @@ pub async fn fetch_weather(city: String) -> Result<Option<Weather>, String> {
     let forecast = json(format!(
         "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}\
          &current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m\
-         &hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=6\
+         &hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=7\
          &daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
     ))
     .await?;
@@ -799,7 +847,21 @@ pub async fn fetch_weather(city: String) -> Result<Option<Weather>, String> {
 
 #[cfg(test)]
 mod weather_tests {
-    use super::{city_candidates, weather_from};
+    use super::{best_place, city_candidates, weather_from};
+
+    #[test]
+    fn dropped_words_pick_the_matching_region() {
+        let results = [
+            serde_json::json!({"name": "London", "admin1": "England", "country": "United Kingdom"}),
+            serde_json::json!({"name": "London", "admin1": "Ontario", "country": "Canada"}),
+        ];
+        let pick = |city: &str| best_place(city, "London", &results).unwrap()["admin1"].clone();
+        assert_eq!(pick("London Ontario"), "Ontario");
+        assert_eq!(pick("London, Canada"), "Ontario");
+        assert_eq!(pick("London Selatan"), "England");
+        assert_eq!(pick("London"), "England");
+        assert!(best_place("X", "X", &[]).is_none());
+    }
 
     #[test]
     fn district_names_fall_back_to_the_city() {
@@ -829,11 +891,12 @@ mod weather_tests {
         });
         let weather = weather_from("Jakarta Selatan", &place, &forecast).expect("weather");
         assert_eq!(weather.city, "Jakarta Selatan");
-        assert_eq!(weather.rain_chance, Some(49.0));
+        assert_eq!(weather.rain_chance, Some(53.0));
         assert_eq!(weather.hours.len(), 2);
         assert_eq!(weather.hours[0].hour, 23);
         assert_eq!(weather.hours[1].hour, 0);
         assert_eq!(weather.hours[1].code, 61);
+        assert_eq!(weather.hours[0].rain_chance, None);
         assert_eq!(weather.hours[1].rain_chance, None);
     }
 
