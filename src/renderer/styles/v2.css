@@ -1849,6 +1849,78 @@ html .stage {
   border-radius: 0;
 }
 
+.doc-body .be-code {
+  position: relative;
+  margin: 0 0 0 22px;
+  padding: 0 12px;
+  border-radius: 0;
+  background: var(--sec);
+}
+.doc-body .be-code > button[aria-label] {
+  margin-left: -34px;
+  margin-right: 12px;
+}
+.doc-body .be-code-first {
+  margin-top: 6px;
+  padding-top: 22px;
+  border-radius: 10px 10px 0 0;
+}
+.doc-body .be-code-last {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-radius: 0 0 10px 10px;
+}
+.doc-body .be-code-first.be-code-last {
+  border-radius: 10px;
+}
+.doc-body .be-mono {
+  font-family:
+    "JetBrains Mono", "Cascadia Code", Consolas, "SF Mono", ui-monospace,
+    monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+  tab-size: 2;
+}
+.be-lang {
+  position: absolute;
+  top: 5px;
+  right: 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mut);
+  pointer-events: none;
+}
+.doc-body.font-serif .be-t,
+.doc-body.font-serif .be-h1,
+.doc-body.font-serif .be-h2,
+.doc-body.font-serif .be-h3 {
+  font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+}
+.doc-body.font-mono .be-t,
+.doc-body.font-mono .be-h1,
+.doc-body.font-mono .be-h2,
+.doc-body.font-mono .be-h3 {
+  font-family:
+    "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+}
+.doc-body.font-mono .be-t {
+  font-size: 13px;
+}
+.font-pick {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--bd);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--mut);
+  font: inherit;
+  font-size: 12px;
+  color-scheme: inherit;
+}
 .doc-body .be-quote {
   padding: 8px 12px;
   border-radius: 10px;

@@ -125,6 +125,13 @@ export function NotesPage() {
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const [font, setFont] = useState(() => {
+    try {
+      return localStorage.getItem("vestra.notes.font") ?? "default";
+    } catch {
+      return "default";
+    }
+  });
 
   const [term, setTerm] = useState("");
   const [folder, setFolder] = useState("all");
@@ -712,6 +719,24 @@ export function NotesPage() {
       />
       <TopActions>
         <span className="note">{status}</span>
+        <select
+          className="font-pick"
+          aria-label={t("Font")}
+          title={t("Font for notes")}
+          value={font}
+          onChange={(event) => {
+            setFont(event.target.value);
+            try {
+              localStorage.setItem("vestra.notes.font", event.target.value);
+            } catch {
+              // Pilihan tetap berlaku untuk sesi ini.
+            }
+          }}
+        >
+          <option value="default">{t("Default font")}</option>
+          <option value="serif">Serif</option>
+          <option value="mono">Mono</option>
+        </select>
         {draft.id ? (
           <>
             <button
@@ -954,7 +979,7 @@ export function NotesPage() {
               edit({ ...draft, body });
             }}
             placeholder={t("Write context, a decision, or an observation…")}
-            className="doc-body"
+            className={`doc-body font-${font}`}
             onOpenLink={openLinkedNote}
           />
         </div>

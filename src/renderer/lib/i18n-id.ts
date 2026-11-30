@@ -963,4 +963,12 @@ export const ID: Record<string, string> = {
   "Everything stays on this computer. No account needed.":
     "Semua data tersimpan di komputer ini. Tidak perlu akun.",
   "Shown in the greeting on Home.": "Tampil di sapaan pada Home.",
+  "Program code or a query": "Kode program atau query",
+  Font: "Font",
+  "Font for notes": "Font untuk notes",
+  "Default font": "Font bawaan",
+  "Start with Windows": "Jalan saat Windows menyala",
+  "After sign-in Vestra runs in the background and only the Notch appears.":
+    "Setelah login, Vestra jalan di latar belakang dan hanya Notch yang muncul.",
+  "Start Vestra when Windows starts": "Jalankan Vestra saat Windows menyala",
 };

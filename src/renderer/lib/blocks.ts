@@ -6,6 +6,7 @@ export type BlockType =
   | "todo"
   | "bullet"
   | "quote"
+  | "code"
   | "divider";
 
 export interface Block {
@@ -21,6 +22,8 @@ const PREFIX: Record<Exclude<BlockType, "text" | "divider">, string> = {
   todo: "- [ ] ",
   bullet: "- ",
   quote: "> ",
+  // Satu baris kode per blok; spasi di depan (indentasi) ikut tersimpan.
+  code: "``` ",
 };
 
 export function lineFor(block: Block): string {
@@ -52,6 +55,9 @@ export function parseLine(rawLine: string): Block {
   }
   if (line.startsWith("- ")) return { type: "bullet", text: line.slice(2) };
   if (line.startsWith("> ")) return { type: "quote", text: line.slice(2) };
+  if (line.startsWith("``` ")) return { type: "code", text: line.slice(4) };
+  // Baris kode kosong yang spasi ujungnya terpangkas.
+  if (line === "```") return { type: "code", text: "" };
   return { type: "text", text: line };
 }
 
@@ -78,6 +84,7 @@ export function detectShortcut(
     if (text.startsWith("## ")) return { type: "h2", text: text.slice(3) };
     if (text.startsWith("# ")) return { type: "h1", text: text.slice(2) };
     if (text.startsWith("> ")) return { type: "quote", text: text.slice(2) };
+    if (text.startsWith("``` ")) return { type: "code", text: text.slice(4) };
   }
   // Toleran indentasi seperti parseLine — tempelkan todo menjorok tetap
   // dikenali sebagai checkbox, bukan teks polos.
@@ -139,4 +146,45 @@ export function extractLinks(body: string): string[] {
     if (target) links.add(target);
   }
   return [...links];
+}
+
+const SQL =
+  /\b(select\s.+\sfrom|insert\s+into|update\s+\w+\s+set|delete\s+from|create\s+(table|index|view)|alter\s+table|drop\s+table|group\s+by|order\s+by|inner\s+join|left\s+join|where\s)/i;
+
+/** Tebakan bahasa sebuah blok kode, untuk label di editor. */
+export function detectLanguage(code: string): string {
+  const text = code.trim();
+  if (!text) return "Code";
+  if (/^[[{][\s\S]*[\]}]$/.test(text) && /"\s*:/.test(text)) return "JSON";
+  if (SQL.test(text)) return "SQL";
+  if (
+    /^\s*<(!doctype|html|div|span|p|a|ul|section|script|style)\b/im.test(text)
+  )
+    return "HTML";
+  if (
+    /^\s*(\$ |sudo |npm |bun |git |cd |ls |curl |pip |docker |cargo )/m.test(
+      text,
+    )
+  )
+    return "Shell";
+  if (
+    /^\s*(def \w+\(|import \w+$|from \w[\w.]* import |print\(|elif |class \w+.*:$)/m.test(
+      text,
+    )
+  )
+    return "Python";
+  if (/\b(fn \w+\(|let mut |impl |pub fn |println!)/.test(text)) return "Rust";
+  if (
+    /\b(public|private) (static )?(class|void|int|String)\b|System\.out\./.test(
+      text,
+    )
+  )
+    return "Java";
+  if (
+    /\b(const|let|var) \w+\s*=|=>|function \w*\(|console\.log\(|import .+ from ['"]/.test(
+      text,
+    )
+  )
+    return "JavaScript";
+  return "Code";
 }

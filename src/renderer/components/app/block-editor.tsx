@@ -1,5 +1,6 @@
 import {
   Check,
+  Code2,
   Copy,
   GripVertical,
   Heading1,
@@ -17,6 +18,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Block,
   type BlockType,
+  detectLanguage,
   detectShortcut,
   parseBlocks,
   parseInline,
@@ -41,6 +43,7 @@ const textSize: Record<BlockType, string> = {
   todo: "be-t",
   bullet: "be-t",
   quote: "be-t",
+  code: "be-t be-mono",
   text: "be-t",
   divider: "be-t",
 };
@@ -104,6 +107,13 @@ const SLASH_ITEMS: SlashItem[] = [
     icon: <Quote className="size-4" />,
   },
   {
+    type: "code",
+    label: "Code",
+    hint: t("Program code or a query"),
+    keywords: "code kode sql query program script mono",
+    icon: <Code2 className="size-4" />,
+  },
+  {
     type: "divider",
     label: "Divider",
     hint: t("Dividing line"),
@@ -120,8 +130,21 @@ const TURN_INTO_TYPES: BlockType[] = [
   "todo",
   "bullet",
   "quote",
+  "code",
   "divider",
 ];
+
+/** Bahasa ditebak dari seluruh rangkaian baris kode yang berurutan. */
+function codeLanguage(blocks: Block[], start: number): string {
+  let end = start;
+  while (blocks[end + 1]?.type === "code") end += 1;
+  return detectLanguage(
+    blocks
+      .slice(start, end + 1)
+      .map((block) => block.text)
+      .join("\n"),
+  );
+}
 
 function labelFor(type: BlockType): string {
   return SLASH_ITEMS.find((item) => item.type === type)?.label ?? t("Text");
@@ -390,7 +413,10 @@ export function BlockEditor({
   const insertAfter = (index: number) => {
     const next = applyEdit(index, editText);
     const current = next[index];
-    const isList = current?.type === "bullet" || current?.type === "todo";
+    const isList =
+      current?.type === "bullet" ||
+      current?.type === "todo" ||
+      current?.type === "code";
     // Enter di butir kosong keluar dari daftar: butir itu jadi teks biasa.
     if (isList && current.text === "") {
       next[index] = { type: "text", text: "" };
@@ -398,18 +424,24 @@ export function BlockEditor({
       setSlashQuery(null);
       return;
     }
+    // Baris kode baru mewarisi indentasi baris sebelumnya.
+    const indent =
+      current?.type === "code" ? (/^\s*/.exec(current.text)?.[0] ?? "") : "";
     // Daftar berlanjut ke baris berikutnya dengan jenis yang sama.
     next.splice(
       index + 1,
       0,
       current?.type === "todo"
         ? { type: "todo", text: "", checked: false }
-        : { type: isList ? "bullet" : "text", text: "" },
+        : current?.type === "code"
+          ? { type: "code", text: indent }
+          : { type: isList ? "bullet" : "text", text: "" },
     );
     commit(next);
     setSlashQuery(null);
+    caretTarget.current = indent.length;
     setEditing(index + 1);
-    setEditText("");
+    setEditText(indent);
   };
 
   const removeAt = (index: number) => {
@@ -522,6 +554,13 @@ export function BlockEditor({
               block.type === "h1" && "mt-2",
               (block.type === "h2" || block.type === "h3") && "mt-1.5",
               block.type === "quote" && "be-quote",
+              block.type === "code" && "be-code",
+              block.type === "code" &&
+                blocks[index - 1]?.type !== "code" &&
+                "be-code-first",
+              block.type === "code" &&
+                blocks[index + 1]?.type !== "code" &&
+                "be-code-last",
               dropTarget === index &&
                 "before:absolute before:inset-x-0 before:-top-0.5 before:h-0.5 before:rounded before:bg-amber-400 before:content-['']",
             )}
@@ -594,6 +633,11 @@ export function BlockEditor({
               </div>
             ) : null}
 
+            {block.type === "code" && blocks[index - 1]?.type !== "code" ? (
+              <span className="be-lang" aria-hidden>
+                {codeLanguage(blocks, index)}
+              </span>
+            ) : null}
             {block.type === "todo" ? (
               <button
                 type="button"
@@ -650,12 +694,18 @@ export function BlockEditor({
                     // yang sudah di-strip — prefix markdown baris terakhir
                     // (## / - [ ]) hilang permanen.
                     const rawLines = lines.slice(1);
+                    // Di dalam blok kode, tempelan tetap kode apa adanya
+                    // (tanpa menafsirkan "# " atau "- " sebagai markdown).
+                    const asBlock = (line: string): Block =>
+                      next[index]?.type === "code"
+                        ? { type: "code", text: line.replace(/\r$/, "") }
+                        : parseLine(line);
                     const inserted: Block[] = rawLines
                       .slice(0, -1)
-                      .map((line) => parseLine(line));
+                      .map((line) => asBlock(line));
                     if (rawLines.length > 0) {
                       inserted.push(
-                        parseLine(rawLines[rawLines.length - 1] + after),
+                        asBlock(rawLines[rawLines.length - 1] + after),
                       );
                     }
                     // Paste berakhir divider → tambahkan blok teks lanjutan,
@@ -729,6 +779,19 @@ export function BlockEditor({
                       setEditText(text);
                       return;
                     }
+                    if (event.key === "Tab" && block.type === "code") {
+                      event.preventDefault();
+                      const input = event.currentTarget;
+                      const at = input.selectionStart ?? editText.length;
+                      handleChange(
+                        index,
+                        `${editText.slice(0, at)}  ${editText.slice(at)}`,
+                      );
+                      window.requestAnimationFrame(() =>
+                        input.setSelectionRange(at + 2, at + 2),
+                      );
+                      return;
+                    }
                     if (event.key === "Enter") {
                       event.preventDefault();
                       insertAfter(index);
@@ -786,7 +849,9 @@ export function BlockEditor({
                   !block.text && "text-muted-foreground/50",
                 )}
               >
-                {block.text ? (
+                {block.type === "code" ? (
+                  block.text || "\u00a0"
+                ) : block.text ? (
                   <InlineText text={block.text} onOpenLink={onOpenLink} />
                 ) : block.type === "todo" ? (
                   t("Empty to-do")

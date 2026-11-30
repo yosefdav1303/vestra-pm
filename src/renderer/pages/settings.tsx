@@ -29,6 +29,7 @@ import {
 } from "@/renderer/hooks/use-settings";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
 import { dateLocale, getLang, setLang, t } from "@/renderer/lib/i18n";
+import { call } from "@/renderer/lib/ipc/client";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
 import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
 import {
@@ -279,6 +280,15 @@ export function SettingsPage() {
 
   const [theme, setThemeState] = useState<Theme>(getTheme);
   const [palette, setPaletteState] = useState(getPalette);
+  const [autostart, setAutostart] = useState<{
+    supported: boolean;
+    enabled: boolean;
+  } | null>(null);
+  useEffect(() => {
+    call<{ supported: boolean; enabled: boolean }>("get_autostart")
+      .then(setAutostart)
+      .catch(() => setAutostart(null));
+  }, []);
   const [profileName, setProfileName] = useState(getName);
 
   useEffect(() => {
@@ -406,6 +416,33 @@ export function SettingsPage() {
                   "Control what the notch at the top center of the screen shows and does. Applies immediately.",
                 )}
               </p>
+              {autostart?.supported ? (
+                <SetRow
+                  title={t("Start with Windows")}
+                  note={t(
+                    "After sign-in Vestra runs in the background and only the Notch appears.",
+                  )}
+                >
+                  <Switch
+                    on={autostart.enabled}
+                    label={t("Start Vestra when Windows starts")}
+                    onChange={(value) => {
+                      call<{ supported: boolean; enabled: boolean }>(
+                        "set_autostart",
+                        { enabled: value },
+                      )
+                        .then(setAutostart)
+                        .catch((error) =>
+                          toast.error(
+                            error instanceof Error
+                              ? error.message
+                              : String(error),
+                          ),
+                        );
+                    }}
+                  />
+                </SetRow>
+              ) : null}
               <SetRow
                 title={t("Overdue tasks in the pill")}
                 note={t("Highest priority when collapsed")}

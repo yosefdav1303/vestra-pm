@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::PhysicalPosition;
 use tauri::{AppHandle, Manager, Runtime};
 
+mod autostart;
 mod integrations;
 mod system;
 mod updater;
@@ -2396,6 +2397,9 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         integrations::web_search,
         integrations::github_search,
         integrations::open_external,
+        autostart::get_autostart,
+        autostart::set_autostart,
+        show_main_window,
         updater::check_update,
         updater::download_update,
         updater::launch_update,
@@ -2408,11 +2412,21 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     app_builder(tauri::Builder::default())
+        // Vestra yang sudah jalan (mis. hanya Notch setelah login) dipakai
+        // lagi; membuka app untuk kedua kalinya hanya memunculkan jendelanya.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let _ = show_main(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             create_notch_window(app.handle())?;
+            autostart::enable_once(app.handle());
             if let Some(window) = app.get_webview_window("main") {
                 let _ = fit_and_center(&window);
+                // Saat dijalankan Windows ketika login, hanya Notch yang tampil.
+                if !autostart::launched_at_login() {
+                    let _ = window.show();
+                }
             }
             Ok(())
         })
@@ -2420,9 +2434,39 @@ pub fn run() {
         .expect("error while running Vestra");
 }
 
+/// Memunculkan jendela utama; dibuat ulang dari konfigurasi kalau sudah ditutup.
+fn show_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let window = match app.get_webview_window("main") {
+        Some(window) => window,
+        None => {
+            let Some(config) = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .cloned()
+            else {
+                return Ok(());
+            };
+            let window = tauri::WebviewWindowBuilder::from_config(app, &config)?.build()?;
+            let _ = fit_and_center(&window);
+            window
+        }
+    };
+    window.show()?;
+    window.unminimize()?;
+    window.set_focus()
+}
+
+#[tauri::command]
+fn show_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    show_main(&app).map_err(|error| error.to_string())
+}
+
 /// Jendela utama dibuka di tengah layar dan diperkecil kalau layarnya lebih
 /// kecil dari ukuran bawaan, supaya tidak ada bagian yang keluar layar.
-fn fit_and_center(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+fn fit_and_center<R: Runtime>(window: &tauri::WebviewWindow<R>) -> tauri::Result<()> {
     use tauri::PhysicalSize;
 
     let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) else {
