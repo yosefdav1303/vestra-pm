@@ -323,12 +323,7 @@ export function CanvasPage() {
 
   const removeItem = (id: number) => {
     const item = itemsRef.current.find((entry) => entry.id === id);
-    const last = undoRef.current[undoRef.current.length - 1];
-    if (last?.type === "create" && last.id === id) {
-      // Item yang baru dibuat lalu langsung dibuang tidak perlu dua langkah undo.
-      undoRef.current = undoRef.current.slice(0, -1);
-      setUndoCount(undoRef.current.length);
-    } else if (item) {
+    if (item) {
       pushUndo({
         type: "delete",
         item,
@@ -429,7 +424,12 @@ export function CanvasPage() {
     // Teks pertama pada item yang baru dibuat menyatu dengan langkah
     // pembuatannya, supaya undo tidak menyisakan item kosong.
     const firstText =
-      last?.type === "create" && last.id === item.id && base.text === "";
+      last?.type === "create" &&
+      last.id === item.id &&
+      base.text === "" &&
+      merged.x === base.x &&
+      merged.y === base.y &&
+      merged.color === base.color;
     if (!firstText) pushUndo({ type: "update", id: item.id, before: base });
     updateItem.mutate({ id: item.id, input: merged });
   };
