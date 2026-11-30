@@ -296,14 +296,22 @@ pub(crate) fn relocate_workspace(
         target.join("Vestra")
     };
     let source_real = fs::canonicalize(source_root).map_err(|error| error.to_string())?;
-    fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
-    let destination_real = fs::canonicalize(&destination).map_err(|error| error.to_string())?;
-    if destination_real == source_real {
+    // Diperiksa sebelum membuat folder, supaya penolakan tidak meninggalkan
+    // folder kosong di dalam workspace.
+    let mut existing = destination.as_path();
+    while !existing.exists() {
+        existing = existing
+            .parent()
+            .ok_or_else(|| "Choose a full folder path".to_string())?;
+    }
+    let existing_real = fs::canonicalize(existing).map_err(|error| error.to_string())?;
+    if existing_real == source_real && existing == destination.as_path() {
         return Err("The workspace is already in this folder".to_string());
     }
-    if destination_real.starts_with(&source_real) {
+    if existing_real.starts_with(&source_real) {
         return Err("Choose a folder outside the current workspace".to_string());
     }
+    fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
     if has_workspace(&destination) {
         return Ok((destination, true));
     }

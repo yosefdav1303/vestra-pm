@@ -754,6 +754,10 @@ fn pindah_workspace_menyalin_semua_note_dan_tidak_menyentuh_folder_asal() {
 
     assert!(relocate_workspace(&source, &source).is_err());
     assert!(relocate_workspace(&source, &source.join("Files").join("dalam")).is_err());
+    assert!(!source.join("Files").join("dalam").exists());
+    // Files berisi lampiran.txt, jadi tujuannya Files/Vestra: tetap ditolak tanpa jejak.
+    assert!(relocate_workspace(&source, &source.join("Files")).is_err());
+    assert!(!source.join("Files").join("Vestra").exists());
     assert!(relocate_workspace(&source, Path::new("relatif")).is_err());
     // Lokasi dikunci env di harness tes, jadi command menolak.
     app.err(
