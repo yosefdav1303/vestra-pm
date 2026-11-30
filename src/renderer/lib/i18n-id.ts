@@ -974,4 +974,5 @@ export const ID: Record<string, string> = {
   "Text: click the canvas and type": "Teks: klik canvas lalu ketik",
   "Undo (Ctrl+Z)": "Urungkan (Ctrl+Z)",
   Undo: "Urungkan",
+  page: "halaman",
 };

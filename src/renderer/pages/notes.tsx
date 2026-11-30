@@ -625,7 +625,7 @@ export function NotesPage() {
               Notes
             </h1>
             <span className="mut">
-              {active.length} {t("pages")}
+              {active.length} {active.length === 1 ? t("page") : t("pages")}
             </span>
           </div>
           <div className="row" style={{ marginTop: 12 }}>
