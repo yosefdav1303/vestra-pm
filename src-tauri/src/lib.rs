@@ -1026,7 +1026,7 @@ fn list_file_folders<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, Strin
             if let Ok(relative) = path.strip_prefix(root) {
                 found.push(relative.to_string_lossy().replace('\\', "/"));
             }
-            if depth < 4 && found.len() < 500 {
+            if depth < MAX_FOLDER_DEPTH && found.len() < 500 {
                 visit(root, &path, depth + 1, found);
             }
         }
@@ -1034,7 +1034,7 @@ fn list_file_folders<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, Strin
     let root = workspace_root(&app)?;
     ensure_layout(&root)?;
     let mut found = Vec::new();
-    for top in ["Files", "Projects", "Exports"] {
+    for top in ["Files", "Projects", "Notes", "Exports"] {
         found.push(top.to_string());
         visit(&root, &root.join(top), 1, &mut found);
     }
