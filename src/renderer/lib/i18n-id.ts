@@ -1031,4 +1031,12 @@ export const ID: Record<string, string> = {
   "Tip: double-click a file in the list to open it.":
     "Tips: klik dua kali file di daftar untuk membukanya.",
   "Drag to resize": "Seret untuk ubah ukuran",
+  "List with numbers": "Daftar bernomor",
+  "Highlighted note": "Catatan yang disorot",
+  "The link could not be opened.": "Tautan tidak bisa dibuka.",
+  "Import Markdown or text files, such as a Notion export (Export → Markdown & CSV)":
+    "Impor file Markdown atau teks, misalnya hasil ekspor Notion (Export → Markdown & CSV)",
+  "{0} could not be imported.": "{0} tidak bisa diimpor.",
+  "1 page imported.": "1 halaman diimpor.",
+  "{0} pages imported.": "{0} halaman diimpor.",
 };

@@ -393,8 +393,10 @@ pub async fn open_external(url: String) -> Result<(), String> {
 
     #[cfg(windows)]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
+        // Tanpa cmd.exe: karakter seperti & di dalam URL tidak boleh
+        // ditafsirkan sebagai perintah.
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
             .spawn()
             .map_err(|error| error.to_string())?;
     }

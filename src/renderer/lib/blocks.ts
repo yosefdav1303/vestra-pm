@@ -5,7 +5,9 @@ export type BlockType =
   | "h3"
   | "todo"
   | "bullet"
+  | "numbered"
   | "quote"
+  | "callout"
   | "code"
   | "divider";
 
@@ -13,6 +15,15 @@ export interface Block {
   type: BlockType;
   text: string;
   checked?: boolean;
+  /** Tingkat menjorok untuk butir daftar (0–4). */
+  indent?: number;
+}
+
+export const MAX_INDENT = 4;
+const CALLOUT = "> 💡 ";
+
+export function isListType(type: BlockType): boolean {
+  return type === "bullet" || type === "todo" || type === "numbered";
 }
 
 const PREFIX: Record<Exclude<BlockType, "text" | "divider">, string> = {
@@ -21,7 +32,9 @@ const PREFIX: Record<Exclude<BlockType, "text" | "divider">, string> = {
   h3: "### ",
   todo: "- [ ] ",
   bullet: "- ",
+  numbered: "1. ",
   quote: "> ",
+  callout: CALLOUT,
   // Satu baris kode per blok; spasi di depan (indentasi) ikut tersimpan.
   code: "``` ",
 };
@@ -29,10 +42,11 @@ const PREFIX: Record<Exclude<BlockType, "text" | "divider">, string> = {
 export function lineFor(block: Block): string {
   if (block.type === "text") return block.text;
   if (block.type === "divider") return "---";
+  const pad = isListType(block.type) ? "  ".repeat(block.indent ?? 0) : "";
   if (block.type === "todo") {
-    return `- [${block.checked ? "x" : " "}] ${block.text}`;
+    return `${pad}- [${block.checked ? "x" : " "}] ${block.text}`;
   }
-  return `${PREFIX[block.type]}${block.text}`;
+  return `${pad}${PREFIX[block.type]}${block.text}`;
 }
 
 export function serializeBlocks(blocks: Block[]): string {
@@ -45,15 +59,28 @@ export function parseLine(rawLine: string): Block {
   if (line.startsWith("### ")) return { type: "h3", text: line.slice(4) };
   if (line.startsWith("## ")) return { type: "h2", text: line.slice(3) };
   if (line.startsWith("# ")) return { type: "h1", text: line.slice(2) };
-  const todo = /^\s*- \[( |x|X)\] (.*)$/.exec(line);
-  if (todo) {
+  const list = /^([ \t]*)(- \[( |x|X)\] |- |\d+\. )(.*)$/.exec(line);
+  if (list) {
+    const width = list[1].replace(/\t/g, "  ").length;
+    const level = Math.min(MAX_INDENT, Math.floor(width / 2));
+    const indent = level > 0 ? { indent: level } : {};
+    if (list[3] !== undefined) {
+      return {
+        type: "todo",
+        checked: list[3].toLowerCase() === "x",
+        text: list[4],
+        ...indent,
+      };
+    }
     return {
-      type: "todo",
-      checked: todo[1].toLowerCase() === "x",
-      text: todo[2],
+      type: list[2] === "- " ? "bullet" : "numbered",
+      text: list[4],
+      ...indent,
     };
   }
-  if (line.startsWith("- ")) return { type: "bullet", text: line.slice(2) };
+  if (line.startsWith(CALLOUT)) {
+    return { type: "callout", text: line.slice(CALLOUT.length) };
+  }
   if (line.startsWith("> ")) return { type: "quote", text: line.slice(2) };
   if (line.startsWith("``` ")) return { type: "code", text: line.slice(4) };
   // Baris kode kosong yang spasi ujungnya terpangkas.
@@ -97,6 +124,8 @@ export function detectShortcut(
   if (currentType === "text" && text.startsWith("- ")) {
     return { type: "bullet", text: text.slice(2) };
   }
+  const numbered = currentType === "text" ? /^1[.)] (.*)$/.exec(text) : null;
+  if (numbered) return { type: "numbered", text: numbered[1] };
   return null;
 }
 
@@ -110,10 +139,14 @@ export interface InlineSegment {
   bold?: boolean;
   italic?: boolean;
   code?: boolean;
+  strike?: boolean;
   link?: string;
+  /** Tautan web (https://…), dibuka di browser. */
+  href?: string;
 }
 
-const INLINE_PATTERN = /(\[\[[^\]]+\]\]|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g;
+const INLINE_PATTERN =
+  /(\[\[[^\]]+\]\]|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|`[^`]+`|https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)])/g;
 
 export function parseInline(text: string): InlineSegment[] {
   const segments: InlineSegment[] = [];
@@ -125,6 +158,16 @@ export function parseInline(text: string): InlineSegment[] {
     if (token.startsWith("[[")) {
       const target = token.slice(2, -2).trim();
       segments.push({ text: target, link: target });
+    } else if (token.startsWith("[")) {
+      const split = token.lastIndexOf("](");
+      segments.push({
+        text: token.slice(1, split),
+        href: token.slice(split + 2, -1),
+      });
+    } else if (token.startsWith("http")) {
+      segments.push({ text: token, href: token });
+    } else if (token.startsWith("~~")) {
+      segments.push({ text: token.slice(2, -2), strike: true });
     } else if (token.startsWith("**")) {
       segments.push({ text: token.slice(2, -2), bold: true });
     } else if (token.startsWith("*")) {
@@ -187,4 +230,73 @@ export function detectLanguage(code: string): string {
   )
     return "JavaScript";
   return "Code";
+}
+
+/** Nomor yang ditampilkan untuk butir bernomor pada posisi `index`. */
+export function numberAt(blocks: Block[], index: number): number {
+  const level = blocks[index]?.indent ?? 0;
+  let count = 1;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const block = blocks[i];
+    const other = block.indent ?? 0;
+    if (isListType(block.type) && other > level) continue;
+    if (block.type !== "numbered" || other < level) break;
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * Mengubah Markdown hasil ekspor Notion (atau file .md/.txt lain) menjadi
+ * judul dan isi note Vestra. Judul diambil dari heading pertama.
+ */
+export function importMarkdown(
+  source: string,
+  fallbackTitle: string,
+): { title: string; body: string } {
+  const lines = source.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const out: string[] = [];
+  let title = "";
+  let inCode = false;
+  let inCallout = false;
+  for (const raw of lines) {
+    if (/^\s*```/.test(raw)) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) {
+      out.push(`\`\`\` ${raw}`);
+      continue;
+    }
+    const line = raw.replace(/\s+$/, "");
+    if (/^<aside>\s*$/i.test(line)) {
+      inCallout = true;
+      continue;
+    }
+    if (/^<\/aside>\s*$/i.test(line)) {
+      inCallout = false;
+      continue;
+    }
+    if (!line.trim()) continue;
+    if (!title && out.length === 0 && line.startsWith("# ")) {
+      title = line.slice(2).trim();
+      continue;
+    }
+    if (inCallout) {
+      out.push(`${CALLOUT}${line.trim().replace(/^💡\s*/u, "")}`);
+      continue;
+    }
+    const list = /^([ \t]*)([-*+] |\d+[.)] )(.*)$/.exec(line);
+    if (list) {
+      // Notion menjorok 4 spasi per tingkat; Vestra 2 spasi.
+      const width = list[1].replace(/\t/g, "    ").length;
+      const level = Math.min(MAX_INDENT, Math.floor(width / 4));
+      const marker = /\d/.test(list[2]) ? "1. " : "- ";
+      out.push(`${"  ".repeat(level)}${marker}${list[3]}`);
+      continue;
+    }
+    // Heading 4–6 tidak ada di Vestra: jadikan heading 3.
+    out.push(line.replace(/^#{4,6} /, "### "));
+  }
+  return { title: title || fallbackTitle, body: out.join("\n") };
 }

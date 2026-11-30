@@ -6,8 +6,10 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Lightbulb,
   Link2,
   List,
+  ListOrdered,
   ListTodo,
   Minus,
   Quote,
@@ -20,6 +22,9 @@ import {
   type BlockType,
   detectLanguage,
   detectShortcut,
+  isListType,
+  MAX_INDENT,
+  numberAt,
   parseBlocks,
   parseInline,
   parseLine,
@@ -34,6 +39,7 @@ interface BlockEditorProps {
   placeholder?: string;
   className?: string;
   onOpenLink?: (title: string) => void;
+  onOpenUrl?: (url: string) => void;
 }
 
 const textSize: Record<BlockType, string> = {
@@ -42,7 +48,9 @@ const textSize: Record<BlockType, string> = {
   h3: "be-h3",
   todo: "be-t",
   bullet: "be-t",
+  numbered: "be-t",
   quote: "be-t",
+  callout: "be-t",
   code: "be-t be-mono",
   text: "be-t",
   divider: "be-t",
@@ -100,6 +108,20 @@ const SLASH_ITEMS: SlashItem[] = [
     icon: <List className="size-4" />,
   },
   {
+    type: "numbered",
+    label: "Numbered list",
+    hint: t("List with numbers"),
+    keywords: "numbered number nomor angka ol ordered list daftar",
+    icon: <ListOrdered className="size-4" />,
+  },
+  {
+    type: "callout",
+    label: "Callout",
+    hint: t("Highlighted note"),
+    keywords: "callout info catatan penting sorot tip",
+    icon: <Lightbulb className="size-4" />,
+  },
+  {
     type: "quote",
     label: "Quote",
     hint: t("Quotation"),
@@ -129,7 +151,9 @@ const TURN_INTO_TYPES: BlockType[] = [
   "h3",
   "todo",
   "bullet",
+  "numbered",
   "quote",
+  "callout",
   "code",
   "divider",
 ];
@@ -153,15 +177,17 @@ function labelFor(type: BlockType): string {
 function InlineText({
   text,
   onOpenLink,
+  onOpenUrl,
 }: {
   text: string;
   onOpenLink?: (title: string) => void;
+  onOpenUrl?: (url: string) => void;
 }) {
   const segments = parseInline(text);
   return (
     <>
       {segments.map((segment, i) => {
-        if (segment.link) {
+        if (segment.link || segment.href) {
           return (
             // biome-ignore lint/a11y/useSemanticElements: link inline di dalam tombol blok — anchor bersarang tidak valid
             <span
@@ -171,7 +197,8 @@ function InlineText({
               tabIndex={-1}
               onClick={(event) => {
                 event.stopPropagation();
-                onOpenLink?.(segment.link ?? "");
+                if (segment.href) onOpenUrl?.(segment.href);
+                else onOpenLink?.(segment.link ?? "");
               }}
               onKeyDown={() => {}}
               className="cursor-pointer font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-foreground"
@@ -187,6 +214,7 @@ function InlineText({
             className={cn(
               segment.bold && "font-bold",
               segment.italic && "italic",
+              segment.strike && "line-through",
               segment.code &&
                 "rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]",
             )}
@@ -216,6 +244,7 @@ export function BlockEditor({
   placeholder,
   className,
   onOpenLink,
+  onOpenUrl,
 }: BlockEditorProps) {
   const blocks = useMemo(() => normalizeBlocks(parseBlocks(value)), [value]);
   const [editing, setEditing] = useState<number | null>(null);
@@ -417,10 +446,17 @@ export function BlockEditor({
     const isList =
       current?.type === "bullet" ||
       current?.type === "todo" ||
+      current?.type === "numbered" ||
       current?.type === "code";
-    // Enter di butir kosong keluar dari daftar: butir itu jadi teks biasa.
+    const level = current?.indent ?? 0;
+    const carry = level > 0 ? { indent: level } : {};
+    // Enter di butir kosong keluar dari daftar: butir menjorok naik satu
+    // tingkat dulu, butir paling luar jadi teks biasa.
     if (isList && current.text === "") {
-      next[index] = { type: "text", text: "" };
+      next[index] =
+        level > 0
+          ? { ...current, indent: level - 1 }
+          : { type: "text", text: "" };
       commit(next);
       setSlashQuery(null);
       return;
@@ -433,10 +469,14 @@ export function BlockEditor({
       index + 1,
       0,
       current?.type === "todo"
-        ? { type: "todo", text: "", checked: false }
+        ? { type: "todo", text: "", checked: false, ...carry }
         : current?.type === "code"
           ? { type: "code", text: indent }
-          : { type: isList ? "bullet" : "text", text: "" },
+          : current?.type === "numbered"
+            ? { type: "numbered", text: "", ...carry }
+            : isList
+              ? { type: "bullet", text: "", ...carry }
+              : { type: "text", text: "" },
     );
     commit(next);
     setSlashQuery(null);
@@ -473,6 +513,9 @@ export function BlockEditor({
       type === "todo"
         ? { type, text: blocks[index].text, checked: false }
         : { type, text: type === "divider" ? "" : blocks[index].text };
+    if (isListType(type) && blocks[index].indent) {
+      converted.indent = blocks[index].indent;
+    }
     commit(blocks.map((block, i) => (i === index ? converted : block)));
     setMenuFor(null);
     if (editing === index) {
@@ -555,6 +598,7 @@ export function BlockEditor({
               block.type === "h1" && "mt-2",
               (block.type === "h2" || block.type === "h3") && "mt-1.5",
               block.type === "quote" && "be-quote",
+              block.type === "callout" && "be-callout",
               block.type === "code" && "be-code",
               block.type === "code" &&
                 blocks[index - 1]?.type !== "code" &&
@@ -565,6 +609,11 @@ export function BlockEditor({
               dropTarget === index &&
                 "before:absolute before:inset-x-0 before:-top-0.5 before:h-0.5 before:rounded before:bg-amber-400 before:content-['']",
             )}
+            style={
+              block.indent && isListType(block.type)
+                ? { marginLeft: block.indent * 24 }
+                : undefined
+            }
             onDragOver={(event) => {
               if (dragFrom.current === null) return;
               event.preventDefault();
@@ -649,7 +698,13 @@ export function BlockEditor({
                 {block.checked ? <Check className="size-3" /> : null}
               </button>
             ) : block.type === "bullet" ? (
-              <span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-foreground/70" />
+              <span className="mt-[11px] size-1.5 shrink-0 rounded-full bg-foreground/70" />
+            ) : block.type === "numbered" ? (
+              <span className="be-num">{numberAt(blocks, index)}.</span>
+            ) : block.type === "callout" ? (
+              <span className="be-callout-ic" aria-hidden>
+                💡
+              </span>
             ) : null}
 
             {isDivider ? (
@@ -780,6 +835,50 @@ export function BlockEditor({
                       setEditText(text);
                       return;
                     }
+                    if (event.key === "Tab" && isListType(block.type)) {
+                      event.preventDefault();
+                      const level = block.indent ?? 0;
+                      const previous = blocks[index - 1];
+                      // Paling dalam satu tingkat di bawah butir sebelumnya.
+                      const limit =
+                        previous && isListType(previous.type)
+                          ? Math.min(MAX_INDENT, (previous.indent ?? 0) + 1)
+                          : 0;
+                      const target = event.shiftKey
+                        ? Math.max(0, level - 1)
+                        : Math.min(limit, level + 1);
+                      if (target !== level) {
+                        commit(
+                          applyEdit(index, editText).map((item, i) =>
+                            i === index ? { ...item, indent: target } : item,
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                    const wrap =
+                      (event.ctrlKey || event.metaKey) && block.type !== "code"
+                        ? event.shiftKey
+                          ? { s: "~~", x: "~~" }[event.key.toLowerCase()]
+                          : { b: "**", i: "*", e: "`" }[event.key.toLowerCase()]
+                        : undefined;
+                    if (wrap) {
+                      event.preventDefault();
+                      const input = event.currentTarget;
+                      const start = input.selectionStart ?? 0;
+                      const end = input.selectionEnd ?? start;
+                      handleChange(
+                        index,
+                        `${editText.slice(0, start)}${wrap}${editText.slice(start, end)}${wrap}${editText.slice(end)}`,
+                      );
+                      window.requestAnimationFrame(() =>
+                        input.setSelectionRange(
+                          start + wrap.length,
+                          end + wrap.length,
+                        ),
+                      );
+                      return;
+                    }
                     if (event.key === "Tab" && block.type === "code") {
                       event.preventDefault();
                       const input = event.currentTarget;
@@ -853,7 +952,11 @@ export function BlockEditor({
                 {block.type === "code" ? (
                   block.text || "\u00a0"
                 ) : block.text ? (
-                  <InlineText text={block.text} onOpenLink={onOpenLink} />
+                  <InlineText
+                    text={block.text}
+                    onOpenLink={onOpenLink}
+                    onOpenUrl={onOpenUrl}
+                  />
                 ) : block.type === "todo" ? (
                   t("Empty to-do")
                 ) : index === 0 && blocks.length === 1 && placeholder ? (

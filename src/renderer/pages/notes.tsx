@@ -4,6 +4,7 @@ import {
   CornerDownRight,
   FilePlus2,
   FileText,
+  FileUp,
   Folder,
   Hash,
   LayoutTemplate,
@@ -30,9 +31,11 @@ import {
   useSetNoteMeta,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
+import { importMarkdown } from "@/renderer/lib/blocks";
 import { setCloseGuard } from "@/renderer/lib/close-guard";
 import { formatRelative } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
+import { openExternal } from "@/renderer/lib/ipc/integrations";
 import type { Note } from "@/renderer/lib/ipc/schemas";
 import {
   noteAncestors,
@@ -581,6 +584,35 @@ export function NotesPage() {
     ? Math.round((todos.done / todos.total) * 100)
     : 0;
 
+  const importRef = useRef<HTMLInputElement>(null);
+  const importFiles = async (files: File[]) => {
+    let done = 0;
+    for (const file of files) {
+      try {
+        // Ekspor Notion menamai file "Judul <id 32 heksa>.md".
+        const name = file.name
+          .replace(/\.(md|markdown|txt)$/i, "")
+          .replace(/\s+[0-9a-f]{32}$/i, "");
+        const page = importMarkdown(await file.text(), name || t("Untitled"));
+        await createNote.mutateAsync({
+          title: page.title,
+          folder: "",
+          tags: "",
+          body: page.body || page.title,
+          parentId: null,
+        });
+        done += 1;
+      } catch {
+        toast.error(t("{0} could not be imported.", file.name));
+      }
+    }
+    if (done > 0) {
+      toast.success(
+        done === 1 ? t("1 page imported.") : t("{0} pages imported.", done),
+      );
+    }
+  };
+
   const newPage = (parentId: number | null, folderName?: string) => {
     flushDirty();
     previousOpenRef.current = activeId;
@@ -627,6 +659,29 @@ export function NotesPage() {
           >
             <Plus />
             Quick add
+          </button>
+          <input
+            ref={importRef}
+            type="file"
+            accept=".md,.markdown,.txt,text/markdown,text/plain"
+            multiple
+            hidden
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              event.target.value = "";
+              void importFiles(files);
+            }}
+          />
+          <button
+            type="button"
+            className="btn sm"
+            title={t(
+              "Import Markdown or text files, such as a Notion export (Export → Markdown & CSV)",
+            )}
+            onClick={() => importRef.current?.click()}
+          >
+            <FileUp />
+            {t("Import")}
           </button>
           <button
             type="button"
@@ -1019,6 +1074,11 @@ export function NotesPage() {
           <BlockEditor
             key={`${draft.id}-${draftSeq}`}
             value={draft.body}
+            onOpenUrl={(url) => {
+              void openExternal(url).catch(() =>
+                toast.error(t("The link could not be opened.")),
+              );
+            }}
             onChange={(body) => {
               // Flush dari editor milik draft yang sudah diganti diabaikan,
               // supaya isi lama tidak muncul lagi di draft baru.

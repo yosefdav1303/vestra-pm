@@ -1946,7 +1946,8 @@ html .stage {
   background: var(--amber-bg);
   margin: 6px 0 6px 22px;
 }
-.doc-body .be-quote > button[aria-label="Menu blok"] {
+.doc-body .be-quote > button[aria-label],
+.doc-body .be-callout > button[aria-label] {
   margin-left: -34px;
   margin-right: 12px;
 }
@@ -3367,4 +3368,25 @@ html.win-frameless.win-max #root {
   border: 2px solid var(--fg);
   cursor: nwse-resize;
   touch-action: none;
+}
+
+/* Notes: daftar bernomor dan callout */
+.doc-body .be-num {
+  flex-shrink: 0;
+  min-width: 18px;
+  line-height: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--mut);
+}
+.doc-body .be-callout {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card2, var(--card));
+  border: 1px solid var(--line);
+  margin: 6px 0 6px 22px;
+}
+.doc-body .be-callout-ic {
+  flex-shrink: 0;
+  line-height: 28px;
 }
