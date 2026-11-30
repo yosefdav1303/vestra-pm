@@ -1093,4 +1093,6 @@ export const ID: Record<string, string> = {
   "Task views": "Tampilan task",
   "{0} of {1} done": "{0} dari {1} selesai",
   "{0} open": "{0} terbuka",
+  Planned: "Direncanakan",
+  "On hold": "Ditunda",
 };

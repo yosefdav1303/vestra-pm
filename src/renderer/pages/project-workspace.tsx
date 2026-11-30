@@ -466,7 +466,7 @@ export function ProjectWorkspace({
             </button>
           </div>
           <div className="card pw-table">
-            <table className="tbl">
+            <table className="db">
               <thead>
                 <tr>
                   <th style={{ width: 34 }} />
