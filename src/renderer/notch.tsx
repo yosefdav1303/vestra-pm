@@ -271,6 +271,10 @@ function NotchApp() {
   >("off");
   const [cityDraft, setCityDraft] = useState("");
   const city = settings.weatherCity;
+  // Kota dihapus di Settings: kolom isian di sini ikut kosong.
+  useEffect(() => {
+    if (!city) setCityDraft("");
+  }, [city]);
   useEffect(() => {
     if (!city) {
       setWeather(null);
