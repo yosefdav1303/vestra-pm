@@ -53,6 +53,7 @@ import {
   type NotchSettings,
   saveNotchSettings,
 } from "@/renderer/lib/notch-settings";
+import { getName, setName } from "@/renderer/lib/profile";
 import {
   getPalette,
   getTheme,
@@ -278,6 +279,7 @@ export function SettingsPage() {
 
   const [theme, setThemeState] = useState<Theme>(getTheme);
   const [palette, setPaletteState] = useState(getPalette);
+  const [profileName, setProfileName] = useState(getName);
 
   useEffect(() => {
     if (provider.data) setForm(provider.data);
@@ -548,6 +550,21 @@ export function SettingsPage() {
               <p className="mut" style={{ margin: "4px 0 14px" }}>
                 {t("Language and theme of the main window.")}
               </p>
+              <SetRow
+                title={t("Your name")}
+                note={t("Shown in the greeting on Home.")}
+              >
+                <input
+                  className="inp set-name"
+                  aria-label={t("Your name")}
+                  maxLength={40}
+                  value={profileName}
+                  onChange={(event) => {
+                    setProfileName(event.target.value);
+                    setName(event.target.value);
+                  }}
+                />
+              </SetRow>
               <SetRow
                 title={t("Language")}
                 note={t(

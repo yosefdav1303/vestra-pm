@@ -18,6 +18,7 @@ import {
   pageTitles,
 } from "@/renderer/app/nav";
 import { CommandPalette } from "@/renderer/components/app/command-palette";
+import { Onboarding } from "@/renderer/components/app/onboarding";
 import { QuickAdd } from "@/renderer/components/app/quick-add";
 import { SidebarPages } from "@/renderer/components/app/sidebar-pages";
 import { TopbarProvider } from "@/renderer/components/app/topbar";
@@ -280,6 +281,7 @@ export function AppShell() {
 
           <CommandPalette />
           <QuickAdd />
+          <Onboarding />
         </div>
       )}
     </TopbarProvider>

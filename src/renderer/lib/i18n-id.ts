@@ -954,4 +954,13 @@ export const ID: Record<string, string> = {
     "Tulis yang perlu diingat, lalu pilih waktu di atas.",
   "When it is due, the notch turns red and shows it.":
     "Saat waktunya tiba, notch jadi merah dan menampilkannya.",
+  "Welcome to Vestra": "Selamat datang di Vestra",
+  "Three quick choices. You can change them later in Settings.":
+    "Tiga pilihan singkat. Bisa diubah nanti di Settings.",
+  "What should we call you?": "Siapa nama panggilanmu?",
+  "Your name": "Nama kamu",
+  "Start using Vestra": "Mulai pakai Vestra",
+  "Everything stays on this computer. No account needed.":
+    "Semua data tersimpan di komputer ini. Tidak perlu akun.",
+  "Shown in the greeting on Home.": "Tampil di sapaan pada Home.",
 };

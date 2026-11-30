@@ -10,7 +10,7 @@ import {
   SquareKanban,
   Timer,
 } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
@@ -37,6 +37,7 @@ import {
   formatDay,
   formatDuration,
 } from "@/renderer/lib/planning";
+import { getName } from "@/renderer/lib/profile";
 import { cn } from "@/renderer/lib/utils";
 import { useFocusStore } from "@/renderer/stores/focus-store";
 import { useUiStore } from "@/renderer/stores/ui-store";
@@ -71,6 +72,12 @@ function readList<T>(key: string): T[] {
 }
 
 export function OverviewPage() {
+  const [name, setNameState] = useState(getName);
+  useEffect(() => {
+    const sync = () => setNameState(getName());
+    window.addEventListener("vestra:profile", sync);
+    return () => window.removeEventListener("vestra:profile", sync);
+  }, []);
   const notes = useNotes();
   const tasks = useTasks();
   const sprints = useSprints();
@@ -300,7 +307,10 @@ export function OverviewPage() {
               month: "long",
             })}
           </div>
-          <h1 className="h1">{greeting()}, Yosef</h1>
+          <h1 className="h1">
+            {greeting()}
+            {name ? `, ${name}` : ""}
+          </h1>
         </div>
         <div className="sp row">
           <button type="button" className="btn" onClick={startFocus}>
