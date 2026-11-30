@@ -89,7 +89,23 @@ export function AppShell() {
       return;
 
     let active = true;
+    // Jendela yang baru dibuat ulang dari Notch belum mendengarkan saat
+    // event dikirim, jadi tujuan terakhir juga dititipkan di localStorage.
+    try {
+      const pending = JSON.parse(
+        localStorage.getItem("vestra.pending-route") ?? "null",
+      );
+      localStorage.removeItem("vestra.pending-route");
+      if (
+        typeof pending?.route === "string" &&
+        Date.now() - Number(pending.at) < 15000
+      )
+        navigate(pending.route);
+    } catch {
+      // Titipan rusak diabaikan.
+    }
     const unlisten = listen<string>("vestra:navigate", (event) => {
+      localStorage.removeItem("vestra.pending-route");
       if (active) navigate(event.payload);
     }).catch(() => undefined);
     // Notch punya cache sendiri; ia memberi tahu saat membuat/mengubah data.

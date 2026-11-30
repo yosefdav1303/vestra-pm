@@ -546,6 +546,10 @@ function NotchApp() {
   const openInApp = async (route: string) => {
     // Jendela utama dibuat ulang kalau sudah ditutup atau belum pernah
     // dibuka (Vestra dijalankan Windows saat login).
+    localStorage.setItem(
+      "vestra.pending-route",
+      JSON.stringify({ route, at: Date.now() }),
+    );
     await invoke("show_main_window").catch(() => undefined);
     await emit("vestra:navigate", route);
     setExpanded(false);
