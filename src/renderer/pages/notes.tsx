@@ -143,9 +143,12 @@ export function NotesPage() {
     const target =
       order < 0
         ? document.querySelector<HTMLElement>(".doc-title")
-        : document.querySelectorAll<HTMLElement>(
-            ".doc-body .be-h1, .doc-body .be-h2, .doc-body .be-h3",
-          )[order];
+        : // Heading kosong tidak masuk daftar isi, jadi dilewati juga di sini.
+          Array.from(
+            document.querySelectorAll<HTMLElement>(
+              ".doc-body .be-h1, .doc-body .be-h2, .doc-body .be-h3",
+            ),
+          ).filter((heading) => heading.textContent?.trim())[order];
     target?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const [font, setFont] = useState(() => {

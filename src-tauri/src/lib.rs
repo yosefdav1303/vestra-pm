@@ -179,6 +179,8 @@ pub struct FileAsset {
     pub index_status: String,
     pub availability: String,
     pub updated_at: i64,
+    /// Path lengkap di disk, untuk ditampilkan ke pengguna.
+    pub location: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -921,6 +923,36 @@ fn restore_workspace_backup<R: Runtime>(
     }
     drop(connection);
     Ok(restore_root.display().to_string())
+}
+
+/// `canonicalize` di Windows menghasilkan awalan `\\?\` yang ditolak Explorer
+/// dan membingungkan saat ditampilkan.
+fn display_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+    }
+}
+
+/// Membuka file atau folder dengan aplikasi bawaan sistem operasi.
+fn open_in_os(target: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    Command::new("explorer.exe")
+        .arg(display_path(target))
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    Command::new("open")
+        .arg(target)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    Command::new("xdg-open")
+        .arg(target)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 fn file_asset_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
@@ -1973,6 +2005,7 @@ fn list_file_assets<R: Runtime>(app: AppHandle<R>) -> Result<Vec<FileAsset>, Str
                 index_status: row.get(7)?,
                 availability,
                 updated_at: row.get(9)?,
+                location: display_path(&absolute_path),
             })
         })
         .map_err(|error| error.to_string())?;
@@ -2043,22 +2076,40 @@ fn open_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<String
         )
         .map_err(|error| error.to_string())?;
     let target = file_asset_path(&root, &relative_path)?;
-    #[cfg(target_os = "windows")]
-    Command::new("cmd.exe")
-        .args(["/C", "start", "", &target.to_string_lossy()])
-        .spawn()
+    open_in_os(&target)?;
+    Ok(display_path(&target))
+}
+
+/// Membuka folder tempat file berada dan menyorot file itu.
+#[tauri::command]
+fn reveal_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<String, String> {
+    let (root, connection) = open_workspace_database(&app)?;
+    let relative_path: String = connection
+        .query_row(
+            "SELECT relative_path FROM file_assets WHERE id = ?1",
+            params![file_id],
+            |row| row.get(0),
+        )
         .map_err(|error| error.to_string())?;
+    let target = file_asset_path(&root, &relative_path)?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer membaca "/select," dan path sebagai satu argumen mentah.
+        Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", display_path(&target)))
+            .spawn()
+            .map_err(|error| error.to_string())?;
+    }
     #[cfg(target_os = "macos")]
     Command::new("open")
+        .arg("-R")
         .arg(&target)
         .spawn()
         .map_err(|error| error.to_string())?;
     #[cfg(all(unix, not(target_os = "macos")))]
-    Command::new("xdg-open")
-        .arg(&target)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    Ok(target.display().to_string())
+    open_in_os(target.parent().unwrap_or(&root))?;
+    Ok(display_path(&target))
 }
 
 #[tauri::command]
@@ -2112,7 +2163,6 @@ fn register_file_asset<R: Runtime>(
     Ok(FileAsset {
         id,
         name,
-        relative_path,
         mime_type,
         size_bytes: metadata.len() as i64,
         folder,
@@ -2120,6 +2170,8 @@ fn register_file_asset<R: Runtime>(
         index_status: "queued".to_string(),
         availability: "available".to_string(),
         updated_at,
+        location: display_path(&root.join(&relative_path)),
+        relative_path,
     })
 }
 
@@ -2165,7 +2217,6 @@ fn import_file_bytes<R: Runtime>(
     Ok(FileAsset {
         id,
         name,
-        relative_path,
         mime_type,
         size_bytes: bytes.len() as i64,
         folder,
@@ -2173,6 +2224,8 @@ fn import_file_bytes<R: Runtime>(
         index_status: "queued".to_string(),
         availability: "available".to_string(),
         updated_at,
+        location: display_path(&root.join(&relative_path)),
+        relative_path,
     })
 }
 
@@ -2383,6 +2436,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         import_file_bytes,
         preview_file_asset,
         open_file_asset,
+        reveal_file_asset,
         open_workspace_folder,
         export_workspace_backup,
         export_workspace_copy,
@@ -2575,8 +2629,12 @@ fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{now_unix, safe_segment, sha256_file, transition_allowed, workspace_file_folder};
+    use super::{
+        display_path, now_unix, safe_segment, sha256_file, transition_allowed,
+        workspace_file_folder,
+    };
     use std::fs;
+    use std::path::Path;
 
     #[test]
     fn safe_segment_rejects_path_traversal_characters() {
@@ -2589,6 +2647,19 @@ mod tests {
         assert!(transition_allowed("todo", "in_progress"));
         assert!(transition_allowed("done", "todo"));
         assert!(!transition_allowed("todo", "blocked"));
+    }
+
+    #[test]
+    fn display_path_drops_windows_verbatim_prefix() {
+        assert_eq!(
+            display_path(Path::new(r"\\?\C:\Users\a b\Files\x.pdf")),
+            r"C:\Users\a b\Files\x.pdf"
+        );
+        assert_eq!(
+            display_path(Path::new(r"\\?\UNC\server\share\x.pdf")),
+            r"\\server\share\x.pdf"
+        );
+        assert_eq!(display_path(Path::new("/home/a/x.pdf")), "/home/a/x.pdf");
     }
 
     #[test]

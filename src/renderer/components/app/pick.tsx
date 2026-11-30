@@ -1,4 +1,4 @@
-import { Check, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import {
   Children,
   Fragment,
@@ -9,7 +9,8 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/renderer/components/ui/dropdown-menu";
 import { cn } from "@/renderer/lib/utils";
@@ -47,6 +48,12 @@ function collect(children: ReactNode, into: PickOption[]): PickOption[] {
   return into;
 }
 
+function plain(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(plain).join("");
+  return "";
+}
+
 /**
  * Pengganti `<select>` dengan daftar pilihan yang mengikuti tema Vestra
  * (popup `<select>` bawaan digambar sistem operasi dan tidak bisa ditata).
@@ -77,29 +84,35 @@ export function Pick({
           type="button"
           className={cn("vsel", className)}
           title={title}
-          aria-label={ariaLabel}
+          aria-label={
+            ariaLabel
+              ? [ariaLabel, plain(current?.label)].filter(Boolean).join(": ")
+              : undefined
+          }
         >
           <span className="trunc">{current?.label ?? ""}</span>
           <ChevronDown aria-hidden />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="vsel-menu">
-        {options
-          .filter((option) => !(option.disabled && option.value === ""))
-          .map((option) => (
-            <DropdownMenuItem
-              key={option.value}
-              disabled={option.disabled}
-              data-on={option.value === String(value) || undefined}
-              onSelect={() => {
-                if (option.value !== String(value))
-                  onChange({ target: { value: option.value } });
-              }}
-            >
-              <span className="trunc">{option.label}</span>
-              {option.value === String(value) ? <Check aria-hidden /> : null}
-            </DropdownMenuItem>
-          ))}
+        <DropdownMenuRadioGroup
+          value={String(value)}
+          onValueChange={(next) => {
+            if (next !== String(value)) onChange({ target: { value: next } });
+          }}
+        >
+          {options
+            .filter((option) => !(option.disabled && option.value === ""))
+            .map((option) => (
+              <DropdownMenuRadioItem
+                key={option.value}
+                value={option.value}
+                disabled={option.disabled}
+              >
+                <span className="trunc">{option.label}</span>
+              </DropdownMenuRadioItem>
+            ))}
+        </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -27,6 +27,11 @@ export function openFileAsset(id: number): Promise<string> {
   return call<string>("open_file_asset", { fileId: id });
 }
 
+/** Membuka folder file di pengelola file OS dan menyorot file itu. */
+export function revealFileAsset(id: number): Promise<string> {
+  return call<string>("reveal_file_asset", { fileId: id });
+}
+
 /** Mendaftarkan file yang sudah ada di disk tanpa menyalin byte ke renderer. */
 export function registerFileAsset(
   sourcePath: string,

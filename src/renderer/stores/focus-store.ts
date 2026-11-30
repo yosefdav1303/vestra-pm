@@ -54,8 +54,8 @@ const EMPTY: Persisted = {
 };
 
 function seconds(value: unknown, fallback: number): number {
-  return typeof value === "number" && value >= 60 && value <= 4 * 3600
-    ? Math.floor(value)
+  return typeof value === "number" && value >= 5 && value <= 4 * 3600
+    ? Math.round(value)
     : fallback;
 }
 

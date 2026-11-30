@@ -1017,4 +1017,18 @@ export const ID: Record<string, string> = {
   "The calendar shows local data: task due dates, sprint ranges, and reminders.":
     "Kalender menampilkan data lokal: tenggat task, rentang sprint, dan pengingat.",
   Task: "Task",
+  "Location copied": "Lokasi disalin",
+  "The location could not be copied.": "Lokasi tidak bisa disalin.",
+  "Open this folder in the file manager": "Buka folder ini di pengelola file",
+  "Show in folder": "Tampilkan di folder",
+  "Show {0} in folder": "Tampilkan {0} di folder",
+  Actions: "Aksi",
+  "Location on this computer": "Lokasi di komputer ini",
+  "This file was moved or deleted outside Vestra.":
+    "File ini dipindah atau dihapus di luar Vestra.",
+  "Copy location": "Salin lokasi",
+  "Open file": "Buka file",
+  "Tip: double-click a file in the list to open it.":
+    "Tips: klik dua kali file di daftar untuk membukanya.",
+  "Drag to resize": "Seret untuk ubah ukuran",
 };

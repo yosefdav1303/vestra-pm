@@ -87,6 +87,14 @@ function clampZoom(zoom: number) {
 
 const ACTIVE_CANVAS_KEY = "vestra.canvas.active";
 
+const MIN_SIZE: Record<string, { w: number; h: number }> = {
+  sticky: { w: 110, h: 60 },
+  frame: { w: 160, h: 110 },
+  task: { w: 150, h: 0 },
+  text: { w: 80, h: 0 },
+  shape: { w: 40, h: 30 },
+};
+
 export function CanvasPage() {
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const [canvasId, setCanvasId] = useState(() => {
@@ -138,13 +146,18 @@ export function CanvasPage() {
   const [dragOffsets, setDragOffsets] = useState<
     Record<number, { x: number; y: number }>
   >({});
+  const [sizeOffsets, setSizeOffsets] = useState<
+    Record<number, { w: number; h: number }>
+  >({});
   const dragRef = useRef<{
-    kind: "pan" | "item";
+    kind: "pan" | "item" | "resize";
     pointerId: number;
     startX: number;
     startY: number;
     originX: number;
     originY: number;
+    originW?: number;
+    originH?: number;
     itemId?: number;
     item?: CanvasItem;
     moved: boolean;
@@ -408,7 +421,14 @@ export function CanvasPage() {
 
   const commitItem = (
     item: CanvasItem,
-    patch: Partial<{ x: number; y: number; text: string; color: string }>,
+    patch: Partial<{
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      text: string;
+      color: string;
+    }>,
   ) => {
     const base = latestRef.current[item.id] ?? {
       x: item.x,
@@ -422,6 +442,8 @@ export function CanvasPage() {
     if (
       merged.x === base.x &&
       merged.y === base.y &&
+      merged.w === base.w &&
+      merged.h === base.h &&
       merged.text === base.text &&
       merged.color === base.color
     )
@@ -436,6 +458,8 @@ export function CanvasPage() {
       base.text === "" &&
       merged.x === base.x &&
       merged.y === base.y &&
+      merged.w === base.w &&
+      merged.h === base.h &&
       merged.color === base.color;
     if (!firstText) pushUndo({ type: "update", id: item.id, before: base });
     updateItem.mutate({ id: item.id, input: merged });
@@ -580,6 +604,31 @@ export function CanvasPage() {
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
+  // Pegangan di sudut kanan-bawah item terpilih: seret untuk ubah ukuran.
+  const onResizePointerDown = (event: React.PointerEvent, item: CanvasItem) => {
+    event.stopPropagation();
+    if (event.button !== 0) return;
+    const el = viewportRef.current?.querySelector<HTMLElement>(
+      `[data-canvas-item="${item.id}"]`,
+    );
+    dragRef.current = {
+      kind: "resize",
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: item.x,
+      originY: item.y,
+      originW: item.w,
+      // Item lama menyimpan h = 0 (tinggi mengikuti isi): mulai dari tinggi
+      // yang sedang tampil.
+      originH: el?.offsetHeight ?? item.h,
+      itemId: item.id,
+      item,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
   const onPointerMove = (event: React.PointerEvent) => {
     if (erasingRef.current && tool === "eraser") {
       // Backstop: primary button sudah lepas (pointerup terlewat) — akhiri
@@ -618,6 +667,15 @@ export function CanvasPage() {
         ...current,
         x: drag.originX + dx,
         y: drag.originY + dy,
+      }));
+    } else if (drag.kind === "resize" && drag.itemId != null) {
+      const min = MIN_SIZE[drag.item?.kind ?? ""] ?? MIN_SIZE.sticky;
+      setSizeOffsets((current) => ({
+        ...current,
+        [drag.itemId as number]: {
+          w: Math.max(min.w, (drag.originW ?? 0) + dx / camera.zoom),
+          h: Math.max(min.h, (drag.originH ?? 0) + dy / camera.zoom),
+        },
       }));
     } else if (drag.itemId != null) {
       setDragOffsets((current) => ({
@@ -678,6 +736,20 @@ export function CanvasPage() {
           y: Math.round(offset.y),
         });
       }
+    }
+    if (drag.kind === "resize" && drag.itemId != null) {
+      const size = sizeOffsets[drag.itemId];
+      if (drag.item && drag.moved && size) {
+        commitItem(drag.item, {
+          w: Math.round(size.w),
+          h: Math.round(size.h),
+        });
+      }
+      setSizeOffsets((current) => {
+        const next = { ...current };
+        delete next[drag.itemId as number];
+        return next;
+      });
     }
     if (drag.kind === "item" && drag.itemId != null) {
       setDragOffsets((current) => {
@@ -1155,6 +1227,7 @@ export function CanvasPage() {
 
           {nodes.map((item) => {
             const pos = posOf(item);
+            const size = sizeOffsets[item.id] ?? { w: item.w, h: item.h };
             const isSelected = selectedId === item.id;
             const isLinkSource = linkFromId === item.id;
             const isEditing = editingId === item.id;
@@ -1183,21 +1256,32 @@ export function CanvasPage() {
                 style={{
                   left: pos.x,
                   top: pos.y,
-                  width: item.w,
-                  minHeight:
+                  width: size.w,
+                  // Tinggi hasil resize jadi batas bawah; isi yang lebih
+                  // panjang tetap menambah tinggi, tidak terpotong.
+                  minHeight: Math.max(
+                    size.h,
                     item.kind === "frame"
                       ? 110
                       : item.kind === "task" || item.kind === "text"
                         ? 0
                         : 84,
+                  ),
+                  // Teks membesar mengikuti lebarnya (260 = lebar awal).
+                  fontSize:
+                    item.kind === "text"
+                      ? Math.round(22 * (size.w / 260))
+                      : undefined,
                   color:
                     item.kind === "text"
                       ? (STROKE_HEX[item.color] ?? STROKE_HEX.zinc)
                       : undefined,
                   height:
-                    item.kind === "stroke" || item.kind === "shape"
+                    item.kind === "stroke"
                       ? item.h
-                      : undefined,
+                      : item.kind === "shape"
+                        ? size.h
+                        : undefined,
                 }}
                 onPointerDown={(event) => onItemPointerDown(event, item)}
                 onPointerMove={onPointerMove}
@@ -1259,27 +1343,27 @@ export function CanvasPage() {
                       >
                         {item.text === "ellipse" ? (
                           <ellipse
-                            cx={item.w / 2}
-                            cy={item.h / 2}
-                            rx={item.w / 2 - 2}
-                            ry={item.h / 2 - 2}
+                            cx={size.w / 2}
+                            cy={size.h / 2}
+                            rx={size.w / 2 - 2}
+                            ry={size.h / 2 - 2}
                             {...common}
                           />
                         ) : item.text === "diamond" ? (
                           <polygon
-                            points={`${item.w / 2},2 ${item.w - 2},${item.h / 2} ${item.w / 2},${item.h - 2} 2,${item.h / 2}`}
+                            points={`${size.w / 2},2 ${size.w - 2},${size.h / 2} ${size.w / 2},${size.h - 2} 2,${size.h / 2}`}
                             {...common}
                           />
                         ) : item.text === "arrow" ? (
                           <g {...common} strokeLinecap="round">
                             <line
                               x1="4"
-                              y1={item.h / 2}
-                              x2={item.w - 26}
-                              y2={item.h / 2}
+                              y1={size.h / 2}
+                              x2={size.w - 26}
+                              y2={size.h / 2}
                             />
                             <polyline
-                              points={`${item.w - 34},${item.h / 2 - 12} ${item.w - 4},${item.h / 2} ${item.w - 34},${item.h / 2 + 12}`}
+                              points={`${size.w - 34},${size.h / 2 - 12} ${size.w - 4},${size.h / 2} ${size.w - 34},${size.h / 2 + 12}`}
                               fill="none"
                             />
                           </g>
@@ -1287,8 +1371,8 @@ export function CanvasPage() {
                           <rect
                             x="2"
                             y="2"
-                            width={item.w - 4}
-                            height={item.h - 4}
+                            width={size.w - 4}
+                            height={size.h - 4}
                             rx="8"
                             {...common}
                           />
@@ -1394,6 +1478,20 @@ export function CanvasPage() {
                         : t("Empty sticky — double-click"))}
                   </p>
                 )}
+                {isSelected &&
+                tool === "select" &&
+                !isEditing &&
+                item.kind !== "stroke" ? (
+                  // biome-ignore lint/a11y/noStaticElementInteractions: pegangan resize berbasis pointer events, sama seperti drag item
+                  <span
+                    className="cv-resize"
+                    title={t("Drag to resize")}
+                    onPointerDown={(event) => onResizePointerDown(event, item)}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={onPointerUp}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                  />
+                ) : null}
               </div>
             );
           })}

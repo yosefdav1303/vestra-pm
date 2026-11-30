@@ -209,8 +209,24 @@ export function CalendarPage() {
     Math.floor(selectedIndex / 7) * 7 + 7,
   );
   const gridCells = view === "week" ? weekCells : monthCells;
+  const remindersByDay = new Map<string, Reminder[]>();
+  for (const reminder of reminders) {
+    if (reminder.at === undefined) continue;
+    const key = dayKey(Math.floor(reminder.at / 1000));
+    remindersByDay.set(key, [...(remindersByDay.get(key) ?? []), reminder]);
+  }
+  const dayReminders = (remindersByDay.get(selected) ?? []).sort(
+    (a, b) => (a.at ?? 0) - (b.at ?? 0),
+  );
+  const clock = (at: number) =>
+    new Date(at).toLocaleTimeString(dateLocale(), {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
   const agenda = cells.filter(
-    (cell) => cell.inMonth && entries(cell.key).length > 0,
+    (cell) =>
+      cell.inMonth &&
+      (entries(cell.key).length > 0 || remindersByDay.has(cell.key)),
   );
 
   const dragStart = (event: DragEvent, task: Task) => {
@@ -226,20 +242,6 @@ export function CalendarPage() {
     new Date(`${selected}T00:00:00`).getTime() / 1000,
   );
   const dayEntries = entries(selected);
-  const remindersByDay = new Map<string, Reminder[]>();
-  for (const reminder of reminders) {
-    if (reminder.at === undefined) continue;
-    const key = dayKey(Math.floor(reminder.at / 1000));
-    remindersByDay.set(key, [...(remindersByDay.get(key) ?? []), reminder]);
-  }
-  const dayReminders = (remindersByDay.get(selected) ?? []).sort(
-    (a, b) => (a.at ?? 0) - (b.at ?? 0),
-  );
-  const clock = (at: number) =>
-    new Date(at).toLocaleTimeString(dateLocale(), {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
   const submitAdd = () => {
     const text = add.text.trim();
     if (!text) return;
@@ -255,26 +257,26 @@ export function CalendarPage() {
       }
       return;
     }
-    createTask.mutate(
-      {
+    // Promise, bukan callback per-panggilan: tenggat tetap diisi walau
+    // pengguna pindah halaman sebelum task selesai dibuat.
+    void createTask
+      .mutateAsync({
         title: text,
         description: "",
         priority: "medium",
         projectId: null,
         sprintId: null,
-      },
-      {
-        onSuccess: (task) => {
-          setAdd({ ...add, text: "" });
-          updateTask.mutate({
-            id: task.id,
-            input: taskUpdateInput(task, {
-              dueDate: selectedUnix + DAY_SECS / 2,
-            }),
-          });
-        },
-      },
-    );
+      })
+      .then((task) => {
+        setAdd((current) => ({ ...current, text: "" }));
+        return updateTask.mutateAsync({
+          id: task.id,
+          input: taskUpdateInput(task, {
+            dueDate: selectedUnix + DAY_SECS / 2,
+          }),
+        });
+      })
+      .catch(() => undefined);
   };
   const filterLabel =
     [show.task && "Task", show.sprint && "Sprint"]
@@ -381,6 +383,13 @@ export function CalendarPage() {
                   })}
                 </button>
                 <div className="col" style={{ gap: 3 }}>
+                  {(remindersByDay.get(cell.key) ?? []).map((item) => (
+                    <div key={item.id} className="lr cal-rem">
+                      <Bell />
+                      <span className="trunc">{item.text}</span>
+                      <span className="sp note">{clock(item.at ?? 0)}</span>
+                    </div>
+                  ))}
                   {entries(cell.key).map((entry) =>
                     entry.kind === "task" ? (
                       <button

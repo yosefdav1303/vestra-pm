@@ -50,6 +50,7 @@ import {
 } from "@/renderer/lib/ipc/workspace";
 import {
   loadNotchSettings,
+  NOTCH_SETTINGS_KEY,
   NOTCH_TABS,
   type NotchSettings,
   saveNotchSettings,
@@ -181,8 +182,16 @@ const providerPresets: Record<
 
 export function SettingsPage() {
   const [notch, setNotch] = useState(loadNotchSettings);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === NOTCH_SETTINGS_KEY) setNotch(loadNotchSettings());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   const updateNotch = (patch: Partial<NotchSettings>) => {
-    const next = { ...notch, ...patch };
+    // Baca ulang dulu: Notch bisa mengubah setelan (mis. kota cuaca) sendiri.
+    const next = { ...loadNotchSettings(), ...patch };
     setNotch(next);
     try {
       saveNotchSettings(next);
@@ -494,6 +503,7 @@ export function SettingsPage() {
                   aria-label={t("Weather city")}
                   placeholder={t("e.g. Jakarta")}
                   maxLength={60}
+                  key={notch.weatherCity}
                   defaultValue={notch.weatherCity}
                   onBlur={(event) =>
                     updateNotch({ weatherCity: event.target.value.trim() })

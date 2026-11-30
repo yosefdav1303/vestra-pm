@@ -1,25 +1,31 @@
 import {
   ArrowUpDown,
   Check,
+  Copy,
+  ExternalLink,
   FileText,
   Folder,
   FolderOpen,
+  FolderSearch,
   Image as ImageIcon,
   LayoutGrid,
   List,
   Search,
   Sheet,
+  TriangleAlert,
   Upload,
   UploadCloud,
 } from "lucide-react";
 import { type DragEvent, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useFileAssets,
   useFilePreview,
   useImportFile,
   useOpenFileAsset,
+  useRevealFileAsset,
 } from "@/renderer/hooks/use-files";
 import { useNotes } from "@/renderer/hooks/use-notes";
 import {
@@ -29,6 +35,7 @@ import {
   formatSize,
 } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
+import { openWorkspaceFolder } from "@/renderer/lib/ipc/workspace";
 import { cn } from "@/renderer/lib/utils";
 
 const kindIcon = {
@@ -62,6 +69,16 @@ export function FilesPage() {
   const notes = useNotes();
   const importFile = useImportFile();
   const openFile = useOpenFileAsset();
+  const revealFile = useRevealFileAsset();
+  const openFolder = (name: string) =>
+    void openWorkspaceFolder(name).catch((error: Error) =>
+      toast.error(error.message),
+    );
+  const copyPath = (path: string) =>
+    void navigator.clipboard
+      .writeText(path)
+      .then(() => toast.success(t("Location copied")))
+      .catch(() => toast.error(t("The location could not be copied.")));
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -250,6 +267,15 @@ export function FilesPage() {
             />
             <button
               type="button"
+              className="btn sm"
+              title={t("Open this folder in the file manager")}
+              onClick={() => openFolder(folder === "all" ? "Files" : folder)}
+            >
+              <FolderOpen />
+              {t("Open folder")}
+            </button>
+            <button
+              type="button"
               className="btn p"
               disabled={uploading}
               onClick={() => inputRef.current?.click()}
@@ -288,6 +314,7 @@ export function FilesPage() {
                   <th>{t("Size")}</th>
                   <th>{t("Modified")}</th>
                   <th>{t("Index")}</th>
+                  <th aria-label={t("Actions")} />
                 </tr>
               </thead>
               <tbody>
@@ -322,6 +349,30 @@ export function FilesPage() {
                       <td>
                         <span className={cn("chip", chip.tone)}>
                           {chip.label}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="row files-acts">
+                          <button
+                            type="button"
+                            className="ib"
+                            title={t("Open")}
+                            aria-label={t("Open {0}", file.name)}
+                            disabled={file.availability === "missing"}
+                            onClick={() => openFile.mutate(file.id)}
+                          >
+                            <ExternalLink />
+                          </button>
+                          <button
+                            type="button"
+                            className="ib"
+                            title={t("Show in folder")}
+                            aria-label={t("Show {0} in folder", file.name)}
+                            disabled={file.availability === "missing"}
+                            onClick={() => revealFile.mutate(file.id)}
+                          >
+                            <FolderSearch />
+                          </button>
                         </span>
                       </td>
                     </tr>
@@ -411,6 +462,31 @@ export function FilesPage() {
               </div>
             </div>
             <div className="eyebrow" style={{ margin: "14px 0 6px" }}>
+              {t("Location on this computer")}
+            </div>
+            {current.availability === "missing" ? (
+              <div className="files-missing row">
+                <TriangleAlert />
+                {t("This file was moved or deleted outside Vestra.")}
+              </div>
+            ) : null}
+            <div className="files-path row">
+              <code className="grow">
+                {current.location || current.relativePath}
+              </code>
+              <button
+                type="button"
+                className="ib"
+                title={t("Copy location")}
+                aria-label={t("Copy location")}
+                onClick={() =>
+                  copyPath(current.location || current.relativePath)
+                }
+              >
+                <Copy />
+              </button>
+            </div>
+            <div className="eyebrow" style={{ margin: "14px 0 6px" }}>
               {t("Used in")}
             </div>
             {usedIn.length === 0 ? (
@@ -429,26 +505,29 @@ export function FilesPage() {
                 <span className="trunc">{note.title}</span>
               </button>
             ))}
-            <div className="row" style={{ marginTop: "auto" }}>
+            <div className="row files-open">
               <button
                 type="button"
-                className="btn grow center"
+                className="btn p grow center"
+                disabled={current.availability === "missing"}
                 onClick={() => openFile.mutate(current.id)}
               >
-                {t("Open")}
+                <ExternalLink />
+                {t("Open file")}
               </button>
               <button
                 type="button"
                 className="btn grow center"
-                onClick={() =>
-                  navigate(
-                    `/assistant?q=${encodeURIComponent(t("Summarize file {0}", current.name))}`,
-                  )
-                }
+                disabled={current.availability === "missing"}
+                onClick={() => revealFile.mutate(current.id)}
               >
-                {t("Ask Assistant")}
+                <FolderSearch />
+                {t("Show in folder")}
               </button>
             </div>
+            <p className="note" style={{ marginTop: 6 }}>
+              {t("Tip: double-click a file in the list to open it.")}
+            </p>
           </>
         ) : (
           <p className="note">{t("Select a file to preview it.")}</p>

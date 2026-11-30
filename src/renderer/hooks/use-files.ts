@@ -7,6 +7,7 @@ import {
   openFileAsset,
   previewFileAsset,
   registerFileAsset,
+  revealFileAsset,
 } from "@/renderer/lib/ipc/files";
 import { queryKeys } from "@/renderer/lib/query/keys";
 
@@ -29,6 +30,13 @@ export function useFilePreview(id: number | null) {
 export function useOpenFileAsset() {
   return useMutation({
     mutationFn: (id: number) => openFileAsset(id),
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useRevealFileAsset() {
+  return useMutation({
+    mutationFn: (id: number) => revealFileAsset(id),
     onError: (error) => toast.error(error.message),
   });
 }

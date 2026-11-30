@@ -176,6 +176,7 @@ export const fileAssetSchema = z
     index_status: z.string(),
     availability: z.string(),
     updated_at: int,
+    location: z.string().default(""),
   })
   .transform(
     ({
