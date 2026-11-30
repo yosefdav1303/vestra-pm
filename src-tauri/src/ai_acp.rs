@@ -334,6 +334,7 @@ struct Client {
     next: u64,
     answer: String,
     signed_out: bool,
+    api_key_login: bool,
 }
 
 impl Drop for Client {
@@ -376,7 +377,12 @@ impl Client {
             next: 0,
             answer: String::new(),
             signed_out: false,
+            api_key_login: false,
         })
+    }
+
+    fn no_subscription(&self) -> bool {
+        self.signed_out || self.api_key_login
     }
 
     fn send(&mut self, message: &Value) -> Result<(), String> {
@@ -387,6 +393,11 @@ impl Client {
 
     fn notice(&mut self, message: &Value) {
         match message["method"].as_str() {
+            // Agen yang login dengan API key menagih per pemakaian; itu bukan
+            // langganan.
+            Some("_auth/status_update") => {
+                self.api_key_login = message["params"]["authStatus"]["kind"] == "api_key";
+            }
             Some("auth/status_update") => {
                 self.signed_out = message["params"]["state"] == "unauthenticated";
             }
@@ -502,14 +513,14 @@ fn open(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
 
 pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
     let (mut client, cwd) = open(root, provider)?;
-    if client.signed_out {
+    if client.no_subscription() {
         return Ok(AiStatus::default());
     }
     match client.new_session(&cwd) {
         Ok(session) => {
             let (models, current, _) = session_models(&session);
             Ok(AiStatus {
-                signed_in: !client.signed_out,
+                signed_in: !client.no_subscription(),
                 models,
                 current,
             })
@@ -562,7 +573,7 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
 
 pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<String, String> {
     let (mut client, cwd) = open(root, provider)?;
-    if client.signed_out {
+    if client.no_subscription() {
         return Err(SIGN_IN_FIRST.to_string());
     }
     let session = client.new_session(&cwd)?;
