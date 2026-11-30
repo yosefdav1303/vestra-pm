@@ -152,6 +152,15 @@ export function NotesPage() {
               ".doc-body .be-h1, .doc-body .be-h2, .doc-body .be-h3",
             ),
           ).filter((heading) => heading.textContent?.trim())[order];
+    if (order < 0) {
+      // Judul: gulir wadahnya sampai paling atas, bukan hanya sampai judul.
+      let box = target?.parentElement ?? null;
+      while (box && box.scrollTop === 0) box = box.parentElement;
+      if (box) {
+        box.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+    }
     target?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const [font, setFont] = useState(() => {

@@ -738,8 +738,20 @@ export function CanvasPage() {
       }
     }
     if (drag.kind === "resize" && drag.itemId != null) {
-      const size = sizeOffsets[drag.itemId];
-      if (drag.item && drag.moved && size) {
+      // Dihitung dari posisi lepas, bukan state: gerakan terakhir bisa belum
+      // sempat dirender saat tombol dilepas.
+      const min = MIN_SIZE[drag.item?.kind ?? ""] ?? MIN_SIZE.sticky;
+      const size = {
+        w: Math.max(
+          min.w,
+          (drag.originW ?? 0) + (event.clientX - drag.startX) / camera.zoom,
+        ),
+        h: Math.max(
+          min.h,
+          (drag.originH ?? 0) + (event.clientY - drag.startY) / camera.zoom,
+        ),
+      };
+      if (drag.item && drag.moved) {
         // Seret melebar saja tidak mengunci tinggi yang mengikuti isi.
         const tall = Math.round(size.h) !== Math.round(drag.originH ?? 0);
         commitItem(drag.item, {
