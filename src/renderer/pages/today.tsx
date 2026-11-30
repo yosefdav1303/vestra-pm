@@ -146,7 +146,7 @@ export function TodayPage() {
       )}
       {late && task.dueDate !== null ? (
         <span className="chip r">
-          {days(Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS)))}
+          {days(Math.ceil((start - task.dueDate) / DAY_SECS))}
         </span>
       ) : (
         <PriorityChip priority={task.priority} />

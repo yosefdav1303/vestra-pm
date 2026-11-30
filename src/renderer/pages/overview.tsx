@@ -10,7 +10,7 @@ import {
   SquareKanban,
   Timer,
 } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
@@ -37,6 +37,7 @@ import {
   formatDay,
   formatDuration,
 } from "@/renderer/lib/planning";
+import { getName } from "@/renderer/lib/profile";
 import { cn } from "@/renderer/lib/utils";
 import { useFocusStore } from "@/renderer/stores/focus-store";
 import { useUiStore } from "@/renderer/stores/ui-store";
@@ -71,6 +72,12 @@ function readList<T>(key: string): T[] {
 }
 
 export function OverviewPage() {
+  const [name, setNameState] = useState(getName);
+  useEffect(() => {
+    const sync = () => setNameState(getName());
+    window.addEventListener("vestra:profile", sync);
+    return () => window.removeEventListener("vestra:profile", sync);
+  }, []);
   const notes = useNotes();
   const tasks = useTasks();
   const sprints = useSprints();
@@ -98,7 +105,12 @@ export function OverviewPage() {
   const buckets = useMemo(() => bucketTasks(tasks.data ?? []), [tasks.data]);
   const planned = buckets.overdue.length + buckets.today.length;
   const upcoming = buckets.upcoming.slice(0, 3);
-  const triage = all.filter((task) => task.needsTriage).length;
+  const undated = all.filter(
+    (task) =>
+      task.dueDate === null &&
+      task.status !== "done" &&
+      task.status !== "cancelled",
+  ).length;
   const projectName = useMemo(
     () => new Map((projects.data ?? []).map((item) => [item.id, item.name])),
     [projects.data],
@@ -263,7 +275,7 @@ export function OverviewPage() {
         <>
           {task.dueDate !== null && task.dueDate < start ? (
             <span className="chip r">
-              {days(Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS)))}
+              {days(Math.ceil((start - task.dueDate) / DAY_SECS))}
             </span>
           ) : (
             <PriorityChip priority={task.priority} />
@@ -295,7 +307,10 @@ export function OverviewPage() {
               month: "long",
             })}
           </div>
-          <h1 className="h1">{greeting()}, Yosef</h1>
+          <h1 className="h1">
+            {greeting()}
+            {name ? `, ${name}` : ""}
+          </h1>
         </div>
         <div className="sp row">
           <button type="button" className="btn" onClick={startFocus}>
@@ -416,16 +431,16 @@ export function OverviewPage() {
             <div className="row">
               <Inbox className="mut" />
               <span>
-                {triage > 0
-                  ? t("{0} items waiting for triage in Inbox", triage)
-                  : t("Inbox is empty")}
+                {undated > 0
+                  ? t("{0} open tasks have no due date", undated)
+                  : t("Every open task has a due date")}
               </span>
               <button
                 type="button"
                 className="sp btn sm"
-                onClick={() => navigate("/inbox")}
+                onClick={() => navigate("/tasks")}
               >
-                {triage > 0 ? t("Triage now") : t("Open Inbox")}
+                {t("Open Tasks")}
               </button>
             </div>
           </div>

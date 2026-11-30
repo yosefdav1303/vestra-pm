@@ -75,6 +75,7 @@ body.notch-body {
   cursor: default;
   white-space: nowrap;
   overflow: hidden;
+  justify-content: center;
 }
 .notch-pill .trunc {
   min-width: 0;
@@ -403,4 +404,434 @@ textarea.np-area {
 .np-stat {
   min-width: 0;
   overflow: hidden;
+}
+
+/* ── Panel v3: warna aksen per tab, label tab, dan isi yang lebih informatif ── */
+.notch-shell .np {
+  --np-accent: oklch(0.83 0.14 84);
+}
+.notch-shell:not(.notch-shell--glass) .np {
+  background:
+    radial-gradient(
+      130% 55% at 50% 0,
+      color-mix(in oklab, var(--np-accent) 16%, transparent),
+      transparent 70%
+    ),
+    var(--notch-panel);
+}
+.np[data-page="1"],
+.np[data-page="5"] {
+  --np-accent: oklch(0.76 0.12 230);
+}
+.np[data-page="3"] {
+  --np-accent: oklch(0.72 0.16 300);
+}
+.np[data-page="4"] {
+  --np-accent: oklch(0.75 0.16 155);
+}
+.np[data-page="6"] {
+  --np-accent: oklch(0.75 0.16 22);
+}
+.np[data-page="7"] {
+  --np-accent: oklch(0.8 0.02 250);
+}
+.notch-shell:not(.notch-shell--glass) .np .np-head {
+  background: oklch(0 0 0 / 55%);
+}
+.np-head > svg:first-child {
+  color: var(--np-accent);
+}
+.np-rail {
+  height: 52px;
+  padding: 0 8px;
+}
+.np-t {
+  width: 48px;
+  height: 42px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.np-t span {
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  max-width: 46px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.np-t.on {
+  background: color-mix(in oklab, var(--np-accent) 16%, transparent);
+  color: #fff;
+}
+.np-t.on svg {
+  color: var(--np-accent);
+}
+.np-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.notch-shell .np-tiles > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: oklch(1 0 0 / 5%);
+  border: 1px solid oklch(1 0 0 / 6%);
+}
+.np-tiles b {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.np-tiles span {
+  font-size: 10px;
+  color: oklch(1 0 0 / 50%);
+}
+.np-tiles .r {
+  background: oklch(0.704 0.191 22.216 / 12%);
+  border-color: oklch(0.704 0.191 22.216 / 30%);
+}
+.np-tiles .r b {
+  color: var(--red);
+}
+.np-tiles .g b {
+  color: var(--ok);
+}
+.np-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.np-seg button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid oklch(1 0 0 / 8%);
+  background: oklch(1 0 0 / 4%);
+  color: oklch(1 0 0 / 60%);
+  text-align: left;
+  font: inherit;
+  cursor: default;
+  min-width: 0;
+}
+.np-seg button span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.notch-shell .np-seg b {
+  font-size: 11.5px;
+  color: inherit;
+}
+.np-seg small {
+  font-size: 9.5px;
+  opacity: 0.7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.np-seg button.on {
+  border-color: color-mix(in oklab, var(--np-accent) 55%, transparent);
+  background: color-mix(in oklab, var(--np-accent) 14%, transparent);
+  color: #fff;
+}
+.np-seg button.on svg {
+  color: var(--np-accent);
+}
+.np[data-page="1"] textarea.np-area {
+  height: 62px;
+}
+.np-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.np-week button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 5px 0 4px;
+  border-radius: 10px;
+  border: 1px solid oklch(1 0 0 / 6%);
+  background: oklch(1 0 0 / 4%);
+  color: oklch(1 0 0 / 55%);
+  font: inherit;
+  cursor: default;
+}
+.np-week small {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.notch-shell .np-week b {
+  font-size: 14px;
+  color: #fff;
+}
+.np-week i {
+  min-width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+.np-week i.has {
+  background: color-mix(in oklab, var(--np-accent) 30%, transparent);
+  color: #fff;
+}
+.np-week button.now {
+  border-color: oklch(1 0 0 / 22%);
+}
+.np-week button.on {
+  background: color-mix(in oklab, var(--np-accent) 18%, transparent);
+  border-color: color-mix(in oklab, var(--np-accent) 60%, transparent);
+}
+.np .bt.p {
+  background: #fff;
+  color: #000;
+}
+
+.np-row.ring {
+  animation: np-ring 1.2s ease-in-out infinite;
+}
+@keyframes np-ring {
+  50% {
+    border-color: var(--red);
+    background: oklch(0.704 0.191 22.216 / 24%);
+  }
+}
+
+/* Cuaca */
+.np-wx {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: linear-gradient(
+    120deg,
+    oklch(0.62 0.13 240 / 22%),
+    oklch(1 0 0 / 4%)
+  );
+  border: 1px solid oklch(1 0 0 / 8%);
+  min-width: 0;
+}
+.np-wx[data-wx="clear"] {
+  background: linear-gradient(
+    120deg,
+    oklch(0.8 0.15 80 / 24%),
+    oklch(1 0 0 / 4%)
+  );
+}
+.np-wx[data-wx="night"] {
+  background: linear-gradient(
+    120deg,
+    oklch(0.45 0.12 285 / 30%),
+    oklch(1 0 0 / 4%)
+  );
+}
+.np-wx > b {
+  font:
+    800 22px "Manrope Variable",
+    sans-serif;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.np-wx .grow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12px;
+  color: #fff;
+}
+.np-wx small {
+  font-size: 10px;
+  color: oklch(1 0 0 / 55%);
+}
+.np .np-wx-ic svg {
+  width: 24px;
+  height: 24px;
+  color: #fff;
+  animation: wx-float 3.2s ease-in-out infinite;
+}
+@keyframes wx-float {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+.np-wx-set input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  outline: none;
+  color: #fff;
+  font-size: 12px;
+}
+.np-wx-set button {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--amber);
+}
+.np-wx-set button:disabled {
+  opacity: 0.4;
+}
+.np-wx-mini {
+  gap: 3px;
+  color: oklch(1 0 0 / 75%);
+}
+
+.np-wx-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.np .np-wx-edit {
+  flex: none;
+  padding: 4px;
+  border-radius: 6px;
+  color: oklch(1 0 0 / 55%);
+}
+.np .np-wx-edit:hover {
+  color: #fff;
+  background: oklch(1 0 0 / 8%);
+}
+.np .np-wx-edit svg {
+  width: 13px;
+  height: 13px;
+}
+.np-wx-hours {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.np-wx-hours > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1px 4px;
+  padding: 4px 0;
+  border-radius: 8px;
+  background: oklch(1 0 0 / 4%);
+  font-variant-numeric: tabular-nums;
+}
+.np-wx-hours span {
+  width: 100%;
+  text-align: center;
+  font-size: 9.5px;
+  color: oklch(1 0 0 / 50%);
+}
+.np .np-wx-hours svg {
+  width: 13px;
+  height: 13px;
+  color: #fff;
+}
+.np-wx-hours b {
+  font-size: 11.5px;
+  color: #fff;
+}
+.np-wx-hours small {
+  font-size: 9.5px;
+  color: oklch(0.75 0.12 240);
+}
+.np-wx-err {
+  font-size: 11px;
+  color: var(--red);
+  padding: 0 2px;
+}
+
+/* Animasi volume dan kecerahan */
+.np-level {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  animation: level-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.np-level small {
+  font-size: 10.5px;
+  color: oklch(1 0 0 / 60%);
+}
+.np-level b {
+  min-width: 34px;
+  text-align: right;
+  font-size: 11.5px;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.np-level-ic {
+  display: inline-flex;
+  color: #fff;
+  animation: level-pop 0.26s ease-out;
+}
+.np-level[data-level="brightness"] .np-level-ic {
+  color: var(--amber);
+}
+.np-level-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 9px;
+  background: oklch(1 0 0 / 16%);
+  overflow: hidden;
+}
+.np-level-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 9px;
+  background: #fff;
+  transition: width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.np-level[data-level="brightness"] .np-level-bar i {
+  background: var(--amber);
+}
+.np-hud {
+  margin: 0 12px 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: oklch(1 0 0 / 7%);
+}
+@keyframes level-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+@keyframes level-pop {
+  40% {
+    transform: scale(1.28);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .np-level,
+  .np-level-ic,
+  .np .np-wx-ic svg {
+    animation: none;
+  }
+  .np-level-bar i {
+    transition: none;
+  }
+}
+
+/* Today: isi lebih tinggi dari panel tetap bisa digulir. */
+.notch-shell .np-body.np-scroll {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.np-body.np-scroll > * {
+  flex: none;
 }

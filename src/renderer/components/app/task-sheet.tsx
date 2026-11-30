@@ -55,7 +55,20 @@ interface Draft {
   projectId: string;
   sprintId: string;
   due: string;
+  start: string;
   status: TaskStatus;
+}
+
+function inverted(draft: Draft): boolean {
+  return draft.start !== "" && draft.due !== "" && draft.start > draft.due;
+}
+
+/** Rentang terbalik: tanggal yang tidak sedang diedit mengikuti yang diedit. */
+function settled(draft: Draft, edited: "start" | "due"): Draft {
+  if (!inverted(draft)) return draft;
+  return edited === "start"
+    ? { ...draft, due: draft.start }
+    : { ...draft, start: draft.due };
 }
 
 function draftFromTask(task: Task): Draft {
@@ -70,6 +83,7 @@ function draftFromTask(task: Task): Draft {
     projectId: task.projectId ? String(task.projectId) : "none",
     sprintId: task.sprintId ? String(task.sprintId) : "none",
     due: unixToDateInput(task.dueDate),
+    start: unixToDateInput(task.startDate),
     status: task.status,
   };
 }
@@ -99,11 +113,13 @@ export function TaskSheet({
   const asideRef = useRef<HTMLElement>(null);
   const taskRef = useRef(task);
   const editVersionRef = useRef(0);
+  const dateFieldRef = useRef<"start" | "due">("due");
   const lastTaskIdRef = useRef(task.id);
   draftRef.current = draft;
   taskRef.current = task;
 
-  const persist = (next: Draft, taskId?: number) => {
+  const persist = (draftToSave: Draft, taskId?: number) => {
+    const next = settled(draftToSave, dateFieldRef.current);
     const versionAtFire = editVersionRef.current;
     const fireTaskId = taskId ?? taskRef.current.id;
     updateTask.mutate(
@@ -121,6 +137,7 @@ export function TaskSheet({
           projectId: next.projectId === "none" ? null : Number(next.projectId),
           sprintId: next.sprintId === "none" ? null : Number(next.sprintId),
           dueDate: dateInputToUnix(next.due),
+          startDate: dateInputToUnix(next.start),
         },
       },
       {
@@ -156,6 +173,28 @@ export function TaskSheet({
     } else {
       timerRef.current = window.setTimeout(() => persist(next), 700);
     }
+  };
+
+  // Tanggal yang diketik bisa sesaat melewati tanggal satunya (mis. baru
+  // sebagian angka): rentang terbalik tidak disimpan sampai kolomnya
+  // ditinggalkan, baru tanggal satunya ikut digeser.
+  const editDate = (field: "start" | "due", value: string) => {
+    dateFieldRef.current = field;
+    const next = { ...draftRef.current, [field]: value };
+    if (!inverted(next)) {
+      edit({ [field]: value }, true);
+      return;
+    }
+    setDraft(next);
+    dirtyRef.current = true;
+    editVersionRef.current += 1;
+    window.clearTimeout(timerRef.current);
+  };
+  const settleDates = () => {
+    const current = draftRef.current;
+    if (!inverted(current)) return;
+    const next = settled(current, dateFieldRef.current);
+    edit({ start: next.start, due: next.due }, true);
   };
 
   // Flush edit yang masih dalam debounce saat sheet ditutup — tanpa ini
@@ -226,15 +265,15 @@ export function TaskSheet({
   };
 
   const fieldLabel =
-    "mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground";
+    "mb-1 block text-[11px] font-semibold text-muted-foreground";
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-6 backdrop-blur-[2px]">
       {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: backdrop visual, Esc ditangani window listener */}
       <div className="absolute inset-0" onClick={onClose} />
       <aside
         ref={asideRef}
-        className="relative flex h-full w-full max-w-[430px] flex-col border-l border-border bg-card shadow-2xl"
+        className="relative flex max-h-full w-full max-w-[560px] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
       >
         {/* Sentinel awal: Shift+Tab dari elemen pertama mendarat di sini lalu dilempar ke elemen terakhir. */}
         <button
@@ -283,7 +322,7 @@ export function TaskSheet({
         </div>
 
         <div className="grid flex-1 content-start gap-3.5 overflow-y-auto px-4 py-3.5">
-          <div>
+          <div className="order-last">
             <span className={fieldLabel}>{t("Description")}</span>
             <Textarea
               value={draft.description}
@@ -348,11 +387,12 @@ export function TaskSheet({
               </Select>
             </div>
             <div>
-              <span className={fieldLabel}>Owner</span>
+              <span className={fieldLabel}>Start date</span>
               <Input
-                value={draft.owner}
-                onChange={(event) => edit({ owner: event.target.value })}
-                placeholder={t("not set")}
+                type="date"
+                value={draft.start}
+                onChange={(event) => editDate("start", event.target.value)}
+                onBlur={settleDates}
                 className="h-8 text-[11px]"
               />
             </div>
@@ -361,7 +401,8 @@ export function TaskSheet({
               <Input
                 type="date"
                 value={draft.due}
-                onChange={(event) => edit({ due: event.target.value }, true)}
+                onChange={(event) => editDate("due", event.target.value)}
+                onBlur={settleDates}
                 className={cn(
                   "h-8 text-[11px]",
                   task.dueDate !== null &&
@@ -369,6 +410,15 @@ export function TaskSheet({
                     task.status !== "done" &&
                     "text-rose-300",
                 )}
+              />
+            </div>
+            <div>
+              <span className={fieldLabel}>Owner</span>
+              <Input
+                value={draft.owner}
+                onChange={(event) => edit({ owner: event.target.value })}
+                placeholder={t("not set")}
+                className="h-8 text-[11px]"
               />
             </div>
             <div>
@@ -451,9 +501,13 @@ export function TaskSheet({
                 : t("autosave on")}
           </span>
           <div className="flex items-center gap-1.5">
-            <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">
-              Esc
-            </kbd>
+            <Button
+              size="sm"
+              className="h-7 px-3 text-[11.5px]"
+              onClick={onClose}
+            >
+              {t("Done")}
+            </Button>
             {updateTask.isPending ? (
               <Loader2 className="size-3 animate-spin text-muted-foreground" />
             ) : null}

@@ -1,13 +1,15 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Archive,
   Clock,
   CornerDownRight,
   FilePlus2,
   FileText,
+  FileUp,
   Folder,
   Hash,
+  LayoutTemplate,
   Loader2,
+  PanelRight,
   Plus,
   Search,
   SquareCheckBig,
@@ -15,9 +17,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { BlockEditor } from "@/renderer/components/app/block-editor";
+import { Pick } from "@/renderer/components/app/pick";
 import { Crumbs, TopActions } from "@/renderer/components/app/topbar";
 import {
   useArchiveNote,
@@ -28,8 +31,11 @@ import {
   useSetNoteMeta,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
+import { importMarkdown } from "@/renderer/lib/blocks";
+import { setCloseGuard } from "@/renderer/lib/close-guard";
 import { formatRelative } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
+import { openExternal } from "@/renderer/lib/ipc/integrations";
 import type { Note } from "@/renderer/lib/ipc/schemas";
 import {
   noteAncestors,
@@ -93,7 +99,11 @@ function clearUnsaved(id: number) {
 const hasContent = (note: Note) =>
   Boolean(note.title.trim() || note.body.trim());
 
-function blankNote(parentId: number | null, folder = "Work"): Note {
+function blankNote(
+  parentId: number | null,
+  folder = "Work",
+  projectId: number | null = null,
+): Note {
   return {
     id: 0,
     title: "",
@@ -104,6 +114,7 @@ function blankNote(parentId: number | null, folder = "Work"): Note {
     parentId,
     favorite: false,
     deletedAt: null,
+    projectId,
   };
 }
 
@@ -112,6 +123,10 @@ function formatClock(date: Date): string {
     date.getMinutes(),
   ).padStart(2, "0")}`;
 }
+
+// Kunci baru: pilihan lama direset supaya semua mulai dari font bawaan.
+const FONT_KEY = "vestra.notes.font2";
+const SIDE_KEY = "vestra.notes.side";
 
 export function NotesPage() {
   const notes = useNotes();
@@ -123,6 +138,42 @@ export function NotesPage() {
   const setMeta = useSetNoteMeta();
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [showSide, setShowSide] = useState(() => {
+    try {
+      return localStorage.getItem(SIDE_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  // Klik daftar isi: gulir ke heading itu (-1 = judul halaman).
+  const jumpTo = (order: number) => {
+    const target =
+      order < 0
+        ? document.querySelector<HTMLElement>(".doc-title")
+        : // Heading kosong tidak masuk daftar isi, jadi dilewati juga di sini.
+          Array.from(
+            document.querySelectorAll<HTMLElement>(
+              ".doc-body .be-h1, .doc-body .be-h2, .doc-body .be-h3",
+            ),
+          ).filter((heading) => heading.textContent?.trim())[order];
+    if (order < 0) {
+      // Judul: gulir wadahnya sampai paling atas, bukan hanya sampai judul.
+      let box = target?.parentElement ?? null;
+      while (box && box.scrollTop === 0) box = box.parentElement;
+      // Sudah paling atas: tidak ada yang perlu digulir.
+      box?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const [font, setFont] = useState(() => {
+    try {
+      return localStorage.getItem(FONT_KEY) ?? "default";
+    } catch {
+      return "default";
+    }
+  });
 
   const [term, setTerm] = useState("");
   const [folder, setFolder] = useState("all");
@@ -190,7 +241,8 @@ export function NotesPage() {
     setDraft({
       ...blankNote(
         parentNote ? parentNote.id : null,
-        template?.folder ?? parentNote?.folder,
+        template?.folder ?? (params.get("folder") || parentNote?.folder),
+        Number(params.get("project") ?? 0) || parentNote?.projectId || null,
       ),
       title: template?.name ?? "",
       tags: template?.tags ?? "",
@@ -328,7 +380,9 @@ export function NotesPage() {
   const createDraft = async (note: Note): Promise<Note | null> => {
     if (createdDrafts.current.has(note)) return null;
     createdDrafts.current.add(note);
-    const body = note.body.trim();
+    // Hanya baris kosong di tepi yang dibuang: spasi di ujung baris adalah
+    // bagian dari blok (mis. bullet kosong "- ").
+    const body = note.body.trim() ? note.body.replace(/^\n+|\n+$/g, "") : "";
     // Judul tidak wajib: ambil baris pertama isi note bila kosong — backend
     // menolak judul kosong, dan pengguna tidak seharusnya menemui tombol mati.
     const title =
@@ -338,7 +392,7 @@ export function NotesPage() {
         .map((line) => {
           // Strip prefix markdown berulang: `- [ ] teks` kehilangan dash lalu
           // checkbox dalam satu pass, sisanya teks bersih untuk judul.
-          let cleaned = line;
+          let cleaned = line.trimStart();
           for (;;) {
             const next = cleaned.replace(/^(#{1,3}\s+|-\s+|\[[ xX]?\]\s+)/, "");
             if (next === cleaned) break;
@@ -355,6 +409,7 @@ export function NotesPage() {
         tags: note.tags,
         body: body || title,
         parentId: note.parentId,
+        projectId: note.projectId,
       });
       clearUnsaved(0);
       return created;
@@ -395,35 +450,38 @@ export function NotesPage() {
     [],
   );
 
+  const adoptRef = useRef((_created: Note) => {});
+  adoptRef.current = (created) => {
+    setDraft(created);
+    setParams({ note: String(created.id) });
+  };
+
   // Menutup jendela sebelum autosave berjalan: simpan dulu, baru tutup.
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
       return;
-    const appWindow = getCurrentWindow();
-    const unlisten = appWindow
-      .onCloseRequested(async (event) => {
-        const latest = draftRef.current;
-        if (!latest) return;
-        const isNew = latest.id === 0 && hasContent(latest);
-        if (!isNew && (!latest.id || dirtyRef.current !== latest.id)) return;
-        event.preventDefault();
-        window.clearTimeout(timerRef.current);
-        const saved = isNew
-          ? (await createDraftRef.current(latest)) !== null
-          : await persistRef.current(latest, versionRef.current);
-        if (
-          !saved &&
-          !window.confirm(
-            t("The note could not be saved. Close without saving?"),
-          )
-        )
-          return;
-        await appWindow.destroy();
-      })
-      .catch(() => undefined);
-    return () => {
-      unlisten.then((stop) => stop?.()).catch(() => undefined);
-    };
+    setCloseGuard(async () => {
+      const latest = draftRef.current;
+      if (!latest) return true;
+      const isNew = latest.id === 0 && hasContent(latest);
+      if (!isNew && (!latest.id || dirtyRef.current !== latest.id)) return true;
+      window.clearTimeout(timerRef.current);
+      let saved: boolean;
+      if (isNew) {
+        const created = await createDraftRef.current(latest);
+        saved = created !== null;
+        // Jendela hanya disembunyikan: draft harus menunjuk note yang baru
+        // tersimpan, supaya suntingan berikutnya tidak membuat note kedua.
+        if (created) adoptRef.current(created);
+      } else {
+        saved = await persistRef.current(latest, versionRef.current);
+      }
+      return (
+        saved ||
+        window.confirm(t("The note could not be saved. Close without saving?"))
+      );
+    });
+    return () => setCloseGuard(null);
   }, []);
 
   // Ctrl/Cmd+S menyimpan seketika.
@@ -543,12 +601,45 @@ export function NotesPage() {
     ? Math.round((todos.done / todos.total) * 100)
     : 0;
 
-  const newPage = (parentId: number | null, folderName?: string) => {
+  const importRef = useRef<HTMLInputElement>(null);
+  const importFiles = async (files: File[]) => {
+    let done = 0;
+    for (const file of files) {
+      try {
+        // Ekspor Notion menamai file "Judul <id 32 heksa>.md".
+        const name = file.name
+          .replace(/\.(md|markdown|txt)$/i, "")
+          .replace(/\s+[0-9a-f]{32}$/i, "");
+        const page = importMarkdown(await file.text(), name || t("Untitled"));
+        await createNote.mutateAsync({
+          title: page.title,
+          folder: "",
+          tags: "",
+          body: page.body || page.title,
+          parentId: null,
+        });
+        done += 1;
+      } catch {
+        toast.error(t("{0} could not be imported.", file.name));
+      }
+    }
+    if (done > 0) {
+      toast.success(
+        done === 1 ? t("1 page imported.") : t("{0} pages imported.", done),
+      );
+    }
+  };
+
+  const newPage = (
+    parentId: number | null,
+    folderName?: string,
+    projectId: number | null = null,
+  ) => {
     flushDirty();
     previousOpenRef.current = activeId;
     setParams({});
     setDraftSeq((value) => value + 1);
-    setDraft(blankNote(parentId, folderName));
+    setDraft(blankNote(parentId, folderName, projectId));
   };
 
   const archiveCurrent = async () => {
@@ -580,7 +671,7 @@ export function NotesPage() {
   if (!draft) {
     return (
       <div className="col" style={{ height: "100%" }}>
-        <Crumbs items={["Pages"]} />
+        <Crumbs items={["Notes"]} />
         <TopActions>
           <button
             type="button"
@@ -589,6 +680,37 @@ export function NotesPage() {
           >
             <Plus />
             Quick add
+          </button>
+          <input
+            ref={importRef}
+            type="file"
+            accept=".md,.markdown,.txt,text/markdown,text/plain"
+            multiple
+            hidden
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              event.target.value = "";
+              void importFiles(files);
+            }}
+          />
+          <button
+            type="button"
+            className="btn sm"
+            title={t(
+              "Import Markdown or text files, such as a Notion export (Export → Markdown & CSV)",
+            )}
+            onClick={() => importRef.current?.click()}
+          >
+            <FileUp />
+            {t("Import")}
+          </button>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => navigate("/templates")}
+          >
+            <LayoutTemplate />
+            {t("From template")}
           </button>
           <button
             type="button"
@@ -602,10 +724,10 @@ export function NotesPage() {
         <div style={{ padding: "18px 24px 0" }}>
           <div className="row">
             <h1 className="h1" style={{ fontSize: 22 }}>
-              {t("Pages")}
+              Notes
             </h1>
             <span className="mut">
-              {active.length} {t("pages")}
+              {active.length} {active.length === 1 ? t("page") : t("pages")}
             </span>
           </div>
           <div className="row" style={{ marginTop: 12 }}>
@@ -690,7 +812,7 @@ export function NotesPage() {
         : t("Saved automatically");
 
   return (
-    <div className="notes">
+    <div className={showSide ? "notes" : "notes no-side"}>
       <Crumbs
         items={[
           ...breadcrumb.map((note) => ({
@@ -702,6 +824,42 @@ export function NotesPage() {
       />
       <TopActions>
         <span className="note">{status}</span>
+        <button
+          type="button"
+          className="ib"
+          title={showSide ? t("Hide page panel") : t("Show page panel")}
+          aria-label={showSide ? t("Hide page panel") : t("Show page panel")}
+          aria-pressed={showSide}
+          onClick={() => {
+            const next = !showSide;
+            setShowSide(next);
+            try {
+              localStorage.setItem(SIDE_KEY, next ? "1" : "0");
+            } catch {
+              // Berlaku untuk sesi ini saja.
+            }
+          }}
+        >
+          <PanelRight />
+        </button>
+        <Pick
+          className="font-pick"
+          aria-label={t("Font")}
+          title={t("Font for notes")}
+          value={font}
+          onChange={(event) => {
+            setFont(event.target.value);
+            try {
+              localStorage.setItem(FONT_KEY, event.target.value);
+            } catch {
+              // Pilihan tetap berlaku untuk sesi ini.
+            }
+          }}
+        >
+          <option value="default">{t("Default font")}</option>
+          <option value="serif">Serif</option>
+          <option value="mono">Mono</option>
+        </Pick>
         {draft.id ? (
           <>
             <button
@@ -725,7 +883,7 @@ export function NotesPage() {
               className="ib"
               aria-label={t("Subpage")}
               title={t("New subpage")}
-              onClick={() => newPage(draft.id, draft.folder)}
+              onClick={() => newPage(draft.id, draft.folder, draft.projectId)}
             >
               <FilePlus2 />
             </button>
@@ -829,7 +987,7 @@ export function NotesPage() {
               </span>
               <span>
                 <span className="chip sq sel-wrap">
-                  <select
+                  <Pick
                     aria-label="Folder"
                     value={draft.folder || "Inbox"}
                     onChange={(event) =>
@@ -844,7 +1002,7 @@ export function NotesPage() {
                     {folders.includes(draft.folder || "Inbox") ? null : (
                       <option value={draft.folder}>{draft.folder}</option>
                     )}
-                  </select>
+                  </Pick>
                 </span>
               </span>
             </div>
@@ -855,7 +1013,7 @@ export function NotesPage() {
               </span>
               <span>
                 <span className="chip sq sel-wrap">
-                  <select
+                  <Pick
                     aria-label={t("Inside")}
                     value={
                       draft.parentId !== null &&
@@ -880,7 +1038,7 @@ export function NotesPage() {
                         {`${"— ".repeat(Math.min(depth, 4))}${note.title}`}
                       </option>
                     ))}
-                  </select>
+                  </Pick>
                 </span>
               </span>
             </div>
@@ -937,6 +1095,11 @@ export function NotesPage() {
           <BlockEditor
             key={`${draft.id}-${draftSeq}`}
             value={draft.body}
+            onOpenUrl={(url) => {
+              void openExternal(url).catch(() =>
+                toast.error(t("The link could not be opened.")),
+              );
+            }}
             onChange={(body) => {
               // Flush dari editor milik draft yang sudah diganti diabaikan,
               // supaya isi lama tidak muncul lagi di draft baru.
@@ -944,87 +1107,102 @@ export function NotesPage() {
               edit({ ...draft, body });
             }}
             placeholder={t("Write context, a decision, or an observation…")}
-            className="doc-body"
+            className={`doc-body font-${font}`}
             onOpenLink={openLinkedNote}
           />
         </div>
       </div>
 
-      <aside className="notes-side col">
-        <div className="eyebrow" style={{ marginBottom: 8 }}>
-          {t("Contents")}
-        </div>
-        <div className="lr hv toc">{draft.title.trim() || t("Untitled")}</div>
-        {headings.map((heading) => (
-          <div
-            key={heading.index}
-            className="lr mut toc"
-            style={{ paddingLeft: 10 + heading.level * 12 }}
-          >
-            <span className="trunc">{heading.text}</span>
+      {showSide ? (
+        <aside className="notes-side col">
+          <div className="eyebrow" style={{ marginBottom: 8 }}>
+            {t("Contents")}
           </div>
-        ))}
-
-        {children.length > 0 ? (
-          <>
-            <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-              {t("Subpages ·")} {children.length}
-            </div>
-            {children.map((note) => (
-              <button
-                key={note.id}
-                type="button"
-                className="lr act bl"
-                onClick={() => select(note)}
-              >
-                <span className="pg-ic">
-                  <FileText />
-                </span>
-                <span className="trunc">{note.title}</span>
-              </button>
-            ))}
-          </>
-        ) : null}
-
-        <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-          Backlink · {backlinks.length}
-        </div>
-        {backlinks.length === 0 ? (
-          <div className="note">{t("No pages link here yet.")}</div>
-        ) : null}
-        {backlinks.map((note) => (
           <button
-            key={note.id}
             type="button"
-            className="lr act bl"
-            onClick={() => select(note)}
+            className="lr hv toc"
+            onClick={() => jumpTo(-1)}
           >
-            <span className="pg-ic">
-              <FileText />
-            </span>
-            <span className="trunc">{note.title}</span>
+            <span className="trunc">{draft.title.trim() || t("Untitled")}</span>
           </button>
-        ))}
+          {headings.map((heading, order) => (
+            <button
+              type="button"
+              key={heading.index}
+              className="lr mut toc"
+              style={{ paddingLeft: 10 + heading.level * 12 }}
+              onClick={() => jumpTo(order)}
+            >
+              <span className="trunc">{heading.text}</span>
+            </button>
+          ))}
+          {headings.length === 0 ? (
+            <div className="note">
+              {t("Headings you add with / appear here.")}
+            </div>
+          ) : null}
 
-        <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-          {t("To-dos on this page ·")} {todos.total}
-        </div>
-        <div className="row" style={{ marginBottom: 6 }}>
-          <span className="mut">
-            {todos.done} {t("of")} {todos.total} {t("done")}
-          </span>
-          <b className="sp">{todoPercent}%</b>
-        </div>
-        <div className="bar g">
-          <i style={{ width: `${todoPercent}%` }} />
-        </div>
+          {children.length > 0 ? (
+            <>
+              <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+                {t("Subpages ·")} {children.length}
+              </div>
+              {children.map((note) => (
+                <button
+                  key={note.id}
+                  type="button"
+                  className="lr act bl"
+                  onClick={() => select(note)}
+                >
+                  <span className="pg-ic">
+                    <FileText />
+                  </span>
+                  <span className="trunc">{note.title}</span>
+                </button>
+              ))}
+            </>
+          ) : null}
 
-        <div className="note" style={{ marginTop: "auto" }}>
-          {t("Type", "verb")} <span className="kbd">/</span> {t("for blocks,")}{" "}
-          <span className="kbd">[[</span> {t("for links,")}{" "}
-          <span className="kbd">Ctrl S</span> {t("to save.")}
-        </div>
-      </aside>
+          <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+            Backlink · {backlinks.length}
+          </div>
+          {backlinks.length === 0 ? (
+            <div className="note">{t("No pages link here yet.")}</div>
+          ) : null}
+          {backlinks.map((note) => (
+            <button
+              key={note.id}
+              type="button"
+              className="lr act bl"
+              onClick={() => select(note)}
+            >
+              <span className="pg-ic">
+                <FileText />
+              </span>
+              <span className="trunc">{note.title}</span>
+            </button>
+          ))}
+
+          <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+            {t("To-dos on this page ·")} {todos.total}
+          </div>
+          <div className="row" style={{ marginBottom: 6 }}>
+            <span className="mut">
+              {todos.done} {t("of")} {todos.total} {t("done")}
+            </span>
+            <b className="sp">{todoPercent}%</b>
+          </div>
+          <div className="bar g">
+            <i style={{ width: `${todoPercent}%` }} />
+          </div>
+
+          <div className="note" style={{ marginTop: "auto" }}>
+            {t("Type", "verb")} <span className="kbd">/</span>{" "}
+            {t("for blocks,")} <span className="kbd">[[</span> {t("for links,")}{" "}
+            <span className="kbd">Ctrl S</span> {t("to save.")}
+          </div>
+        </aside>
+      ) : null}
     </div>
   );
 }

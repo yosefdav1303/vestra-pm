@@ -3,10 +3,8 @@ import { ArchivePage } from "@/renderer/pages/archive";
 import { AssistantPage } from "@/renderer/pages/assistant";
 import { CalendarPage } from "@/renderer/pages/calendar";
 import { CanvasPage } from "@/renderer/pages/canvas";
-import { DiscoverPage } from "@/renderer/pages/discover";
 import { FilesPage } from "@/renderer/pages/files";
 import { FocusPage } from "@/renderer/pages/focus";
-import { InboxPage } from "@/renderer/pages/inbox";
 import { NotesPage } from "@/renderer/pages/notes";
 import { OverviewPage } from "@/renderer/pages/overview";
 import { ProjectsPage } from "@/renderer/pages/projects";
@@ -33,8 +31,6 @@ export function AppRouter() {
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/files" element={<FilesPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
-          <Route path="/discover" element={<DiscoverPage />} />
-          <Route path="/inbox" element={<InboxPage />} />
           <Route path="/archive" element={<ArchivePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/today" element={<TodayPage />} />

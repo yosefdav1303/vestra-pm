@@ -2,6 +2,12 @@
   Design system Vestra v2. Sumbernya design/vestra-pm-v2/v2.css; nama class
   sengaja sama dengan mockup supaya layar app bisa dicocokkan 1:1.
 */
+/* Font tulisan tangan whiteboard dari Excalidraw (github.com/excalidraw/virgil, OFL-1.1). */
+@font-face {
+  font-family: "Virgil";
+  src: url("../assets/Virgil.woff2") format("woff2");
+  font-display: swap;
+}
 :root {
   --bg: oklch(0.145 0 0);
   --fg: oklch(0.985 0 0);
@@ -66,6 +72,120 @@ html[data-theme="light"] .stage {
   --ok: oklch(0.75 0.16 155);
   --red: oklch(0.75 0.16 22);
   --amber: oklch(0.83 0.14 84);
+}
+
+/* Pratinjau Notch tidak ikut palet warna jendela utama. */
+html .stage {
+  --fg: oklch(0.985 0 0);
+  --fg2: oklch(0.9 0 0);
+  --mut: oklch(0.708 0 0);
+  --dim: oklch(0.55 0 0);
+  --sec: oklch(0.269 0 0);
+  --card: oklch(0.205 0 0);
+}
+.onb {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  background: oklch(0 0 0 / 60%);
+  backdrop-filter: blur(6px);
+}
+.onb-bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 10px;
+}
+.onb-card {
+  width: 400px;
+  max-width: calc(100vw - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 28px;
+  border-radius: 18px;
+  border: 1px solid var(--bd2);
+  background: var(--pop);
+  box-shadow: 0 30px 80px var(--shadow);
+}
+.onb-mark {
+  width: 36px;
+  height: 36px;
+  margin-bottom: 6px;
+}
+.onb-k {
+  margin-top: 10px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.onb-in,
+.set-name {
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--bd2);
+  border-radius: 9px;
+  background: var(--sec);
+  color: var(--fg);
+  font: inherit;
+  outline: none;
+}
+.set-name {
+  height: 30px;
+  width: 200px;
+}
+.onb-in:focus,
+.set-name:focus {
+  border-color: var(--fg);
+}
+.onb-go {
+  height: 38px;
+  margin-top: 16px;
+}
+.pal {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.pal button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--bd);
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  cursor: default;
+  text-align: left;
+}
+.pal button:hover {
+  background: var(--hover);
+}
+.pal button.pick {
+  border-color: var(--fg);
+}
+.pal i {
+  width: 30px;
+  height: 20px;
+  border-radius: 5px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 0 1px oklch(0.5 0 0 / 30%);
+}
+.pal i b {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
 }
 
 @layer components {
@@ -715,9 +835,9 @@ html[data-theme="light"] .stage {
   }
   /* editor */
   .doc {
-    max-width: 720px;
+    max-width: 1180px;
     margin: 0 auto;
-    padding: 34px 0;
+    padding: 34px 28px;
   }
   .doc h1 {
     font:
@@ -1242,7 +1362,8 @@ html[data-theme="light"] .stage {
     color: var(--mut);
     width: 104px;
   }
-  select.btn {
+  select.btn,
+  .vsel.btn {
     appearance: none;
     padding-right: 24px;
     background-color: transparent;
@@ -1414,7 +1535,8 @@ html[data-theme="light"] .stage {
     position: relative;
     padding-right: 6px;
   }
-  .chip.status select {
+  .chip.status select,
+  .chip.status .vsel {
     appearance: none;
     background: transparent;
     color: inherit;
@@ -1432,7 +1554,8 @@ html[data-theme="light"] .stage {
   table.db th svg {
     display: inline-block;
   }
-  .chip.status select {
+  .chip.status select,
+  .chip.status .vsel {
     field-sizing: content;
     max-width: 96px;
   }
@@ -1477,7 +1600,8 @@ html[data-theme="light"] .stage {
     font-size: 11.5px;
     color: var(--dim);
   }
-  select.sprint-pick {
+  select.sprint-pick,
+  .vsel.sprint-pick {
     appearance: none;
     background: transparent
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%23a1a1a1' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
@@ -1495,7 +1619,8 @@ html[data-theme="light"] .stage {
     font-size: 13px;
     font-weight: 500;
   }
-  .sel-wrap select {
+  .sel-wrap select,
+  .sel-wrap .vsel {
     appearance: none;
     background: transparent;
     color: inherit;
@@ -1514,7 +1639,7 @@ html[data-theme="light"] .stage {
 @layer components {
   .proj-grid {
     display: grid;
-    grid-template-columns: 1fr 380px;
+    grid-template-columns: 1fr;
     gap: 14px;
     flex: 1;
     min-height: 0;
@@ -1525,7 +1650,7 @@ html[data-theme="light"] .stage {
   }
   .proj-cards {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
     gap: 12px;
     align-content: start;
   }
@@ -1534,7 +1659,7 @@ html[data-theme="light"] .stage {
     text-align: left;
     font: inherit;
     color: inherit;
-    cursor: default;
+    cursor: pointer;
     min-height: 118px;
   }
   .proj-card.on {
@@ -1597,6 +1722,14 @@ html[data-theme="light"] .stage {
     display: grid;
     grid-template-columns: 1fr 250px;
     height: 100%;
+  }
+  .notes.no-side {
+    grid-template-columns: 1fr;
+  }
+  .notes-side button.toc {
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
   }
   .notes-main {
     overflow-y: auto;
@@ -1686,6 +1819,12 @@ html[data-theme="light"] .stage {
     z-index: 40;
     width: 300px;
     padding: 6px;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+  .be-slash.up {
+    top: auto;
+    bottom: 30px;
   }
   .be-slash .mi {
     width: 100%;
@@ -1735,13 +1874,86 @@ html[data-theme="light"] .stage {
   border-radius: 0;
 }
 
+.doc-body .be-code {
+  position: relative;
+  margin: 0 0 0 22px;
+  padding: 0 12px;
+  border-radius: 0;
+  background: var(--sec);
+}
+.doc-body .be-code > button[aria-label] {
+  margin-left: -34px;
+  margin-right: 12px;
+}
+.doc-body .be-code-first {
+  margin-top: 6px;
+  padding-top: 22px;
+  border-radius: 10px 10px 0 0;
+}
+.doc-body .be-code-last {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-radius: 0 0 10px 10px;
+}
+.doc-body .be-code-first.be-code-last {
+  border-radius: 10px;
+}
+.doc-body .be-mono {
+  font-family:
+    "JetBrains Mono", "Cascadia Code", Consolas, "SF Mono", ui-monospace,
+    monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+  tab-size: 2;
+}
+.be-lang {
+  position: absolute;
+  top: 5px;
+  right: 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mut);
+  pointer-events: none;
+}
+.doc-body.font-serif .be-t,
+.doc-body.font-serif .be-h1,
+.doc-body.font-serif .be-h2,
+.doc-body.font-serif .be-h3 {
+  font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+}
+.doc-body.font-mono .be-t,
+.doc-body.font-mono .be-h1,
+.doc-body.font-mono .be-h2,
+.doc-body.font-mono .be-h3 {
+  font-family:
+    "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+}
+.doc-body.font-mono .be-t {
+  font-size: 13px;
+}
+.font-pick {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--bd);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--mut);
+  font: inherit;
+  font-size: 12px;
+  color-scheme: inherit;
+}
 .doc-body .be-quote {
   padding: 8px 12px;
   border-radius: 10px;
   background: var(--amber-bg);
   margin: 6px 0 6px 22px;
 }
-.doc-body .be-quote > button[aria-label="Menu blok"] {
+.doc-body .be-quote > button[aria-label],
+.doc-body .be-callout > button[aria-label] {
   margin-left: -34px;
   margin-right: 12px;
 }
@@ -1890,7 +2102,7 @@ html[data-theme="light"] .stage {
     width: 100%;
     height: 36px;
     padding: 0 14px 0 34px;
-    border-bottom: 1px solid oklch(var(--tint) / 5%);
+    border-bottom: 1px solid oklch(var(--tint) / 9%);
     color: var(--mut);
     font: inherit;
     font-size: 13px;
@@ -1940,7 +2152,53 @@ html[data-theme="light"] .stage {
     pointer-events: none;
   }
   .tl-lines > div {
-    border-right: 1px solid oklch(var(--tint) / 5%);
+    border-right: 1px solid oklch(var(--tint) / 11%);
+  }
+  .tl-add {
+    gap: 8px;
+    padding: 0 20px 12px;
+    flex-wrap: wrap;
+  }
+  .tl-add input,
+  .tl-add select,
+  .tl-add .vsel,
+  .proj-add input,
+  .focus-custom input {
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--bd);
+    border-radius: 7px;
+    background: var(--sec);
+    color: var(--fg);
+    font: inherit;
+    font-size: 12.5px;
+    color-scheme: inherit;
+    min-width: 0;
+  }
+  .tl-add input:focus,
+  .tl-add select:focus,
+  .tl-add .vsel:focus,
+  .proj-add input:focus,
+  .focus-custom input:focus {
+    outline: none;
+    border-color: var(--bd2);
+  }
+  .proj-add {
+    gap: 6px;
+  }
+  .proj-add input[type="date"] {
+    width: 128px;
+    flex: none;
+  }
+  .focus-custom {
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--mut);
+  }
+  .focus-custom input {
+    width: 58px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
   .tl-now {
     position: absolute;
@@ -1963,7 +2221,7 @@ html[data-theme="light"] .stage {
   .tl-lane {
     position: relative;
     height: 36px;
-    border-bottom: 1px solid oklch(var(--tint) / 5%);
+    border-bottom: 1px solid oklch(var(--tint) / 9%);
   }
   .tl-lane.p {
     height: 44px;
@@ -2047,6 +2305,10 @@ html[data-theme="light"] .stage {
     width: 100%;
     height: 100%;
     transform: rotate(-90deg);
+    pointer-events: none;
+  }
+  .focus-ring > div {
+    position: relative;
   }
   .focus-ring circle {
     transition: stroke-dashoffset 1s linear;
@@ -2058,6 +2320,28 @@ html[data-theme="light"] .stage {
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
+  button.focus-time {
+    color: inherit;
+    cursor: text;
+    border-radius: 12px;
+    padding: 2px 10px;
+  }
+  button.focus-time:hover {
+    background: var(--hover);
+  }
+  input.focus-edit {
+    width: 250px;
+    text-align: center;
+    background: var(--sec);
+    border-radius: 12px;
+    color: var(--fg);
+    outline: none;
+    padding: 2px 0;
+    appearance: textfield;
+  }
+  input.focus-edit::-webkit-inner-spin-button {
+    appearance: none;
+  }
   .focus-task {
     padding: 8px 12px;
     border-radius: 10px;
@@ -2065,7 +2349,8 @@ html[data-theme="light"] .stage {
     font-weight: 700;
     max-width: 380px;
   }
-  .focus-task select {
+  .focus-task select,
+  .focus-task .vsel {
     max-width: 300px;
     padding-right: 20px;
     background: transparent
@@ -2427,6 +2712,40 @@ html[data-theme="light"] .stage {
     background: oklch(0.704 0.191 22 / 20%);
     border-color: oklch(0.704 0.191 22 / 45%);
   }
+  .cv-sticky.blue {
+    background: oklch(0.72 0.14 250 / 20%);
+    border-color: oklch(0.72 0.14 250 / 45%);
+  }
+  .cv-sticky.violet {
+    background: oklch(0.7 0.16 295 / 20%);
+    border-color: oklch(0.7 0.16 295 / 45%);
+  }
+  .cv-sticky.pink {
+    background: oklch(0.72 0.18 350 / 20%);
+    border-color: oklch(0.72 0.18 350 / 45%);
+  }
+  .cv-sticky.orange {
+    background: oklch(0.76 0.16 55 / 20%);
+    border-color: oklch(0.76 0.16 55 / 45%);
+  }
+  .cv-text {
+    font-family: "Virgil", "Segoe Print", "Comic Sans MS", cursive;
+    font-size: 22px;
+    line-height: 1.35;
+    padding: 2px 4px;
+    border-radius: 6px;
+  }
+  .cv-text-out {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .cv-text-in {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    overflow: hidden;
+    caret-color: currentColor;
+  }
   .cv-sticky.emerald {
     background: oklch(0.75 0.16 155 / 18%);
     border-color: oklch(0.75 0.16 155 / 45%);
@@ -2514,7 +2833,8 @@ html[data-theme="light"] .stage {
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
   }
-  select.tpl-sel {
+  select.tpl-sel,
+  .vsel.tpl-sel {
     max-width: 260px;
     color-scheme: inherit;
   }
@@ -2752,13 +3072,13 @@ html.win-frameless body {
   background: transparent;
 }
 html.win-frameless body {
-  clip-path: inset(0 round 10px);
+  clip-path: inset(0 round 18px);
 }
 html.win-frameless #root {
   height: 100vh;
   background: var(--bg);
   box-shadow: inset 0 0 0 1px var(--bd2);
-  border-radius: 10px;
+  border-radius: 18px;
 }
 html.win-frameless.win-max body {
   clip-path: none;
@@ -2917,4 +3237,362 @@ html.win-frameless.win-max #root {
   .tpl-task:nth-child(even) b {
     flex: 0.65;
   }
+}
+
+/* Font bawaan Notes mengikuti Notion: font antarmuka sistem. */
+.doc .doc-title,
+.doc-body.font-default .be-t,
+.doc-body.font-default .be-h1,
+.doc-body.font-default .be-h2,
+.doc-body.font-default .be-h3 {
+  font-family:
+    ui-sans-serif, -apple-system, BlinkMacSystemFont,
+    "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji",
+    Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol";
+}
+.doc .doc-title {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* Dropdown bertema (pengganti popup <select> bawaan sistem). */
+.vsel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.vsel > svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  opacity: 0.6;
+}
+.vsel > .trunc {
+  min-width: 0;
+  flex: 1;
+}
+.vsel:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.vsel-menu {
+  min-width: max(9rem, var(--radix-dropdown-menu-trigger-width));
+  max-width: 340px;
+  max-height: min(320px, var(--radix-dropdown-menu-content-available-height));
+  border-radius: 10px;
+  padding: 4px;
+}
+.vsel-menu [data-slot="dropdown-menu-radio-item"] {
+  border-radius: 7px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.vsel-menu [data-state="checked"] {
+  font-weight: 700;
+}
+
+/* Calendar: tambah task/pengingat pada tanggal terpilih */
+.cal-add {
+  gap: 8px;
+  padding: 10px;
+  margin-top: 10px;
+  border-radius: 10px;
+}
+.cal-add .inp {
+  width: 100%;
+}
+.cal-add .cal-time {
+  width: 110px;
+  color-scheme: inherit;
+}
+.cal-rem-time {
+  font-variant-numeric: tabular-nums;
+}
+.cal-item > svg,
+.cal-rem svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.cal-rem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--amber);
+}
+
+/* Files: lokasi dan aksi buka */
+.files-path {
+  gap: 6px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--bd);
+  border-radius: 9px;
+  background: var(--bg2);
+}
+.files-path code {
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.files-missing {
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--red);
+}
+.files-missing svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.files-open {
+  margin-top: auto;
+  padding-top: 14px;
+}
+.files-acts {
+  gap: 2px;
+  justify-content: flex-end;
+}
+
+/* Canvas: pegangan ubah ukuran pada item terpilih */
+.cv-resize {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 2px solid var(--fg);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+/* Notes: daftar bernomor dan callout */
+.doc-body .be-num {
+  flex-shrink: 0;
+  min-width: 18px;
+  line-height: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--mut);
+}
+.doc-body .be-callout {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card2, var(--card));
+  border: 1px solid var(--line);
+  margin: 6px 0 6px 22px;
+}
+.doc-body .be-callout-ic {
+  flex-shrink: 0;
+  line-height: 28px;
+}
+
+/* File milik project / sprint */
+.shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: 10px;
+  outline: 2px dashed transparent;
+  outline-offset: 4px;
+}
+.shelf.on {
+  outline-color: var(--fg);
+}
+.shelf-bar {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.shelf-dir {
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg2);
+}
+.shelf-dir svg,
+.shelf-file .tl svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.shelf-file {
+  gap: 6px;
+}
+.shelf-file.in {
+  padding-left: 18px;
+}
+.shelf-file .tl {
+  min-width: 0;
+  gap: 8px;
+  text-align: left;
+}
+.shelf-file .dim {
+  font-size: 11px;
+  flex: none;
+}
+.files-newdir {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px;
+}
+.files-newdir input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.files-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* Tampilan task: List / Board / Timeline */
+.seg {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: var(--card);
+  flex: none;
+}
+.seg-i {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mut);
+}
+.seg-i svg {
+  width: 14px;
+  height: 14px;
+}
+.seg-i:hover {
+  color: var(--fg);
+}
+.seg-i.on {
+  background: var(--sec);
+  color: var(--fg);
+}
+
+/* Halaman satu project */
+.proj-card:hover {
+  border-color: oklch(var(--tint) / 30%);
+}
+.proj-foot {
+  font-size: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--bd);
+}
+.proj-foot svg {
+  width: 13px;
+  height: 13px;
+}
+.pw {
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+}
+.pw-head {
+  align-items: center;
+}
+.pw-title {
+  gap: 2px;
+  min-width: 0;
+}
+.pw-title input,
+.pw-title textarea {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  width: 100%;
+  font-family: inherit;
+  outline: none;
+}
+.pw-title input.h1 {
+  font-size: 22px;
+  color: var(--fg);
+}
+.pw-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  gap: 12px;
+  padding-bottom: 16px;
+}
+.pw-kpi {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.pw-kpi .card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  font-size: 12.5px;
+}
+.pw-kpi b {
+  font-size: 24px;
+  line-height: 1.15;
+}
+.pw-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.pw-grid > .col {
+  gap: 12px;
+  min-width: 0;
+}
+.pw-add {
+  gap: 8px;
+  padding-top: 6px;
+}
+.pw-add > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--mut);
+}
+.pw-add input:not([type="date"]) {
+  border: 0;
+  background: transparent;
+  outline: none;
+  min-width: 0;
+}
+.pw-table {
+  flex: none;
+  overflow-x: auto;
+}
+.pw-table tbody tr {
+  cursor: pointer;
+}
+.pw-table td {
+  white-space: nowrap;
+}
+.pw-addrow {
+  padding: 6px 14px 10px;
+  border-top: 1px solid var(--bd);
 }

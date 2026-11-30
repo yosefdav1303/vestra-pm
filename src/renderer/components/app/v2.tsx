@@ -68,7 +68,7 @@ export function Due({ task }: { task: Task }) {
   if (open && task.dueDate < start) {
     return (
       <span className="chip r">
-        {days(Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS)))}
+        {days(Math.ceil((start - task.dueDate) / DAY_SECS))}
       </span>
     );
   }

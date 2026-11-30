@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ChevronsUpDown,
   MonitorPlay,
@@ -18,14 +19,18 @@ import {
   pageTitles,
 } from "@/renderer/app/nav";
 import { CommandPalette } from "@/renderer/components/app/command-palette";
+import { Onboarding } from "@/renderer/components/app/onboarding";
 import { QuickAdd } from "@/renderer/components/app/quick-add";
 import { SidebarPages } from "@/renderer/components/app/sidebar-pages";
 import { TopbarProvider } from "@/renderer/components/app/topbar";
 import { VestraMark } from "@/renderer/components/app/vestra-mark";
 import { WindowControls } from "@/renderer/components/app/window-controls";
+import { WORK_PATHS } from "@/renderer/components/app/work-tabs";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useTasks } from "@/renderer/hooks/use-tasks";
+import { mayClose } from "@/renderer/lib/close-guard";
 import { dateLocale, t } from "@/renderer/lib/i18n";
+import { checkUpdateIfDue } from "@/renderer/lib/ipc/updates";
 import { toggleNotchWindow } from "@/renderer/lib/notch-window";
 import { bucketTasks } from "@/renderer/lib/planning";
 import { cn } from "@/renderer/lib/utils";
@@ -40,7 +45,6 @@ const FLUSH = new Set([
   "/canvas",
   "/files",
   "/assistant",
-  "/inbox",
   "/today",
   "/settings",
 ]);
@@ -88,9 +92,33 @@ export function AppShell() {
       return;
 
     let active = true;
+    // Jendela yang baru dibuat ulang dari Notch belum mendengarkan saat
+    // event dikirim, jadi tujuan terakhir juga dititipkan di localStorage.
+    try {
+      const pending = JSON.parse(
+        localStorage.getItem("vestra.pending-route") ?? "null",
+      );
+      localStorage.removeItem("vestra.pending-route");
+      if (
+        typeof pending?.route === "string" &&
+        Date.now() - Number(pending.at) < 15000
+      )
+        navigate(pending.route);
+    } catch {
+      // Titipan rusak diabaikan.
+    }
     const unlisten = listen<string>("vestra:navigate", (event) => {
+      localStorage.removeItem("vestra.pending-route");
       if (active) navigate(event.payload);
     }).catch(() => undefined);
+    // Tutup = sembunyikan, setelah halaman aktif selesai menyimpan.
+    const appWindow = getCurrentWindow();
+    const unlistenClose = appWindow
+      .onCloseRequested(async (event) => {
+        event.preventDefault();
+        if (await mayClose()) await appWindow.hide();
+      })
+      .catch(() => undefined);
     // Notch punya cache sendiri; ia memberi tahu saat membuat/mengubah data.
     const unlistenData = listen("vestra:data-changed", () => {
       if (active) void queryClient.invalidateQueries();
@@ -99,12 +127,34 @@ export function AppShell() {
     return () => {
       active = false;
       unlisten.then((stop) => stop?.()).catch(() => undefined);
+      unlistenClose.then((stop) => stop?.()).catch(() => undefined);
       unlistenData.then((stop) => stop?.()).catch(() => undefined);
     };
   }, [navigate, queryClient]);
 
-  const triageCount =
-    tasks.data?.filter((task) => task.needsTriage).length ?? 0;
+  // Cek versi baru sekali saat aplikasi dibuka. Pemasangan dilakukan dari
+  // Settings, supaya halaman Notes sempat menyimpan ketikan terakhir.
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
+      return;
+    let active = true;
+    checkUpdateIfDue()
+      .then((info) => {
+        if (!active || !info?.available) return;
+        toast(t("Vestra {0} is available", info.latest), {
+          duration: 15_000,
+          action: {
+            label: t("View update"),
+            onClick: () => navigate("/settings?section=updates"),
+          },
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [navigate]);
+
   const buckets = bucketTasks(tasks.data ?? []);
   const todayCount = buckets.overdue.length + buckets.today.length;
 
@@ -122,30 +172,27 @@ export function AppShell() {
 
   const link = (item: NavItem) => {
     const Icon = item.icon;
-    const count =
-      item.to === "/inbox"
-        ? triageCount
-        : item.to === "/today"
-          ? todayCount
-          : 0;
+    const count = item.to === "/today" ? todayCount : 0;
     return (
       <NavLink
         key={item.to}
         to={item.to}
         title={collapsed ? item.label : undefined}
-        className={({ isActive }) => cn("ni", isActive && "on")}
+        className={({ isActive }) =>
+          cn(
+            "ni",
+            (isActive ||
+              (item.to === "/tasks" &&
+                WORK_PATHS.includes(location.pathname))) &&
+              "on",
+          )
+        }
       >
         <Icon />
         {collapsed ? null : (
           <>
             <span className="trunc">{item.label}</span>
-            {count > 0 ? (
-              <span className={cn("n", item.to === "/inbox" && "hot")}>
-                {count}
-              </span>
-            ) : item.isNew ? (
-              <span className="badge-new">{t("NEW")}</span>
-            ) : null}
+            {count > 0 ? <span className="n">{count}</span> : null}
           </>
         )}
       </NavLink>
@@ -266,6 +313,7 @@ export function AppShell() {
 
           <CommandPalette />
           <QuickAdd />
+          <Onboarding />
         </div>
       )}
     </TopbarProvider>

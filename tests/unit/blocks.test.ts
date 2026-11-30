@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  detectLanguage,
   detectShortcut,
   extractLinks,
   lineFor,
@@ -184,5 +185,36 @@ describe("extractLinks", () => {
       "A",
       "B",
     ]);
+  });
+});
+
+describe("code blocks", () => {
+  it("keeps indentation and markdown-looking text through a round trip", () => {
+    const body = "``` SELECT *\n```   FROM notes\n``` # not a heading\n```";
+    const blocks = parseBlocks(body);
+    expect(blocks.map((block) => block.type)).toEqual([
+      "code",
+      "code",
+      "code",
+      "code",
+    ]);
+    expect(blocks[1].text).toBe("  FROM notes");
+    expect(blocks[2].text).toBe("# not a heading");
+    expect(serializeBlocks(blocks)).toBe(
+      "``` SELECT *\n```   FROM notes\n``` # not a heading\n``` ",
+    );
+  });
+
+  it("leaves ordinary text and fenced language markers alone", () => {
+    expect(parseLine("```sql").type).toBe("text");
+    expect(parseLine("plain ``` text").type).toBe("text");
+  });
+
+  it("tells a query from program code", () => {
+    expect(detectLanguage("SELECT id FROM tasks WHERE done = 0")).toBe("SQL");
+    expect(detectLanguage("const total = items.length;")).toBe("JavaScript");
+    expect(detectLanguage("def run():\n    print('x')")).toBe("Python");
+    expect(detectLanguage('{ "name": "vestra" }')).toBe("JSON");
+    expect(detectLanguage("just some words")).toBe("Code");
   });
 });

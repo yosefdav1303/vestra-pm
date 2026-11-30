@@ -13,6 +13,7 @@ export const queryKeys = {
   projects: ["projects"] as const,
   sprints: ["sprints"] as const,
   files: ["files"] as const,
+  fileFolders: ["files", "folders"] as const,
   filePreview: (id: number) => ["files", id, "preview"] as const,
   provider: ["provider"] as const,
   search: (term: string) => ["search", term] as const,

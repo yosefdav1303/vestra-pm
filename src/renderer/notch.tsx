@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { emit, listen } from "@tauri-apps/api/event";
 import { cursorPosition } from "@tauri-apps/api/window";
 import {
   AppWindow,
@@ -11,14 +10,23 @@ import {
   Bell,
   CalendarDays,
   ChevronUp,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
+  CloudSun,
   Disc3,
   FileText,
   Gauge,
   Headphones,
   Image as ImageIcon,
   ListTodo,
+  Moon,
   Music4,
   Pause,
+  Pencil,
   Play,
   Plug,
   Plus,
@@ -29,21 +37,30 @@ import {
   SkipForward,
   SquareCheck,
   Sun,
+  SunDim,
   Timer,
   Trash2,
+  Volume1,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useMediaControl, useNowPlaying } from "@/renderer/hooks/use-media";
-import { useCreateNote } from "@/renderer/hooks/use-notes";
+import { useCreateNote, useNotes } from "@/renderer/hooks/use-notes";
 import {
   useCreateTask,
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
 import { dateLocale, days, LANG_KEY, t } from "@/renderer/lib/i18n";
-import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
-import { fetchLyrics, systemStatus } from "@/renderer/lib/ipc/integrations";
+import { isFileDrag } from "@/renderer/lib/ipc/files";
+import type { MediaInfo, Weather } from "@/renderer/lib/ipc/integrations";
+import {
+  fetchLyrics,
+  fetchWeather,
+  systemStatus,
+} from "@/renderer/lib/ipc/integrations";
 import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import {
@@ -52,6 +69,7 @@ import {
   NOTCH_TABS,
   type PillState,
   pillState,
+  saveNotchSettings,
 } from "@/renderer/lib/notch-settings";
 import {
   bucketTasks,
@@ -67,6 +85,7 @@ import {
   SNOOZE_MS,
 } from "@/renderer/lib/reminders";
 import { cn } from "@/renderer/lib/utils";
+import { levelPercent, weatherLook } from "@/renderer/lib/weather";
 import {
   focusDisplay,
   focusRemaining,
@@ -103,10 +122,29 @@ const HIT_FILTERS = [
   ["file", "File"],
 ] as const;
 const CAPTURE_TYPES = [
-  ["task", "Task", SquareCheck],
-  ["note", "Note", FileText],
-  ["reminder", t("Reminder"), Bell],
+  ["task", "Task", SquareCheck, t("to Tasks")],
+  ["note", "Note", FileText, t("to Notes")],
+  ["reminder", t("Reminder"), Bell, t("stays here")],
 ] as const;
+type Captured = {
+  id: number;
+  kind: "task" | "note" | "reminder";
+  text: string;
+  noteId?: number;
+};
+
+/** "in 12 min", "in 3 h", atau jam kalau lebih dari sehari. */
+function untilText(at: number, now: number): string {
+  const minutes = Math.round((at - now) / 60_000);
+  if (minutes <= 0) return t("due now");
+  if (minutes < 60) return t("in {0} min", minutes);
+  if (minutes < 24 * 60) return t("in {0} h", Math.round(minutes / 60));
+  return new Date(at).toLocaleDateString(dateLocale(), {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 /** Garis tipis di tepi atas saat notch disembunyikan otomatis. */
 export const TUCKED_NOTCH = { width: 148, height: 6 } as const;
@@ -140,6 +178,28 @@ export function fallbackLyrics(lines: string[], duration: number) {
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
+
+const WEATHER_ICONS = {
+  clear: Sun,
+  night: Moon,
+  partly: CloudSun,
+  cloud: Cloud,
+  fog: CloudFog,
+  drizzle: CloudDrizzle,
+  rain: CloudRain,
+  snow: CloudSnow,
+  storm: CloudLightning,
+} as const;
+const WEATHER_REFRESH_MS = 15 * 60_000;
+const HUD_MS = 1_800;
+const HUD_WIDTH = 250;
+const IDLE_WEATHER_WIDTH = 204;
+
+type LevelHud = {
+  kind: "volume" | "brightness";
+  value: number;
+  muted: boolean;
+};
 
 const PILL_TASK_MS = 5_000;
 const PILL_CLOCK_MS = 30_000;
@@ -202,6 +262,71 @@ function NotchApp() {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderText, setReminderText] = useState("");
   const [hitFilter, setHitFilter] = useState<string>("all");
+  const [captured, setCaptured] = useState<Captured[]>([]);
+  const [agendaDay, setAgendaDay] = useState<number | null>(null);
+  const notes = useNotes();
+
+  // Cuaca: diambil saat kota diatur, lalu disegarkan tiap 15 menit.
+  const [weather, setWeather] = useState<Weather | null>(null);
+  const [weatherState, setWeatherState] = useState<
+    "off" | "loading" | "ok" | "missing" | "error"
+  >("off");
+  const [cityDraft, setCityDraft] = useState("");
+  const [cityEdit, setCityEdit] = useState(false);
+  const [weatherTry, setWeatherTry] = useState(0);
+  const city = settings.weatherCity;
+  // Kota dihapus di Settings: kolom isian di sini ikut kosong.
+  useEffect(() => {
+    setCityDraft(city);
+  }, [city]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: weatherTry memicu ambil ulang untuk kota yang sama
+  useEffect(() => {
+    if (!city) {
+      setWeather(null);
+      setWeatherState("off");
+      return;
+    }
+    let cancelled = false;
+    setWeather(null);
+    setWeatherState("loading");
+    const load = () =>
+      fetchWeather(city)
+        .then((value) => {
+          if (cancelled) return;
+          setWeather(value);
+          setWeatherState(value ? "ok" : "missing");
+        })
+        .catch(() => {
+          // Gagal segarkan: data terakhir tetap ditampilkan.
+          if (!cancelled)
+            setWeatherState((state) => (state === "ok" ? "ok" : "error"));
+        });
+    void load();
+    const timer = window.setInterval(load, WEATHER_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [city, weatherTry]);
+
+  // Volume atau kecerahan berubah: tampilkan animasinya sebentar di Notch.
+  const [hud, setHud] = useState<LevelHud | null>(null);
+  useEffect(() => {
+    let timer = 0;
+    const stop = listen<LevelHud>("vestra:system-level", (event) => {
+      const { kind, value, muted } = event.payload;
+      if (kind !== "volume" && kind !== "brightness") return;
+      setHud({ kind, value: levelPercent(value), muted: Boolean(muted) });
+      setTucked(false);
+      setDodged(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setHud(null), HUD_MS);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      void stop.then((off) => off()).catch(() => undefined);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -283,6 +408,7 @@ function NotchApp() {
 
   // Jendela utama punya cache sendiri, jadi task di sini disegarkan berkala.
   const refetchTasks = tasks.refetch;
+  const refetchNotes = notes.refetch;
   useEffect(() => {
     const timer = window.setInterval(() => void refetchTasks(), 30_000);
     return () => window.clearInterval(timer);
@@ -291,11 +417,12 @@ function NotchApp() {
   const wasExpanded = useRef(false);
   useEffect(() => {
     if (expanded && !wasExpanded.current) {
-      setPage(settings.defaultTab);
+      setPage(alertRef.current ? 6 : settings.defaultTab);
       void refetchTasks();
+      void refetchNotes();
     }
     wasExpanded.current = expanded;
-  }, [expanded, settings.defaultTab, refetchTasks]);
+  }, [expanded, settings.defaultTab, refetchTasks, refetchNotes]);
 
   const [, setFocusBeat] = useState(0);
   useEffect(() => {
@@ -337,11 +464,19 @@ function NotchApp() {
     );
     return () => window.clearTimeout(timer);
   }, [rotates, clockTurn]);
-  const pill: PillState =
-    rotates && clockTurn
+  // Pengingat yang jatuh tempo menang atas isi pil lain sampai ditandai
+  // selesai atau ditunda.
+  const dueReminder = reminders.find((reminder) => isDue(reminder, Date.now()));
+  const pill: PillState = dueReminder
+    ? { kind: "agenda", text: dueReminder.text }
+    : rotates && clockTurn
       ? pillState({ ...pillInput, overdue: 0, dueToday: 0 })
       : livePill;
-  const pillWidth = PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width;
+  const pillWidth = hud
+    ? HUD_WIDTH
+    : pill.kind === "idle" && weather
+      ? IDLE_WEATHER_WIDTH
+      : (PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width);
   // Pulau melayang butuh jarak dari tepi atas layar.
   const gap = settings.style === "bar" ? 0 : ISLAND_GAP;
 
@@ -350,6 +485,54 @@ function NotchApp() {
   const [tucked, setTucked] = useState(false);
   // Mode dodge: pil menyingkir selama kursor berada di areanya.
   const [dodged, setDodged] = useState(false);
+  // Pengingat yang baru jatuh tempo membuka panel dan menahannya terbuka
+  // sampai ditandai selesai, ditunda, atau ditutup.
+  const [alertId, setAlertId] = useState<number | null>(null);
+  const alerted = useRef<Set<number>>(new Set());
+  // Pengingat yang peringatannya sudah ditutup lewat tombol tutup panel.
+  const dismissed = useRef<Set<number>>(new Set());
+  const alertRef = useRef(false);
+  alertRef.current = alertId !== null;
+  useEffect(() => {
+    const check = () => {
+      const now = Date.now();
+      for (const id of alerted.current) {
+        const item = reminders.find((reminder) => reminder.id === id);
+        if (!item || !isDue(item, now)) {
+          alerted.current.delete(id);
+          dismissed.current.delete(id);
+        }
+      }
+      const fresh = reminders.find(
+        (reminder) => isDue(reminder, now) && !alerted.current.has(reminder.id),
+      );
+      if (fresh) {
+        alerted.current.add(fresh.id);
+        setAlertId(fresh.id);
+        setTucked(false);
+        setDodged(false);
+        setExpanded(true);
+        setPage(6);
+      }
+      // Selama masih ada pengingat jatuh tempo yang belum ditangani, panel
+      // tetap ditahan terbuka untuk pengingat itu.
+      setAlertId((current) => {
+        const due = (id: number) =>
+          reminders.some(
+            (reminder) => reminder.id === id && isDue(reminder, now),
+          );
+        if (current === null || due(current)) return current;
+        return (
+          [...alerted.current].find(
+            (id) => due(id) && !dismissed.current.has(id),
+          ) ?? null
+        );
+      });
+    };
+    check();
+    const timer = window.setInterval(check, 5_000);
+    return () => window.clearInterval(timer);
+  }, [reminders]);
   useEffect(() => {
     if (!dodged) return;
     const started = Date.now();
@@ -385,7 +568,7 @@ function NotchApp() {
             x < -DODGE_MARGIN ||
             x > window.innerWidth + DODGE_MARGIN ||
             y > window.innerHeight + DODGE_MARGIN;
-          if (outside) {
+          if (outside && !alertRef.current) {
             setHovered(false);
             setExpanded(false);
           }
@@ -402,6 +585,7 @@ function NotchApp() {
     livePill.kind === "idle" &&
     !expanded &&
     !hovered &&
+    !hud &&
     !reminders.some((reminder) => isDue(reminder, Date.now()));
   useEffect(() => {
     if (!canTuck) {
@@ -416,7 +600,7 @@ function NotchApp() {
   useEffect(() => {
     const onLeave = () => {
       setHovered(false);
-      setExpanded(false);
+      if (!alertRef.current) setExpanded(false);
     };
     document.documentElement.addEventListener("mouseleave", onLeave);
     return () =>
@@ -469,13 +653,14 @@ function NotchApp() {
   }, [term]);
 
   const openInApp = async (route: string) => {
+    // Jendela utama dibuat ulang kalau sudah ditutup atau belum pernah
+    // dibuka (Vestra dijalankan Windows saat login).
+    localStorage.setItem(
+      "vestra.pending-route",
+      JSON.stringify({ route, at: Date.now() }),
+    );
+    await invoke("show_main_window").catch(() => undefined);
     await emit("vestra:navigate", route);
-    const main = await WebviewWindow.getByLabel("main");
-    if (main) {
-      await main.show();
-      await main.unminimize();
-      await main.setFocus();
-    }
     setExpanded(false);
   };
 
@@ -524,6 +709,7 @@ function NotchApp() {
   const submitCapture = async () => {
     const text = captureText.trim();
     if (!text || createTask.isPending || createNote.isPending) return;
+    let noteId: number | undefined;
     try {
       if (capture === "task") {
         await createTask.mutateAsync({
@@ -533,14 +719,15 @@ function NotchApp() {
           projectId: null,
           sprintId: null,
         });
-        setCaptureInfo(t("Task added to Inbox."));
+        setCaptureInfo(t("Task added to Tasks."));
       } else if (capture === "note") {
-        await createNote.mutateAsync({
+        const note = await createNote.mutateAsync({
           title: text.split("\n")[0].slice(0, 60),
           folder: "Work",
           tags: "",
           body: text,
         });
+        noteId = note.id;
         setCaptureInfo(t("Note saved in the Work folder."));
       } else {
         saveReminders([
@@ -549,6 +736,9 @@ function NotchApp() {
         ]);
         setCaptureInfo(t("Reminder added."));
       }
+      setCaptured((list) =>
+        [{ id: Date.now(), kind: capture, text, noteId }, ...list].slice(0, 3),
+      );
       setCaptureText("");
       notifyMain();
     } catch (error) {
@@ -572,14 +762,24 @@ function NotchApp() {
     notifyMain();
   };
 
-  const addReminder = () => {
+  /** `at` diisi tombol cepat; tanpa itu jam dibaca dari teks ("14:30 …"). */
+  const addReminder = (at?: number) => {
     const text = reminderText.trim();
     if (!text) return;
+    // Tombol cepat sudah menentukan waktunya; teks disimpan apa adanya.
     saveReminders([
       ...reminders,
-      { id: Date.now(), ...parseReminder(text, Date.now()) },
+      at
+        ? { id: Date.now(), text, at }
+        : { id: Date.now(), ...parseReminder(text, Date.now()) },
     ]);
     setReminderText("");
+  };
+  const tomorrowNine = () => {
+    const date = new Date();
+    date.setDate(date.getDate() + 1);
+    date.setHours(9, 0, 0, 0);
+    return date.getTime();
   };
 
   const accent = useMemo(() => {
@@ -598,10 +798,30 @@ function NotchApp() {
     100,
     Math.max(0, (1 - focusShown / Math.max(1, focusFull)) * 100),
   );
-  const agendaEnd = dayStart() + 8 * DAY_SECS;
-  const agenda = buckets.upcoming
-    .filter((task) => (task.dueDate ?? 0) < agendaEnd)
-    .slice(0, 6);
+  const weekStart = dayStart();
+  const week = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(weekStart * 1000);
+    date.setDate(date.getDate() + index);
+    const start = dayStart(date);
+    return {
+      start,
+      date,
+      tasks: [...buckets.today, ...buckets.upcoming].filter(
+        (task) => dayStart(new Date((task.dueDate ?? 0) * 1000)) === start,
+      ),
+    };
+  });
+  const pickedDay = week.find((day) => day.start === agendaDay);
+  const agenda = (
+    pickedDay ? pickedDay.tasks : week.flatMap((day) => day.tasks)
+  ).slice(0, 4);
+  const doneToday = (tasks.data ?? []).filter(
+    (task) => task.status === "done" && (task.completedAt ?? 0) >= weekStart,
+  ).length;
+  const recentNotes = [...(notes.data ?? [])]
+    .filter((note) => note.deletedAt === null)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 4);
   const openCount = (tasks.data ?? []).filter(
     (task) => task.status !== "done" && task.status !== "cancelled",
   ).length;
@@ -615,7 +835,7 @@ function NotchApp() {
     Math.max(1, Math.round((dayStart() - (task.dueDate ?? 0)) / DAY_SECS));
   const subtitle = [
     t("{0} overdue · {1} today", buckets.overdue.length, buckets.today.length),
-    t("goes to Inbox"),
+    t("save without opening Vestra"),
     focus.phase === "focus" ? t("session {0}", focus.rounds + 1) : t("break"),
     media ? media.artist || "media" : t("no media"),
     longDate(),
@@ -661,6 +881,146 @@ function NotchApp() {
     </div>
   );
 
+  const look = weather ? weatherLook(weather.code, weather.is_day) : null;
+  const WeatherIcon = look ? WEATHER_ICONS[look.icon] : null;
+  const saveCity = () => {
+    const next = { ...settings, weatherCity: cityDraft.trim() };
+    setCityEdit(false);
+    // Kota yang sama disimpan lagi (mis. setelah gagal): coba ambil ulang.
+    setWeatherTry((value) => value + 1);
+    setSettings(next);
+    try {
+      saveNotchSettings(next);
+    } catch {
+      // Berlaku sampai Notch dimuat ulang.
+    }
+  };
+  const weatherView =
+    weather && look && WeatherIcon && !cityEdit ? (
+      <div className="np-wx-card" data-wx={look.icon}>
+        <div className="np-wx">
+          <span className="np-wx-ic">
+            <WeatherIcon />
+          </span>
+          <b>{Math.round(weather.temperature)}°</b>
+          <div className="grow">
+            <span className="trunc">
+              {look.label} · {weather.city}
+            </span>
+            <small className="trunc">
+              {t("Feels {0}°", Math.round(weather.feels_like))}
+              {weather.high !== null && weather.low !== null
+                ? ` · ${t("H {0}° L {1}°", Math.round(weather.high), Math.round(weather.low))}`
+                : ""}
+              {weather.rain_chance !== null
+                ? ` · ${t("Rain {0}%", Math.round(weather.rain_chance))}`
+                : ""}
+              {` · ${t("Humidity {0}%", Math.round(weather.humidity))}`}
+            </small>
+          </div>
+          <button
+            type="button"
+            className="np-wx-edit"
+            title={t("Change city")}
+            aria-label={t("Change city")}
+            onClick={() => {
+              setCityDraft(city);
+              setCityEdit(true);
+            }}
+          >
+            <Pencil />
+          </button>
+        </div>
+        {weather.hours.length > 0 ? (
+          <div className="np-wx-hours">
+            {weather.hours.map((hour) => {
+              const hourLook = weatherLook(hour.code, hour.is_day);
+              const HourIcon = WEATHER_ICONS[hourLook.icon];
+              return (
+                <div key={hour.hour} title={hourLook.label}>
+                  <span>{String(hour.hour).padStart(2, "0")}:00</span>
+                  <HourIcon />
+                  <b>{Math.round(hour.temperature)}°</b>
+                  <small>
+                    {hour.rain_chance !== null
+                      ? `${Math.round(hour.rain_chance)}%`
+                      : "–"}
+                  </small>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+    ) : weatherState === "loading" && !cityEdit ? (
+      <div className="np-wx sm2">{t("Loading weather…")}</div>
+    ) : (
+      <div className="np-wx-card">
+        <form
+          className="np-wx np-wx-set"
+          onSubmit={(event) => {
+            event.preventDefault();
+            saveCity();
+          }}
+        >
+          <CloudSun />
+          <input
+            aria-label={t("Weather city")}
+            placeholder={t("Your city for weather, e.g. Jakarta")}
+            maxLength={60}
+            value={cityDraft}
+            onChange={(event) => setCityDraft(event.target.value)}
+          />
+          <button type="submit" disabled={!cityDraft.trim()}>
+            {t("Save")}
+          </button>
+          {cityEdit ? (
+            <button type="button" onClick={() => setCityEdit(false)}>
+              {t("Cancel")}
+            </button>
+          ) : null}
+        </form>
+        {!cityEdit &&
+        (weatherState === "missing" || weatherState === "error") ? (
+          <p className="np-wx-err" role="alert">
+            {weatherState === "missing"
+              ? t(
+                  '"{0}" was not found. Try the nearest city, e.g. Jakarta.',
+                  city,
+                )
+              : t(
+                  "Could not load the weather. Check the internet connection, then press Save again.",
+                )}
+          </p>
+        ) : null}
+      </div>
+    );
+  const HudIcon = !hud
+    ? null
+    : hud.kind === "brightness"
+      ? hud.value < 40
+        ? SunDim
+        : Sun
+      : hud.muted || hud.value === 0
+        ? VolumeX
+        : hud.value < 50
+          ? Volume1
+          : Volume2;
+  const hudView =
+    hud && HudIcon ? (
+      <span className="np-level" data-level={hud.kind}>
+        {/* key: ikon berdenyut ulang setiap nilainya berubah. */}
+        <span className="np-level-ic" key={`${hud.value}-${hud.muted}`}>
+          <HudIcon />
+        </span>
+        <small>{hud.kind === "volume" ? t("Volume") : t("Brightness")}</small>
+        <span className="np-level-bar">
+          <i style={{ width: `${hud.muted ? 0 : hud.value}%` }} />
+        </span>
+        <b>{hud.muted ? t("Muted") : `${hud.value}%`}</b>
+      </span>
+    ) : null;
+
   return (
     // Hover adalah interaksi utama notch; seluruh kontrol di dalamnya sudah
     // button/input sungguhan dengan gaya fokus sendiri.
@@ -699,7 +1059,7 @@ function NotchApp() {
       }}
       onMouseLeave={() => {
         setHovered(false);
-        setExpanded(false);
+        if (!alertRef.current) setExpanded(false);
       }}
     >
       {tucked || dodged ? (
@@ -725,19 +1085,41 @@ function NotchApp() {
                 type="button"
                 className="np-ic"
                 aria-label={t("Close notch")}
-                onClick={() => setExpanded(false)}
+                onClick={() => {
+                  for (const id of alerted.current) dismissed.current.add(id);
+                  setAlertId(null);
+                  setExpanded(false);
+                }}
               >
                 <ChevronUp />
               </button>
             </span>
           </div>
 
-          <div className="np-body">
+          {hud ? <div className="np-hud">{hudView}</div> : null}
+          <div className={cn("np-body", page === 0 && "np-scroll")}>
             {page === 0 ? (
               <>
+                {weatherView}
+                <div className="np-tiles">
+                  <div className={cn(buckets.overdue.length > 0 && "r")}>
+                    <b>{buckets.overdue.length}</b>
+                    <span>{t("Overdue")}</span>
+                  </div>
+                  <div>
+                    <b>{buckets.today.length}</b>
+                    <span>{t("Due today")}</span>
+                  </div>
+                  <div className={cn(doneToday > 0 && "g")}>
+                    <b>{doneToday}</b>
+                    <span>{t("Done today")}</span>
+                  </div>
+                </div>
                 {buckets.overdue.length + buckets.today.length === 0 ? (
                   <p className="sm2 np-empty">
-                    {t("No overdue tasks and nothing due today.")}
+                    {t("Nothing overdue and nothing due today.")}
+                    <br />
+                    {t("Tasks with a due date show up here.")}
                   </p>
                 ) : null}
                 {buckets.overdue.length > 0 ? (
@@ -748,7 +1130,7 @@ function NotchApp() {
                   <div className="np-k">{t("Today")}</div>
                 ) : null}
                 {buckets.today
-                  .slice(0, buckets.overdue.length > 0 ? 3 : 5)
+                  .slice(0, buckets.overdue.length > 0 ? 1 : 4)
                   .map((task) => taskRow(task, false))}
                 <div className="row sm2 np-foot">
                   <span>
@@ -768,11 +1150,34 @@ function NotchApp() {
 
             {page === 1 ? (
               <>
+                <div className="np-seg">
+                  {CAPTURE_TYPES.map(([id, label, Icon, where]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={capture === id}
+                      className={cn(capture === id && "on")}
+                      onClick={() => setCapture(id)}
+                    >
+                      <Icon />
+                      <span>
+                        <b>{label}</b>
+                        <small>{where}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
                 <textarea
                   className="np-in np-area"
                   value={captureText}
                   aria-label={t("Quick capture")}
-                  placeholder={t("Write a task, note, or reminder…")}
+                  placeholder={
+                    capture === "task"
+                      ? t("What needs to be done?")
+                      : capture === "note"
+                        ? t("Write the note. The first line becomes its title.")
+                        : t("Remind me to… (add 14:30 for a time)")
+                  }
                   onChange={(event) => {
                     setCaptureText(event.target.value);
                     setCaptureInfo("");
@@ -793,21 +1198,17 @@ function NotchApp() {
                   }}
                 />
                 <div className="row" style={{ gap: 6 }}>
-                  {CAPTURE_TYPES.map(([id, label, Icon]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={capture === id}
-                      className={cn("bt", capture === id && "p")}
-                      onClick={() => setCapture(id)}
-                    >
-                      <Icon />
-                      {label}
-                    </button>
-                  ))}
+                  <span className="sm2 grow trunc" role="status">
+                    {captureInfo ||
+                      (capture === "task"
+                        ? t("Saved as a Todo task in Tasks.")
+                        : capture === "note"
+                          ? t("Saved as a page in Notes, folder Work.")
+                          : t("Shown in the Reminders tab of this notch."))}
+                  </span>
                   <button
                     type="button"
-                    className="bt sp"
+                    className="bt p"
                     disabled={
                       !captureText.trim() ||
                       createTask.isPending ||
@@ -818,19 +1219,48 @@ function NotchApp() {
                     {t("Save")}
                   </button>
                 </div>
-                <p className="sm2" role="status">
-                  {captureInfo ||
-                    (capture === "task"
-                      ? t("Tasks go to Inbox with medium priority.")
-                      : capture === "note"
-                        ? t("Notes are saved in the Work folder.")
-                        : t("Reminders show up in the Reminders tab."))}
-                </p>
-                <div className="row sm2 np-foot" style={{ gap: 5 }}>
-                  <span className="kbd">Enter</span> {t("save")}
-                  <span className="kbd">Tab</span> {t("switch type")}
-                  <span className="kbd">Esc</span> {t("close")}
-                </div>
+                {captured.length > 0 ? (
+                  <div className="np-k">{t("Just captured")}</div>
+                ) : null}
+                {captured.slice(0, 2).map((item) => {
+                  const Icon =
+                    item.kind === "task"
+                      ? SquareCheck
+                      : item.kind === "note"
+                        ? FileText
+                        : Bell;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="np-row np-hit"
+                      onClick={() =>
+                        item.kind === "reminder"
+                          ? setPage(6)
+                          : void openInApp(
+                              item.kind === "task"
+                                ? "/tasks"
+                                : item.noteId
+                                  ? `/notes?note=${item.noteId}`
+                                  : "/notes",
+                            )
+                      }
+                    >
+                      <Icon />
+                      <span className="grow trunc">
+                        <b>{item.text.split("\n")[0]}</b>
+                      </span>
+                      <ArrowUpRight style={{ opacity: 0.4 }} />
+                    </button>
+                  );
+                })}
+                {captured.length < 2 ? (
+                  <div className="row sm2 np-foot" style={{ gap: 5 }}>
+                    <span className="kbd">Enter</span> {t("save")}
+                    <span className="kbd">Tab</span> {t("switch type")}
+                    <span className="kbd">Esc</span> {t("close")}
+                  </div>
+                ) : null}
               </>
             ) : null}
 
@@ -1056,9 +1486,39 @@ function NotchApp() {
 
             {page === 4 ? (
               <>
+                <div className="np-week">
+                  {week.map((day, index) => (
+                    <button
+                      key={day.start}
+                      type="button"
+                      aria-pressed={agendaDay === day.start}
+                      className={cn(
+                        agendaDay === day.start && "on",
+                        index === 0 && "now",
+                      )}
+                      onClick={() =>
+                        setAgendaDay(agendaDay === day.start ? null : day.start)
+                      }
+                    >
+                      <small>
+                        {day.date.toLocaleDateString(dateLocale(), {
+                          weekday: "short",
+                        })}
+                      </small>
+                      <b>{day.date.getDate()}</b>
+                      <i className={cn(day.tasks.length > 0 && "has")}>
+                        {day.tasks.length > 0 ? day.tasks.length : ""}
+                      </i>
+                    </button>
+                  ))}
+                </div>
                 {agenda.length === 0 ? (
                   <p className="sm2 np-empty">
-                    {t("No tasks due in the next 7 days.")}
+                    {pickedDay
+                      ? t("Nothing due on this day.")
+                      : t("Nothing due in the next 7 days.")}
+                    <br />
+                    {t("Give a task a due date in Tasks or Calendar.")}
                   </p>
                 ) : null}
                 {agenda.map((task, index) => (
@@ -1094,7 +1554,15 @@ function NotchApp() {
                   </div>
                 ))}
                 <div className="row sm2 np-foot">
-                  <span>{t("Next 7 days")}</span>
+                  <span>
+                    {pickedDay
+                      ? pickedDay.date.toLocaleDateString(dateLocale(), {
+                          weekday: "long",
+                          day: "numeric",
+                          month: "short",
+                        })
+                      : t("Next 7 days · tap a day to filter")}
+                  </span>
                   <button
                     type="button"
                     className="sp"
@@ -1145,11 +1613,30 @@ function NotchApp() {
                   ))}
                 </div>
                 {term.trim().length < 2 ? (
-                  <p className="sm2">
-                    {t(
-                      "Type at least two letters to search notes, tasks, files, and projects.",
-                    )}
-                  </p>
+                  <>
+                    <p className="sm2">
+                      {t(
+                        "Find a note, task, file, or project and open it in Vestra.",
+                      )}
+                    </p>
+                    {recentNotes.length > 0 ? (
+                      <div className="np-k">{t("Recent pages")}</div>
+                    ) : null}
+                    {recentNotes.map((note) => (
+                      <button
+                        key={note.id}
+                        type="button"
+                        className="np-row np-hit"
+                        onClick={() => openInApp(`/notes?note=${note.id}`)}
+                      >
+                        <FileText />
+                        <span className="grow trunc">
+                          <b>{note.title || t("Untitled")}</b>
+                        </span>
+                        <span className="sm2">{note.folder}</span>
+                      </button>
+                    ))}
+                  </>
                 ) : null}
                 {shownHits.map((hit) => {
                   const Icon = HIT_ICONS[hit.entityType];
@@ -1213,80 +1700,126 @@ function NotchApp() {
                   />
                   <span className="sp kbd">Enter</span>
                 </label>
-                <div className="np-k">{t("Active")}</div>
+                <div className="row" style={{ gap: 6 }}>
+                  <span className="sm2">{t("Remind me")}</span>
+                  {(
+                    [
+                      [t("in 10 min"), () => Date.now() + 10 * 60_000],
+                      [t("in 1 hour"), () => Date.now() + 60 * 60_000],
+                      [t("tomorrow 09:00"), tomorrowNine],
+                    ] as const
+                  ).map(([label, at]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="chip sq"
+                      disabled={!reminderText.trim()}
+                      onClick={() => addReminder(at())}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="np-k">
+                  {t("Active")} · {reminders.length}
+                </div>
                 {reminders.length === 0 ? (
-                  <p className="sm2">{t("No reminders yet.")}</p>
+                  <p className="sm2 np-empty">
+                    {t("Type what to remember, then pick a time above.")}
+                    <br />
+                    {t("When it is due, the notch turns red and shows it.")}
+                  </p>
                 ) : null}
                 <div className="col np-scroll">
-                  {reminders.map((reminder) => (
-                    <div className="np-row" key={reminder.id}>
-                      <Bell />
-                      <span className="grow trunc">
-                        <b>{reminder.text}</b>
-                        {reminder.at ? (
-                          <span
-                            className="sm2"
-                            style={
-                              isDue(reminder, Date.now())
-                                ? { color: "var(--red)" }
-                                : undefined
+                  {[...reminders]
+                    .sort(
+                      // Yang sedang berbunyi paling atas, lalu yang sudah jatuh tempo.
+                      (a, b) =>
+                        Number(b.id === alertId) - Number(a.id === alertId) ||
+                        Number(isDue(b, Date.now())) -
+                          Number(isDue(a, Date.now())),
+                    )
+                    .map((reminder) => (
+                      <div
+                        className={cn(
+                          "np-row",
+                          isDue(reminder, Date.now()) && "r",
+                          reminder.id === alertId && "ring",
+                        )}
+                        key={reminder.id}
+                      >
+                        <Bell />
+                        <span className="grow trunc">
+                          <b>{reminder.text}</b>
+                          {reminder.at ? (
+                            <span
+                              className="sm2"
+                              style={
+                                isDue(reminder, Date.now())
+                                  ? { color: "var(--red)" }
+                                  : undefined
+                              }
+                            >
+                              {" · "}
+                              {new Date(reminder.at).toLocaleTimeString(
+                                dateLocale(),
+                                { hour: "2-digit", minute: "2-digit" },
+                              )}
+                              {" · "}
+                              {untilText(reminder.at, Date.now())}
+                            </span>
+                          ) : null}
+                        </span>
+                        {isDue(reminder, Date.now()) ? (
+                          <button
+                            type="button"
+                            className="bt"
+                            style={{ height: 24 }}
+                            aria-label={t("Snooze {0}", reminder.text)}
+                            onClick={() =>
+                              saveReminders(
+                                reminders.map((item) =>
+                                  item.id === reminder.id
+                                    ? { ...item, at: Date.now() + SNOOZE_MS }
+                                    : item,
+                                ),
+                              )
                             }
                           >
-                            {" · "}
-                            {isDue(reminder, Date.now()) ? t("due ") : ""}
-                            {new Date(reminder.at).toLocaleTimeString(
-                              dateLocale(),
-                              { hour: "2-digit", minute: "2-digit" },
-                            )}
-                          </span>
+                            {t("+10 min")}
+                          </button>
                         ) : null}
-                      </span>
-                      {isDue(reminder, Date.now()) ? (
                         <button
                           type="button"
-                          className="bt"
+                          className="bt p"
                           style={{ height: 24 }}
-                          aria-label={t("Snooze {0}", reminder.text)}
+                          aria-label={t("Done: {0}", reminder.text)}
                           onClick={() =>
                             saveReminders(
-                              reminders.map((item) =>
-                                item.id === reminder.id
-                                  ? { ...item, at: Date.now() + SNOOZE_MS }
-                                  : item,
+                              reminders.filter(
+                                (item) => item.id !== reminder.id,
                               ),
                             )
                           }
                         >
-                          {t("+10 min")}
+                          {t("Done")}
                         </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="bt p"
-                        style={{ height: 24 }}
-                        aria-label={t("Done: {0}", reminder.text)}
-                        onClick={() =>
-                          saveReminders(
-                            reminders.filter((item) => item.id !== reminder.id),
-                          )
-                        }
-                      >
-                        {t("Done")}
-                      </button>
-                      <button
-                        type="button"
-                        className="np-ic"
-                        aria-label={t("Delete {0}", reminder.text)}
-                        onClick={() =>
-                          saveReminders(
-                            reminders.filter((item) => item.id !== reminder.id),
-                          )
-                        }
-                      >
-                        <Trash2 />
-                      </button>
-                    </div>
-                  ))}
+                        <button
+                          type="button"
+                          className="np-ic"
+                          aria-label={t("Delete {0}", reminder.text)}
+                          onClick={() =>
+                            saveReminders(
+                              reminders.filter(
+                                (item) => item.id !== reminder.id,
+                              ),
+                            )
+                          }
+                        >
+                          <Trash2 />
+                        </button>
+                      </div>
+                    ))}
                 </div>
               </>
             ) : null}
@@ -1403,6 +1936,7 @@ function NotchApp() {
                   onClick={() => setPage(index)}
                 >
                   <Icon />
+                  <span>{t(label)}</span>
                   {index === 0 && page !== 0 && buckets.overdue.length > 0 ? (
                     <em />
                   ) : null}
@@ -1416,11 +1950,13 @@ function NotchApp() {
           type="button"
           className="pill notch-pill"
           hidden={tucked || dodged}
-          data-pill={pill.kind}
+          data-pill={hud ? "level" : pill.kind}
           title={pill.kind === "idle" ? t("Open notch") : pill.text}
           onClick={() => setExpanded(true)}
         >
-          {pill.kind === "overdue" ? (
+          {hud ? (
+            hudView
+          ) : pill.kind === "overdue" ? (
             <>
               <i className="dot r" />
               <span>
@@ -1451,6 +1987,11 @@ function NotchApp() {
                 <i style={{ width: `${focusPct}%` }} />
               </span>
             </>
+          ) : dueReminder ? (
+            <>
+              <Bell style={{ color: "var(--red)" }} />
+              <span className="trunc">{pill.text}</span>
+            </>
           ) : pill.kind === "agenda" ? (
             <>
               <CalendarDays />
@@ -1478,6 +2019,12 @@ function NotchApp() {
                   weekday: "short",
                 })}
               </small>
+              {weather && WeatherIcon ? (
+                <small className="row np-wx-mini">
+                  <WeatherIcon />
+                  {Math.round(weather.temperature)}°
+                </small>
+              ) : null}
             </>
           )}
         </button>
@@ -1491,6 +2038,14 @@ const NOTCH_ROOT_KEY = "__vestraNotchRoot";
 type RootContainer = HTMLElement & {
   [NOTCH_ROOT_KEY]?: ReturnType<typeof createRoot>;
 };
+
+// File yang dijatuhkan di luar area drop tidak boleh membuat WebView pindah
+// ke file itu dan menggantikan aplikasi.
+for (const type of ["dragover", "drop"]) {
+  window.addEventListener(type, (event) => {
+    if (isFileDrag((event as DragEvent).dataTransfer)) event.preventDefault();
+  });
+}
 
 export function renderNotch(container: HTMLElement): void {
   const rootContainer = container as RootContainer;

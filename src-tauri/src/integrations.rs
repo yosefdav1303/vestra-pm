@@ -393,8 +393,10 @@ pub async fn open_external(url: String) -> Result<(), String> {
 
     #[cfg(windows)]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
+        // Tanpa cmd.exe: karakter seperti & di dalam URL tidak boleh
+        // ditafsirkan sebagai perintah.
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
             .spawn()
             .map_err(|error| error.to_string())?;
     }
@@ -613,5 +615,314 @@ mod tests {
     fn lrc_kosong_memberi_hasil_kosong() {
         assert!(parse_lrc("").is_empty());
         assert!(parse_lrc("bukan lirik").is_empty());
+    }
+}
+
+/* ------------------------------------------------------------------ cuaca */
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Weather {
+    /// Nama kota hasil pencarian, mis. "Jakarta".
+    pub city: String,
+    pub country: String,
+    pub temperature: f64,
+    pub feels_like: f64,
+    pub humidity: f64,
+    /// km/jam.
+    pub wind: f64,
+    /// Kode cuaca WMO dari Open-Meteo.
+    pub code: i64,
+    pub is_day: bool,
+    pub high: Option<f64>,
+    pub low: Option<f64>,
+    /// Peluang hujan jam ini, 0–100.
+    pub rain_chance: Option<f64>,
+    /// Beberapa jam ke depan.
+    pub hours: Vec<WeatherHour>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct WeatherHour {
+    /// Jam lokal kota itu, 0–23.
+    pub hour: i64,
+    pub temperature: f64,
+    pub code: i64,
+    pub is_day: bool,
+    pub rain_chance: Option<f64>,
+}
+
+/// Nama yang dicoba ke pencarian kota, dari yang paling spesifik.
+///
+/// Open-Meteo tidak mengenal nama wilayah seperti "Jakarta Selatan" atau
+/// "Kota Bandung", jadi awalan administratif dibuang dan kata terakhir
+/// dilepas satu per satu sampai ada yang cocok.
+fn city_candidates(city: &str) -> Vec<String> {
+    let mut words: Vec<&str> = city.split_whitespace().collect();
+    let mut names = vec![words.join(" ")];
+    if words.len() > 1
+        && matches!(
+            words[0].to_lowercase().as_str(),
+            "kota" | "kabupaten" | "kab." | "kab" | "kecamatan" | "kec." | "kec"
+        )
+    {
+        words.remove(0);
+        names.push(words.join(" "));
+    }
+    while words.len() > 1 {
+        words.pop();
+        names.push(words.join(" "));
+    }
+    names.dedup();
+    names
+}
+
+/// Hasil pencarian yang paling cocok dengan nama yang diketik.
+///
+/// Kata yang dibuang dari nama (mis. "Ontario" pada "London Ontario") dipakai
+/// untuk memilih hasil yang wilayah atau negaranya cocok; tanpa kecocokan,
+/// hasil pertama (kota terbesar) yang dipakai.
+fn best_place<'a>(
+    city: &str,
+    searched: &str,
+    results: &'a [serde_json::Value],
+) -> Option<&'a serde_json::Value> {
+    let searched: Vec<String> = searched
+        .split_whitespace()
+        .map(|word| word.to_lowercase())
+        .collect();
+    let extra: Vec<String> = city
+        .split_whitespace()
+        .map(|word| word.trim_matches(',').to_lowercase())
+        .filter(|word| !word.is_empty() && !searched.contains(word))
+        .collect();
+    results
+        .iter()
+        .find(|place| {
+            ["admin1", "admin2", "country", "country_code"]
+                .iter()
+                .any(|key| {
+                    place
+                        .get(key)
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|value| {
+                            let value = value.to_lowercase();
+                            extra
+                                .iter()
+                                .any(|word| value.split_whitespace().any(|part| part == word))
+                        })
+                })
+        })
+        .or_else(|| results.first())
+}
+
+fn weather_from(
+    city: &str,
+    place: &serde_json::Value,
+    forecast: &serde_json::Value,
+) -> Option<Weather> {
+    let text = |key: &str| {
+        place
+            .get(key)
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let current = forecast.get("current")?;
+    let number = |key: &str| current.get(key).and_then(|value| value.as_f64());
+    let daily = |key: &str| {
+        forecast
+            .get("daily")
+            .and_then(|daily| daily.get(key))
+            .and_then(|list| list.get(0))
+            .and_then(|value| value.as_f64())
+    };
+    let hourly = |key: &str, index: usize| {
+        forecast
+            .get("hourly")
+            .and_then(|hourly| hourly.get(key))
+            .and_then(|list| list.get(index))
+    };
+    // Indeks 0 adalah jam yang sedang berjalan. Peluang hujan Open-Meteo
+    // berlaku untuk satu jam SEBELUM cap waktunya, jadi peluang sebuah jam
+    // dibaca dari entri berikutnya.
+    let rain = |index: usize| {
+        hourly("precipitation_probability", index + 1).and_then(|value| value.as_f64())
+    };
+    let hours = (1..=5)
+        .filter_map(|index| {
+            let time = hourly("time", index)?.as_str()?;
+            Some(WeatherHour {
+                hour: time.get(11..13)?.parse().ok()?,
+                temperature: hourly("temperature_2m", index)?.as_f64()?,
+                code: hourly("weather_code", index)?.as_i64()?,
+                is_day: hourly("is_day", index).and_then(|value| value.as_i64()) != Some(0),
+                rain_chance: rain(index),
+            })
+        })
+        .collect();
+    Some(Weather {
+        city: if city.is_empty() {
+            text("name")
+        } else {
+            city.to_string()
+        },
+        country: text("country"),
+        temperature: number("temperature_2m")?,
+        feels_like: number("apparent_temperature").unwrap_or(number("temperature_2m")?),
+        humidity: number("relative_humidity_2m").unwrap_or_default(),
+        wind: number("wind_speed_10m").unwrap_or_default(),
+        code: current
+            .get("weather_code")
+            .and_then(|value| value.as_i64())?,
+        is_day: current.get("is_day").and_then(|value| value.as_i64()) != Some(0),
+        high: daily("temperature_2m_max"),
+        low: daily("temperature_2m_min"),
+        rain_chance: rain(0),
+        hours,
+    })
+}
+
+/// Cuaca saat ini untuk sebuah kota, dari Open-Meteo (tanpa akun/kunci API).
+///
+/// Hanya nama kota yang dikirim. Kota yang tidak ditemukan menghasilkan
+/// `None`, bukan error.
+#[tauri::command]
+pub async fn fetch_weather(city: String) -> Result<Option<Weather>, String> {
+    let city = city.trim();
+    if city.is_empty() {
+        return Ok(None);
+    }
+    let client = http_client()?;
+    let json = |url: String| {
+        let client = client.clone();
+        async move {
+            client
+                .get(url)
+                .send()
+                .await
+                .map_err(|error| format!("Gagal mengambil cuaca: {error}"))?
+                .error_for_status()
+                .map_err(|error| format!("Gagal mengambil cuaca: {error}"))?
+                .json::<serde_json::Value>()
+                .await
+                .map_err(|error| format!("Respons cuaca tidak valid: {error}"))
+        }
+    };
+    let mut found = None;
+    for (index, name) in city_candidates(city).into_iter().enumerate() {
+        let places = json(format!(
+            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language=en&format=json",
+            percent_encode(&name)
+        ))
+        .await?;
+        let results = places
+            .get("results")
+            .and_then(|list| list.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if let Some(place) = best_place(city, &name, &results) {
+            found = Some((index, place.clone()));
+            break;
+        }
+    }
+    let Some((index, place)) = found else {
+        return Ok(None);
+    };
+    // Cocok lewat nama yang disederhanakan: tampilkan nama yang diketik user.
+    let label = if index == 0 { "" } else { city };
+    let coordinate = |key: &str| place.get(key).and_then(|value| value.as_f64());
+    let (Some(latitude), Some(longitude)) = (coordinate("latitude"), coordinate("longitude"))
+    else {
+        return Ok(None);
+    };
+    let forecast = json(format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}\
+         &current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m\
+         &hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=7\
+         &daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
+    ))
+    .await?;
+    Ok(weather_from(label, &place, &forecast))
+}
+
+#[cfg(test)]
+mod weather_tests {
+    use super::{best_place, city_candidates, weather_from};
+
+    #[test]
+    fn dropped_words_pick_the_matching_region() {
+        let results = [
+            serde_json::json!({"name": "London", "admin1": "England", "country": "United Kingdom"}),
+            serde_json::json!({"name": "London", "admin1": "Ontario", "country": "Canada"}),
+        ];
+        let pick = |city: &str| best_place(city, "London", &results).unwrap()["admin1"].clone();
+        assert_eq!(pick("London Ontario"), "Ontario");
+        assert_eq!(pick("London, Canada"), "Ontario");
+        assert_eq!(pick("London Selatan"), "England");
+        assert_eq!(pick("London"), "England");
+        assert!(best_place("X", "X", &[]).is_none());
+    }
+
+    #[test]
+    fn district_names_fall_back_to_the_city() {
+        assert_eq!(
+            city_candidates("Jakarta  Selatan"),
+            ["Jakarta Selatan", "Jakarta"]
+        );
+        assert_eq!(
+            city_candidates("Kota Tangerang Selatan"),
+            ["Kota Tangerang Selatan", "Tangerang Selatan", "Tangerang"]
+        );
+        assert_eq!(city_candidates("Bandung"), ["Bandung"]);
+    }
+
+    #[test]
+    fn reads_hours_and_keeps_the_typed_name() {
+        let place = serde_json::json!({"name": "Jakarta", "country": "Indonesia"});
+        let forecast = serde_json::json!({
+            "current": {"temperature_2m": 25.6, "weather_code": 51},
+            "hourly": {
+                "time": ["2026-11-30T22:00", "2026-11-30T23:00", "2026-12-01T00:00"],
+                "temperature_2m": [25.6, 25.4, 25.7],
+                "weather_code": [51, 3, 61],
+                "precipitation_probability": [49, 53, null],
+                "is_day": [0, 0, 0]
+            }
+        });
+        let weather = weather_from("Jakarta Selatan", &place, &forecast).expect("weather");
+        assert_eq!(weather.city, "Jakarta Selatan");
+        assert_eq!(weather.rain_chance, Some(53.0));
+        assert_eq!(weather.hours.len(), 2);
+        assert_eq!(weather.hours[0].hour, 23);
+        assert_eq!(weather.hours[1].hour, 0);
+        assert_eq!(weather.hours[1].code, 61);
+        assert_eq!(weather.hours[0].rain_chance, None);
+        assert_eq!(weather.hours[1].rain_chance, None);
+    }
+
+    #[test]
+    fn reads_open_meteo_payload() {
+        let place = serde_json::json!({"name": "Jakarta", "country": "Indonesia"});
+        let forecast = serde_json::json!({
+            "current": {
+                "temperature_2m": 29.4, "apparent_temperature": 34.1,
+                "relative_humidity_2m": 78, "weather_code": 61, "is_day": 0,
+                "wind_speed_10m": 9.2
+            },
+            "daily": {"temperature_2m_max": [32.0], "temperature_2m_min": [25.1]}
+        });
+        let weather = weather_from("", &place, &forecast).expect("weather");
+        assert_eq!(weather.city, "Jakarta");
+        assert!(weather.hours.is_empty());
+        assert_eq!(weather.code, 61);
+        assert!(!weather.is_day);
+        assert_eq!(weather.high, Some(32.0));
+        assert_eq!(weather.humidity, 78.0);
+    }
+
+    #[test]
+    fn missing_current_block_is_none() {
+        let place = serde_json::json!({"name": "X"});
+        assert!(weather_from("", &place, &serde_json::json!({})).is_none());
     }
 }

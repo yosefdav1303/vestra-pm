@@ -318,7 +318,7 @@ export function QuickAdd() {
               />
             </div>
             <p className="text-[11px] text-muted-foreground">
-              {t("New tasks land in Inbox as Todo until you triage them.")}
+              {t("New tasks show up in Tasks as Todo.")}
             </p>
             <Button
               onClick={submitTask}

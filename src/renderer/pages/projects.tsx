@@ -1,33 +1,22 @@
 import {
-  Archive,
   Briefcase,
   Calendar,
-  FileText,
   LayoutGrid,
+  Paperclip,
   Plus,
-  Repeat,
-  SquareCheck,
   Table2,
-  User,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { type FormEvent, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Crumbs } from "@/renderer/components/app/topbar";
-import { Cb, shortAgo } from "@/renderer/components/app/v2";
-import { useNotes } from "@/renderer/hooks/use-notes";
-import {
-  useArchiveProject,
-  useCreateProject,
-  useProjects,
-  useUpdateProject,
-} from "@/renderer/hooks/use-projects";
-import { useSprints } from "@/renderer/hooks/use-sprints";
-import { useSetTaskStatus, useTasks } from "@/renderer/hooks/use-tasks";
-import { dateLocale, plural, t } from "@/renderer/lib/i18n";
+import { useFileAssets } from "@/renderer/hooks/use-files";
+import { useCreateProject, useProjects } from "@/renderer/hooks/use-projects";
+import { useTasks } from "@/renderer/hooks/use-tasks";
+import { plural, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { dayStart, formatDay } from "@/renderer/lib/planning";
-import { STATUS_LABEL } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
+import { ProjectWorkspace } from "./project-workspace";
 
 const STATUS: Record<string, { label: string; tone: string }> = {
   active: { label: t("active"), tone: "g" },
@@ -40,20 +29,18 @@ const STATUS: Record<string, { label: string; tone: string }> = {
 export function ProjectsPage() {
   const projects = useProjects();
   const tasks = useTasks();
-  const sprints = useSprints();
-  const notes = useNotes();
+  const files = useFileAssets();
   const createProject = useCreateProject();
-  const updateProject = useUpdateProject();
-  const archiveProject = useArchiveProject();
-  const setStatus = useSetTaskStatus();
   const navigate = useNavigate();
 
   const [view, setView] = useState<"cards" | "table">("cards");
-  const [picked, setPicked] = useState<number | null>(null);
+  // Project yang terbuka ada di URL, jadi klik "Projects" di sidebar kembali ke daftar.
+  const [params, setParams] = useSearchParams();
+  const picked = Number(params.get("project")) || null;
+  const setPicked = (id: number | null) =>
+    setParams(id === null ? {} : { project: String(id) });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [draft, setDraft] = useState({ name: "", description: "" });
-  const [confirmArchive, setConfirmArchive] = useState(false);
 
   const list = (projects.data ?? []).filter(
     (project) => project.status !== "archived",
@@ -81,17 +68,6 @@ export function ProjectsPage() {
     }
     return map;
   }, [tasks.data, start]);
-
-  const current = list.find((project) => project.id === picked) ?? list[0];
-  const currentId = current?.id;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: draf diisi ulang hanya saat project berganti
-  useEffect(() => {
-    setDraft({
-      name: current?.name ?? "",
-      description: current?.description ?? "",
-    });
-    setConfirmArchive(false);
-  }, [currentId]);
 
   const info = (id: number) => {
     const entry = stats.get(id);
@@ -131,42 +107,37 @@ export function ProjectsPage() {
     );
   };
 
-  const saveDraft = () => {
-    if (!current || !draft.name.trim()) return;
-    if (
-      draft.name.trim() === current.name &&
-      draft.description.trim() === current.description
-    )
-      return;
-    updateProject.mutate({
-      id: current.id,
-      input: {
-        name: draft.name.trim(),
-        description: draft.description.trim(),
-      },
-    });
+  const fileCounts = new Map<number, number>();
+  for (const file of files.data ?? []) {
+    if (file.projectId !== null)
+      fileCounts.set(file.projectId, (fileCounts.get(file.projectId) ?? 0) + 1);
+  }
+  /** Satu baris di kartu: hal yang paling perlu diperhatikan di project itu. */
+  const attention = (status: string, item: ReturnType<typeof info>) => {
+    if (item.late > 0) return t("{0} overdue", item.late);
+    if (item.total === 0) return t("No tasks yet");
+    if (item.done === item.total || status === "done") return t("Completed");
+    const next = item.items
+      .filter((task) => task.status !== "done" && task.dueDate !== null)
+      .sort((x, y) => (x.dueDate ?? 0) - (y.dueDate ?? 0))[0];
+    return next
+      ? t("Next: {0}", next.title)
+      : t("{0} open", item.total - item.done);
   };
 
-  const detail = current ? info(current.id) : null;
-  const owners = detail?.items.map((task) => task.owner).filter(Boolean) ?? [];
-  const lead = [...new Set(owners)].sort(
-    (a, b) =>
-      owners.filter((item) => item === b).length -
-      owners.filter((item) => item === a).length,
-  )[0];
-  const activeSprint = (sprints.data ?? []).find(
-    (sprint) => sprint.projectId === current?.id && sprint.status === "active",
-  );
-  const milestones = (detail?.items ?? [])
-    .filter((task) => task.dueDate !== null)
-    .sort((a, b) => (a.dueDate ?? 0) - (b.dueDate ?? 0))
-    .slice(0, 4);
-  const activity = [...(detail?.items ?? [])]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, 3);
-  const pageCount = (notes.data ?? []).filter(
-    (note) => current && note.folder === current.name,
-  ).length;
+  const opened = list.find((project) => project.id === picked);
+  if (opened) {
+    return (
+      <div className="col" style={{ height: "100%" }}>
+        <Crumbs items={["Work", "Projects", opened.name]} />
+        <ProjectWorkspace
+          key={opened.id}
+          project={opened}
+          onBack={() => setPicked(null)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="col" style={{ height: "100%", gap: 14 }}>
@@ -200,7 +171,11 @@ export function ProjectsPage() {
           <button
             type="button"
             className="btn p"
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              // Form project baru ada di tampilan kartu.
+              setView("cards");
+              setCreating(true);
+            }}
           >
             <Plus />
             Project
@@ -219,10 +194,7 @@ export function ProjectsPage() {
                   <button
                     key={project.id}
                     type="button"
-                    className={cn(
-                      "card pad col proj-card",
-                      project.id === current?.id && "on",
-                    )}
+                    className={cn("card pad col proj-card")}
                     onClick={() => setPicked(project.id)}
                   >
                     <div className="row">
@@ -249,6 +221,15 @@ export function ProjectsPage() {
                       <span className="sp mut row" style={{ gap: 5 }}>
                         <Calendar />
                         {item.target ? formatDay(item.target) : "—"}
+                      </span>
+                    </div>
+                    <div className="row proj-foot">
+                      <span className={item.late > 0 ? "red" : "mut"}>
+                        {attention(project.status, item)}
+                      </span>
+                      <span className="sp mut row" style={{ gap: 5 }}>
+                        <Paperclip />
+                        {fileCounts.get(project.id) ?? 0}
                       </span>
                     </div>
                   </button>
@@ -325,7 +306,8 @@ export function ProjectsPage() {
                   return (
                     <tr
                       key={project.id}
-                      className={cn(project.id === current?.id && "sel")}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => setPicked(project.id)}
                     >
                       <td style={{ fontWeight: 600 }}>
                         <button
@@ -360,194 +342,8 @@ export function ProjectsPage() {
           )}
         </div>
 
-        {current && detail ? (
-          <div className="card pad col proj-detail">
-            <div className="row">
-              <span className="pg-ic lg">
-                <Briefcase />
-              </span>
-              <input
-                className="h2 grow"
-                aria-label={t("Project name")}
-                value={draft.name}
-                onChange={(event) =>
-                  setDraft({ ...draft, name: event.target.value })
-                }
-                onBlur={saveDraft}
-              />
-              <span
-                className={cn("chip", badge(current.status, detail.late).tone)}
-              >
-                {badge(current.status, detail.late).label}
-              </span>
-            </div>
-            <textarea
-              className="mut inp proj-desc"
-              aria-label={t("Project description")}
-              placeholder={t("Write what this project is for.")}
-              rows={2}
-              value={draft.description}
-              onChange={(event) =>
-                setDraft({ ...draft, description: event.target.value })
-              }
-              onBlur={saveDraft}
-            />
-            <div>
-              <div className="prop">
-                <span>
-                  <User />
-                  Lead
-                </span>
-                <span className="row">
-                  {lead ? (
-                    <>
-                      <span className="av">{lead[0].toUpperCase()}</span>
-                      {lead}
-                    </>
-                  ) : (
-                    <span className="dim">—</span>
-                  )}
-                </span>
-              </div>
-              <div className="prop">
-                <span>
-                  <Calendar />
-                  Target
-                </span>
-                <span>
-                  {detail.target
-                    ? new Date(detail.target * 1000).toLocaleDateString(
-                        dateLocale(),
-                        { day: "numeric", month: "short", year: "numeric" },
-                      )
-                    : "—"}
-                </span>
-              </div>
-              <div className="prop">
-                <span>
-                  <Repeat />
-                  {t("Active sprint")}
-                </span>
-                <span>{activeSprint?.name ?? "—"}</span>
-              </div>
-            </div>
-            <div className="hr" style={{ margin: "2px 0" }} />
-            <div className="eyebrow">Milestone</div>
-            {milestones.length === 0 ? (
-              <div className="note">
-                {t(
-                  "Tasks with a due date in this project show up as milestones.",
-                )}
-              </div>
-            ) : null}
-            {milestones.map((task) => (
-              <div key={task.id} className="lr ms">
-                <Cb
-                  task={task}
-                  onToggle={() =>
-                    setStatus.mutate({
-                      id: task.id,
-                      nextStatus: task.status === "done" ? "todo" : "done",
-                    })
-                  }
-                />
-                <span
-                  className={cn("grow trunc", task.status === "done" && "mut")}
-                >
-                  {task.title}
-                </span>
-                <span
-                  className={
-                    task.status !== "done" &&
-                    task.dueDate !== null &&
-                    task.dueDate < start + 7 * 86_400
-                      ? "amber"
-                      : "dim"
-                  }
-                >
-                  {task.dueDate ? formatDay(task.dueDate) : ""}
-                </span>
-              </div>
-            ))}
-            <div className="hr" style={{ margin: "2px 0" }} />
-            <div className="eyebrow">{t("Connected")}</div>
-            <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-              <button
-                type="button"
-                className="chip sq"
-                onClick={() => navigate("/tasks")}
-              >
-                <SquareCheck />
-                {detail.total} {plural(detail.total, "task")}
-              </button>
-              <button
-                type="button"
-                className="chip sq"
-                onClick={() => navigate("/notes")}
-              >
-                <FileText />
-                {pageCount} {t("pages")}
-              </button>
-              <span className="chip sq">
-                <Repeat />
-                {
-                  (sprints.data ?? []).filter(
-                    (sprint) => sprint.projectId === current.id,
-                  ).length
-                }{" "}
-                sprint
-              </span>
-            </div>
-            <div className="eyebrow" style={{ marginTop: 4 }}>
-              {t("Activity")}
-            </div>
-            {activity.length === 0 ? (
-              <div className="note">{t("No activity yet.")}</div>
-            ) : null}
-            {activity.map((task) => (
-              <div key={task.id} className="note trunc">
-                {shortAgo(task.updatedAt)} · {task.title} —{" "}
-                {STATUS_LABEL[task.status]}
-              </div>
-            ))}
-            <div className="row" style={{ marginTop: "auto" }}>
-              <button
-                type="button"
-                className="btn grow center"
-                onClick={() => navigate("/scrum")}
-              >
-                {t("Open board")}
-              </button>
-              <button
-                type="button"
-                className="btn grow center"
-                onClick={() => navigate("/notes")}
-              >
-                {t("Open page")}
-              </button>
-              {confirmArchive ? (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => archiveProject.mutate(current.id)}
-                >
-                  {t("Archive?")}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="ib b"
-                  aria-label={t("Archive project")}
-                  title={t("Archive project")}
-                  onClick={() => setConfirmArchive(true)}
-                >
-                  <Archive />
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="card pad col proj-detail">
+        {list.length === 0 ? (
+          <div className="card pad col">
             <h2 className="h2">{t("No projects yet")}</h2>
             <p className="mut">
               {projects.isPending
@@ -555,7 +351,7 @@ export function ProjectsPage() {
                 : t("Create a project to group tasks, sprints, and pages.")}
             </p>
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

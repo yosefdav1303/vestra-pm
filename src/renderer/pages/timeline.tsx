@@ -1,24 +1,32 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Diamond,
+  Plus,
   Rows3,
 } from "lucide-react";
-import { type CSSProperties, useMemo, useState } from "react";
+import { type CSSProperties, type FormEvent, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
+import { WorkTabs } from "@/renderer/components/app/work-tabs";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSetSprintDates, useSprints } from "@/renderer/hooks/use-sprints";
 import { useTasks } from "@/renderer/hooks/use-tasks";
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Sprint, Task } from "@/renderer/lib/ipc/schemas";
+import { createSprint, setSprintDates } from "@/renderer/lib/ipc/sprints";
+import { createTask, triageTask } from "@/renderer/lib/ipc/tasks";
 import {
   DAY_SECS,
   dateInputToUnix,
   dayStart,
   unixToDateInput,
 } from "@/renderer/lib/planning";
+import { queryKeys } from "@/renderer/lib/query/keys";
 import { cn } from "@/renderer/lib/utils";
 
 type Zoom = "week" | "month" | "quarter";
@@ -56,6 +64,11 @@ function short(date: Date, withYear = false): string {
   });
 }
 
+/** Titik task di timeline: tenggatnya, atau tanggal mulai kalau belum ada tenggat. */
+function taskDay(task: Task): number | null {
+  return task.dueDate ?? task.startDate;
+}
+
 export function TimelinePage() {
   const tasks = useTasks();
   const sprints = useSprints();
@@ -68,6 +81,59 @@ export function TimelinePage() {
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<number | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
+  const queryClient = useQueryClient();
+  const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    kind: "task" as "task" | "sprint",
+    title: "",
+    projectId: "",
+    from: unixToDateInput(dayStart()),
+    to: unixToDateInput(dayStart() + 13 * DAY_SECS),
+  });
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    const title = form.title.trim();
+    const from = dateInputToUnix(form.from);
+    const to = dateInputToUnix(form.to);
+    if (!title || saving) return;
+    if (
+      from === null ||
+      (form.kind === "sprint" && (to === null || to < from))
+    ) {
+      toast.error(t("Pick valid dates first"));
+      return;
+    }
+    const projectId = form.projectId ? Number(form.projectId) : null;
+    setSaving(true);
+    try {
+      if (form.kind === "task") {
+        const task = await createTask({
+          title,
+          description: "",
+          priority: "medium",
+          projectId,
+          sprintId: null,
+        });
+        await triageTask(task.id, projectId, null, null, from);
+        queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      } else {
+        const sprint = await createSprint(title, "", projectId);
+        await setSprintDates(sprint.id, from, to);
+        queryClient.invalidateQueries({ queryKey: queryKeys.sprints });
+      }
+      toast.success(t('"{0}" added to the timeline', title));
+      setForm({ ...form, title: "" });
+      setAdding(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      queryClient.invalidateQueries({ queryKey: queryKeys.sprints });
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const weeks = ZOOM[zoom].weeks;
   const days = weeks * 7;
@@ -122,8 +188,8 @@ export function TimelinePage() {
     const taskRows = (items: Task[]): Row[] =>
       milestones
         ? items
-            .filter((task) => task.dueDate !== null)
-            .sort((a, b) => (a.dueDate ?? 0) - (b.dueDate ?? 0))
+            .filter((task) => taskDay(task) !== null)
+            .sort((a, b) => (taskDay(a) ?? 0) - (taskDay(b) ?? 0))
             .map((task) => ({
               kind: "task",
               key: `t${task.id}`,
@@ -155,6 +221,7 @@ export function TimelinePage() {
       const points = [
         ...own.flatMap((sprint) => [sprint.startsAt, sprint.endsAt]),
         ...items.map((task) => task.dueDate),
+        ...items.map((task) => task.startDate),
       ].filter((value): value is number => value !== null);
       if (points.length === 0 && own.length === 0) continue;
       const done = items.filter((task) => task.status === "done").length;
@@ -208,7 +275,8 @@ export function TimelinePage() {
 
   return (
     <div className="col" style={{ height: "100%" }}>
-      <Crumbs items={["Work", "Timeline"]} />
+      <Crumbs items={["Work", "Tasks", "Timeline"]} />
+      <WorkTabs flush />
       <div className="row" style={{ padding: "14px 20px" }}>
         <h1 className="h1" style={{ fontSize: 22 }}>
           Timeline
@@ -265,8 +333,92 @@ export function TimelinePage() {
             <Diamond />
             Milestone
           </button>
+          <button
+            type="button"
+            className="btn p sm"
+            aria-expanded={adding}
+            onClick={() => setAdding((value) => !value)}
+          >
+            <Plus />
+            {t("Add")}
+          </button>
         </span>
       </div>
+
+      {adding ? (
+        <form className="row tl-add" onSubmit={add}>
+          <Pick
+            aria-label={t("Type")}
+            value={form.kind}
+            onChange={(event) =>
+              setForm({
+                ...form,
+                kind: event.target.value as "task" | "sprint",
+              })
+            }
+          >
+            <option value="task">{t("Task with a due date")}</option>
+            <option value="sprint">Sprint</option>
+          </Pick>
+          <input
+            className="grow"
+            // biome-ignore lint/a11y/noAutofocus: the form opens on request
+            autoFocus
+            aria-label={t("Name")}
+            placeholder={
+              form.kind === "task" ? t("Task name") : t("Sprint name")
+            }
+            value={form.title}
+            onChange={(event) =>
+              setForm({ ...form, title: event.target.value })
+            }
+          />
+          <Pick
+            aria-label="Project"
+            value={form.projectId}
+            onChange={(event) =>
+              setForm({ ...form, projectId: event.target.value })
+            }
+          >
+            <option value="">{t("No project")}</option>
+            {(projects.data ?? [])
+              .filter((project) => project.status !== "archived")
+              .map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+          </Pick>
+          <input
+            type="date"
+            aria-label={form.kind === "task" ? t("Due date") : t("Start date")}
+            value={form.from}
+            onChange={(event) => setForm({ ...form, from: event.target.value })}
+          />
+          {form.kind === "sprint" ? (
+            <input
+              type="date"
+              aria-label={t("End date")}
+              value={form.to}
+              onChange={(event) => setForm({ ...form, to: event.target.value })}
+            />
+          ) : null}
+          <button
+            type="submit"
+            className="btn p sm"
+            disabled={!form.title.trim() || saving}
+          >
+            {t("Add")}
+          </button>
+          <button
+            type="button"
+            className="btn g sm"
+            onClick={() => setAdding(false)}
+          >
+            {t("Cancel")}
+          </button>
+        </form>
+      ) : null}
 
       <div className="tl-wrap">
         <div className="tl-grid">
@@ -395,22 +547,31 @@ export function TimelinePage() {
             ) : null}
             {rows.map((row) => {
               if (row.kind === "task") {
-                const index = dayIndex(row.task.dueDate ?? 0);
+                const at = taskDay(row.task) ?? 0;
+                const index = dayIndex(at);
                 const inRange = index >= 0 && index < days;
+                // Task dengan tanggal mulai tampil sebagai rentang mulai–tenggat.
+                const span =
+                  row.task.startDate !== null &&
+                  row.task.startDate < (row.task.dueDate ?? 0)
+                    ? bar(row.task.startDate, row.task.dueDate, "n", false)
+                    : null;
                 return (
                   <div key={row.key} className="tl-lane">
+                    {span ? <div className="tl-bar" style={span} /> : null}
                     {inRange ? (
                       <button
                         type="button"
                         className="tl-ms"
-                        style={{ left: `${position(row.task.dueDate ?? 0)}%` }}
+                        style={{ left: `${position(at)}%` }}
                         onClick={() => setOpenId(row.task.id)}
                       >
                         <i
                           className={cn(
                             row.task.status === "done" && "done",
                             row.task.status !== "done" &&
-                              (row.task.dueDate ?? 0) < today &&
+                              row.task.dueDate !== null &&
+                              row.task.dueDate < today &&
                               "late",
                           )}
                         />
@@ -460,7 +621,9 @@ export function TimelinePage() {
         </div>
         {rows.length === 0 ? (
           <p className="mut pad">
-            {t("No sprints or dated tasks to show yet.")}
+            {t(
+              "Nothing here yet. Use Add to put a task or sprint on the timeline.",
+            )}
           </p>
         ) : null}
       </div>

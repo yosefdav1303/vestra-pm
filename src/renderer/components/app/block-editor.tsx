@@ -1,12 +1,15 @@
 import {
   Check,
+  Code2,
   Copy,
   GripVertical,
   Heading1,
   Heading2,
   Heading3,
+  Lightbulb,
   Link2,
   List,
+  ListOrdered,
   ListTodo,
   Minus,
   Quote,
@@ -17,7 +20,12 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Block,
   type BlockType,
+  detectLanguage,
   detectShortcut,
+  isListType,
+  MAX_INDENT,
+  normalizeOrdered,
+  numberAt,
   parseBlocks,
   parseInline,
   parseLine,
@@ -32,6 +40,7 @@ interface BlockEditorProps {
   placeholder?: string;
   className?: string;
   onOpenLink?: (title: string) => void;
+  onOpenUrl?: (url: string) => void;
 }
 
 const textSize: Record<BlockType, string> = {
@@ -40,7 +49,10 @@ const textSize: Record<BlockType, string> = {
   h3: "be-h3",
   todo: "be-t",
   bullet: "be-t",
+  numbered: "be-t",
   quote: "be-t",
+  callout: "be-t",
+  code: "be-t be-mono",
   text: "be-t",
   divider: "be-t",
 };
@@ -97,11 +109,32 @@ const SLASH_ITEMS: SlashItem[] = [
     icon: <List className="size-4" />,
   },
   {
+    type: "numbered",
+    label: "Numbered list",
+    hint: t("List with numbers"),
+    keywords: "numbered number nomor angka ol ordered list daftar",
+    icon: <ListOrdered className="size-4" />,
+  },
+  {
+    type: "callout",
+    label: "Callout",
+    hint: t("Highlighted note"),
+    keywords: "callout info catatan penting sorot tip",
+    icon: <Lightbulb className="size-4" />,
+  },
+  {
     type: "quote",
     label: "Quote",
     hint: t("Quotation"),
     keywords: "quote kutipan blockquote",
     icon: <Quote className="size-4" />,
+  },
+  {
+    type: "code",
+    label: "Code",
+    hint: t("Program code or a query"),
+    keywords: "code kode sql query program script mono",
+    icon: <Code2 className="size-4" />,
   },
   {
     type: "divider",
@@ -119,9 +152,24 @@ const TURN_INTO_TYPES: BlockType[] = [
   "h3",
   "todo",
   "bullet",
+  "numbered",
   "quote",
+  "callout",
+  "code",
   "divider",
 ];
+
+/** Bahasa ditebak dari seluruh rangkaian baris kode yang berurutan. */
+function codeLanguage(blocks: Block[], start: number): string {
+  let end = start;
+  while (blocks[end + 1]?.type === "code") end += 1;
+  return detectLanguage(
+    blocks
+      .slice(start, end + 1)
+      .map((block) => block.text)
+      .join("\n"),
+  );
+}
 
 function labelFor(type: BlockType): string {
   return SLASH_ITEMS.find((item) => item.type === type)?.label ?? t("Text");
@@ -130,15 +178,17 @@ function labelFor(type: BlockType): string {
 function InlineText({
   text,
   onOpenLink,
+  onOpenUrl,
 }: {
   text: string;
   onOpenLink?: (title: string) => void;
+  onOpenUrl?: (url: string) => void;
 }) {
   const segments = parseInline(text);
   return (
     <>
       {segments.map((segment, i) => {
-        if (segment.link) {
+        if (segment.link || segment.href) {
           return (
             // biome-ignore lint/a11y/useSemanticElements: link inline di dalam tombol blok — anchor bersarang tidak valid
             <span
@@ -148,7 +198,8 @@ function InlineText({
               tabIndex={-1}
               onClick={(event) => {
                 event.stopPropagation();
-                onOpenLink?.(segment.link ?? "");
+                if (segment.href) onOpenUrl?.(segment.href);
+                else onOpenLink?.(segment.link ?? "");
               }}
               onKeyDown={() => {}}
               className="cursor-pointer font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-foreground"
@@ -164,6 +215,7 @@ function InlineText({
             className={cn(
               segment.bold && "font-bold",
               segment.italic && "italic",
+              segment.strike && "line-through",
               segment.code &&
                 "rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]",
             )}
@@ -193,12 +245,14 @@ export function BlockEditor({
   placeholder,
   className,
   onOpenLink,
+  onOpenUrl,
 }: BlockEditorProps) {
   const blocks = useMemo(() => normalizeBlocks(parseBlocks(value)), [value]);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [slashUp, setSlashUp] = useState(false);
   const [menuFor, setMenuFor] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
   const inputRefs = useRef(new Map<number, HTMLInputElement>());
@@ -296,7 +350,12 @@ export function BlockEditor({
     );
     const current = next[index];
     const shortcut = detectShortcut(current.type, raw);
-    if (shortcut) next[index] = shortcut;
+    if (shortcut) {
+      next[index] =
+        current.indent && isListType(shortcut.type)
+          ? { ...shortcut, indent: current.indent }
+          : shortcut;
+    }
     return next;
   };
 
@@ -306,16 +365,25 @@ export function BlockEditor({
 
   const handleChange = (index: number, raw: string) => {
     setEditText(raw);
-    // Slash menu aktif bila teks diawali "/" — query = sisanya.
-    if (raw.startsWith("/")) {
+    // Slash menu aktif bila teks diawali "/" — query = sisanya. Di blok kode
+    // "/" adalah isi kode biasa (mis. komentar //).
+    if (raw.startsWith("/") && committedRef.current[index]?.type !== "code") {
       setSlashQuery(raw.slice(1));
       setSlashIndex(0);
+      // Dekat tepi bawah jendela, menu dibuka ke atas agar tidak terpotong.
+      const box = inputRefs.current.get(index)?.getBoundingClientRect();
+      // Ke atas hanya kalau di bawah sempit dan di atas memang lebih lega.
+      const below = box ? window.innerHeight - box.bottom : 340;
+      setSlashUp(box ? below < 340 && box.top > below : false);
     } else {
       setSlashQuery(null);
     }
     const current = committedRef.current[index];
     const shortcut = current ? detectShortcut(current.type, raw) : null;
     if (shortcut) {
+      if (current?.indent && isListType(shortcut.type)) {
+        shortcut.indent = current.indent;
+      }
       const next = committedRef.current.map((block, i) =>
         i === index ? shortcut : block,
       );
@@ -368,6 +436,8 @@ export function BlockEditor({
             checked: committedRef.current[index]?.checked,
           }
         : { type: item.type, text: remainder };
+    const level = committedRef.current[index]?.indent;
+    if (level && isListType(item.type)) converted.indent = level;
     const next = committedRef.current.map((block, i) =>
       i === index ? converted : block,
     );
@@ -390,26 +460,46 @@ export function BlockEditor({
   const insertAfter = (index: number) => {
     const next = applyEdit(index, editText);
     const current = next[index];
-    const isList = current?.type === "bullet" || current?.type === "todo";
-    // Enter di butir kosong keluar dari daftar: butir itu jadi teks biasa.
+    const isList =
+      current?.type === "bullet" ||
+      current?.type === "todo" ||
+      current?.type === "numbered" ||
+      current?.type === "code";
+    const level = current?.indent ?? 0;
+    const carry = level > 0 ? { indent: level } : {};
+    // Enter di butir kosong keluar dari daftar: butir menjorok naik satu
+    // tingkat dulu, butir paling luar jadi teks biasa.
     if (isList && current.text === "") {
-      next[index] = { type: "text", text: "" };
+      next[index] =
+        level > 0
+          ? { ...current, indent: level - 1 }
+          : { type: "text", text: "" };
       commit(next);
       setSlashQuery(null);
       return;
     }
+    // Baris kode baru mewarisi indentasi baris sebelumnya.
+    const indent =
+      current?.type === "code" ? (/^\s*/.exec(current.text)?.[0] ?? "") : "";
     // Daftar berlanjut ke baris berikutnya dengan jenis yang sama.
     next.splice(
       index + 1,
       0,
       current?.type === "todo"
-        ? { type: "todo", text: "", checked: false }
-        : { type: isList ? "bullet" : "text", text: "" },
+        ? { type: "todo", text: "", checked: false, ...carry }
+        : current?.type === "code"
+          ? { type: "code", text: indent }
+          : current?.type === "numbered"
+            ? { type: "numbered", text: "", ...carry }
+            : isList
+              ? { type: "bullet", text: "", ...carry }
+              : { type: "text", text: "" },
     );
     commit(next);
     setSlashQuery(null);
+    caretTarget.current = indent.length;
     setEditing(index + 1);
-    setEditText("");
+    setEditText(indent);
   };
 
   const removeAt = (index: number) => {
@@ -440,6 +530,9 @@ export function BlockEditor({
       type === "todo"
         ? { type, text: blocks[index].text, checked: false }
         : { type, text: type === "divider" ? "" : blocks[index].text };
+    if (isListType(type) && blocks[index].indent) {
+      converted.indent = blocks[index].indent;
+    }
     commit(blocks.map((block, i) => (i === index ? converted : block)));
     setMenuFor(null);
     if (editing === index) {
@@ -522,9 +615,22 @@ export function BlockEditor({
               block.type === "h1" && "mt-2",
               (block.type === "h2" || block.type === "h3") && "mt-1.5",
               block.type === "quote" && "be-quote",
+              block.type === "callout" && "be-callout",
+              block.type === "code" && "be-code",
+              block.type === "code" &&
+                blocks[index - 1]?.type !== "code" &&
+                "be-code-first",
+              block.type === "code" &&
+                blocks[index + 1]?.type !== "code" &&
+                "be-code-last",
               dropTarget === index &&
                 "before:absolute before:inset-x-0 before:-top-0.5 before:h-0.5 before:rounded before:bg-amber-400 before:content-['']",
             )}
+            style={
+              block.indent && isListType(block.type)
+                ? { marginLeft: block.indent * 24 }
+                : undefined
+            }
             onDragOver={(event) => {
               if (dragFrom.current === null) return;
               event.preventDefault();
@@ -594,6 +700,11 @@ export function BlockEditor({
               </div>
             ) : null}
 
+            {block.type === "code" && blocks[index - 1]?.type !== "code" ? (
+              <span className="be-lang" aria-hidden>
+                {codeLanguage(blocks, index)}
+              </span>
+            ) : null}
             {block.type === "todo" ? (
               <button
                 type="button"
@@ -604,7 +715,13 @@ export function BlockEditor({
                 {block.checked ? <Check className="size-3" /> : null}
               </button>
             ) : block.type === "bullet" ? (
-              <span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-foreground/70" />
+              <span className="mt-[11px] size-1.5 shrink-0 rounded-full bg-foreground/70" />
+            ) : block.type === "numbered" ? (
+              <span className="be-num">{numberAt(blocks, index)}.</span>
+            ) : block.type === "callout" ? (
+              <span className="be-callout-ic" aria-hidden>
+                💡
+              </span>
             ) : null}
 
             {isDivider ? (
@@ -643,19 +760,30 @@ export function BlockEditor({
                     const end = input.selectionEnd ?? editText.length;
                     const before = editText.slice(0, start);
                     const after = editText.slice(end);
-                    const lines = pasted.split(/\r?\n/);
+                    const pastedLines = pasted.split(/\r?\n/);
+                    // Di blok kode, angka di awal baris adalah isi kode.
+                    const lines =
+                      committedRef.current[index]?.type === "code"
+                        ? pastedLines
+                        : normalizeOrdered(pastedLines);
                     const next = applyEdit(index, before + lines[0]);
                     // Parse dari baris MENTAH: baris terakhir digabung dengan
                     // sisa teks SEBELUM di-parse. Versi lama me-parse ulang teks
                     // yang sudah di-strip — prefix markdown baris terakhir
                     // (## / - [ ]) hilang permanen.
                     const rawLines = lines.slice(1);
+                    // Di dalam blok kode, tempelan tetap kode apa adanya
+                    // (tanpa menafsirkan "# " atau "- " sebagai markdown).
+                    const asBlock = (line: string): Block =>
+                      next[index]?.type === "code"
+                        ? { type: "code", text: line.replace(/\r$/, "") }
+                        : parseLine(line);
                     const inserted: Block[] = rawLines
                       .slice(0, -1)
-                      .map((line) => parseLine(line));
+                      .map((line) => asBlock(line));
                     if (rawLines.length > 0) {
                       inserted.push(
-                        parseLine(rawLines[rawLines.length - 1] + after),
+                        asBlock(rawLines[rawLines.length - 1] + after),
                       );
                     }
                     // Paste berakhir divider → tambahkan blok teks lanjutan,
@@ -707,9 +835,107 @@ export function BlockEditor({
                         return;
                       }
                     }
+                    if (
+                      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+                      !event.shiftKey &&
+                      !event.altKey &&
+                      !event.ctrlKey &&
+                      !event.metaKey
+                    ) {
+                      const step = event.key === "ArrowUp" ? -1 : 1;
+                      let target = index + step;
+                      while (blocks[target]?.type === "divider") target += step;
+                      if (!blocks[target]) return;
+                      event.preventDefault();
+                      const column =
+                        event.currentTarget.selectionStart ?? editText.length;
+                      flushEdit(index);
+                      const text = committedRef.current[target]?.text ?? "";
+                      caretTarget.current = Math.min(column, text.length);
+                      setSlashQuery(null);
+                      setEditing(target);
+                      setEditText(text);
+                      return;
+                    }
+                    if (event.key === "Tab" && isListType(block.type)) {
+                      event.preventDefault();
+                      const level = block.indent ?? 0;
+                      const previous = blocks[index - 1];
+                      // Paling dalam satu tingkat di bawah butir sebelumnya.
+                      const limit =
+                        previous && isListType(previous.type)
+                          ? Math.min(MAX_INDENT, (previous.indent ?? 0) + 1)
+                          : 0;
+                      const target = event.shiftKey
+                        ? Math.max(0, level - 1)
+                        : Math.min(limit, level + 1);
+                      if (target !== level) {
+                        commit(
+                          applyEdit(index, editText).map((item, i) =>
+                            i === index ? { ...item, indent: target } : item,
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                    const wrap =
+                      (event.ctrlKey || event.metaKey) && block.type !== "code"
+                        ? event.shiftKey
+                          ? { s: "~~", x: "~~" }[event.key.toLowerCase()]
+                          : { b: "**", i: "*", e: "`" }[event.key.toLowerCase()]
+                        : undefined;
+                    if (wrap) {
+                      event.preventDefault();
+                      const input = event.currentTarget;
+                      const start = input.selectionStart ?? 0;
+                      const end = input.selectionEnd ?? start;
+                      handleChange(
+                        index,
+                        `${editText.slice(0, start)}${wrap}${editText.slice(start, end)}${wrap}${editText.slice(end)}`,
+                      );
+                      window.requestAnimationFrame(() =>
+                        input.setSelectionRange(
+                          start + wrap.length,
+                          end + wrap.length,
+                        ),
+                      );
+                      return;
+                    }
+                    if (event.key === "Tab" && block.type === "code") {
+                      event.preventDefault();
+                      const input = event.currentTarget;
+                      const at = input.selectionStart ?? editText.length;
+                      handleChange(
+                        index,
+                        `${editText.slice(0, at)}  ${editText.slice(at)}`,
+                      );
+                      window.requestAnimationFrame(() =>
+                        input.setSelectionRange(at + 2, at + 2),
+                      );
+                      return;
+                    }
                     if (event.key === "Enter") {
                       event.preventDefault();
                       insertAfter(index);
+                    } else if (
+                      event.key === "Backspace" &&
+                      event.currentTarget.selectionStart === 0 &&
+                      event.currentTarget.selectionEnd === 0 &&
+                      block.type !== "text" &&
+                      block.type !== "code"
+                    ) {
+                      // Backspace di awal baris melepas format dulu (bullet,
+                      // to-do, heading): butir menjorok naik satu tingkat,
+                      // sisanya jadi teks biasa. Teksnya tetap.
+                      event.preventDefault();
+                      const level = block.indent ?? 0;
+                      const next = applyEdit(index, editText);
+                      next[index] =
+                        level > 0
+                          ? { ...next[index], indent: level - 1 }
+                          : { type: "text", text: editText };
+                      commit(next);
+                      setSlashQuery(null);
                     } else if (event.key === "Backspace" && editText === "") {
                       event.preventDefault();
                       removeAt(index);
@@ -728,7 +954,7 @@ export function BlockEditor({
                   )}
                 />
                 {slashQuery !== null && filteredSlash.length > 0 ? (
-                  <div className="pop be-slash">
+                  <div className={cn("pop be-slash", slashUp && "up")}>
                     <div className="eyebrow" style={{ padding: "6px 8px" }}>
                       {t("Basic blocks")}
                     </div>
@@ -741,6 +967,12 @@ export function BlockEditor({
                           applySlash(index, item);
                         }}
                         onMouseEnter={() => setSlashIndex(itemIndex)}
+                        ref={
+                          itemIndex === slashIndex
+                            ? (node) =>
+                                node?.scrollIntoView({ block: "nearest" })
+                            : undefined
+                        }
                         className={cn("mi", itemIndex === slashIndex && "on")}
                       >
                         <span className="pg-ic">{item.icon}</span>
@@ -764,8 +996,14 @@ export function BlockEditor({
                   !block.text && "text-muted-foreground/50",
                 )}
               >
-                {block.text ? (
-                  <InlineText text={block.text} onOpenLink={onOpenLink} />
+                {block.type === "code" ? (
+                  block.text || "\u00a0"
+                ) : block.text ? (
+                  <InlineText
+                    text={block.text}
+                    onOpenLink={onOpenLink}
+                    onOpenUrl={onOpenUrl}
+                  />
                 ) : block.type === "todo" ? (
                   t("Empty to-do")
                 ) : index === 0 && blocks.length === 1 && placeholder ? (

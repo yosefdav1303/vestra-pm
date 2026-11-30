@@ -46,9 +46,11 @@ export const noteSchema = z
     parent_id: int.nullable(),
     favorite: z.boolean(),
     deleted_at: int.nullable(),
+    project_id: int.nullable().default(null),
   })
-  .transform(({ updated_at, parent_id, deleted_at, ...rest }) => ({
+  .transform(({ updated_at, parent_id, deleted_at, project_id, ...rest }) => ({
     ...rest,
+    projectId: project_id,
     updatedAt: updated_at,
     parentId: parent_id,
     deletedAt: deleted_at,
@@ -60,7 +62,15 @@ export const notesSchema = z.array(noteSchema);
 export const canvasItemSchema = z
   .object({
     id: int,
-    kind: z.enum(["sticky", "frame", "task", "connector", "stroke", "shape"]),
+    kind: z.enum([
+      "sticky",
+      "frame",
+      "task",
+      "connector",
+      "stroke",
+      "shape",
+      "text",
+    ]),
     x: z.number(),
     y: z.number(),
     w: z.number(),
@@ -132,6 +142,7 @@ export const taskSchema = z
     estimate: z.string(),
     requirement: z.string(),
     completed_at: int.nullable(),
+    start_date: int.nullable().default(null),
   })
   .transform(
     ({
@@ -141,8 +152,10 @@ export const taskSchema = z
       updated_at,
       due_date,
       completed_at,
+      start_date,
       ...rest
     }) => ({
+      startDate: start_date,
       completedAt: completed_at,
       ...rest,
       projectId: project_id,
@@ -168,9 +181,14 @@ export const fileAssetSchema = z
     index_status: z.string(),
     availability: z.string(),
     updated_at: int,
+    location: z.string().default(""),
+    project_id: int.nullable().default(null),
+    sprint_id: int.nullable().default(null),
   })
   .transform(
     ({
+      project_id,
+      sprint_id,
       relative_path,
       mime_type,
       size_bytes,
@@ -180,6 +198,8 @@ export const fileAssetSchema = z
       ...rest
     }) => ({
       ...rest,
+      projectId: project_id,
+      sprintId: sprint_id,
       relativePath: relative_path,
       mimeType: mime_type,
       sizeBytes: size_bytes,
@@ -201,9 +221,11 @@ export const filePreviewSchema = z
     text: z.string().nullable(),
     truncated: z.boolean(),
     message: z.string(),
+    data_url: z.string().nullable().default(null),
   })
-  .transform(({ relative_path, mime_type, ...rest }) => ({
+  .transform(({ relative_path, mime_type, data_url, ...rest }) => ({
     ...rest,
+    dataUrl: data_url,
     relativePath: relative_path,
     mimeType: mime_type,
   }));

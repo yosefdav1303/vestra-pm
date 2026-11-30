@@ -1,6 +1,6 @@
 [package]
 name = "vestra"
-version = "0.3.0"
+version = "0.3.7"
 description = "Vestra local-first productivity workspace"
 authors = ["Vestra"]
 edition = "2021"
@@ -22,6 +22,7 @@ regex = "1"
 reqwest = { version = "0.13", features = ["json"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
@@ -29,8 +30,15 @@ windows = { version = "0.61", features = [
   "Foundation",
   "Media_Control",
   "Media_Devices",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
   "Win32_System_Power",
 ] }
+wmi = "0.18"
+webview2-com = "0.38"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

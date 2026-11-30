@@ -24,10 +24,7 @@ export function DueBadge({ task }: { task: Task }) {
       )}
     >
       {late
-        ? t(
-            "{0} days",
-            Math.max(1, Math.floor((start - task.dueDate) / DAY_SECS)),
-          )
+        ? t("{0} days", Math.ceil((start - task.dueDate) / DAY_SECS))
         : today
           ? t("today")
           : formatDay(task.dueDate)}

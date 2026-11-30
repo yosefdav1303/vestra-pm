@@ -13,6 +13,7 @@ export type NoteInput = {
   tags: string;
   body: string;
   parentId?: number | null;
+  projectId?: number | null;
 };
 
 export function listTrashedNotes(): Promise<Note[]> {

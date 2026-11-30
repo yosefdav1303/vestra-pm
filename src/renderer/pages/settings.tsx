@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { emit } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -12,12 +13,14 @@ import {
   Music4,
   Palette,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Sun,
   Timer,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import {
@@ -26,7 +29,17 @@ import {
 } from "@/renderer/hooks/use-settings";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
 import { dateLocale, getLang, setLang, t } from "@/renderer/lib/i18n";
+import { call } from "@/renderer/lib/ipc/client";
+import { openExternal } from "@/renderer/lib/ipc/integrations";
 import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
+import {
+  autoUpdateEnabled,
+  checkUpdate,
+  downloadUpdate,
+  launchUpdate,
+  setAutoUpdate,
+  type UpdateInfo,
+} from "@/renderer/lib/ipc/updates";
 import {
   checkWorkspaceIntegrity,
   exportWorkspaceBackup,
@@ -37,11 +50,20 @@ import {
 } from "@/renderer/lib/ipc/workspace";
 import {
   loadNotchSettings,
+  NOTCH_SETTINGS_KEY,
   NOTCH_TABS,
   type NotchSettings,
   saveNotchSettings,
 } from "@/renderer/lib/notch-settings";
-import { getTheme, setTheme, type Theme } from "@/renderer/lib/theme";
+import { getName, setName } from "@/renderer/lib/profile";
+import {
+  getPalette,
+  getTheme,
+  PALETTES,
+  setPalette,
+  setTheme,
+  type Theme,
+} from "@/renderer/lib/theme";
 import { cn } from "@/renderer/lib/utils";
 import { useFocusStore } from "@/renderer/stores/focus-store";
 import { useUiStore } from "@/renderer/stores/ui-store";
@@ -53,6 +75,7 @@ type Section =
   | "workspace"
   | "backup"
   | "provider"
+  | "updates"
   | "about";
 
 const NAV: Array<{
@@ -75,17 +98,21 @@ const NAV: Array<{
       ["provider", "AI provider", Sparkles],
     ],
   },
-  { group: t("Other"), items: [["about", t("About"), Info]] },
+  {
+    group: t("Other"),
+    items: [
+      ["updates", t("Updates"), RefreshCw],
+      ["about", t("About"), Info],
+    ],
+  },
 ];
 const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge];
 const SHORTCUTS: Array<[string, string[]]> = [
   [t("Open search and commands"), ["Ctrl", "K"]],
   [t("Save the current page"), ["Ctrl", "S"]],
   [t("Block menu in the editor"), ["/"]],
-  [t("Inbox: next / previous item"), ["J", "K"]],
-  [t("Inbox: save selected item"), ["E"]],
-  [t("Inbox: archive"), ["X"]],
-  [t("Inbox: turn into note"), ["N"]],
+  [t("Notes: previous / next line"), ["↑", "↓"]],
+  [t("Quick add: save"), ["Ctrl", "Enter"]],
 ];
 
 function Switch({
@@ -118,7 +145,7 @@ function SetRow({
 }: {
   title: string;
   note?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div className="row set-row">
@@ -155,8 +182,16 @@ const providerPresets: Record<
 
 export function SettingsPage() {
   const [notch, setNotch] = useState(loadNotchSettings);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === NOTCH_SETTINGS_KEY) setNotch(loadNotchSettings());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   const updateNotch = (patch: Partial<NotchSettings>) => {
-    const next = { ...notch, ...patch };
+    // Baca ulang dulu: Notch bisa mengubah setelan (mis. kota cuaca) sendiri.
+    const next = { ...loadNotchSettings(), ...patch };
     setNotch(next);
     try {
       saveNotchSettings(next);
@@ -180,7 +215,90 @@ export function SettingsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [integrity, setIntegrity] = useState<string>("");
   const [section, setSection] = useState<Section>("appearance");
+  // Notifikasi versi baru membuka /settings?section=updates.
+  const { search } = useLocation();
+  useEffect(() => {
+    if (new URLSearchParams(search).get("section") === "updates") {
+      setSection("updates");
+    }
+  }, [search]);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updateError, setUpdateError] = useState("");
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion()
+      .then(setVersion)
+      .catch(() => undefined);
+  }, []);
+  const [autoUpdate, setAutoUpdateState] = useState(autoUpdateEnabled);
+
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const lookForUpdate = async () => {
+    setBusy("update-check");
+    setUpdateError("");
+    try {
+      setUpdate(await checkUpdate());
+    } catch (error) {
+      setUpdateError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Membuka bagian Updates langsung memeriksa sekali, supaya tombol
+  // "Update now" muncul tanpa klik tambahan.
+  const checkedOnOpen = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once when the section opens
+  useEffect(() => {
+    if (section !== "updates" || checkedOnOpen.current) return;
+    checkedOnOpen.current = true;
+    void lookForUpdate();
+  }, [section]);
+
+  // Halaman Notes sudah menyimpan ketikan saat ditinggalkan, jadi di sini
+  // aman menutup aplikasi untuk installer.
+  const installUpdate = async () => {
+    if (!update) return;
+    if (!update.installable) {
+      void openExternal(update.page).catch(() => undefined);
+      return;
+    }
+    setBusy("update-install");
+    setUpdateError("");
+    try {
+      await downloadUpdate();
+      // Pengguna pindah halaman selama unduhan: jangan tutup aplikasi di
+      // tengah pekerjaannya.
+      if (!mounted.current) {
+        toast(t("Update downloaded. Open Settings → Updates to install it."));
+        return;
+      }
+      await launchUpdate();
+    } catch (error) {
+      setUpdateError(error instanceof Error ? error.message : String(error));
+      setBusy(null);
+    }
+  };
+
   const [theme, setThemeState] = useState<Theme>(getTheme);
+  const [palette, setPaletteState] = useState(getPalette);
+  const [autostart, setAutostart] = useState<{
+    supported: boolean;
+    enabled: boolean;
+  } | null>(null);
+  useEffect(() => {
+    call<{ supported: boolean; enabled: boolean }>("get_autostart")
+      .then(setAutostart)
+      .catch(() => setAutostart(null));
+  }, []);
+  const [profileName, setProfileName] = useState(getName);
 
   useEffect(() => {
     if (provider.data) setForm(provider.data);
@@ -307,6 +425,33 @@ export function SettingsPage() {
                   "Control what the notch at the top center of the screen shows and does. Applies immediately.",
                 )}
               </p>
+              {autostart?.supported ? (
+                <SetRow
+                  title={t("Start with Windows")}
+                  note={t(
+                    "After sign-in Vestra runs in the background and only the Notch appears.",
+                  )}
+                >
+                  <Switch
+                    on={autostart.enabled}
+                    label={t("Start Vestra when Windows starts")}
+                    onChange={(value) => {
+                      call<{ supported: boolean; enabled: boolean }>(
+                        "set_autostart",
+                        { enabled: value },
+                      )
+                        .then(setAutostart)
+                        .catch((error) =>
+                          toast.error(
+                            error instanceof Error
+                              ? error.message
+                              : String(error),
+                          ),
+                        );
+                    }}
+                  />
+                </SetRow>
+              ) : null}
               <SetRow
                 title={t("Overdue tasks in the pill")}
                 note={t("Highest priority when collapsed")}
@@ -345,6 +490,27 @@ export function SettingsPage() {
                   on={notch.pillLyrics}
                   label={t("Show running lyrics in the pill")}
                   onChange={(value) => updateNotch({ pillLyrics: value })}
+                />
+              </SetRow>
+              <SetRow
+                title={t("Weather city")}
+                note={t(
+                  "Shows temperature and conditions in the Notch. Only the city name is sent to Open-Meteo. Leave empty to turn weather off.",
+                )}
+              >
+                <input
+                  className="inp set-name"
+                  aria-label={t("Weather city")}
+                  placeholder={t("e.g. Jakarta")}
+                  maxLength={60}
+                  key={notch.weatherCity}
+                  defaultValue={notch.weatherCity}
+                  onBlur={(event) =>
+                    updateNotch({ weatherCity: event.target.value.trim() })
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
                 />
               </SetRow>
               <SetRow
@@ -452,6 +618,21 @@ export function SettingsPage() {
                 {t("Language and theme of the main window.")}
               </p>
               <SetRow
+                title={t("Your name")}
+                note={t("Shown in the greeting on Home.")}
+              >
+                <input
+                  className="inp set-name"
+                  aria-label={t("Your name")}
+                  maxLength={40}
+                  value={profileName}
+                  onChange={(event) => {
+                    setProfileName(event.target.value);
+                    setName(event.target.value);
+                  }}
+                />
+              </SetRow>
+              <SetRow
                 title={t("Language")}
                 note={t(
                   "Menu names stay in English. The app reloads to apply.",
@@ -506,6 +687,29 @@ export function SettingsPage() {
                   ))}
                 </span>
               </SetRow>
+              <SetRow
+                title={t("Color theme")}
+                note={t("Each theme has a dark and a light version.")}
+              />
+              <div className="pal">
+                {PALETTES.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={cn(palette === item.id && "pick")}
+                    aria-pressed={palette === item.id}
+                    onClick={() => {
+                      setPalette(item.id);
+                      setPaletteState(item.id);
+                    }}
+                  >
+                    <i style={{ background: item[theme].neutral }}>
+                      <b style={{ background: item[theme].primary }} />
+                    </i>
+                    {item.name}
+                  </button>
+                ))}
+              </div>
             </>
           ) : null}
 
@@ -784,6 +988,107 @@ export function SettingsPage() {
                   {save.isPending ? t("Saving…") : t("Save provider")}
                 </button>
               </div>
+            </>
+          ) : null}
+
+          {section === "updates" ? (
+            <>
+              <h1 className="h1" style={{ fontSize: 22 }}>
+                {t("Updates")}
+              </h1>
+              <p className="mut" style={{ margin: "4px 0 14px" }}>
+                {t(
+                  "New versions come from GitHub Releases. Updating keeps your notes and workspace.",
+                )}
+              </p>
+              <SetRow title={t("Installed version")}>
+                <span className="chip sq">
+                  {(update?.current ?? version)
+                    ? `v${update?.current ?? version}`
+                    : "—"}
+                </span>
+              </SetRow>
+              <SetRow
+                title={t("Latest version")}
+                note={
+                  updateError ||
+                  (update
+                    ? update.available
+                      ? t("Version {0} is ready to install", update.latest)
+                      : t("Vestra is up to date")
+                    : t("Not checked yet"))
+                }
+              >
+                <div className="row" style={{ gap: 8 }}>
+                  {update ? (
+                    <span className={cn("chip sq", update.available && "g")}>
+                      v{update.latest}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={lookForUpdate}
+                  >
+                    {busy === "update-check"
+                      ? t("Checking…")
+                      : t("Check for updates")}
+                  </button>
+                </div>
+              </SetRow>
+              {update?.available ? (
+                <SetRow
+                  title={t("Install update")}
+                  note={
+                    update.installable
+                      ? t(
+                          "Downloads the installer ({0} MB), closes Vestra, installs, and opens it again",
+                          (update.size / 1_048_576).toFixed(1),
+                        )
+                      : t("Opens the download page in your browser")
+                  }
+                >
+                  <button
+                    type="button"
+                    className="btn p"
+                    disabled={busy !== null}
+                    onClick={installUpdate}
+                  >
+                    {busy === "update-install"
+                      ? t("Downloading…")
+                      : update.installable
+                        ? t("Update now")
+                        : t("Open download page")}
+                  </button>
+                </SetRow>
+              ) : null}
+              <SetRow
+                title={t("Check automatically")}
+                note={t("Looks for a new version when Vestra starts")}
+              >
+                <Switch
+                  on={autoUpdate}
+                  label={t("Check for updates automatically")}
+                  onChange={(value) => {
+                    setAutoUpdate(value);
+                    setAutoUpdateState(value);
+                  }}
+                />
+              </SetRow>
+              {update?.available && update.notes.trim() ? (
+                <>
+                  <div className="eyebrow" style={{ margin: "16px 0 6px" }}>
+                    {t("What's new")}
+                  </div>
+                  <p
+                    className="mut"
+                    style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}
+                  >
+                    {update.notes.trim()}
+                  </p>
+                </>
+              ) : null}
             </>
           ) : null}
 
