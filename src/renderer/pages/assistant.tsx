@@ -40,7 +40,11 @@ import {
   slashQuery,
   splitDocument,
 } from "@/renderer/lib/assistant-skills";
-import { type Diagram, parseDiagram } from "@/renderer/lib/diagram";
+import {
+  type Diagram,
+  diagramText,
+  parseDiagram,
+} from "@/renderer/lib/diagram";
 import { t } from "@/renderer/lib/i18n";
 import {
   type AiChoice,
@@ -297,11 +301,16 @@ export function AssistantPage() {
     const prompt = list[list.findIndex((item) => item.id === message.id) - 1];
     const created = await createNote.mutateAsync({
       title:
+        message.diagram?.title.trim() ||
         message.doc?.title.trim() ||
         (prompt?.text ?? t("Assistant answer")).slice(0, 80),
       folder: "Inbox",
       tags: "assistant",
-      body: message.doc ? message.doc.body : message.text,
+      body: message.diagram
+        ? diagramText(message.diagram)
+        : message.doc
+          ? message.doc.body
+          : message.text,
       parentId: null,
     });
     navigate(`/notes?note=${created.id}`);
@@ -491,7 +500,11 @@ export function AssistantPage() {
                         className="btn sm"
                         onClick={() =>
                           openQuickAdd("task", {
-                            title: message.text.split("\n")[0].slice(0, 80),
+                            title: (
+                              message.diagram?.title ||
+                              message.doc?.title ||
+                              message.text.split("\n")[0]
+                            ).slice(0, 80),
                             description: buildContext(message.sources ?? []),
                           })
                         }
@@ -505,9 +518,11 @@ export function AssistantPage() {
                         aria-label={t("Copy answer")}
                         onClick={() => {
                           void navigator.clipboard.writeText(
-                            message.doc
-                              ? `# ${message.doc.title}\n\n${message.doc.body}`
-                              : message.text,
+                            message.diagram
+                              ? `# ${message.diagram.title}\n\n${diagramText(message.diagram)}`
+                              : message.doc
+                                ? `# ${message.doc.title}\n\n${message.doc.body}`
+                                : message.text,
                           );
                           toast.success(t("Answer copied"));
                         }}

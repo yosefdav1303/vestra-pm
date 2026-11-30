@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addNode,
+  diagramText,
   NODE_H,
   parseDiagram,
   removeNode,
@@ -102,6 +103,12 @@ describe("editing", () => {
       .slice(0, 2)
       .some((node) => node.x === added.x && node.y === added.y);
     expect(clash).toBe(false);
+  });
+
+  it("writes the edited diagram as text", () => {
+    expect(diagramText(removeNode(addNode(base, "n2"), "n1"))).toBe(
+      "- n2\n- n3\n\n- n2 → n3",
+    );
   });
 
   it("removing a node removes its arrows", () => {

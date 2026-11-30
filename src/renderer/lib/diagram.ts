@@ -280,3 +280,15 @@ export function removeNode(diagram: Diagram, id: string): Diagram {
     edges: diagram.edges.filter((edge) => edge.from !== id && edge.to !== id),
   };
 }
+
+/** Diagram sebagai teks Markdown: daftar langkah lalu daftar panah. */
+export function diagramText(diagram: Diagram): string {
+  const name = (id: string) =>
+    diagram.nodes.find((node) => node.id === id)?.label || id;
+  const steps = diagram.nodes.map((node) => `- ${node.label || node.id}`);
+  const arrows = diagram.edges.map(
+    (edge) =>
+      `- ${name(edge.from)} → ${name(edge.to)}${edge.label ? ` (${edge.label})` : ""}`,
+  );
+  return [...steps, ...(arrows.length > 0 ? ["", ...arrows] : [])].join("\n");
+}
