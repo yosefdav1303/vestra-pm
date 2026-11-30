@@ -57,6 +57,25 @@ describe("parseDiagram", () => {
     expect(diagram?.edges).toHaveLength(3);
   });
 
+  it("keeps a retry loop from pushing the earlier step below the decision", () => {
+    const diagram = parseDiagram(
+      answer({
+        nodes: [{ id: "input" }, { id: "valid" }, { id: "done" }],
+        edges: [
+          { from: "input", to: "valid" },
+          { from: "valid", to: "input", label: "retry" },
+          { from: "valid", to: "done" },
+        ],
+      }),
+      "x",
+    );
+    const y = (id: string) =>
+      diagram?.nodes.find((node) => node.id === id)?.y ?? -1;
+    expect(y("input")).toBe(0);
+    expect(y("valid")).toBeGreaterThan(y("input"));
+    expect(y("done")).toBeGreaterThan(y("valid"));
+  });
+
   it("rejects answers without a usable diagram", () => {
     expect(parseDiagram("Sorry, I cannot.", "x")).toBeNull();
     expect(parseDiagram('{"nodes": []}', "x")).toBeNull();

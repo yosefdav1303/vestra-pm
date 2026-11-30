@@ -73,15 +73,44 @@ export function layoutDiagram(
   nodes: DiagramNode[],
   edges: DiagramEdge[],
 ): DiagramNode[] {
+  const known = new Set(nodes.map((node) => node.id));
+  const next = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (!known.has(edge.from) || !known.has(edge.to)) continue;
+    next.set(edge.from, [...(next.get(edge.from) ?? []), edge.to]);
+  }
+  // Telusuri dari simpul pertama; panah ke simpul yang masih di jalur yang
+  // sedang ditelusuri adalah panah balik dan tidak ikut menentukan lapis.
+  const state = new Map<string, "open" | "done">();
+  const forward: DiagramEdge[] = [];
+  const visit = (start: string) => {
+    const stack = [{ id: start, at: 0 }];
+    state.set(start, "open");
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const to = (next.get(top.id) ?? [])[top.at];
+      if (to === undefined) {
+        state.set(top.id, "done");
+        stack.pop();
+        continue;
+      }
+      top.at += 1;
+      if (state.get(to) === "open") continue;
+      forward.push({ from: top.id, to, label: "" });
+      if (!state.has(to)) {
+        state.set(to, "open");
+        stack.push({ id: to, at: 0 });
+      }
+    }
+  };
+  for (const node of nodes) if (!state.has(node.id)) visit(node.id);
+
   const layer = new Map(nodes.map((node) => [node.id, 0]));
   for (let pass = 0; pass < nodes.length; pass += 1) {
     let moved = false;
-    for (const edge of edges) {
-      const from = layer.get(edge.from);
-      const to = layer.get(edge.to);
-      if (from === undefined || to === undefined || edge.from === edge.to)
-        continue;
-      if (to < from + 1 && from + 1 < nodes.length) {
+    for (const edge of forward) {
+      const from = layer.get(edge.from) ?? 0;
+      if ((layer.get(edge.to) ?? 0) < from + 1) {
         layer.set(edge.to, from + 1);
         moved = true;
       }
