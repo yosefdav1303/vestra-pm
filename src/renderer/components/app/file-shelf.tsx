@@ -37,7 +37,7 @@ const kindIcon = {
 /** Nama yang aman dipakai sebagai nama folder di workspace. */
 export function folderSegment(name: string, fallback: string): string {
   const clean = name
-    .replace(/[^A-Za-z0-9\-_. ()]/g, "")
+    .replace(/[^\p{L}\p{N}\-_. ()]/gu, "")
     .trim()
     .replace(/^\.+|\.+$/g, "");
   return clean || fallback;

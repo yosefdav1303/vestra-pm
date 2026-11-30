@@ -667,8 +667,7 @@ fn safe_segment(value: &str, fallback: &str) -> String {
         .trim()
         .chars()
         .filter(|character| {
-            character.is_ascii_alphanumeric()
-                || matches!(character, '-' | '_' | '.' | ' ' | '(' | ')')
+            character.is_alphanumeric() || matches!(character, '-' | '_' | '.' | ' ' | '(' | ')')
         })
         .collect();
     let segment = segment.trim().trim_matches('.');
@@ -3155,6 +3154,15 @@ mod tests {
             "Projects/Web site/x"
         );
         assert_eq!(workspace_file_folder("Files\\Invoices"), "Files/Invoices");
+    }
+
+    #[test]
+    fn folder_names_keep_letters_of_any_script() {
+        assert_eq!(
+            super::workspace_file_folder("Files/資料/../Müller"),
+            "Files/資料/Müller"
+        );
+        assert_eq!(super::workspace_file_folder("../etc"), "Files");
     }
 
     #[test]
