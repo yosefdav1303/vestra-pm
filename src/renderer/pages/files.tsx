@@ -174,8 +174,10 @@ export function FilesPage() {
   ].sort((x, y) => x.localeCompare(y));
   const target = folder === "all" ? "Files" : folder;
   const busy = uploading || add.isPending;
+  // Project yang diarsipkan tidak punya halaman untuk dituju.
   const owner = (projects.data ?? []).find(
-    (project) => project.id === current?.projectId,
+    (project) =>
+      project.id === current?.projectId && project.status !== "archived",
   );
 
   return (
