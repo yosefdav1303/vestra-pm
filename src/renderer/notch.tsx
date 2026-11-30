@@ -35,7 +35,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useMediaControl, useNowPlaying } from "@/renderer/hooks/use-media";
-import { useCreateNote } from "@/renderer/hooks/use-notes";
+import { useCreateNote, useNotes } from "@/renderer/hooks/use-notes";
 import {
   useCreateTask,
   useSetTaskStatus,
@@ -103,10 +103,28 @@ const HIT_FILTERS = [
   ["file", "File"],
 ] as const;
 const CAPTURE_TYPES = [
-  ["task", "Task", SquareCheck],
-  ["note", "Note", FileText],
-  ["reminder", t("Reminder"), Bell],
+  ["task", "Task", SquareCheck, t("to Tasks")],
+  ["note", "Note", FileText, t("to Notes")],
+  ["reminder", t("Reminder"), Bell, t("stays here")],
 ] as const;
+type Captured = {
+  id: number;
+  kind: "task" | "note" | "reminder";
+  text: string;
+};
+
+/** "in 12 min", "in 3 h", atau jam kalau lebih dari sehari. */
+function untilText(at: number, now: number): string {
+  const minutes = Math.round((at - now) / 60_000);
+  if (minutes <= 0) return t("due now");
+  if (minutes < 60) return t("in {0} min", minutes);
+  if (minutes < 24 * 60) return t("in {0} h", Math.round(minutes / 60));
+  return new Date(at).toLocaleDateString(dateLocale(), {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 /** Garis tipis di tepi atas saat notch disembunyikan otomatis. */
 export const TUCKED_NOTCH = { width: 148, height: 6 } as const;
@@ -202,6 +220,9 @@ function NotchApp() {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderText, setReminderText] = useState("");
   const [hitFilter, setHitFilter] = useState<string>("all");
+  const [captured, setCaptured] = useState<Captured[]>([]);
+  const [agendaDay, setAgendaDay] = useState<number | null>(null);
+  const notes = useNotes();
 
   useEffect(() => {
     let cancelled = false;
@@ -533,7 +554,7 @@ function NotchApp() {
           projectId: null,
           sprintId: null,
         });
-        setCaptureInfo(t("Task added to Inbox."));
+        setCaptureInfo(t("Task added to Tasks."));
       } else if (capture === "note") {
         await createNote.mutateAsync({
           title: text.split("\n")[0].slice(0, 60),
@@ -549,6 +570,9 @@ function NotchApp() {
         ]);
         setCaptureInfo(t("Reminder added."));
       }
+      setCaptured((list) =>
+        [{ id: Date.now(), kind: capture, text }, ...list].slice(0, 3),
+      );
       setCaptureText("");
       notifyMain();
     } catch (error) {
@@ -572,14 +596,22 @@ function NotchApp() {
     notifyMain();
   };
 
-  const addReminder = () => {
+  /** `at` diisi tombol cepat; tanpa itu jam dibaca dari teks ("14:30 …"). */
+  const addReminder = (at?: number) => {
     const text = reminderText.trim();
     if (!text) return;
+    const parsed = parseReminder(text, Date.now());
     saveReminders([
       ...reminders,
-      { id: Date.now(), ...parseReminder(text, Date.now()) },
+      { id: Date.now(), ...parsed, ...(at ? { at } : {}) },
     ]);
     setReminderText("");
+  };
+  const tomorrowNine = () => {
+    const date = new Date();
+    date.setDate(date.getDate() + 1);
+    date.setHours(9, 0, 0, 0);
+    return date.getTime();
   };
 
   const accent = useMemo(() => {
@@ -598,10 +630,30 @@ function NotchApp() {
     100,
     Math.max(0, (1 - focusShown / Math.max(1, focusFull)) * 100),
   );
-  const agendaEnd = dayStart() + 8 * DAY_SECS;
-  const agenda = buckets.upcoming
-    .filter((task) => (task.dueDate ?? 0) < agendaEnd)
-    .slice(0, 6);
+  const weekStart = dayStart();
+  const week = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(weekStart * 1000);
+    date.setDate(date.getDate() + index);
+    const start = dayStart(date);
+    return {
+      start,
+      date,
+      tasks: [...buckets.today, ...buckets.upcoming].filter(
+        (task) => dayStart(new Date((task.dueDate ?? 0) * 1000)) === start,
+      ),
+    };
+  });
+  const pickedDay = week.find((day) => day.start === agendaDay);
+  const agenda = (
+    pickedDay ? pickedDay.tasks : week.flatMap((day) => day.tasks)
+  ).slice(0, 4);
+  const doneToday = (tasks.data ?? []).filter(
+    (task) => task.status === "done" && (task.completedAt ?? 0) >= weekStart,
+  ).length;
+  const recentNotes = [...(notes.data ?? [])]
+    .filter((note) => note.deletedAt === null)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 4);
   const openCount = (tasks.data ?? []).filter(
     (task) => task.status !== "done" && task.status !== "cancelled",
   ).length;
@@ -615,7 +667,7 @@ function NotchApp() {
     Math.max(1, Math.round((dayStart() - (task.dueDate ?? 0)) / DAY_SECS));
   const subtitle = [
     t("{0} overdue · {1} today", buckets.overdue.length, buckets.today.length),
-    t("goes to Inbox"),
+    t("save without opening Vestra"),
     focus.phase === "focus" ? t("session {0}", focus.rounds + 1) : t("break"),
     media ? media.artist || "media" : t("no media"),
     longDate(),
@@ -735,9 +787,25 @@ function NotchApp() {
           <div className="np-body">
             {page === 0 ? (
               <>
+                <div className="np-tiles">
+                  <div className={cn(buckets.overdue.length > 0 && "r")}>
+                    <b>{buckets.overdue.length}</b>
+                    <span>{t("Overdue")}</span>
+                  </div>
+                  <div>
+                    <b>{buckets.today.length}</b>
+                    <span>{t("Due today")}</span>
+                  </div>
+                  <div className={cn(doneToday > 0 && "g")}>
+                    <b>{doneToday}</b>
+                    <span>{t("Done today")}</span>
+                  </div>
+                </div>
                 {buckets.overdue.length + buckets.today.length === 0 ? (
                   <p className="sm2 np-empty">
-                    {t("No overdue tasks and nothing due today.")}
+                    {t("Nothing overdue and nothing due today.")}
+                    <br />
+                    {t("Tasks with a due date show up here.")}
                   </p>
                 ) : null}
                 {buckets.overdue.length > 0 ? (
@@ -748,7 +816,7 @@ function NotchApp() {
                   <div className="np-k">{t("Today")}</div>
                 ) : null}
                 {buckets.today
-                  .slice(0, buckets.overdue.length > 0 ? 3 : 5)
+                  .slice(0, buckets.overdue.length > 0 ? 1 : 4)
                   .map((task) => taskRow(task, false))}
                 <div className="row sm2 np-foot">
                   <span>
@@ -768,11 +836,34 @@ function NotchApp() {
 
             {page === 1 ? (
               <>
+                <div className="np-seg">
+                  {CAPTURE_TYPES.map(([id, label, Icon, where]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={capture === id}
+                      className={cn(capture === id && "on")}
+                      onClick={() => setCapture(id)}
+                    >
+                      <Icon />
+                      <span>
+                        <b>{label}</b>
+                        <small>{where}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
                 <textarea
                   className="np-in np-area"
                   value={captureText}
                   aria-label={t("Quick capture")}
-                  placeholder={t("Write a task, note, or reminder…")}
+                  placeholder={
+                    capture === "task"
+                      ? t("What needs to be done?")
+                      : capture === "note"
+                        ? t("Write the note. The first line becomes its title.")
+                        : t("Remind me to… (add 14:30 for a time)")
+                  }
                   onChange={(event) => {
                     setCaptureText(event.target.value);
                     setCaptureInfo("");
@@ -793,21 +884,17 @@ function NotchApp() {
                   }}
                 />
                 <div className="row" style={{ gap: 6 }}>
-                  {CAPTURE_TYPES.map(([id, label, Icon]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={capture === id}
-                      className={cn("bt", capture === id && "p")}
-                      onClick={() => setCapture(id)}
-                    >
-                      <Icon />
-                      {label}
-                    </button>
-                  ))}
+                  <span className="sm2 grow trunc" role="status">
+                    {captureInfo ||
+                      (capture === "task"
+                        ? t("Saved as a Todo task in Tasks.")
+                        : capture === "note"
+                          ? t("Saved as a page in Notes, folder Work.")
+                          : t("Shown in the Reminders tab of this notch."))}
+                  </span>
                   <button
                     type="button"
-                    className="bt sp"
+                    className="bt p"
                     disabled={
                       !captureText.trim() ||
                       createTask.isPending ||
@@ -818,14 +905,37 @@ function NotchApp() {
                     {t("Save")}
                   </button>
                 </div>
-                <p className="sm2" role="status">
-                  {captureInfo ||
-                    (capture === "task"
-                      ? t("Tasks go to Inbox with medium priority.")
-                      : capture === "note"
-                        ? t("Notes are saved in the Work folder.")
-                        : t("Reminders show up in the Reminders tab."))}
-                </p>
+                {captured.length > 0 ? (
+                  <div className="np-k">{t("Just captured")}</div>
+                ) : null}
+                {captured.slice(0, 2).map((item) => {
+                  const Icon =
+                    item.kind === "task"
+                      ? SquareCheck
+                      : item.kind === "note"
+                        ? FileText
+                        : Bell;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="np-row np-hit"
+                      onClick={() =>
+                        item.kind === "reminder"
+                          ? setPage(6)
+                          : void openInApp(
+                              item.kind === "task" ? "/tasks" : "/notes",
+                            )
+                      }
+                    >
+                      <Icon />
+                      <span className="grow trunc">
+                        <b>{item.text.split("\n")[0]}</b>
+                      </span>
+                      <ArrowUpRight style={{ opacity: 0.4 }} />
+                    </button>
+                  );
+                })}
                 <div className="row sm2 np-foot" style={{ gap: 5 }}>
                   <span className="kbd">Enter</span> {t("save")}
                   <span className="kbd">Tab</span> {t("switch type")}
@@ -1056,9 +1166,39 @@ function NotchApp() {
 
             {page === 4 ? (
               <>
+                <div className="np-week">
+                  {week.map((day, index) => (
+                    <button
+                      key={day.start}
+                      type="button"
+                      aria-pressed={agendaDay === day.start}
+                      className={cn(
+                        agendaDay === day.start && "on",
+                        index === 0 && "now",
+                      )}
+                      onClick={() =>
+                        setAgendaDay(agendaDay === day.start ? null : day.start)
+                      }
+                    >
+                      <small>
+                        {day.date.toLocaleDateString(dateLocale(), {
+                          weekday: "short",
+                        })}
+                      </small>
+                      <b>{day.date.getDate()}</b>
+                      <i className={cn(day.tasks.length > 0 && "has")}>
+                        {day.tasks.length > 0 ? day.tasks.length : ""}
+                      </i>
+                    </button>
+                  ))}
+                </div>
                 {agenda.length === 0 ? (
                   <p className="sm2 np-empty">
-                    {t("No tasks due in the next 7 days.")}
+                    {pickedDay
+                      ? t("Nothing due on this day.")
+                      : t("Nothing due in the next 7 days.")}
+                    <br />
+                    {t("Give a task a due date in Tasks or Calendar.")}
                   </p>
                 ) : null}
                 {agenda.map((task, index) => (
@@ -1094,7 +1234,15 @@ function NotchApp() {
                   </div>
                 ))}
                 <div className="row sm2 np-foot">
-                  <span>{t("Next 7 days")}</span>
+                  <span>
+                    {pickedDay
+                      ? pickedDay.date.toLocaleDateString(dateLocale(), {
+                          weekday: "long",
+                          day: "numeric",
+                          month: "short",
+                        })
+                      : t("Next 7 days · tap a day to filter")}
+                  </span>
                   <button
                     type="button"
                     className="sp"
@@ -1145,11 +1293,30 @@ function NotchApp() {
                   ))}
                 </div>
                 {term.trim().length < 2 ? (
-                  <p className="sm2">
-                    {t(
-                      "Type at least two letters to search notes, tasks, files, and projects.",
-                    )}
-                  </p>
+                  <>
+                    <p className="sm2">
+                      {t(
+                        "Find a note, task, file, or project and open it in Vestra.",
+                      )}
+                    </p>
+                    {recentNotes.length > 0 ? (
+                      <div className="np-k">{t("Recent pages")}</div>
+                    ) : null}
+                    {recentNotes.map((note) => (
+                      <button
+                        key={note.id}
+                        type="button"
+                        className="np-row np-hit"
+                        onClick={() => openInApp(`/notes?note=${note.id}`)}
+                      >
+                        <FileText />
+                        <span className="grow trunc">
+                          <b>{note.title || t("Untitled")}</b>
+                        </span>
+                        <span className="sm2">{note.folder}</span>
+                      </button>
+                    ))}
+                  </>
                 ) : null}
                 {shownHits.map((hit) => {
                   const Icon = HIT_ICONS[hit.entityType];
@@ -1213,9 +1380,35 @@ function NotchApp() {
                   />
                   <span className="sp kbd">Enter</span>
                 </label>
-                <div className="np-k">{t("Active")}</div>
+                <div className="row" style={{ gap: 6 }}>
+                  <span className="sm2">{t("Remind me")}</span>
+                  {(
+                    [
+                      [t("in 10 min"), () => Date.now() + 10 * 60_000],
+                      [t("in 1 hour"), () => Date.now() + 60 * 60_000],
+                      [t("tomorrow 09:00"), tomorrowNine],
+                    ] as const
+                  ).map(([label, at]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="chip sq"
+                      disabled={!reminderText.trim()}
+                      onClick={() => addReminder(at())}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="np-k">
+                  {t("Active")} · {reminders.length}
+                </div>
                 {reminders.length === 0 ? (
-                  <p className="sm2">{t("No reminders yet.")}</p>
+                  <p className="sm2 np-empty">
+                    {t("Type what to remember, then pick a time above.")}
+                    <br />
+                    {t("When it is due, the notch turns red and shows it.")}
+                  </p>
                 ) : null}
                 <div className="col np-scroll">
                   {reminders.map((reminder) => (
@@ -1233,11 +1426,12 @@ function NotchApp() {
                             }
                           >
                             {" · "}
-                            {isDue(reminder, Date.now()) ? t("due ") : ""}
                             {new Date(reminder.at).toLocaleTimeString(
                               dateLocale(),
                               { hour: "2-digit", minute: "2-digit" },
                             )}
+                            {" · "}
+                            {untilText(reminder.at, Date.now())}
                           </span>
                         ) : null}
                       </span>
@@ -1403,6 +1597,7 @@ function NotchApp() {
                   onClick={() => setPage(index)}
                 >
                   <Icon />
+                  <span>{t(label)}</span>
                   {index === 0 && page !== 0 && buckets.overdue.length > 0 ? (
                     <em />
                   ) : null}

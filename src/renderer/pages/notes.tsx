@@ -7,6 +7,7 @@ import {
   FileText,
   Folder,
   Hash,
+  LayoutTemplate,
   Loader2,
   Plus,
   Search,
@@ -15,7 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { BlockEditor } from "@/renderer/components/app/block-editor";
 import { Crumbs, TopActions } from "@/renderer/components/app/topbar";
@@ -123,6 +124,7 @@ export function NotesPage() {
   const setMeta = useSetNoteMeta();
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
 
   const [term, setTerm] = useState("");
   const [folder, setFolder] = useState("all");
@@ -580,7 +582,7 @@ export function NotesPage() {
   if (!draft) {
     return (
       <div className="col" style={{ height: "100%" }}>
-        <Crumbs items={["Pages"]} />
+        <Crumbs items={["Notes"]} />
         <TopActions>
           <button
             type="button"
@@ -589,6 +591,14 @@ export function NotesPage() {
           >
             <Plus />
             Quick add
+          </button>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => navigate("/templates")}
+          >
+            <LayoutTemplate />
+            {t("From template")}
           </button>
           <button
             type="button"
@@ -602,7 +612,7 @@ export function NotesPage() {
         <div style={{ padding: "18px 24px 0" }}>
           <div className="row">
             <h1 className="h1" style={{ fontSize: 22 }}>
-              {t("Pages")}
+              Notes
             </h1>
             <span className="mut">
               {active.length} {t("pages")}

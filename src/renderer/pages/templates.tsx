@@ -193,7 +193,12 @@ export function TemplatesPage() {
 
   return (
     <div className="col" style={{ height: "100%", gap: 14 }}>
-      <Crumbs items={["Library", "Templates"]} />
+      <Crumbs
+        items={[
+          { label: "Notes", onClick: () => navigate("/notes") },
+          "Templates",
+        ]}
+      />
       <div className="row">
         <h1 className="h1" style={{ fontSize: 22 }}>
           Templates

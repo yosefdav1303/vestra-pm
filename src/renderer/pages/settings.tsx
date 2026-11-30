@@ -53,7 +53,14 @@ import {
   type NotchSettings,
   saveNotchSettings,
 } from "@/renderer/lib/notch-settings";
-import { getTheme, setTheme, type Theme } from "@/renderer/lib/theme";
+import {
+  getPalette,
+  getTheme,
+  PALETTES,
+  setPalette,
+  setTheme,
+  type Theme,
+} from "@/renderer/lib/theme";
 import { cn } from "@/renderer/lib/utils";
 import { useFocusStore } from "@/renderer/stores/focus-store";
 import { useUiStore } from "@/renderer/stores/ui-store";
@@ -101,10 +108,8 @@ const SHORTCUTS: Array<[string, string[]]> = [
   [t("Open search and commands"), ["Ctrl", "K"]],
   [t("Save the current page"), ["Ctrl", "S"]],
   [t("Block menu in the editor"), ["/"]],
-  [t("Inbox: next / previous item"), ["J", "K"]],
-  [t("Inbox: save selected item"), ["E"]],
-  [t("Inbox: archive"), ["X"]],
-  [t("Inbox: turn into note"), ["N"]],
+  [t("Notes: previous / next line"), ["↑", "↓"]],
+  [t("Quick add: save"), ["Ctrl", "Enter"]],
 ];
 
 function Switch({
@@ -137,7 +142,7 @@ function SetRow({
 }: {
   title: string;
   note?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div className="row set-row">
@@ -272,6 +277,7 @@ export function SettingsPage() {
   };
 
   const [theme, setThemeState] = useState<Theme>(getTheme);
+  const [palette, setPaletteState] = useState(getPalette);
 
   useEffect(() => {
     if (provider.data) setForm(provider.data);
@@ -597,6 +603,29 @@ export function SettingsPage() {
                   ))}
                 </span>
               </SetRow>
+              <SetRow
+                title={t("Color theme")}
+                note={t("Each theme has a dark and a light version.")}
+              />
+              <div className="pal">
+                {PALETTES.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={cn(palette === item.id && "pick")}
+                    aria-pressed={palette === item.id}
+                    onClick={() => {
+                      setPalette(item.id);
+                      setPaletteState(item.id);
+                    }}
+                  >
+                    <i style={{ background: item[theme].neutral }}>
+                      <b style={{ background: item[theme].primary }} />
+                    </i>
+                    {item.name}
+                  </button>
+                ))}
+              </div>
             </>
           ) : null}
 

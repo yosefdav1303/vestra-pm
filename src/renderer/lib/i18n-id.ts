@@ -896,4 +896,62 @@ export const ID: Record<string, string> = {
   "Add a task to this project…": "Tambah task ke project ini…",
   "min · Break": "mnt · Break",
   min: "mnt",
+  "Color theme": "Tema warna",
+  "Each theme has a dark and a light version.":
+    "Tiap tema punya versi gelap dan terang.",
+  "{0} open tasks have no due date": "{0} task terbuka belum punya tenggat",
+  "Every open task has a due date": "Semua task terbuka sudah punya tenggat",
+  "Open Tasks": "Buka Tasks",
+  "New tasks show up in Tasks as Todo.":
+    "Task baru muncul di Tasks sebagai Todo.",
+  "Notes: previous / next line": "Notes: baris sebelumnya / berikutnya",
+  "Quick add: save": "Quick add: simpan",
+  "From template": "Dari template",
+  "Task added to Tasks.": "Task ditambahkan ke Tasks.",
+  "save without opening Vestra": "simpan tanpa membuka Vestra",
+  "Minutes for this session": "Menit untuk sesi ini",
+  "Click to set the minutes": "Klik untuk mengatur menit",
+  "minutes · Enter to save": "menit · Enter untuk simpan",
+  "Skip to break": "Lanjut ke istirahat",
+  "Skip break": "Lewati istirahat",
+  "to Tasks": "ke Tasks",
+  "to Notes": "ke Notes",
+  "stays here": "tetap di sini",
+  "due now": "sekarang",
+  "in {0} min": "{0} mnt lagi",
+  "in {0} h": "{0} jam lagi",
+  "Due today": "Hari ini",
+  "Done today": "Selesai hari ini",
+  "Nothing overdue and nothing due today.":
+    "Tidak ada yang terlambat atau jatuh tempo hari ini.",
+  "Tasks with a due date show up here.":
+    "Task yang punya tenggat muncul di sini.",
+  "What needs to be done?": "Apa yang perlu dikerjakan?",
+  "Write the note. The first line becomes its title.":
+    "Tulis catatannya. Baris pertama jadi judul.",
+  "Remind me to… (add 14:30 for a time)":
+    "Ingatkan saya… (tambah 14:30 untuk jam)",
+  "Saved as a Todo task in Tasks.": "Disimpan sebagai task Todo di Tasks.",
+  "Saved as a page in Notes, folder Work.":
+    "Disimpan sebagai halaman di Notes, folder Work.",
+  "Shown in the Reminders tab of this notch.":
+    "Tampil di tab Reminders notch ini.",
+  "Just captured": "Baru disimpan",
+  "Nothing due on this day.": "Tidak ada tenggat di hari ini.",
+  "Nothing due in the next 7 days.": "Tidak ada tenggat 7 hari ke depan.",
+  "Give a task a due date in Tasks or Calendar.":
+    "Beri tenggat pada task lewat Tasks atau Calendar.",
+  "Next 7 days · tap a day to filter":
+    "7 hari ke depan · klik hari untuk menyaring",
+  "Find a note, task, file, or project and open it in Vestra.":
+    "Cari note, task, file, atau project lalu buka di Vestra.",
+  "Recent pages": "Halaman terbaru",
+  "Remind me": "Ingatkan",
+  "in 10 min": "10 mnt lagi",
+  "in 1 hour": "1 jam lagi",
+  "tomorrow 09:00": "besok 09:00",
+  "Type what to remember, then pick a time above.":
+    "Tulis yang perlu diingat, lalu pilih waktu di atas.",
+  "When it is due, the notch turns red and shows it.":
+    "Saat waktunya tiba, notch jadi merah dan menampilkannya.",
 };

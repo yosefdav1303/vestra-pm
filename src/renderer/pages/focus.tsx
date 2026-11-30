@@ -42,6 +42,7 @@ export function FocusPage() {
     });
   }, [focus.focusSeconds, focus.breakSeconds]);
 
+  const [editingTime, setEditingTime] = useState(false);
   const applyCustom = () => {
     const clamp = (text: string, fallback: number) => {
       const value = Math.round(Number(text));
@@ -148,9 +149,46 @@ export function FocusPage() {
             />
           </svg>
           <div style={{ textAlign: "center" }}>
-            <div className="display focus-time">{formatTimer(shown)}</div>
+            {editingTime ? (
+              <input
+                className="display focus-time focus-edit"
+                type="number"
+                min={1}
+                max={240}
+                // biome-ignore lint/a11y/noAutofocus: opens on click
+                autoFocus
+                aria-label={t("Minutes for this session")}
+                value={focus.phase === "focus" ? custom.focus : custom.rest}
+                onChange={(event) =>
+                  setCustom(
+                    focus.phase === "focus"
+                      ? { ...custom, focus: event.target.value }
+                      : { ...custom, rest: event.target.value },
+                  )
+                }
+                onBlur={() => {
+                  applyCustom();
+                  setEditingTime(false);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === "Escape")
+                    event.currentTarget.blur();
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="display focus-time"
+                title={t("Click to set the minutes")}
+                onClick={() => setEditingTime(true)}
+              >
+                {formatTimer(shown)}
+              </button>
+            )}
             <div className="mut" style={{ marginTop: 6 }}>
-              {t("of")} {formatTimer(total)}
+              {editingTime
+                ? t("minutes · Enter to save")
+                : `${t("of")} ${formatTimer(total)}`}
             </div>
           </div>
         </div>
@@ -204,7 +242,7 @@ export function FocusPage() {
             onClick={focus.skip}
           >
             <SkipForward />
-            {t("Skip")}
+            {focus.phase === "focus" ? t("Skip to break") : t("Skip break")}
           </button>
         </div>
         <div className="row note" style={{ gap: 14 }}>

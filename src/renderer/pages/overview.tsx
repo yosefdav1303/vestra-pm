@@ -98,7 +98,12 @@ export function OverviewPage() {
   const buckets = useMemo(() => bucketTasks(tasks.data ?? []), [tasks.data]);
   const planned = buckets.overdue.length + buckets.today.length;
   const upcoming = buckets.upcoming.slice(0, 3);
-  const triage = all.filter((task) => task.needsTriage).length;
+  const undated = all.filter(
+    (task) =>
+      task.dueDate === null &&
+      task.status !== "done" &&
+      task.status !== "cancelled",
+  ).length;
   const projectName = useMemo(
     () => new Map((projects.data ?? []).map((item) => [item.id, item.name])),
     [projects.data],
@@ -416,16 +421,16 @@ export function OverviewPage() {
             <div className="row">
               <Inbox className="mut" />
               <span>
-                {triage > 0
-                  ? t("{0} items waiting for triage in Inbox", triage)
-                  : t("Inbox is empty")}
+                {undated > 0
+                  ? t("{0} open tasks have no due date", undated)
+                  : t("Every open task has a due date")}
               </span>
               <button
                 type="button"
                 className="sp btn sm"
-                onClick={() => navigate("/inbox")}
+                onClick={() => navigate("/tasks")}
               >
-                {triage > 0 ? t("Triage now") : t("Open Inbox")}
+                {t("Open Tasks")}
               </button>
             </div>
           </div>

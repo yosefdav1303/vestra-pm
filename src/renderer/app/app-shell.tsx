@@ -41,7 +41,6 @@ const FLUSH = new Set([
   "/canvas",
   "/files",
   "/assistant",
-  "/inbox",
   "/today",
   "/settings",
 ]);
@@ -127,8 +126,6 @@ export function AppShell() {
     };
   }, [navigate]);
 
-  const triageCount =
-    tasks.data?.filter((task) => task.needsTriage).length ?? 0;
   const buckets = bucketTasks(tasks.data ?? []);
   const todayCount = buckets.overdue.length + buckets.today.length;
 
@@ -146,12 +143,7 @@ export function AppShell() {
 
   const link = (item: NavItem) => {
     const Icon = item.icon;
-    const count =
-      item.to === "/inbox"
-        ? triageCount
-        : item.to === "/today"
-          ? todayCount
-          : 0;
+    const count = item.to === "/today" ? todayCount : 0;
     return (
       <NavLink
         key={item.to}
@@ -164,9 +156,7 @@ export function AppShell() {
           <>
             <span className="trunc">{item.label}</span>
             {count > 0 ? (
-              <span className={cn("n", item.to === "/inbox" && "hot")}>
-                {count}
-              </span>
+              <span className="n">{count}</span>
             ) : item.isNew ? (
               <span className="badge-new">{t("NEW")}</span>
             ) : null}

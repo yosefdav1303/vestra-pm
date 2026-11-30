@@ -3,11 +3,9 @@ import {
   Briefcase,
   CalendarDays,
   ChartGantt,
-  Compass,
+  FileText,
   FolderOpen,
   House,
-  Inbox,
-  LayoutTemplate,
   type LucideIcon,
   Settings2,
   Shapes,
@@ -29,7 +27,7 @@ export type NavItem = {
 
 export const navItems: NavItem[] = [
   { to: "/overview", label: "Home", icon: House, group: "main" },
-  { to: "/inbox", label: "Inbox", icon: Inbox, group: "main" },
+  { to: "/notes", label: "Notes", icon: FileText, group: "main" },
   { to: "/today", label: "Today", icon: Sun, group: "main" },
   { to: "/assistant", label: "Assistant", icon: Sparkles, group: "main" },
   { to: "/projects", label: "Projects", icon: Briefcase, group: "work" },
@@ -52,14 +50,6 @@ export const navItems: NavItem[] = [
   { to: "/canvas", label: "Canvas", icon: Shapes, group: "work" },
   { to: "/focus", isNew: true, label: "Focus", icon: Timer, group: "work" },
   { to: "/files", label: "Files", icon: FolderOpen, group: "library" },
-  {
-    to: "/templates",
-    isNew: true,
-    label: "Templates",
-    icon: LayoutTemplate,
-    group: "library",
-  },
-  { to: "/discover", label: "Discover", icon: Compass, group: "library" },
   { to: "/archive", label: "Archive", icon: Archive, group: "library" },
   { to: "/settings", label: "Settings", icon: Settings2, group: "system" },
 ];
@@ -74,5 +64,5 @@ export const navGroups: Array<{ id: NavItem["group"]; label: string }> = [
 
 export const pageTitles: Record<string, string> = {
   ...Object.fromEntries(navItems.map((item) => [item.to, item.label])),
-  "/notes": "Pages",
+  "/templates": "Templates",
 };
