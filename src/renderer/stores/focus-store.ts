@@ -183,6 +183,14 @@ export const useFocusStore = create<FocusState>((set, get) => ({
     const current = get();
     const focusSeconds = seconds(focusMinutes * 60, FOCUS_SECONDS);
     const breakSeconds = seconds(breakMinutes * 60, BREAK_SECONDS);
+    // Durasi fase yang sedang berjalan tidak berubah: jangan ulang fasenya.
+    if (
+      durationFor(current.phase, { focusSeconds, breakSeconds }) ===
+      durationFor(current.phase, current)
+    ) {
+      set({ focusSeconds, breakSeconds });
+      return;
+    }
     // Mengganti durasi mengulang fase berjalan supaya sisa waktu konsisten.
     set({
       focusSeconds,

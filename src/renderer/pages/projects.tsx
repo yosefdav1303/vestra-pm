@@ -127,6 +127,8 @@ export function ProjectsPage() {
   const currentId = current?.id;
   // biome-ignore lint/correctness/useExhaustiveDependencies: draf diisi ulang hanya saat project berganti
   useEffect(() => {
+    setTaskTitle("");
+    setTaskDue("");
     setDraft({
       name: current?.name ?? "",
       description: current?.description ?? "",
@@ -508,7 +510,10 @@ export function ProjectsPage() {
                 <Cb
                   task={task}
                   onToggle={() =>
-                    setStatus.mutate({ id: task.id, nextStatus: "done" })
+                    // Task yang terblokir tidak bisa langsung selesai.
+                    task.status === "blocked"
+                      ? setOpenId(task.id)
+                      : setStatus.mutate({ id: task.id, nextStatus: "done" })
                   }
                 />
                 <button

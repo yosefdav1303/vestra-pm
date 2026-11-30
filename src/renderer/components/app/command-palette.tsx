@@ -81,11 +81,11 @@ export function CommandPalette() {
   }, [setOpen]);
 
   // Sidebar tetap bisa diklik saat palette terbuka; pindah menu menutupnya.
-  const { pathname } = useLocation();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pathname is the trigger
+  const { pathname, search: query } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the location is the trigger
   useEffect(() => {
     setOpen(false);
-  }, [pathname, setOpen]);
+  }, [pathname, query, setOpen]);
 
   useEffect(() => {
     if (!open) {
