@@ -40,7 +40,7 @@ import {
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
-import { dateLocale, t } from "@/renderer/lib/i18n";
+import { dateLocale, LANG_KEY, t } from "@/renderer/lib/i18n";
 import type { MediaInfo } from "@/renderer/lib/ipc/integrations";
 import { fetchLyrics, systemStatus } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
@@ -263,6 +263,8 @@ function NotchApp() {
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === NOTCH_SETTINGS_KEY) setSettings(loadNotchSettings());
+      // Bahasa dibaca sekali saat muat, jadi jendela Notch ikut dimuat ulang.
+      if (event.key === LANG_KEY) window.location.reload();
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -615,7 +617,8 @@ function NotchApp() {
                   .map((task) => taskRow(task, false))}
                 <div className="row sm2 np-foot">
                   <span>
-                    {openCount} {t("open tasks")}
+                    {openCount}{" "}
+                    {openCount === 1 ? t("open task") : t("open tasks")}
                   </span>
                   <button
                     type="button"

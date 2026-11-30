@@ -35,7 +35,7 @@ import {
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
-import { t } from "@/renderer/lib/i18n";
+import { plural, t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { dayStart } from "@/renderer/lib/planning";
 import {
@@ -262,7 +262,9 @@ export function TasksPage() {
             Tasks
           </h1>
           <span className="mut">
-            {live.length} task · {projects.data?.length ?? 0} project
+            {live.length} {plural(live.length, "task")} ·{" "}
+            {projects.data?.length ?? 0}{" "}
+            {plural(projects.data?.length ?? 0, "project")}
           </span>
         </div>
         <div className="tabs" style={{ marginTop: 10 }}>

@@ -1010,7 +1010,7 @@ export function CanvasPage() {
                       item.text ? "text-foreground/90" : "",
                       !item.text &&
                         item.kind !== "sticky" &&
-                        "italic text-muted-foreground/50",
+                        "italic text-muted-foreground",
                       !item.text && item.kind === "sticky" && "opacity-50",
                     )}
                   >

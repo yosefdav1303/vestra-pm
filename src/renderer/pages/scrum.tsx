@@ -21,7 +21,7 @@ import {
   useSetTaskStatus,
   useTasks,
 } from "@/renderer/hooks/use-tasks";
-import { t } from "@/renderer/lib/i18n";
+import { plural, t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
 import {
@@ -385,7 +385,8 @@ export function ScrumPage() {
           <div style={{ width: 190 }}>
             <div className="row" style={{ fontSize: 12, marginBottom: 5 }}>
               <span className="mut">
-                {done.length} / {inSprint.length} task · {points(done)} /{" "}
+                {done.length} / {inSprint.length}{" "}
+                {plural(inSprint.length, "task")} · {points(done)} /{" "}
                 {points(inSprint)} {t("points")}
               </span>
               <b className="sp">{percent}%</b>
@@ -580,7 +581,8 @@ export function ScrumPage() {
                 <b>{item.name}</b>
                 <span className="grow trunc mut">{item.goal}</span>
                 <span className="mut">
-                  {finished.length} / {items.length} task
+                  {finished.length} / {items.length}{" "}
+                  {plural(items.length, "task")}
                 </span>
                 <span className="chip">{item.status}</span>
               </button>

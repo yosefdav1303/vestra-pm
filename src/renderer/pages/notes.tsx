@@ -1009,7 +1009,7 @@ export function NotesPage() {
         </div>
 
         <div className="note" style={{ marginTop: "auto" }}>
-          {t("Type")} <span className="kbd">/</span> {t("for blocks,")}{" "}
+          {t("Type", "verb")} <span className="kbd">/</span> {t("for blocks,")}{" "}
           <span className="kbd">[[</span> {t("for links,")}{" "}
           <span className="kbd">Ctrl S</span> {t("to save.")}
         </div>

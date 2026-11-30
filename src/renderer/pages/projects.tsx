@@ -23,7 +23,7 @@ import {
 } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import { useSetTaskStatus, useTasks } from "@/renderer/hooks/use-tasks";
-import { dateLocale, t } from "@/renderer/lib/i18n";
+import { dateLocale, plural, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { dayStart, formatDay } from "@/renderer/lib/planning";
 import { STATUS_LABEL } from "@/renderer/lib/task-utils";
@@ -244,7 +244,7 @@ export function ProjectsPage() {
                     </div>
                     <div className="row" style={{ fontSize: 12 }}>
                       <span className="mut">
-                        {item.done} / {item.total} task
+                        {item.done} / {item.total} {plural(item.total, "task")}
                       </span>
                       <span className="sp mut row" style={{ gap: 5 }}>
                         <Calendar />
@@ -478,7 +478,7 @@ export function ProjectsPage() {
                 onClick={() => navigate("/tasks")}
               >
                 <SquareCheck />
-                {detail.total} task
+                {detail.total} {plural(detail.total, "task")}
               </button>
               <button
                 type="button"

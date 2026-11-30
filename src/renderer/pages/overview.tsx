@@ -27,7 +27,7 @@ import {
   useTasks,
 } from "@/renderer/hooks/use-tasks";
 import { greeting } from "@/renderer/lib/format";
-import { dateLocale, t } from "@/renderer/lib/i18n";
+import { dateLocale, plural, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import {
   bucketTasks,
@@ -366,7 +366,9 @@ export function OverviewPage() {
           <div className="card pad col" style={{ gap: 4 }}>
             <div className="row" style={{ marginBottom: 6 }}>
               <h2 className="h2">{t("Today")}</h2>
-              <span className="chip">{planned} task</span>
+              <span className="chip">
+                {planned} {plural(planned, "task")}
+              </span>
               <button
                 type="button"
                 className="sp btn g sm"
@@ -461,7 +463,8 @@ export function OverviewPage() {
                     </p>
                     <div className="row" style={{ marginBottom: 6 }}>
                       <span>
-                        {sprintDone} {t("of")} {sprintTasks.length} task
+                        {sprintDone} {t("of")} {sprintTasks.length}{" "}
+                        {plural(sprintTasks.length, "task")}
                       </span>
                       <b className="sp">{sprintPercent}%</b>
                     </div>
