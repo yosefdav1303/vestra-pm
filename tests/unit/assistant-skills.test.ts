@@ -62,7 +62,7 @@ describe("document html", () => {
     const { documentHtml } = await import("@/renderer/lib/document-html");
     const html = documentHtml(
       "A <b>",
-      "## Bagian\nTeks **tebal** <script>\n- satu\n1. a\n1. b\n| H | I |\n| --- | --- |\n| x | y |",
+      "## Bagian\nTeks **tebal** <script>\n- satu\n1. a\n1. b\n| H | I |\n| --- | --- |\n| - | - |\n| x | y |",
     );
     expect(html).toContain("<h1>A &lt;b&gt;</h1>");
     expect(html).toContain("<h3>Bagian</h3>");
@@ -70,7 +70,7 @@ describe("document html", () => {
     expect(html).toContain("<span>•</span>satu");
     expect(html).toContain("<span>2.</span>b");
     expect(html).toContain(
-      "<tr><th>H</th><th>I</th></tr><tr><td>x</td><td>y</td></tr>",
+      "<tr><th>H</th><th>I</th></tr><tr><td>-</td><td>-</td></tr><tr><td>x</td><td>y</td></tr>",
     );
     expect(html).not.toContain("---");
   });

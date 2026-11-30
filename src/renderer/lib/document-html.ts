@@ -1,10 +1,4 @@
-import {
-  type Block,
-  isTableSeparator,
-  parseBlocks,
-  parseInline,
-  tableCells,
-} from "./blocks";
+import { type Block, parseBlocks, parseInline, tableCells } from "./blocks";
 
 function escapeHtml(text: string): string {
   return text
@@ -71,16 +65,13 @@ export function documentHtml(title: string, body: string): string {
     if (block.type === "table") {
       let end = index;
       while (blocks[end + 1]?.type === "table") end += 1;
-      const rows = blocks
-        .slice(index, end + 1)
-        .filter((row, at) => !(at === 1 && isTableSeparator(row.text)))
-        .map((row, at) => {
-          const tag = at === 0 ? "th" : "td";
-          const cells = tableCells(row.text)
-            .map((cell) => `<${tag}>${inline(cell)}</${tag}>`)
-            .join("");
-          return `<tr>${cells}</tr>`;
-        });
+      const rows = blocks.slice(index, end + 1).map((row, at) => {
+        const tag = at === 0 ? "th" : "td";
+        const cells = tableCells(row.text)
+          .map((cell) => `<${tag}>${inline(cell)}</${tag}>`)
+          .join("");
+        return `<tr>${cells}</tr>`;
+      });
       out.push(`<table>${rows.join("")}</table>`);
       index = end;
     } else if (block.type === "h1") out.push(`<h2>${inline(block.text)}</h2>`);
