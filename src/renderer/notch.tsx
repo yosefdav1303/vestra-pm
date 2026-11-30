@@ -314,7 +314,7 @@ function NotchApp() {
   const wasExpanded = useRef(false);
   useEffect(() => {
     if (expanded && !wasExpanded.current) {
-      setPage(settings.defaultTab);
+      setPage(alertRef.current ? 6 : settings.defaultTab);
       void refetchTasks();
       void refetchNotes();
     }
@@ -378,6 +378,43 @@ function NotchApp() {
   const [tucked, setTucked] = useState(false);
   // Mode dodge: pil menyingkir selama kursor berada di areanya.
   const [dodged, setDodged] = useState(false);
+  // Pengingat yang baru jatuh tempo membuka panel dan menahannya terbuka
+  // sampai ditandai selesai, ditunda, atau ditutup.
+  const [alertId, setAlertId] = useState<number | null>(null);
+  const alerted = useRef<Set<number>>(new Set());
+  const alertRef = useRef(false);
+  alertRef.current = alertId !== null;
+  useEffect(() => {
+    const check = () => {
+      const now = Date.now();
+      for (const id of alerted.current) {
+        const item = reminders.find((reminder) => reminder.id === id);
+        if (!item || !isDue(item, now)) alerted.current.delete(id);
+      }
+      const fresh = reminders.find(
+        (reminder) => isDue(reminder, now) && !alerted.current.has(reminder.id),
+      );
+      if (fresh) {
+        alerted.current.add(fresh.id);
+        setAlertId(fresh.id);
+        setTucked(false);
+        setDodged(false);
+        setExpanded(true);
+        setPage(6);
+      }
+      setAlertId((current) =>
+        current !== null &&
+        !reminders.some(
+          (reminder) => reminder.id === current && isDue(reminder, now),
+        )
+          ? null
+          : current,
+      );
+    };
+    check();
+    const timer = window.setInterval(check, 5_000);
+    return () => window.clearInterval(timer);
+  }, [reminders]);
   useEffect(() => {
     if (!dodged) return;
     const started = Date.now();
@@ -413,7 +450,7 @@ function NotchApp() {
             x < -DODGE_MARGIN ||
             x > window.innerWidth + DODGE_MARGIN ||
             y > window.innerHeight + DODGE_MARGIN;
-          if (outside) {
+          if (outside && !alertRef.current) {
             setHovered(false);
             setExpanded(false);
           }
@@ -444,7 +481,7 @@ function NotchApp() {
   useEffect(() => {
     const onLeave = () => {
       setHovered(false);
-      setExpanded(false);
+      if (!alertRef.current) setExpanded(false);
     };
     document.documentElement.addEventListener("mouseleave", onLeave);
     return () =>
@@ -762,7 +799,7 @@ function NotchApp() {
       }}
       onMouseLeave={() => {
         setHovered(false);
-        setExpanded(false);
+        if (!alertRef.current) setExpanded(false);
       }}
     >
       {tucked || dodged ? (
@@ -788,7 +825,10 @@ function NotchApp() {
                 type="button"
                 className="np-ic"
                 aria-label={t("Close notch")}
-                onClick={() => setExpanded(false)}
+                onClick={() => {
+                  setAlertId(null);
+                  setExpanded(false);
+                }}
               >
                 <ChevronUp />
               </button>
@@ -1428,76 +1468,93 @@ function NotchApp() {
                   </p>
                 ) : null}
                 <div className="col np-scroll">
-                  {reminders.map((reminder) => (
-                    <div className="np-row" key={reminder.id}>
-                      <Bell />
-                      <span className="grow trunc">
-                        <b>{reminder.text}</b>
-                        {reminder.at ? (
-                          <span
-                            className="sm2"
-                            style={
-                              isDue(reminder, Date.now())
-                                ? { color: "var(--red)" }
-                                : undefined
+                  {[...reminders]
+                    .sort(
+                      (a, b) =>
+                        Number(isDue(b, Date.now())) -
+                        Number(isDue(a, Date.now())),
+                    )
+                    .map((reminder) => (
+                      <div
+                        className={cn(
+                          "np-row",
+                          isDue(reminder, Date.now()) && "r",
+                          reminder.id === alertId && "ring",
+                        )}
+                        key={reminder.id}
+                      >
+                        <Bell />
+                        <span className="grow trunc">
+                          <b>{reminder.text}</b>
+                          {reminder.at ? (
+                            <span
+                              className="sm2"
+                              style={
+                                isDue(reminder, Date.now())
+                                  ? { color: "var(--red)" }
+                                  : undefined
+                              }
+                            >
+                              {" · "}
+                              {new Date(reminder.at).toLocaleTimeString(
+                                dateLocale(),
+                                { hour: "2-digit", minute: "2-digit" },
+                              )}
+                              {" · "}
+                              {untilText(reminder.at, Date.now())}
+                            </span>
+                          ) : null}
+                        </span>
+                        {isDue(reminder, Date.now()) ? (
+                          <button
+                            type="button"
+                            className="bt"
+                            style={{ height: 24 }}
+                            aria-label={t("Snooze {0}", reminder.text)}
+                            onClick={() =>
+                              saveReminders(
+                                reminders.map((item) =>
+                                  item.id === reminder.id
+                                    ? { ...item, at: Date.now() + SNOOZE_MS }
+                                    : item,
+                                ),
+                              )
                             }
                           >
-                            {" · "}
-                            {new Date(reminder.at).toLocaleTimeString(
-                              dateLocale(),
-                              { hour: "2-digit", minute: "2-digit" },
-                            )}
-                            {" · "}
-                            {untilText(reminder.at, Date.now())}
-                          </span>
+                            {t("+10 min")}
+                          </button>
                         ) : null}
-                      </span>
-                      {isDue(reminder, Date.now()) ? (
                         <button
                           type="button"
-                          className="bt"
+                          className="bt p"
                           style={{ height: 24 }}
-                          aria-label={t("Snooze {0}", reminder.text)}
+                          aria-label={t("Done: {0}", reminder.text)}
                           onClick={() =>
                             saveReminders(
-                              reminders.map((item) =>
-                                item.id === reminder.id
-                                  ? { ...item, at: Date.now() + SNOOZE_MS }
-                                  : item,
+                              reminders.filter(
+                                (item) => item.id !== reminder.id,
                               ),
                             )
                           }
                         >
-                          {t("+10 min")}
+                          {t("Done")}
                         </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="bt p"
-                        style={{ height: 24 }}
-                        aria-label={t("Done: {0}", reminder.text)}
-                        onClick={() =>
-                          saveReminders(
-                            reminders.filter((item) => item.id !== reminder.id),
-                          )
-                        }
-                      >
-                        {t("Done")}
-                      </button>
-                      <button
-                        type="button"
-                        className="np-ic"
-                        aria-label={t("Delete {0}", reminder.text)}
-                        onClick={() =>
-                          saveReminders(
-                            reminders.filter((item) => item.id !== reminder.id),
-                          )
-                        }
-                      >
-                        <Trash2 />
-                      </button>
-                    </div>
-                  ))}
+                        <button
+                          type="button"
+                          className="np-ic"
+                          aria-label={t("Delete {0}", reminder.text)}
+                          onClick={() =>
+                            saveReminders(
+                              reminders.filter(
+                                (item) => item.id !== reminder.id,
+                              ),
+                            )
+                          }
+                        >
+                          <Trash2 />
+                        </button>
+                      </div>
+                    ))}
                 </div>
               </>
             ) : null}

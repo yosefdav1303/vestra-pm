@@ -603,3 +603,13 @@ textarea.np-area {
   background: #fff;
   color: #000;
 }
+
+.np-row.ring {
+  animation: np-ring 1.2s ease-in-out infinite;
+}
+@keyframes np-ring {
+  50% {
+    border-color: var(--red);
+    background: oklch(0.704 0.191 22.216 / 24%);
+  }
+}

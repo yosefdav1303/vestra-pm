@@ -156,11 +156,7 @@ export function AppShell() {
         {collapsed ? null : (
           <>
             <span className="trunc">{item.label}</span>
-            {count > 0 ? (
-              <span className="n">{count}</span>
-            ) : item.isNew ? (
-              <span className="badge-new">{t("NEW")}</span>
-            ) : null}
+            {count > 0 ? <span className="n">{count}</span> : null}
           </>
         )}
       </NavLink>

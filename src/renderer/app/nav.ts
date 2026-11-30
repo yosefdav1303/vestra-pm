@@ -21,8 +21,6 @@ export type NavItem = {
   label: string;
   icon: LucideIcon;
   group: "main" | "work" | "library" | "system";
-  /** Menu yang baru ada di v2; ditandai lencana BARU seperti mockup. */
-  isNew?: boolean;
 };
 
 export const navItems: NavItem[] = [
@@ -31,24 +29,24 @@ export const navItems: NavItem[] = [
   { to: "/today", label: "Today", icon: Sun, group: "main" },
   { to: "/assistant", label: "Assistant", icon: Sparkles, group: "main" },
   { to: "/projects", label: "Projects", icon: Briefcase, group: "work" },
-  { to: "/tasks", isNew: true, label: "Tasks", icon: Table2, group: "work" },
+  { to: "/tasks", label: "Tasks", icon: Table2, group: "work" },
   { to: "/scrum", label: "Scrum", icon: SquareKanban, group: "work" },
   {
     to: "/calendar",
-    isNew: true,
+
     label: "Calendar",
     icon: CalendarDays,
     group: "work",
   },
   {
     to: "/timeline",
-    isNew: true,
+
     label: "Timeline",
     icon: ChartGantt,
     group: "work",
   },
   { to: "/canvas", label: "Canvas", icon: Shapes, group: "work" },
-  { to: "/focus", isNew: true, label: "Focus", icon: Timer, group: "work" },
+  { to: "/focus", label: "Focus", icon: Timer, group: "work" },
   { to: "/files", label: "Files", icon: FolderOpen, group: "library" },
   { to: "/archive", label: "Archive", icon: Archive, group: "library" },
   { to: "/settings", label: "Settings", icon: Settings2, group: "system" },
