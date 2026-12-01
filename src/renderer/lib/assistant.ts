@@ -134,20 +134,9 @@ export function buildWebContext(results: WebResult[]): string {
     .join("\n\n");
 }
 
-function markdownUrl(url: string): string {
-  const opens = url.split("(").length - 1;
-  const closes = url.split(")").length - 1;
-  // Parser inline Vestra sudah mendukung kurung seimbang. Hanya URL tidak
-  // seimbang yang perlu di-escape supaya penutup Markdown tidak terpotong.
-  return opens === closes
-    ? url
-    : url.replace(/\(/g, "%28").replace(/\)/g, "%29");
-}
-
 function safeWebText(text: string): string {
   // Snippet/judul adalah data publisher. Kurung siku diganti supaya isi hasil
-  // pencarian tidak bisa menyisipkan tautan Markdown palsu; tautan satu-satunya
-  // berasal dari URL hasil Brave itu sendiri.
+  // pencarian tidak bisa menyisipkan tautan Markdown terselubung ke jawaban.
   return text.replace(/\[/g, "(").replace(/\]/g, ")");
 }
 
@@ -163,7 +152,7 @@ export function localWebAnswer(question: string, results: WebResult[]): string {
     .slice(0, 5)
     .map(
       (result, index) =>
-        `${index + 1}. [${safeWebText(result.title)}](${markdownUrl(result.url)}) — ${safeWebText(result.snippet || t("No snippet available."))}`,
+        `${index + 1}. **${safeWebText(result.title)}** — ${safeWebText(result.snippet || t("No snippet available."))}`,
     );
   return [
     `## ${t("Web results for “{0}”:", question)}`,

@@ -412,6 +412,13 @@ export function AssistantPage() {
     setMessages(list.slice(0, index - 1));
     void ask(prompt.text);
   };
+  const answerText = (message: Message) => {
+    if (!message.webSources?.length) return message.text;
+    const sources = message.webSources.map(
+      (result, index) => `${index + 1}. ${result.title} — ${result.url}`,
+    );
+    return `${message.text}\n\n${t("Answer sources")}:\n${sources.join("\n")}`;
+  };
   const saveAsPage = async (message: Message) => {
     const list = messagesRef.current;
     const prompt = list[list.findIndex((item) => item.id === message.id) - 1];
@@ -426,7 +433,7 @@ export function AssistantPage() {
         ? diagramText(message.diagram)
         : message.doc
           ? message.doc.body
-          : message.text,
+          : answerText(message),
       parentId: null,
     });
     navigate(`/notes?note=${created.id}`);
@@ -653,7 +660,7 @@ export function AssistantPage() {
                               ? `# ${message.diagram.title}\n\n${diagramText(message.diagram)}`
                               : message.doc
                                 ? `# ${message.doc.title}\n\n${message.doc.body}`
-                                : message.text,
+                                : answerText(message),
                           );
                           toast.success(t("Answer copied"));
                         }}
