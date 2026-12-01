@@ -201,8 +201,8 @@ function Card({
         )}
       </div>
 
-      {/* Antigravity hanya lewat login akun Google (ACP), tanpa API key. */}
-      {byAccountOnly ? null : (
+      {/* Antigravity hanya lewat login akun Google (ACP); key lama tetap tampil supaya bisa dihapus. */}
+      {byAccountOnly && !connection.hasKey ? null : (
         <div className="ai-way">
           <div className="grow">
             <b>{info.keyLabel}</b>
