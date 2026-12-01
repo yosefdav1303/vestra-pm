@@ -859,7 +859,18 @@ impl Client {
 
     /// Kumpulkan pemberitahuan yang datang sesaat setelah sebuah jawaban.
     pub(crate) fn settle(&mut self, wait: Duration) {
-        while let Ok(message) = self.incoming.recv_timeout(wait) {
+        // Batasi total waktu drain. Agen yang terus mengirim heartbeat/status
+        // tidak boleh membuat pemeriksaan login tidak pernah selesai.
+        let deadline = Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let message = match self.incoming.recv_timeout(left) {
+                Ok(message) => message,
+                Err(_) => break,
+            };
             if message.get("id").is_none() {
                 self.notice(&message);
             }
