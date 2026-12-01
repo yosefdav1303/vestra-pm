@@ -175,3 +175,13 @@ fn auth_redirect_accepts_only_loopback_and_rewrites_localhost() {
     );
     assert_eq!(localhost_as_ipv4("http://127.0.0.1:4100/cb"), None);
 }
+
+#[test]
+fn reads_auth_urls_from_agent_stderr() {
+    let line = "Open the following link to authenticate the ACP server: https://accounts.google.com/o/oauth2/v2/auth?state=x";
+    assert_eq!(
+        stderr_sign_in_url(line),
+        Some("https://accounts.google.com/o/oauth2/v2/auth?state=x")
+    );
+    assert_eq!(stderr_sign_in_url("unrelated https://example.com"), None);
+}

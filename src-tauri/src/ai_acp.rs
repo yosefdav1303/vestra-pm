@@ -669,6 +669,16 @@ fn sign_in_elicitation_reply(
     elicitation_reply(if accepted { "accept" } else { "cancel" })
 }
 
+fn stderr_sign_in_url(line: &str) -> Option<&str> {
+    if !line.contains("authenticate") && !line.contains("auth") {
+        return None;
+    }
+    line.split_whitespace().find_map(|token| {
+        let url = token.trim_end_matches(['.', ',', ')', ']']);
+        (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
+    })
+}
+
 fn loopback_host(host: &str) -> bool {
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     bare.eq_ignore_ascii_case("localhost")
@@ -748,7 +758,7 @@ impl Client {
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         for name in API_KEY_ENV {
             command.env_remove(name);
         }
@@ -757,6 +767,21 @@ impl Client {
         adopt(&child);
         let stdin = child.stdin.take().ok_or("Agent has no input")?;
         let stdout = child.stdout.take().ok_or("Agent has no output")?;
+        let stderr = child.stderr.take().ok_or("Agent has no error output")?;
+        let stderr_provider = provider.to_string();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                // Antigravity tidak memakai elicitation ACP: dia menulis URL
+                // OAuth ke stderr lalu membuka browser sendiri. Seperti shim
+                // Troupe, tangkap URL itu supaya pengguna punya Open/Copy dan
+                // paste-back ketika browser gagal.
+                if let Some(url) = stderr_sign_in_url(&line) {
+                    sign_in_update(&stderr_provider, |state| {
+                        state.url = Some(url.to_string());
+                    });
+                }
+            }
+        });
         let (sender, incoming) = mpsc::channel();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
