@@ -59,20 +59,28 @@ function ListBlock({ block, number }: { block: Block; number: number }) {
 
 function normalizeAnswerMarkdown(text: string): string {
   const lines: string[] = [];
-  let fenced = false;
+  let fence: { mark: string; length: number } | null = null;
   for (const line of text.split("\n")) {
     // Parser note Vestra menyimpan kode sebagai baris ber-prefix ```. Ubah
     // fence Markdown biasa ke bentuk itu supaya indentasi, nomor, dan karakter
     // `#` di dalam contoh kode tidak ditafsirkan sebagai heading/list.
-    if (line.trimStart().startsWith("```")) {
-      const wasFenced = fenced;
-      fenced = !fenced;
-      // Dua fence yang berdempetan tetap punya pemisah blok, supaya renderer
-      // tidak menggabungkan dua contoh kode berbeda menjadi satu snippet.
-      if (wasFenced) lines.push("");
-      continue;
+    const marker = line.trimStart().match(/^([`~]{3,})/)?.[1];
+    if (marker) {
+      const closes =
+        fence !== null &&
+        marker[0] === fence.mark &&
+        marker.length >= fence.length;
+      if (!fence || closes) {
+        // Dua fence yang berdempetan tetap punya pemisah blok, supaya renderer
+        // tidak menggabungkan dua contoh kode berbeda menjadi satu snippet.
+        if (closes) lines.push("");
+        fence = fence ? null : { mark: marker[0], length: marker.length };
+        continue;
+      }
+      // Fence yang lebih pendek di dalam fence panjang adalah isi contoh,
+      // bukan penutup. Ini mempertahankan nested Markdown fence apa adanya.
     }
-    if (fenced) {
+    if (fence) {
       lines.push(`\`\`\` ${line}`);
     } else {
       lines.push(line.replace(/^(\s*)\d+\. /, "$11. "));
