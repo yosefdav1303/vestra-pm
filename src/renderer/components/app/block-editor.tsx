@@ -195,6 +195,8 @@ function NoteImage({ fileId, name }: { fileId: number; name: string }) {
     queryKey: ["note-image", fileId],
     queryFn: () => previewFileAsset(fileId),
     staleTime: Number.POSITIVE_INFINITY,
+    // Tidak disimpan setelah note ditutup: file bisa dihapus dari Files.
+    gcTime: 0,
     retry: false,
   });
   if (preview.data?.dataUrl) {
