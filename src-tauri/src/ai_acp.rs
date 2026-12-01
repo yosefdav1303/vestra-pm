@@ -588,9 +588,8 @@ fn elicitation_reply(action: &str) -> Value {
 }
 
 /// Saat login, agen mengirim URL OAuth lewat elicitation dan menunggu jawaban
-/// client. Buka URL itu di browser default lalu tunggu Done; menolak, membalas
-/// error, atau menerima terlalu awal membuat agen mematikan server callback
-/// 127.0.0.1 sebelum login selesai.
+/// client. Seperti Troupe, accept berarti pengguna membuka halaman login;
+/// agent tetap menunggu callback 127.0.0.1 sampai OAuth benar-benar selesai.
 #[derive(Default)]
 struct SignInState {
     waiting: bool,
@@ -637,10 +636,9 @@ pub fn sign_in_prompt(provider: &str) -> SignInPrompt {
         })
 }
 
-/// Seperti Troupe: tampilkan URL OAuth kepada pengguna, lalu pengguna membuka
-/// halaman itu dan menekan Done setelah login browser selesai. Menerima lebih
-/// awal membuat agen menganggap OAuth selesai sebelum callback 127.0.0.1
-/// sempat diproses.
+/// Seperti Troupe: tampilkan URL OAuth kepada pengguna. Saat pengguna menekan
+/// Open, Vestra mengirim accept; agent sendiri yang tetap menunggu callback
+/// loopback sampai login browser selesai.
 fn sign_in_elicitation_reply(
     provider: &str,
     params: &Value,
@@ -664,7 +662,9 @@ fn sign_in_elicitation_reply(
     sign_in_update(provider, |state| {
         state.waiting = false;
         state.done = false;
-        state.url = None;
+        if !accepted {
+            state.url = None;
+        }
     });
     elicitation_reply(if accepted { "accept" } else { "cancel" })
 }
@@ -1040,11 +1040,17 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
     } else {
         "oauth-personal"
     };
-    client
+    let result = client
         .request_until("authenticate", json!({ "methodId": method }), wait, &|| {
             slot.cancelled()
         })
-        .map(|_| ())
+        .map(|_| ());
+    sign_in_update(provider, |state| {
+        state.waiting = false;
+        state.done = false;
+        state.url = None;
+    });
+    result
 }
 
 /// Jawaban agen beserta token yang dilaporkannya, bila ada.

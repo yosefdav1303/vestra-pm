@@ -1274,9 +1274,9 @@ export const ID: Record<string, string> = {
   "Drag to another item to connect": "Seret ke benda lain untuk menyambung",
   "Open sign-in page": "Buka halaman sign-in",
   "Paste the failed localhost redirect": "Tempel redirect localhost yang gagal",
-  "Use redirect": "Pakai redirect",
-  "Redirect delivered. Finish signing in below.":
-    "Redirect terkirim. Selesaikan sign-in di bawah.",
+  "Complete sign-in": "Selesaikan sign-in",
+  "Redirect delivered — finishing sign-in.":
+    "Redirect terkirim — menyelesaikan sign-in.",
   "The sign-in listener rejected that redirect.":
     "Listener sign-in menolak redirect itu.",
 };

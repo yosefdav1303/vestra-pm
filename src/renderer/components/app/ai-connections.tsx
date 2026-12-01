@@ -116,11 +116,18 @@ function Card({
     refetchInterval: signingIn ? 1_000 : false,
   });
   const promptUrl = signInPrompt.data?.url ?? null;
+  const openSignInPage = () => {
+    if (!promptUrl) return;
+    // Seperti Troupe: accept berarti halaman dibuka. Agent tetap menunggu
+    // callback loopback sampai login browser benar-benar selesai.
+    void openExternal(promptUrl);
+    void aiFinishSignIn(connection.id);
+  };
   const sendRedirect = async () => {
     try {
       const statusCode = await aiDeliverAuthRedirect(redirectUrl.trim());
       if (statusCode < 400) {
-        toast.success(t("Redirect delivered. Finish signing in below."));
+        toast.success(t("Redirect delivered — finishing sign-in."));
       } else {
         toast.error(t("The sign-in listener rejected that redirect."));
       }
@@ -221,24 +228,22 @@ function Card({
           <div className="col" style={{ gap: 8, alignItems: "flex-end" }}>
             <div className="row" style={{ gap: 6 }}>
               {promptUrl ? (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => void openExternal(promptUrl)}
-                >
-                  {t("Open sign-in page")}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="btn sm p"
-                disabled={signInPrompt.data?.waiting !== true}
-                onClick={() => void aiFinishSignIn(connection.id)}
-              >
-                {signInPrompt.data?.waiting === true
-                  ? t("Done signing in")
-                  : t("Waiting for the sign-in page…")}
-              </button>
+                signInPrompt.data?.waiting === true ? (
+                  <button
+                    type="button"
+                    className="btn sm p"
+                    onClick={openSignInPage}
+                  >
+                    {t("Open sign-in page")}
+                  </button>
+                ) : (
+                  <span className="muted sm">
+                    {t("Finish signing in in your browser.")}
+                  </span>
+                )
+              ) : (
+                <span className="muted sm">{t("Waiting for the sign-in page…")}</span>
+              )}
               <button
                 type="button"
                 className="btn sm"
@@ -248,21 +253,26 @@ function Card({
               </button>
             </div>
             {promptUrl ? (
-              <div className="row" style={{ gap: 6, width: "100%" }}>
-                <input
-                  className="input sm grow"
-                  value={redirectUrl}
-                  onChange={(event) => setRedirectUrl(event.target.value)}
-                  placeholder={t("Paste the failed localhost redirect")}
-                />
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={!redirectUrl.trim()}
-                  onClick={() => void sendRedirect()}
-                >
-                  {t("Use redirect")}
-                </button>
+              <div className="col" style={{ gap: 5, width: "100%" }}>
+                <div className="row" style={{ gap: 6, width: "100%" }}>
+                  <input
+                    className="input sm grow"
+                    value={redirectUrl}
+                    onChange={(event) => setRedirectUrl(event.target.value)}
+                    placeholder={t("Paste the failed localhost redirect")}
+                  />
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={!redirectUrl.trim()}
+                    onClick={() => void sendRedirect()}
+                  >
+                    {t("Complete sign-in")}
+                  </button>
+                </div>
+                <span className="muted xs">
+                  {t("If the browser cannot load localhost, copy the full address bar URL here.")}
+                </span>
               </div>
             ) : null}
           </div>
