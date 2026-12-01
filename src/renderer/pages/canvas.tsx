@@ -1368,13 +1368,18 @@ export function CanvasPage() {
               const isSelected = selectedId === connector.id;
               const arrow = connector.text.startsWith(ARROW);
               const label = arrow ? connector.text.slice(1) : "";
-              // Label di sepertiga awal kurva, dekat asalnya, supaya dua garis
-              // berlawanan arah di antara benda yang sama tidak bertumpuk.
+              // Label di tengah garis, digeser ke sisi kanan arah panah, supaya
+              // dua garis berlawanan arah tidak bertumpuk labelnya.
               const n = (path.match(/-?[\d.]+/g) ?? []).map(Number);
-              const at = (a: number, b: number, c: number, d: number) =>
-                0.343 * a + 0.441 * b + 0.189 * c + 0.027 * d;
-              const midX = at(n[0], n[2], n[4], n[6]);
-              const midY = at(n[1], n[3], n[5], n[7]);
+              const dirX = n[6] - n[0];
+              const dirY = n[7] - n[1];
+              const length = Math.hypot(dirX, dirY) || 1;
+              const sideX = -dirY / length;
+              const sideY = dirX / length;
+              const midX = (n[0] + n[6]) / 2 + sideX * 10;
+              const midY = (n[1] + n[7]) / 2 + sideY * 12;
+              const anchor =
+                sideX > 0.5 ? "start" : sideX < -0.5 ? "end" : "middle";
               return (
                 <g key={connector.id}>
                   <path
@@ -1397,7 +1402,7 @@ export function CanvasPage() {
                       x={midX}
                       y={midY}
                       className="cv-link-label"
-                      textAnchor="middle"
+                      textAnchor={anchor}
                       dominantBaseline="middle"
                     >
                       {label}
