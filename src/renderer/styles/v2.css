@@ -3796,7 +3796,8 @@ html.win-frameless.win-max #root {
   .board-project .trunc {
     min-width: 0;
   }
-  .tabs .sel-wrap .vsel {
-    max-width: 180px;
-  }
+}
+/* Di luar layer: aturan dasar .vsel (max-width: 100%) juga tanpa layer. */
+.tabs .sel-wrap .vsel {
+  max-width: 180px;
 }
