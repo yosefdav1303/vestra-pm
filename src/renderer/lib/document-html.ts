@@ -58,10 +58,17 @@ const STYLE = `
 export function documentHtml(title: string, body: string): string {
   const blocks = parseBlocks(body);
   const out: string[] = [];
-  let number = 0;
+  // Nomor per tingkat indentasi, supaya anak daftar mulai dari 1 lagi.
+  let numbers: number[] = [];
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index];
-    if (block.type !== "numbered") number = 0;
+    const level = block.indent ?? 0;
+    const inList =
+      block.type === "numbered" ||
+      block.type === "bullet" ||
+      block.type === "todo";
+    if (!inList) numbers = [];
+    else numbers.length = Math.min(numbers.length, level + 1);
     if (block.type === "table") {
       let end = index;
       while (blocks[end + 1]?.type === "table") end += 1;
@@ -78,8 +85,8 @@ export function documentHtml(title: string, body: string): string {
     else if (block.type === "h2") out.push(`<h3>${inline(block.text)}</h3>`);
     else if (block.type === "h3") out.push(`<h4>${inline(block.text)}</h4>`);
     else if (block.type === "numbered") {
-      number += 1;
-      out.push(listItem(block, number));
+      numbers[level] = (numbers[level] ?? 0) + 1;
+      out.push(listItem(block, numbers[level]));
     } else if (block.type === "bullet" || block.type === "todo") {
       out.push(listItem(block, 0));
     } else if (block.type === "quote" || block.type === "callout") {
