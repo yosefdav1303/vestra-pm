@@ -260,11 +260,10 @@ export function AssistantPage() {
       }
 
       const subject = detected?.rest ?? trimmed;
-      const useWebSearch = wantsWebSearch(trimmed);
+      const useWebSearch =
+        detected?.skill !== "paraphrase" && wantsWebSearch(trimmed);
       const hits =
-        detected?.skill === "paraphrase" || useWebSearch
-          ? []
-          : await collectHits(subject);
+        detected?.skill === "paraphrase" ? [] : await collectHits(subject);
       const webSources = useWebSearch ? await webSearch(trimmed) : [];
       const skillRequest = detected
         ? skillTask(detected.skill, detected.rest, hits)
