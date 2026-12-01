@@ -371,13 +371,13 @@ export function TasksPage() {
               {show("due") ? (
                 <th>
                   <Calendar />
-                  Due
+                  {t("Due")}
                 </th>
               ) : null}
               {show("owner") ? (
                 <th>
                   <User />
-                  Owner
+                  {t("Owner")}
                 </th>
               ) : null}
               {show("estimate") ? (
