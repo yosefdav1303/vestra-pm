@@ -273,11 +273,13 @@ export function ProjectWorkspace({
                 outlineOffset: 1,
               }}
               onClick={() =>
+                // Memakai draft, bukan cache query: blur input dan klik swatch
+                // menulis bersamaan, jadi keduanya harus membawa teks yang sama.
                 updateProject.mutate({
                   id: project.id,
                   input: {
-                    name: project.name,
-                    description: project.description,
+                    name: draft.name.trim() || project.name,
+                    description: draft.description.trim(),
                     color,
                   },
                 })
