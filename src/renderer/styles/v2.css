@@ -3877,3 +3877,80 @@ html.win-frameless.win-max #root {
     stroke-opacity: 1;
   }
 }
+
+@layer components {
+  .ai-meters {
+    display: grid;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .ai-meter {
+    display: grid;
+    grid-template-columns: minmax(0, 150px) minmax(60px, 1fr) 40px minmax(
+        0,
+        130px
+      );
+    gap: 10px;
+    align-items: center;
+    font-size: 12px;
+  }
+  .ai-meters.compact .ai-meter {
+    grid-template-columns: minmax(0, 120px) minmax(60px, 1fr) 40px;
+  }
+  .ai-meter .num,
+  .ai-tally .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .ai-bar {
+    height: 6px;
+    border-radius: 3px;
+    background: oklch(var(--tint) / 10%);
+    overflow: hidden;
+  }
+  .ai-bar i {
+    display: block;
+    height: 100%;
+    background: var(--ok);
+  }
+  .ai-bar i.a {
+    background: var(--amber);
+  }
+  .ai-bar i.r {
+    background: var(--red);
+  }
+  .ai-tally {
+    display: grid;
+    grid-template-columns: 150px 1fr auto;
+    gap: 10px;
+    padding-top: 8px;
+    margin-top: 8px;
+    border-top: 1px solid var(--bd2);
+    font-size: 12.5px;
+  }
+  .ai-tally + .note,
+  .ai-tally-empty {
+    margin-top: 10px;
+  }
+  .asst-meta {
+    margin-top: 4px;
+  }
+  .asst-usage {
+    position: relative;
+  }
+  .ai-ring {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: conic-gradient(var(--fg) var(--p), oklch(var(--tint) / 16%) 0);
+  }
+  .asst-usage-pop {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    z-index: 20;
+    width: 300px;
+    padding: 12px 14px;
+    box-shadow: 0 10px 30px oklch(0 0 0 / 30%);
+  }
+}

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { AiTallyCard, ProviderUsage } from "@/renderer/components/app/ai-usage";
 import { t } from "@/renderer/lib/i18n";
 import {
   AI_INFO,
@@ -201,6 +202,10 @@ function Card({
         )}
       </div>
 
+      {connection.installed && signedIn ? (
+        <ProviderUsage provider={connection.id} />
+      ) : null}
+
       {/* Antigravity hanya lewat login akun Google (ACP); key lama tetap tampil supaya bisa dihapus. */}
       {byAccountOnly && !connection.hasKey ? null : (
         <div className="ai-way">
@@ -314,6 +319,15 @@ export function AiConnections() {
           onUse={pick}
         />
       ))}
+      {(connections.data ?? []).length > 0 ? (
+        <AiTallyCard
+          names={{
+            chatgpt: AI_INFO.chatgpt.name,
+            claude: AI_INFO.claude.name,
+            antigravity: AI_INFO.antigravity.name,
+          }}
+        />
+      ) : null}
       {connections.isError ? (
         <p className="note">{String(connections.error)}</p>
       ) : null}

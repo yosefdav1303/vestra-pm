@@ -12,6 +12,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 mod ai;
 mod ai_acp;
+mod ai_usage;
 mod autostart;
 mod docx;
 mod integrations;
@@ -2958,6 +2959,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         ai::ai_login,
         ai::ai_cancel_login,
         ai::ai_status,
+        ai::ai_usage,
         get_provider_settings,
         save_provider_settings,
         search_workspace,
