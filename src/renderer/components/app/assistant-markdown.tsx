@@ -57,6 +57,26 @@ function ListBlock({ block, number }: { block: Block; number: number }) {
   );
 }
 
+function normalizeAnswerMarkdown(text: string): string {
+  const lines: string[] = [];
+  let fenced = false;
+  for (const line of text.split("\n")) {
+    // Parser note Vestra menyimpan kode sebagai baris ber-prefix ```. Ubah
+    // fence Markdown biasa ke bentuk itu supaya indentasi, nomor, dan karakter
+    // `#` di dalam contoh kode tidak ditafsirkan sebagai heading/list.
+    if (line.trimStart().startsWith("```")) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) {
+      lines.push(`\`\`\` ${line}`);
+    } else {
+      lines.push(line.replace(/^(\s*)\d+\. /, "$11. "));
+    }
+  }
+  return lines.join("\n");
+}
+
 /** Renderer Markdown ringan untuk jawaban Assistant: struktur seperti chat
  * modern tanpa mengimpor runtime markdown besar. Tautan eksternal selalu
  * dibuka lewat browser sistem, bukan webview aplikasi. */
@@ -64,7 +84,7 @@ export function AssistantMarkdown({ text }: { text: string }) {
   // Editor note memang hanya memakai `1.` sebagai penanda daftar; jawaban AI
   // sering menulis 1/2/3 eksplisit. Normalisasi khusus tampilan chat supaya
   // semuanya tetap menjadi daftar rapi tanpa mengubah format note.
-  const blocks = parseBlocks(text.replace(/^(\s*)\d+\. /gm, "$11. "));
+  const blocks = parseBlocks(normalizeAnswerMarkdown(text));
   const out: ReactNode[] = [];
   let numbers: number[] = [];
 
@@ -75,10 +95,23 @@ export function AssistantMarkdown({ text }: { text: string }) {
       block.type === "numbered" ||
       block.type === "bullet" ||
       block.type === "todo";
-    if (!inList) numbers = [];
+    const blank = block.type === "text" && !block.text.trim();
+    if (!inList && !blank) numbers = [];
     else numbers.length = Math.min(numbers.length, level + 1);
 
-    if (block.type === "table") {
+    if (block.type === "code") {
+      let end = index;
+      while (blocks[end + 1]?.type === "code") end += 1;
+      out.push(
+        <pre key={`code-${index}`}>
+          {blocks
+            .slice(index, end + 1)
+            .map((row) => row.text)
+            .join("\n")}
+        </pre>,
+      );
+      index = end;
+    } else if (block.type === "table") {
       let end = index;
       while (blocks[end + 1]?.type === "table") end += 1;
       const rows = blocks.slice(index, end + 1).map((row, at) => {
@@ -131,8 +164,6 @@ export function AssistantMarkdown({ text }: { text: string }) {
           <Inline text={block.text} />
         </blockquote>,
       );
-    } else if (block.type === "code") {
-      out.push(<pre key={index}>{block.text}</pre>);
     } else if (block.type === "divider") {
       out.push(<hr key={index} />);
     } else if (block.type === "image") {

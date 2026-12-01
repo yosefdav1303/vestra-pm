@@ -134,6 +134,13 @@ export function buildWebContext(results: WebResult[]): string {
     .join("\n\n");
 }
 
+function safeWebText(text: string): string {
+  // Snippet/judul adalah data publisher. Kurung siku diganti supaya isi hasil
+  // pencarian tidak bisa menyisipkan tautan Markdown palsu; tautan satu-satunya
+  // berasal dari URL hasil Brave itu sendiri.
+  return text.replace(/\[/g, "(").replace(/\]/g, ")");
+}
+
 /** Jawaban mode lokal saat pengguna meminta web search tanpa model AI. */
 export function localWebAnswer(question: string, results: WebResult[]): string {
   if (!results.length) {
@@ -146,7 +153,7 @@ export function localWebAnswer(question: string, results: WebResult[]): string {
     .slice(0, 5)
     .map(
       (result, index) =>
-        `${index + 1}. **${result.title}** — ${result.snippet || t("No snippet available.")}`,
+        `${index + 1}. [${safeWebText(result.title)}](${result.url}) — ${safeWebText(result.snippet || t("No snippet available."))}`,
     );
   return [
     `## ${t("Web results for “{0}”:", question)}`,
