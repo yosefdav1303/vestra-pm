@@ -26,6 +26,7 @@ import {
   writeAiChoice,
   writeKeyModel,
 } from "@/renderer/lib/ipc/ai";
+import { writeClipboardText } from "@/renderer/lib/ipc/clipboard";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
 import { cn } from "@/renderer/lib/utils";
 
@@ -119,9 +120,21 @@ function Card({
   const openSignInPage = () => {
     if (!promptUrl) return;
     // Seperti Troupe: accept berarti halaman dibuka. Agent tetap menunggu
-    // callback loopback sampai login browser benar-benar selesai.
-    void openExternal(promptUrl);
-    void aiFinishSignIn(connection.id);
+    // callback loopback sampai login browser benar-benar selesai. Tombol Copy
+    // tetap ada kalau browser gagal dibuka.
+    void openExternal(promptUrl).catch((error) => toast.error(String(error)));
+    if (signInPrompt.data?.waiting === true) {
+      void aiFinishSignIn(connection.id);
+    }
+  };
+  const copySignInUrl = async () => {
+    if (!promptUrl) return;
+    try {
+      await writeClipboardText(promptUrl);
+      toast.success(t("Sign-in URL copied"));
+    } catch (error) {
+      toast.error(String(error));
+    }
   };
   const sendRedirect = async () => {
     try {
@@ -226,9 +239,9 @@ function Card({
           </button>
         ) : signingIn ? (
           <div className="col" style={{ gap: 8, alignItems: "flex-end" }}>
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               {promptUrl ? (
-                signInPrompt.data?.waiting === true ? (
+                <>
                   <button
                     type="button"
                     className="btn sm p"
@@ -236,13 +249,23 @@ function Card({
                   >
                     {t("Open sign-in page")}
                   </button>
-                ) : (
-                  <span className="muted sm">
-                    {t("Finish signing in in your browser.")}
-                  </span>
-                )
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => void copySignInUrl()}
+                  >
+                    {t("Copy sign-in URL")}
+                  </button>
+                  {signInPrompt.data?.waiting === false ? (
+                    <span className="mut" style={{ fontSize: 11 }}>
+                      {t("Finish signing in in your browser.")}
+                    </span>
+                  ) : null}
+                </>
               ) : (
-                <span className="muted sm">{t("Waiting for the sign-in page…")}</span>
+                <span className="mut" style={{ fontSize: 11 }}>
+                  {t("Waiting for the sign-in page…")}
+                </span>
               )}
               <button
                 type="button"
@@ -270,7 +293,7 @@ function Card({
                     {t("Complete sign-in")}
                   </button>
                 </div>
-                <span className="muted xs">
+                <span className="mut" style={{ fontSize: 10.5 }}>
                   {t("If the browser cannot load localhost, copy the full address bar URL here.")}
                 </span>
               </div>

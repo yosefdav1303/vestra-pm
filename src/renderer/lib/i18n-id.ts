@@ -1273,6 +1273,8 @@ export const ID: Record<string, string> = {
   Filled: "Berisi warna",
   "Drag to another item to connect": "Seret ke benda lain untuk menyambung",
   "Open sign-in page": "Buka halaman sign-in",
+  "Copy sign-in URL": "Salin URL sign-in",
+  "Sign-in URL copied": "URL sign-in tersalin",
   "Paste the failed localhost redirect": "Tempel redirect localhost yang gagal",
   "Complete sign-in": "Selesaikan sign-in",
   "Redirect delivered — finishing sign-in.":
