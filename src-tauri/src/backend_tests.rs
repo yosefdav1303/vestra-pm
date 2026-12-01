@@ -1390,19 +1390,63 @@ fn attachment_copy_error_tidak_menandai_workspace_sudah_aman() {
 
     let snapshot = harness.ok("backup_workspace_now", json!({}));
     assert!(Path::new(snapshot.as_str().unwrap()).exists());
-    assert!(!harness.root.join(".vestra/backups/content.sha256").exists());
+    assert!(harness.root.join(".vestra/backups/content.sha256").exists());
     let snapshots = harness.ok("list_workspace_snapshots", json!({}));
     assert_eq!(
         snapshots.as_array().unwrap()[0]["missing_attachments"],
         json!(1)
     );
 
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
     let backup_dir = harness.root.join(".vestra/backups");
     fs::rename(snapshot.as_str().unwrap(), backup_dir.join("snapshot-1.db")).unwrap();
+    // Selama file tetap unreadable, fingerprint sama dan backup incomplete
+    // tidak digandakan terus-menerus.
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(false)
+    );
+
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(
         harness.ok("tick_workspace_auto_backup", json!({})),
         json!(true)
     );
     assert!(harness.root.join(".vestra/backups/content.sha256").exists());
+}
+
+#[test]
+fn snapshot_incomplete_tidak_menggusur_restore_point_lengkap() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "retention.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    let complete = harness.ok("backup_workspace_now", json!({}));
+    let complete = complete.as_str().unwrap().to_string();
+    fs::remove_file(harness.root.join("Files/retention.txt")).unwrap();
+    let incomplete = harness.ok("backup_workspace_now", json!({}));
+    let incomplete = incomplete.as_str().unwrap().to_string();
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    let base = now_unix() + 10_000;
+    for index in 0..45 {
+        let stamp = base + index;
+        let target = backup_dir.join(format!("snapshot-{stamp}.db"));
+        fs::copy(&incomplete, &target).unwrap();
+        fs::write(
+            backup_dir.join(format!("snapshot-{stamp}-files.json")),
+            r#"{"copied":[],"missing":[],"errors":[{"path":"Files/retention.txt","error":"locked"}]}"#,
+        )
+        .unwrap();
+    }
+
+    harness.ok("backup_workspace_now", json!({}));
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    let snapshots = snapshots.as_array().unwrap();
+    assert!(snapshots
+        .iter()
+        .any(|snapshot| snapshot["missing_attachments"] == json!(0)));
+    assert!(snapshots
+        .iter()
+        .any(|snapshot| snapshot["path"] == json!(complete)));
 }

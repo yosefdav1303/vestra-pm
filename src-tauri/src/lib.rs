@@ -1695,18 +1695,29 @@ fn workspace_fingerprint(root: &Path, connection: &Connection) -> Result<String,
         let relative_path = row.map_err(|error| error.to_string())?;
         combined.push_str(&relative_path);
         combined.push('=');
-        let metadata = checked_relative_path(&relative_path)
+        let file_path = checked_relative_path(&relative_path)
             .ok()
-            .map(|relative| root.join(relative))
-            .and_then(|path| fs::metadata(path).ok());
-        if let Some(metadata) = metadata {
+            .map(|relative| root.join(relative));
+        let metadata = file_path.as_ref().and_then(|path| fs::metadata(path).ok());
+        if let (Some(path), Some(metadata)) = (file_path, metadata) {
             let modified = metadata
                 .modified()
                 .ok()
                 .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
                 .map(|duration| duration.as_nanos())
                 .unwrap_or(0);
-            combined.push_str(&format!("{}:{};", metadata.len(), modified));
+            let readable = fs::File::open(&path)
+                .and_then(|mut file| {
+                    let mut byte = [0_u8; 1];
+                    file.read(&mut byte).map(|_| ())
+                })
+                .is_ok();
+            combined.push_str(&format!(
+                "{}:{}:{};",
+                metadata.len(),
+                modified,
+                if readable { 1 } else { 0 }
+            ));
         } else {
             combined.push_str("missing;");
         }
@@ -1745,7 +1756,7 @@ fn copy_snapshot_attachments(
     root: &Path,
     companion: &Path,
     manifest: &Path,
-) -> Result<usize, String> {
+) -> Result<(), String> {
     fs::create_dir_all(companion).map_err(|error| error.to_string())?;
     let mut statement = connection
         .prepare("SELECT relative_path FROM file_assets ORDER BY relative_path")
@@ -1790,7 +1801,6 @@ fn copy_snapshot_attachments(
             })),
         }
     }
-    let error_count = errors.len();
     let payload = serde_json::json!({
         "format": "vestra-snapshot-files-v1",
         "copied": copied,
@@ -1802,7 +1812,7 @@ fn copy_snapshot_attachments(
         serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())?;
-    Ok(error_count)
+    Ok(())
 }
 
 static BACKUP_LOCK: Mutex<()> = Mutex::new(());
@@ -1854,12 +1864,9 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
             let _ = fs::remove_dir_all(&companion);
         }
     };
-    let mut attachment_copy_errors = 0;
     if let Err(error) = write_database_backup(&source, &temp_path)
         .and_then(|_| {
-            attachment_copy_errors =
-                copy_snapshot_attachments(&source, &root, &staging_companion, &staging_manifest)?;
-            Ok(())
+            copy_snapshot_attachments(&source, &root, &staging_companion, &staging_manifest)
         })
         .and_then(|_| fs::rename(&staging_companion, &companion).map_err(|error| error.to_string()))
         .and_then(|_| fs::rename(&staging_manifest, &manifest).map_err(|error| error.to_string()))
@@ -1868,15 +1875,11 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
         cleanup_incomplete(true);
         return Err(error);
     }
-    if attachment_copy_errors == 0 {
-        fs::write(backup_state_path(&root), fingerprint).map_err(|error| error.to_string())?;
-    } else {
-        // Copy error bersifat sementara (file terkunci/permission berubah).
-        // Jangan tandai workspace sebagai sudah aman supaya tick berikutnya
-        // mencoba lagi; file yang memang hilang tetap masuk kategori missing
-        // dan tidak memicu retry berulang.
-        let _ = fs::remove_file(backup_state_path(&root));
-    }
+    // Fingerprint juga memuat bit readability tiap attachment. Karena itu
+    // snapshot dengan copy error tetap boleh menyimpan fingerprint: selama
+    // file tetap unreadable tidak ada retry duplikat, sedangkan saat file
+    // kembali readable fingerprint berubah dan backup retry otomatis dibuat.
+    fs::write(backup_state_path(&root), fingerprint).map_err(|error| error.to_string())?;
 
     // Retention hanya menghitung snapshot otomatis. Export manual di folder
     // Exports tidak boleh menggusur restore point otomatis.
@@ -1885,8 +1888,23 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
         .into_iter()
         .filter(|snapshot| snapshot.source == "automatic")
         .collect::<Vec<_>>();
-    for (index, snapshot) in automatic.into_iter().enumerate() {
-        if index >= 42 || (index >= 5 && snapshot.created_at < cutoff) {
+    let mut complete_index = 0;
+    let mut incomplete_index = 0;
+    for snapshot in automatic {
+        let incomplete = snapshot.missing_attachments > 0;
+        let remove = if incomplete {
+            incomplete_index += 1;
+            // Retry error tidak boleh menumpuk tanpa batas, tetapi snapshot
+            // incomplete terbaru tetap disimpan karena memuat data terbaru.
+            incomplete_index > 5
+        } else {
+            complete_index += 1;
+            // Kuota utama hanya menghitung restore point lengkap. Snapshot
+            // incomplete tidak boleh menggusur semua backup yang benar-benar
+            // berisi attachment.
+            complete_index > 42 || (complete_index > 5 && snapshot.created_at < cutoff)
+        };
+        if remove {
             let snapshot_path = Path::new(&snapshot.path);
             let _ = fs::remove_file(snapshot_path);
             let _ = fs::remove_file(snapshot_manifest_path(snapshot_path));
