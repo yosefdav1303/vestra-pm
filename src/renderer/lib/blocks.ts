@@ -228,7 +228,7 @@ export function parseInline(text: string): InlineSegment[] {
       const target = token.slice(2, -2).trim();
       segments.push({ text: target, link: target });
     } else if (token.startsWith("[")) {
-      const split = token.lastIndexOf("](");
+      const split = token.indexOf("](");
       const rawHref = token.slice(split + 2, -1);
       segments.push({
         text: token.slice(1, split),
