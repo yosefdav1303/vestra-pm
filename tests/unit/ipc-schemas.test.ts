@@ -105,6 +105,7 @@ describe("taskSchema", () => {
       recurrence: "",
       dependsOn: [],
       customFields: {},
+      recurringParentId: null,
     });
   });
 

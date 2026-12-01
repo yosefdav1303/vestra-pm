@@ -22,7 +22,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -125,9 +125,10 @@ pub struct Task {
     pub recurrence: String,
     pub depends_on: String,
     pub custom_fields: String,
+    pub recurring_parent_id: Option<i64>,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id";
 
 fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -150,6 +151,7 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         recurrence: row.get(16)?,
         depends_on: row.get(17)?,
         custom_fields: row.get(18)?,
+        recurring_parent_id: row.get(19)?,
     })
 }
 
@@ -738,6 +740,16 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                          created_at INTEGER NOT NULL
                      );
                      CREATE INDEX IF NOT EXISTS idx_note_versions_note ON note_versions(note_id, created_at DESC);",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 14 {
+            // Lineage occurrence recurring: undo hanya menyentuh clone yang
+            // benar-benar dibuat oleh completion task itu.
+            transaction
+                .execute_batch(
+                    "ALTER TABLE tasks ADD COLUMN recurring_parent_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL;
+                     CREATE INDEX IF NOT EXISTS idx_tasks_recurring_parent ON tasks(recurring_parent_id);",
                 )
                 .map_err(|error| error.to_string())?;
         }
@@ -1570,8 +1582,82 @@ fn collect_snapshots(root: &Path) -> Result<Vec<WorkspaceSnapshot>, String> {
     Ok(snapshots)
 }
 
+fn workspace_fingerprint(root: &Path) -> Result<String, String> {
+    let database = database_path(root);
+    let wal = database.with_extension("db-wal");
+    let mut combined = String::new();
+    for path in [database, wal] {
+        if path.is_file() {
+            combined.push_str(&sha256_file(&path)?);
+            combined.push(':');
+        }
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(combined.as_bytes());
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn backup_state_path(root: &Path) -> PathBuf {
+    backup_directory(root).join("content.sha256")
+}
+
+fn copy_directory_contents(source: &Path, target: &Path) -> Result<(), String> {
+    if !source.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(target).map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        let destination = target.join(path.file_name().ok_or("Invalid backup file name")?);
+        if path.is_dir() {
+            copy_directory_contents(&path, &destination)?;
+        } else if path.is_file() {
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            fs::copy(&path, &destination).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_snapshot_attachments(
+    connection: &Connection,
+    root: &Path,
+    companion: &Path,
+) -> Result<(), String> {
+    let mut statement = connection
+        .prepare("SELECT relative_path FROM file_assets")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let relative_path = row.map_err(|error| error.to_string())?;
+        let source = file_asset_path(root, &relative_path)?;
+        if !source.is_file() {
+            continue;
+        }
+        let relative = Path::new(&relative_path);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| matches!(component, Component::ParentDir))
+        {
+            return Err("File path is outside the workspace".to_string());
+        }
+        let target = companion.join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        fs::copy(&source, &target).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let (root, source) = open_workspace_database(app)?;
+    let fingerprint = workspace_fingerprint(&root)?;
     let directory = backup_directory(&root);
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let base_name = format!("snapshot-{}", now_unix());
@@ -1582,15 +1668,35 @@ fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, S
         suffix += 1;
     }
     write_database_backup(&source, &target_path)?;
+    let companion = directory.join(format!(
+        "{}-files",
+        target_path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("snapshot")
+    ));
+    copy_snapshot_attachments(&source, &root, &companion)?;
+    fs::write(backup_state_path(&root), fingerprint).map_err(|error| error.to_string())?;
 
-    // Simpan maksimal 42 snapshot atau 30 hari terakhir, tetapi selalu sisakan
-    // lima titik pemulihan terbaru agar retention tidak menghapus semuanya.
+    // Retention hanya menghitung snapshot otomatis. Export manual di folder
+    // Exports tidak boleh menggusur restore point otomatis.
     let cutoff = now_unix() - 30 * 24 * 60 * 60;
-    for (index, snapshot) in collect_snapshots(&root)?.into_iter().enumerate() {
-        if snapshot.source == "automatic"
-            && (index >= 42 || (index >= 5 && snapshot.created_at < cutoff))
-        {
-            let _ = fs::remove_file(snapshot.path);
+    let automatic = collect_snapshots(&root)?
+        .into_iter()
+        .filter(|snapshot| snapshot.source == "automatic")
+        .collect::<Vec<_>>();
+    for (index, snapshot) in automatic.into_iter().enumerate() {
+        if index >= 42 || (index >= 5 && snapshot.created_at < cutoff) {
+            let snapshot_path = Path::new(&snapshot.path);
+            let companion = snapshot_path.with_file_name(format!(
+                "{}-files",
+                snapshot_path
+                    .file_stem()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("snapshot")
+            ));
+            let _ = fs::remove_file(snapshot_path);
+            let _ = fs::remove_dir_all(companion);
         }
     }
     Ok(target_path.display().to_string())
@@ -1613,6 +1719,13 @@ fn auto_backup_tick_impl<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String>
     if now_unix() - latest < 15 * 60 {
         return Ok(false);
     }
+    let fingerprint = workspace_fingerprint(&root)?;
+    if fs::read_to_string(backup_state_path(&root))
+        .map(|saved| saved == fingerprint)
+        .unwrap_or(false)
+    {
+        return Ok(false);
+    }
     create_workspace_snapshot(app)?;
     Ok(true)
 }
@@ -1629,18 +1742,23 @@ fn backup_workspace_now<R: Runtime>(app: AppHandle<R>) -> Result<String, String>
 
 #[tauri::command]
 fn backup_safety_status<R: Runtime>(app: AppHandle<R>) -> Result<BackupSafetyStatus, String> {
-    let (root, connection) = open_workspace_database(&app)?;
-    let enabled = read_setting(&connection, "backup.auto_enabled")?
-        .unwrap_or_else(|| "true".to_string())
-        != "false";
+    let root = workspace_root(&app)?;
+    ensure_layout(&root)?;
     let snapshots = collect_snapshots(&root)?;
     let automatic: Vec<_> = snapshots
         .iter()
         .filter(|snapshot| snapshot.source == "automatic")
         .collect();
-    let integrity: String = connection
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .map_err(|error| error.to_string())?;
+    let mut enabled = true;
+    let mut integrity = "error".to_string();
+    if let Ok((_, connection)) = open_workspace_database(&app) {
+        enabled = read_setting(&connection, "backup.auto_enabled")?
+            .unwrap_or_else(|| "true".to_string())
+            != "false";
+        integrity = connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap_or_else(|_| "error".to_string());
+    }
     Ok(BackupSafetyStatus {
         enabled,
         last_backup_at: automatic.iter().map(|snapshot| snapshot.created_at).max(),
@@ -1669,7 +1787,8 @@ fn set_auto_backup_enabled<R: Runtime>(
 fn list_workspace_snapshots<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Vec<WorkspaceSnapshot>, String> {
-    let (root, _) = open_workspace_database(&app)?;
+    let root = workspace_root(&app)?;
+    ensure_layout(&root)?;
     collect_snapshots(&root)
 }
 
@@ -1740,8 +1859,19 @@ fn restore_workspace_snapshot<R: Runtime>(
 ) -> Result<String, String> {
     let root = workspace_root(&app)?;
     let target = validate_workspace_db_path(&root, &path)?;
-    let bytes = fs::read(target).map_err(|error| error.to_string())?;
-    restore_workspace_backup_bytes(&root, bytes)
+    let bytes = fs::read(&target).map_err(|error| error.to_string())?;
+    let restored = restore_workspace_backup_bytes(&root, bytes)?;
+    let companion = target.with_file_name(format!(
+        "{}-files",
+        target
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("snapshot")
+    ));
+    if companion.is_dir() {
+        copy_directory_contents(&companion, Path::new(&restored))?;
+    }
+    Ok(restored)
 }
 
 #[tauri::command]
@@ -3024,10 +3154,20 @@ fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(), Str
         (Some(start), None) => Some(start + delta),
         _ => None,
     };
+    let active_existing: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE recurring_parent_id = ?1 AND status NOT IN ('done', 'cancelled'))",
+            params![task_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if active_existing {
+        return Ok(());
+    }
     let timestamp = now_unix();
     connection
         .execute(
-            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, recurrence, depends_on, custom_fields, needs_triage, created_at, updated_at, due_date, start_date) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?10, ?11, ?12)",
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, needs_triage, created_at, updated_at, due_date, start_date) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?11, ?12, ?13)",
             params![
                 task.title,
                 task.description,
@@ -3038,6 +3178,7 @@ fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(), Str
                 task.recurrence,
                 task.depends_on,
                 task.custom_fields,
+                task_id,
                 timestamp,
                 next_due,
                 next_start
@@ -3155,14 +3296,8 @@ fn restore_task_state<R: Runtime>(
         if let Some(done_at) = previous.completed_at {
             connection
                 .execute(
-                    "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE id <> ?2 AND title = ?3 AND recurrence = ?4 AND status = 'todo' AND created_at >= ?5 AND updated_at = created_at",
-                    params![
-                        now_unix(),
-                        task_id,
-                        previous.title,
-                        previous.recurrence,
-                        done_at.saturating_sub(2)
-                    ],
+                    "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE recurring_parent_id = ?2 AND status = 'todo' AND created_at >= ?3 AND updated_at = created_at",
+                    params![now_unix(), task_id, done_at.saturating_sub(2)],
                 )
                 .map_err(|error| error.to_string())?;
         }
