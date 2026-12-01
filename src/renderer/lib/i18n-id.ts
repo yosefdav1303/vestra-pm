@@ -1312,6 +1312,8 @@ export const ID: Record<string, string> = {
   "Import notes or a Notion Markdown export.":
     "Import notes atau export Markdown Notion.",
   "Integrity:": "Integritas:",
+  "Attachments:": "Lampiran:",
+  "Missing attachments:": "Lampiran hilang:",
   "JSON export created: {0}": "Export JSON dibuat: {0}",
   "JSON workspace": "Workspace JSON",
   "Last automatic backup": "Backup otomatis terakhir",

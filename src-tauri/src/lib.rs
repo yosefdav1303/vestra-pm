@@ -254,6 +254,8 @@ pub struct WorkspaceSnapshot {
     pub size_bytes: i64,
     pub note_count: i64,
     pub task_count: i64,
+    pub copied_attachments: i64,
+    pub missing_attachments: i64,
     pub integrity: String,
 }
 
@@ -1517,6 +1519,62 @@ fn snapshot_created_at(path: &Path) -> i64 {
         .unwrap_or_default()
 }
 
+fn snapshot_companion_path(path: &Path) -> PathBuf {
+    path.with_file_name(format!(
+        "{}-files",
+        path.file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("snapshot")
+    ))
+}
+
+fn snapshot_manifest_path(path: &Path) -> PathBuf {
+    path.with_file_name(format!(
+        "{}-files.json",
+        path.file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("snapshot")
+    ))
+}
+
+fn count_files(path: &Path) -> i64 {
+    if path.is_file() {
+        return 1;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| count_files(&entry.path()))
+        .sum()
+}
+
+fn attachment_counts(path: &Path, file_asset_count: i64) -> (i64, i64) {
+    if let Ok(raw) = fs::read_to_string(snapshot_manifest_path(path)) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let copied = value
+                .get("copied")
+                .and_then(|items| items.as_array())
+                .map(|items| items.len() as i64)
+                .unwrap_or(0);
+            let missing = value
+                .get("missing")
+                .and_then(|items| items.as_array())
+                .map(|items| items.len() as i64)
+                .unwrap_or(0);
+            return (copied, missing);
+        }
+    }
+    let copied = count_files(&snapshot_companion_path(path));
+    let missing = if copied >= file_asset_count {
+        0
+    } else {
+        file_asset_count - copied
+    };
+    (copied, missing)
+}
+
 fn inspect_snapshot(path: &Path, source: &str) -> Option<WorkspaceSnapshot> {
     if path.extension().and_then(|value| value.to_str()) != Some("db") {
         return None;
@@ -1541,6 +1599,10 @@ fn inspect_snapshot(path: &Path, source: &str) -> Option<WorkspaceSnapshot> {
     let task_count: i64 = connection
         .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
         .unwrap_or(0);
+    let file_asset_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM file_assets", [], |row| row.get(0))
+        .unwrap_or(0);
+    let (copied_attachments, missing_attachments) = attachment_counts(path, file_asset_count);
     let size_bytes = fs::metadata(path)
         .map(|metadata| metadata.len() as i64)
         .unwrap_or(0);
@@ -1556,6 +1618,8 @@ fn inspect_snapshot(path: &Path, source: &str) -> Option<WorkspaceSnapshot> {
         size_bytes,
         note_count,
         task_count,
+        copied_attachments,
+        missing_attachments,
         integrity,
     })
 }
@@ -1582,7 +1646,19 @@ fn collect_snapshots(root: &Path) -> Result<Vec<WorkspaceSnapshot>, String> {
     Ok(snapshots)
 }
 
-fn workspace_fingerprint(root: &Path) -> Result<String, String> {
+fn checked_relative_path(relative_path: &str) -> Result<PathBuf, String> {
+    let relative = Path::new(relative_path);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err("File path is outside the workspace".to_string());
+    }
+    Ok(relative.to_path_buf())
+}
+
+fn workspace_fingerprint(root: &Path, connection: &Connection) -> Result<String, String> {
     let database = database_path(root);
     let wal = database.with_extension("db-wal");
     let mut combined = String::new();
@@ -1590,6 +1666,35 @@ fn workspace_fingerprint(root: &Path) -> Result<String, String> {
         if path.is_file() {
             combined.push_str(&sha256_file(&path)?);
             combined.push(':');
+        }
+    }
+    // Attachment ikut menentukan apakah workspace berubah. Metadata dipakai
+    // supaya tick berkala tidak membaca ulang semua file besar; mtime+size
+    // berubah pada edit file normal.
+    let mut statement = connection
+        .prepare("SELECT relative_path FROM file_assets ORDER BY relative_path")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let relative_path = row.map_err(|error| error.to_string())?;
+        combined.push_str(&relative_path);
+        combined.push('=');
+        let metadata = checked_relative_path(&relative_path)
+            .ok()
+            .map(|relative| root.join(relative))
+            .and_then(|path| fs::metadata(path).ok());
+        if let Some(metadata) = metadata {
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0);
+            combined.push_str(&format!("{}:{};", metadata.len(), modified));
+        } else {
+            combined.push_str("missing;");
         }
     }
     let mut hasher = Sha256::new();
@@ -1625,59 +1730,114 @@ fn copy_snapshot_attachments(
     connection: &Connection,
     root: &Path,
     companion: &Path,
+    manifest: &Path,
 ) -> Result<(), String> {
+    fs::create_dir_all(companion).map_err(|error| error.to_string())?;
     let mut statement = connection
-        .prepare("SELECT relative_path FROM file_assets")
+        .prepare("SELECT relative_path FROM file_assets ORDER BY relative_path")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?;
+    let mut copied = Vec::new();
+    let mut missing = Vec::new();
     for row in rows {
         let relative_path = row.map_err(|error| error.to_string())?;
-        let source = file_asset_path(root, &relative_path)?;
-        if !source.is_file() {
-            continue;
+        let result = (|| -> Result<u64, String> {
+            let relative = checked_relative_path(&relative_path)?;
+            let source = file_asset_path(root, &relative_path)?;
+            if !source.is_file() {
+                return Err("file is missing".to_string());
+            }
+            let target = companion.join(&relative);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            fs::copy(&source, &target).map_err(|error| error.to_string())?;
+            Ok(fs::metadata(&target)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0))
+        })();
+        match result {
+            Ok(size) => copied.push(serde_json::json!({
+                "path": relative_path,
+                "size": size,
+            })),
+            Err(error) => missing.push(serde_json::json!({
+                "path": relative_path,
+                "error": error,
+            })),
         }
-        let relative = Path::new(&relative_path);
-        if relative.is_absolute()
-            || relative
-                .components()
-                .any(|component| matches!(component, Component::ParentDir))
-        {
-            return Err("File path is outside the workspace".to_string());
-        }
-        let target = companion.join(relative);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        fs::copy(&source, &target).map_err(|error| error.to_string())?;
     }
+    let payload = serde_json::json!({
+        "format": "vestra-snapshot-files-v1",
+        "copied": copied,
+        "missing": missing,
+    });
+    fs::write(
+        manifest,
+        serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
     Ok(())
 }
 
 fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let (root, source) = open_workspace_database(app)?;
-    let fingerprint = workspace_fingerprint(&root)?;
+    let fingerprint = workspace_fingerprint(&root, &source)?;
     let directory = backup_directory(&root);
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let base_name = format!("snapshot-{}", now_unix());
-    let mut target_path = directory.join(format!("{base_name}.db"));
-    let mut suffix = 1;
-    while target_path.exists() {
-        target_path = directory.join(format!("{base_name}-{suffix}.db"));
+    let mut suffix = 0;
+    let (target_path, temp_path, companion, staging_companion, manifest, staging_manifest) = loop {
+        let stem = if suffix == 0 {
+            base_name.clone()
+        } else {
+            format!("{base_name}-{suffix}")
+        };
+        let target = directory.join(format!("{stem}.db"));
+        let temp = directory.join(format!("{stem}.tmp"));
+        let companion = directory.join(format!("{stem}-files"));
+        let staging_companion = directory.join(format!("{stem}-files-incomplete"));
+        let manifest = directory.join(format!("{stem}-files.json"));
+        let staging_manifest = directory.join(format!("{stem}-files-incomplete.json"));
+        if !target.exists()
+            && !temp.exists()
+            && !companion.exists()
+            && !staging_companion.exists()
+            && !manifest.exists()
+            && !staging_manifest.exists()
+        {
+            break (
+                target,
+                temp,
+                companion,
+                staging_companion,
+                manifest,
+                staging_manifest,
+            );
+        }
         suffix += 1;
-    }
-    write_database_backup(&source, &target_path)?;
-    let companion = directory.join(format!(
-        "{}-files",
-        target_path
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or("snapshot")
-    ));
-    if let Err(error) = copy_snapshot_attachments(&source, &root, &companion) {
-        let _ = fs::remove_file(&target_path);
-        let _ = fs::remove_dir_all(&companion);
+    };
+    let cleanup_incomplete = |include_final: bool| {
+        let _ = fs::remove_file(&temp_path);
+        let _ = fs::remove_file(&staging_manifest);
+        let _ = fs::remove_dir_all(&staging_companion);
+        if include_final {
+            let _ = fs::remove_file(&target_path);
+            let _ = fs::remove_file(&manifest);
+            let _ = fs::remove_dir_all(&companion);
+        }
+    };
+    if let Err(error) = write_database_backup(&source, &temp_path)
+        .and_then(|_| {
+            copy_snapshot_attachments(&source, &root, &staging_companion, &staging_manifest)
+        })
+        .and_then(|_| fs::rename(&staging_companion, &companion).map_err(|error| error.to_string()))
+        .and_then(|_| fs::rename(&staging_manifest, &manifest).map_err(|error| error.to_string()))
+        .and_then(|_| fs::rename(&temp_path, &target_path).map_err(|error| error.to_string()))
+    {
+        cleanup_incomplete(true);
         return Err(error);
     }
     fs::write(backup_state_path(&root), fingerprint).map_err(|error| error.to_string())?;
@@ -1692,15 +1852,9 @@ fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, S
     for (index, snapshot) in automatic.into_iter().enumerate() {
         if index >= 42 || (index >= 5 && snapshot.created_at < cutoff) {
             let snapshot_path = Path::new(&snapshot.path);
-            let companion = snapshot_path.with_file_name(format!(
-                "{}-files",
-                snapshot_path
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or("snapshot")
-            ));
             let _ = fs::remove_file(snapshot_path);
-            let _ = fs::remove_dir_all(companion);
+            let _ = fs::remove_file(snapshot_manifest_path(snapshot_path));
+            let _ = fs::remove_dir_all(snapshot_companion_path(snapshot_path));
         }
     }
     Ok(target_path.display().to_string())
@@ -1723,10 +1877,11 @@ fn auto_backup_tick_impl<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String>
     if now_unix() - latest < 15 * 60 {
         return Ok(false);
     }
-    let fingerprint = workspace_fingerprint(&root)?;
-    if fs::read_to_string(backup_state_path(&root))
-        .map(|saved| saved == fingerprint)
-        .unwrap_or(false)
+    let fingerprint = workspace_fingerprint(&root, &connection)?;
+    if latest > 0
+        && fs::read_to_string(backup_state_path(&root))
+            .map(|saved| saved == fingerprint)
+            .unwrap_or(false)
     {
         return Ok(false);
     }
@@ -1865,13 +2020,7 @@ fn restore_workspace_snapshot<R: Runtime>(
     let target = validate_workspace_db_path(&root, &path)?;
     let bytes = fs::read(&target).map_err(|error| error.to_string())?;
     let restored = restore_workspace_backup_bytes(&root, bytes)?;
-    let companion = target.with_file_name(format!(
-        "{}-files",
-        target
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or("snapshot")
-    ));
+    let companion = snapshot_companion_path(&target);
     if companion.is_dir() {
         copy_directory_contents(&companion, Path::new(&restored))?;
     }

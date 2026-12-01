@@ -1232,3 +1232,95 @@ fn recurring_monthly_mempertahankan_tanggal_dengan_clamp() {
         .unwrap();
     assert_eq!(clone["due_date"], json!(feb_28_1970));
 }
+
+#[test]
+fn backup_tetap_berhasil_saat_attachment_hilang_dan_menandainya() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "hilang.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    fs::remove_file(harness.root.join("Files/hilang.txt")).unwrap();
+
+    let snapshot = harness.ok("backup_workspace_now", json!({}));
+    assert!(Path::new(snapshot.as_str().unwrap()).exists());
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    let first = &snapshots.as_array().unwrap()[0];
+    assert_eq!(first["missing_attachments"], json!(1));
+    assert_eq!(first["copied_attachments"], json!(0));
+}
+
+#[test]
+fn edit_attachment_memicu_auto_backup_meski_database_tidak_berubah() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "edit.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    let snapshot = fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().and_then(|value| value.to_str()) == Some("db"))
+        .unwrap();
+    fs::rename(&snapshot, backup_dir.join("snapshot-1.db")).unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(harness.root.join("Files/edit.txt"))
+        .unwrap()
+        .write_all(b"!")
+        .unwrap();
+
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+}
+
+#[test]
+fn snapshot_yang_dihapus_memaksa_auto_backup_baru() {
+    let harness = Harness::new();
+    harness.ok(
+        "create_note",
+        json!({ "title": "Restore", "folder": "Work", "tags": "", "body": "v1", "parentId": null, "projectId": null }),
+    );
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+    let backup_dir = harness.root.join(".vestra/backups");
+    for entry in fs::read_dir(&backup_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|value| value.to_str()) == Some("db") {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+}
+
+#[test]
+fn snapshot_incomplete_berextension_tmp_tidak_terlihat() {
+    let harness = Harness::new();
+    let snapshot = harness.ok("backup_workspace_now", json!({}));
+    let snapshot = snapshot.as_str().unwrap();
+    let backup_dir = harness.root.join(".vestra/backups");
+    fs::copy(snapshot, backup_dir.join("unfinished.tmp")).unwrap();
+
+    let before = harness.ok("list_workspace_snapshots", json!({}));
+    let count = before
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["name"].as_str().unwrap().ends_with(".tmp"))
+        .count();
+    assert_eq!(count, 0);
+}

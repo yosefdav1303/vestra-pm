@@ -37,15 +37,29 @@ const workspaceSnapshotSchema = z
     size_bytes: z.number().int(),
     note_count: z.number().int(),
     task_count: z.number().int(),
+    copied_attachments: z.number().int().default(0),
+    missing_attachments: z.number().int().default(0),
     integrity: z.string(),
   })
-  .transform(({ created_at, size_bytes, note_count, task_count, ...rest }) => ({
-    ...rest,
-    createdAt: created_at,
-    sizeBytes: size_bytes,
-    noteCount: note_count,
-    taskCount: task_count,
-  }));
+  .transform(
+    ({
+      created_at,
+      size_bytes,
+      note_count,
+      task_count,
+      copied_attachments,
+      missing_attachments,
+      ...rest
+    }) => ({
+      ...rest,
+      createdAt: created_at,
+      sizeBytes: size_bytes,
+      noteCount: note_count,
+      taskCount: task_count,
+      copiedAttachments: copied_attachments,
+      missingAttachments: missing_attachments,
+    }),
+  );
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshotSchema>;
 
 export function bootstrapWorkspace(): Promise<WorkspaceStatus> {

@@ -1241,7 +1241,11 @@ export function SettingsPage() {
                               <span className="note">
                                 {t("Source:")} {snapshot.source} ·{" "}
                                 {t("Integrity:")} {snapshot.integrity} ·{" "}
-                                {snapshot.path}
+                                {t("Attachments:")} {snapshot.copiedAttachments}
+                                {snapshot.missingAttachments > 0
+                                  ? ` · ${t("Missing attachments:")} ${snapshot.missingAttachments}`
+                                  : ""}{" "}
+                                · {snapshot.path}
                               </span>
                             ) : null}
                           </div>
