@@ -29,6 +29,7 @@ import {
   buildContext,
   buildWebContext,
   callProvider,
+  isWorkspaceQuery,
   keywords,
   localAnswer,
   localWebAnswer,
@@ -263,7 +264,10 @@ export function AssistantPage() {
       const useWebSearch =
         detected?.skill !== "paraphrase" && wantsWebSearch(trimmed);
       const hits =
-        detected?.skill === "paraphrase" ? [] : await collectHits(subject);
+        detected?.skill === "paraphrase" ||
+        (useWebSearch && !isWorkspaceQuery(trimmed))
+          ? []
+          : await collectHits(subject);
       const webSources = useWebSearch ? await webSearch(trimmed) : [];
       const skillRequest = detected
         ? skillTask(detected.skill, detected.rest, hits)

@@ -124,6 +124,13 @@ export function wantsWebSearch(question: string): boolean {
   );
 }
 
+/** Pertanyaan yang menyebut sumber workspace secara eksplisit. */
+export function isWorkspaceQuery(question: string): boolean {
+  return /\b(task|tasks|tugas|project|projects|proyek|note|notes|catatan|page|pages|halaman|file|files|berkas|dokumen|sprint|backlog|inbox|workspace|meja kerja)\b/i.test(
+    question,
+  );
+}
+
 export function buildWebContext(results: WebResult[]): string {
   return results
     .slice(0, 5)
