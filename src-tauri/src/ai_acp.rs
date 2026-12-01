@@ -190,6 +190,10 @@ pub(crate) fn adopt(_child: &Child) {}
 /// Login yang sedang berjalan per penyedia, dengan tanda batalnya.
 static LOGINS: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
 
+pub fn finish_sign_in() {
+    SIGN_IN_DONE.store(true, Ordering::SeqCst);
+}
+
 pub fn signing_in(provider: &str) -> bool {
     LOGINS
         .lock()
@@ -573,14 +577,27 @@ fn elicitation_reply(action: &str) -> Value {
 /// Saat login, agen mengirim URL OAuth lewat elicitation dan menunggu jawaban
 /// client. Buka URL itu di browser default lalu terima; menolak atau membalas
 /// error membuat agen mematikan server callback 127.0.0.1 sebelum login selesai.
+static SIGN_IN_DONE: AtomicBool = AtomicBool::new(false);
+
+/// Seperti Troupe: URL dibuka dulu, lalu pengguna menekan Done setelah login
+/// browser selesai. Menerima lebih awal membuat agen menganggap OAuth selesai
+/// sebelum callback 127.0.0.1 sempat diproses.
 fn sign_in_elicitation_reply(params: &Value) -> Value {
     let Some(url) = elicitation_url(params) else {
         return elicitation_reply("cancel");
     };
-    match crate::integrations::open_external_system(url) {
-        Ok(()) => elicitation_reply("accept"),
-        Err(_) => elicitation_reply("cancel"),
+    if crate::integrations::open_external_system(url).is_err() {
+        return elicitation_reply("cancel");
     }
+    let deadline = Instant::now() + Duration::from_secs(270);
+    while !SIGN_IN_DONE.load(Ordering::SeqCst) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    elicitation_reply(if SIGN_IN_DONE.swap(false, Ordering::SeqCst) {
+        "accept"
+    } else {
+        "cancel"
+    })
 }
 
 pub(crate) struct Client {

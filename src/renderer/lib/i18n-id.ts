@@ -60,7 +60,6 @@ export const ID: Record<string, string> = {
   "Save note": "Simpan note",
   "What needs to move forward?": "Apa yang perlu maju?",
   Priority: "Prioritas",
-  "No project": "Tanpa project",
   "Add a task, press Enter…": "Tulis task, lalu Enter…",
   "Drop tasks here": "Seret task ke sini",
   "Move to": "Pindah ke",
@@ -298,8 +297,13 @@ export const ID: Record<string, string> = {
     "Buka hasilnya untuk angka terkini yang tepat. Hubungkan provider AI bila ingin hasilnya diringkas.",
   "Open a result from Answer sources for the exact current figure. Connect an AI provider if you want these results summarized.":
     "Buka hasil dari Sumber jawaban untuk angka terkini yang tepat. Hubungkan provider AI bila ingin hasilnya diringkas.",
-  Web: "Web",
-  "Open source": "Buka sumber",
+  Creator: "Pembuat",
+  "Done signing in": "Selesai sign in",
+  "Entire note copied": "Seluruh note tersalin",
+  "Copy entire note": "Salin seluruh note",
+  "The note could not be copied": "Note tidak bisa disalin",
+  "No project": "Tanpa project",
+  "Unknown project": "Project tidak dikenal",
   "Answer sources": "Sumber jawaban",
   "Answer sources ·": "Sumber jawaban ·",
   "Sources show up after an answer.": "Sumber tampil setelah ada jawaban.",
@@ -639,8 +643,7 @@ export const ID: Record<string, string> = {
   "Choose file": "Pilih file",
   "Only used by Assistant. The API key lives in this session's memory and is never written to SQLite or localStorage.":
     "Hanya dipakai Assistant. API key hidup di memori sesi ini dan tidak pernah ditulis ke SQLite atau localStorage.",
-  "Gone when the app closes": "Hilang saat aplikasi ditutup",
-  "Kept in memory only": "Hanya disimpan di memori",
+  "Saved securely": "Tersimpan aman",
   "Save provider": "Simpan provider",
   "Vestra PM, a local workspace for notes and work.":
     "Vestra PM, workspace lokal untuk catatan dan pekerjaan.",
@@ -1120,8 +1123,8 @@ export const ID: Record<string, string> = {
   "Only used by Assistant. Use a subscription through the provider's own app, or an API key.":
     "Hanya dipakai Assistant. Pakai langganan lewat program resmi penyedia, atau API key.",
   "Other provider": "Penyedia lain",
-  "For Ollama or a custom URL. This API key lives in this session's memory only.":
-    "Untuk Ollama atau URL sendiri. API key ini hanya ada di memori sesi ini.",
+  "For Ollama or a custom URL. This API key is stored in this computer's credential store.":
+    "Untuk Ollama atau URL sendiri. API key ini disimpan di penyimpanan kredensial komputer ini.",
   "API key saved": "API key tersimpan",
   "Used by Assistant": "Dipakai Assistant",
   Subscription: "Langganan",

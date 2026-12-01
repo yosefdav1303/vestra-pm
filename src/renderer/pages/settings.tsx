@@ -23,6 +23,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { AiConnections } from "@/renderer/components/app/ai-connections";
+import { aiCustomKey, aiCustomSaveKey } from "@/renderer/lib/ipc/ai";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useProviderSettings,
@@ -305,6 +306,21 @@ export function SettingsPage() {
   useEffect(() => {
     if (provider.data) setForm(provider.data);
   }, [provider.data]);
+
+  useEffect(() => {
+    aiCustomKey().then((key) => {
+      if (key) setApiKey(key);
+    }).catch(() => undefined);
+  }, [setApiKey]);
+
+  const saveProvider = async () => {
+    try {
+      if (apiKey.trim()) await aiCustomSaveKey(apiKey);
+      save.mutate(form);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  };
 
   const changeKind = (kind: ProviderSettings["kind"]) => {
     setForm({ kind, ...providerPresets[kind] });
@@ -940,7 +956,7 @@ export function SettingsPage() {
               </h2>
               <p className="mut" style={{ margin: "0 0 10px" }}>
                 {t(
-                  "For Ollama or a custom URL. This API key lives in this session's memory only.",
+                  "For Ollama or a custom URL. This API key is stored in this computer's credential store.",
                 )}
               </p>
               <SetRow title="Provider">
@@ -995,7 +1011,7 @@ export function SettingsPage() {
               </SetRow>
               <SetRow
                 title={`API key${form.kind === "ollama" ? t(" (optional)") : ""}`}
-                note={t("Gone when the app closes")}
+                note={t("Saved in this computer's credential store.")}
               >
                 <input
                   className="set-inp"
@@ -1003,7 +1019,7 @@ export function SettingsPage() {
                   type="password"
                   value={apiKey}
                   onChange={(event) => setApiKey(event.target.value)}
-                  placeholder={t("Kept in memory only")}
+                  placeholder={t("Saved securely")}
                   autoComplete="off"
                 />
               </SetRow>
@@ -1014,7 +1030,7 @@ export function SettingsPage() {
                   disabled={
                     save.isPending || !form.model.trim() || !form.url.trim()
                   }
-                  onClick={() => save.mutate(form)}
+                  onClick={() => void saveProvider()}
                 >
                   {save.isPending ? t("Saving…") : t("Save provider")}
                 </button>
@@ -1133,6 +1149,9 @@ export function SettingsPage() {
               </p>
               <SetRow title={t("Interface")}>
                 <span className="mut">React 18 · TypeScript · Tailwind v4</span>
+              </SetRow>
+              <SetRow title={t("Creator")}>
+                <span className="mut">Yosef David</span>
               </SetRow>
               <SetRow title="Backend">
                 <span className="mut">Tauri 2 · Rust · SQLite</span>

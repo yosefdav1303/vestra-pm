@@ -12,6 +12,7 @@ import {
   aiCancelLogin,
   aiConnections,
   aiDeleteKey,
+  aiFinishSignIn,
   aiInstall,
   aiLogin,
   aiSaveKey,
@@ -192,18 +193,31 @@ function Card({
           >
             {t("Use")}
           </button>
+        ) : signingIn ? (
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn sm p"
+              onClick={() => void aiFinishSignIn()}
+            >
+              {t("Done signing in")}
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => void aiCancelLogin(connection.id).then(refresh)}
+            >
+              {t("Cancel")}
+            </button>
+          </div>
         ) : (
           <button
             type="button"
             className="btn sm"
-            disabled={!signingIn && status.isLoading}
-            onClick={() =>
-              signingIn
-                ? void aiCancelLogin(connection.id).then(refresh)
-                : login.mutate()
-            }
+            disabled={status.isLoading}
+            onClick={() => login.mutate()}
           >
-            {signingIn ? t("Cancel") : t("Sign in")}
+            {t("Sign in")}
           </button>
         )}
       </div>
