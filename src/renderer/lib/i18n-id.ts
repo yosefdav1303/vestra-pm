@@ -1115,6 +1115,8 @@ export const ID: Record<string, string> = {
   "Installing… this can take several minutes.":
     "Memasang… bisa beberapa menit.",
   "Downloading… {0}% of {1}": "Mengunduh… {0}% dari {1}",
+  "Loading image…": "Memuat gambar…",
+  "Image not found: {0}": "Gambar tidak ditemukan: {0}",
   "Notch size": "Ukuran Notch",
   "Make the notch smaller or larger. Applies immediately.":
     "Kecilkan atau besarkan Notch. Langsung berlaku.",

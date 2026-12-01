@@ -11,7 +11,9 @@ export type BlockType =
   | "code"
   | "divider"
   /** Satu baris tabel Markdown: `| a | b |`. Baris berurutan = satu tabel. */
-  | "table";
+  | "table"
+  /** Gambar yang disimpan di Files: `![nama](vestra-file:12)`. */
+  | "image";
 
 export interface Block {
   type: BlockType;
@@ -29,7 +31,7 @@ export function isListType(type: BlockType): boolean {
 }
 
 const PREFIX: Record<
-  Exclude<BlockType, "text" | "divider" | "table">,
+  Exclude<BlockType, "text" | "divider" | "table" | "image">,
   string
 > = {
   h1: "# ",
@@ -44,8 +46,23 @@ const PREFIX: Record<
   code: "``` ",
 };
 
+const IMAGE_LINE = /^!\[([^\]\n]*)\]\(vestra-file:(\d+)\)$/;
+
+export function imageLine(name: string, fileId: number): string {
+  return `![${name.replace(/[[\]\n]/g, " ")}](vestra-file:${fileId})`;
+}
+
+/** Nama dan id file dari blok gambar. */
+export function imageRef(
+  text: string,
+): { name: string; fileId: number } | null {
+  const match = IMAGE_LINE.exec(text.trim());
+  return match ? { name: match[1], fileId: Number(match[2]) } : null;
+}
+
 export function lineFor(block: Block): string {
-  if (block.type === "text" || block.type === "table") return block.text;
+  if (block.type === "text" || block.type === "table" || block.type === "image")
+    return block.text;
   if (block.type === "divider") return "---";
   const pad = isListType(block.type) ? "  ".repeat(block.indent ?? 0) : "";
   if (block.type === "todo") {
@@ -91,6 +108,7 @@ export function serializeBlocks(blocks: Block[]): string {
 export function parseLine(rawLine: string): Block {
   const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
   if (/^-{3,}\s*$/.test(line)) return { type: "divider", text: "" };
+  if (IMAGE_LINE.test(line.trim())) return { type: "image", text: line.trim() };
   if (/^\s*\|.*\|\s*$/.test(line) && line.trim().length > 1) {
     return { type: "table", text: tableRow(tableCells(line)) };
   }

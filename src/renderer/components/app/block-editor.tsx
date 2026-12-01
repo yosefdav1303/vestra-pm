@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   Check,
   Code2,
@@ -19,12 +20,22 @@ import {
   Type,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { toast } from "sonner";
 import {
   type Block,
   type BlockType,
   detectLanguage,
   detectShortcut,
+  imageLine,
+  imageRef,
   isListType,
   isTableSeparator,
   MAX_INDENT,
@@ -38,6 +49,7 @@ import {
   tableRow,
 } from "@/renderer/lib/blocks";
 import { t } from "@/renderer/lib/i18n";
+import { importFile, previewFileAsset } from "@/renderer/lib/ipc/files";
 import { cn } from "@/renderer/lib/utils";
 
 interface BlockEditorProps {
@@ -61,6 +73,7 @@ const textSize: Record<BlockType, string> = {
   code: "be-t be-mono",
   text: "be-t",
   divider: "be-t",
+  image: "be-t",
   table: "be-t",
 };
 
@@ -172,6 +185,35 @@ const TURN_INTO_TYPES: BlockType[] = [
   "code",
   "divider",
 ];
+
+function NoteImage({ fileId, name }: { fileId: number; name: string }) {
+  const preview = useQuery({
+    queryKey: ["note-image", fileId],
+    queryFn: () => previewFileAsset(fileId),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  if (preview.data?.dataUrl) {
+    return (
+      <img
+        src={preview.data.dataUrl}
+        alt={name}
+        title={name}
+        draggable={false}
+        className="be-img"
+      />
+    );
+  }
+  return (
+    <span className="be-img-missing">
+      {preview.isLoading
+        ? t("Loading image…")
+        : preview.isError
+          ? t("Image not found: {0}", name)
+          : preview.data?.message || t("Image not found: {0}", name)}
+    </span>
+  );
+}
 
 /** Bahasa ditebak dari seluruh rangkaian baris kode yang berurutan. */
 function codeLanguage(blocks: Block[], start: number): string {
@@ -447,6 +489,40 @@ export function BlockEditor({
     if (pastRef.current.length > 100) pastRef.current.shift();
     futureRef.current = [];
     onChange(serialized);
+  };
+
+  // Gambar dari clipboard disimpan ke Files, lalu note menyimpan rujukannya.
+  // Tempelan yang juga membawa teks (mis. dari Excel) tetap diperlakukan teks.
+  const pasteImage = (event: ClipboardEvent) => {
+    const data = event.clipboardData;
+    if (data.getData("text/plain")) return;
+    const file = Array.from(data.files).find((item) =>
+      item.type.startsWith("image/"),
+    );
+    if (!file) return;
+    event.preventDefault();
+    const at = editingRef.current;
+    if (at !== null) flushEdit(at);
+    const extension = file.type.split("/")[1]?.split("+")[0] || "png";
+    const name =
+      file.name && file.name !== "image.png"
+        ? file.name
+        : `pasted-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${extension}`;
+    importFile(new File([file], name, { type: file.type }), "Notes")
+      .then((asset) => {
+        const next = [...committedRef.current];
+        const index = Math.min(at ?? next.length - 1, next.length - 1);
+        const block: Block = { type: "image", text: imageLine(name, asset.id) };
+        // Blok teks kosong yang sedang disunting digantikan gambarnya.
+        const empty =
+          next[index]?.type === "text" && next[index].text.trim() === "";
+        next.splice(empty ? index : index + 1, empty ? 1 : 0, block);
+        const after = (empty ? index : index + 1) + 1;
+        if (!next[after]) next.push({ type: "text", text: "" });
+        commit(next);
+        setEditing(null);
+      })
+      .catch((error) => toast.error(String(error)));
   };
 
   const undo = () => {
@@ -774,6 +850,7 @@ export function BlockEditor({
   return (
     <div
       ref={containerRef}
+      onPaste={pasteImage}
       className={cn(
         "rounded-md border border-input bg-transparent px-3 py-2",
         className,
@@ -782,6 +859,7 @@ export function BlockEditor({
       {blocks.map((block, index) => {
         const isEditing = editing === index;
         const isDivider = block.type === "divider";
+        const image = block.type === "image" ? imageRef(block.text) : null;
         return (
           // biome-ignore lint/a11y/noStaticElementInteractions: drop target drag reorder
           <div
@@ -907,6 +985,8 @@ export function BlockEditor({
 
             {block.type === "table" ? (
               <TableRowEditor blocks={blocks} index={index} onChange={commit} />
+            ) : image ? (
+              <NoteImage fileId={image.fileId} name={image.name} />
             ) : isDivider ? (
               // Divider tidak punya teks — tidak masuk mode edit (input akan
               // membuang ketikan karena lineFor tidak menyimpan teks divider).
@@ -1056,7 +1136,11 @@ export function BlockEditor({
                     ) {
                       const step = event.key === "ArrowUp" ? -1 : 1;
                       let target = index + step;
-                      while (blocks[target]?.type === "divider") target += step;
+                      while (
+                        blocks[target]?.type === "divider" ||
+                        blocks[target]?.type === "image"
+                      )
+                        target += step;
                       if (!blocks[target]) return;
                       event.preventDefault();
                       const column =
