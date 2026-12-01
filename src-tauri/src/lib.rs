@@ -10,7 +10,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::PhysicalPosition;
 use tauri::{AppHandle, Manager, Runtime};
 
+mod ai;
+mod ai_acp;
+mod ai_usage;
 mod autostart;
+mod docx;
 mod integrations;
 mod system;
 mod updater;
@@ -2941,10 +2945,21 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         reveal_file_asset,
         open_workspace_folder,
         export_workspace_backup,
+        docx::export_docx,
+        docx::export_image,
         export_workspace_copy,
         move_workspace,
         check_workspace_integrity,
         restore_workspace_backup,
+        ai::ai_connections,
+        ai::ai_save_key,
+        ai::ai_delete_key,
+        ai::ai_ask,
+        ai::ai_install,
+        ai::ai_login,
+        ai::ai_cancel_login,
+        ai::ai_status,
+        ai::ai_usage,
         get_provider_settings,
         save_provider_settings,
         search_workspace,

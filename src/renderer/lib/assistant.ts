@@ -1,4 +1,5 @@
 import { t } from "@/renderer/lib/i18n";
+import { type AiChoice, aiAsk } from "./ipc/ai";
 import type { ProviderSettings, SearchHit } from "./ipc/schemas";
 
 const SYSTEM_PROMPT =
@@ -69,17 +70,40 @@ export function buildContext(hits: SearchHit[]): string {
     .join("\n\n");
 }
 
+/** Bertanya lewat sambungan AI (langganan atau API key di backend). */
+export function askConnection(
+  choice: AiChoice,
+  question: string,
+  hits: SearchHit[],
+  task?: AiTask,
+): Promise<string> {
+  const { system, user } = task ?? chatTask(question, hits);
+  return aiAsk(choice, system, user);
+}
+
+/** Satu permintaan ke model: instruksi, isi, dan batas panjang jawaban. */
+export type AiTask = { system: string; user: string; maxTokens: number };
+
+function chatTask(question: string, hits: SearchHit[]): AiTask {
+  return {
+    system: SYSTEM_PROMPT,
+    user: `Workspace context:\n${buildContext(hits)}\n\nQuestion: ${question}`,
+    maxTokens: 700,
+  };
+}
+
 export async function callProvider(
   provider: ProviderSettings,
   apiKey: string,
   question: string,
   hits: SearchHit[],
+  task?: AiTask,
 ): Promise<string> {
   if (!providerReady(provider, apiKey)) {
     throw new Error(t("Set up a provider and API key in Settings first."));
   }
 
-  const context = buildContext(hits);
+  const { system, user, maxTokens } = task ?? chatTask(question, hits);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -90,12 +114,12 @@ export async function callProvider(
     headers["anthropic-version"] = "2023-06-01";
     body = {
       model: provider.model,
-      max_tokens: 700,
-      system: SYSTEM_PROMPT,
+      max_tokens: maxTokens,
+      system,
       messages: [
         {
           role: "user",
-          content: `Workspace context:\n${context}\n\nQuestion: ${question}`,
+          content: user,
         },
       ],
     };
@@ -106,22 +130,22 @@ export async function callProvider(
           role: "user",
           parts: [
             {
-              text: `${SYSTEM_PROMPT}\n\nWorkspace context:\n${context}\n\nQuestion: ${question}`,
+              text: `${system}\n\n${user}`,
             },
           ],
         },
       ],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 700 },
+      generationConfig: { temperature: 0.2, maxOutputTokens: maxTokens },
     };
   } else if (provider.kind === "ollama") {
     body = {
       model: provider.model,
       stream: false,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: system },
         {
           role: "user",
-          content: `Workspace context:\n${context}\n\nQuestion: ${question}`,
+          content: user,
         },
       ],
     };
@@ -131,10 +155,10 @@ export async function callProvider(
       model: provider.model,
       temperature: 0.2,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: system },
         {
           role: "user",
-          content: `Workspace context:\n${context}\n\nQuestion: ${question}`,
+          content: user,
         },
       ],
     };

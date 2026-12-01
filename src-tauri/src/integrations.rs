@@ -431,7 +431,11 @@ fn desktop_locked() -> bool {
 
     // DESKTOP_READOBJECTS
     let desktop = match unsafe {
-        OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_ACCESS_FLAGS(0x0001))
+        OpenInputDesktop(
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_ACCESS_FLAGS(0x0001),
+        )
     } {
         Ok(desktop) => desktop,
         // Desktop aman (layar kunci) tidak bisa dibuka proses biasa.

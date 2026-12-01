@@ -647,14 +647,17 @@ export function CalendarPage() {
             ),
           )}
         </div>
-        <div className="eyebrow" style={{ marginTop: 20 }}>
-          {t("Unscheduled ·")} {unscheduled.length}
+        <div className="cal-nodate">
+          <div className="eyebrow">
+            {t("Tasks without a due date ·")} {unscheduled.length}
+          </div>
+          <p className="note" style={{ margin: "4px 0 8px" }}>
+            {t(
+              "These are not due on the selected date. Drag one onto a date, or click it to make it due on {0}.",
+              selectedLabel,
+            )}
+          </p>
         </div>
-        <p className="note" style={{ margin: "4px 0 8px" }}>
-          {t(
-            "Drag onto a date to set a due date, or click to use the selected date.",
-          )}
-        </p>
         <div className="col cal-unsched">
           {unscheduled.map((task) => (
             <button

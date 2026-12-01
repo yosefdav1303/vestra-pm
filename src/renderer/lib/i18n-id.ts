@@ -597,6 +597,7 @@ export const ID: Record<string, string> = {
   "All data is stored locally in this folder.":
     "Semua data tersimpan lokal di folder ini.",
   "SQLite schema": "Skema SQLite",
+  "AI provider": "Penyedia AI",
   "AI provider saved": "Provider AI tersimpan",
   "Open folder": "Buka folder",
   "Open Exports": "Buka Exports",
@@ -1096,6 +1097,45 @@ export const ID: Record<string, string> = {
   "{0} open": "{0} terbuka",
   Planned: "Direncanakan",
   "On hold": "Ditunda",
+  "Only used by Assistant. Use a subscription through the provider's own app, or an API key.":
+    "Hanya dipakai Assistant. Pakai langganan lewat program resmi penyedia, atau API key.",
+  "Other provider": "Penyedia lain",
+  "For Ollama or a custom URL. This API key lives in this session's memory only.":
+    "Untuk Ollama atau URL sendiri. API key ini hanya ada di memori sesi ini.",
+  "API key saved": "API key tersimpan",
+  "Used by Assistant": "Dipakai Assistant",
+  Subscription: "Langganan",
+  "Saved in this computer's credential store.":
+    "Tersimpan di penyimpanan kredensial komputer ini.",
+  "Pay per use. Stored in this computer's credential store.":
+    "Bayar per pemakaian. Disimpan di penyimpanan kredensial komputer ini.",
+  "Get a key": "Ambil key",
+  "Not available for this computer. Use an API key.":
+    "Tidak tersedia untuk komputer ini. Pakai API key.",
+  "Installing… this can take several minutes.":
+    "Memasang… bisa beberapa menit.",
+  "Needs Node.js on this computer first.":
+    "Butuh Node.js di komputer ini dulu.",
+  "{0} is already on this computer. Connect it to use it here (about {1}).":
+    "{0} sudah ada di komputer ini. Sambungkan untuk memakainya di sini (sekitar {1}).",
+  "Found on this computer": "Ditemukan di komputer ini",
+  "Installs the official {0} agent (about {1}).":
+    "Memasang agen resmi {0} (sekitar {1}).",
+  "Finish signing in in your browser…": "Selesaikan login di browser…",
+  "Checking sign-in…": "Memeriksa login…",
+  "Signed in with your {0} account.": "Sudah login dengan akun {0}.",
+  "Installed. Sign in to use your subscription.":
+    "Terpasang. Login untuk memakai langganan.",
+  "Get Node.js": "Ambil Node.js",
+  "API key": "API key",
+  "Sign in": "Login",
+  Install: "Pasang",
+  "Default model": "Model bawaan",
+  "AI model": "Model AI",
+  "{0} model": "Model {0}",
+  "Remove key": "Hapus key",
+  "Paste the key here": "Tempel key di sini",
+  "Stop using these in Assistant": "Berhenti memakai ini di Assistant",
   "Rows and columns": "Baris dan kolom",
   "Table cell": "Sel tabel",
   "Add row below": "Tambah baris di bawah",
@@ -1108,4 +1148,86 @@ export const ID: Record<string, string> = {
   "Break is over. Ready for the next focus?":
     "Istirahat selesai. Siap fokus lagi?",
   OK: "OK",
+  Document: "Dokumen",
+  "Write a document you can edit on the right":
+    "Tulis dokumen yang bisa diedit di panel kanan",
+  "a proposal for the new onboarding flow": "proposal kerja sama dengan vendor",
+  Summarize: "Ringkas",
+  "Key points from your notes or pasted text":
+    "Poin penting dari catatan atau teks yang ditempel",
+  "this week's meeting notes": "catatan rapat minggu ini",
+  Paraphrase: "Parafrase",
+  "Rewrite pasted text in other words": "Tulis ulang teks dengan kata lain",
+  "paste the text to rewrite": "tempel teks yang mau ditulis ulang",
+  "Add what you need after the skill, for example: /{0} {1}":
+    "Tulis permintaanmu setelah nama skill, contoh: /{0} {1}",
+  "Skills need an AI model. Connect one in Settings → AI provider, then pick it below.":
+    "Skill butuh model AI. Sambungkan di Settings → Penyedia AI, lalu pilih modelnya di bawah.",
+  "Document · open to edit or export": "Dokumen · buka untuk edit atau ekspor",
+  "Ask, or type / for skills…": "Tanya, atau ketik / untuk skill…",
+  "Save to Notes": "Simpan ke Notes",
+  "Saved to {0}": "Tersimpan di {0}",
+  "Close document": "Tutup dokumen",
+  "Document title": "Judul dokumen",
+  "Draw a flowchart, mind map, ERD or other diagram you can edit":
+    "Gambar flowchart, mind map, ERD, atau diagram lain yang bisa diedit",
+  "the customer order process": "proses pesanan pelanggan",
+  "The model did not return a diagram. Try again or pick another model.":
+    "Model tidak mengembalikan diagram. Coba lagi atau pilih model lain.",
+  "Diagram · open to edit or export": "Diagram · buka untuk edit atau ekspor",
+  "Open in Canvas": "Buka di Canvas",
+  "Close diagram": "Tutup diagram",
+  "Diagram title": "Judul diagram",
+  "Step text": "Teks langkah",
+  Box: "Kotak",
+  Rounded: "Membulat",
+  Oval: "Oval",
+  Diamond: "Belah ketupat",
+  "Click a step to change its text, shape or color. Drag to move it.":
+    "Klik langkah untuk mengubah teks, bentuk, atau warnanya. Seret untuk memindahkan.",
+  "Add next step": "Tambah langkah berikutnya",
+  "Add step": "Tambah langkah",
+  "Delete step": "Hapus langkah",
+  "Google account": "Akun Google",
+  "Not available for this computer.": "Tidak tersedia untuk komputer ini.",
+  Usage: "Pemakaian",
+  "Reading usage…": "Membaca pemakaian…",
+  "Sign in to see usage.": "Login untuk melihat pemakaian.",
+  "This provider did not report usage.":
+    "Penyedia ini tidak melaporkan pemakaian.",
+  Refresh: "Muat ulang",
+  "Used in Vestra": "Dipakai di Vestra",
+  "This month": "Bulan ini",
+  "No answers from an AI provider yet this month.":
+    "Belum ada jawaban dari penyedia AI bulan ini.",
+  "{0} answers": "{0} jawaban",
+  "{0} tokens": "{0} token",
+  "Tokens not reported": "Token tidak dilaporkan",
+  "Counted from the answers Vestra received. Kept on this computer only.":
+    "Dihitung dari jawaban yang diterima Vestra. Hanya disimpan di komputer ini.",
+  "Resets {0}": "Reset {0}",
+  "5-hour limit": "Batas 5 jam",
+  "Weekly limit": "Batas mingguan",
+  "{0} s": "{0} dtk",
+  "Today's reminders": "Pengingat hari ini",
+  "No reminders for today.": "Belum ada pengingat untuk hari ini.",
+  "Choose a time later today for the reminder.":
+    "Pilih jam yang masih akan datang hari ini untuk pengingat.",
+  "Layout:": "Tata letak:",
+  "Tasks without a due date ·": "Task tanpa tenggat ·",
+  "These are not due on the selected date. Drag one onto a date, or click it to make it due on {0}.":
+    "Task ini tidak jatuh tempo pada tanggal yang dipilih. Seret ke sebuah tanggal, atau klik untuk menjadikan tenggatnya {0}.",
+  "No dates yet. Give a task a start or due date to see it on the timeline.":
+    "Belum ada tanggal. Beri task tanggal mulai atau tenggat supaya muncul di timeline.",
+  "{0} tasks without dates are not shown.":
+    "{0} task tanpa tanggal tidak ditampilkan.",
+  "Project shown on this board": "Project yang tampil di board ini",
+  Owner: "Pemilik",
+  Square: "Kotak",
+  Circle: "Lingkaran",
+  Solid: "Tebal",
+  Outline: "Garis",
+  Dashed: "Putus-putus",
+  Filled: "Berisi warna",
+  "Drag to another item to connect": "Seret ke benda lain untuk menyambung",
 };

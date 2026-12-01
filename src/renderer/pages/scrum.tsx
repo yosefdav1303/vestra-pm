@@ -138,7 +138,13 @@ export function ScrumPage() {
         title: text,
         description: "",
         priority: "medium",
-        projectId: sprint?.projectId ?? null,
+        // Task baru masuk ke project yang sedang ditampilkan board.
+        projectId:
+          project === "0"
+            ? null
+            : project !== "all"
+              ? Number(project)
+              : (sprint?.projectId ?? null),
         sprintId: sprint?.id ?? null,
       },
       {
@@ -348,11 +354,23 @@ export function ScrumPage() {
     : [{ key: -1, name: "", items: visible }];
   const openTask = (tasks.data ?? []).find((task) => task.id === openId);
 
+  // Project yang sedang tampil: dari saringan, atau project milik sprint ini.
+  const openProject =
+    project === "0"
+      ? t("No project")
+      : project !== "all"
+        ? (projectName.get(Number(project)) ?? t("All projects"))
+        : sprint?.projectId
+          ? (projectName.get(sprint.projectId) ?? t("All projects"))
+          : t("All projects");
+
   return (
     <div className="col" style={{ height: "100%", gap: 14 }}>
-      <Crumbs items={["Work", "Tasks", sprint?.name ?? t("All tasks")]} />
+      <Crumbs
+        items={["Work", "Tasks", openProject, sprint?.name ?? t("All tasks")]}
+      />
       <WorkTabs />
-      <div className="row" style={{ alignItems: "flex-start" }}>
+      <div className="row board-head" style={{ alignItems: "flex-start" }}>
         <div>
           <div className="row">
             <Pick
@@ -370,6 +388,13 @@ export function ScrumPage() {
                 </option>
               ))}
             </Pick>
+            <span
+              className="chip sq b board-project"
+              title={`${t("Project shown on this board")}: ${openProject}`}
+            >
+              <Briefcase />
+              <span className="trunc">{openProject}</span>
+            </span>
             {sprint ? (
               <span className={cn("chip", sprint.status === "active" && "g")}>
                 {sprint.status === "active" ? t("active") : sprint.status}
@@ -453,7 +478,7 @@ export function ScrumPage() {
         </form>
       ) : null}
 
-      <div className="tabs">
+      <div className="tabs board-tabs">
         <button
           type="button"
           className={cn("tab", tab === "board" && "on")}
@@ -510,6 +535,7 @@ export function ScrumPage() {
               onChange={(event) => setProject(event.target.value)}
             >
               <option value="all">{t("All projects")}</option>
+              <option value="0">{t("No project")}</option>
               {projects.data?.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}

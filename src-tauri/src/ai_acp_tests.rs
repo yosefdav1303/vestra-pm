@@ -1,0 +1,142 @@
+use super::*;
+
+#[test]
+fn finds_a_program_on_the_given_path_only() {
+    let dir = std::env::temp_dir().join(format!("vestra-ai-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let name = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    std::fs::write(dir.join(name), "").unwrap();
+    let path = dir.display().to_string();
+    assert_eq!(find_program("npm", &path), Some(dir.join(name)));
+    assert_eq!(find_program("node", &path), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn reads_models_from_both_session_shapes() {
+    let listed = json!({ "models": {
+        "currentModelId": "b",
+        "availableModels": [{ "modelId": "a", "name": "A" }, { "modelId": "b" }],
+    } });
+    let (models, current, switch) = session_models(&listed);
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[1].name, "b");
+    assert_eq!(current, "b");
+    assert_eq!(switch, ModelSwitch::SetModel);
+
+    let options = json!({ "configOptions": [
+        { "id": "effort", "category": "thought_level", "options": [] },
+        { "id": "model", "category": "model", "currentValue": "default",
+          "options": [{ "value": "default", "name": "Default" }, { "value": "opus", "name": "Opus" }] },
+    ] });
+    let (models, current, switch) = session_models(&options);
+    assert_eq!(
+        models[1],
+        AiModel {
+            id: "opus".into(),
+            name: "Opus".into()
+        }
+    );
+    assert_eq!(current, "default");
+    assert_eq!(switch, ModelSwitch::ConfigOption("model".into()));
+
+    assert_eq!(session_models(&json!({})).2, ModelSwitch::None);
+}
+
+#[test]
+fn every_permission_request_is_refused() {
+    let asked = json!({ "options": [
+        { "optionId": "yes", "kind": "allow_once" },
+        { "optionId": "no", "kind": "reject_once" },
+    ] });
+    assert_eq!(permission_reply(&asked)["outcome"]["optionId"], "no");
+    let only_allow = json!({ "options": [{ "optionId": "yes", "kind": "allow_always" }] });
+    assert_eq!(
+        permission_reply(&only_allow)["outcome"]["outcome"],
+        "cancelled"
+    );
+}
+
+#[test]
+fn picks_the_strictest_mode_an_agent_offers() {
+    let codex = json!({ "modes": { "currentModeId": "auto", "availableModes": [
+        { "id": "read-only" }, { "id": "auto" }, { "id": "full-access" },
+    ] } });
+    assert_eq!(strict_mode(&codex), Some("read-only"));
+    let claude = json!({ "modes": { "currentModeId": "auto", "availableModes": [
+        { "id": "default" }, { "id": "auto" },
+    ] } });
+    assert_eq!(strict_mode(&claude), Some("default"));
+    let already = json!({ "modes": { "currentModeId": "default", "availableModes": [
+        { "id": "default" },
+    ] } });
+    assert_eq!(strict_mode(&already), None);
+    assert_eq!(strict_mode(&json!({})), None);
+}
+
+#[test]
+fn one_install_per_provider_at_a_time() {
+    let first = Installing::begin("test-provider").unwrap();
+    assert!(installing("test-provider"));
+    assert!(Installing::begin("test-provider").is_none());
+    drop(first);
+    assert!(!installing("test-provider"));
+    assert!(Installing::begin("test-provider").is_some());
+}
+
+#[test]
+fn nothing_is_installed_in_an_empty_folder() {
+    let dir = std::env::temp_dir().join(format!("vestra-ai-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for provider in ["chatgpt", "claude", "antigravity"] {
+        assert!(!installed(&dir, provider));
+    }
+    assert_eq!(
+        status(&dir, "claude").unwrap_err(),
+        "Install this provider first"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Terhadap agen sungguhan: `VESTRA_AI_PROBE=<folder ai> cargo test probe -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn probe_installed_agents() {
+    let root = PathBuf::from(std::env::var("VESTRA_AI_PROBE").unwrap());
+    for provider in ["chatgpt", "claude", "antigravity"] {
+        println!("{provider}: installed={}", installed(&root, provider));
+        println!("  status={:?}", status(&root, provider));
+        println!("  ask={:?}", ask(&root, provider, "", "Say hi"));
+    }
+}
+
+#[test]
+fn detects_a_provider_program_or_its_data_folder() {
+    let home = std::env::temp_dir().join(format!("vestra-detect-{}", std::process::id()));
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = bin.display().to_string();
+    for provider in ["chatgpt", "claude", "antigravity"] {
+        assert!(!detected_in(provider, Some(&home), &path));
+    }
+
+    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
+    std::fs::write(bin.join(name), "").unwrap();
+    assert!(detected_in("chatgpt", Some(&home), &path));
+    assert!(!detected_in("claude", Some(&home), &path));
+
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    assert!(detected_in("claude", Some(&home), ""));
+    std::fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+    assert!(detected_in("antigravity", None, "") == false);
+    assert!(detected_in("antigravity", Some(&home), ""));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn usual_dirs_cover_the_user_folders() {
+    let home = std::path::PathBuf::from("/home/u");
+    let dirs = usual_dirs(Some(&home), |_| None);
+    assert!(dirs.contains(&home.join(".local").join("bin")));
+    assert!(dirs.contains(&home.join(".volta").join("bin")));
+}

@@ -1,0 +1,944 @@
+//! Jalur langganan: Vestra berbicara ACP (Agent Client Protocol) dengan agen
+//! resmi tiap penyedia. Agen itu yang login dan menyimpan kredensialnya
+//! sendiri; Vestra tidak pernah melihatnya.
+//!
+//! Agen dipasang ke `<app data>/ai/<penyedia>/` lewat tombol Install:
+//! - ChatGPT, Claude: paket npm (butuh Node.js di komputer).
+//! - Antigravity: arsip resmi Google, diperiksa SHA-256 sebelum dibuka.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const CODEX_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.12.1";
+const CLAUDE_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.113.0";
+
+/// Variabel yang membuat agen memakai (dan menagih) API key, bukan langganan.
+pub(crate) const API_KEY_ENV: [&str; 6] = [
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+];
+
+const SIGN_IN_FIRST: &str = "Sign in first: Settings → AI provider → Sign in";
+
+pub(crate) fn find_program(name: &str, path: &str) -> Option<PathBuf> {
+    let extensions: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+    std::env::split_paths(path)
+        .flat_map(|dir| {
+            extensions
+                .iter()
+                .map(move |extension| dir.join(format!("{name}{extension}")))
+        })
+        .find(|candidate| candidate.is_file())
+}
+
+fn user_home() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+/// Folder tempat Node.js dan program penyedia biasa terpasang. PATH milik
+/// Vestra dibaca saat Vestra dibuka, jadi program yang dipasang sesudahnya
+/// (atau PATH yang hanya diatur di terminal) tidak terlihat tanpa daftar ini.
+pub(crate) fn usual_dirs(
+    home: Option<&Path>,
+    var: impl Fn(&str) -> Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if cfg!(windows) {
+        for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            dirs.extend(var(key).map(|dir| dir.join("nodejs")));
+        }
+        dirs.extend(var("APPDATA").map(|dir| dir.join("npm")));
+        if let Some(local) = var("LOCALAPPDATA") {
+            dirs.push(local.join("Programs").join("nodejs"));
+            dirs.push(local.join("Programs").join("Antigravity").join("bin"));
+            dirs.push(local.join("Volta").join("bin"));
+        }
+        dirs.extend(var("NVM_SYMLINK"));
+    } else {
+        dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    }
+    if let Some(home) = home {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".volta").join("bin"));
+        dirs.push(home.join(".npm-global").join("bin"));
+    }
+    dirs
+}
+
+/// PATH proses ditambah folder pemasangan yang biasa.
+fn search_path() -> std::ffi::OsString {
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&inherited).chain(usual_dirs(user_home().as_deref(), |key| {
+        std::env::var_os(key).map(PathBuf::from)
+    }));
+    std::env::join_paths(dirs).unwrap_or(inherited)
+}
+
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
+    find_program(name, &search_path().to_string_lossy())
+}
+
+/// Program penyedia ini sudah ada di komputer, di luar Vestra: programnya
+/// ditemukan, atau folder datanya ada di folder pengguna.
+pub(crate) fn detected_in(provider: &str, home: Option<&Path>, path: &str) -> bool {
+    let (programs, folders): (&[&str], &[&str]) = match provider {
+        "chatgpt" => (&["codex"], &[".codex"]),
+        "claude" => (&["claude"], &[".claude"]),
+        _ => (
+            &["antigravity", "agy"],
+            &[".antigravity", ".gemini/antigravity"],
+        ),
+    };
+    programs
+        .iter()
+        .any(|name| find_program(name, path).is_some())
+        || home.is_some_and(|home| folders.iter().any(|folder| home.join(folder).is_dir()))
+}
+
+pub fn detected(provider: &str) -> bool {
+    detected_in(
+        provider,
+        user_home().as_deref(),
+        &search_path().to_string_lossy(),
+    )
+}
+
+pub fn has_node() -> bool {
+    on_path("node").is_some() && on_path("npm").is_some()
+}
+
+pub(crate) fn quiet(command: &mut Command) {
+    // Agen npm adalah skrip yang memanggil `node`; ia harus menemukannya
+    // walau Node.js dipasang setelah Vestra dibuka.
+    command.env("PATH", search_path());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    // Anak proses ikut mati bila Vestra dimatikan paksa. Setiap anak hanya
+    // dipakai di dalam panggilan yang membuatnya, jadi thread pembuatnya
+    // hidup selama anak itu dibutuhkan.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+}
+
+/// Windows: satu Job untuk semua anak proses, ditutup (dan anak-anaknya
+/// dimatikan) saat Vestra berakhir dengan cara apa pun.
+#[cfg(windows)]
+pub(crate) fn adopt(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    static JOB: OnceLock<Option<isize>> = OnceLock::new();
+    let job = JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(None, None).ok()?;
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&limits).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .ok()?;
+        Some(job.0 as isize)
+    });
+    if let Some(job) = job {
+        unsafe {
+            let _ = AssignProcessToJobObject(
+                HANDLE(*job as *mut _),
+                HANDLE(child.as_raw_handle().cast()),
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn adopt(_child: &Child) {}
+
+/// Login yang sedang berjalan per penyedia, dengan tanda batalnya.
+static LOGINS: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+pub fn signing_in(provider: &str) -> bool {
+    LOGINS
+        .lock()
+        .is_ok_and(|running| running.iter().any(|(name, _)| name == provider))
+}
+
+/// Batalkan login yang berjalan (semua penyedia bila `None`).
+pub fn cancel_login(provider: Option<&str>) {
+    if let Ok(running) = LOGINS.lock() {
+        for (name, cancel) in running.iter() {
+            if provider.is_none_or(|wanted| wanted == name) {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+struct LoginSlot(String, Arc<AtomicBool>);
+
+impl LoginSlot {
+    fn begin(provider: &str) -> Option<Self> {
+        let mut running = LOGINS.lock().ok()?;
+        if running.iter().any(|(name, _)| name == provider) {
+            return None;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        running.push((provider.to_string(), cancel.clone()));
+        Some(Self(provider.to_string(), cancel))
+    }
+
+    fn cancelled(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for LoginSlot {
+    fn drop(&mut self) {
+        if let Ok(mut running) = LOGINS.lock() {
+            running.retain(|(name, _)| name != &self.0);
+        }
+    }
+}
+
+pub(crate) struct Agent {
+    pub(crate) program: PathBuf,
+    pub(crate) args: Vec<&'static str>,
+}
+
+pub(crate) fn npm_bin(home: &Path, name: &str) -> PathBuf {
+    let file = if cfg!(windows) {
+        format!("{name}.cmd")
+    } else {
+        name.to_string()
+    };
+    home.join("node_modules").join(".bin").join(file)
+}
+
+/// Agen ACP yang terpasang untuk penyedia ini, bila ada.
+fn agent(root: &Path, provider: &str) -> Option<Agent> {
+    let home = root.join(provider);
+    let (program, args) = match provider {
+        "chatgpt" => (npm_bin(&home, "codex-acp"), vec![]),
+        "claude" => (npm_bin(&home, "claude-agent-acp"), vec![]),
+        _ if cfg!(windows) => (home.join("agy_acp_server.exe"), vec![]),
+        _ => (home.join("agy_acp_server.par"), vec!["--uid="]),
+    };
+    program.is_file().then_some(Agent { program, args })
+}
+
+pub fn installed(root: &Path, provider: &str) -> bool {
+    agent(root, provider).is_some()
+}
+
+/// Program `claude` yang ikut di dalam paket agen Claude; dipakai untuk login.
+fn bundled_claude(root: &Path) -> Option<PathBuf> {
+    let scope = root.join("claude/node_modules/@anthropic-ai");
+    let file = if cfg!(windows) {
+        "claude.exe"
+    } else {
+        "claude"
+    };
+    std::fs::read_dir(scope)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("claude-agent-sdk-")
+        })
+        .map(|entry| entry.path().join(file))
+        .find(|path| path.is_file())
+}
+
+fn agy_archive() -> Option<(&'static str, &'static str)> {
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        Some((
+            "windows/agy-acp-server-1.5.2-windows-x86_64.zip",
+            "5cbadd4f4df698572473d8890fc26ec2dc1724501f06e3a963941daec2bd21d6",
+        ))
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some((
+            "linux/agy-acp-server-1.5.2-linux-x86_64.zip",
+            "99dd8612450805011619d7b8447ce374c289e00549d8557f36790e1dd6256852",
+        ))
+    } else {
+        None
+    }
+}
+
+/// Jalur langganan bisa dipasang di komputer ini.
+pub fn supported(provider: &str) -> bool {
+    provider != "antigravity" || agy_archive().is_some()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn install_npm(home: &Path, package: &str) -> Result<(), String> {
+    let npm = on_path("npm").ok_or("Node.js is not installed")?;
+    std::fs::create_dir_all(home).map_err(|error| error.to_string())?;
+    let mut command = Command::new(npm);
+    command
+        .args(["install", "--no-audit", "--no-fund", "--prefix"])
+        .arg(home)
+        // Cache npm ikut di folder ini dan dibuang setelah selesai, supaya
+        // tidak ada sisa unduhan di luar data Vestra.
+        .arg("--cache")
+        .arg(home.join(".npm-cache"))
+        .arg(package)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    quiet(&mut command);
+    let output = command.spawn().and_then(|child| {
+        adopt(&child);
+        child.wait_with_output()
+    });
+    let _ = std::fs::remove_dir_all(home.join(".npm-cache"));
+    let output = output.map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail = String::from_utf8_lossy(&output.stderr);
+    let tail: String = detail
+        .trim()
+        .lines()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    Err(format!("Install failed.\n{tail}"))
+}
+
+async fn install_agy(home: &Path) -> Result<(), String> {
+    let (path, sha256) = agy_archive().ok_or("Antigravity is not available for this computer")?;
+    std::fs::create_dir_all(home).map_err(|error| error.to_string())?;
+    let archive = home.join("download.zip");
+    let url = format!("https://dl.google.com/agy-extensions/releases/{path}");
+    let mut response = reqwest::get(url)
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    {
+        let mut file = std::fs::File::create(&archive).map_err(|error| error.to_string())?;
+        while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+            hasher.update(&chunk);
+            file.write_all(&chunk).map_err(|error| error.to_string())?;
+        }
+    }
+    if hex(&hasher.finalize()) != sha256 {
+        let _ = std::fs::remove_file(&archive);
+        return Err("The download did not match the published checksum".to_string());
+    }
+    let target = home.to_path_buf();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let file = std::fs::File::open(target.join("download.zip")).map_err(|e| e.to_string())?;
+        zip::ZipArchive::new(file)
+            .and_then(|mut zip| zip.extract(&target))
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let _ = std::fs::remove_file(&archive);
+    result?;
+    Ok(())
+}
+
+/// Penyedia yang sedang dipasang; pemasangan kedua untuk penyedia yang sama
+/// ditolak supaya dua proses tidak menulis folder yang sama.
+static INSTALLING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct Installing(String);
+
+impl Installing {
+    fn begin(provider: &str) -> Option<Self> {
+        let mut running = INSTALLING.lock().ok()?;
+        if running.iter().any(|name| name == provider) {
+            return None;
+        }
+        running.push(provider.to_string());
+        Some(Self(provider.to_string()))
+    }
+}
+
+impl Drop for Installing {
+    fn drop(&mut self) {
+        if let Ok(mut running) = INSTALLING.lock() {
+            running.retain(|name| name != &self.0);
+        }
+    }
+}
+
+pub fn installing(provider: &str) -> bool {
+    INSTALLING
+        .lock()
+        .is_ok_and(|running| running.iter().any(|name| name == provider))
+}
+
+pub async fn install(root: PathBuf, provider: String) -> Result<(), String> {
+    let _guard = Installing::begin(&provider).ok_or("Already installing")?;
+    let home = root.join(&provider);
+    match provider.as_str() {
+        "antigravity" => install_agy(&home).await?,
+        name => {
+            let package = if name == "chatgpt" {
+                CODEX_PACKAGE
+            } else {
+                CLAUDE_PACKAGE
+            };
+            tauri::async_runtime::spawn_blocking(move || install_npm(&home, package))
+                .await
+                .map_err(|error| error.to_string())??;
+        }
+    }
+    if installed(&root, &provider) {
+        Ok(())
+    } else {
+        Err("Install finished but the agent was not found".to_string())
+    }
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct AiModel {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Debug, Default, PartialEq)]
+pub struct AiStatus {
+    pub signed_in: bool,
+    pub models: Vec<AiModel>,
+    pub current: String,
+}
+
+/// Cara sebuah sesi menerima pilihan model.
+#[derive(Debug, PartialEq)]
+enum ModelSwitch {
+    None,
+    SetModel,
+    ConfigOption(String),
+}
+
+/// Daftar model dari jawaban `session/new`: bentuk `models` atau `configOptions`.
+fn session_models(session: &Value) -> (Vec<AiModel>, String, ModelSwitch) {
+    if let Some(items) = session["models"]["availableModels"].as_array() {
+        let models = items
+            .iter()
+            .filter_map(|item| {
+                let id = item["modelId"].as_str()?;
+                Some(AiModel {
+                    id: id.to_string(),
+                    name: item["name"].as_str().unwrap_or(id).to_string(),
+                })
+            })
+            .collect();
+        let current = session["models"]["currentModelId"]
+            .as_str()
+            .unwrap_or_default();
+        return (models, current.to_string(), ModelSwitch::SetModel);
+    }
+    let option = session["configOptions"].as_array().and_then(|options| {
+        options
+            .iter()
+            .find(|option| option["category"] == "model" || option["id"] == "model")
+    });
+    let Some(option) = option else {
+        return (Vec::new(), String::new(), ModelSwitch::None);
+    };
+    let models = option["options"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item["value"].as_str()?;
+                    Some(AiModel {
+                        id: id.to_string(),
+                        name: item["name"].as_str().unwrap_or(id).to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (
+        models,
+        option["currentValue"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        ModelSwitch::ConfigOption(option["id"].as_str().unwrap_or("model").to_string()),
+    )
+}
+
+/// Mode yang harus dipilih supaya agen tidak bertindak sendiri; `None` bila
+/// sudah di mode itu atau agen tidak menawarkannya.
+fn strict_mode(session: &Value) -> Option<&'static str> {
+    let modes = session["modes"]["availableModes"].as_array()?;
+    let strict = ["read-only", "default"]
+        .into_iter()
+        .find(|id| modes.iter().any(|mode| mode["id"] == *id))?;
+    (session["modes"]["currentModeId"] != strict).then_some(strict)
+}
+
+/// Jawaban untuk permintaan izin agen: selalu menolak. Assistant hanya
+/// menjawab dari teks yang dikirim, jadi agen tidak perlu menjalankan apa pun.
+fn permission_reply(params: &Value) -> Value {
+    let reject = params["options"].as_array().and_then(|options| {
+        options
+            .iter()
+            .find(|option| option["kind"] == "reject_once")
+            .or_else(|| {
+                options
+                    .iter()
+                    .find(|option| option["kind"] == "reject_always")
+            })
+    });
+    match reject.and_then(|option| option["optionId"].as_str()) {
+        Some(id) => json!({ "outcome": { "outcome": "selected", "optionId": id } }),
+        None => json!({ "outcome": { "outcome": "cancelled" } }),
+    }
+}
+
+pub(crate) struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    incoming: Receiver<Value>,
+    next: u64,
+    pub(crate) answer: String,
+    signed_out: bool,
+    api_key_login: bool,
+    /// Token yang terpakai di sesi ini dan ukuran jendela konteksnya.
+    used: Option<u64>,
+    size: Option<u64>,
+    /// Perintah "/" yang diumumkan agen.
+    pub(crate) commands: Vec<String>,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Client {
+    pub(crate) fn start(agent: &Agent, cwd: &Path) -> Result<Self, String> {
+        let mut command = Command::new(&agent.program);
+        command
+            .args(&agent.args)
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        for name in API_KEY_ENV {
+            command.env_remove(name);
+        }
+        quiet(&mut command);
+        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        adopt(&child);
+        let stdin = child.stdin.take().ok_or("Agent has no input")?;
+        let stdout = child.stdout.take().ok_or("Agent has no output")?;
+        let (sender, incoming) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(message) = serde_json::from_str::<Value>(&line) {
+                    if sender.send(message).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            stdin,
+            incoming,
+            next: 0,
+            answer: String::new(),
+            signed_out: false,
+            api_key_login: false,
+            used: None,
+            size: None,
+            commands: Vec::new(),
+        })
+    }
+
+    pub(crate) fn no_subscription(&self) -> bool {
+        self.signed_out || self.api_key_login
+    }
+
+    pub(crate) fn send(&mut self, message: &Value) -> Result<(), String> {
+        writeln!(self.stdin, "{message}")
+            .and_then(|()| self.stdin.flush())
+            .map_err(|error| error.to_string())
+    }
+
+    fn notice(&mut self, message: &Value) {
+        match message["method"].as_str() {
+            // Agen yang login dengan API key menagih per pemakaian; itu bukan
+            // langganan.
+            Some("_auth/status_update") => {
+                self.api_key_login = message["params"]["authStatus"]["kind"] == "api_key";
+            }
+            Some("auth/status_update") => {
+                self.signed_out = message["params"]["state"] == "unauthenticated";
+            }
+            Some("session/update") => {
+                let update = &message["params"]["update"];
+                match update["sessionUpdate"].as_str() {
+                    Some("agent_message_chunk") => {
+                        if let Some(text) = update["content"]["text"].as_str() {
+                            self.answer.push_str(text);
+                        }
+                    }
+                    Some("usage_update") => {
+                        self.used = update["used"].as_u64().or(self.used);
+                        self.size = update["size"].as_u64().or(self.size);
+                    }
+                    Some("available_commands_update") => {
+                        self.commands = update["availableCommands"]
+                            .as_array()
+                            .map(|list| {
+                                list.iter()
+                                    .filter_map(|item| item["name"].as_str())
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Kumpulkan pemberitahuan yang datang sesaat setelah sebuah jawaban.
+    pub(crate) fn settle(&mut self, wait: Duration) {
+        while let Ok(message) = self.incoming.recv_timeout(wait) {
+            if message.get("id").is_none() {
+                self.notice(&message);
+            }
+        }
+    }
+
+    pub(crate) fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        wait: Duration,
+    ) -> Result<Value, String> {
+        self.request_until(method, params, wait, &|| false)
+    }
+
+    fn request_until(
+        &mut self,
+        method: &str,
+        params: Value,
+        wait: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Value, String> {
+        self.next += 1;
+        let id = self.next;
+        self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?;
+        let deadline = Instant::now() + wait;
+        loop {
+            if cancelled() {
+                return Err("Cancelled".to_string());
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err("The AI agent took too long to answer".to_string());
+            }
+            let message = match self
+                .incoming
+                .recv_timeout(left.min(Duration::from_millis(300)))
+            {
+                Ok(message) => message,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("The AI agent stopped unexpectedly".to_string());
+                }
+            };
+            let asks = message.get("method").and_then(Value::as_str);
+            match (message.get("id"), asks) {
+                (Some(their), Some(name)) => {
+                    let reply = if name == "session/request_permission" {
+                        json!({ "jsonrpc": "2.0", "id": their, "result": permission_reply(&message["params"]) })
+                    } else {
+                        json!({ "jsonrpc": "2.0", "id": their, "error": { "code": -32601, "message": "Not available in Vestra" } })
+                    };
+                    self.send(&reply)?;
+                }
+                (None, Some(_)) => self.notice(&message),
+                (Some(theirs), None) if theirs.as_u64() == Some(id) => {
+                    let Some(error) = message.get("error") else {
+                        return Ok(message["result"].clone());
+                    };
+                    if error["code"] == -32000 {
+                        return Err(SIGN_IN_FIRST.to_string());
+                    }
+                    return Err(error["message"]
+                        .as_str()
+                        .unwrap_or("The AI agent returned an error")
+                        .to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn initialize(&mut self) -> Result<Value, String> {
+        self.request(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": { "readTextFile": false, "writeTextFile": false },
+                    "terminal": false,
+                },
+            }),
+            Duration::from_secs(60),
+        )
+    }
+
+    pub(crate) fn new_session(&mut self, cwd: &Path) -> Result<Value, String> {
+        self.request(
+            "session/new",
+            json!({
+                "cwd": cwd,
+                "mcpServers": [],
+                // Agen Claude: matikan alat file, shell, dan web.
+                "_meta": { "claudeCode": { "options": { "disallowedTools": [
+                    "Bash", "Read", "Edit", "Write", "Glob", "Grep",
+                    "WebFetch", "WebSearch", "Task", "NotebookEdit",
+                ] } } },
+            }),
+            Duration::from_secs(60),
+        )
+    }
+}
+
+/// Folder kosong: agen tidak punya file pengguna untuk dibaca atau diubah.
+fn scratch(root: &Path) -> Result<PathBuf, String> {
+    let dir = root.join("scratch");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
+}
+
+pub(crate) fn open(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
+    let agent = agent(root, provider).ok_or("Install this provider first")?;
+    let cwd = scratch(root)?;
+    let mut client = Client::start(&agent, &cwd)?;
+    client.initialize()?;
+    client.settle(Duration::from_millis(400));
+    Ok((client, cwd))
+}
+
+pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
+    let (mut client, cwd) = open(root, provider)?;
+    if client.no_subscription() {
+        return Ok(AiStatus::default());
+    }
+    match client.new_session(&cwd) {
+        Ok(session) => {
+            let (models, current, _) = session_models(&session);
+            Ok(AiStatus {
+                signed_in: !client.no_subscription(),
+                models,
+                current,
+            })
+        }
+        Err(message) if message == SIGN_IN_FIRST => Ok(AiStatus::default()),
+        Err(message) => Err(message),
+    }
+}
+
+/// Membuka halaman login penyedia di browser dan menunggu sampai selesai.
+pub fn login(root: &Path, provider: &str) -> Result<(), String> {
+    // Klik Sign in lagi mengganti login yang masih menunggu.
+    cancel_login(Some(provider));
+    let started = Instant::now();
+    let slot = loop {
+        if let Some(slot) = LoginSlot::begin(provider) {
+            break slot;
+        }
+        if started.elapsed() > Duration::from_secs(5) {
+            return Err("A sign-in is still running. Try again in a moment.".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let wait = Duration::from_secs(300);
+    if provider == "claude" {
+        let program = bundled_claude(root).ok_or("Install this provider first")?;
+        let mut command = Command::new(program);
+        command
+            .args(["auth", "login"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        for name in API_KEY_ENV {
+            command.env_remove(name);
+        }
+        quiet(&mut command);
+        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        adopt(&child);
+        let deadline = Instant::now() + wait;
+        loop {
+            match child.try_wait().map_err(|error| error.to_string())? {
+                Some(code) if code.success() => return Ok(()),
+                Some(_) => return Err("Sign-in did not finish".to_string()),
+                None if slot.cancelled() || Instant::now() > deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(if slot.cancelled() {
+                        "Cancelled"
+                    } else {
+                        "Sign-in timed out"
+                    }
+                    .to_string());
+                }
+                None => std::thread::sleep(Duration::from_millis(300)),
+            }
+        }
+    }
+    let (mut client, _) = open(root, provider)?;
+    // Dibatalkan selagi agen baru menyala: jangan sampai browser terbuka.
+    if slot.cancelled() {
+        return Err("Cancelled".to_string());
+    }
+    let method = if provider == "chatgpt" {
+        "chat-gpt"
+    } else {
+        "oauth-personal"
+    };
+    client
+        .request_until("authenticate", json!({ "methodId": method }), wait, &|| {
+            slot.cancelled()
+        })
+        .map(|_| ())
+}
+
+/// Jawaban agen beserta token yang dilaporkannya, bila ada.
+#[derive(Debug, Default, Serialize)]
+pub struct AiAnswer {
+    pub text: String,
+    /// Token permintaan ini (masuk + keluar).
+    pub tokens: Option<u64>,
+    /// Token yang mengisi konteks chat, dan ukuran konteks model.
+    pub used: Option<u64>,
+    pub size: Option<u64>,
+}
+
+/// Jumlah token dari balasan `session/prompt`, bila agen melaporkannya.
+pub(crate) fn prompt_tokens(result: &Value) -> Option<u64> {
+    let usage = &result["usage"];
+    usage["totalTokens"].as_u64().or_else(|| {
+        let parts = [
+            usage["inputTokens"].as_u64(),
+            usage["outputTokens"].as_u64(),
+        ];
+        parts
+            .iter()
+            .any(Option::is_some)
+            .then(|| parts.iter().flatten().sum())
+    })
+}
+
+pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiAnswer, String> {
+    let (mut client, cwd) = open(root, provider)?;
+    if client.no_subscription() {
+        return Err(SIGN_IN_FIRST.to_string());
+    }
+    let session = client.new_session(&cwd)?;
+    let id = session["sessionId"]
+        .as_str()
+        .ok_or("The AI agent did not open a session")?
+        .to_string();
+    let (models, current, switch) = session_models(&session);
+    // Mode paling ketat yang ditawarkan agen (Codex: hanya-baca, Claude:
+    // tanya dulu); setiap izin yang diminta lalu ditolak.
+    if let Some(mode) = strict_mode(&session) {
+        client.request(
+            "session/set_mode",
+            json!({ "sessionId": id, "modeId": mode }),
+            Duration::from_secs(30),
+        )?;
+    }
+    if !model.is_empty() && model != current && models.iter().any(|item| item.id == model) {
+        let wait = Duration::from_secs(30);
+        match switch {
+            ModelSwitch::SetModel => {
+                client.request(
+                    "session/set_model",
+                    json!({ "sessionId": id, "modelId": model }),
+                    wait,
+                )?;
+            }
+            ModelSwitch::ConfigOption(option) => {
+                client.request(
+                    "session/set_config_option",
+                    json!({ "sessionId": id, "configId": option, "value": model }),
+                    wait,
+                )?;
+            }
+            ModelSwitch::None => {}
+        }
+    }
+    client.answer.clear();
+    let result = client.request(
+        "session/prompt",
+        json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
+        Duration::from_secs(300),
+    )?;
+    client.settle(Duration::from_millis(200));
+    let answer = client.answer.trim().to_string();
+    if answer.is_empty() {
+        return Err("The AI agent returned no answer".to_string());
+    }
+    Ok(AiAnswer {
+        text: answer,
+        tokens: prompt_tokens(&result),
+        used: client.used,
+        size: client.size,
+    })
+}
+
+#[cfg(test)]
+#[path = "ai_acp_tests.rs"]
+mod tests;
