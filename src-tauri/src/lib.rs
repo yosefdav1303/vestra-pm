@@ -2766,6 +2766,30 @@ fn import_file_bytes<R: Runtime>(
     )
 }
 
+/// Menulis teks ke clipboard OS. WebView2/Windows kadang menolak
+/// `navigator.clipboard` untuk window desktop, jadi copy-note memakai backend.
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    // X11/Wayland mengosongkan clipboard saat ownership dilepas. Proses Vestra
+    // memang tetap hidup, tetapi object Clipboard yang drop tetap melepas
+    // ownership; thread ini menunggu sampai user menyalin hal lain.
+    #[cfg(target_os = "linux")]
+    {
+        std::thread::spawn(move || {
+            use arboard::SetExtLinux;
+            if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                let _ = clipboard.set().wait().text(text);
+            }
+        });
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+        clipboard.set_text(text).map_err(|error| error.to_string())
+    }
+}
+
 /// Gambar di clipboard sistem sebagai PNG. WebView tidak selalu menyerahkan
 /// gambar lewat event paste (WebKitGTK tidak), jadi ini jalur cadangannya.
 fn clipboard_png() -> Result<Option<Vec<u8>>, String> {
@@ -3020,6 +3044,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         register_file_asset,
         import_file_bytes,
         import_clipboard_image,
+        copy_text,
         add_files,
         add_paths,
         add_folder,
@@ -3063,6 +3088,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         autostart::get_autostart,
         autostart::set_autostart,
         show_main_window,
+        ensure_notch_window,
         updater::check_update,
         updater::download_update,
         updater::launch_update,
@@ -3090,6 +3116,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // Jendela utama yang tidak sedang dipakai melepas memorinya.
         .on_window_event(|window, event| {
+            if window.label() == "notch" {
+                // X di taskbar/window manager tidak boleh menghancurkan Notch:
+                // window ini singleton dan dibuat ulang hanya saat app restart.
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
@@ -3197,9 +3232,6 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     window
         .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|error| error.to_string())?;
-    // Notch yang sedang kecil (pil) tidak butuh memori penuh.
-    // Batasnya di atas pil terbesar (ukuran Notch 140%).
-    set_memory_low(&window, height <= 72.0);
     if let Some(monitor) = window
         .current_monitor()
         .map_err(|error| error.to_string())?
@@ -3214,6 +3246,12 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// Memastikan Notch ada lagi walau window manager sempat menghancurkannya.
+#[tauri::command]
+async fn ensure_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    create_notch_window(&app).map_err(|error| error.to_string())
 }
 
 /// Meminta WebView2 menekan pemakaian memori saat jendelanya sedang tidak
@@ -3244,7 +3282,7 @@ fn set_memory_low<R: Runtime>(window: &tauri::WebviewWindow<R>, low: bool) {
 #[cfg(not(windows))]
 fn set_memory_low<R: Runtime>(_window: &tauri::WebviewWindow<R>, _low: bool) {}
 
-fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
+fn create_notch_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     use tauri::{PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
     if app.get_webview_window("notch").is_some() {
@@ -3265,6 +3303,7 @@ fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .visible(true)
         .build()?;
+    let _ = window.set_skip_taskbar(true);
 
     window.center()?;
     if let Some(monitor) = window.current_monitor()? {

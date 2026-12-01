@@ -5,6 +5,7 @@ import {
   MarkerType,
   Position,
   ReactFlow,
+  useNodesState,
   type Edge as FlowEdge,
   type Node as FlowNode,
   type NodeProps,
@@ -12,7 +13,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Printer, Shapes, Trash2, X } from "lucide-react";
-import { type PointerEvent, useRef, useState } from "react";
+import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -73,6 +74,15 @@ function VestraFlowNode({ data }: NodeProps) {
 }
 
 const flowNodeTypes = { vestra: VestraFlowNode };
+
+function toFlowNodes(diagram: Diagram, selected: string | null): FlowNode[] {
+  return diagram.nodes.map((item) => ({
+    id: item.id,
+    type: "vestra",
+    position: { x: item.x, y: item.y },
+    data: { node: item, selected: item.id === selected },
+  }));
+}
 
 function NodeShape({
   node,
@@ -291,12 +301,13 @@ export function AssistantDiagram({
       return null;
     });
 
-  const flowNodes: FlowNode[] = diagram.nodes.map((item) => ({
-    id: item.id,
-    type: "vestra",
-    position: { x: item.x, y: item.y },
-    data: { node: item, selected: item.id === selected },
-  }));
+  const [flowNodes, setFlowNodes, onFlowNodesChange] =
+    useNodesState<FlowNode>(toFlowNodes(diagram, selected));
+  // React Flow controlled: perubahan drag/seleksi diterapkan ke state lokal,
+  // lalu state disinkronkan lagi saat model diagram berubah dari editor bawah.
+  useEffect(() => {
+    setFlowNodes(toFlowNodes(diagram, selected));
+  }, [diagram, selected]);
   const flowEdges: FlowEdge[] = diagram.edges.map((edge, index) => ({
     id: `${edge.from}-${edge.to}-${index}`,
     source: edge.from,
@@ -371,6 +382,7 @@ export function AssistantDiagram({
           maxZoom={1.6}
           nodesConnectable={false}
           edgesFocusable={false}
+          onNodesChange={onFlowNodesChange}
           onNodeClick={(_, item) => setSelected(item.id)}
           onNodeDragStop={(_, item) =>
             patch(item.id, {

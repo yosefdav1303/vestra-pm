@@ -38,6 +38,7 @@ import { importMarkdown } from "@/renderer/lib/blocks";
 import { setCloseGuard } from "@/renderer/lib/close-guard";
 import { formatRelative } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
+import { writeClipboardText } from "@/renderer/lib/ipc/clipboard";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
 import type { Note } from "@/renderer/lib/ipc/schemas";
 import {
@@ -654,7 +655,7 @@ export function NotesPage() {
     if (!draft) return;
     const text = `${draft.title.trim()}\n\n${draft.body}`.trim();
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboardText(text);
       toast.success(t("Entire note copied"));
     } catch {
       toast.error(t("The note could not be copied"));
@@ -904,12 +905,13 @@ export function NotesPage() {
             </button>
             <button
               type="button"
-              className="ib"
+              className="btn sm"
               aria-label={t("Copy entire note")}
-              title={t("Copy entire note")}
+              title={t("Copy the title and all blocks in this note")}
               onClick={() => void copyPage()}
             >
               <Copy />
+              {t("Copy all")}
             </button>
             <button
               type="button"

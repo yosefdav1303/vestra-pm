@@ -709,12 +709,16 @@ function NotchApp() {
   useEffect(() => {
     const read = () => {
       try {
-        const saved = JSON.parse(
-          localStorage.getItem("vestra-notch-reminders") ?? "[]",
+        const raw = localStorage.getItem("vestra-notch-reminders") ?? "[]";
+        const saved = JSON.parse(raw);
+        if (!Array.isArray(saved)) return;
+        // Array baru setiap polling memaksa render ulang Notch walau datanya
+        // sama; di Windows itu membuat webview kecil ini terlihat tidak responsif.
+        setReminders((current) =>
+          JSON.stringify(current) === JSON.stringify(saved) ? current : saved,
         );
-        if (Array.isArray(saved)) setReminders(saved);
       } catch {
-        setReminders([]);
+        setReminders((current) => (current.length === 0 ? current : []));
       }
     };
     read();
