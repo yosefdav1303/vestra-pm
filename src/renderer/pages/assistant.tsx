@@ -18,13 +18,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { AI_CONNECTIONS_KEY } from "@/renderer/components/app/ai-connections";
 import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
-import {
-  formatTokens,
-  fullestWindow,
-  UsageMeters,
-  usageLabel,
-  useAiUsage,
-} from "@/renderer/components/app/ai-usage";
+import { formatTokens } from "@/renderer/components/app/ai-usage";
 import { AssistantDiagram } from "@/renderer/components/app/assistant-diagram";
 import { AssistantDocument } from "@/renderer/components/app/assistant-document";
 import { Crumbs } from "@/renderer/components/app/topbar";
@@ -57,7 +51,6 @@ import {
   AI_INFO,
   type AiAnswerMeta,
   type AiChoice,
-  type AiProvider,
   aiConnections,
   aiUsageKey,
   choiceUsable,
@@ -708,12 +701,6 @@ export function AssistantPage() {
                 }
                 onChange={pickChoice}
               />
-              {choice?.via === "subscription" ? (
-                <UsagePill
-                  provider={choice.provider}
-                  chat={[...messages].reverse().find((item) => item.meta)?.meta}
-                />
-              ) : null}
               {ready ? null : (
                 <Link
                   to="/settings"
@@ -820,57 +807,5 @@ export function AssistantPage() {
         ))}
       </aside>
     </div>
-  );
-}
-
-/** Persen batas langganan di sebelah pemilih model; diklik untuk rinciannya. */
-function UsagePill({
-  provider,
-  chat,
-}: {
-  provider: AiProvider;
-  chat?: AiAnswerMeta;
-}) {
-  const [open, setOpen] = useState(false);
-  const usage = useAiUsage(provider, true);
-  const top = fullestWindow(usage.data);
-  if (usage.data?.status !== "ok" || !top) return null;
-  const inChat = chat?.provider === provider && chat.used && chat.size;
-  return (
-    <span className="asst-usage">
-      <button
-        type="button"
-        className="btn sm"
-        aria-expanded={open}
-        title={t("AI usage")}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <i
-          className="ai-ring"
-          style={{ "--p": `${top.percent}%` } as React.CSSProperties}
-        />
-        {Math.round(top.percent)}% · {usageLabel(t, top.label)}
-      </button>
-      {open ? (
-        <div className="asst-usage-pop card">
-          <div className="row">
-            <b>{t("{0} usage", AI_INFO[provider].name)}</b>
-            {usage.data.plan ? (
-              <span className="chip sq">{usage.data.plan}</span>
-            ) : null}
-          </div>
-          <UsageMeters usage={usage.data} compact />
-          {inChat ? (
-            <p className="note">
-              {t(
-                "This chat: {0} of {1} tokens.",
-                formatTokens(chat.used ?? 0),
-                formatTokens(chat.size ?? 0),
-              )}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-    </span>
   );
 }

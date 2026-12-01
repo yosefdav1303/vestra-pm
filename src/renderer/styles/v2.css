@@ -3906,9 +3906,6 @@ html.win-frameless.win-max #root {
     align-items: center;
     font-size: 12px;
   }
-  .ai-meters.compact .ai-meter {
-    grid-template-columns: minmax(0, 120px) minmax(60px, 1fr) 40px;
-  }
   .ai-meter .num,
   .ai-tally .num {
     text-align: right;
@@ -3946,24 +3943,6 @@ html.win-frameless.win-max #root {
   }
   .asst-meta {
     margin-top: 4px;
-  }
-  .asst-usage {
-    position: relative;
-  }
-  .ai-ring {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: conic-gradient(var(--fg) var(--p), oklch(var(--tint) / 16%) 0);
-  }
-  .asst-usage-pop {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 8px);
-    z-index: 20;
-    width: 300px;
-    padding: 12px 14px;
-    box-shadow: 0 10px 30px oklch(0 0 0 / 30%);
   }
 }
 
@@ -4247,46 +4226,11 @@ html.win-frameless.win-max #root {
   row-gap: 6px;
   min-width: 0;
 }
-.asst-usage {
-  /* Rincian menempel pada kotak tanya, jadi tidak keluar dari kolom chat. */
-  position: static;
-  min-width: 0;
-  max-width: 100%;
-}
-.asst-input form {
-  position: relative;
-}
-.asst-usage > .btn {
-  max-width: min(220px, 100%);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.asst-usage > .btn .ai-ring {
-  flex: none;
-}
-.asst-usage-pop {
-  left: auto;
-  right: 0;
-  width: min(300px, 100%);
-  /* Lapisan dasar tak tembus pandang di bawah warna kartu. */
-  background: linear-gradient(var(--card), var(--card)), var(--bg);
-}
-
 /* Jendela sempit: pratinjau Settings turun ke bawah, tidak menutupi kartu. */
 @media (max-width: 1180px) {
   .set-main {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-/* Rincian di chat: nama batas di baris sendiri supaya tetap terbaca saat sempit. */
-.ai-meters.compact .ai-meter {
-  grid-template-columns: minmax(40px, 1fr) 40px;
-  row-gap: 3px;
-}
-.ai-meters.compact .ai-meter > .trunc {
-  grid-column: 1 / -1;
 }
 
 /* Kolom chat sempit: tombol jawaban tidak melebar keluar dari kolom. */

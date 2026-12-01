@@ -41,29 +41,15 @@ export function useAiUsage(provider: AiProvider | null, enabled: boolean) {
   });
 }
 
-/** Jendela yang paling penuh; itu yang paling dulu menghentikan pemakaian. */
-export function fullestWindow(usage: AiUsage | undefined) {
-  return usage?.windows.reduce<AiUsage["windows"][number] | null>(
-    (top, window) => (top && top.percent >= window.percent ? top : window),
-    null,
-  );
-}
-
 /** Nama batas diterjemahkan; nama model di belakang " · " dibiarkan. */
-export function usageLabel(t: (text: string) => string, label: string): string {
+function usageLabel(t: (text: string) => string, label: string): string {
   const [kind, ...rest] = label.split(" · ");
   return [t(kind), ...rest].join(" · ");
 }
 
-export function UsageMeters({
-  usage,
-  compact,
-}: {
-  usage: AiUsage;
-  compact?: boolean;
-}) {
+function UsageMeters({ usage }: { usage: AiUsage }) {
   return (
-    <div className={cn("ai-meters", compact && "compact")}>
+    <div className={"ai-meters"}>
       {usage.windows.map((window, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: daftar tetap, nama bisa kembar
         <div key={`${index}-${window.label}`} className="ai-meter">
@@ -86,9 +72,7 @@ export function UsageMeters({
             />
           </span>
           <span className="num">{Math.round(window.percent)}%</span>
-          {compact ? null : (
-            <span className="note">{resetText(window.resetsAt)}</span>
-          )}
+          <span className="note">{resetText(window.resetsAt)}</span>
         </div>
       ))}
     </div>
