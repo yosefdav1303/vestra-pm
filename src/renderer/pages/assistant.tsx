@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArchiveRestore,
   ArrowUp,
   Check,
   Copy,
   FilePlus,
   FileText,
+  ListChecks,
   Plus,
   RefreshCw,
   Settings2,
@@ -27,6 +29,7 @@ import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
 import {
   askConnection,
+  buildChatHistory,
   buildContext,
   buildWebContext,
   callProvider,
@@ -87,10 +90,19 @@ type Message = {
   /** Model, token, dan lama jawab, bila penyedia melaporkannya. */
   meta?: AiAnswerMeta;
 };
-type Chat = { id: number; title: string; at: number; messages: Message[] };
+type Chat = {
+  id: number;
+  title: string;
+  at: number;
+  messages: Message[];
+  archivedAt?: number;
+};
 type ScopeKey = "work" | "note" | "file";
+type PlanStep = { label: string; state: "pending" | "active" | "done" };
 
 const CHATS_KEY = "vestra-assistant-chats";
+const ARCHIVE_KEY = "vestra-assistant-archived-chats";
+const ACTIVE_KEY = "vestra-assistant-active-chat";
 const SCOPES: Array<[ScopeKey, string, SearchHit["entityType"][]]> = [
   ["work", t("Tasks & projects"), ["task", "project"]],
   ["note", t("Pages"), ["note"]],
@@ -141,6 +153,21 @@ function readChats(): Chat[] {
   }
 }
 
+function readArchivedChats(): Chat[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(ARCHIVE_KEY) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function savedActiveChat(): { id: number; messages: Message[] } {
+  const id = Number(localStorage.getItem(ACTIVE_KEY) ?? 0);
+  const chat = id ? readChats().find((item) => item.id === id) : undefined;
+  return { id: chat?.id ?? Date.now(), messages: chat?.messages ?? [] };
+}
+
 export function AssistantPage() {
   const queryClient = useQueryClient();
   const provider = useProviderSettings();
@@ -154,8 +181,12 @@ export function AssistantPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [chats, setChats] = useState<Chat[]>(readChats);
-  const [chatId, setChatId] = useState<number>(() => Date.now());
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [archivedChats, setArchivedChats] =
+    useState<Chat[]>(readArchivedChats);
+  const [chatId, setChatId] = useState<number>(() => savedActiveChat().id);
+  const [messages, setMessages] = useState<Message[]>(
+    () => savedActiveChat().messages,
+  );
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
   // Halaman yang sudah ditutup tidak lagi menyimpan state; jawaban yang
@@ -187,6 +218,7 @@ export function AssistantPage() {
     file: true,
   });
   const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<PlanStep[]>([]);
   const [openDoc, setOpenDoc] = useState<number | null>(null);
   const [skillIndex, setSkillIndex] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -234,6 +266,16 @@ export function AssistantPage() {
     const trimmed = value.trim();
     if (!trimmed || busy) return;
 
+    const history = buildChatHistory(
+      messagesRef.current.map((message) => ({
+        role: message.role,
+        text: message.diagram
+          ? diagramText(message.diagram)
+          : message.doc
+            ? message.doc.body
+            : message.text,
+      })),
+    );
     setSeed("");
     setQuestion("");
     setMessages((current) => [
@@ -300,6 +342,24 @@ export function AssistantPage() {
       const subject = detected?.rest ?? trimmed;
       const useWebSearch =
         detected?.skill !== "paraphrase" && wantsWebSearch(trimmed);
+      const labels = [
+        t("Understand the request and recent chat"),
+        t("Gather workspace evidence"),
+        ...(useWebSearch ? [t("Search the web")] : []),
+        skill?.id === "diagram"
+          ? t("Design the diagram")
+          : skill?.id === "document"
+            ? t("Draft the document")
+            : t("Write the answer"),
+      ];
+      const paintPlan = (active: number, done = false) =>
+        setPlan(
+          labels.map((label, index) => ({
+            label,
+            state: done || index < active ? "done" : index === active ? "active" : "pending",
+          })),
+        );
+      paintPlan(1);
       const hits =
         detected?.skill === "paraphrase"
           ? []
@@ -308,7 +368,7 @@ export function AssistantPage() {
         ? (await webSearch(trimmed)).slice(0, 5)
         : [];
       const skillRequest = detected
-        ? skillTask(detected.skill, detected.rest, hits)
+        ? skillTask(detected.skill, detected.rest, hits, history)
         : undefined;
       const task =
         skillRequest && webSources.length > 0
@@ -319,8 +379,9 @@ export function AssistantPage() {
           : skillRequest;
       const useLocalWeb =
         !choice && !ready && (webSources.length > 0 || useWebSearch);
+      paintPlan(labels.length - 1);
       const answer = choice
-        ? await askConnection(choice, trimmed, hits, task, webSources)
+        ? await askConnection(choice, trimmed, hits, task, webSources, history)
         : provider.data && ready
           ? await callProvider(
               provider.data,
@@ -329,6 +390,7 @@ export function AssistantPage() {
               hits,
               task,
               webSources,
+              history,
             )
           : useLocalWeb
             ? localWebAnswer(trimmed, webSources)
@@ -346,6 +408,7 @@ export function AssistantPage() {
         detected?.skill === "diagram" && !diagram
           ? `${t("The model did not return a diagram. Try again or pick another model.")}\n\n${answer}`
           : answer;
+      paintPlan(labels.length, true);
       const meta = (choice && takeAnswerMeta()) || undefined;
       const id = deliver({
         role: "assistant",
@@ -395,6 +458,14 @@ export function AssistantPage() {
   }, [messages, chatId]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_KEY, String(chatId));
+    } catch {
+      // Riwayat tetap bekerja walau penyimpanan penuh.
+    }
+  }, [chatId]);
+
+  useEffect(() => {
     if (params.get("q")) setParams({}, { replace: true });
   }, [params, setParams]);
 
@@ -412,10 +483,32 @@ export function AssistantPage() {
       Math.max(0, ...chat.messages.map((message) => message.id)) + 1;
   };
   const removeChat = (id: number) => {
+    const doomed = chats.find((chat) => chat.id === id);
     const next = chats.filter((chat) => chat.id !== id);
     localStorage.setItem(CHATS_KEY, JSON.stringify(next));
     setChats(next);
+    if (doomed) {
+      const archived = [
+        { ...doomed, archivedAt: Math.floor(Date.now() / 1000) },
+        ...archivedChats.filter((chat) => chat.id !== id),
+      ].slice(0, 30);
+      localStorage.setItem(ARCHIVE_KEY, JSON.stringify(archived));
+      setArchivedChats(archived);
+      toast.success(t("Chat moved to archive"));
+    }
     if (id === chatId) newChat();
+  };
+  const restoreChat = (chat: Chat) => {
+    const restored = { ...chat };
+    delete restored.archivedAt;
+    const active = [restored, ...chats.filter((item) => item.id !== chat.id)].slice(0, 30);
+    const archived = archivedChats.filter((item) => item.id !== chat.id);
+    localStorage.setItem(CHATS_KEY, JSON.stringify(active));
+    localStorage.setItem(ARCHIVE_KEY, JSON.stringify(archived));
+    setChats(active);
+    setArchivedChats(archived);
+    openChat(restored);
+    toast.success(t("Chat restored"));
   };
   const retry = (message: Message) => {
     const list = messagesRef.current;
@@ -536,7 +629,7 @@ export function AssistantPage() {
                 <button
                   type="button"
                   className="del"
-                  aria-label={t("Delete chat {0}", chat.title)}
+                  aria-label={t("Archive chat {0}", chat.title)}
                   onClick={() => removeChat(chat.id)}
                 >
                   <Trash2 />
@@ -545,6 +638,27 @@ export function AssistantPage() {
             ))}
           </div>
         ))}
+        {archivedChats.length > 0 ? (
+          <div>
+            <div className="eyebrow" style={{ padding: "12px 8px 6px" }}>
+              {t("Archived chats")}
+            </div>
+            {archivedChats.map((chat) => (
+              <div key={chat.id} className="ni asst-chat">
+                <span className="trunc grow mut">{chat.title}</span>
+                <button
+                  type="button"
+                  className="del"
+                  aria-label={t("Restore chat {0}", chat.title)}
+                  title={t("Restore chat")}
+                  onClick={() => restoreChat(chat)}
+                >
+                  <ArchiveRestore />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       <div className="col" style={{ minWidth: 0, minHeight: 0 }}>
@@ -856,6 +970,34 @@ export function AssistantPage() {
         />
       ) : null}
       <aside className={cn("col asst-side", docMessage && "hidden")}>
+        <div className="eyebrow row">
+          <ListChecks />
+          {t("AI plan")}
+        </div>
+        <div className="col" style={{ gap: 7, margin: "10px 0 18px" }}>
+          {plan.length === 0 ? (
+            <p className="note">
+              {t("Ask something and the assistant's working plan appears here.")}
+            </p>
+          ) : (
+            plan.map((step) => (
+              <div key={step.label} className="row" style={{ gap: 8 }}>
+                <span className={cn("cb", step.state === "done" && "done")}>
+                  {step.state === "done" ? <Check /> : null}
+                </span>
+                <span
+                  className={cn(
+                    "note",
+                    step.state === "active" && "asst-plan-active",
+                    step.state === "pending" && "mut",
+                  )}
+                >
+                  {step.label}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
         <div className="eyebrow">
           {t("Answer sources ·")} {sources.length + webSources.length}
         </div>

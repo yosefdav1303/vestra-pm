@@ -1,3 +1,15 @@
+import {
+  Background,
+  Controls,
+  Handle,
+  MarkerType,
+  Position,
+  ReactFlow,
+  type Edge as FlowEdge,
+  type Node as FlowNode,
+  type NodeProps,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Printer, Shapes, Trash2, X } from "lucide-react";
 import { type PointerEvent, useRef, useState } from "react";
@@ -31,6 +43,36 @@ const SHAPE_NAME: Record<DiagramShape, string> = {
   ellipse: "Oval",
   diamond: "Diamond",
 };
+
+type VestraNodeData = { node: DiagramNode; selected: boolean };
+
+function VestraFlowNode({ data }: NodeProps) {
+  const { node, selected } = data as unknown as VestraNodeData;
+  const color = DIAGRAM_COLORS[node.color] ?? DIAGRAM_COLORS.zinc;
+  return (
+    <div
+      className="asst-rf-node"
+      style={{
+        width: NODE_W,
+        height: NODE_H,
+        background: color.fill,
+        borderColor: selected ? "#111111" : color.stroke,
+        borderRadius:
+          node.shape === "ellipse" ? "50%" : node.shape === "rounded" ? 14 : 2,
+        clipPath:
+          node.shape === "diamond"
+            ? "polygon(50% 0, 100% 50%, 50% 100%, 0 50%)"
+            : undefined,
+      }}
+    >
+      <Handle type="target" position={Position.Top} style={{ opacity: 0 }} />
+      <span>{wrapLabel(node.label, 24).join("\n")}</span>
+      <Handle type="source" position={Position.Bottom} style={{ opacity: 0 }} />
+    </div>
+  );
+}
+
+const flowNodeTypes = { vestra: VestraFlowNode };
 
 function NodeShape({
   node,
@@ -249,6 +291,23 @@ export function AssistantDiagram({
       return null;
     });
 
+  const flowNodes: FlowNode[] = diagram.nodes.map((item) => ({
+    id: item.id,
+    type: "vestra",
+    position: { x: item.x, y: item.y },
+    data: { node: item, selected: item.id === selected },
+  }));
+  const flowEdges: FlowEdge[] = diagram.edges.map((edge, index) => ({
+    id: `${edge.from}-${edge.to}-${index}`,
+    source: edge.from,
+    target: edge.to,
+    label: edge.label || undefined,
+    markerEnd: { type: MarkerType.ArrowClosed, color: "#52525b" },
+    style: { stroke: "#52525b", strokeWidth: 1.5 },
+    labelStyle: { fill: "#3f3f46", fontSize: 11 },
+    labelBgStyle: { fill: "#ffffff", fillOpacity: 0.9 },
+  }));
+
   return (
     <aside className="col asst-doc" aria-label={t("Diagram")}>
       <div className="row asst-doc-bar">
@@ -303,7 +362,28 @@ export function AssistantDiagram({
         />
       </div>
       <div className="asst-dg-paper">
+        <ReactFlow
+          nodes={flowNodes}
+          edges={flowEdges}
+          nodeTypes={flowNodeTypes}
+          fitView
+          minZoom={0.35}
+          maxZoom={1.6}
+          nodesConnectable={false}
+          edgesFocusable={false}
+          onNodeClick={(_, item) => setSelected(item.id)}
+          onNodeDragStop={(_, item) =>
+            patch(item.id, {
+              x: Math.round(item.position.x),
+              y: Math.round(item.position.y),
+            })
+          }
+        >
+          <Background color="#e4e4e7" gap={18} />
+          <Controls showInteractive={false} />
+        </ReactFlow>
         <svg
+          className="asst-dg-export"
           ref={svg}
           xmlns="http://www.w3.org/2000/svg"
           viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}

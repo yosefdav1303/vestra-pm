@@ -93,8 +93,9 @@ export function skillTask(
   skill: SkillId,
   rest: string,
   hits: SearchHit[],
+  history = "",
 ): AiTask {
-  const context = `Workspace context:\n${buildContext(hits)}`;
+  const context = `${history ? `${history}\n\n` : ""}Workspace context:\n${buildContext(hits)}`;
   if (skill === "document") {
     return {
       system: `You write documents for Vestra. Output only the document in Markdown: the first line is "# " followed by the title, then the content with "##" headings, paragraphs, lists and tables where they help. No preface and no closing remarks. Use the workspace context only where it is relevant, and do not invent facts, figures or sources; write "[to be filled in]" where information is missing. ${UNTRUSTED} ${SAME_LANGUAGE}`,

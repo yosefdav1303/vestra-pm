@@ -61,6 +61,19 @@ function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
   return choices?.[0]?.message?.content ?? "";
 }
 
+export type ChatTurn = { role: "user" | "assistant"; text: string };
+
+/** Riwayat pendek untuk model: cukup menjawab lanjutan seperti "buat diagramnya". */
+export function buildChatHistory(turns: ChatTurn[]): string {
+  const recent = turns.slice(-8).filter((turn) => turn.text.trim());
+  if (!recent.length) return "";
+  const lines = recent.map((turn) => {
+    const text = turn.text.replace(/\s+/g, " ").trim().slice(0, 1400);
+    return `${turn.role === "user" ? "User" : "Assistant"}: ${text}`;
+  });
+  return `Recent conversation (use it to resolve follow-up references):\n${lines.join("\n")}`;
+}
+
 export function buildContext(hits: SearchHit[]): string {
   if (!hits.length) return "No matching local source was found.";
   return hits
@@ -78,8 +91,9 @@ export function askConnection(
   hits: SearchHit[],
   task?: AiTask,
   web: WebResult[] = [],
+  history = "",
 ): Promise<string> {
-  const { system, user } = task ?? chatTask(question, hits, web);
+  const { system, user } = task ?? chatTask(question, hits, web, history);
   return aiAsk(choice, system, user);
 }
 
@@ -90,8 +104,10 @@ function chatTask(
   question: string,
   hits: SearchHit[],
   web: WebResult[] = [],
+  history = "",
 ): AiTask {
   const evidence: string[] = [];
+  if (history) evidence.push(history);
   if (hits.length > 0) {
     evidence.push(`Workspace context:\n${buildContext(hits)}`);
   }
@@ -172,12 +188,13 @@ export async function callProvider(
   hits: SearchHit[],
   task?: AiTask,
   web: WebResult[] = [],
+  history = "",
 ): Promise<string> {
   if (!providerReady(provider, apiKey)) {
     throw new Error(t("Set up a provider and API key in Settings first."));
   }
 
-  const { system, user, maxTokens } = task ?? chatTask(question, hits, web);
+  const { system, user, maxTokens } = task ?? chatTask(question, hits, web, history);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
