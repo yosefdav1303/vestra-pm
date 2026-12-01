@@ -370,7 +370,7 @@ export function ScrumPage() {
         items={["Work", "Tasks", openProject, sprint?.name ?? t("All tasks")]}
       />
       <WorkTabs />
-      <div className="row" style={{ alignItems: "flex-start" }}>
+      <div className="row board-head" style={{ alignItems: "flex-start" }}>
         <div>
           <div className="row">
             <Pick
@@ -478,7 +478,7 @@ export function ScrumPage() {
         </form>
       ) : null}
 
-      <div className="tabs">
+      <div className="tabs board-tabs">
         <button
           type="button"
           className={cn("tab", tab === "board" && "on")}
