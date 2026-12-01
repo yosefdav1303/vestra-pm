@@ -536,7 +536,15 @@ export function BlockEditor({
         const after = (empty ? index : index + 1) + 1;
         if (!next[after]) next.push({ type: "text", text: "" });
         latestRef.current.commit(next);
-        setEditing(null);
+        // Fokus pindah ke blok sesudah gambar supaya ketikan dan tempelan
+        // berikutnya tetap masuk ke note.
+        const follow = next[after];
+        if (["image", "divider", "table"].includes(follow.type)) {
+          setEditing(null);
+        } else {
+          setEditing(after);
+          setEditText(follow.text);
+        }
       })
       .catch((error) => toast.error(String(error)));
   };
