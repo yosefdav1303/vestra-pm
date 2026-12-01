@@ -352,7 +352,11 @@ pub(crate) fn relocate_workspace(
         for folder in ["Notes", "Projects", "Files", "Exports"] {
             copy_dir_missing(&source_root.join(folder), &destination.join(folder))?;
         }
-        for name in ["assistant-history.json", "assistant-history.json.tmp"] {
+        for name in [
+            "assistant-history.json",
+            "assistant-history.json.bak",
+            "assistant-history.json.tmp",
+        ] {
             let source_file = source_root.join(".vestra").join(name);
             if source_file.is_file() {
                 fs::copy(&source_file, destination.join(".vestra").join(name))
@@ -1252,17 +1256,33 @@ fn assistant_history_temp_path(path: &Path) -> PathBuf {
     path.with_extension("json.tmp")
 }
 
-fn valid_assistant_history(text: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(text).is_ok()
+fn assistant_history_backup_path(path: &Path) -> PathBuf {
+    path.with_extension("json.bak")
 }
 
-fn read_assistant_history_file(path: &Path) -> Result<Option<String>, String> {
+fn valid_assistant_history(text: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    value["chats"].is_array() && value["archived"].is_array()
+}
+
+fn read_assistant_history_candidate(path: &Path) -> Result<Option<(PathBuf, String)>, String> {
     let mut saw_invalid = false;
-    for candidate in [path.to_path_buf(), assistant_history_temp_path(path)] {
+    for candidate in [
+        path.to_path_buf(),
+        assistant_history_backup_path(path),
+        assistant_history_temp_path(path),
+    ] {
         match fs::read_to_string(&candidate) {
-            Ok(text) if valid_assistant_history(&text) => return Ok(Some(text)),
+            Ok(text) if valid_assistant_history(&text) => {
+                return Ok(Some((candidate, text)));
+            }
             Ok(_) => saw_invalid = true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                saw_invalid = true;
+            }
             Err(error) => return Err(error.to_string()),
         }
     }
@@ -1270,6 +1290,10 @@ fn read_assistant_history_file(path: &Path) -> Result<Option<String>, String> {
         return Err("Saved assistant history is corrupted".to_string());
     }
     Ok(None)
+}
+
+fn read_assistant_history_file(path: &Path) -> Result<Option<String>, String> {
+    Ok(read_assistant_history_candidate(path)?.map(|(_, text)| text))
 }
 
 #[derive(Debug, Serialize)]
@@ -1306,7 +1330,15 @@ async fn write_assistant_history<R: Runtime>(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    // Tulis file lengkap ke cadangan dulu. Rename kemudian mengganti file utama
+    // Simpan salinan valid terakhir sebelum menimpa staging. Ini penting saat
+    // primary rusak dan satu-satunya recovery adalah file staging tersebut.
+    let backup = assistant_history_backup_path(&path);
+    if let Some((source, _)) = read_assistant_history_candidate(&path)? {
+        if source != backup {
+            fs::copy(&source, &backup).map_err(|error| error.to_string())?;
+        }
+    }
+    // Tulis file lengkap ke staging dulu. Rename kemudian mengganti file utama
     // tanpa meninggalkan JSON setengah tertulis bila disk penuh atau app mati.
     let temp = assistant_history_temp_path(&path);
     {
@@ -1321,6 +1353,9 @@ async fn write_assistant_history<R: Runtime>(
         }
         fs::rename(&temp, &path).map_err(|error| error.to_string())?;
     }
+    // Setelah primary aman, perbarui backup. Kegagalan di sini tidak boleh
+    // menganggap primary yang sudah berhasil ditulis sebagai gagal disimpan.
+    let _ = fs::copy(&path, &backup);
     Ok(())
 }
 
