@@ -38,6 +38,7 @@ import {
   imageRef,
   isListType,
   isTableSeparator,
+  lineFor,
   MAX_INDENT,
   normalizeOrdered,
   numberAt,
@@ -860,15 +861,260 @@ export function BlockEditor({
   // Undo menutup mode edit (fokus hilang dari input) — handler harus tetap
   // menangkap Ctrl+Z berikutnya, jadi dipasang di window dan hanya aktif bila
   // fokus di dalam editor atau tidak di mana-mana (body).
+  const visibleBlockText = (block: Block | undefined, text: string) => {
+    if (!block || text === "") return "";
+    if (block.type === "code") return text;
+    return parseInline(text)
+      .map((segment) => segment.text)
+      .join("");
+  };
+
+  const offsetInContent = (
+    content: Element,
+    node: Node,
+    offset: number,
+  ): number => {
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(content);
+      range.setEnd(node, offset);
+      return range.toString().length;
+    } catch {
+      return 0;
+    }
+  };
+
+  const selectAllBlocks = () => {
+    const rows = Array.from(
+      containerRef.current?.querySelectorAll("[data-block-row]") ?? [],
+    );
+    if (rows.length === 0) return;
+    const range = document.createRange();
+    range.setStartBefore(rows[0]);
+    range.setEndAfter(rows[rows.length - 1]);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  };
+
+  const editorSelection = (): {
+    startIndex: number;
+    endIndex: number;
+    startOffset: number;
+    endOffset: number;
+  } | null => {
+    const selection = window.getSelection();
+    const container = containerRef.current;
+    if (
+      !selection ||
+      selection.rangeCount === 0 ||
+      selection.isCollapsed ||
+      !container
+    )
+      return null;
+    const range = selection.getRangeAt(0);
+    const rows = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-block-row]"),
+    ).filter((row) => {
+      try {
+        return range.intersectsNode(row);
+      } catch {
+        return false;
+      }
+    });
+    if (rows.length === 0) return null;
+    const first = rows[0];
+    const last = rows[rows.length - 1];
+    const firstContent = first.querySelector("[data-block-content]");
+    const lastContent = last.querySelector("[data-block-content]");
+    const startIndex = Number(first.dataset.blockIndex);
+    const endIndex = Number(last.dataset.blockIndex);
+    if (!Number.isInteger(startIndex) || !Number.isInteger(endIndex))
+      return null;
+    const startOffset =
+      firstContent?.contains(range.startContainer) === true
+        ? offsetInContent(firstContent, range.startContainer, range.startOffset)
+        : 0;
+    const endOffset =
+      lastContent?.contains(range.endContainer) === true
+        ? offsetInContent(lastContent, range.endContainer, range.endOffset)
+        : visibleBlockText(
+            committedRef.current[endIndex],
+            editingRef.current === endIndex
+              ? editText
+              : (committedRef.current[endIndex]?.text ?? ""),
+          ).length;
+    if (startIndex === endIndex && startOffset === endOffset) return null;
+    return { startIndex, endIndex, startOffset, endOffset };
+  };
+
+  // Hapus seleksi lintas-blok ala editor teks biasa. Konten yang dirender
+  // adalah teks tampilan, jadi baris batas yang mengandung markdown inline
+  // dapat kehilangan penanda formatnya; blok yang tidak tersentuh tetap utuh.
+  const eraseSelectedBlocks = (): boolean => {
+    const selected = editorSelection();
+    const container = containerRef.current;
+    if (!selected || !container) return false;
+    const structural = (block: Block | undefined) =>
+      !block || ["table", "image", "divider"].includes(block.type);
+    const textAt = (index: number) => {
+      const block = committedRef.current[index];
+      return visibleBlockText(
+        block,
+        editingRef.current === index ? editText : (block?.text ?? ""),
+      );
+    };
+    const startText = textAt(selected.startIndex);
+    const endText = textAt(selected.endIndex);
+    const prefix = startText.slice(0, selected.startOffset);
+    const suffix = endText.slice(selected.endOffset);
+    const before = committedRef.current.slice(0, selected.startIndex);
+    const after = committedRef.current.slice(selected.endIndex + 1);
+    const first = committedRef.current[selected.startIndex];
+    const last = committedRef.current[selected.endIndex];
+    const kept: Block[] = [];
+    if (selected.startIndex === selected.endIndex) {
+      if (!structural(first)) {
+        const merged = prefix + suffix;
+        if (merged !== "") kept.push({ ...first, text: merged } as Block);
+      }
+    } else if (!structural(first)) {
+      const merged = prefix + (structural(last) ? "" : suffix);
+      if (merged !== "") kept.push({ ...first, text: merged } as Block);
+    } else if (!structural(last) && suffix !== "") {
+      kept.push({ ...last, text: suffix } as Block);
+    }
+    const next = [...before, ...kept, ...after];
+    const finalBlocks: Block[] = next.length
+      ? next
+      : [{ type: "text", text: "" }];
+    commit(finalBlocks);
+    window.getSelection()?.removeAllRanges();
+    setSlashQuery(null);
+    setEditing(null);
+    return true;
+  };
+
+  const copySelectedBlocks = (event: ClipboardEvent) => {
+    const selected = editorSelection();
+    if (!selected) return;
+    const textAt = (index: number) =>
+      editingRef.current === index
+        ? editText
+        : (committedRef.current[index]?.text ?? "");
+    const visibleAt = (index: number) => {
+      const block = committedRef.current[index];
+      return visibleBlockText(
+        block,
+        editingRef.current === index ? editText : (block?.text ?? ""),
+      );
+    };
+    const boundaryText = (
+      index: number,
+      startOffset: number,
+      endOffset: number,
+    ) => {
+      const visible = visibleAt(index);
+      // Bila batas seleksi memang mencakup seluruh blok, pakai sumber
+      // Markdown mentah supaya link/format tidak rontok. Pemotongan parsial
+      // memakai teks tampilan karena offset DOM juga teks tampilan.
+      if (startOffset === 0 && endOffset === visible.length)
+        return textAt(index);
+      return visible.slice(startOffset, endOffset);
+    };
+    const lineAt = (index: number, text: string) => {
+      const block = committedRef.current[index];
+      if (!block) return text;
+      if (["table", "image", "divider"].includes(block.type))
+        return lineFor(block);
+      return lineFor({ ...block, text });
+    };
+    let copied = "";
+    if (selected.startIndex === selected.endIndex) {
+      copied = visibleAt(selected.startIndex).slice(
+        selected.startOffset,
+        selected.endOffset,
+      );
+    } else {
+      const lines = [
+        lineAt(
+          selected.startIndex,
+          boundaryText(
+            selected.startIndex,
+            selected.startOffset,
+            visibleAt(selected.startIndex).length,
+          ),
+        ),
+      ];
+      for (
+        let index = selected.startIndex + 1;
+        index < selected.endIndex;
+        index += 1
+      ) {
+        lines.push(lineAt(index, textAt(index)));
+      }
+      lines.push(
+        lineAt(
+          selected.endIndex,
+          boundaryText(selected.endIndex, 0, selected.endOffset),
+        ),
+      );
+      copied = lines.join("\n");
+    }
+    if (!copied) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", copied);
+  };
+
+  const selectAllRef = useRef(selectAllBlocks);
+  selectAllRef.current = selectAllBlocks;
+  const eraseSelectionRef = useRef(eraseSelectedBlocks);
+  eraseSelectionRef.current = eraseSelectedBlocks;
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
-      if (key !== "z" && key !== "y") return;
       const active = document.activeElement;
       const inside =
         active !== null && containerRef.current?.contains(active) === true;
       const nowhere = active === document.body || active === null;
+
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        key === "a" &&
+        (inside || nowhere)
+      ) {
+        const input =
+          active instanceof HTMLInputElement &&
+          containerRef.current?.contains(active)
+            ? active
+            : null;
+        // Seperti Notion: Ctrl+A pertama memilih input aktif, Ctrl+A kedua
+        // memilih seluruh note. Input kosong langsung memilih seluruh note.
+        const inputAlreadyAll = input
+          ? input.value === "" ||
+            (input.selectionStart === 0 &&
+              input.selectionEnd === input.value.length)
+          : true;
+        if (inputAlreadyAll) {
+          event.preventDefault();
+          selectAllRef.current();
+        }
+        return;
+      }
+
+      if (
+        (event.key === "Backspace" || event.key === "Delete") &&
+        editingRef.current === null &&
+        (inside || nowhere) &&
+        eraseSelectionRef.current()
+      ) {
+        event.preventDefault();
+        return;
+      }
+
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (key !== "z" && key !== "y") return;
       if (!inside && !nowhere) return;
       event.preventDefault();
       if (key === "z" && event.shiftKey) redoRef.current();
@@ -883,6 +1129,7 @@ export function BlockEditor({
     <div
       ref={containerRef}
       onPaste={pasteImage}
+      onCopy={copySelectedBlocks}
       className={cn(
         "rounded-md border border-input bg-transparent px-3 py-2",
         className,
@@ -897,6 +1144,8 @@ export function BlockEditor({
           <div
             // biome-ignore lint/suspicious/noArrayIndexKey: blok adalah baris teks posisional
             key={index}
+            data-block-row
+            data-block-index={index}
             className={cn(
               "group relative flex items-start gap-1.5 rounded px-1 py-0.5",
               block.type === "h1" && "mt-2",
@@ -1131,6 +1380,28 @@ export function BlockEditor({
                   }}
                   onKeyDown={(event) => {
                     if (
+                      (event.ctrlKey || event.metaKey) &&
+                      event.key.toLowerCase() === "a"
+                    ) {
+                      const input = event.currentTarget;
+                      const alreadyAll =
+                        input.value === "" ||
+                        (input.selectionStart === 0 &&
+                          input.selectionEnd === input.value.length);
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (alreadyAll) selectAllBlocks();
+                      else input.setSelectionRange(0, input.value.length);
+                      return;
+                    }
+                    if (
+                      (event.key === "Backspace" || event.key === "Delete") &&
+                      eraseSelectedBlocks()
+                    ) {
+                      event.preventDefault();
+                      return;
+                    }
+                    if (
                       slashQuery !== null &&
                       editText.startsWith("/") &&
                       filteredSlash.length > 0
@@ -1314,11 +1585,23 @@ export function BlockEditor({
                 ) : null}
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => startEdit(index)}
+              // biome-ignore lint/a11y/useSemanticElements: teks harus bisa diseleksi lintas blok; button native menghalangi seleksi
+              <div
+                role="button"
+                tabIndex={0}
+                data-block-content={index}
+                onClick={() => {
+                  const selection = window.getSelection();
+                  if (selection && !selection.isCollapsed) return;
+                  startEdit(index);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  startEdit(index);
+                }}
                 className={cn(
-                  "w-full cursor-text text-left leading-7",
+                  "be-view w-full cursor-text text-left leading-7",
                   textSize[block.type],
                   block.type === "todo" &&
                     block.checked &&
@@ -1342,7 +1625,7 @@ export function BlockEditor({
                   // Baris kosong tetap kosong; petunjuk hanya di baris aktif.
                   "\u00a0"
                 )}
-              </button>
+              </div>
             )}
           </div>
         );
