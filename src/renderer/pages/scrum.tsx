@@ -323,6 +323,21 @@ export function ScrumPage() {
         })}
         <button
           type="button"
+          className={cn("pt2", project === "0" && "on")}
+          aria-pressed={project === "0"}
+          onClick={() => setProject("0")}
+        >
+          <span
+            className="pdot"
+            style={{
+              background: "transparent",
+              border: "1.5px dashed var(--dim)",
+            }}
+          />
+          <span className="trunc">{t("No project")}</span>
+        </button>
+        <button
+          type="button"
           className="pt2"
           onClick={() => navigate("/projects")}
         >

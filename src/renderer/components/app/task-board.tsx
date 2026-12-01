@@ -275,7 +275,9 @@ export function TaskBoard({
                   : t("+ {0} more done tasks", list.length - 3)}
               </button>
             ) : null}
-            {onAdd ? (
+            {/* Kolom blocked tidak punya input: todo → blocked bukan transisi
+                yang valid, task dibuat dulu lalu dipindah. */}
+            {onAdd && status !== "blocked" ? (
               <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
             ) : null}
           </div>
