@@ -736,8 +736,28 @@ function NotchApp() {
   }, []);
 
   const saveReminders = (next: Reminder[]) => {
-    setReminders(next);
-    localStorage.setItem("vestra-notch-reminders", JSON.stringify(next));
+    // `next` biasanya berasal dari state yang beberapa detik lebih tua. Gabung
+    // dengan storage terbaru supaya Done di Notch tidak menghapus pengingat
+    // yang baru saja dibuat Calendar/Home sebelum polling berikutnya.
+    let fresh: Reminder[] = [];
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem("vestra-notch-reminders") ?? "[]",
+      );
+      if (Array.isArray(saved)) fresh = saved;
+    } catch {
+      fresh = [];
+    }
+    const baseIds = new Set(reminders.map((reminder) => reminder.id));
+    const nextIds = new Set(next.map((reminder) => reminder.id));
+    const merged = [
+      ...next,
+      ...fresh.filter(
+        (reminder) => !baseIds.has(reminder.id) && !nextIds.has(reminder.id),
+      ),
+    ];
+    setReminders(merged);
+    localStorage.setItem("vestra-notch-reminders", JSON.stringify(merged));
   };
 
   const notifyMain = () => {
