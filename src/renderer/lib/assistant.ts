@@ -144,18 +144,17 @@ export function localWebAnswer(question: string, results: WebResult[]): string {
   }
   const lines = results
     .slice(0, 5)
-    .flatMap((result, index) => [
-      `${index + 1}. ${result.title}`,
-      `   ${result.snippet || t("No snippet available.")}`,
-      `   ${result.url}`,
-    ]);
+    .map(
+      (result, index) =>
+        `${index + 1}. **${result.title}** — ${result.snippet || t("No snippet available.")}`,
+    );
   return [
-    t("Web results for “{0}”:", question),
+    `## ${t("Web results for “{0}”:", question)}`,
     "",
     ...lines,
     "",
     t(
-      "Open a result for the exact current figure. Connect an AI provider if you want these results summarized.",
+      "Open a result from Answer sources for the exact current figure. Connect an AI provider if you want these results summarized.",
     ),
   ].join("\n");
 }

@@ -141,7 +141,8 @@ describe("assistant grounding", () => {
     expect(buildWebContext(results)).toContain("[1] IHSG hari ini");
     const answer = localWebAnswer("harga IHSG sekarang", results);
     expect(answer).toContain("Web results");
-    expect(answer).toContain("https://example.com/ihsg");
+    expect(answer).toContain("**IHSG hari ini**");
+    expect(answer).not.toContain("https://example.com/ihsg");
     expect(localWebAnswer("kosong", [])).toContain("found no web results");
   });
 });

@@ -291,6 +291,8 @@ export const ID: Record<string, string> = {
   "Web results for “{0}”:": "Hasil web untuk “{0}”:",
   "Open a result for the exact current figure. Connect an AI provider if you want these results summarized.":
     "Buka hasilnya untuk angka terkini yang tepat. Hubungkan provider AI bila ingin hasilnya diringkas.",
+  "Open a result from Answer sources for the exact current figure. Connect an AI provider if you want these results summarized.":
+    "Buka hasil dari Sumber jawaban untuk angka terkini yang tepat. Hubungkan provider AI bila ingin hasilnya diringkas.",
   Web: "Web",
   "Answer sources ·": "Sumber jawaban ·",
   "Sources show up after an answer.": "Sumber tampil setelah ada jawaban.",

@@ -21,6 +21,7 @@ import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
 import { formatTokens } from "@/renderer/components/app/ai-usage";
 import { AssistantDiagram } from "@/renderer/components/app/assistant-diagram";
 import { AssistantDocument } from "@/renderer/components/app/assistant-document";
+import { AssistantMarkdown } from "@/renderer/components/app/assistant-markdown";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
@@ -290,7 +291,9 @@ export function AssistantPage() {
         detected?.skill === "paraphrase"
           ? []
           : await collectHits(subject, useWebSearch);
-      const webSources = useWebSearch ? await webSearch(trimmed) : [];
+      const webSources = useWebSearch
+        ? (await webSearch(trimmed)).slice(0, 5)
+        : [];
       const skillRequest = detected
         ? skillTask(detected.skill, detected.rest, hits)
         : undefined;
@@ -597,7 +600,7 @@ export function AssistantPage() {
                         </span>
                       </button>
                     ) : (
-                      <p>{message.text}</p>
+                      <AssistantMarkdown text={message.text} />
                     )}
                     {message.meta ? (
                       <p className="note asst-meta">
