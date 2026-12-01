@@ -65,7 +65,11 @@ function normalizeAnswerMarkdown(text: string): string {
     // fence Markdown biasa ke bentuk itu supaya indentasi, nomor, dan karakter
     // `#` di dalam contoh kode tidak ditafsirkan sebagai heading/list.
     if (line.trimStart().startsWith("```")) {
+      const wasFenced = fenced;
       fenced = !fenced;
+      // Dua fence yang berdempetan tetap punya pemisah blok, supaya renderer
+      // tidak menggabungkan dua contoh kode berbeda menjadi satu snippet.
+      if (wasFenced) lines.push("");
       continue;
     }
     if (fenced) {

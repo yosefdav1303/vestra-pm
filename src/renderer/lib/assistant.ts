@@ -153,7 +153,7 @@ export function localWebAnswer(question: string, results: WebResult[]): string {
     .slice(0, 5)
     .map(
       (result, index) =>
-        `${index + 1}. [${safeWebText(result.title)}](${result.url}) — ${safeWebText(result.snippet || t("No snippet available."))}`,
+        `${index + 1}. [${safeWebText(result.title)}](${result.url.replace(/\(/g, "%28").replace(/\)/g, "%29")}) — ${safeWebText(result.snippet || t("No snippet available."))}`,
     );
   return [
     `## ${t("Web results for “{0}”:", question)}`,
