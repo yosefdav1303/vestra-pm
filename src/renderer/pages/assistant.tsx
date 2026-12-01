@@ -194,7 +194,22 @@ export function AssistantPage() {
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    const reload = () => setChats(readChats());
+    const reload = () => {
+      const storedChats = readChats();
+      setChats(storedChats);
+      const stored = storedChats.find((chat) => chat.id === chatIdRef.current);
+      if (
+        stored &&
+        stored.messages.length > messagesRef.current.length &&
+        messagesRef.current.every(
+          (message, index) => stored.messages[index]?.id === message.id,
+        )
+      ) {
+        setMessages(stored.messages);
+        nextMessageId.current =
+          Math.max(0, ...stored.messages.map((message) => message.id)) + 1;
+      }
+    };
     window.addEventListener(CHATS_EVENT, reload);
     return () => {
       mounted.current = false;
@@ -223,7 +238,11 @@ export function AssistantPage() {
   const [skillIndex, setSkillIndex] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const nextMessageId = useRef(1);
+  const nextMessageId = useRef(0);
+  if (nextMessageId.current === 0) {
+    nextMessageId.current =
+      Math.max(0, ...messages.map((message) => message.id)) + 1;
+  }
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
 
@@ -262,12 +281,12 @@ export function AssistantPage() {
       .slice(0, 6);
   };
 
-  const ask = async (value: string) => {
+  const ask = async (value: string, baseMessages?: Message[]) => {
     const trimmed = value.trim();
     if (!trimmed || busy) return;
 
     const history = buildChatHistory(
-      messagesRef.current.map((message) => ({
+      (baseMessages ?? messagesRef.current).map((message) => ({
         role: message.role,
         text: message.diagram
           ? diagramText(message.diagram)
@@ -451,7 +470,7 @@ export function AssistantPage() {
       const next = [
         { id: chatId, title, at: Math.floor(Date.now() / 1000), messages },
         ...current.filter((chat) => chat.id !== chatId),
-      ].slice(0, 30);
+      ];
       localStorage.setItem(CHATS_KEY, JSON.stringify(next));
       return next;
     });
@@ -491,7 +510,7 @@ export function AssistantPage() {
       const archived = [
         { ...doomed, archivedAt: Math.floor(Date.now() / 1000) },
         ...archivedChats.filter((chat) => chat.id !== id),
-      ].slice(0, 30);
+      ];
       localStorage.setItem(ARCHIVE_KEY, JSON.stringify(archived));
       setArchivedChats(archived);
       toast.success(t("Chat moved to archive"));
@@ -501,7 +520,7 @@ export function AssistantPage() {
   const restoreChat = (chat: Chat) => {
     const restored = { ...chat };
     delete restored.archivedAt;
-    const active = [restored, ...chats.filter((item) => item.id !== chat.id)].slice(0, 30);
+    const active = [restored, ...chats.filter((item) => item.id !== chat.id)];
     const archived = archivedChats.filter((item) => item.id !== chat.id);
     localStorage.setItem(CHATS_KEY, JSON.stringify(active));
     localStorage.setItem(ARCHIVE_KEY, JSON.stringify(archived));
@@ -515,8 +534,9 @@ export function AssistantPage() {
     const index = list.findIndex((item) => item.id === message.id);
     const prompt = list[index - 1];
     if (prompt?.role !== "user") return;
-    setMessages(list.slice(0, index - 1));
-    void ask(prompt.text);
+    const next = list.slice(0, index - 1);
+    setMessages(next);
+    void ask(prompt.text, next);
   };
   const answerText = (message: Message) => {
     if (!message.webSources?.length) return message.text;
