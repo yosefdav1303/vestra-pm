@@ -88,6 +88,8 @@ export function documentHtml(title: string, body: string): string {
       numbers[level] = (numbers[level] ?? 0) + 1;
       out.push(listItem(block, numbers[level]));
     } else if (block.type === "bullet" || block.type === "todo") {
+      // Butir biasa memutus daftar bernomor di tingkat yang sama.
+      numbers.length = Math.min(numbers.length, level);
       out.push(listItem(block, 0));
     } else if (block.type === "quote" || block.type === "callout") {
       out.push(`<blockquote>${inline(block.text)}</blockquote>`);
