@@ -752,15 +752,6 @@ impl Client {
         for name in API_KEY_ENV {
             command.env_remove(name);
         }
-        if provider == "antigravity" {
-            // Troupe memakai home terpisah dan token file untuk account managed.
-            if let Some(root) = cwd.parent() {
-                let home = root.join("antigravity").join("home");
-                std::fs::create_dir_all(&home).map_err(|error| error.to_string())?;
-                command.env("GEMINI_HOME", home);
-                command.env("AGY_ACP_FORCE_FILE_STORAGE", "1");
-            }
-        }
         quiet(&mut command);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         adopt(&child);
