@@ -141,6 +141,13 @@ fn table(rows: &[&str]) -> String {
         border("insideH"),
         border("insideV"),
     );
+    // Skema Word mewajibkan daftar kolom sebelum baris pertama.
+    let columns = rows.iter().map(|row| cells(row).len()).max().unwrap_or(1);
+    out.push_str("<w:tblGrid>");
+    for _ in 0..columns.max(1) {
+        out.push_str(&format!(r#"<w:gridCol w:w="{}"/>"#, 9000 / columns.max(1)));
+    }
+    out.push_str("</w:tblGrid>");
     let mut header = true;
     for (index, row) in rows.iter().enumerate() {
         if index == 1 && is_separator(row) {
