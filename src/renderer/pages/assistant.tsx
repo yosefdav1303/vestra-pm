@@ -27,8 +27,8 @@ import { useProviderSettings } from "@/renderer/hooks/use-settings";
 import {
   askConnection,
   buildContext,
+  buildWebContext,
   callProvider,
-  isWorkspaceQuery,
   keywords,
   localAnswer,
   localWebAnswer,
@@ -260,15 +260,22 @@ export function AssistantPage() {
       }
 
       const subject = detected?.rest ?? trimmed;
+      const useWebSearch = wantsWebSearch(trimmed);
       const hits =
-        detected?.skill === "paraphrase" || !isWorkspaceQuery(subject)
+        detected?.skill === "paraphrase" || useWebSearch
           ? []
           : await collectHits(subject);
-      const webSources =
-        !detected && wantsWebSearch(trimmed) ? await webSearch(trimmed) : [];
-      const task = detected
+      const webSources = useWebSearch ? await webSearch(trimmed) : [];
+      const skillRequest = detected
         ? skillTask(detected.skill, detected.rest, hits)
         : undefined;
+      const task =
+        skillRequest && webSources.length > 0
+          ? {
+              ...skillRequest,
+              user: `Web search results:\n${buildWebContext(webSources)}\n\n${skillRequest.user}`,
+            }
+          : skillRequest;
       const answer = choice
         ? await askConnection(choice, trimmed, hits, task, webSources)
         : provider.data && ready
@@ -280,7 +287,7 @@ export function AssistantPage() {
               task,
               webSources,
             )
-          : webSources.length > 0 || wantsWebSearch(trimmed)
+          : webSources.length > 0 || useWebSearch
             ? localWebAnswer(trimmed, webSources)
             : localAnswer(trimmed, hits);
 

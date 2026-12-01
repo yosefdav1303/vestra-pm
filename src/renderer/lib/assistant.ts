@@ -109,7 +109,7 @@ function chatTask(
 export function wantsWebSearch(question: string): boolean {
   const text = question.toLowerCase();
   return (
-    /\b(web search|search the web|search online|cari di web|cari di internet|cari online|pencarian web)\b/.test(
+    /\b(web search|search the web|search online|search the internet|internet search|cari di web|cari di internet|cari online|pencarian web|pencarian internet)\b/.test(
       text,
     ) ||
     (/\b(harga|price|stock|saham|ihsg|crypto|kurs|exchange rate)\b/.test(
@@ -118,16 +118,9 @@ export function wantsWebSearch(question: string): boolean {
       /\b(sekarang|skrng|saat ini|hari ini|today|current|now|live|terbaru|latest)\b/.test(
         text,
       )) ||
-    /\b(berita terbaru|latest news|current news|cuaca hari ini|today's weather)\b/.test(
-      text,
-    )
-  );
-}
-
-/** Pertanyaan yang memang tentang isi workspace Vestra. */
-export function isWorkspaceQuery(question: string): boolean {
-  return /\b(task|tasks|tugas|project|projects|proyek|note|notes|catatan|page|pages|halaman|file|files|berkas|dokumen|sprint|backlog|inbox|workspace|meja kerja|agenda|deadline|tenggat|arsitektur|keputusan|meeting|rapat)\b/i.test(
-    question,
+    (/\b(weather|cuaca)\b/.test(text) &&
+      /\b(sekarang|saat ini|hari ini|today|current|now)\b/.test(text)) ||
+    /\b(berita terbaru|latest news|current news)\b/.test(text)
   );
 }
 

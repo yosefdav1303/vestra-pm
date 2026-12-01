@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildContext,
   buildWebContext,
-  isWorkspaceQuery,
   keywords,
   localAnswer,
   localWebAnswer,
@@ -121,12 +120,14 @@ describe("assistant grounding", () => {
     expect(grounded).toContain("nothing is made up");
   });
 
-  it("mengenali kapan web search dan konteks workspace dibutuhkan", () => {
+  it("mengenali permintaan yang butuh web search", () => {
     expect(wantsWebSearch("coba web search")).toBe(true);
     expect(wantsWebSearch("harga IHSG sekarang berapa")).toBe(true);
+    expect(wantsWebSearch("Search the internet for Rust documentation")).toBe(
+      true,
+    );
+    expect(wantsWebSearch("What is the weather in Jakarta today?")).toBe(true);
     expect(wantsWebSearch("apa itu inflasi")).toBe(false);
-    expect(isWorkspaceQuery("task apa yang masih blocked")).toBe(true);
-    expect(isWorkspaceQuery("harga IHSG sekarang berapa")).toBe(false);
   });
 
   it("menyusun dan menjawab hasil web tanpa mengarang", () => {
