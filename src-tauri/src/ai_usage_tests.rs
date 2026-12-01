@@ -71,3 +71,27 @@ fn antigravity_reply_without_quota_is_unavailable() {
     assert_eq!(usage.status, "unavailable");
     assert_eq!(usage.message.as_deref(), Some("Sign in to see usage."));
 }
+
+#[test]
+fn codex_keeps_every_bucket() {
+    let usage = codex_usage(&json!({ "rateLimitsByLimitId": {
+        "codex": { "primary": { "usedPercent": 10.0, "windowDurationMins": 300 } },
+        "codex_other": {
+            "limitName": "GPT-5.3-Codex-Spark",
+            "primary": { "usedPercent": 95.0, "windowDurationMins": 10080 },
+        },
+    } }));
+    assert_eq!(usage.windows.len(), 2);
+    assert_eq!(usage.windows[0].label, "5-hour limit");
+    assert_eq!(usage.windows[1].label, "Weekly limit · GPT-5.3-Codex-Spark");
+}
+
+#[test]
+fn claude_adds_model_scoped_windows() {
+    let usage = claude_usage(
+        r#"{"subscription_type":"max","rate_limits":{"five_hour":{"utilization":12},"model_scoped":[{"display_name":"Fable","utilization":81,"resets_at":null}]}}"#,
+    );
+    assert_eq!(usage.windows.len(), 2);
+    assert_eq!(usage.windows[1].label, "Weekly limit · Fable");
+    assert_eq!(usage.windows[1].percent, 81.0);
+}

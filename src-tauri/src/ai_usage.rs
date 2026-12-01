@@ -112,7 +112,7 @@ pub(crate) fn codex_usage(result: &Value) -> AiUsage {
     let Some(snapshot) = snapshot else {
         return AiUsage::state("unavailable", "Codex did not report plan limits");
     };
-    let window = |value: &Value, fallback: &str| {
+    let window = |value: &Value, fallback: &str, bucket: Option<&str>| {
         let percent = value["usedPercent"].as_f64()?.clamp(0.0, 100.0);
         let label = match value["windowDurationMins"].as_i64() {
             Some(mins) if mins <= 24 * 60 => "5-hour limit",
@@ -125,18 +125,33 @@ pub(crate) fn codex_usage(result: &Value) -> AiUsage {
             _ => None,
         };
         Some(AiUsageWindow {
-            label: label.to_string(),
+            label: match bucket {
+                Some(bucket) => format!("{label} · {bucket}"),
+                None => label.to_string(),
+            },
             percent,
             resets_at,
         })
     };
-    let windows: Vec<_> = [
-        window(&snapshot["primary"], "5-hour limit"),
-        window(&snapshot["secondary"], "Weekly limit"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let pair = |snapshot: &Value, bucket: Option<&str>| {
+        [
+            window(&snapshot["primary"], "5-hour limit", bucket),
+            window(&snapshot["secondary"], "Weekly limit", bucket),
+        ]
+    };
+    let mut windows: Vec<_> = pair(snapshot, None).into_iter().flatten().collect();
+    // Batas tambahan per model (bucket selain yang utama) ikut ditampilkan.
+    for (id, other) in result["rateLimitsByLimitId"]
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        if other == snapshot {
+            continue;
+        }
+        let name = other["limitName"].as_str().unwrap_or(id);
+        windows.extend(pair(other, Some(name)).into_iter().flatten());
+    }
     if windows.is_empty() {
         return AiUsage::state("unavailable", "Codex did not report plan limits");
     }
