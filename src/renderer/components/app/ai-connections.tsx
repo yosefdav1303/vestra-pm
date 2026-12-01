@@ -131,6 +131,9 @@ function Card({
     if (!promptUrl) return;
     try {
       await writeClipboardText(promptUrl);
+      if (signInPrompt.data?.waiting === true) {
+        void aiFinishSignIn(connection.id);
+      }
       toast.success(t("Sign-in URL copied"));
     } catch (error) {
       toast.error(String(error));
