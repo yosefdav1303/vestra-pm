@@ -21,6 +21,8 @@ export type NotchSettings = {
   /** Bentuk notch: menempel di tepi atas, pulau melayang, atau pulau kaca. */
   style: NotchStyle;
   behavior: NotchBehavior;
+  /** Skala ukuran Notch; 1 = ukuran bawaan. */
+  size: number;
   /** Kota untuk cuaca di Notch; kosong berarti cuaca dimatikan. */
   weatherCity: string;
 };
@@ -36,6 +38,8 @@ export type NotchBehavior = (typeof NOTCH_BEHAVIORS)[number];
 export const NOTCH_STYLES = ["bar", "island", "glass"] as const;
 export type NotchStyle = (typeof NOTCH_STYLES)[number];
 
+export const NOTCH_SIZES = [0.85, 1, 1.2, 1.4] as const;
+
 export const NOTCH_SETTINGS_KEY = "vestra.notch.settings";
 
 export const DEFAULT_NOTCH_SETTINGS: NotchSettings = {
@@ -46,6 +50,7 @@ export const DEFAULT_NOTCH_SETTINGS: NotchSettings = {
   pillLyrics: true,
   style: "bar",
   behavior: "dodge",
+  size: 1,
   weatherCity: "",
 };
 
@@ -79,6 +84,9 @@ export function parseNotchSettings(raw: string | null): NotchSettings {
           value.autoHide === false
           ? "always"
           : "dodge",
+      size: (NOTCH_SIZES as readonly unknown[]).includes(value.size)
+        ? (value.size as number)
+        : 1,
       weatherCity:
         typeof value.weatherCity === "string"
           ? value.weatherCity.trim().slice(0, 60)

@@ -509,6 +509,7 @@ function NotchApp() {
       : (PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width);
   // Pulau melayang butuh jarak dari tepi atas layar.
   const gap = settings.style === "bar" ? 0 : ISLAND_GAP;
+  const zoom = settings.size;
 
   // Auto-hide: saat idle dan tidak disentuh, notch menyusut jadi garis tipis.
   const [hovered, setHovered] = useState(false);
@@ -580,8 +581,8 @@ function NotchApp() {
           const x = cursor.x / scale - (window.screenX + window.innerWidth / 2);
           const y = cursor.y / scale - window.screenY;
           const inside =
-            Math.abs(x) <= pillWidth / 2 + DODGE_MARGIN &&
-            y <= COLLAPSED_NOTCH.height + gap + DODGE_MARGIN;
+            Math.abs(x) <= (pillWidth * zoom) / 2 + DODGE_MARGIN &&
+            y <= (COLLAPSED_NOTCH.height + gap) * zoom + DODGE_MARGIN;
           if (!inside) setDodged(false);
         })
         .catch(() => {
@@ -590,7 +591,7 @@ function NotchApp() {
         });
     }, 150);
     return () => window.clearInterval(timer);
-  }, [dodged, pillWidth, gap]);
+  }, [dodged, pillWidth, gap, zoom]);
   // Elemen yang dihapus tepat di bawah kursor (mis. tombol Done) bisa menelan
   // mouseleave, jadi panel terbuka juga memeriksa posisi kursor sebenarnya.
   useEffect(() => {
@@ -657,11 +658,13 @@ function NotchApp() {
         : tucked
           ? TUCKED_NOTCH
           : { width: pillWidth, height: COLLAPSED_NOTCH.height + gap };
+    // Garis tipis saat menyingkir/tersembunyi tetap setipis aslinya.
+    const thin = dodged || tucked;
     void invoke("resize_notch", {
-      width: size.width,
-      height: size.height,
+      width: Math.round(size.width * zoom),
+      height: thin && !expanded ? size.height : Math.round(size.height * zoom),
     }).catch(() => undefined);
-  }, [expanded, pillWidth, gap, tucked, dodged]);
+  }, [expanded, pillWidth, gap, tucked, dodged, zoom]);
 
   useEffect(() => {
     const value = term.trim();
@@ -1069,6 +1072,7 @@ function NotchApp() {
         expanded && "notch-shell--open",
         (tucked || dodged) && "notch-shell--tucked",
       )}
+      style={{ zoom }}
       onMouseEnter={(event) => {
         setHovered(true);
         if (settings.behavior === "dodge") {

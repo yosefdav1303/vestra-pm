@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -348,6 +348,14 @@ fn install_npm(home: &Path, package: &str) -> Result<(), String> {
     Err(format!("Install failed.\n{tail}"))
 }
 
+/// Persen unduhan arsip Antigravity yang sedang berjalan.
+static AGY_PERCENT: AtomicU8 = AtomicU8::new(0);
+
+/// Persen unduhan selama pemasangan; hanya Antigravity yang melaporkannya.
+pub fn install_percent(provider: &str) -> Option<u8> {
+    (provider == "antigravity" && installing(provider)).then(|| AGY_PERCENT.load(Ordering::Relaxed))
+}
+
 async fn install_agy(home: &Path) -> Result<(), String> {
     let (path, sha256) = agy_archive().ok_or("Antigravity is not available for this computer")?;
     std::fs::create_dir_all(home).map_err(|error| error.to_string())?;
@@ -358,11 +366,18 @@ async fn install_agy(home: &Path) -> Result<(), String> {
         .and_then(reqwest::Response::error_for_status)
         .map_err(|error| error.to_string())?;
     let mut hasher = Sha256::new();
+    let total = response.content_length().unwrap_or(0);
+    let mut done = 0u64;
+    AGY_PERCENT.store(0, Ordering::Relaxed);
     {
         let mut file = std::fs::File::create(&archive).map_err(|error| error.to_string())?;
         while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
             hasher.update(&chunk);
             file.write_all(&chunk).map_err(|error| error.to_string())?;
+            done += chunk.len() as u64;
+            if total > 0 {
+                AGY_PERCENT.store((done * 100 / total).min(100) as u8, Ordering::Relaxed);
+            }
         }
     }
     if hex(&hasher.finalize()) != sha256 {

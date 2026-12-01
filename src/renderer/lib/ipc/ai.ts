@@ -11,17 +11,21 @@ const connectionSchema = z
     installed: z.boolean(),
     detected: z.boolean(),
     installing: z.boolean(),
+    install_percent: z.number().nullable().optional(),
     signing_in: z.boolean(),
     supported: z.boolean(),
     needs_node: z.boolean(),
     has_key: z.boolean(),
   })
-  .transform(({ has_key, needs_node, signing_in, ...rest }) => ({
-    ...rest,
-    signingIn: signing_in,
-    needsNode: needs_node,
-    hasKey: has_key,
-  }));
+  .transform(
+    ({ has_key, needs_node, signing_in, install_percent, ...rest }) => ({
+      ...rest,
+      installPercent: install_percent ?? null,
+      signingIn: signing_in,
+      needsNode: needs_node,
+      hasKey: has_key,
+    }),
+  );
 export type AiConnection = z.infer<typeof connectionSchema>;
 
 export const AI_INFO: Record<
@@ -55,7 +59,8 @@ export const AI_INFO: Record<
   antigravity: {
     name: "Antigravity",
     app: "Google Antigravity",
-    size: "830 MB",
+    // Arsip resmi Google: 105 MB di Windows, 274 MB di Linux.
+    size: navigator.userAgent.includes("Windows") ? "105 MB" : "275 MB",
     keyLabel: "Gemini API key",
     keyUrl: "https://aistudio.google.com/apikey",
     model: "gemini-2.5-flash",

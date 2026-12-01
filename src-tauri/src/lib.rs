@@ -3106,7 +3106,8 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
         .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|error| error.to_string())?;
     // Notch yang sedang kecil (pil) tidak butuh memori penuh.
-    set_memory_low(&window, height <= 48.0);
+    // Batasnya di atas pil terbesar (ukuran Notch 140%).
+    set_memory_low(&window, height <= 72.0);
     if let Some(monitor) = window
         .current_monitor()
         .map_err(|error| error.to_string())?

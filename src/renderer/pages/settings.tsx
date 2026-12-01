@@ -52,6 +52,7 @@ import {
 import {
   loadNotchSettings,
   NOTCH_SETTINGS_KEY,
+  NOTCH_SIZES,
   NOTCH_TABS,
   type NotchSettings,
   saveNotchSettings,
@@ -536,6 +537,26 @@ export function SettingsPage() {
                       onClick={() => updateNotch({ style: id })}
                     >
                       {label}
+                    </button>
+                  ))}
+                </span>
+              </SetRow>
+              <SetRow
+                title={t("Notch size")}
+                note={t(
+                  "Make the notch smaller or larger. Applies immediately.",
+                )}
+              >
+                <span className="row" style={{ gap: 5 }}>
+                  {NOTCH_SIZES.map((size) => (
+                    <button
+                      key={size}
+                      type="button"
+                      className={cn("chip sq", notch.size === size && "pick")}
+                      aria-pressed={notch.size === size}
+                      onClick={() => updateNotch({ size })}
+                    >
+                      {Math.round(size * 100)}%
                     </button>
                   ))}
                 </span>

@@ -128,7 +128,13 @@ function Card({
                 ? t("Not available for this computer.")
                 : t("Not available for this computer. Use an API key.")
               : installing
-                ? t("Installing… this can take several minutes.")
+                ? connection.installPercent !== null
+                  ? t(
+                      "Downloading… {0}% of {1}",
+                      connection.installPercent,
+                      info.size,
+                    )
+                  : t("Installing… this can take several minutes.")
                 : !connection.installed
                   ? connection.needsNode
                     ? t("Needs Node.js on this computer first.")
