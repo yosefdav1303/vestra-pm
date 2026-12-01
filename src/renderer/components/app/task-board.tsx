@@ -1,7 +1,7 @@
-import { CornerDownLeft, GripVertical, OctagonAlert } from "lucide-react";
+import { CornerDownLeft, GripVertical, OctagonAlert, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
-import { useSetTaskStatus } from "@/renderer/hooks/use-tasks";
+import { useArchiveTask, useSetTaskStatus } from "@/renderer/hooks/use-tasks";
 import { t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
@@ -63,6 +63,7 @@ function Card({
   onDragEnd: () => void;
 }) {
   const setStatus = useSetTaskStatus();
+  const archiveTask = useArchiveTask();
   const start = dayStart();
   const late =
     task.status !== "done" && task.dueDate !== null && task.dueDate < start;
@@ -111,6 +112,20 @@ function Card({
         <span className={cn("sp chip", PRIORITY_CHIP[task.priority])}>
           {task.priority}
         </span>
+        <button
+          type="button"
+          className="ib kcard-del"
+          aria-label={t("Archive task {0}", task.title)}
+          title={t("Archive task")}
+          disabled={archiveTask.isPending}
+          onClick={(event) => {
+            event.stopPropagation();
+            archiveTask.mutate(task.id);
+          }}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <Trash2 />
+        </button>
         <GripVertical className="kcard-grip" aria-hidden />
       </div>
       {project ? (

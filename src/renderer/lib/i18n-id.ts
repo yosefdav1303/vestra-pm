@@ -109,6 +109,8 @@ export const ID: Record<string, string> = {
   'Task "{0}" created': 'Task "{0}" dibuat',
   "Task sprint updated": "Sprint task diperbarui",
   "Task triaged": "Task di-triage",
+  "Archive task": "Arsipkan task",
+  "Archive task {0}": "Arsipkan task {0}",
   "Task archived": "Task diarsipkan",
   "Task cancelled": "Task dibatalkan",
   "Task restored": "Task dipulihkan",
