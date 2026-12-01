@@ -1260,6 +1260,10 @@ fn assistant_history_backup_path(path: &Path) -> PathBuf {
     path.with_extension("json.bak")
 }
 
+fn assistant_history_write_path(path: &Path) -> PathBuf {
+    path.with_extension("json.write")
+}
+
 fn valid_assistant_history(text: &str) -> bool {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
         return false;
@@ -1330,9 +1334,8 @@ async fn write_assistant_history<R: Runtime>(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    // Pertahankan snapshot valid terakhir sebagai hard link. Hard link tidak
-    // mengambil ruang data tambahan, jadi backup tidak berebut ruang disk dengan
-    // snapshot baru; file tidak pernah diubah in-place setelah ditautkan.
+    // Pertahankan snapshot valid terakhir. File sumber tidak pernah diubah
+    // in-place setelah ini: data baru ditulis lewat file `.write` terpisah.
     let backup = assistant_history_backup_path(&path);
     if let Some((source, _)) = read_assistant_history_candidate(&path)? {
         if source != backup {
@@ -1344,27 +1347,36 @@ async fn write_assistant_history<R: Runtime>(
             }
         }
     }
-    // Tulis file lengkap ke staging dulu. Rename kemudian mengganti file utama
-    // tanpa meninggalkan JSON setengah tertulis bila disk penuh atau app mati.
-    let temp = assistant_history_temp_path(&path);
+    // Tulis file lengkap ke `.write`, lalu rename bertahap. File staging lama
+    // tidak pernah dipotong in-place, jadi hard link backup tetap menunjuk ke
+    // snapshot lama yang valid sampai primary baru selesai.
+    let writing = assistant_history_write_path(&path);
     {
-        let mut file = fs::File::create(&temp).map_err(|error| error.to_string())?;
+        let mut file = fs::File::create(&writing).map_err(|error| error.to_string())?;
         file.write_all(text.as_bytes())
             .and_then(|()| file.sync_all())
             .map_err(|error| error.to_string())?;
     }
-    if fs::rename(&temp, &path).is_err() {
-        if path.exists() {
-            fs::remove_file(&path).map_err(|error| error.to_string())?;
+    let temp = assistant_history_temp_path(&path);
+    let replace = |source: &Path, target: &Path| -> Result<(), String> {
+        if fs::rename(source, target).is_ok() {
+            return Ok(());
         }
-        fs::rename(&temp, &path).map_err(|error| error.to_string())?;
-    }
-    // Setelah primary aman, tautkan backup ke snapshot baru. Kegagalan di sini
-    // tidak boleh menganggap primary yang sudah berhasil ditulis sebagai gagal.
+        if target.exists() {
+            fs::remove_file(target).map_err(|error| error.to_string())?;
+        }
+        fs::rename(source, target).map_err(|error| error.to_string())
+    };
+    replace(&writing, &temp)?;
+    replace(&temp, &path)?;
+    // Setelah primary aman, perbarui backup. Hard link dipakai bila tersedia;
+    // filesystem seperti exFAT jatuh ke salinan biasa.
     if backup.exists() {
         let _ = fs::remove_file(&backup);
     }
-    let _ = fs::hard_link(&path, &backup);
+    if fs::hard_link(&path, &backup).is_err() {
+        let _ = fs::copy(&path, &backup);
+    }
     Ok(())
 }
 
