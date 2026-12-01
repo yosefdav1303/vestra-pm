@@ -2731,10 +2731,10 @@ fn import_file_bytes<R: Runtime>(
 /// gambar lewat event paste (WebKitGTK tidak), jadi ini jalur cadangannya.
 fn clipboard_png() -> Result<Option<Vec<u8>>, String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
-    let image = match clipboard.get_image() {
-        Ok(image) => image,
-        Err(arboard::Error::ContentNotAvailable) => return Ok(None),
-        Err(error) => return Err(error.to_string()),
+    // Clipboard kosong atau berisi jenis lain bukan galat bagi pengguna:
+    // artinya memang tidak ada gambar untuk ditempel.
+    let Ok(image) = clipboard.get_image() else {
+        return Ok(None);
     };
     let mut bytes = Vec::new();
     {
