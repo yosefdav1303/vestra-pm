@@ -502,7 +502,6 @@ export function BlockEditor({
     if (!file) return;
     event.preventDefault();
     const at = editingRef.current;
-    if (at !== null) flushEdit(at);
     const extension = file.type.split("/")[1]?.split("+")[0] || "png";
     const name =
       file.name && file.name !== "image.png"
@@ -510,6 +509,10 @@ export function BlockEditor({
         : `pasted-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${extension}`;
     importFile(new File([file], name, { type: file.type }), "Notes")
       .then((asset) => {
+        // Impor selesai belakangan: pakai commit dan ketikan terbaru, bukan
+        // closure saat tempel, supaya ketikan sesudahnya tidak membatalkannya.
+        const now = editingRef.current;
+        if (now !== null) latestRef.current.flushEdit(now);
         const next = [...committedRef.current];
         const index = Math.min(at ?? next.length - 1, next.length - 1);
         const block: Block = { type: "image", text: imageLine(name, asset.id) };
@@ -519,7 +522,7 @@ export function BlockEditor({
         next.splice(empty ? index : index + 1, empty ? 1 : 0, block);
         const after = (empty ? index : index + 1) + 1;
         if (!next[after]) next.push({ type: "text", text: "" });
-        commit(next);
+        latestRef.current.commit(next);
         setEditing(null);
       })
       .catch((error) => toast.error(String(error)));
@@ -600,6 +603,9 @@ export function BlockEditor({
   const flushEdit = (index: number) => {
     commit(applyEdit(index, editText));
   };
+
+  const latestRef = useRef({ commit, flushEdit });
+  latestRef.current = { commit, flushEdit };
 
   const handleChange = (index: number, raw: string) => {
     setEditText(raw);
@@ -763,7 +769,9 @@ export function BlockEditor({
       filtered.length > 0 ? filtered : [{ type: "text", text: "" }];
     commit(next);
     setMenuFor(null);
-    if (index > 0) {
+    const previous = next[index - 1]?.type;
+    // Gambar dan divider tidak punya input; jangan tinggalkan mode edit di sana.
+    if (index > 0 && previous !== "image" && previous !== "divider") {
       setEditing(index - 1);
       setEditText(next[index - 1]?.text ?? "");
     } else {
@@ -926,21 +934,23 @@ export function BlockEditor({
 
             {menuFor === index ? (
               <div className="absolute left-6 top-7 z-30 w-48 overflow-hidden rounded-md border border-border bg-popover shadow-lg">
-                <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  {t("Turn into")}
-                </div>
-                {TURN_INTO_TYPES.filter((type) => type !== block.type).map(
-                  (type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => turnInto(index, type)}
-                      className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] hover:bg-muted"
-                    >
-                      {labelFor(type)}
-                    </button>
-                  ),
+                {image ? null : (
+                  <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t("Turn into")}
+                  </div>
                 )}
+                {TURN_INTO_TYPES.filter(
+                  (type) => !image && type !== block.type,
+                ).map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => turnInto(index, type)}
+                    className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] hover:bg-muted"
+                  >
+                    {labelFor(type)}
+                  </button>
+                ))}
                 <div className="my-1 border-t border-border" />
                 <button
                   type="button"
