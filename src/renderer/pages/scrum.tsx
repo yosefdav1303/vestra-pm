@@ -383,11 +383,11 @@ export function ScrumPage() {
               ))}
             </Pick>
             <span
-              className="chip sq blue"
-              title={t("Project shown on this board")}
+              className="chip sq b board-project"
+              title={`${t("Project shown on this board")}: ${openProject}`}
             >
               <Briefcase />
-              {openProject}
+              <span className="trunc">{openProject}</span>
             </span>
             {sprint ? (
               <span className={cn("chip", sprint.status === "active" && "g")}>
@@ -529,6 +529,7 @@ export function ScrumPage() {
               onChange={(event) => setProject(event.target.value)}
             >
               <option value="all">{t("All projects")}</option>
+              <option value="0">{t("No project")}</option>
               {projects.data?.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}

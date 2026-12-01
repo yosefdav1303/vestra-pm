@@ -3786,3 +3786,17 @@ html.win-frameless.win-max #root {
     padding-right: 0;
   }
 }
+
+@layer components {
+  /* Nama project panjang dipotong, bukan mendorong tombol keluar layar. */
+  .board-project {
+    max-width: 240px;
+    min-width: 0;
+  }
+  .board-project .trunc {
+    min-width: 0;
+  }
+  .tabs .sel-wrap .vsel {
+    max-width: 180px;
+  }
+}
