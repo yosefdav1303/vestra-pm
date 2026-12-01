@@ -95,3 +95,13 @@ fn claude_adds_model_scoped_windows() {
     assert_eq!(usage.windows[1].label, "Weekly limit · Fable");
     assert_eq!(usage.windows[1].percent, 81.0);
 }
+
+#[test]
+fn codex_windows_are_named_by_their_length() {
+    let usage = codex_usage(&json!({ "rateLimits": {
+        "primary": { "usedPercent": 5.0, "windowDurationMins": 60 },
+        "secondary": { "usedPercent": 6.0, "windowDurationMins": 120 },
+    } }));
+    assert_eq!(usage.windows[0].label, "1-hour limit");
+    assert_eq!(usage.windows[1].label, "2-hour limit");
+}

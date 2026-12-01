@@ -114,10 +114,15 @@ pub(crate) fn codex_usage(result: &Value) -> AiUsage {
     };
     let window = |value: &Value, fallback: &str, bucket: Option<&str>| {
         let percent = value["usedPercent"].as_f64()?.clamp(0.0, 100.0);
+        // Nama mengikuti lama jendela yang dilaporkan, supaya dua jendela
+        // berbeda tidak tampil dengan nama yang sama.
         let label = match value["windowDurationMins"].as_i64() {
-            Some(mins) if mins <= 24 * 60 => "5-hour limit",
-            Some(_) => "Weekly limit",
-            None => fallback,
+            Some(300) => "5-hour limit".to_string(),
+            Some(10080) => "Weekly limit".to_string(),
+            Some(mins) if mins > 0 && mins % 1440 == 0 => format!("{}-day limit", mins / 1440),
+            Some(mins) if mins >= 60 => format!("{}-hour limit", mins / 60),
+            Some(mins) if mins > 0 => format!("{mins}-minute limit"),
+            _ => fallback.to_string(),
         };
         let resets_at = match &value["resetsAt"] {
             Value::Number(seconds) => Some((seconds.as_f64()? as i64).to_string()),
@@ -127,7 +132,7 @@ pub(crate) fn codex_usage(result: &Value) -> AiUsage {
         Some(AiUsageWindow {
             label: match bucket {
                 Some(bucket) => format!("{label} · {bucket}"),
-                None => label.to_string(),
+                None => label,
             },
             percent,
             resets_at,

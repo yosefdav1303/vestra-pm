@@ -58,8 +58,9 @@ export function UsageMeters({
 }) {
   return (
     <div className={cn("ai-meters", compact && "compact")}>
-      {usage.windows.map((window) => (
-        <div key={window.label} className="ai-meter">
+      {usage.windows.map((window, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: daftar tetap, nama bisa kembar
+        <div key={`${index}-${window.label}`} className="ai-meter">
           <span className="trunc">{t(window.label)}</span>
           <span
             className="ai-bar"
