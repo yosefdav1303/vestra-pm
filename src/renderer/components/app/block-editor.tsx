@@ -541,6 +541,7 @@ export function BlockEditor({
         // Fokus pindah ke blok sesudah gambar supaya ketikan dan tempelan
         // berikutnya tetap masuk ke note.
         const follow = next[after];
+        setSlashQuery(null);
         if (["image", "divider", "table"].includes(follow.type)) {
           setEditing(null);
         } else {
