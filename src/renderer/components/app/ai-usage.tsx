@@ -67,7 +67,9 @@ export function UsageMeters({
       {usage.windows.map((window, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: daftar tetap, nama bisa kembar
         <div key={`${index}-${window.label}`} className="ai-meter">
-          <span className="trunc">{usageLabel(t, window.label)}</span>
+          <span className="trunc" title={usageLabel(t, window.label)}>
+            {usageLabel(t, window.label)}
+          </span>
           <span
             className="ai-bar"
             role="progressbar"

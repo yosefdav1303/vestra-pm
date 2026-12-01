@@ -4279,3 +4279,12 @@ html.win-frameless.win-max #root {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Rincian di chat: nama batas di baris sendiri supaya tetap terbaca saat sempit. */
+.ai-meters.compact .ai-meter {
+  grid-template-columns: minmax(40px, 1fr) 40px;
+  row-gap: 3px;
+}
+.ai-meters.compact .ai-meter > .trunc {
+  grid-column: 1 / -1;
+}
