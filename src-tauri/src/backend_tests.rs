@@ -989,3 +989,30 @@ fn note_versions_menyimpan_snapshot_dan_restore_bisa_diundo() {
         .iter()
         .any(|item| item["preview"] == json!("v3")));
 }
+
+#[test]
+fn undo_completion_recurring_menarik_clone_yang_belum_diedit() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Recurring undo", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "daily" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    harness.ok(
+        "restore_task_state",
+        json!({ "taskId": task["id"], "status": "todo", "completedAt": null }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    let original = tasks.iter().find(|item| item["id"] == task["id"]).unwrap();
+    let clone = tasks.iter().find(|item| item["id"] != task["id"]).unwrap();
+    assert_eq!(original["status"], json!("todo"));
+    assert_eq!(clone["status"], json!("cancelled"));
+}

@@ -3148,6 +3148,25 @@ fn restore_task_state<R: Runtime>(
         return Err("Unsupported task status".to_string());
     }
     let (_, connection) = open_workspace_database(&app)?;
+    let previous = get_task(&connection, task_id)?;
+    if previous.status == "done" && status != "done" && !previous.recurrence.is_empty() {
+        // Undo atas completion recurring juga menarik occurrence berikutnya yang
+        // masih untouched. Clone yang sudah diedit user tidak disentuh.
+        if let Some(done_at) = previous.completed_at {
+            connection
+                .execute(
+                    "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE id <> ?2 AND title = ?3 AND recurrence = ?4 AND status = 'todo' AND created_at >= ?5 AND updated_at = created_at",
+                    params![
+                        now_unix(),
+                        task_id,
+                        previous.title,
+                        previous.recurrence,
+                        done_at.saturating_sub(2)
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    }
     let changed = connection
         .execute(
             "UPDATE tasks SET status = ?1, completed_at = ?2, updated_at = ?3 WHERE id = ?4",

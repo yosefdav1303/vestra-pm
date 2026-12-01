@@ -1395,4 +1395,6 @@ export const ID: Record<string, string> = {
     "Versi muncul setelah halaman ini diedit.",
   "No preview available": "Preview tidak tersedia",
   "Undo last bulk edit": "Undo bulk edit terakhir",
+  "{0} tasks updated — use Undo last bulk edit to revert":
+    "{0} task diperbarui — gunakan Undo bulk edit terakhir untuk revert",
 };

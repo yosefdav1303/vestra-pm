@@ -326,12 +326,12 @@ export function TasksPage() {
       await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       setSelected(new Set());
       setLastBulkUndo(preview.snapshots);
-      toast.success(t("{0} tasks updated", preview.tasks.length), {
-        action: {
-          label: t("Undo"),
-          onClick: () => void undoBulkStatus(preview.snapshots),
-        },
-      });
+      toast.success(
+        t(
+          "{0} tasks updated — use Undo last bulk edit to revert",
+          preview.tasks.length,
+        ),
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     }
