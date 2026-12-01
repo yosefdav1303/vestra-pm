@@ -2283,6 +2283,13 @@ fn set_task_status<R: Runtime>(
     ) {
         return Err("Unsupported task status".to_string());
     }
+    // Status yang sama bukan transisi: tanpa penjaga ini completed_at
+    // task yang sudah done tertimpa seolah-olah selesai hari ini.
+    if current_status == next_status {
+        return connection
+            .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
+            .map_err(|error| error.to_string());
+    }
     let updated_at = now_unix();
     let completed_at = if next_status == "done" {
         Some(updated_at)

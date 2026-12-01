@@ -385,6 +385,8 @@ export function TaskSheet({
                             : "cursor-not-allowed text-muted-foreground/35",
                       )}
                       onClick={() => {
+                        // Chip status yang sedang aktif bukan perpindahan.
+                        if (active) return;
                         const nextStatus = option.value;
                         setDraft({ ...draftRef.current, status: nextStatus });
                         // Transisi status tervalidasi backend — tidak lewat update_task.
