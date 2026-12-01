@@ -1590,6 +1590,26 @@ fn attachment_counts(path: &Path, file_asset_count: i64) -> (i64, i64, i64) {
     (copied, missing, 0)
 }
 
+fn snapshot_copied_paths(path: &Path) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(snapshot_manifest_path(path)) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    value
+        .get("copied")
+        .and_then(|items| items.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("path").and_then(|path| path.as_str()))
+                .map(|path| path.to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn inspect_snapshot(path: &Path, source: &str) -> Option<WorkspaceSnapshot> {
     if path.extension().and_then(|value| value.to_str()) != Some("db") {
         return None;
@@ -1893,6 +1913,7 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
         .collect::<Vec<_>>();
     let mut complete_index = 0;
     let mut incomplete_index = 0;
+    let mut preserved_attachment_paths = std::collections::HashSet::new();
     for snapshot in automatic {
         let incomplete = snapshot.error_attachments > 0;
         let remove = if incomplete {
@@ -1902,16 +1923,23 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
             incomplete_index > 5
         } else {
             complete_index += 1;
-            // Kuota utama hanya menghitung restore point lengkap. Snapshot
-            // incomplete tidak boleh menggusur semua backup yang benar-benar
-            // berisi attachment.
+            // Kuota utama menghitung snapshot tanpa copy error. Snapshot yang
+            // berisi attachment unik tetap dipertahankan di luar kuota supaya
+            // penghapusan file di workspace tidak ikut menghapus satu-satunya
+            // salinan recovery.
             complete_index > 42 || (complete_index > 5 && snapshot.created_at < cutoff)
         };
-        if remove {
-            let snapshot_path = Path::new(&snapshot.path);
+        let snapshot_path = Path::new(&snapshot.path);
+        let copied_paths = snapshot_copied_paths(snapshot_path);
+        let has_unique_attachment = copied_paths
+            .iter()
+            .any(|path| !preserved_attachment_paths.contains(path));
+        if remove && !has_unique_attachment {
             let _ = fs::remove_file(snapshot_path);
             let _ = fs::remove_file(snapshot_manifest_path(snapshot_path));
             let _ = fs::remove_dir_all(snapshot_companion_path(snapshot_path));
+        } else {
+            preserved_attachment_paths.extend(copied_paths);
         }
     }
     Ok(target_path.display().to_string())

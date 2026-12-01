@@ -1530,3 +1530,38 @@ fn copy_error_aksi_backup_diretry_setelah_jeda_dan_tujuan_sehat() {
         json!(true)
     );
 }
+
+#[test]
+fn snapshot_terakhir_dengan_attachment_unik_tidak_dipruning() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "unique.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    let complete = harness.ok("backup_workspace_now", json!({}));
+    let complete = complete.as_str().unwrap().to_string();
+    fs::remove_file(harness.root.join("Files/unique.txt")).unwrap();
+    let missing = harness.ok("backup_workspace_now", json!({}));
+    let missing = missing.as_str().unwrap().to_string();
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    let base = now_unix() + 20_000;
+    for index in 0..45 {
+        let stamp = base + index;
+        fs::copy(&missing, backup_dir.join(format!("snapshot-{stamp}.db"))).unwrap();
+        fs::write(
+            backup_dir.join(format!("snapshot-{stamp}-files.json")),
+            r#"{"copied":[],"missing":[{"path":"Files/unique.txt","error":"file is missing"}],"errors":[]}"#,
+        )
+        .unwrap();
+    }
+
+    harness.ok("backup_workspace_now", json!({}));
+    assert!(Path::new(&complete).exists());
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    assert!(snapshots
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|snapshot| snapshot["path"] == json!(complete)));
+}
