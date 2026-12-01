@@ -301,6 +301,8 @@ export function AssistantPage() {
               user: `Web search results:\n${buildWebContext(webSources)}\n\n${skillRequest.user}`,
             }
           : skillRequest;
+      const useLocalWeb =
+        !choice && !ready && (webSources.length > 0 || useWebSearch);
       const answer = choice
         ? await askConnection(choice, trimmed, hits, task, webSources)
         : provider.data && ready
@@ -312,7 +314,7 @@ export function AssistantPage() {
               task,
               webSources,
             )
-          : webSources.length > 0 || useWebSearch
+          : useLocalWeb
             ? localWebAnswer(trimmed, webSources)
             : localAnswer(trimmed, hits);
 
@@ -332,7 +334,7 @@ export function AssistantPage() {
       const id = deliver({
         role: "assistant",
         text,
-        sources: hits,
+        sources: useLocalWeb ? [] : hits,
         webSources,
         doc,
         diagram,
