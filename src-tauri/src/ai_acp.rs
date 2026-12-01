@@ -754,8 +754,10 @@ impl Client {
         }
         if provider == "antigravity" {
             // Troupe memakai home terpisah dan token file untuk account managed.
+            // Home ini sengaja di luar folder install agen supaya reinstall tidak
+            // menghapus token login.
             if let Some(root) = cwd.parent() {
-                let home = root.join("antigravity").join("home");
+                let home = root.join("antigravity-home");
                 std::fs::create_dir_all(&home).map_err(|error| error.to_string())?;
                 command.env("GEMINI_HOME", home);
                 command.env("AGY_ACP_FORCE_FILE_STORAGE", "1");
