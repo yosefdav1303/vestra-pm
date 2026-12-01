@@ -174,7 +174,8 @@ try {
       five_hour: limits.five_hour ?? null,
       seven_day: limits.seven_day ?? null,
       seven_day_opus: limits.seven_day_opus ?? null,
-      seven_day_sonnet: limits.seven_day_sonnet ?? null
+      seven_day_sonnet: limits.seven_day_sonnet ?? null,
+      model_scoped: limits.model_scoped ?? null
     } : null
   })
 } catch (error) {
@@ -300,6 +301,22 @@ pub(crate) fn claude_usage(output: &str) -> AiUsage {
             })
         })
         .collect();
+        // Batas mingguan per model yang dinamai server.
+        for item in limits["model_scoped"].as_array().into_iter().flatten() {
+            let (Some(name), Some(percent)) =
+                (item["display_name"].as_str(), item["utilization"].as_f64())
+            else {
+                continue;
+            };
+            let label = format!("Weekly limit · {name}");
+            if windows.iter().all(|window| window.label != label) {
+                windows.push(AiUsageWindow {
+                    label,
+                    percent: percent.clamp(0.0, 100.0),
+                    resets_at: text(&item["resets_at"]),
+                });
+            }
+        }
     }
     AiUsage {
         status: if windows.is_empty() {
