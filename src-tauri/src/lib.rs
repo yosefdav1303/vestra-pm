@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::PhysicalPosition;
 use tauri::{AppHandle, Manager, Runtime};
@@ -1782,7 +1783,9 @@ fn copy_snapshot_attachments(
     Ok(())
 }
 
-fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+static BACKUP_LOCK: Mutex<()> = Mutex::new(());
+
+fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let (root, source) = open_workspace_database(app)?;
     let fingerprint = workspace_fingerprint(&root, &source)?;
     let directory = backup_directory(&root);
@@ -1860,7 +1863,13 @@ fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, S
     Ok(target_path.display().to_string())
 }
 
+fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+    let _guard = BACKUP_LOCK.lock().map_err(|error| error.to_string())?;
+    create_workspace_snapshot_impl(app)
+}
+
 fn auto_backup_tick_impl<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    let _guard = BACKUP_LOCK.lock().map_err(|error| error.to_string())?;
     let (root, connection) = open_workspace_database(app)?;
     let enabled = read_setting(&connection, "backup.auto_enabled")?
         .unwrap_or_else(|| "true".to_string())
@@ -1885,7 +1894,7 @@ fn auto_backup_tick_impl<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String>
     {
         return Ok(false);
     }
-    create_workspace_snapshot(app)?;
+    create_workspace_snapshot_impl(app)?;
     Ok(true)
 }
 
