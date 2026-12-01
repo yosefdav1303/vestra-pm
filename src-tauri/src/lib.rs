@@ -258,6 +258,7 @@ pub struct WorkspaceSnapshot {
     pub task_count: i64,
     pub copied_attachments: i64,
     pub missing_attachments: i64,
+    pub error_attachments: i64,
     pub integrity: String,
 }
 
@@ -1559,7 +1560,7 @@ fn count_files(path: &Path) -> i64 {
         .sum()
 }
 
-fn attachment_counts(path: &Path, file_asset_count: i64) -> (i64, i64) {
+fn attachment_counts(path: &Path, file_asset_count: i64) -> (i64, i64, i64) {
     if let Ok(raw) = fs::read_to_string(snapshot_manifest_path(path)) {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
             let copied = value
@@ -1571,13 +1572,13 @@ fn attachment_counts(path: &Path, file_asset_count: i64) -> (i64, i64) {
                 .get("missing")
                 .and_then(|items| items.as_array())
                 .map(|items| items.len() as i64)
-                .unwrap_or(0)
-                + value
-                    .get("errors")
-                    .and_then(|items| items.as_array())
-                    .map(|items| items.len() as i64)
-                    .unwrap_or(0);
-            return (copied, missing);
+                .unwrap_or(0);
+            let errors = value
+                .get("errors")
+                .and_then(|items| items.as_array())
+                .map(|items| items.len() as i64)
+                .unwrap_or(0);
+            return (copied, missing, errors);
         }
     }
     let copied = count_files(&snapshot_companion_path(path));
@@ -1586,7 +1587,7 @@ fn attachment_counts(path: &Path, file_asset_count: i64) -> (i64, i64) {
     } else {
         file_asset_count - copied
     };
-    (copied, missing)
+    (copied, missing, 0)
 }
 
 fn inspect_snapshot(path: &Path, source: &str) -> Option<WorkspaceSnapshot> {
@@ -1616,7 +1617,8 @@ fn inspect_snapshot(path: &Path, source: &str) -> Option<WorkspaceSnapshot> {
     let file_asset_count: i64 = connection
         .query_row("SELECT COUNT(*) FROM file_assets", [], |row| row.get(0))
         .unwrap_or(0);
-    let (copied_attachments, missing_attachments) = attachment_counts(path, file_asset_count);
+    let (copied_attachments, missing_attachments, error_attachments) =
+        attachment_counts(path, file_asset_count);
     let size_bytes = fs::metadata(path)
         .map(|metadata| metadata.len() as i64)
         .unwrap_or(0);
@@ -1634,6 +1636,7 @@ fn inspect_snapshot(path: &Path, source: &str) -> Option<WorkspaceSnapshot> {
         task_count,
         copied_attachments,
         missing_attachments,
+        error_attachments,
         integrity,
     })
 }
@@ -1891,7 +1894,7 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
     let mut complete_index = 0;
     let mut incomplete_index = 0;
     for snapshot in automatic {
-        let incomplete = snapshot.missing_attachments > 0;
+        let incomplete = snapshot.error_attachments > 0;
         let remove = if incomplete {
             incomplete_index += 1;
             // Retry error tidak boleh menumpuk tanpa batas, tetapi snapshot
@@ -1914,6 +1917,17 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
     Ok(target_path.display().to_string())
 }
 
+fn backup_destination_writable(root: &Path) -> bool {
+    let directory = backup_directory(root);
+    if fs::create_dir_all(&directory).is_err() {
+        return false;
+    }
+    let probe = directory.join(format!(".write-probe-{}", now_unix()));
+    let writable = fs::write(&probe, b"probe").is_ok();
+    let _ = fs::remove_file(probe);
+    writable
+}
+
 fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let _guard = BACKUP_LOCK.lock().map_err(|error| error.to_string())?;
     create_workspace_snapshot_impl(app)
@@ -1928,11 +1942,13 @@ fn auto_backup_tick_impl<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String>
     if !enabled {
         return Ok(false);
     }
-    let latest = collect_snapshots(&root)?
+    let latest_snapshot = collect_snapshots(&root)?
         .into_iter()
         .filter(|snapshot| snapshot.source == "automatic")
+        .max_by_key(|snapshot| snapshot.created_at);
+    let latest = latest_snapshot
+        .as_ref()
         .map(|snapshot| snapshot.created_at)
-        .max()
         .unwrap_or(0);
     if now_unix() - latest < 15 * 60 {
         return Ok(false);
@@ -1943,7 +1959,17 @@ fn auto_backup_tick_impl<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String>
             .map(|saved| saved == fingerprint)
             .unwrap_or(false)
     {
-        return Ok(false);
+        let retry_copy_errors = latest_snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot.error_attachments > 0
+                    && now_unix() - snapshot.created_at >= 60 * 60
+                    && backup_destination_writable(&root)
+            })
+            .unwrap_or(false);
+        if !retry_copy_errors {
+            return Ok(false);
+        }
     }
     create_workspace_snapshot_impl(app)?;
     Ok(true)

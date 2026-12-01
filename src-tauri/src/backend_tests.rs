@@ -1393,7 +1393,7 @@ fn attachment_copy_error_tidak_menandai_workspace_sudah_aman() {
     assert!(harness.root.join(".vestra/backups/content.sha256").exists());
     let snapshots = harness.ok("list_workspace_snapshots", json!({}));
     assert_eq!(
-        snapshots.as_array().unwrap()[0]["missing_attachments"],
+        snapshots.as_array().unwrap()[0]["error_attachments"],
         json!(1)
     );
 
@@ -1480,4 +1480,53 @@ fn mengubah_due_date_menggeser_anchor_recurring_monthly() {
         .find(|item| item["id"] != task["id"])
         .unwrap();
     assert_eq!(clone["due_date"], json!(jan_15_1971));
+}
+
+#[test]
+fn copy_error_aksi_backup_diretry_setelah_jeda_dan_tujuan_sehat() {
+    let harness = Harness::new();
+    harness.ok(
+        "create_note",
+        json!({ "title": "Retry destination", "folder": "Work", "tags": "", "body": "v1", "parentId": null, "projectId": null }),
+    );
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+    let backup_dir = harness.root.join(".vestra/backups");
+    let snapshot = fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().and_then(|value| value.to_str()) == Some("db"))
+        .unwrap();
+
+    let recent_stamp = now_unix() - 16 * 60;
+    let recent = backup_dir.join(format!("snapshot-{recent_stamp}.db"));
+    fs::rename(&snapshot, &recent).unwrap();
+    let recent_manifest = backup_dir.join(format!("snapshot-{recent_stamp}-files.json"));
+    fs::write(
+        &recent_manifest,
+        r#"{"copied":[],"missing":[],"errors":[{"path":"Files/x","error":"destination full"}]}"#,
+    )
+    .unwrap();
+    // Error baru saja terjadi: jangan langsung membuat duplikat incomplete.
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(false)
+    );
+
+    let old_stamp = now_unix() - 2 * 60 * 60;
+    let old = backup_dir.join(format!("snapshot-{old_stamp}.db"));
+    fs::rename(&recent, &old).unwrap();
+    fs::rename(
+        &recent_manifest,
+        backup_dir.join(format!("snapshot-{old_stamp}-files.json")),
+    )
+    .unwrap();
+    // Setelah cukup lama dan tujuan menulis sehat, retry dilakukan walau
+    // konten workspace tidak berubah.
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
 }

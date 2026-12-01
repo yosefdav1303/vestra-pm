@@ -39,6 +39,7 @@ const workspaceSnapshotSchema = z
     task_count: z.number().int(),
     copied_attachments: z.number().int().default(0),
     missing_attachments: z.number().int().default(0),
+    error_attachments: z.number().int().default(0),
     integrity: z.string(),
   })
   .transform(
@@ -49,6 +50,7 @@ const workspaceSnapshotSchema = z
       task_count,
       copied_attachments,
       missing_attachments,
+      error_attachments,
       ...rest
     }) => ({
       ...rest,
@@ -58,6 +60,7 @@ const workspaceSnapshotSchema = z
       taskCount: task_count,
       copiedAttachments: copied_attachments,
       missingAttachments: missing_attachments,
+      errorAttachments: error_attachments,
     }),
   );
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshotSchema>;

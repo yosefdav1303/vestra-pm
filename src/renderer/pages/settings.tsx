@@ -1242,8 +1242,10 @@ export function SettingsPage() {
                                 {t("Source:")} {snapshot.source} ·{" "}
                                 {t("Integrity:")} {snapshot.integrity} ·{" "}
                                 {t("Attachments:")} {snapshot.copiedAttachments}
-                                {snapshot.missingAttachments > 0
-                                  ? ` · ${t("Missing attachments:")} ${snapshot.missingAttachments}`
+                                {snapshot.missingAttachments +
+                                  snapshot.errorAttachments >
+                                0
+                                  ? ` · ${t("Missing attachments:")} ${snapshot.missingAttachments + snapshot.errorAttachments}`
                                   : ""}{" "}
                                 · {snapshot.path}
                               </span>
