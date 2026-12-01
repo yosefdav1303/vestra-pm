@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -351,6 +351,13 @@ pub(crate) fn relocate_workspace(
         }
         for folder in ["Notes", "Projects", "Files", "Exports"] {
             copy_dir_missing(&source_root.join(folder), &destination.join(folder))?;
+        }
+        for name in ["assistant-history.json", "assistant-history.json.tmp"] {
+            let source_file = source_root.join(".vestra").join(name);
+            if source_file.is_file() {
+                fs::copy(&source_file, destination.join(".vestra").join(name))
+                    .map_err(|error| error.to_string())?;
+            }
         }
         // Pindah hanya dianggap berhasil kalau salinannya sehat dan lengkap.
         let check = open_database(&target_db)?;
@@ -1237,34 +1244,84 @@ fn open_workspace_folder<R: Runtime>(app: AppHandle<R>, folder: String) -> Resul
     Ok(target.display().to_string())
 }
 
-fn assistant_history_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    Ok(workspace_root(app)?
-        .join(".vestra")
-        .join("assistant-history.json"))
+fn assistant_history_path(root: &Path) -> PathBuf {
+    root.join(".vestra").join("assistant-history.json")
+}
+
+fn assistant_history_temp_path(path: &Path) -> PathBuf {
+    path.with_extension("json.tmp")
+}
+
+fn valid_assistant_history(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).is_ok()
+}
+
+fn read_assistant_history_file(path: &Path) -> Result<Option<String>, String> {
+    let mut saw_invalid = false;
+    for candidate in [path.to_path_buf(), assistant_history_temp_path(path)] {
+        match fs::read_to_string(&candidate) {
+            Ok(text) if valid_assistant_history(&text) => return Ok(Some(text)),
+            Ok(_) => saw_invalid = true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    if saw_invalid {
+        return Err("Saved assistant history is corrupted".to_string());
+    }
+    Ok(None)
+}
+
+#[derive(Debug, Serialize)]
+struct AssistantHistoryFile {
+    root: String,
+    text: Option<String>,
 }
 
 /// Riwayat chat Assistant disimpan di workspace, bukan localStorage webview
 /// yang kuotanya kecil. Formatnya JSON agar migrasi dari versi lama mudah.
 #[tauri::command]
-async fn read_assistant_history<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
-    let path = assistant_history_path(&app)?;
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
+async fn read_assistant_history<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<AssistantHistoryFile, String> {
+    let root = workspace_root(&app)?;
+    let text = read_assistant_history_file(&assistant_history_path(&root))?;
+    Ok(AssistantHistoryFile {
+        root: root.display().to_string(),
+        text,
+    })
 }
 
 #[tauri::command]
 async fn write_assistant_history<R: Runtime>(
     app: AppHandle<R>,
+    root: String,
     text: String,
 ) -> Result<(), String> {
-    let path = assistant_history_path(&app)?;
+    let current = workspace_root(&app)?;
+    if current != Path::new(&root) {
+        return Err("The workspace changed before this chat history could be saved".to_string());
+    }
+    let path = assistant_history_path(&current);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    fs::write(path, text).map_err(|error| error.to_string())
+    // Tulis file lengkap ke cadangan dulu. Rename kemudian mengganti file utama
+    // tanpa meninggalkan JSON setengah tertulis bila disk penuh atau app mati.
+    let temp = assistant_history_temp_path(&path);
+    {
+        let mut file = fs::File::create(&temp).map_err(|error| error.to_string())?;
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|error| error.to_string())?;
+    }
+    if fs::rename(&temp, &path).is_err() {
+        if path.exists() {
+            fs::remove_file(&path).map_err(|error| error.to_string())?;
+        }
+        fs::rename(&temp, &path).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

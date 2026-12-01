@@ -78,6 +78,7 @@ export const ID: Record<string, string> = {
   Favorites: "Favorit",
   "Loading…": "Memuat…",
   "Chat history could not be saved": "Riwayat chat tidak bisa disimpan",
+  "Saved chat history could not be loaded": "Riwayat chat tersimpan tidak bisa dimuat",
   "No pages yet.": "Belum ada halaman.",
   "Close {0}": "Tutup {0}",
   "New subpage in {0}": "Sub-halaman baru di {0}",

@@ -155,6 +155,8 @@ let memoryHistory: HistorySnapshot | null = null;
 let historyWriteQueue: Promise<void> = Promise.resolve();
 let historyWarningShown = false;
 let historyVersion = 0;
+let historyWorkspaceRoot: string | null = null;
+let historyReadOnly = false;
 
 function readLocalChats(key: string): Chat[] {
   try {
@@ -205,13 +207,17 @@ function parseHistory(text: string | null): HistorySnapshot | null {
 }
 
 function persistHistory() {
-  if (!memoryHistory) return;
+  if (!memoryHistory || historyReadOnly) return;
   const snapshot = { ...memoryHistory };
   const text = JSON.stringify(snapshot);
   historyWriteQueue = historyWriteQueue
     .then(async () => {
       if (isDesktop()) {
-        await call("write_assistant_history", { text });
+        if (!historyWorkspaceRoot) return;
+        await call("write_assistant_history", {
+          root: historyWorkspaceRoot,
+          text,
+        });
         localStorage.removeItem(CHATS_KEY);
         localStorage.removeItem(ARCHIVE_KEY);
         localStorage.removeItem(ACTIVE_KEY);
@@ -297,12 +303,12 @@ export function AssistantPage() {
   useEffect(() => {
     let live = true;
     const startedVersion = historyVersion;
-    const finish = (snapshot: HistorySnapshot) => {
+    const finish = (snapshot: HistorySnapshot, persist = true) => {
       if (historyVersion !== startedVersion && memoryHistory) {
         snapshot = mergeHistory(snapshot, memoryHistory);
       }
       memoryHistory = snapshot;
-      persistHistory();
+      if (persist) persistHistory();
       if (!live) return;
       setChats(snapshot.chats);
       setArchivedChats(snapshot.archived);
@@ -321,16 +327,26 @@ export function AssistantPage() {
         return;
       }
       if (isDesktop()) {
-        const text = await call<string | null>("read_assistant_history");
-        const saved = parseHistory(text);
-        if (saved) {
-          finish(saved);
+        const file = await call<{ root: string; text: string | null }>(
+          "read_assistant_history",
+        );
+        historyWorkspaceRoot = file.root;
+        if (file.text === null) {
+          finish(localHistorySnapshot());
           return;
         }
+        const saved = parseHistory(file.text);
+        if (!saved) throw new Error("Invalid assistant history");
+        finish(saved);
+        return;
       }
       finish(localHistorySnapshot());
     };
-    void load().catch(() => finish(localHistorySnapshot()));
+    void load().catch(() => {
+      historyReadOnly = true;
+      toast.error(t("Saved chat history could not be loaded"));
+      finish(localHistorySnapshot(), false);
+    });
     return () => {
       live = false;
     };
