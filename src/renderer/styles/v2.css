@@ -1791,6 +1791,10 @@ html .stage {
     border-radius: 0;
     color: var(--fg2);
   }
+  .doc-body .be-view {
+    user-select: text;
+    white-space: pre-wrap;
+  }
   .doc-body .be-t {
     font-size: 14.5px;
     line-height: 1.65;
