@@ -861,9 +861,12 @@ export function BlockEditor({
   // Undo menutup mode edit (fokus hilang dari input) — handler harus tetap
   // menangkap Ctrl+Z berikutnya, jadi dipasang di window dan hanya aktif bila
   // fokus di dalam editor atau tidak di mana-mana (body).
-  const contentText = (content: Element | null) => {
-    const text = content?.textContent ?? "";
-    return text === "\u00a0" ? "" : text;
+  const visibleBlockText = (block: Block | undefined, text: string) => {
+    if (!block || text === "") return "";
+    if (block.type === "code") return text;
+    return parseInline(text)
+      .map((segment) => segment.text)
+      .join("");
   };
 
   const offsetInContent = (
@@ -928,8 +931,6 @@ export function BlockEditor({
     const endIndex = Number(last.dataset.blockIndex);
     if (!Number.isInteger(startIndex) || !Number.isInteger(endIndex))
       return null;
-    if (!firstContent && editingRef.current !== startIndex) return null;
-    if (!lastContent && editingRef.current !== endIndex) return null;
     const startOffset =
       firstContent?.contains(range.startContainer) === true
         ? offsetInContent(firstContent, range.startContainer, range.startOffset)
@@ -937,9 +938,12 @@ export function BlockEditor({
     const endOffset =
       lastContent?.contains(range.endContainer) === true
         ? offsetInContent(lastContent, range.endContainer, range.endOffset)
-        : editingRef.current === endIndex
-          ? editText.length
-          : contentText(lastContent).length;
+        : visibleBlockText(
+            committedRef.current[endIndex],
+            editingRef.current === endIndex
+              ? editText
+              : (committedRef.current[endIndex]?.text ?? ""),
+          ).length;
     if (startIndex === endIndex && startOffset === endOffset) return null;
     return { startIndex, endIndex, startOffset, endOffset };
   };
@@ -951,40 +955,36 @@ export function BlockEditor({
     const selected = editorSelection();
     const container = containerRef.current;
     if (!selected || !container) return false;
-    const contentAt = (index: number) =>
-      container.querySelector(`[data-block-content="${index}"]`);
-    const firstContent = contentAt(selected.startIndex);
-    const lastContent = contentAt(selected.endIndex);
-    if (!firstContent && editingRef.current !== selected.startIndex)
-      return false;
-    if (!lastContent && editingRef.current !== selected.endIndex) return false;
-    const startText =
-      editingRef.current === selected.startIndex
-        ? editText
-        : contentText(firstContent);
-    const endText =
-      editingRef.current === selected.endIndex
-        ? editText
-        : contentText(lastContent);
+    const structural = (block: Block | undefined) =>
+      !block || ["table", "image", "divider"].includes(block.type);
+    const textAt = (index: number) => {
+      const block = committedRef.current[index];
+      return visibleBlockText(
+        block,
+        editingRef.current === index ? editText : (block?.text ?? ""),
+      );
+    };
+    const startText = textAt(selected.startIndex);
+    const endText = textAt(selected.endIndex);
     const prefix = startText.slice(0, selected.startOffset);
     const suffix = endText.slice(selected.endOffset);
-    const next = [...committedRef.current];
-    const first = next[selected.startIndex];
-    if (!first || ["table", "image", "divider"].includes(first.type))
-      return false;
+    const before = committedRef.current.slice(0, selected.startIndex);
+    const after = committedRef.current.slice(selected.endIndex + 1);
+    const first = committedRef.current[selected.startIndex];
+    const last = committedRef.current[selected.endIndex];
+    const kept: Block[] = [];
     if (selected.startIndex === selected.endIndex) {
-      const merged = prefix + suffix;
-      if (merged === "") next.splice(selected.startIndex, 1);
-      else next[selected.startIndex] = { ...first, text: merged };
-    } else {
-      next[selected.startIndex] = { ...first, text: prefix + suffix };
-      next.splice(
-        selected.startIndex + 1,
-        selected.endIndex - selected.startIndex,
-      );
-      if (next[selected.startIndex]?.text === "" && next.length > 1)
-        next.splice(selected.startIndex, 1);
+      if (!structural(first)) {
+        const merged = prefix + suffix;
+        if (merged !== "") kept.push({ ...first, text: merged } as Block);
+      }
+    } else if (!structural(first)) {
+      const merged = prefix + (structural(last) ? "" : suffix);
+      if (merged !== "") kept.push({ ...first, text: merged } as Block);
+    } else if (!structural(last) && suffix !== "") {
+      kept.push({ ...last, text: suffix } as Block);
     }
+    const next = [...before, ...kept, ...after];
     const finalBlocks: Block[] = next.length
       ? next
       : [{ type: "text", text: "" }];
@@ -1003,16 +1003,18 @@ export function BlockEditor({
         ? editText
         : (committedRef.current[index]?.text ?? "");
     const visibleAt = (index: number) => {
-      if (editingRef.current === index) return editText;
-      return contentText(
-        containerRef.current?.querySelector(
-          `[data-block-content="${index}"]`,
-        ) ?? null,
+      const block = committedRef.current[index];
+      return visibleBlockText(
+        block,
+        editingRef.current === index ? editText : (block?.text ?? ""),
       );
     };
     const lineAt = (index: number, text: string) => {
       const block = committedRef.current[index];
-      return block ? lineFor({ ...block, text }) : text;
+      if (!block) return text;
+      if (["table", "image", "divider"].includes(block.type))
+        return lineFor(block);
+      return lineFor({ ...block, text });
     };
     let copied = "";
     if (selected.startIndex === selected.endIndex) {
@@ -1024,7 +1026,7 @@ export function BlockEditor({
       const lines = [
         lineAt(
           selected.startIndex,
-          textAt(selected.startIndex).slice(selected.startOffset),
+          visibleAt(selected.startIndex).slice(selected.startOffset),
         ),
       ];
       for (
@@ -1037,7 +1039,7 @@ export function BlockEditor({
       lines.push(
         lineAt(
           selected.endIndex,
-          textAt(selected.endIndex).slice(0, selected.endOffset),
+          visibleAt(selected.endIndex).slice(0, selected.endOffset),
         ),
       );
       copied = lines.join("\n");
@@ -1369,11 +1371,11 @@ export function BlockEditor({
                         input.value === "" ||
                         (input.selectionStart === 0 &&
                           input.selectionEnd === input.value.length);
-                      if (alreadyAll) {
-                        event.preventDefault();
-                        selectAllBlocks();
-                        return;
-                      }
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (alreadyAll) selectAllBlocks();
+                      else input.setSelectionRange(0, input.value.length);
+                      return;
                     }
                     if (
                       (event.key === "Backspace" || event.key === "Delete") &&
