@@ -1394,4 +1394,5 @@ export const ID: Record<string, string> = {
   "Versions appear after you edit this page.":
     "Versi muncul setelah halaman ini diedit.",
   "No preview available": "Preview tidak tersedia",
+  "Undo last bulk edit": "Undo bulk edit terakhir",
 };

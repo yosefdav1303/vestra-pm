@@ -181,6 +181,9 @@ export function TasksPage() {
   const [quickTitle, setQuickTitle] = useState("");
   const [savedViews, setSavedViews] = useState<SavedView[]>(loadSavedViews);
   const [bulkPreview, setBulkPreview] = useState<BulkPreview | null>(null);
+  const [lastBulkUndo, setLastBulkUndo] = useState<
+    BulkPreview["snapshots"] | null
+  >(null);
 
   const projectName = useMemo(
     () => new Map((projects.data ?? []).map((item) => [item.id, item.name])),
@@ -296,15 +299,20 @@ export function TasksPage() {
   const undoBulkStatus = async (
     snapshots: BulkPreview["snapshots"],
   ): Promise<void> => {
-    for (const snapshot of snapshots) {
-      await restoreTaskState(
-        snapshot.id,
-        snapshot.status,
-        snapshot.completedAt,
-      );
+    try {
+      for (const snapshot of snapshots) {
+        await restoreTaskState(
+          snapshot.id,
+          snapshot.status,
+          snapshot.completedAt,
+        );
+      }
+      await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      setLastBulkUndo(null);
+      toast.success(t("Bulk edit undone"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
     }
-    await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-    toast.success(t("Bulk edit undone"));
   };
 
   const confirmBulkStatus = async () => {
@@ -317,6 +325,7 @@ export function TasksPage() {
       }
       await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       setSelected(new Set());
+      setLastBulkUndo(preview.snapshots);
       toast.success(t("{0} tasks updated", preview.tasks.length), {
         action: {
           label: t("Undo"),
@@ -939,6 +948,15 @@ export function TasksPage() {
         ) : (
           <span>{t("Tick tasks for bulk actions")}</span>
         )}
+        {lastBulkUndo ? (
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => void undoBulkStatus(lastBulkUndo)}
+          >
+            {t("Undo last bulk edit")}
+          </button>
+        ) : null}
         <span className="sp">
           {t("Open estimate:")} {openEstimate} {t("points · Overdue:")}{" "}
           {lateCount}
