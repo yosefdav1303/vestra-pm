@@ -96,8 +96,10 @@ export function AssistantMarkdown({ text }: { text: string }) {
       block.type === "bullet" ||
       block.type === "todo";
     const blank = block.type === "text" && !block.text.trim();
-    if (!inList && !blank) numbers = [];
-    else numbers.length = Math.min(numbers.length, level + 1);
+    if (!blank) {
+      if (!inList) numbers = [];
+      else numbers.length = Math.min(numbers.length, level + 1);
+    }
 
     if (block.type === "code") {
       let end = index;
