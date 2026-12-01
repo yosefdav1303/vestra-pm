@@ -953,3 +953,39 @@ fn custom_fields_harus_json_object_dan_restore_state_bisa_undo_bulk() {
     assert_eq!(restored["status"], json!("in_progress"));
     assert_eq!(restored["completed_at"], Value::Null);
 }
+
+#[test]
+fn note_versions_menyimpan_snapshot_dan_restore_bisa_diundo() {
+    let harness = Harness::new();
+    let note = harness.ok(
+        "create_note",
+        json!({ "title": "Versioned", "folder": "Work", "tags": "", "body": "v1", "parentId": null, "projectId": null }),
+    );
+    harness.ok(
+        "update_note",
+        json!({ "noteId": note["id"], "title": "Versioned", "folder": "Work", "tags": "", "body": "v2" }),
+    );
+    harness.ok(
+        "update_note",
+        json!({ "noteId": note["id"], "title": "Versioned", "folder": "Work", "tags": "", "body": "v3" }),
+    );
+
+    let versions = harness.ok("list_note_versions", json!({ "noteId": note["id"] }));
+    let versions = versions.as_array().unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0]["preview"], json!("v1"));
+
+    let restored = harness.ok(
+        "restore_note_version",
+        json!({ "noteId": note["id"], "versionId": versions[0]["id"] }),
+    );
+    assert_eq!(restored["body"], json!("v1"));
+
+    let versions_after = harness.ok("list_note_versions", json!({ "noteId": note["id"] }));
+    assert_eq!(versions_after.as_array().unwrap().len(), 2);
+    assert!(versions_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["preview"] == json!("v3")));
+}

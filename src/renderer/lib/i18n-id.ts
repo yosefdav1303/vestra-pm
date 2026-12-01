@@ -254,7 +254,7 @@ export const ID: Record<string, string> = {
   "Original location": "Lokasi asal",
   Deleted: "Dihapus",
   "Select {0}": "Pilih {0}",
-  Restore: "Pulihkan ukuran",
+  Restore: "Pulihkan",
   "Really delete permanently?": "Yakin hapus permanen?",
   selected: "dipilih",
   "Move to trash": "Pindah ke sampah",
@@ -1296,7 +1296,6 @@ export const ID: Record<string, string> = {
     "Kolom: title, description, priority.",
   "Complete machine-readable snapshot.":
     "Snapshot lengkap yang bisa dibaca mesin.",
-  "Creating…": "Membuat…",
   "Current tasks with project and sprint fields.":
     "Task saat ini lengkap dengan field project dan sprint.",
   "Custom fields": "Custom field",
@@ -1342,7 +1341,6 @@ export const ID: Record<string, string> = {
     "Restore ke folder terpisah yang aman.",
   "Restore points": "Restore point",
   "Restore points kept": "Restore point disimpan",
-  "Restoring…": "Memulihkan…",
   "SQLite backup": "Backup SQLite",
   "Save view": "Simpan view",
   "Saved as structured portable JSON.":
@@ -1367,14 +1365,10 @@ export const ID: Record<string, string> = {
   Weekdays: "Hari kerja",
   Weekly: "Mingguan",
   "Workspace copy": "Salinan workspace",
-  "points · Overdue:": "poin · Terlambat:",
-  "saving…": "menyimpan…",
   snapshots: "snapshot",
   "{0} tasks imported": "{0} task diimport",
   "{0} tasks updated": "{0} task diperbarui",
   "Waiting on {0}": "Menunggu {0}",
-  Cancel: "Batal",
-  Add: "Tambah",
   "Try: follow up vendor tomorrow priority high every week":
     "Coba: follow up vendor tomorrow priority high every week",
   "Save this view": "Simpan view ini",
@@ -1393,4 +1387,11 @@ export const ID: Record<string, string> = {
     "Belum ada snapshot. Backup sekarang untuk membuat restore point pertama.",
   "Notes, folders, backlinks, and attachments metadata.":
     "Notes, folder, backlink, dan metadata lampiran.",
+  "Restore this version? The current page is snapshotted first.":
+    "Restore versi ini? Halaman saat ini di-snapshot dulu.",
+  "Version restored": "Versi dipulihkan",
+  "Version history": "Riwayat versi",
+  "Versions appear after you edit this page.":
+    "Versi muncul setelah halaman ini diedit.",
+  "No preview available": "Preview tidak tersedia",
 };

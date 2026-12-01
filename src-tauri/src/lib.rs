@@ -22,7 +22,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -46,6 +46,16 @@ pub struct Note {
     pub favorite: bool,
     pub deleted_at: Option<i64>,
     pub project_id: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NoteVersion {
+    pub id: i64,
+    pub note_id: i64,
+    pub title: String,
+    pub created_at: i64,
+    pub size_bytes: i64,
+    pub preview: String,
 }
 
 pub const NOTE_COLS: &str =
@@ -711,6 +721,23 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                      ALTER TABLE tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT '';
                      ALTER TABLE tasks ADD COLUMN custom_fields TEXT NOT NULL DEFAULT '{}';
                      CREATE INDEX IF NOT EXISTS idx_tasks_parent_id ON tasks(parent_id);",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 13 {
+            // Riwayat versi notes: hanya snapshot tambahan, isi note aktif tidak diubah.
+            transaction
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS note_versions (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                         title TEXT NOT NULL,
+                         folder TEXT NOT NULL,
+                         tags TEXT NOT NULL,
+                         body TEXT NOT NULL,
+                         created_at INTEGER NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_note_versions_note ON note_versions(note_id, created_at DESC);",
                 )
                 .map_err(|error| error.to_string())?;
         }
@@ -2329,6 +2356,47 @@ fn create_note<R: Runtime>(
     get_note(&connection, connection.last_insert_rowid())
 }
 
+fn record_note_version(connection: &Connection, note_id: i64, force: bool) -> Result<(), String> {
+    let note = get_note(connection, note_id)?;
+    let latest = connection
+        .query_row(
+            "SELECT title, body, created_at FROM note_versions WHERE note_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1",
+            params![note_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    if !force {
+        if let Some((title, body, created_at)) = latest {
+            let unchanged = title == note.title && body == note.body;
+            // Autosave berjalan sangat sering; satu snapshot per menit cukup
+            // untuk undo historis tanpa membuat database membengkak.
+            if unchanged || now_unix() - created_at < 60 {
+                return Ok(());
+            }
+        }
+    }
+    connection
+        .execute(
+            "INSERT INTO note_versions(note_id, title, folder, tags, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![note_id, note.title, note.folder, note.tags, note.body, now_unix()],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .execute(
+            "DELETE FROM note_versions WHERE note_id = ?1 AND id NOT IN (SELECT id FROM note_versions WHERE note_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 30)",
+            params![note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 fn update_note<R: Runtime>(
     app: AppHandle<R>,
@@ -2349,6 +2417,11 @@ fn update_note<R: Runtime>(
     };
     let tags = tags.trim().to_string();
     let (_, connection) = open_workspace_database(&app)?;
+    if let Ok(existing) = get_note(&connection, note_id) {
+        if existing.title != title || existing.body != body {
+            record_note_version(&connection, note_id, false)?;
+        }
+    }
     let changed = connection
         .execute(
             "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
@@ -2358,6 +2431,65 @@ fn update_note<R: Runtime>(
     if changed == 0 {
         return Err("Note not found".to_string());
     }
+    get_note(&connection, note_id)
+}
+
+#[tauri::command]
+fn list_note_versions<R: Runtime>(
+    app: AppHandle<R>,
+    note_id: i64,
+) -> Result<Vec<NoteVersion>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT id, note_id, title, created_at, length(body), substr(replace(body, char(10), ' '), 1, 160) FROM note_versions WHERE note_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 30",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(params![note_id], |row| {
+            Ok(NoteVersion {
+                id: row.get(0)?,
+                note_id: row.get(1)?,
+                title: row.get(2)?,
+                created_at: row.get(3)?,
+                size_bytes: row.get(4)?,
+                preview: row.get(5)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn restore_note_version<R: Runtime>(
+    app: AppHandle<R>,
+    note_id: i64,
+    version_id: i64,
+) -> Result<Note, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let (title, folder, tags, body) = connection
+        .query_row(
+            "SELECT title, folder, tags, body FROM note_versions WHERE id = ?1 AND note_id = ?2",
+            params![version_id, note_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .map_err(|_| "Note version not found".to_string())?;
+    // Snapshot kondisi saat ini dulu supaya restore sendiri bisa di-undo.
+    record_note_version(&connection, note_id, true)?;
+    connection
+        .execute(
+            "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
+            params![title, folder, tags, body, now_unix(), note_id],
+        )
+        .map_err(|error| error.to_string())?;
     get_note(&connection, note_id)
 }
 
@@ -3789,6 +3921,8 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         list_notes,
         create_note,
         update_note,
+        list_note_versions,
+        restore_note_version,
         archive_note,
         convert_note_to_task,
         delete_note,

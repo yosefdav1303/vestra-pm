@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { call, callParsed } from "./client";
 import {
   type Note,
@@ -6,6 +7,24 @@ import {
   type Task,
   taskSchema,
 } from "./schemas";
+
+const noteVersionSchema = z
+  .object({
+    id: z.number().int(),
+    note_id: z.number().int(),
+    title: z.string(),
+    created_at: z.number().int(),
+    size_bytes: z.number().int(),
+    preview: z.string(),
+  })
+  .transform(({ note_id, created_at, size_bytes, ...rest }) => ({
+    ...rest,
+    noteId: note_id,
+    createdAt: created_at,
+    sizeBytes: size_bytes,
+  }));
+
+export type NoteVersion = z.infer<typeof noteVersionSchema>;
 
 export type NoteInput = {
   title: string;
@@ -72,5 +91,27 @@ export function convertNoteToTask(id: number): Promise<Task> {
     "convert_note_to_task",
     (value) => taskSchema.parse(value),
     { noteId: id },
+  );
+}
+
+export function listNoteVersions(noteId: number): Promise<NoteVersion[]> {
+  return callParsed(
+    "list_note_versions",
+    (value) => z.array(noteVersionSchema).parse(value),
+    { noteId },
+  );
+}
+
+export function restoreNoteVersion(
+  noteId: number,
+  versionId: number,
+): Promise<Note> {
+  return callParsed(
+    "restore_note_version",
+    (value) => noteSchema.parse(value),
+    {
+      noteId,
+      versionId,
+    },
   );
 }

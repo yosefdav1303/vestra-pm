@@ -8,6 +8,7 @@ import {
   FileUp,
   Folder,
   Hash,
+  History,
   LayoutTemplate,
   Loader2,
   PanelRight,
@@ -29,13 +30,15 @@ import {
   useCreateNote,
   useDeleteNote,
   useNotes,
+  useNoteVersions,
+  useRestoreNoteVersion,
   useSetNoteMeta,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { importMarkdown } from "@/renderer/lib/blocks";
 import { setCloseGuard } from "@/renderer/lib/close-guard";
-import { formatRelative } from "@/renderer/lib/format";
+import { formatRelative, formatSize } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
 import type { Note } from "@/renderer/lib/ipc/schemas";
@@ -534,6 +537,34 @@ export function NotesPage() {
       (note) => note.title.toLowerCase() === title.toLowerCase(),
     );
     if (target) select(target);
+  };
+
+  const noteVersions = useNoteVersions(draft?.id ? draft.id : null);
+  const restoreNoteVersion = useRestoreNoteVersion();
+
+  const restoreVersion = async (versionId: number) => {
+    if (!draft?.id) return;
+    if (
+      !window.confirm(
+        t("Restore this version? The current page is snapshotted first."),
+      )
+    )
+      return;
+    if (dirtyRef.current === draft.id) {
+      window.clearTimeout(timerRef.current);
+      if (!(await persist(draft, versionRef.current))) return;
+    }
+    restoreNoteVersion.mutate(
+      { id: draft.id, versionId },
+      {
+        onSuccess: (note) => {
+          dirtyRef.current = null;
+          setDraft(note);
+          setDraftSeq((value) => value + 1);
+          toast.success(t("Version restored"));
+        },
+      },
+    );
   };
 
   // Backlinks ala Notion: note lain yang me-[[link]] ke note aktif.
@@ -1207,6 +1238,42 @@ export function NotesPage() {
               </span>
               <span className="trunc">{note.title}</span>
             </button>
+          ))}
+
+          <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
+            <History />
+            {t("Version history")} · {noteVersions.data?.length ?? 0}
+          </div>
+          {(noteVersions.data ?? []).length === 0 ? (
+            <div className="note">
+              {t("Versions appear after you edit this page.")}
+            </div>
+          ) : null}
+          {(noteVersions.data ?? []).slice(0, 6).map((version) => (
+            <div key={version.id} className="version-row">
+              <button
+                type="button"
+                className="lr act bl grow"
+                title={version.preview}
+                onClick={() =>
+                  toast(version.preview || t("No preview available"))
+                }
+              >
+                <span className="trunc">{version.title}</span>
+                <span className="dim">
+                  {formatRelative(version.createdAt)} ·{" "}
+                  {formatSize(version.sizeBytes)}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                disabled={restoreNoteVersion.isPending}
+                onClick={() => void restoreVersion(version.id)}
+              >
+                {t("Restore")}
+              </button>
+            </div>
           ))}
 
           <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
