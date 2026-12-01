@@ -1563,7 +1563,12 @@ fn attachment_counts(path: &Path, file_asset_count: i64) -> (i64, i64) {
                 .get("missing")
                 .and_then(|items| items.as_array())
                 .map(|items| items.len() as i64)
-                .unwrap_or(0);
+                .unwrap_or(0)
+                + value
+                    .get("errors")
+                    .and_then(|items| items.as_array())
+                    .map(|items| items.len() as i64)
+                    .unwrap_or(0);
             return (copied, missing);
         }
     }
@@ -1732,7 +1737,7 @@ fn copy_snapshot_attachments(
     root: &Path,
     companion: &Path,
     manifest: &Path,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     fs::create_dir_all(companion).map_err(|error| error.to_string())?;
     let mut statement = connection
         .prepare("SELECT relative_path FROM file_assets ORDER BY relative_path")
@@ -1742,45 +1747,54 @@ fn copy_snapshot_attachments(
         .map_err(|error| error.to_string())?;
     let mut copied = Vec::new();
     let mut missing = Vec::new();
+    let mut errors = Vec::new();
     for row in rows {
         let relative_path = row.map_err(|error| error.to_string())?;
-        let result = (|| -> Result<u64, String> {
+        let result = (|| -> Result<Option<u64>, String> {
             let relative = checked_relative_path(&relative_path)?;
-            let source = file_asset_path(root, &relative_path)?;
-            if !source.is_file() {
-                return Err("file is missing".to_string());
+            if !root.join(&relative).is_file() {
+                return Ok(None);
             }
+            let source = file_asset_path(root, &relative_path)?;
             let target = companion.join(&relative);
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
             fs::copy(&source, &target).map_err(|error| error.to_string())?;
-            Ok(fs::metadata(&target)
-                .map(|metadata| metadata.len())
-                .unwrap_or(0))
+            Ok(Some(
+                fs::metadata(&target)
+                    .map(|metadata| metadata.len())
+                    .unwrap_or(0),
+            ))
         })();
         match result {
-            Ok(size) => copied.push(serde_json::json!({
+            Ok(Some(size)) => copied.push(serde_json::json!({
                 "path": relative_path,
                 "size": size,
             })),
-            Err(error) => missing.push(serde_json::json!({
+            Ok(None) => missing.push(serde_json::json!({
+                "path": relative_path,
+                "error": "file is missing",
+            })),
+            Err(error) => errors.push(serde_json::json!({
                 "path": relative_path,
                 "error": error,
             })),
         }
     }
+    let error_count = errors.len();
     let payload = serde_json::json!({
         "format": "vestra-snapshot-files-v1",
         "copied": copied,
         "missing": missing,
+        "errors": errors,
     });
     fs::write(
         manifest,
         serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())?;
-    Ok(())
+    Ok(error_count)
 }
 
 static BACKUP_LOCK: Mutex<()> = Mutex::new(());
@@ -1832,9 +1846,12 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
             let _ = fs::remove_dir_all(&companion);
         }
     };
+    let mut attachment_copy_errors = 0;
     if let Err(error) = write_database_backup(&source, &temp_path)
         .and_then(|_| {
-            copy_snapshot_attachments(&source, &root, &staging_companion, &staging_manifest)
+            attachment_copy_errors =
+                copy_snapshot_attachments(&source, &root, &staging_companion, &staging_manifest)?;
+            Ok(())
         })
         .and_then(|_| fs::rename(&staging_companion, &companion).map_err(|error| error.to_string()))
         .and_then(|_| fs::rename(&staging_manifest, &manifest).map_err(|error| error.to_string()))
@@ -1843,7 +1860,15 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
         cleanup_incomplete(true);
         return Err(error);
     }
-    fs::write(backup_state_path(&root), fingerprint).map_err(|error| error.to_string())?;
+    if attachment_copy_errors == 0 {
+        fs::write(backup_state_path(&root), fingerprint).map_err(|error| error.to_string())?;
+    } else {
+        // Copy error bersifat sementara (file terkunci/permission berubah).
+        // Jangan tandai workspace sebagai sudah aman supaya tick berikutnya
+        // mencoba lagi; file yang memang hilang tetap masuk kategori missing
+        // dan tidak memicu retry berulang.
+        let _ = fs::remove_file(backup_state_path(&root));
+    }
 
     // Retention hanya menghitung snapshot otomatis. Export manual di folder
     // Exports tidak boleh menggusur restore point otomatis.

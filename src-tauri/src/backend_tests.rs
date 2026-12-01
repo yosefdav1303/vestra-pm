@@ -1324,3 +1324,35 @@ fn snapshot_incomplete_berextension_tmp_tidak_terlihat() {
         .count();
     assert_eq!(count, 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn attachment_copy_error_tidak_menandai_workspace_sudah_aman() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "locked.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    let file = harness.root.join("Files/locked.txt");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0)).unwrap();
+
+    let snapshot = harness.ok("backup_workspace_now", json!({}));
+    assert!(Path::new(snapshot.as_str().unwrap()).exists());
+    assert!(!harness.root.join(".vestra/backups/content.sha256").exists());
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    assert_eq!(
+        snapshots.as_array().unwrap()[0]["missing_attachments"],
+        json!(1)
+    );
+
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let backup_dir = harness.root.join(".vestra/backups");
+    fs::rename(snapshot.as_str().unwrap(), backup_dir.join("snapshot-1.db")).unwrap();
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+    assert!(harness.root.join(".vestra/backups/content.sha256").exists());
+}
