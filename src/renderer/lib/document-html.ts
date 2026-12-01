@@ -96,6 +96,7 @@ export function documentHtml(title: string, body: string): string {
     } else if (block.type === "code")
       out.push(`<pre>${escapeHtml(block.text)}</pre>`);
     else if (block.type === "divider") out.push("<hr>");
+    else if (block.type === "image") continue;
     else if (block.text.trim()) out.push(`<p>${inline(block.text)}</p>`);
   }
   const heading = title.trim() ? `<h1>${escapeHtml(title.trim())}</h1>` : "";

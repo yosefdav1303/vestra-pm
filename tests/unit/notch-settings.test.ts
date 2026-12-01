@@ -66,3 +66,11 @@ describe("parseNotchSettings", () => {
     ).toMatchObject({ defaultTab: 5, pillLyrics: false, pillFocus: true });
   });
 });
+
+describe("notch size", () => {
+  it("keeps a listed size and falls back to 100% otherwise", () => {
+    expect(parseNotchSettings(JSON.stringify({ size: 1.4 })).size).toBe(1.4);
+    expect(parseNotchSettings(JSON.stringify({ size: 9 })).size).toBe(1);
+    expect(parseNotchSettings("{}").size).toBe(1);
+  });
+});

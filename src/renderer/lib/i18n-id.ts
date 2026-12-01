@@ -1114,6 +1114,12 @@ export const ID: Record<string, string> = {
     "Tidak tersedia untuk komputer ini. Pakai API key.",
   "Installing… this can take several minutes.":
     "Memasang… bisa beberapa menit.",
+  "Downloading… {0}% of {1}": "Mengunduh… {0}% dari {1}",
+  "Loading image…": "Memuat gambar…",
+  "Image not found: {0}": "Gambar tidak ditemukan: {0}",
+  "Notch size": "Ukuran Notch",
+  "Make the notch smaller or larger. Applies immediately.":
+    "Kecilkan atau besarkan Notch. Langsung berlaku.",
   "Needs Node.js on this computer first.":
     "Butuh Node.js di komputer ini dulu.",
   "{0} is already on this computer. Connect it to use it here (about {1}).":

@@ -24,6 +24,8 @@ pub struct AiConnection {
     pub detected: bool,
     /// Pemasangan sedang berjalan.
     pub installing: bool,
+    /// Persen unduhan selama pemasangan, bila penyedia melaporkannya.
+    pub install_percent: Option<u8>,
     /// Login di browser sedang ditunggu.
     pub signing_in: bool,
     /// Jalur langganan bisa dipasang di komputer ini.
@@ -72,6 +74,7 @@ pub fn ai_connections<R: Runtime>(app: AppHandle<R>) -> Result<Vec<AiConnection>
             installed: !ai_acp::installing(provider) && ai_acp::installed(&root, provider),
             detected: ai_acp::detected(provider),
             installing: ai_acp::installing(provider),
+            install_percent: ai_acp::install_percent(provider),
             signing_in: ai_acp::signing_in(provider),
             supported: ai_acp::supported(provider),
             needs_node: *provider != "antigravity" && !node,
