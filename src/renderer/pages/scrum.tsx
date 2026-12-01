@@ -138,7 +138,13 @@ export function ScrumPage() {
         title: text,
         description: "",
         priority: "medium",
-        projectId: sprint?.projectId ?? null,
+        // Task baru masuk ke project yang sedang ditampilkan board.
+        projectId:
+          project === "0"
+            ? null
+            : project !== "all"
+              ? Number(project)
+              : (sprint?.projectId ?? null),
         sprintId: sprint?.id ?? null,
       },
       {
