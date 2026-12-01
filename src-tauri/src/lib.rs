@@ -1271,8 +1271,8 @@ fn read_assistant_history_candidate(path: &Path) -> Result<Option<(PathBuf, Stri
     let mut saw_invalid = false;
     for candidate in [
         path.to_path_buf(),
-        assistant_history_backup_path(path),
         assistant_history_temp_path(path),
+        assistant_history_backup_path(path),
     ] {
         match fs::read_to_string(&candidate) {
             Ok(text) if valid_assistant_history(&text) => {
@@ -1330,12 +1330,18 @@ async fn write_assistant_history<R: Runtime>(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    // Simpan salinan valid terakhir sebelum menimpa staging. Ini penting saat
-    // primary rusak dan satu-satunya recovery adalah file staging tersebut.
+    // Pertahankan snapshot valid terakhir sebagai hard link. Hard link tidak
+    // mengambil ruang data tambahan, jadi backup tidak berebut ruang disk dengan
+    // snapshot baru; file tidak pernah diubah in-place setelah ditautkan.
     let backup = assistant_history_backup_path(&path);
     if let Some((source, _)) = read_assistant_history_candidate(&path)? {
         if source != backup {
-            fs::copy(&source, &backup).map_err(|error| error.to_string())?;
+            if backup.exists() {
+                fs::remove_file(&backup).map_err(|error| error.to_string())?;
+            }
+            if fs::hard_link(&source, &backup).is_err() {
+                fs::copy(&source, &backup).map_err(|error| error.to_string())?;
+            }
         }
     }
     // Tulis file lengkap ke staging dulu. Rename kemudian mengganti file utama
@@ -1353,9 +1359,12 @@ async fn write_assistant_history<R: Runtime>(
         }
         fs::rename(&temp, &path).map_err(|error| error.to_string())?;
     }
-    // Setelah primary aman, perbarui backup. Kegagalan di sini tidak boleh
-    // menganggap primary yang sudah berhasil ditulis sebagai gagal disimpan.
-    let _ = fs::copy(&path, &backup);
+    // Setelah primary aman, tautkan backup ke snapshot baru. Kegagalan di sini
+    // tidak boleh menganggap primary yang sudah berhasil ditulis sebagai gagal.
+    if backup.exists() {
+        let _ = fs::remove_file(&backup);
+    }
+    let _ = fs::hard_link(&path, &backup);
     Ok(())
 }
 
