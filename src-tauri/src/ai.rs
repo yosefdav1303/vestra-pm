@@ -110,6 +110,11 @@ pub fn ai_finish_sign_in() {
     ai_acp::finish_sign_in();
 }
 
+#[tauri::command]
+pub fn ai_sign_in_waiting() -> bool {
+    ai_acp::sign_in_waiting()
+}
+
 /// Login dan daftar model sebuah penyedia yang sudah terpasang.
 #[tauri::command]
 pub async fn ai_status<R: Runtime>(

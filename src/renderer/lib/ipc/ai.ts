@@ -100,6 +100,10 @@ export function aiFinishSignIn(): Promise<void> {
   return call<void>("ai_finish_sign_in");
 }
 
+export function aiSignInWaiting(): Promise<boolean> {
+  return call<boolean>("ai_sign_in_waiting");
+}
+
 const statusSchema = z
   .object({
     signed_in: z.boolean(),

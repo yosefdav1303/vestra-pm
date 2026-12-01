@@ -299,6 +299,7 @@ export const ID: Record<string, string> = {
     "Buka hasil dari Sumber jawaban untuk angka terkini yang tepat. Hubungkan provider AI bila ingin hasilnya diringkas.",
   Creator: "Pembuat",
   "Done signing in": "Selesai sign in",
+  "Waiting for the sign-in page…": "Menunggu halaman sign-in…",
   "Entire note copied": "Seluruh note tersalin",
   "Copy entire note": "Salin seluruh note",
   "The note could not be copied": "Note tidak bisa disalin",
@@ -963,8 +964,8 @@ export const ID: Record<string, string> = {
   "Just captured": "Baru disimpan",
   "Nothing due on this day.": "Tidak ada tenggat di hari ini.",
   "Nothing due in the next 7 days.": "Tidak ada tenggat 7 hari ke depan.",
-  "Give a task a due date in Tasks or Calendar.":
-    "Beri tenggat pada task lewat Tasks atau Calendar.",
+  "Add a task due date or reminder in Calendar.":
+    "Tambah tanggal task atau pengingat di Calendar.",
   "Next 7 days · tap a day to filter":
     "7 hari ke depan · klik hari untuk menyaring",
   "Find a note, task, file, or project and open it in Vestra.":

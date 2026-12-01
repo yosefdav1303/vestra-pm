@@ -3049,6 +3049,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         ai::ai_login,
         ai::ai_cancel_login,
         ai::ai_finish_sign_in,
+        ai::ai_sign_in_waiting,
         ai::ai_status,
         ai::ai_usage,
         get_provider_settings,

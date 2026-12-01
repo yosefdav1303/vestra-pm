@@ -14,6 +14,7 @@ import {
   aiDeleteKey,
   aiFinishSignIn,
   aiInstall,
+  aiSignInWaiting,
   aiLogin,
   aiSaveKey,
   aiStatus,
@@ -104,6 +105,14 @@ function Card({
     },
   });
   const signingIn = login.isPending || connection.signingIn;
+  // Done hanya aktif setelah agen benar-benar membuka halaman OAuth dan
+  // menunggu jawaban pengguna; mengirimnya lebih awal memutus callback 127.0.0.1.
+  const waitingForSignIn = useQuery({
+    queryKey: ["ai-sign-in-waiting", connection.id],
+    queryFn: aiSignInWaiting,
+    enabled: signingIn,
+    refetchInterval: signingIn ? 1_000 : false,
+  });
   const signedIn = status.data?.signedIn === true;
 
   return (
@@ -198,9 +207,12 @@ function Card({
             <button
               type="button"
               className="btn sm p"
+              disabled={waitingForSignIn.data !== true}
               onClick={() => void aiFinishSignIn()}
             >
-              {t("Done signing in")}
+              {waitingForSignIn.data === true
+                ? t("Done signing in")
+                : t("Waiting for the sign-in page…")}
             </button>
             <button
               type="button"

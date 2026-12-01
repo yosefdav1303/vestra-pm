@@ -194,6 +194,10 @@ pub fn finish_sign_in() {
     SIGN_IN_DONE.store(true, Ordering::SeqCst);
 }
 
+pub fn sign_in_waiting() -> bool {
+    SIGN_IN_WAITING.load(Ordering::SeqCst)
+}
+
 pub fn signing_in(provider: &str) -> bool {
     LOGINS
         .lock()
@@ -575,14 +579,16 @@ fn elicitation_reply(action: &str) -> Value {
 }
 
 /// Saat login, agen mengirim URL OAuth lewat elicitation dan menunggu jawaban
-/// client. Buka URL itu di browser default lalu terima; menolak atau membalas
-/// error membuat agen mematikan server callback 127.0.0.1 sebelum login selesai.
+/// client. Buka URL itu di browser default lalu tunggu Done; menolak, membalas
+/// error, atau menerima terlalu awal membuat agen mematikan server callback
+/// 127.0.0.1 sebelum login selesai.
 static SIGN_IN_DONE: AtomicBool = AtomicBool::new(false);
+static SIGN_IN_WAITING: AtomicBool = AtomicBool::new(false);
 
 /// Seperti Troupe: URL dibuka dulu, lalu pengguna menekan Done setelah login
 /// browser selesai. Menerima lebih awal membuat agen menganggap OAuth selesai
 /// sebelum callback 127.0.0.1 sempat diproses.
-fn sign_in_elicitation_reply(params: &Value) -> Value {
+fn sign_in_elicitation_reply(params: &Value, cancelled: &dyn Fn() -> bool) -> Value {
     let Some(url) = elicitation_url(params) else {
         return elicitation_reply("cancel");
     };
@@ -590,9 +596,11 @@ fn sign_in_elicitation_reply(params: &Value) -> Value {
         return elicitation_reply("cancel");
     }
     let deadline = Instant::now() + Duration::from_secs(270);
-    while !SIGN_IN_DONE.load(Ordering::SeqCst) && Instant::now() < deadline {
+    SIGN_IN_WAITING.store(true, Ordering::SeqCst);
+    while !SIGN_IN_DONE.load(Ordering::SeqCst) && !cancelled() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }
+    SIGN_IN_WAITING.store(false, Ordering::SeqCst);
     elicitation_reply(if SIGN_IN_DONE.swap(false, Ordering::SeqCst) {
         "accept"
     } else {
@@ -766,7 +774,7 @@ impl Client {
                     let reply = if name == "session/request_permission" {
                         json!({ "jsonrpc": "2.0", "id": their, "result": permission_reply(&message["params"]) })
                     } else if name == "elicitation/create" && method == "authenticate" {
-                        json!({ "jsonrpc": "2.0", "id": their, "result": sign_in_elicitation_reply(&message["params"]) })
+                        json!({ "jsonrpc": "2.0", "id": their, "result": sign_in_elicitation_reply(&message["params"], cancelled) })
                     } else {
                         json!({ "jsonrpc": "2.0", "id": their, "error": { "code": -32601, "message": "Not available in Vestra" } })
                     };
@@ -861,6 +869,7 @@ pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
 /// Membuka halaman login penyedia di browser dan menunggu sampai selesai.
 pub fn login(root: &Path, provider: &str) -> Result<(), String> {
     // Klik Sign in lagi mengganti login yang masih menunggu.
+    SIGN_IN_DONE.store(false, Ordering::SeqCst);
     cancel_login(Some(provider));
     let started = Instant::now();
     let slot = loop {

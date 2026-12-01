@@ -57,6 +57,7 @@ import {
   type AiAnswerMeta,
   type AiChoice,
   aiConnections,
+  aiCustomKey,
   aiUsageKey,
   choiceUsable,
   readAiChoice,
@@ -144,6 +145,7 @@ export function AssistantPage() {
   const queryClient = useQueryClient();
   const provider = useProviderSettings();
   const apiKey = useUiStore((state) => state.apiKey);
+  const setApiKey = useUiStore((state) => state.setApiKey);
   const seed = useUiStore((state) => state.assistantSeed);
   const setSeed = useUiStore((state) => state.setAssistantSeed);
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
@@ -168,6 +170,16 @@ export function AssistantPage() {
       window.removeEventListener(CHATS_EVENT, reload);
     };
   }, []);
+  // Key custom disimpan di credential store; memuatnya di sini membuat
+  // Assistant tetap siap walau pengguna tidak membuka Settings dulu.
+  useEffect(() => {
+    if (apiKey) return;
+    aiCustomKey()
+      .then((key) => {
+        if (key) setApiKey(key);
+      })
+      .catch(() => undefined);
+  }, [apiKey, setApiKey]);
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [scope, setScope] = useState<Record<ScopeKey, boolean>>({
     work: true,

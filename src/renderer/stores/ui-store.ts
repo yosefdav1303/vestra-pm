@@ -14,7 +14,7 @@ type UiState = {
   quickAddTab: QuickAddTab;
   taskDraft: TaskDraft | null;
   assistantSeed: string;
-  /** API key hanya hidup di memori; tidak pernah dipersistensi. */
+  /** API key sesi berjalan; sumber permanennya credential store OS. */
   apiKey: string;
   toggleSidebar: () => void;
   setCommandOpen: (open: boolean) => void;
