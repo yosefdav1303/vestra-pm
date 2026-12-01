@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpDown,
   Calendar,
@@ -14,12 +15,15 @@ import {
   Plus,
   Repeat,
   Rows3,
+  Save,
   Settings2,
   Table2,
   Type,
   User,
+  Zap,
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
@@ -36,15 +40,22 @@ import {
 } from "@/renderer/hooks/use-tasks";
 import { plural, t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
+import {
+  restoreTaskState,
+  setTaskRecurrence,
+  setTaskStatus,
+  updateTask,
+} from "@/renderer/lib/ipc/tasks";
 import { dayStart } from "@/renderer/lib/planning";
+import { queryKeys } from "@/renderer/lib/query/keys";
+import { exportTasksToExcel } from "@/renderer/lib/task-export";
+import { parseQuickAddTask } from "@/renderer/lib/task-quick-add";
 import {
   ALLOWED_STATUS,
   PRIORITY_RANK,
   STATUS_LABEL,
 } from "@/renderer/lib/task-utils";
-import { exportTasksToExcel } from "@/renderer/lib/task-export";
 import { cn } from "@/renderer/lib/utils";
-import { toast } from "sonner";
 
 type SortKey = "due" | "priority" | "updated" | "title";
 type StatusFilter = "open" | "all" | "done";
@@ -58,6 +69,35 @@ type Column =
   | "owner"
   | "estimate"
   | "sprint";
+
+type SavedView = {
+  name: string;
+  filter: StatusFilter;
+  sort: SortKey;
+  groupBy: GroupKey;
+  view: View;
+};
+
+type BulkPreview = {
+  status: TaskStatus;
+  tasks: Task[];
+  snapshots: Array<{
+    id: number;
+    status: TaskStatus;
+    completedAt: number | null;
+  }>;
+};
+
+const SAVED_VIEWS_KEY = "vestra.task-saved-views";
+
+function loadSavedViews(): SavedView[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(SAVED_VIEWS_KEY) ?? "[]");
+    return Array.isArray(value) ? (value as SavedView[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 const SORTS: Array<[SortKey, string]> = [
   ["due", t("Due date")],
@@ -125,6 +165,7 @@ export function TasksPage() {
   const setSprint = useSetTaskSprint();
   const archive = useArchiveTask();
   const createTask = useCreateTask();
+  const queryClient = useQueryClient();
 
   const [view, setView] = useState<View>("table");
   const [filter, setFilter] = useState<StatusFilter>("open");
@@ -137,6 +178,9 @@ export function TasksPage() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [addingIn, setAddingIn] = useState<string | null>(null);
   const [title, setTitle] = useState("");
+  const [quickTitle, setQuickTitle] = useState("");
+  const [savedViews, setSavedViews] = useState<SavedView[]>(loadSavedViews);
+  const [bulkPreview, setBulkPreview] = useState<BulkPreview | null>(null);
 
   const projectName = useMemo(
     () => new Map((projects.data ?? []).map((item) => [item.id, item.name])),
@@ -234,9 +278,108 @@ export function TasksPage() {
   };
 
   const bulkStatus = (status: TaskStatus) => {
-    for (const task of picked) {
-      if (ALLOWED_STATUS[task.status].includes(status))
-        setStatus.mutate({ id: task.id, nextStatus: status });
+    const eligible = picked.filter((task) =>
+      ALLOWED_STATUS[task.status].includes(status),
+    );
+    if (eligible.length === 0) return;
+    setBulkPreview({
+      status,
+      tasks: eligible,
+      snapshots: eligible.map((task) => ({
+        id: task.id,
+        status: task.status,
+        completedAt: task.completedAt,
+      })),
+    });
+  };
+
+  const undoBulkStatus = async (
+    snapshots: BulkPreview["snapshots"],
+  ): Promise<void> => {
+    for (const snapshot of snapshots) {
+      await restoreTaskState(
+        snapshot.id,
+        snapshot.status,
+        snapshot.completedAt,
+      );
+    }
+    await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+    toast.success(t("Bulk edit undone"));
+  };
+
+  const confirmBulkStatus = async () => {
+    const preview = bulkPreview;
+    if (!preview) return;
+    setBulkPreview(null);
+    try {
+      for (const task of preview.tasks) {
+        await setTaskStatus(task.id, preview.status);
+      }
+      await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      setSelected(new Set());
+      toast.success(t("{0} tasks updated", preview.tasks.length), {
+        action: {
+          label: t("Undo"),
+          onClick: () => void undoBulkStatus(preview.snapshots),
+        },
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const saveCurrentView = () => {
+    const name = window.prompt(t("Name this saved view"));
+    if (!name?.trim()) return;
+    const next = [
+      ...savedViews.filter((item) => item.name !== name.trim()),
+      { name: name.trim(), filter, sort, groupBy, view },
+    ];
+    setSavedViews(next);
+    try {
+      localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(next));
+    } catch {
+      // Saved view bersifat preferensi lokal; gagal penyimpanan tidak memblokir task.
+    }
+  };
+
+  const quickParsed = useMemo(
+    () => parseQuickAddTask(quickTitle),
+    [quickTitle],
+  );
+  const quickAdd = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!quickParsed.title) return;
+    try {
+      const task = await createTask.mutateAsync({
+        title: quickParsed.title,
+        description: "",
+        priority: quickParsed.priority,
+        projectId: null,
+        sprintId: null,
+      });
+      if (quickParsed.dueDate !== null || quickParsed.recurrence) {
+        // due date memakai update_task agar command create tetap kompatibel;
+        // recurrence disimpan lewat command khusus task engine.
+        await updateTask(task.id, {
+          title: task.title,
+          description: task.description,
+          priority: task.priority,
+          owner: task.owner,
+          estimate: task.estimate,
+          requirement: task.requirement,
+          projectId: task.projectId,
+          sprintId: task.sprintId,
+          dueDate: quickParsed.dueDate,
+          startDate: null,
+        });
+        if (quickParsed.recurrence)
+          await setTaskRecurrence(task.id, quickParsed.recurrence);
+      }
+      await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      setQuickTitle("");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
     }
   };
   const bulkSprint = (value: string) => {
@@ -277,6 +420,37 @@ export function TasksPage() {
             {plural(projects.data?.length ?? 0, "project")}
           </span>
         </div>
+        <form className="quick-add" onSubmit={quickAdd}>
+          <Zap />
+          <input
+            className="grow"
+            value={quickTitle}
+            aria-label={t("Quick add task")}
+            placeholder={t(
+              "Try: follow up vendor tomorrow priority high every week",
+            )}
+            onChange={(event) => setQuickTitle(event.target.value)}
+          />
+          {quickTitle.trim() ? (
+            <span className="quick-preview">
+              <span className="chip sq blue">
+                {quickParsed.title || t("Untitled")}
+              </span>
+              {quickParsed.dueDate !== null ? (
+                <span className="chip sq amber">
+                  {new Date(quickParsed.dueDate * 1000).toLocaleDateString()}
+                </span>
+              ) : null}
+              {quickParsed.priority !== "medium" ? (
+                <span className="chip sq red">{quickParsed.priority}</span>
+              ) : null}
+              {quickParsed.recurrence ? (
+                <span className="chip sq g">{quickParsed.recurrence}</span>
+              ) : null}
+            </span>
+          ) : null}
+        </form>
+
         <div className="row" style={{ marginTop: 10 }}>
           <span className="sp row">
             <button
@@ -320,6 +494,34 @@ export function TasksPage() {
             >
               <Rows3 />
               {t("Group:")} {label(GROUPS, groupBy)}
+            </button>
+            <Pick
+              className="btn sm"
+              aria-label={t("Saved views")}
+              value=""
+              onChange={(event) => {
+                const saved = savedViews.find(
+                  (item) => item.name === event.target.value,
+                );
+                if (!saved) return;
+                setFilter(saved.filter);
+                setSort(saved.sort);
+                setGroupBy(saved.groupBy);
+                setView(saved.view);
+              }}
+            >
+              <option value="" disabled>
+                {t("Saved views")}
+              </option>
+              {savedViews.map((saved) => (
+                <option key={saved.name} value={saved.name}>
+                  {saved.name}
+                </option>
+              ))}
+            </Pick>
+            <button type="button" className="btn sm" onClick={saveCurrentView}>
+              <Save />
+              {t("Save view")}
             </button>
             <span className="rel">
               <button
@@ -471,16 +673,43 @@ export function TasksPage() {
                             <td className="dim">{taskCode(task)}</td>
                           ) : null}
                           <td style={{ fontWeight: 600 }}>
-                            <button
-                              type="button"
-                              className={cn(
-                                "tl trunc",
-                                task.status === "done" && "strike mut",
-                              )}
-                              onClick={() => setOpenId(task.id)}
-                            >
-                              {task.title}
-                            </button>
+                            <span className="row" style={{ minWidth: 0 }}>
+                              {task.parentId ? (
+                                <span
+                                  className="chip sq blue"
+                                  title={t("Subtask")}
+                                >
+                                  ↳
+                                </span>
+                              ) : null}
+                              <button
+                                type="button"
+                                className={cn(
+                                  "tl trunc",
+                                  task.status === "done" && "strike mut",
+                                )}
+                                onClick={() => setOpenId(task.id)}
+                              >
+                                {task.title}
+                              </button>
+                              {task.recurrence ? (
+                                <span
+                                  className="chip sq g"
+                                  title={t("Repeats {0}", task.recurrence)}
+                                >
+                                  <Repeat />
+                                  {task.recurrence}
+                                </span>
+                              ) : null}
+                              {task.dependsOn.length > 0 ? (
+                                <span
+                                  className="chip sq amber"
+                                  title={t("Blocked by")}
+                                >
+                                  ⛓ {task.dependsOn.length}
+                                </span>
+                              ) : null}
+                            </span>
                           </td>
                           {show("status") ? (
                             <td>
@@ -635,6 +864,36 @@ export function TasksPage() {
           </p>
         ) : null}
       </div>
+
+      {bulkPreview ? (
+        <div className="bulk-preview">
+          <div className="grow">
+            <b>{t("Preview bulk edit")}</b>
+            <span className="mut">
+              {bulkPreview.tasks.length}{" "}
+              {plural(bulkPreview.tasks.length, "task")} →{" "}
+              {STATUS_LABEL[bulkPreview.status]}
+            </span>
+            <span className="dim trunc">
+              {bulkPreview.tasks.map((task) => task.title).join(", ")}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => setBulkPreview(null)}
+          >
+            {t("Cancel")}
+          </button>
+          <button
+            type="button"
+            className="btn sm p"
+            onClick={() => void confirmBulkStatus()}
+          >
+            {t("Apply")}
+          </button>
+        </div>
+      ) : null}
 
       <div className="row db-foot">
         {picked.length > 0 ? (

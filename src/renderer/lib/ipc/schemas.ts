@@ -144,6 +144,10 @@ export const taskSchema = z
     requirement: z.string(),
     completed_at: int.nullable(),
     start_date: int.nullable().default(null),
+    parent_id: int.nullable().default(null),
+    recurrence: z.string().default(""),
+    depends_on: z.string().default(""),
+    custom_fields: z.string().default("{}"),
   })
   .transform(
     ({
@@ -154,6 +158,9 @@ export const taskSchema = z
       due_date,
       completed_at,
       start_date,
+      parent_id,
+      depends_on,
+      custom_fields,
       ...rest
     }) => ({
       startDate: start_date,
@@ -164,6 +171,21 @@ export const taskSchema = z
       needsTriage: needs_triage,
       updatedAt: updated_at,
       dueDate: due_date,
+      parentId: parent_id,
+      dependsOn: depends_on
+        .split(",")
+        .map((value) => Number(value.trim()))
+        .filter((value) => Number.isInteger(value) && value > 0),
+      customFields: (() => {
+        try {
+          const parsed = JSON.parse(custom_fields || "{}") as unknown;
+          return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : {};
+        } catch {
+          return {};
+        }
+      })(),
     }),
   );
 export type Task = z.infer<typeof taskSchema>;

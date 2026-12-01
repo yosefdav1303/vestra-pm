@@ -22,7 +22,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -111,9 +111,13 @@ pub struct Task {
     pub requirement: String,
     pub completed_at: Option<i64>,
     pub start_date: Option<i64>,
+    pub parent_id: Option<i64>,
+    pub recurrence: String,
+    pub depends_on: String,
+    pub custom_fields: String,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields";
 
 fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -132,6 +136,10 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         requirement: row.get(12)?,
         completed_at: row.get(13)?,
         start_date: row.get(14)?,
+        parent_id: row.get(15)?,
+        recurrence: row.get(16)?,
+        depends_on: row.get(17)?,
+        custom_fields: row.get(18)?,
     })
 }
 
@@ -690,6 +698,19 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                      UPDATE notes SET project_id = (
                          SELECT MIN(id) FROM projects WHERE projects.name = notes.folder
                      ) WHERE folder <> 'Archive';",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 12 {
+            // Task engine: subtask, recurrence, dependency, dan custom field hanya
+            // menambah metadata. Task lama tetap apa adanya.
+            transaction
+                .execute_batch(
+                    "ALTER TABLE tasks ADD COLUMN parent_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL;
+                     ALTER TABLE tasks ADD COLUMN recurrence TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE tasks ADD COLUMN custom_fields TEXT NOT NULL DEFAULT '{}';
+                     CREATE INDEX IF NOT EXISTS idx_tasks_parent_id ON tasks(parent_id);",
                 )
                 .map_err(|error| error.to_string())?;
         }
@@ -2763,6 +2784,250 @@ fn transition_allowed(current: &str, next: &str) -> bool {
     }
 }
 
+fn normalized_recurrence(value: &str) -> Result<String, String> {
+    let recurrence = value.trim().to_lowercase();
+    match recurrence.as_str() {
+        "" | "daily" | "weekdays" | "weekly" | "monthly" => Ok(recurrence),
+        _ => Err("Unsupported recurrence".to_string()),
+    }
+}
+
+fn parse_dependencies(value: &str) -> Vec<i64> {
+    value
+        .split(',')
+        .filter_map(|part| part.trim().parse::<i64>().ok())
+        .collect()
+}
+
+fn dependency_chain_reaches(
+    connection: &Connection,
+    from_id: i64,
+    target_id: i64,
+    visited: &mut std::collections::HashSet<i64>,
+) -> Result<bool, String> {
+    if from_id == target_id {
+        return Ok(true);
+    }
+    if !visited.insert(from_id) {
+        return Ok(false);
+    }
+    let raw: Option<String> = connection
+        .query_row(
+            "SELECT depends_on FROM tasks WHERE id = ?1",
+            params![from_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    for dependency in parse_dependencies(&raw.unwrap_or_default()) {
+        if dependency_chain_reaches(connection, dependency, target_id, visited)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn normalize_dependency_ids(
+    connection: &Connection,
+    task_id: i64,
+    ids: Vec<i64>,
+) -> Result<String, String> {
+    let mut unique = Vec::new();
+    for id in ids {
+        if id == task_id {
+            return Err("A task cannot depend on itself".to_string());
+        }
+        if unique.contains(&id) {
+            continue;
+        }
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)",
+                params![id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            return Err(format!("Dependency task {id} not found"));
+        }
+        if dependency_chain_reaches(
+            connection,
+            id,
+            task_id,
+            &mut std::collections::HashSet::new(),
+        )? {
+            return Err("Dependency would create a cycle".to_string());
+        }
+        unique.push(id);
+    }
+    Ok(unique
+        .iter()
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>()
+        .join(","))
+}
+
+fn recurrence_days(recurrence: &str) -> Option<i64> {
+    match recurrence {
+        "daily" => Some(1),
+        "weekdays" => Some(1),
+        "weekly" => Some(7),
+        "monthly" => Some(30),
+        _ => None,
+    }
+}
+
+fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(), String> {
+    let task = get_task(connection, task_id)?;
+    let Some(days) = recurrence_days(&task.recurrence) else {
+        return Ok(());
+    };
+    let delta = days * 24 * 60 * 60;
+    let next_due = task
+        .due_date
+        .map(|due| due + delta)
+        .or(Some(now_unix() + delta));
+    let next_start = match (task.start_date, task.due_date) {
+        (Some(start), Some(due)) => Some(start + (next_due.unwrap_or(due + delta) - due)),
+        (Some(start), None) => Some(start + delta),
+        _ => None,
+    };
+    let timestamp = now_unix();
+    connection
+        .execute(
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, recurrence, depends_on, custom_fields, needs_triage, created_at, updated_at, due_date, start_date) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?10, ?11, ?12)",
+            params![
+                task.title,
+                task.description,
+                task.priority,
+                task.project_id,
+                task.sprint_id,
+                task.parent_id,
+                task.recurrence,
+                task.depends_on,
+                task.custom_fields,
+                timestamp,
+                next_due,
+                next_start
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn create_subtask<R: Runtime>(
+    app: AppHandle<R>,
+    parent_id: i64,
+    title: String,
+) -> Result<Task, String> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("A subtask needs a title".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    let parent = get_task(&connection, parent_id)?;
+    if parent.parent_id.is_some() {
+        return Err("Subtasks can only be one level deep".to_string());
+    }
+    let timestamp = now_unix();
+    connection
+        .execute(
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, needs_triage, created_at, updated_at) VALUES (?1, '', 'todo', ?2, ?3, ?4, ?5, 0, ?6, ?6)",
+            params![title, parent.priority, parent.project_id, parent.sprint_id, parent_id, timestamp],
+        )
+        .map_err(|error| error.to_string())?;
+    get_task(&connection, connection.last_insert_rowid())
+}
+
+#[tauri::command]
+fn set_task_recurrence<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    recurrence: String,
+) -> Result<Task, String> {
+    let recurrence = normalized_recurrence(&recurrence)?;
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE tasks SET recurrence = ?1, updated_at = ?2 WHERE id = ?3",
+            params![recurrence, now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Task not found".to_string());
+    }
+    get_task(&connection, task_id)
+}
+
+#[tauri::command]
+fn set_task_dependencies<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    depends_on: Vec<i64>,
+) -> Result<Task, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    get_task(&connection, task_id)?;
+    let depends_on = normalize_dependency_ids(&connection, task_id, depends_on)?;
+    connection
+        .execute(
+            "UPDATE tasks SET depends_on = ?1, updated_at = ?2 WHERE id = ?3",
+            params![depends_on, now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    get_task(&connection, task_id)
+}
+
+#[tauri::command]
+fn set_task_custom_fields<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    custom_fields: String,
+) -> Result<Task, String> {
+    let value: serde_json::Value = serde_json::from_str(&custom_fields)
+        .map_err(|_| "Custom fields must be valid JSON".to_string())?;
+    if !value.is_object() {
+        return Err("Custom fields must be a JSON object".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE tasks SET custom_fields = ?1, updated_at = ?2 WHERE id = ?3",
+            params![custom_fields, now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Task not found".to_string());
+    }
+    get_task(&connection, task_id)
+}
+
+#[tauri::command]
+fn restore_task_state<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    status: String,
+    completed_at: Option<i64>,
+) -> Result<Task, String> {
+    if !matches!(
+        status.as_str(),
+        "todo" | "in_progress" | "blocked" | "done" | "cancelled"
+    ) {
+        return Err("Unsupported task status".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE tasks SET status = ?1, completed_at = ?2, updated_at = ?3 WHERE id = ?4",
+            params![status, completed_at, now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Task not found".to_string());
+    }
+    get_task(&connection, task_id)
+}
+
 #[tauri::command]
 fn set_task_status<R: Runtime>(
     app: AppHandle<R>,
@@ -2808,6 +3073,9 @@ fn set_task_status<R: Runtime>(
             params![next_status, updated_at, completed_at, task_id],
         )
         .map_err(|error| error.to_string())?;
+    if next_status == "done" {
+        spawn_recurring_task(&connection, task_id)?;
+    }
     connection
         .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
@@ -3537,6 +3805,11 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         archive_project,
         list_tasks,
         create_task,
+        create_subtask,
+        set_task_recurrence,
+        set_task_dependencies,
+        set_task_custom_fields,
+        restore_task_state,
         set_task_status,
         set_task_sprint,
         triage_task,

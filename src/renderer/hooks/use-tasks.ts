@@ -4,10 +4,15 @@ import { t } from "@/renderer/lib/i18n";
 import type { TaskStatus } from "@/renderer/lib/ipc/schemas";
 import {
   archiveTask,
+  createSubtask,
   createTask,
   dismissTask,
   listTasks,
   restoreTask,
+  restoreTaskState,
+  setTaskCustomFields,
+  setTaskDependencies,
+  setTaskRecurrence,
   setTaskSprint,
   setTaskStatus,
   type TaskInput,
@@ -137,6 +142,84 @@ export function useRestoreTask() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       toast.success(t("Task restored"));
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useCreateSubtask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ parentId, title }: { parentId: number; title: string }) =>
+      createSubtask(parentId, title),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      toast.success(t("Subtask created"));
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useSetTaskRecurrence() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, recurrence }: { id: number; recurrence: string }) =>
+      setTaskRecurrence(id, recurrence),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useSetTaskDependencies() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, dependsOn }: { id: number; dependsOn: number[] }) =>
+      setTaskDependencies(id, dependsOn),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useSetTaskCustomFields() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      customFields,
+    }: {
+      id: number;
+      customFields: Record<string, unknown>;
+    }) => setTaskCustomFields(id, customFields),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useRestoreTaskState() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      status,
+      completedAt,
+    }: {
+      id: number;
+      status: TaskStatus;
+      completedAt: number | null;
+    }) => restoreTaskState(id, status, completedAt),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
     },
     onError: (error) => toast.error(error.message),
   });

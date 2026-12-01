@@ -833,3 +833,123 @@ fn ekspor_json_dan_markdown_zip_dibuat_di_folder_exports() {
     assert!(content.contains("Export me"));
     assert!(content.contains("# Isi"));
 }
+
+#[test]
+fn subtask_hanya_satu_level_dan_mewarisi_project() {
+    let harness = Harness::new();
+    let project = harness.ok(
+        "create_project",
+        json!({ "name": "Engine", "description": "" }),
+    );
+    let parent = harness.ok(
+        "create_task",
+        json!({ "title": "Parent", "description": "", "priority": "high", "projectId": project["id"], "sprintId": null }),
+    );
+    let child = harness.ok(
+        "create_subtask",
+        json!({ "parentId": parent["id"], "title": "Child" }),
+    );
+    assert_eq!(child["parent_id"], parent["id"]);
+    assert_eq!(child["project_id"], project["id"]);
+    assert_eq!(child["priority"], json!("high"));
+
+    let error = harness.err(
+        "create_subtask",
+        json!({ "parentId": child["id"], "title": "Too deep" }),
+    );
+    assert!(error.to_string().contains("one level"));
+}
+
+#[test]
+fn dependency_divalidasi_dan_siklus_ditolak() {
+    let harness = Harness::new();
+    let first = harness.ok(
+        "create_task",
+        json!({ "title": "First", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let second = harness.ok(
+        "create_task",
+        json!({ "title": "Second", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+
+    let updated = harness.ok(
+        "set_task_dependencies",
+        json!({ "taskId": second["id"], "dependsOn": [first["id"]] }),
+    );
+    assert_eq!(
+        updated["depends_on"],
+        json!(first["id"].as_i64().unwrap().to_string())
+    );
+
+    let error = harness.err(
+        "set_task_dependencies",
+        json!({ "taskId": first["id"], "dependsOn": [second["id"]] }),
+    );
+    assert!(error.to_string().contains("cycle"));
+
+    let error = harness.err(
+        "set_task_dependencies",
+        json!({ "taskId": first["id"], "dependsOn": [first["id"]] }),
+    );
+    assert!(error.to_string().contains("itself"));
+}
+
+#[test]
+fn recurring_task_membuat_instance_berikutnya_saat_done() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Water plants", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "daily" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    let clone = tasks
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .expect("recurring clone");
+    assert_eq!(clone["title"], json!("Water plants"));
+    assert_eq!(clone["status"], json!("todo"));
+    assert_eq!(clone["recurrence"], json!("daily"));
+    assert!(clone["due_date"].as_i64().unwrap() > 0);
+}
+
+#[test]
+fn custom_fields_harus_json_object_dan_restore_state_bisa_undo_bulk() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Custom", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let error = harness.err(
+        "set_task_custom_fields",
+        json!({ "taskId": task["id"], "customFields": "[]" }),
+    );
+    assert!(error.to_string().contains("JSON object"));
+
+    let updated = harness.ok(
+        "set_task_custom_fields",
+        json!({ "taskId": task["id"], "customFields": "{\"client\":\"Acme\"}" }),
+    );
+    assert!(updated["custom_fields"].as_str().unwrap().contains("Acme"));
+
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let restored = harness.ok(
+        "restore_task_state",
+        json!({ "taskId": task["id"], "status": "in_progress", "completedAt": null }),
+    );
+    assert_eq!(restored["status"], json!("in_progress"));
+    assert_eq!(restored["completed_at"], Value::Null);
+}

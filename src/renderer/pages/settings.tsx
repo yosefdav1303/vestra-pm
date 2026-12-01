@@ -1093,7 +1093,7 @@ export function SettingsPage() {
                 </button>
                 <button
                   type="button"
-                  className="btn sm primary"
+                  className="btn sm p"
                   disabled={busy !== null}
                   onClick={() =>
                     void refreshSafety(async () => {
