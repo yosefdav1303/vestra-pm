@@ -9,6 +9,7 @@ const connectionSchema = z
   .object({
     id: z.enum(AI_PROVIDERS),
     installed: z.boolean(),
+    detected: z.boolean(),
     installing: z.boolean(),
     signing_in: z.boolean(),
     supported: z.boolean(),

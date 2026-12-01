@@ -2594,6 +2594,134 @@ html .stage {
     color: inherit;
     cursor: default;
   }
+  .asst.with-doc {
+    grid-template-columns: 200px minmax(320px, 1fr) minmax(380px, 1.25fr);
+  }
+  /* Jendela sempit: daftar chat disembunyikan supaya panel kanan tidak terpotong. */
+  @media (max-width: 1340px) {
+    .asst.with-doc {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    }
+    .asst.with-doc .asst-nav {
+      display: none;
+    }
+  }
+  .asst-skills {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--bd);
+  }
+  .asst-skill {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    text-align: left;
+    font: inherit;
+    font-size: 13px;
+    color: inherit;
+    cursor: default;
+  }
+  .asst-skill.on {
+    background: var(--sec);
+  }
+  .asst-skill b {
+    flex: none;
+    min-width: 96px;
+  }
+  .asst-doc-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 420px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    cursor: default;
+    white-space: normal;
+  }
+  .asst-doc-card[aria-pressed="true"] {
+    border-color: var(--fg);
+  }
+  .asst-doc-card svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+  }
+  .asst-doc {
+    border-left: 1px solid var(--bd);
+    min-width: 0;
+    min-height: 0;
+  }
+  .asst-doc-bar {
+    gap: 6px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--bd);
+    flex-wrap: wrap;
+  }
+  .asst-doc-page {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 22px 26px 60px;
+  }
+  .asst-dg-head {
+    padding: 14px 18px 0;
+  }
+  .asst-dg-paper {
+    flex: 1;
+    min-height: 0;
+    margin: 0 18px;
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    background: #fff;
+    overflow: hidden;
+  }
+  .asst-dg-paper svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    user-select: none;
+  }
+  .asst-dg-node {
+    cursor: grab;
+  }
+  .asst-dg-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 18px 16px;
+  }
+  .asst-dg-swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid;
+    cursor: default;
+  }
+  .asst-dg-swatch.on {
+    outline: 2px solid var(--fg);
+    outline-offset: 2px;
+  }
+  .asst-doc-title {
+    display: block;
+    width: 100%;
+    margin-bottom: 12px;
+    background: transparent;
+    outline: none;
+    font: inherit;
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--fg);
+  }
 }
 
 /* discover (mockup 11) */
@@ -3728,4 +3856,24 @@ html.win-frameless.win-max #root {
   display: flex;
   gap: 4px;
   padding: 3px 0 6px;
+}
+
+@layer components {
+  /* Tombol di bawah jawaban turun ke baris berikutnya saat kolom chat sempit. */
+  .asst-acts {
+    margin-top: 12px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  /* Garis penghubung Canvas mengikuti warna teks tema, terang maupun gelap. */
+  .cv-link {
+    stroke: var(--fg);
+    stroke-opacity: 0.45;
+  }
+  .cv-link:hover {
+    stroke-opacity: 0.75;
+  }
+  .cv-link.on {
+    stroke-opacity: 1;
+  }
 }

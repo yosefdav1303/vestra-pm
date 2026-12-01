@@ -1116,6 +1116,9 @@ export const ID: Record<string, string> = {
     "Memasang… bisa beberapa menit.",
   "Needs Node.js on this computer first.":
     "Butuh Node.js di komputer ini dulu.",
+  "{0} is already on this computer. Connect it to use it here (about {1}).":
+    "{0} sudah ada di komputer ini. Sambungkan untuk memakainya di sini (sekitar {1}).",
+  "Found on this computer": "Ditemukan di komputer ini",
   "Installs the official {0} agent (about {1}).":
     "Memasang agen resmi {0} (sekitar {1}).",
   "Finish signing in in your browser…": "Selesaikan login di browser…",
@@ -1145,4 +1148,46 @@ export const ID: Record<string, string> = {
   "Break is over. Ready for the next focus?":
     "Istirahat selesai. Siap fokus lagi?",
   OK: "OK",
+  Document: "Dokumen",
+  "Write a document you can edit on the right":
+    "Tulis dokumen yang bisa diedit di panel kanan",
+  "a proposal for the new onboarding flow": "proposal kerja sama dengan vendor",
+  Summarize: "Ringkas",
+  "Key points from your notes or pasted text":
+    "Poin penting dari catatan atau teks yang ditempel",
+  "this week's meeting notes": "catatan rapat minggu ini",
+  Paraphrase: "Parafrase",
+  "Rewrite pasted text in other words": "Tulis ulang teks dengan kata lain",
+  "paste the text to rewrite": "tempel teks yang mau ditulis ulang",
+  "Add what you need after the skill, for example: /{0} {1}":
+    "Tulis permintaanmu setelah nama skill, contoh: /{0} {1}",
+  "Skills need an AI model. Connect one in Settings → AI provider, then pick it below.":
+    "Skill butuh model AI. Sambungkan di Settings → Penyedia AI, lalu pilih modelnya di bawah.",
+  "Document · open to edit or export": "Dokumen · buka untuk edit atau ekspor",
+  "Ask, or type / for skills…": "Tanya, atau ketik / untuk skill…",
+  "Save to Notes": "Simpan ke Notes",
+  "Saved to {0}": "Tersimpan di {0}",
+  "Close document": "Tutup dokumen",
+  "Document title": "Judul dokumen",
+  "Draw a flowchart, mind map, ERD or other diagram you can edit":
+    "Gambar flowchart, mind map, ERD, atau diagram lain yang bisa diedit",
+  "the customer order process": "proses pesanan pelanggan",
+  "The model did not return a diagram. Try again or pick another model.":
+    "Model tidak mengembalikan diagram. Coba lagi atau pilih model lain.",
+  "Diagram · open to edit or export": "Diagram · buka untuk edit atau ekspor",
+  "Open in Canvas": "Buka di Canvas",
+  "Close diagram": "Tutup diagram",
+  "Diagram title": "Judul diagram",
+  "Step text": "Teks langkah",
+  Box: "Kotak",
+  Rounded: "Membulat",
+  Oval: "Oval",
+  Diamond: "Belah ketupat",
+  "Click a step to change its text, shape or color. Drag to move it.":
+    "Klik langkah untuk mengubah teks, bentuk, atau warnanya. Seret untuk memindahkan.",
+  "Add next step": "Tambah langkah berikutnya",
+  "Add step": "Tambah langkah",
+  "Delete step": "Hapus langkah",
+  "Google account": "Akun Google",
+  "Not available for this computer.": "Tidak tersedia untuk komputer ini.",
 };

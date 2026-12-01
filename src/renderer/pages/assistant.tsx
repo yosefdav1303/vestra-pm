@@ -4,9 +4,11 @@ import {
   Check,
   Copy,
   FilePlus,
+  FileText,
   Plus,
   RefreshCw,
   Settings2,
+  Shapes,
   Sparkles,
   SquareCheck,
   Trash2,
@@ -16,6 +18,8 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { AI_CONNECTIONS_KEY } from "@/renderer/components/app/ai-connections";
 import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
+import { AssistantDiagram } from "@/renderer/components/app/assistant-diagram";
+import { AssistantDocument } from "@/renderer/components/app/assistant-document";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
@@ -27,6 +31,20 @@ import {
   localAnswer,
   providerReady,
 } from "@/renderer/lib/assistant";
+import {
+  detectSkill,
+  type GeneratedDocument,
+  matchSkills,
+  SKILLS,
+  skillTask,
+  slashQuery,
+  splitDocument,
+} from "@/renderer/lib/assistant-skills";
+import {
+  type Diagram,
+  diagramText,
+  parseDiagram,
+} from "@/renderer/lib/diagram";
 import { t } from "@/renderer/lib/i18n";
 import {
   type AiChoice,
@@ -46,6 +64,9 @@ type Message = {
   role: "user" | "assistant";
   text: string;
   sources?: SearchHit[];
+  /** Dokumen hasil skill; diedit di panel kanan dan disimpan bersama chat. */
+  doc?: GeneratedDocument;
+  diagram?: Diagram;
 };
 type Chat = { id: number; title: string; at: number; messages: Message[] };
 type ScopeKey = "work" | "note" | "file";
@@ -92,6 +113,8 @@ export function AssistantPage() {
   const [chats, setChats] = useState<Chat[]>(readChats);
   const [chatId, setChatId] = useState<number>(() => Date.now());
   const [messages, setMessages] = useState<Message[]>([]);
+  const chatIdRef = useRef(chatId);
+  chatIdRef.current = chatId;
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [scope, setScope] = useState<Record<ScopeKey, boolean>>({
     work: true,
@@ -99,6 +122,9 @@ export function AssistantPage() {
     file: true,
   });
   const [busy, setBusy] = useState(false);
+  const [openDoc, setOpenDoc] = useState<number | null>(null);
+  const [skillIndex, setSkillIndex] = useState(0);
+  const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const nextMessageId = useRef(1);
   const messagesRef = useRef<Message[]>([]);
@@ -146,36 +172,100 @@ export function AssistantPage() {
       { id: nextMessageId.current++, role: "user", text: trimmed },
     ]);
     setBusy(true);
+    // Jawaban milik percakapan tempat pertanyaannya dikirim, walau pengguna
+    // sudah pindah ke percakapan lain sebelum jawabannya datang.
+    const origin = chatIdRef.current;
+    const deliver = (reply: Omit<Message, "id">): number | null => {
+      if (chatIdRef.current === origin) {
+        const id = nextMessageId.current++;
+        setMessages((current) => [...current, { ...reply, id }]);
+        return id;
+      }
+      // Baca dari penyimpanan, bukan dari state: halaman ini bisa sudah
+      // ditutup, dan state lamanya tidak boleh menimpa riwayat yang lebih baru.
+      const next = readChats().map((chat) =>
+        chat.id === origin
+          ? {
+              ...chat,
+              messages: [
+                ...chat.messages,
+                {
+                  ...reply,
+                  id: Math.max(0, ...chat.messages.map((m) => m.id)) + 1,
+                },
+              ],
+            }
+          : chat,
+      );
+      localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+      setChats(next);
+      return null;
+    };
 
     try {
-      const hits = await collectHits(trimmed);
+      const detected = detectSkill(trimmed);
+      const skill = detected
+        ? SKILLS.find((item) => item.id === detected.skill)
+        : undefined;
+      // Skill butuh model; pencarian lokal tidak bisa menulis atau meringkas.
+      const refusal = !skill
+        ? null
+        : !detected?.rest
+          ? t(
+              "Add what you need after the skill, for example: /{0} {1}",
+              skill.names[0],
+              t(skill.example),
+            )
+          : !ready
+            ? t(
+                "Skills need an AI model. Connect one in Settings → AI provider, then pick it below.",
+              )
+            : null;
+      if (refusal) {
+        deliver({ role: "assistant", text: refusal });
+        return;
+      }
+
+      const subject = detected?.rest ?? trimmed;
+      const hits =
+        detected?.skill === "paraphrase" ? [] : await collectHits(subject);
+      const task = detected
+        ? skillTask(detected.skill, detected.rest, hits)
+        : undefined;
       const answer = choice
-        ? await askConnection(choice, trimmed, hits)
+        ? await askConnection(choice, trimmed, hits, task)
         : provider.data && ready
-          ? await callProvider(provider.data, apiKey, trimmed, hits)
+          ? await callProvider(provider.data, apiKey, trimmed, hits, task)
           : localAnswer(trimmed, hits);
 
-      setMessages((current) => [
-        ...current,
-        {
-          id: nextMessageId.current++,
-          role: "assistant",
-          text: answer,
-          sources: hits,
-        },
-      ]);
+      const doc =
+        detected?.skill === "document"
+          ? splitDocument(answer, detected.rest)
+          : undefined;
+      const diagram =
+        detected?.skill === "diagram"
+          ? (parseDiagram(answer, detected.rest) ?? undefined)
+          : undefined;
+      const text =
+        detected?.skill === "diagram" && !diagram
+          ? `${t("The model did not return a diagram. Try again or pick another model.")}\n\n${answer}`
+          : answer;
+      const id = deliver({
+        role: "assistant",
+        text,
+        sources: hits,
+        doc,
+        diagram,
+      });
+      if (id !== null && (doc || diagram)) setOpenDoc(id);
     } catch (error) {
-      setMessages((current) => [
-        ...current,
-        {
-          id: nextMessageId.current++,
-          role: "assistant",
-          text: t(
-            "Could not answer: {0}",
-            error instanceof Error ? error.message : String(error),
-          ),
-        },
-      ]);
+      deliver({
+        role: "assistant",
+        text: t(
+          "Could not answer: {0}",
+          error instanceof Error ? error.message : String(error),
+        ),
+      });
     } finally {
       setBusy(false);
       requestAnimationFrame(() => {
@@ -209,10 +299,12 @@ export function AssistantPage() {
     setChatId(Date.now());
     setMessages([]);
     setQuestion("");
+    setOpenDoc(null);
   };
   const openChat = (chat: Chat) => {
     setChatId(chat.id);
     setMessages(chat.messages);
+    setOpenDoc(null);
     nextMessageId.current =
       Math.max(0, ...chat.messages.map((message) => message.id)) + 1;
   };
@@ -234,10 +326,17 @@ export function AssistantPage() {
     const list = messagesRef.current;
     const prompt = list[list.findIndex((item) => item.id === message.id) - 1];
     const created = await createNote.mutateAsync({
-      title: (prompt?.text ?? t("Assistant answer")).slice(0, 80),
+      title:
+        message.diagram?.title.trim() ||
+        message.doc?.title.trim() ||
+        (prompt?.text ?? t("Assistant answer")).slice(0, 80),
       folder: "Inbox",
       tags: "assistant",
-      body: message.text,
+      body: message.diagram
+        ? diagramText(message.diagram)
+        : message.doc
+          ? message.doc.body
+          : message.text,
       parentId: null,
     });
     navigate(`/notes?note=${created.id}`);
@@ -262,9 +361,33 @@ export function AssistantPage() {
     .find((message) => message.role === "assistant");
   const sources = lastAnswer?.sources ?? [];
   const title = messages[0]?.text.slice(0, 40) ?? t("New chat");
+  const docMessage =
+    messages.find(
+      (message) => message.id === openDoc && (message.doc || message.diagram),
+    ) ?? null;
+  const changeDiagram = (diagram: Diagram) =>
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === openDoc ? { ...message, diagram } : message,
+      ),
+    );
+  const changeDoc = (doc: GeneratedDocument) =>
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === openDoc ? { ...message, doc } : message,
+      ),
+    );
+  const query = slashQuery(question);
+  const skills = query === null ? [] : matchSkills(query);
+  const skillAt = Math.min(skillIndex, Math.max(0, skills.length - 1));
+  const pickSkill = (name: string) => {
+    setQuestion(`/${name} `);
+    setSkillIndex(0);
+    input.current?.focus();
+  };
 
   return (
-    <div className="asst">
+    <div className={cn("asst", docMessage && "with-doc")}>
       <Crumbs items={["Assistant", title]} />
       <div className="asst-nav">
         <button
@@ -351,8 +474,44 @@ export function AssistantPage() {
                     <Sparkles />
                   </span>
                   <div className="asst-text">
-                    <p>{message.text}</p>
-                    <div className="row" style={{ marginTop: 12 }}>
+                    {message.diagram ? (
+                      <button
+                        type="button"
+                        className="card asst-doc-card"
+                        aria-pressed={openDoc === message.id}
+                        onClick={() => setOpenDoc(message.id)}
+                      >
+                        <Shapes />
+                        <span className="col" style={{ minWidth: 0 }}>
+                          <b className="trunc">
+                            {message.diagram.title || t("Untitled")}
+                          </b>
+                          <span className="note">
+                            {t("Diagram · open to edit or export")}
+                          </span>
+                        </span>
+                      </button>
+                    ) : message.doc ? (
+                      <button
+                        type="button"
+                        className="card asst-doc-card"
+                        aria-pressed={openDoc === message.id}
+                        onClick={() => setOpenDoc(message.id)}
+                      >
+                        <FileText />
+                        <span className="col" style={{ minWidth: 0 }}>
+                          <b className="trunc">
+                            {message.doc.title || t("Untitled")}
+                          </b>
+                          <span className="note">
+                            {t("Document · open to edit or export")}
+                          </span>
+                        </span>
+                      </button>
+                    ) : (
+                      <p>{message.text}</p>
+                    )}
+                    <div className="row asst-acts">
                       <button
                         type="button"
                         className="btn sm"
@@ -367,7 +526,11 @@ export function AssistantPage() {
                         className="btn sm"
                         onClick={() =>
                           openQuickAdd("task", {
-                            title: message.text.split("\n")[0].slice(0, 80),
+                            title: (
+                              message.diagram?.title ||
+                              message.doc?.title ||
+                              message.text.split("\n")[0]
+                            ).slice(0, 80),
                             description: buildContext(message.sources ?? []),
                           })
                         }
@@ -380,7 +543,13 @@ export function AssistantPage() {
                         className="ib"
                         aria-label={t("Copy answer")}
                         onClick={() => {
-                          void navigator.clipboard.writeText(message.text);
+                          void navigator.clipboard.writeText(
+                            message.diagram
+                              ? `# ${message.diagram.title}\n\n${diagramText(message.diagram)}`
+                              : message.doc
+                                ? `# ${message.doc.title}\n\n${message.doc.body}`
+                                : message.text,
+                          );
                           toast.success(t("Answer copied"));
                         }}
                       >
@@ -418,12 +587,54 @@ export function AssistantPage() {
               void ask(question);
             }}
           >
+            {skills.length > 0 ? (
+              <div className="asst-skills" role="listbox" aria-label="Skills">
+                {skills.map((skill, index) => (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    role="option"
+                    aria-selected={index === skillAt}
+                    className={cn("asst-skill", index === skillAt && "on")}
+                    onMouseEnter={() => setSkillIndex(index)}
+                    onClick={() => pickSkill(skill.names[0])}
+                  >
+                    <b>/{skill.names[0]}</b>
+                    <span className="note">{t(skill.hint)}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <textarea
+              ref={input}
               value={question}
               aria-label={t("Question")}
-              placeholder={t("Ask about notes, tasks, or files…")}
-              onChange={(event) => setQuestion(event.target.value)}
+              placeholder={t("Ask, or type / for skills…")}
+              onChange={(event) => {
+                setQuestion(event.target.value);
+                setSkillIndex(0);
+              }}
               onKeyDown={(event) => {
+                if (skills.length > 0) {
+                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    const step = event.key === "ArrowDown" ? 1 : -1;
+                    setSkillIndex(
+                      (skillAt + step + skills.length) % skills.length,
+                    );
+                    return;
+                  }
+                  if (event.key === "Enter" || event.key === "Tab") {
+                    event.preventDefault();
+                    pickSkill(skills[skillAt].names[0]);
+                    return;
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setQuestion("");
+                    return;
+                  }
+                }
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
                   void ask(question);
@@ -477,7 +688,24 @@ export function AssistantPage() {
         </div>
       </div>
 
-      <aside className="col asst-side">
+      {docMessage?.diagram ? (
+        <AssistantDiagram
+          key={docMessage.id}
+          diagram={docMessage.diagram}
+          onChange={changeDiagram}
+          onClose={() => setOpenDoc(null)}
+        />
+      ) : docMessage?.doc ? (
+        <AssistantDocument
+          key={docMessage.id}
+          document={docMessage.doc}
+          saving={createNote.isPending}
+          onChange={changeDoc}
+          onSave={() => void saveAsPage(docMessage)}
+          onClose={() => setOpenDoc(null)}
+        />
+      ) : null}
+      <aside className={cn("col asst-side", docMessage && "hidden")}>
         <div className="eyebrow">
           {t("Answer sources ·")} {sources.length}
         </div>
