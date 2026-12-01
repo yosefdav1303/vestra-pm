@@ -1009,6 +1009,19 @@ export function BlockEditor({
         editingRef.current === index ? editText : (block?.text ?? ""),
       );
     };
+    const boundaryText = (
+      index: number,
+      startOffset: number,
+      endOffset: number,
+    ) => {
+      const visible = visibleAt(index);
+      // Bila batas seleksi memang mencakup seluruh blok, pakai sumber
+      // Markdown mentah supaya link/format tidak rontok. Pemotongan parsial
+      // memakai teks tampilan karena offset DOM juga teks tampilan.
+      if (startOffset === 0 && endOffset === visible.length)
+        return textAt(index);
+      return visible.slice(startOffset, endOffset);
+    };
     const lineAt = (index: number, text: string) => {
       const block = committedRef.current[index];
       if (!block) return text;
@@ -1026,7 +1039,11 @@ export function BlockEditor({
       const lines = [
         lineAt(
           selected.startIndex,
-          visibleAt(selected.startIndex).slice(selected.startOffset),
+          boundaryText(
+            selected.startIndex,
+            selected.startOffset,
+            visibleAt(selected.startIndex).length,
+          ),
         ),
       ];
       for (
@@ -1039,7 +1056,7 @@ export function BlockEditor({
       lines.push(
         lineAt(
           selected.endIndex,
-          visibleAt(selected.endIndex).slice(0, selected.endOffset),
+          boundaryText(selected.endIndex, 0, selected.endOffset),
         ),
       );
       copied = lines.join("\n");
