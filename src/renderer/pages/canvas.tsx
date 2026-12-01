@@ -1498,6 +1498,8 @@ export function CanvasPage() {
                 onPointerUp={onPointerUp}
                 onDoubleClick={(event) => {
                   event.stopPropagation();
+                  // Klik dua kali di dalam editor memilih kata, bukan mulai ulang.
+                  if (isEditing) return;
                   startEditing(item);
                 }}
               >
