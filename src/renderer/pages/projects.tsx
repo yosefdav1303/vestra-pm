@@ -1,9 +1,12 @@
 import {
-  Briefcase,
   Calendar,
+  ChartGantt,
+  FolderOpen,
   LayoutGrid,
+  ListChecks,
   Paperclip,
   Plus,
+  SquareKanban,
   Table2,
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
@@ -131,9 +134,21 @@ export function ProjectsPage() {
       <div className="col" style={{ height: "100%" }}>
         <Crumbs items={["Work", "Projects", opened.name]} />
         <ProjectWorkspace
-          key={opened.id}
+          key={`${opened.id}-${params.get("tab") ?? ""}`}
           project={opened}
           onBack={() => setPicked(null)}
+          initialTab={
+            (["overview", "tasks", "files", "notes", "board", "timeline"].find(
+              (tab) => tab === params.get("tab"),
+            ) ?? null) as
+              | "overview"
+              | "tasks"
+              | "files"
+              | "notes"
+              | "board"
+              | "timeline"
+              | null
+          }
         />
       </div>
     );
@@ -198,9 +213,15 @@ export function ProjectsPage() {
                     onClick={() => setPicked(project.id)}
                   >
                     <div className="row">
-                      <span className="pg-ic md">
-                        <Briefcase />
-                      </span>
+                      <span
+                        className="pdot"
+                        style={{
+                          background: project.color || "var(--dim)",
+                          width: 12,
+                          height: 12,
+                          borderRadius: 4,
+                        }}
+                      />
                       <b className="display trunc" style={{ fontSize: 14 }}>
                         {project.name}
                       </b>
@@ -231,6 +252,37 @@ export function ProjectsPage() {
                         <Paperclip />
                         {fileCounts.get(project.id) ?? 0}
                       </span>
+                    </div>
+                    {/* Satu klik ke bagian project tanpa membuka Overview dulu. */}
+                    {/* biome-ignore lint/a11y/noStaticElementInteractions: pembatas klik agar tidak membuka kartu */}
+                    <div
+                      className="row proj-acts"
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      {(
+                        [
+                          ["overview", ListChecks, "Plan"],
+                          ["board", SquareKanban, "Board"],
+                          ["timeline", ChartGantt, "Timeline"],
+                          ["files", FolderOpen, t("Files")],
+                        ] as const
+                      ).map(([tab, Icon, label]) => (
+                        <button
+                          key={tab}
+                          type="button"
+                          className="btn sm"
+                          onClick={() =>
+                            setParams({
+                              project: String(project.id),
+                              tab,
+                            })
+                          }
+                        >
+                          <Icon />
+                          {label}
+                        </button>
+                      ))}
                     </div>
                   </button>
                 );

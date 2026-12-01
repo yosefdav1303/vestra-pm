@@ -1,6 +1,13 @@
 import { Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/renderer/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/renderer/components/ui/dropdown-menu";
 import { Input } from "@/renderer/components/ui/input";
 import {
   Select,
@@ -12,9 +19,14 @@ import {
 import { Textarea } from "@/renderer/components/ui/textarea";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
-import { useSetTaskStatus, useUpdateTask } from "@/renderer/hooks/use-tasks";
+import {
+  useSetTaskStatus,
+  useTasks,
+  useUpdateTask,
+} from "@/renderer/hooks/use-tasks";
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
+import { ALLOWED_STATUS } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -102,6 +114,7 @@ export function TaskSheet({
 }) {
   const projects = useProjects();
   const sprints = useSprints();
+  const tasks = useTasks();
   const updateTask = useUpdateTask();
   const setTaskStatus = useSetTaskStatus();
 
@@ -284,7 +297,17 @@ export function TaskSheet({
           className="size-px overflow-hidden border-0 p-0 opacity-0"
           onFocus={() => focusEdge("last")}
         />
-        <div className="flex items-start gap-2 border-b border-border/60 px-4 pb-3 pt-4">
+        <div
+          className="sheet-strip mx-4 mt-3"
+          style={{
+            background:
+              (projects.data ?? []).find(
+                (project) => String(project.id) === draft.projectId,
+              )?.color ?? "transparent",
+          }}
+          aria-hidden
+        />
+        <div className="flex items-start gap-2 border-b border-border/60 px-4 pb-3 pt-1">
           <div className="min-w-0 flex-1">
             <div className="mb-1.5 flex gap-1.5">
               <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[9px] font-bold text-muted-foreground">
@@ -335,38 +358,55 @@ export function TaskSheet({
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <span className={fieldLabel}>Status</span>
-              <Select
-                value={draft.status}
-                onValueChange={(value) => {
-                  const nextStatus = value as TaskStatus;
-                  setDraft({ ...draftRef.current, status: nextStatus });
-                  // Transisi status tervalidasi backend — tidak lewat update_task.
-                  setTaskStatus.mutate(
-                    { id: task.id, nextStatus },
-                    {
-                      onError: () =>
-                        // Transisi ditolak (mis. todo → blocked): kembalikan
-                        // tampilan ke status sebenarnya.
-                        setDraft((current) => ({
-                          ...current,
-                          status: taskRef.current.status,
-                        })),
-                    },
-                  );
-                }}
-              >
-                <SelectTrigger className="h-8 text-[11px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {STATUS_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
+              <span className={fieldLabel}>{t("Move to")}</span>
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {STATUS_OPTIONS.map((option) => {
+                  const active = draft.status === option.value;
+                  const allowed =
+                    active ||
+                    ALLOWED_STATUS[draft.status].includes(option.value);
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      disabled={!allowed}
+                      aria-pressed={active}
+                      title={
+                        allowed
+                          ? option.label
+                          : t("Not a valid move from {0}", draft.status)
+                      }
+                      className={cn(
+                        "h-7 rounded-md border border-border px-2 text-[10.5px]",
+                        active
+                          ? "border-primary/60 bg-primary/15 text-foreground"
+                          : allowed
+                            ? "text-muted-foreground hover:bg-muted"
+                            : "cursor-not-allowed text-muted-foreground/35",
+                      )}
+                      onClick={() => {
+                        const nextStatus = option.value;
+                        setDraft({ ...draftRef.current, status: nextStatus });
+                        // Transisi status tervalidasi backend — tidak lewat update_task.
+                        setTaskStatus.mutate(
+                          { id: task.id, nextStatus },
+                          {
+                            onError: () =>
+                              // Transisi ditolak: kembalikan tampilan ke status
+                              // sebenarnya.
+                              setDraft((current) => ({
+                                ...current,
+                                status: taskRef.current.status,
+                              })),
+                          },
+                        );
+                      }}
+                    >
                       {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <div>
               <span className={fieldLabel}>Priority</span>
@@ -423,22 +463,91 @@ export function TaskSheet({
             </div>
             <div>
               <span className={fieldLabel}>Project</span>
-              <Select
-                value={draft.projectId}
-                onValueChange={(value) => edit({ projectId: value }, true)}
-              >
-                <SelectTrigger className="h-8 text-[11px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">{t("No project")}</SelectItem>
-                  {projects.data?.map((project) => (
-                    <SelectItem key={project.id} value={String(project.id)}>
-                      {project.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex h-8 w-full items-center gap-2 rounded-md border border-input bg-transparent px-2 text-[11px]"
+                  >
+                    {(() => {
+                      const current = (projects.data ?? []).find(
+                        (project) => String(project.id) === draft.projectId,
+                      );
+                      return (
+                        <>
+                          <span
+                            className="pdot"
+                            style={
+                              current
+                                ? { background: current.color }
+                                : {
+                                    background: "transparent",
+                                    border: "1.5px dashed var(--dim)",
+                                  }
+                            }
+                          />
+                          <span className="min-w-0 flex-1 truncate text-left">
+                            {current?.name ?? t("No project")}
+                          </span>
+                        </>
+                      );
+                    })()}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-64">
+                  <DropdownMenuRadioGroup
+                    value={draft.projectId}
+                    onValueChange={(value) => edit({ projectId: value }, true)}
+                  >
+                    {(projects.data ?? [])
+                      .filter((project) => project.status !== "archived")
+                      .map((project) => {
+                        const open = (tasks.data ?? []).filter(
+                          (task) =>
+                            task.projectId === project.id &&
+                            task.status !== "done" &&
+                            task.status !== "cancelled",
+                        ).length;
+                        return (
+                          <DropdownMenuRadioItem
+                            key={project.id}
+                            value={String(project.id)}
+                          >
+                            <span className="proj-pick-item">
+                              <span
+                                className="pdot"
+                                style={{ background: project.color }}
+                              />
+                              <span className="min-w-0 flex-1 truncate">
+                                {project.name}
+                              </span>
+                              <span className="n">
+                                {open} {t("open")}
+                              </span>
+                            </span>
+                          </DropdownMenuRadioItem>
+                        );
+                      })}
+                    <DropdownMenuRadioItem
+                      value="none"
+                      className="proj-pick-empty"
+                    >
+                      <span className="proj-pick-item">
+                        <span
+                          className="pdot"
+                          style={{
+                            background: "transparent",
+                            border: "1.5px dashed var(--dim)",
+                          }}
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {t("No project")}
+                        </span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
             <div>
               <span className={fieldLabel}>Sprint</span>

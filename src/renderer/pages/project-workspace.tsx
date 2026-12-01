@@ -47,6 +47,7 @@ import { taskCode } from "./tasks";
 type Tab = "overview" | "tasks" | "files" | "notes" | "board" | "timeline";
 type Filter = "open" | "done" | "late";
 
+const PROJECT_COLORS = ["#5b9dff", "#ef6b6b", "#5fd08f", "#e5b454", "#b48cff"];
 const PROJECT_STATUS = ["planned", "active", "paused", "done"];
 const STATUS_NAME: Record<string, string> = {
   planned: "Planned",
@@ -59,9 +60,11 @@ const STATUS_NAME: Record<string, string> = {
 export function ProjectWorkspace({
   project,
   onBack,
+  initialTab,
 }: {
   project: Project;
   onBack: () => void;
+  initialTab?: Tab | null;
 }) {
   const tasks = useTasks();
   const notes = useNotes();
@@ -74,7 +77,7 @@ export function ProjectWorkspace({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<Tab>(initialTab ?? "overview");
   const [filter, setFilter] = useState<Filter>("open");
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
@@ -253,6 +256,35 @@ export function ProjectWorkspace({
             onBlur={saveDraft}
           />
         </div>
+        <span className="row">
+          {PROJECT_COLORS.map((color) => (
+            <button
+              key={color}
+              type="button"
+              className="pcolor"
+              aria-label={t("Project color {0}", color)}
+              aria-pressed={project.color === color}
+              style={{
+                background: color,
+                outline:
+                  project.color === color
+                    ? "2px solid var(--fg)"
+                    : "2px solid transparent",
+                outlineOffset: 1,
+              }}
+              onClick={() =>
+                updateProject.mutate({
+                  id: project.id,
+                  input: {
+                    name: project.name,
+                    description: project.description,
+                    color,
+                  },
+                })
+              }
+            />
+          ))}
+        </span>
         <Pick
           aria-label={t("Project status")}
           value={project.status}
@@ -513,7 +545,11 @@ export function ProjectWorkspace({
 
       {tab === "board" ? (
         <div className="col pw-body">
-          <ProjectBoard items={items} onOpen={setOpenId} />
+          <ProjectBoard
+            items={items}
+            onOpen={setOpenId}
+            projectId={project.id}
+          />
         </div>
       ) : null}
 
