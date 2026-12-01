@@ -279,8 +279,19 @@ export const ID: Record<string, string> = {
   Send: "Kirim",
   "Only the selected source snippets are sent to the provider. Everything else stays on this device.":
     "Hanya potongan sumber yang dipilih yang dikirim ke provider. Sisanya tetap di perangkat.",
+  "Only the selected source snippets are sent to the provider. Web search only runs when you ask for it.":
+    "Hanya potongan sumber yang dipilih yang dikirim ke provider. Web search hanya jalan saat kamu memintanya.",
   "Without a provider, answers come from local search. No data leaves this device.":
     "Tanpa provider, jawaban disusun dari pencarian lokal. Tidak ada data yang dikirim keluar.",
+  "Without a provider, answers come from local search. Web search only runs when you ask for it.":
+    "Tanpa provider, jawaban disusun dari pencarian lokal. Web search hanya jalan saat kamu memintanya.",
+  "I found no web results for “{0}”. Try more specific keywords.":
+    "Tidak ada hasil web untuk “{0}”. Coba kata kunci yang lebih spesifik.",
+  "No snippet available.": "Tidak ada cuplikan.",
+  "Web results for “{0}”:": "Hasil web untuk “{0}”:",
+  "Open a result for the exact current figure. Connect an AI provider if you want these results summarized.":
+    "Buka hasilnya untuk angka terkini yang tepat. Hubungkan provider AI bila ingin hasilnya diringkas.",
+  Web: "Web",
   "Answer sources ·": "Sumber jawaban ·",
   "Sources show up after an answer.": "Sumber tampil setelah ada jawaban.",
   Scope: "Cakupan",

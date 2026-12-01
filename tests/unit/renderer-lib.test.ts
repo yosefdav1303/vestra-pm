@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   buildContext,
+  buildWebContext,
+  isWorkspaceQuery,
   keywords,
   localAnswer,
+  localWebAnswer,
   providerReady,
+  wantsWebSearch,
 } from "@/renderer/lib/assistant";
 import {
   fileExtension,
@@ -115,6 +119,29 @@ describe("assistant grounding", () => {
     const grounded = localAnswer("arsitektur", [hit()]);
     expect(grounded).toContain("[note] Keputusan arsitektur");
     expect(grounded).toContain("nothing is made up");
+  });
+
+  it("mengenali kapan web search dan konteks workspace dibutuhkan", () => {
+    expect(wantsWebSearch("coba web search")).toBe(true);
+    expect(wantsWebSearch("harga IHSG sekarang berapa")).toBe(true);
+    expect(wantsWebSearch("apa itu inflasi")).toBe(false);
+    expect(isWorkspaceQuery("task apa yang masih blocked")).toBe(true);
+    expect(isWorkspaceQuery("harga IHSG sekarang berapa")).toBe(false);
+  });
+
+  it("menyusun dan menjawab hasil web tanpa mengarang", () => {
+    const results = [
+      {
+        title: "IHSG hari ini",
+        url: "https://example.com/ihsg",
+        snippet: "IHSG berada di 7.000",
+      },
+    ];
+    expect(buildWebContext(results)).toContain("[1] IHSG hari ini");
+    const answer = localWebAnswer("harga IHSG sekarang", results);
+    expect(answer).toContain("Web results");
+    expect(answer).toContain("https://example.com/ihsg");
+    expect(localWebAnswer("kosong", [])).toContain("found no web results");
   });
 });
 

@@ -553,6 +553,36 @@ fn permission_reply(params: &Value) -> Value {
     }
 }
 
+/// URL dari permintaan elicitation ACP. Bentuk standarnya diratakan di params
+/// (`mode: "url"` + `url`); fallback nested menjaga kompatibilitas agen lama.
+fn elicitation_url(params: &Value) -> Option<&str> {
+    params["url"]
+        .as_str()
+        .or_else(|| params["mode"]["url"].as_str())
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+}
+
+fn elicitation_reply(action: &str) -> Value {
+    if action == "accept" {
+        json!({ "action": "accept", "content": {} })
+    } else {
+        json!({ "action": action })
+    }
+}
+
+/// Saat login, agen mengirim URL OAuth lewat elicitation dan menunggu jawaban
+/// client. Buka URL itu di browser default lalu terima; menolak atau membalas
+/// error membuat agen mematikan server callback 127.0.0.1 sebelum login selesai.
+fn sign_in_elicitation_reply(params: &Value) -> Value {
+    let Some(url) = elicitation_url(params) else {
+        return elicitation_reply("cancel");
+    };
+    match crate::integrations::open_external_system(url) {
+        Ok(()) => elicitation_reply("accept"),
+        Err(_) => elicitation_reply("cancel"),
+    }
+}
+
 pub(crate) struct Client {
     child: Child,
     stdin: ChildStdin,
@@ -718,6 +748,8 @@ impl Client {
                 (Some(their), Some(name)) => {
                     let reply = if name == "session/request_permission" {
                         json!({ "jsonrpc": "2.0", "id": their, "result": permission_reply(&message["params"]) })
+                    } else if name == "elicitation/create" && method == "authenticate" {
+                        json!({ "jsonrpc": "2.0", "id": their, "result": sign_in_elicitation_reply(&message["params"]) })
                     } else {
                         json!({ "jsonrpc": "2.0", "id": their, "error": { "code": -32601, "message": "Not available in Vestra" } })
                     };
@@ -749,6 +781,8 @@ impl Client {
                 "clientCapabilities": {
                     "fs": { "readTextFile": false, "writeTextFile": false },
                     "terminal": false,
+                    "auth": { "terminal": true },
+                    "elicitation": { "form": {}, "url": {} },
                 },
             }),
             Duration::from_secs(60),

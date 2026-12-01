@@ -1,9 +1,10 @@
 import { t } from "@/renderer/lib/i18n";
+import agentInstructions from "./assistant-agent.md?raw";
 import { type AiChoice, aiAsk } from "./ipc/ai";
+import type { WebResult } from "./ipc/integrations";
 import type { ProviderSettings, SearchHit } from "./ipc/schemas";
 
-const SYSTEM_PROMPT =
-  "You are Vestra Assistant. Answer clearly and briefly. Use the supplied workspace context when relevant. Never claim a task, note, or file action was saved. Say when evidence is insufficient.";
+const SYSTEM_PROMPT = agentInstructions.trim();
 
 export function providerReady(
   provider: ProviderSettings | null,
@@ -76,20 +77,94 @@ export function askConnection(
   question: string,
   hits: SearchHit[],
   task?: AiTask,
+  web: WebResult[] = [],
 ): Promise<string> {
-  const { system, user } = task ?? chatTask(question, hits);
+  const { system, user } = task ?? chatTask(question, hits, web);
   return aiAsk(choice, system, user);
 }
 
 /** Satu permintaan ke model: instruksi, isi, dan batas panjang jawaban. */
 export type AiTask = { system: string; user: string; maxTokens: number };
 
-function chatTask(question: string, hits: SearchHit[]): AiTask {
+function chatTask(
+  question: string,
+  hits: SearchHit[],
+  web: WebResult[] = [],
+): AiTask {
+  const evidence: string[] = [];
+  if (hits.length > 0) {
+    evidence.push(`Workspace context:\n${buildContext(hits)}`);
+  }
+  if (web.length > 0) {
+    evidence.push(`Web search results:\n${buildWebContext(web)}`);
+  }
   return {
     system: SYSTEM_PROMPT,
-    user: `Workspace context:\n${buildContext(hits)}\n\nQuestion: ${question}`,
+    user: `${evidence.length ? `${evidence.join("\n\n")}\n\n` : ""}Question: ${question}`,
     maxTokens: 700,
   };
+}
+
+/** Permintaan yang jelas butuh data web/live, bukan hanya workspace lokal. */
+export function wantsWebSearch(question: string): boolean {
+  const text = question.toLowerCase();
+  return (
+    /\b(web search|search the web|search online|cari di web|cari di internet|cari online|pencarian web)\b/.test(
+      text,
+    ) ||
+    (/\b(harga|price|stock|saham|ihsg|crypto|kurs|exchange rate)\b/.test(
+      text,
+    ) &&
+      /\b(sekarang|skrng|saat ini|hari ini|today|current|now|live|terbaru|latest)\b/.test(
+        text,
+      )) ||
+    /\b(berita terbaru|latest news|current news|cuaca hari ini|today's weather)\b/.test(
+      text,
+    )
+  );
+}
+
+/** Pertanyaan yang memang tentang isi workspace Vestra. */
+export function isWorkspaceQuery(question: string): boolean {
+  return /\b(task|tasks|tugas|project|projects|proyek|note|notes|catatan|page|pages|halaman|file|files|berkas|dokumen|sprint|backlog|inbox|workspace|meja kerja|agenda|deadline|tenggat|arsitektur|keputusan|meeting|rapat)\b/i.test(
+    question,
+  );
+}
+
+export function buildWebContext(results: WebResult[]): string {
+  return results
+    .slice(0, 5)
+    .map(
+      (result, index) =>
+        `[${index + 1}] ${result.title}\n${result.snippet || "No snippet available."}\n${result.url}`,
+    )
+    .join("\n\n");
+}
+
+/** Jawaban mode lokal saat pengguna meminta web search tanpa model AI. */
+export function localWebAnswer(question: string, results: WebResult[]): string {
+  if (!results.length) {
+    return t(
+      "I found no web results for “{0}”. Try more specific keywords.",
+      question,
+    );
+  }
+  const lines = results
+    .slice(0, 5)
+    .flatMap((result, index) => [
+      `${index + 1}. ${result.title}`,
+      `   ${result.snippet || t("No snippet available.")}`,
+      `   ${result.url}`,
+    ]);
+  return [
+    t("Web results for “{0}”:", question),
+    "",
+    ...lines,
+    "",
+    t(
+      "Open a result for the exact current figure. Connect an AI provider if you want these results summarized.",
+    ),
+  ].join("\n");
 }
 
 export async function callProvider(
@@ -98,12 +173,13 @@ export async function callProvider(
   question: string,
   hits: SearchHit[],
   task?: AiTask,
+  web: WebResult[] = [],
 ): Promise<string> {
   if (!providerReady(provider, apiKey)) {
     throw new Error(t("Set up a provider and API key in Settings first."));
   }
 
-  const { system, user, maxTokens } = task ?? chatTask(question, hits);
+  const { system, user, maxTokens } = task ?? chatTask(question, hits, web);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };

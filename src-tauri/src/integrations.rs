@@ -384,8 +384,7 @@ pub async fn github_search(query: String) -> Result<Vec<GithubRepo>, String> {
     Ok(repos)
 }
 
-#[tauri::command]
-pub async fn open_external(url: String) -> Result<(), String> {
+pub(crate) fn open_external_system(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
         return Err("Hanya tautan HTTP/HTTPS yang bisa dibuka.".to_string());
@@ -418,6 +417,11 @@ pub async fn open_external(url: String) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn open_external(url: String) -> Result<(), String> {
+    open_external_system(&url)
 }
 
 /// Benar saat layar Windows terkunci (desktop masukan bukan "Default").

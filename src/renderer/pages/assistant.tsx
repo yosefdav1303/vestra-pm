@@ -28,9 +28,12 @@ import {
   askConnection,
   buildContext,
   callProvider,
+  isWorkspaceQuery,
   keywords,
   localAnswer,
+  localWebAnswer,
   providerReady,
+  wantsWebSearch,
 } from "@/renderer/lib/assistant";
 import {
   detectSkill,
@@ -58,6 +61,11 @@ import {
   takeAnswerMeta,
   writeAiChoice,
 } from "@/renderer/lib/ipc/ai";
+import {
+  openExternal,
+  type WebResult,
+  webSearch,
+} from "@/renderer/lib/ipc/integrations";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
@@ -69,6 +77,7 @@ type Message = {
   role: "user" | "assistant";
   text: string;
   sources?: SearchHit[];
+  webSources?: WebResult[];
   /** Dokumen hasil skill; diedit di panel kanan dan disimpan bersama chat. */
   doc?: GeneratedDocument;
   diagram?: Diagram;
@@ -252,15 +261,28 @@ export function AssistantPage() {
 
       const subject = detected?.rest ?? trimmed;
       const hits =
-        detected?.skill === "paraphrase" ? [] : await collectHits(subject);
+        detected?.skill === "paraphrase" || !isWorkspaceQuery(subject)
+          ? []
+          : await collectHits(subject);
+      const webSources =
+        !detected && wantsWebSearch(trimmed) ? await webSearch(trimmed) : [];
       const task = detected
         ? skillTask(detected.skill, detected.rest, hits)
         : undefined;
       const answer = choice
-        ? await askConnection(choice, trimmed, hits, task)
+        ? await askConnection(choice, trimmed, hits, task, webSources)
         : provider.data && ready
-          ? await callProvider(provider.data, apiKey, trimmed, hits, task)
-          : localAnswer(trimmed, hits);
+          ? await callProvider(
+              provider.data,
+              apiKey,
+              trimmed,
+              hits,
+              task,
+              webSources,
+            )
+          : webSources.length > 0 || wantsWebSearch(trimmed)
+            ? localWebAnswer(trimmed, webSources)
+            : localAnswer(trimmed, hits);
 
       const doc =
         detected?.skill === "document"
@@ -279,6 +301,7 @@ export function AssistantPage() {
         role: "assistant",
         text,
         sources: hits,
+        webSources,
         doc,
         diagram,
         meta,
@@ -390,6 +413,7 @@ export function AssistantPage() {
     .reverse()
     .find((message) => message.role === "assistant");
   const sources = lastAnswer?.sources ?? [];
+  const webSources = lastAnswer?.webSources ?? [];
   const title = messages[0]?.text.slice(0, 40) ?? t("New chat");
   const docMessage =
     messages.find(
@@ -723,10 +747,10 @@ export function AssistantPage() {
           <p className="note" style={{ textAlign: "center", marginTop: 8 }}>
             {ready
               ? t(
-                  "Only the selected source snippets are sent to the provider. Everything else stays on this device.",
+                  "Only the selected source snippets are sent to the provider. Web search only runs when you ask for it.",
                 )
               : t(
-                  "Without a provider, answers come from local search. No data leaves this device.",
+                  "Without a provider, answers come from local search. Web search only runs when you ask for it.",
                 )}
           </p>
         </div>
@@ -751,12 +775,29 @@ export function AssistantPage() {
       ) : null}
       <aside className={cn("col asst-side", docMessage && "hidden")}>
         <div className="eyebrow">
-          {t("Answer sources ·")} {sources.length}
+          {t("Answer sources ·")} {sources.length + webSources.length}
         </div>
         <div className="col" style={{ gap: 8, marginTop: 10 }}>
-          {sources.length === 0 ? (
+          {sources.length === 0 && webSources.length === 0 ? (
             <p className="note">{t("Sources show up after an answer.")}</p>
           ) : null}
+          {webSources.map((result, index) => (
+            <button
+              key={result.url}
+              type="button"
+              className="card asst-src"
+              onClick={() => void openExternal(result.url)}
+            >
+              <div className="row">
+                <span className="chip sq">{index + 1}</span>
+                <b className="trunc">{result.title}</b>
+              </div>
+              <p className="note" style={{ marginTop: 4 }}>
+                {t("Web")}
+                {result.snippet ? ` · ${result.snippet.slice(0, 90)}` : ""}
+              </p>
+            </button>
+          ))}
           {sources.map((hit, index) => (
             <button
               key={`${hit.entityType}-${hit.id}`}
@@ -775,7 +816,7 @@ export function AssistantPage() {
               }
             >
               <div className="row">
-                <span className="chip sq">{index + 1}</span>
+                <span className="chip sq">{webSources.length + index + 1}</span>
                 <b className="trunc">{hit.title}</b>
               </div>
               <p className="note" style={{ marginTop: 4 }}>
