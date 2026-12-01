@@ -1,5 +1,5 @@
 use rusqlite::backup::Backup;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -213,6 +213,28 @@ pub struct ProviderSettings {
     pub name: String,
     pub model: String,
     pub url: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BackupSafetyStatus {
+    pub enabled: bool,
+    pub last_backup_at: Option<i64>,
+    pub retention_days: i64,
+    pub snapshot_count: i64,
+    pub total_bytes: i64,
+    pub integrity: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceSnapshot {
+    pub path: String,
+    pub name: String,
+    pub source: String,
+    pub created_at: i64,
+    pub size_bytes: i64,
+    pub note_count: i64,
+    pub task_count: i64,
+    pub integrity: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -712,6 +734,16 @@ fn read_setting(connection: &Connection, key: &str) -> Result<Option<String>, St
         )
         .optional()
         .map_err(|error| error.to_string())
+}
+
+fn write_setting(connection: &Connection, key: &str, value: &str) -> Result<(), String> {
+    connection
+        .execute(
+            "INSERT INTO settings(key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![key, value, now_unix()],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 fn safe_segment(value: &str, fallback: &str) -> String {
@@ -1380,6 +1412,394 @@ async fn write_assistant_history<R: Runtime>(
     Ok(())
 }
 
+fn write_database_backup(source: &Connection, target_path: &Path) -> Result<(), String> {
+    let result = (|| -> Result<(), String> {
+        let mut target = Connection::open(target_path).map_err(|error| error.to_string())?;
+        {
+            let backup = Backup::new(source, &mut target).map_err(|error| error.to_string())?;
+            backup
+                .run_to_completion(100, std::time::Duration::from_millis(10), None)
+                .map_err(|error| error.to_string())?;
+        }
+        let integrity: String = target
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        if integrity != "ok" {
+            return Err(format!("Backup integrity check failed: {integrity}"));
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(target_path);
+    }
+    result
+}
+
+fn backup_directory(root: &Path) -> PathBuf {
+    root.join(".vestra").join("backups")
+}
+
+fn snapshot_created_at(path: &Path) -> i64 {
+    if let Some(stem) = path.file_stem().and_then(|value| value.to_str()) {
+        if let Some(stamp) = stem
+            .strip_prefix("snapshot-")
+            .or_else(|| stem.strip_prefix("workspace-"))
+            .and_then(|value| value.parse::<i64>().ok())
+        {
+            return stamp;
+        }
+    }
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+fn inspect_snapshot(path: &Path, source: &str) -> Option<WorkspaceSnapshot> {
+    if path.extension().and_then(|value| value.to_str()) != Some("db") {
+        return None;
+    }
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let is_workspace: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+            [],
+            |row| row.get(0),
+        )
+        .ok()?;
+    if is_workspace == 0 {
+        return None;
+    }
+    let integrity: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .unwrap_or_else(|_| "unreadable".to_string());
+    let note_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))
+        .unwrap_or(0);
+    let task_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
+        .unwrap_or(0);
+    let size_bytes = fs::metadata(path)
+        .map(|metadata| metadata.len() as i64)
+        .unwrap_or(0);
+    Some(WorkspaceSnapshot {
+        path: path.display().to_string(),
+        name: path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("snapshot.db")
+            .to_string(),
+        source: source.to_string(),
+        created_at: snapshot_created_at(path),
+        size_bytes,
+        note_count,
+        task_count,
+        integrity,
+    })
+}
+
+fn collect_snapshots(root: &Path) -> Result<Vec<WorkspaceSnapshot>, String> {
+    let mut snapshots = Vec::new();
+    for (directory, source) in [
+        (backup_directory(root), "automatic"),
+        (root.join("Exports"), "manual"),
+    ] {
+        if !directory.exists() {
+            continue;
+        }
+        for entry in fs::read_dir(&directory).map_err(|error| error.to_string())? {
+            let path = entry.map_err(|error| error.to_string())?.path();
+            if path.is_file() {
+                if let Some(snapshot) = inspect_snapshot(&path, source) {
+                    snapshots.push(snapshot);
+                }
+            }
+        }
+    }
+    snapshots.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Ok(snapshots)
+}
+
+fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+    let (root, source) = open_workspace_database(app)?;
+    let directory = backup_directory(&root);
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let base_name = format!("snapshot-{}", now_unix());
+    let mut target_path = directory.join(format!("{base_name}.db"));
+    let mut suffix = 1;
+    while target_path.exists() {
+        target_path = directory.join(format!("{base_name}-{suffix}.db"));
+        suffix += 1;
+    }
+    write_database_backup(&source, &target_path)?;
+
+    // Simpan maksimal 42 snapshot atau 30 hari terakhir, tetapi selalu sisakan
+    // lima titik pemulihan terbaru agar retention tidak menghapus semuanya.
+    let cutoff = now_unix() - 30 * 24 * 60 * 60;
+    for (index, snapshot) in collect_snapshots(&root)?.into_iter().enumerate() {
+        if snapshot.source == "automatic"
+            && (index >= 42 || (index >= 5 && snapshot.created_at < cutoff))
+        {
+            let _ = fs::remove_file(snapshot.path);
+        }
+    }
+    Ok(target_path.display().to_string())
+}
+
+fn auto_backup_tick_impl<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    let (root, connection) = open_workspace_database(app)?;
+    let enabled = read_setting(&connection, "backup.auto_enabled")?
+        .unwrap_or_else(|| "true".to_string())
+        != "false";
+    if !enabled {
+        return Ok(false);
+    }
+    let latest = collect_snapshots(&root)?
+        .into_iter()
+        .filter(|snapshot| snapshot.source == "automatic")
+        .map(|snapshot| snapshot.created_at)
+        .max()
+        .unwrap_or(0);
+    if now_unix() - latest < 15 * 60 {
+        return Ok(false);
+    }
+    create_workspace_snapshot(app)?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn tick_workspace_auto_backup<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
+    auto_backup_tick_impl(&app)
+}
+
+#[tauri::command]
+fn backup_workspace_now<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+    create_workspace_snapshot(&app)
+}
+
+#[tauri::command]
+fn backup_safety_status<R: Runtime>(app: AppHandle<R>) -> Result<BackupSafetyStatus, String> {
+    let (root, connection) = open_workspace_database(&app)?;
+    let enabled = read_setting(&connection, "backup.auto_enabled")?
+        .unwrap_or_else(|| "true".to_string())
+        != "false";
+    let snapshots = collect_snapshots(&root)?;
+    let automatic: Vec<_> = snapshots
+        .iter()
+        .filter(|snapshot| snapshot.source == "automatic")
+        .collect();
+    let integrity: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    Ok(BackupSafetyStatus {
+        enabled,
+        last_backup_at: automatic.iter().map(|snapshot| snapshot.created_at).max(),
+        retention_days: 30,
+        snapshot_count: automatic.len() as i64,
+        total_bytes: automatic.iter().map(|snapshot| snapshot.size_bytes).sum(),
+        integrity,
+    })
+}
+
+#[tauri::command]
+fn set_auto_backup_enabled<R: Runtime>(
+    app: AppHandle<R>,
+    enabled: bool,
+) -> Result<BackupSafetyStatus, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    write_setting(
+        &connection,
+        "backup.auto_enabled",
+        if enabled { "true" } else { "false" },
+    )?;
+    backup_safety_status(app)
+}
+
+#[tauri::command]
+fn list_workspace_snapshots<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<WorkspaceSnapshot>, String> {
+    let (root, _) = open_workspace_database(&app)?;
+    collect_snapshots(&root)
+}
+
+fn validate_workspace_db_path(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let canonical_root = fs::canonicalize(root).map_err(|error| error.to_string())?;
+    let target = fs::canonicalize(path).map_err(|error| error.to_string())?;
+    if !target.starts_with(&canonical_root) {
+        return Err("Snapshot path is outside the workspace".to_string());
+    }
+    if target.extension().and_then(|value| value.to_str()) != Some("db") {
+        return Err("Choose a workspace database snapshot".to_string());
+    }
+    Ok(target)
+}
+
+fn restore_workspace_backup_bytes(root: &Path, bytes: Vec<u8>) -> Result<String, String> {
+    const MAX_BACKUP_BYTES: usize = 100 * 1024 * 1024;
+    if bytes.len() > MAX_BACKUP_BYTES {
+        return Err("Backup files larger than 100 MB are not supported".to_string());
+    }
+    ensure_layout(root)?;
+    let stamp = now_unix();
+    let base_name = format!("Restored-{stamp}");
+    let mut restore_root = root.join(&base_name);
+    let mut suffix = 1;
+    while restore_root.exists() {
+        restore_root = root.join(format!("{base_name}-{suffix}"));
+        suffix += 1;
+    }
+    ensure_layout(&restore_root)?;
+    let database = database_path(&restore_root);
+    fs::write(&database, bytes).map_err(|error| error.to_string())?;
+    let connection = match Connection::open(&database) {
+        Ok(connection) => connection,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&restore_root);
+            return Err(error.to_string());
+        }
+    };
+    let is_database: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if is_database == 0 {
+        drop(connection);
+        let _ = fs::remove_dir_all(&restore_root);
+        return Err("The selected file is not a Vestra workspace database".to_string());
+    }
+    let integrity: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if integrity != "ok" {
+        drop(connection);
+        let _ = fs::remove_dir_all(&restore_root);
+        return Err(format!("Restore integrity check failed: {integrity}"));
+    }
+    drop(connection);
+    Ok(restore_root.display().to_string())
+}
+
+#[tauri::command]
+fn restore_workspace_snapshot<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+) -> Result<String, String> {
+    let root = workspace_root(&app)?;
+    let target = validate_workspace_db_path(&root, &path)?;
+    let bytes = fs::read(target).map_err(|error| error.to_string())?;
+    restore_workspace_backup_bytes(&root, bytes)
+}
+
+#[tauri::command]
+fn export_workspace_json<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+    let (root, connection) = open_workspace_database(&app)?;
+    let mut note_stmt = connection
+        .prepare(&format!(
+            "SELECT {NOTE_COLS} FROM notes ORDER BY updated_at DESC"
+        ))
+        .map_err(|error| error.to_string())?;
+    let notes = note_stmt
+        .query_map([], map_note_row)
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let mut task_stmt = connection
+        .prepare(&task_select(""))
+        .map_err(|error| error.to_string())?;
+    let tasks = task_stmt
+        .query_map([], map_task_row)
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let projects = connection
+        .prepare("SELECT id, name, description, status, color, updated_at FROM projects")
+        .map_err(|error| error.to_string())?
+        .query_map([], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, i64>(0)?,
+                "name": row.get::<_, String>(1)?,
+                "description": row.get::<_, String>(2)?,
+                "status": row.get::<_, String>(3)?,
+                "color": row.get::<_, String>(4)?,
+                "updated_at": row.get::<_, i64>(5)?,
+            }))
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let payload = serde_json::json!({
+        "format": "vestra-workspace-json-v1",
+        "exported_at": now_unix(),
+        "schema_version": SCHEMA_VERSION,
+        "notes": notes,
+        "tasks": tasks,
+        "projects": projects,
+    });
+    let export_dir = root.join("Exports");
+    fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
+    let target = export_dir.join(format!("workspace-{}.json", now_unix()));
+    fs::write(
+        &target,
+        serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(target.display().to_string())
+}
+
+#[tauri::command]
+fn export_notes_markdown_zip<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+    let (root, connection) = open_workspace_database(&app)?;
+    let export_dir = root.join("Exports");
+    fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
+    let target = export_dir.join(format!("notes-markdown-{}.zip", now_unix()));
+    let file = fs::File::create(&target).map_err(|error| error.to_string())?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut statement = connection
+        .prepare(&format!(
+            "SELECT {NOTE_COLS} FROM notes WHERE deleted_at IS NULL ORDER BY folder, title"
+        ))
+        .map_err(|error| error.to_string())?;
+    let notes = statement
+        .query_map([], map_note_row)
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    for note in notes {
+        let folder = safe_segment(&note.folder, "Notes");
+        let title = safe_segment(&note.title, "Untitled");
+        let path = format!("{folder}/{title}-{}.md", note.id);
+        zip.start_file(path, options)
+            .map_err(|error| error.to_string())?;
+        let tags = if note.tags.trim().is_empty() {
+            ""
+        } else {
+            note.tags.trim()
+        };
+        let content = format!(
+            "# {}\n\n{}\n\n{}\n",
+            note.title,
+            if tags.is_empty() {
+                String::new()
+            } else {
+                format!("Tags: {tags}\n")
+            },
+            note.body
+        );
+        zip.write_all(content.as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    zip.finish().map_err(|error| error.to_string())?;
+    Ok(target.display().to_string())
+}
+
 #[tauri::command]
 fn export_workspace_backup<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     let (root, source) = open_workspace_database(&app)?;
@@ -1392,20 +1812,7 @@ fn export_workspace_backup<R: Runtime>(app: AppHandle<R>) -> Result<String, Stri
         target_path = export_dir.join(format!("{base_name}-{suffix}.db"));
         suffix += 1;
     }
-    let mut target = Connection::open(&target_path).map_err(|error| error.to_string())?;
-    {
-        let backup = Backup::new(&source, &mut target).map_err(|error| error.to_string())?;
-        backup
-            .run_to_completion(100, std::time::Duration::from_millis(10), None)
-            .map_err(|error| error.to_string())?;
-    }
-    let integrity: String = target
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .map_err(|error| error.to_string())?;
-    if integrity != "ok" {
-        let _ = fs::remove_file(&target_path);
-        return Err(format!("Backup integrity check failed: {integrity}"));
-    }
+    write_database_backup(&source, &target_path)?;
     Ok(target_path.display().to_string())
 }
 
@@ -1547,52 +1954,8 @@ fn restore_workspace_backup<R: Runtime>(
     app: AppHandle<R>,
     bytes: Vec<u8>,
 ) -> Result<String, String> {
-    const MAX_BACKUP_BYTES: usize = 100 * 1024 * 1024;
-    if bytes.len() > MAX_BACKUP_BYTES {
-        return Err("Backup files larger than 100 MB are not supported".to_string());
-    }
     let root = workspace_root(&app)?;
-    ensure_layout(&root)?;
-    let stamp = now_unix();
-    let base_name = format!("Restored-{stamp}");
-    let mut restore_root = root.join(&base_name);
-    let mut suffix = 1;
-    while restore_root.exists() {
-        restore_root = root.join(format!("{base_name}-{suffix}"));
-        suffix += 1;
-    }
-    ensure_layout(&restore_root)?;
-    let database = database_path(&restore_root);
-    fs::write(&database, bytes).map_err(|error| error.to_string())?;
-    let connection = match Connection::open(&database) {
-        Ok(connection) => connection,
-        Err(error) => {
-            let _ = fs::remove_dir_all(&restore_root);
-            return Err(error.to_string());
-        }
-    };
-    let is_database: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    if is_database == 0 {
-        drop(connection);
-        let _ = fs::remove_dir_all(&restore_root);
-        return Err("The selected file is not a Vestra workspace database".to_string());
-    }
-    let integrity: String = connection
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .map_err(|error| error.to_string())?;
-    if integrity != "ok" {
-        drop(connection);
-        let _ = fs::remove_dir_all(&restore_root);
-        return Err(format!("Restore integrity check failed: {integrity}"));
-    }
-    drop(connection);
-    Ok(restore_root.display().to_string())
+    restore_workspace_backup_bytes(&root, bytes)
 }
 
 /// `canonicalize` di Windows menghasilkan awalan `\\?\` yang ditolak Explorer
@@ -3203,6 +3566,14 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         read_assistant_history,
         write_assistant_history,
         export_workspace_backup,
+        export_notes_markdown_zip,
+        export_workspace_json,
+        restore_workspace_snapshot,
+        list_workspace_snapshots,
+        set_auto_backup_enabled,
+        backup_safety_status,
+        backup_workspace_now,
+        tick_workspace_auto_backup,
         docx::export_docx,
         docx::export_image,
         export_workspace_copy,
@@ -3286,6 +3657,11 @@ pub fn run() {
             create_notch_window(app.handle())?;
             autostart::enable_once(app.handle());
             system::watch_levels(app.handle().clone());
+            let backup_app = app.handle().clone();
+            std::thread::spawn(move || loop {
+                let _ = auto_backup_tick_impl(&backup_app);
+                std::thread::sleep(std::time::Duration::from_secs(5 * 60));
+            });
             if let Some(window) = app.get_webview_window("main") {
                 let _ = fit_and_center(&window);
                 // Saat dijalankan Windows ketika login, hanya Notch yang tampil.

@@ -765,3 +765,71 @@ fn pindah_workspace_menyalin_semua_note_dan_tidak_menyentuh_folder_asal() {
         json!({ "target": outside.path.display().to_string() }),
     );
 }
+
+#[test]
+fn snapshot_otomatis_terdaftar_dan_bisa_direstore_aman() {
+    let harness = Harness::new();
+    harness.ok(
+        "create_note",
+        json!({ "title": "Snapshot note", "folder": "Work", "tags": "", "body": "isi snapshot" }),
+    );
+
+    let first_tick = harness.ok("tick_workspace_auto_backup", json!({}));
+    assert_eq!(first_tick, json!(true));
+    let second_tick = harness.ok("tick_workspace_auto_backup", json!({}));
+    assert_eq!(second_tick, json!(false));
+
+    let status = harness.ok("backup_safety_status", json!({}));
+    assert_eq!(status["enabled"], json!(true));
+    assert!(status["snapshot_count"].as_i64().unwrap() >= 1);
+    assert_eq!(status["integrity"], json!("ok"));
+
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    let first = snapshots.as_array().unwrap().first().unwrap();
+    assert_eq!(first["note_count"].as_i64().unwrap(), 1);
+    let restored = harness.ok(
+        "restore_workspace_snapshot",
+        json!({ "path": first["path"].as_str().unwrap() }),
+    );
+    let restored = restored.as_str().unwrap();
+    assert!(restored.contains("Restored-"));
+    assert!(Path::new(restored).exists());
+
+    let off = harness.ok("set_auto_backup_enabled", json!({ "enabled": false }));
+    assert_eq!(off["enabled"], json!(false));
+}
+
+#[test]
+fn ekspor_json_dan_markdown_zip_dibuat_di_folder_exports() {
+    let harness = Harness::new();
+    harness.ok(
+        "create_note",
+        json!({ "title": "Export me", "folder": "Work", "tags": "tag", "body": "# Isi\n\nteks" }),
+    );
+    harness.ok(
+        "create_task",
+        json!({ "title": "Export task", "description": "", "priority": "high", "projectId": null, "sprintId": null }),
+    );
+
+    let json_path = harness.ok("export_workspace_json", json!({}));
+    let json_path = json_path.as_str().unwrap();
+    let exported: Value = serde_json::from_str(&fs::read_to_string(json_path).unwrap()).unwrap();
+    assert_eq!(exported["format"], json!("vestra-workspace-json-v1"));
+    assert_eq!(exported["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["tasks"].as_array().unwrap().len(), 1);
+
+    let zip_path = harness.ok("export_notes_markdown_zip", json!({}));
+    let zip_path = zip_path.as_str().unwrap();
+    assert!(zip_path.ends_with(".zip"));
+    let archive = fs::File::open(zip_path).unwrap();
+    let mut zip = zip::ZipArchive::new(archive).unwrap();
+    assert_eq!(zip.len(), 1);
+    let mut content = String::new();
+    use std::io::Read;
+    zip.by_index(0)
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    assert!(content.contains("Export me"));
+    assert!(content.contains("# Isi"));
+}

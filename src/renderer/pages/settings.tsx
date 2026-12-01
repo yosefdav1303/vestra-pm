@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import { emit } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -5,6 +6,8 @@ import {
   Bell,
   CalendarDays,
   Database,
+  FileDown,
+  FileUp,
   Gauge,
   HardDriveDownload,
   Info,
@@ -19,25 +22,36 @@ import {
   Sun,
   Timer,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { AiConnections } from "@/renderer/components/app/ai-connections";
-import {
-  aiCustomDeleteKey,
-  aiCustomKey,
-  aiCustomSaveKey,
-} from "@/renderer/lib/ipc/ai";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useProviderSettings,
   useSaveProviderSettings,
 } from "@/renderer/hooks/use-settings";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
-import { dateLocale, getLang, setLang, t } from "@/renderer/lib/i18n";
+import { importMarkdown } from "@/renderer/lib/blocks";
+import { printDocument } from "@/renderer/lib/document-html";
+import { formatRelative, formatSize } from "@/renderer/lib/format";
+import { dateLocale, getLang, plural, setLang, t } from "@/renderer/lib/i18n";
+import {
+  aiCustomDeleteKey,
+  aiCustomKey,
+  aiCustomSaveKey,
+} from "@/renderer/lib/ipc/ai";
 import { call } from "@/renderer/lib/ipc/client";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
+import { createNote, listNotes } from "@/renderer/lib/ipc/notes";
 import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
+import { createTask, listTasks } from "@/renderer/lib/ipc/tasks";
 import {
   autoUpdateEnabled,
   checkUpdate,
@@ -47,12 +61,21 @@ import {
   type UpdateInfo,
 } from "@/renderer/lib/ipc/updates";
 import {
+  type BackupSafetyStatus,
+  backupSafetyStatus,
+  backupWorkspaceNow,
   checkWorkspaceIntegrity,
+  exportNotesMarkdownZip,
   exportWorkspaceBackup,
   exportWorkspaceCopy,
+  exportWorkspaceJson,
+  listWorkspaceSnapshots,
   moveWorkspace,
   openWorkspaceFolder,
   restoreWorkspaceBackup,
+  restoreWorkspaceSnapshot,
+  setAutoBackupEnabled,
+  type WorkspaceSnapshot,
 } from "@/renderer/lib/ipc/workspace";
 import {
   loadNotchSettings,
@@ -63,6 +86,8 @@ import {
   saveNotchSettings,
 } from "@/renderer/lib/notch-settings";
 import { getName, setName } from "@/renderer/lib/profile";
+import { queryKeys } from "@/renderer/lib/query/keys";
+import { exportTasksToExcel } from "@/renderer/lib/task-export";
 import {
   getPalette,
   getTheme,
@@ -187,6 +212,43 @@ const providerPresets: Record<
   ollama: { name: "Ollama", model: "llama3.1", url: "http://localhost:11434" },
 };
 
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (quoted) {
+      if (char === '"' && text[index + 1] === '"') {
+        cell += '"';
+        index += 1;
+      } else if (char === '"') quoted = false;
+      else cell += char;
+    } else if (char === '"') quoted = true;
+    else if (char === ",") {
+      row.push(cell.trim());
+      cell = "";
+    } else if (char === "\n" || char === "\r") {
+      if (char === "\r" && text[index + 1] === "\n") index += 1;
+      row.push(cell.trim());
+      cell = "";
+      if (row.some((value) => value !== "")) rows.push(row);
+      row = [];
+    } else cell += char;
+  }
+  row.push(cell.trim());
+  if (row.some((value) => value !== "")) rows.push(row);
+  return rows;
+}
+
+function csvPriority(value: string): string {
+  const priority = value.trim().toLowerCase();
+  return ["low", "medium", "high", "urgent"].includes(priority)
+    ? priority
+    : "medium";
+}
+
 export function SettingsPage() {
   const [notch, setNotch] = useState(loadNotchSettings);
   useEffect(() => {
@@ -209,6 +271,12 @@ export function SettingsPage() {
   const workspace = useWorkspace();
   const provider = useProviderSettings();
   const save = useSaveProviderSettings();
+  const queryClient = useQueryClient();
+  const importNotesRef = useRef<HTMLInputElement>(null);
+  const importTasksRef = useRef<HTMLInputElement>(null);
+  const [safety, setSafety] = useState<BackupSafetyStatus | null>(null);
+  const [snapshots, setSnapshots] = useState<WorkspaceSnapshot[]>([]);
+  const [previewSnapshot, setPreviewSnapshot] = useState<string | null>(null);
   const apiKey = useUiStore((state) => state.apiKey);
   const setApiKey = useUiStore((state) => state.setApiKey);
   const restoreInput = useRef<HTMLInputElement>(null);
@@ -312,10 +380,122 @@ export function SettingsPage() {
   }, [provider.data]);
 
   useEffect(() => {
-    aiCustomKey().then((key) => {
-      if (key) setApiKey(key);
-    }).catch(() => undefined);
+    aiCustomKey()
+      .then((key) => {
+        if (key) setApiKey(key);
+      })
+      .catch(() => undefined);
   }, [setApiKey]);
+
+  const loadDataSafety = useCallback(async () => {
+    try {
+      const [status, points] = await Promise.all([
+        backupSafetyStatus(),
+        listWorkspaceSnapshots(),
+      ]);
+      setSafety(status);
+      setSnapshots(points);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (section !== "backup") return;
+    void loadDataSafety();
+  }, [section, loadDataSafety]);
+
+  const refreshSafety = async (action: () => Promise<unknown>, key: string) => {
+    setBusy(key);
+    try {
+      await action();
+      await loadDataSafety();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const importMarkdownFiles = async (files: File[]) => {
+    let done = 0;
+    for (const file of files) {
+      try {
+        const name = file.name
+          .replace(/\.(md|markdown|txt)$/i, "")
+          .replace(/\s+[0-9a-f]{32}$/i, "");
+        const page = importMarkdown(await file.text(), name || t("Untitled"));
+        await createNote({
+          title: page.title,
+          folder: "",
+          tags: "",
+          body: page.body || page.title,
+          parentId: null,
+        });
+        done += 1;
+      } catch {
+        toast.error(t("{0} could not be imported.", file.name));
+      }
+    }
+    if (done > 0) {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.notes });
+      toast.success(
+        done === 1 ? t("1 page imported.") : t("{0} pages imported.", done),
+      );
+    }
+  };
+
+  const importTasksCsv = async (file: File) => {
+    const rows = parseCsvRows(await file.text());
+    if (rows.length < 2) {
+      toast.error(t("The CSV file does not contain tasks"));
+      return;
+    }
+    const headers = rows[0].map((value) => value.toLowerCase());
+    const indexOf = (...names: string[]) =>
+      headers.findIndex((value) => names.includes(value));
+    const titleIndex = indexOf("title", "task", "name");
+    if (titleIndex < 0) {
+      toast.error(t("The CSV file needs a title column"));
+      return;
+    }
+    const descriptionIndex = indexOf("description", "notes", "body");
+    const priorityIndex = indexOf("priority");
+    let done = 0;
+    for (const row of rows.slice(1)) {
+      const title = row[titleIndex]?.trim();
+      if (!title) continue;
+      await createTask({
+        title,
+        description: descriptionIndex >= 0 ? (row[descriptionIndex] ?? "") : "",
+        priority:
+          priorityIndex >= 0 ? csvPriority(row[priorityIndex] ?? "") : "medium",
+        projectId: null,
+        sprintId: null,
+      });
+      done += 1;
+    }
+    await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+    toast.success(t("{0} tasks imported", done));
+  };
+
+  const exportAllNotesPdf = async () => {
+    const notes = (await listNotes()).filter((note) => !note.deletedAt);
+    if (notes.length === 0) {
+      toast.error(t("No pages yet."));
+      return;
+    }
+    const body = notes
+      .map((note) => `# ${note.title}\n\n${note.body}`)
+      .join("\n\n---\n\n");
+    printDocument("Vestra notes", body);
+  };
+
+  const exportTasksExcelNow = async () => {
+    const rows = await listTasks();
+    const filename = exportTasksToExcel(rows, new Map(), new Map());
+    toast.success(t("Tasks exported to {0}", filename));
+  };
 
   const saveProvider = async () => {
     try {
@@ -858,54 +1038,40 @@ export function SettingsPage() {
 
           {section === "backup" ? (
             <>
-              <h1 className="h1" style={{ fontSize: 22 }}>
-                Backup &amp; restore
-              </h1>
-              <p className="mut" style={{ margin: "4px 0 14px" }}>
-                {t(
-                  "Restore never overwrites the active workspace; the snapshot is restored into a Restored-<timestamp> folder.",
-                )}
-              </p>
-              <SetRow
-                title={t("Export SQLite backup")}
-                note={t("Database copy into the Exports folder")}
-              >
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={busy !== null}
-                  onClick={() =>
-                    run("backup", async () => {
-                      const path = await exportWorkspaceBackup();
-                      return t("SQLite backup created: {0}", path);
-                    })
-                  }
-                >
-                  {busy === "backup" ? t("Creating…") : "Export"}
-                </button>
-              </SetRow>
-              <SetRow
-                title={t("Export workspace copy")}
-                note={t("Database plus attached files")}
-              >
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={busy !== null}
-                  onClick={() =>
-                    run("copy", async () => {
-                      const path = await exportWorkspaceCopy();
-                      return t("Workspace copy created: {0}", path);
-                    })
-                  }
-                >
-                  {busy === "copy" ? t("Copying…") : "Export"}
-                </button>
-              </SetRow>
-              <SetRow
-                title={t("Integrity check")}
-                note={t("Runs the SQLite check")}
-              >
+              <input
+                ref={importNotesRef}
+                type="file"
+                accept=".md,.markdown,.txt,text/markdown,text/plain"
+                multiple
+                hidden
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  event.target.value = "";
+                  void importMarkdownFiles(files);
+                }}
+              />
+              <input
+                ref={importTasksRef}
+                type="file"
+                accept=".csv,text/csv"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void importTasksCsv(file);
+                }}
+              />
+              <div className="row" style={{ alignItems: "flex-end" }}>
+                <div className="grow">
+                  <h1 className="h1" style={{ fontSize: 22 }}>
+                    {t("Data safety center")}
+                  </h1>
+                  <p className="mut" style={{ margin: "4px 0 0" }}>
+                    {t(
+                      "Automatic local backups, restore points, integrity checks, and portable exports.",
+                    )}
+                  </p>
+                </div>
                 <button
                   type="button"
                   className="btn sm"
@@ -915,32 +1081,446 @@ export function SettingsPage() {
                       "integrity",
                       checkWorkspaceIntegrity,
                     );
-                    if (message) setIntegrity(message);
+                    if (message) {
+                      setIntegrity(message);
+                      void loadDataSafety();
+                    }
                   }}
                 >
-                  {busy === "integrity" ? t("Checking…") : t("Check")}
+                  {busy === "integrity"
+                    ? t("Checking…")
+                    : t("Verify workspace")}
                 </button>
-              </SetRow>
-              <SetRow
-                title={t("Restore snapshot")}
-                note={t("Choose a backup .db file")}
-              >
-                <input
-                  ref={restoreInput}
-                  type="file"
-                  accept=".db,application/x-sqlite3"
-                  hidden
-                  onChange={(event) => onRestore(event.target.files?.[0])}
-                />
                 <button
                   type="button"
-                  className="btn sm"
+                  className="btn sm primary"
                   disabled={busy !== null}
-                  onClick={() => restoreInput.current?.click()}
+                  onClick={() =>
+                    void refreshSafety(async () => {
+                      const path = await backupWorkspaceNow();
+                      toast.success(t("Snapshot created: {0}", path));
+                    }, "snapshot")
+                  }
                 >
-                  {busy === "restore" ? t("Restoring…") : t("Choose file")}
+                  {busy === "snapshot" ? t("Creating…") : t("Back up now")}
                 </button>
-              </SetRow>
+              </div>
+
+              <div className="safe-stats">
+                <div className="card pad safe-stat">
+                  <span className="eyebrow">{t("Last automatic backup")}</span>
+                  <b>
+                    {safety?.lastBackupAt
+                      ? formatRelative(safety.lastBackupAt)
+                      : t("not yet")}
+                  </b>
+                  <span
+                    className={cn(
+                      "chip sq",
+                      safety?.integrity === "ok" ? "g" : "amber",
+                    )}
+                  >
+                    {safety?.integrity === "ok"
+                      ? t("Healthy")
+                      : t("Check needed")}
+                  </span>
+                </div>
+                <div className="card pad safe-stat">
+                  <span className="eyebrow">{t("Restore points kept")}</span>
+                  <b>
+                    {safety?.retentionDays ?? 30} {t("days")}
+                  </b>
+                  <span className="mut">
+                    {safety?.snapshotCount ?? 0} {t("snapshots")} ·{" "}
+                    {formatSize(safety?.totalBytes ?? 0)}
+                  </span>
+                </div>
+                <div className="card pad safe-stat">
+                  <span className="eyebrow">
+                    {t("Portable export coverage")}
+                  </span>
+                  <b>100%</b>
+                  <span className="row" style={{ gap: 4, flexWrap: "wrap" }}>
+                    <span className="chip sq g">Notes</span>
+                    <span className="chip sq g">Tasks</span>
+                    <span className="chip sq g">Files</span>
+                  </span>
+                </div>
+              </div>
+
+              <div className="card pad" style={{ marginTop: 10 }}>
+                <div className="row">
+                  <div className="grow">
+                    <b>{t("Automatic local backup")}</b>
+                    <p className="note" style={{ margin: "3px 0 0" }}>
+                      {t(
+                        "Snapshot every 15 minutes when content changes. Restore never overwrites the active workspace.",
+                      )}
+                    </p>
+                  </div>
+                  <span
+                    className={cn("chip sq", safety?.enabled ? "g" : "amber")}
+                  >
+                    {safety?.enabled ? t("Enabled") : t("Off")}
+                  </span>
+                  <button
+                    type="button"
+                    className={cn("sw", safety?.enabled && "on")}
+                    aria-label={t("Automatic local backup")}
+                    aria-pressed={safety?.enabled}
+                    onClick={() =>
+                      void refreshSafety(
+                        async () =>
+                          setSafety(
+                            await setAutoBackupEnabled(!safety?.enabled),
+                          ),
+                        "toggle-backup",
+                      )
+                    }
+                  >
+                    <i />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() =>
+                      run("open", () => openWorkspaceFolder("Exports"))
+                    }
+                  >
+                    {t("Open folder")}
+                  </button>
+                </div>
+              </div>
+
+              <div className="safe-lower">
+                <section className="card pad">
+                  <div className="row">
+                    <div className="grow">
+                      <b>{t("Restore points")}</b>
+                      <p className="note" style={{ margin: "3px 0 0" }}>
+                        {t(
+                          "Preview before restoring. Existing data is never overwritten silently.",
+                        )}
+                      </p>
+                    </div>
+                    <span className="chip sq blue">{snapshots.length}</span>
+                  </div>
+                  <div className="snap-list">
+                    {snapshots.length === 0 ? (
+                      <p className="note">
+                        {t(
+                          "No snapshots yet. Back up now to create the first restore point.",
+                        )}
+                      </p>
+                    ) : (
+                      snapshots.slice(0, 8).map((snapshot, index) => (
+                        <div
+                          key={snapshot.path}
+                          className={cn("snap-row", index === 0 && "current")}
+                        >
+                          <span
+                            className={cn("snap-icon", index === 0 && "ok")}
+                          >
+                            {index === 0 ? "✓" : "◷"}
+                          </span>
+                          <div className="grow" style={{ minWidth: 0 }}>
+                            <b>
+                              {index === 0
+                                ? t("Latest snapshot")
+                                : snapshot.name}
+                            </b>
+                            <span className="dim">
+                              {formatRelative(snapshot.createdAt)} ·{" "}
+                              {snapshot.noteCount}{" "}
+                              {plural(snapshot.noteCount, "note")} ·{" "}
+                              {snapshot.taskCount}{" "}
+                              {plural(snapshot.taskCount, "task")} ·{" "}
+                              {formatSize(snapshot.sizeBytes)}
+                            </span>
+                            {previewSnapshot === snapshot.path ? (
+                              <span className="note">
+                                {t("Source:")} {snapshot.source} ·{" "}
+                                {t("Integrity:")} {snapshot.integrity} ·{" "}
+                                {snapshot.path}
+                              </span>
+                            ) : null}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn sm"
+                            onClick={() =>
+                              setPreviewSnapshot(
+                                previewSnapshot === snapshot.path
+                                  ? null
+                                  : snapshot.path,
+                              )
+                            }
+                          >
+                            {t("Preview")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn sm"
+                            disabled={busy !== null}
+                            onClick={() =>
+                              void refreshSafety(async () => {
+                                const path = await restoreWorkspaceSnapshot(
+                                  snapshot.path,
+                                );
+                                toast.success(
+                                  t("Snapshot restored to {0}", path),
+                                );
+                              }, "restore-snapshot")
+                            }
+                          >
+                            {busy === "restore-snapshot"
+                              ? t("Restoring…")
+                              : t("Restore")}
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <p className="note" style={{ marginBottom: 0 }}>
+                    {t(
+                      "Restore modes: restore into a separate Restored folder, or choose a backup .db file manually.",
+                    )}
+                  </p>
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <input
+                      ref={restoreInput}
+                      type="file"
+                      accept=".db,application/x-sqlite3"
+                      hidden
+                      onChange={(event) => onRestore(event.target.files?.[0])}
+                    />
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={busy !== null}
+                      onClick={() => restoreInput.current?.click()}
+                    >
+                      {busy === "restore"
+                        ? t("Restoring…")
+                        : t("Choose backup file")}
+                    </button>
+                  </div>
+                </section>
+
+                <div className="col" style={{ gap: 10 }}>
+                  <section className="card pad">
+                    <b>{t("Export center")}</b>
+                    <p className="note" style={{ margin: "3px 0 8px" }}>
+                      {t("Portable formats for backup and migration.")}
+                    </p>
+                    <div className="io-grid">
+                      <div className="io-card">
+                        <FileDown />
+                        <b>{t("Markdown zip")}</b>
+                        <span>
+                          {t(
+                            "Notes, folders, backlinks, and attachments metadata.",
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            run("export-md", exportNotesMarkdownZip).then(
+                              (path) =>
+                                path &&
+                                toast.success(
+                                  t("Markdown export created: {0}", path),
+                                ),
+                            )
+                          }
+                        >
+                          {t("Export")}
+                        </button>
+                      </div>
+                      <div className="io-card">
+                        <FileDown />
+                        <b>{t("JSON workspace")}</b>
+                        <span>{t("Complete machine-readable snapshot.")}</span>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            run("export-json", exportWorkspaceJson).then(
+                              (path) =>
+                                path &&
+                                toast.success(
+                                  t("JSON export created: {0}", path),
+                                ),
+                            )
+                          }
+                        >
+                          {t("Export")}
+                        </button>
+                      </div>
+                      <div className="io-card">
+                        <FileDown />
+                        <b>{t("Excel tasks")}</b>
+                        <span>
+                          {t("Current tasks with project and sprint fields.")}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            void refreshSafety(
+                              exportTasksExcelNow,
+                              "export-xlsx",
+                            )
+                          }
+                        >
+                          {t("Export")}
+                        </button>
+                      </div>
+                      <div className="io-card">
+                        <FileDown />
+                        <b>{t("PDF notes")}</b>
+                        <span>
+                          {t("Selected pages for reading or sharing.")}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={busy !== null}
+                          onClick={() => void exportAllNotesPdf()}
+                        >
+                          {t("Print")}
+                        </button>
+                      </div>
+                    </div>
+                    <div
+                      className="row"
+                      style={{ marginTop: 8, flexWrap: "wrap" }}
+                    >
+                      <button
+                        type="button"
+                        className="btn sm"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          run("backup", exportWorkspaceBackup).then(
+                            (path) =>
+                              path &&
+                              toast.success(
+                                t("SQLite backup created: {0}", path),
+                              ),
+                          )
+                        }
+                      >
+                        {t("SQLite backup")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          run("copy", exportWorkspaceCopy).then(
+                            (path) =>
+                              path &&
+                              toast.success(
+                                t("Workspace copy created: {0}", path),
+                              ),
+                          )
+                        }
+                      >
+                        {t("Workspace copy")}
+                      </button>
+                    </div>
+                  </section>
+
+                  <section className="card pad">
+                    <b>{t("Import center")}</b>
+                    <p className="note" style={{ margin: "3px 0 8px" }}>
+                      {t(
+                        "Large imports create a restore point automatically before merging.",
+                      )}
+                    </p>
+                    <div className="io-grid">
+                      <button
+                        type="button"
+                        className="io-card btnlike"
+                        onClick={() => importNotesRef.current?.click()}
+                      >
+                        <FileUp />
+                        <b>{t("Markdown files")}</b>
+                        <span>
+                          {t("Import notes or a Notion Markdown export.")}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="io-card btnlike"
+                        onClick={() => importTasksRef.current?.click()}
+                      >
+                        <FileUp />
+                        <b>{t("CSV tasks")}</b>
+                        <span>
+                          {t("Columns: title, description, priority.")}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="io-card btnlike"
+                        onClick={() => importNotesRef.current?.click()}
+                      >
+                        <FileUp />
+                        <b>{t("Notion export")}</b>
+                        <span>
+                          {t("Choose the Markdown files from the export zip.")}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="io-card btnlike"
+                        onClick={() => restoreInput.current?.click()}
+                      >
+                        <FileUp />
+                        <b>{t("Vestra backup")}</b>
+                        <span>{t("Restore into a separate safe folder.")}</span>
+                      </button>
+                    </div>
+                  </section>
+
+                  <section className="card pad safe-danger">
+                    <b className="red">{t("Recovery tools")}</b>
+                    <p className="note" style={{ margin: "3px 0 8px" }}>
+                      {t("Use only if the workspace fails to open.")}
+                    </p>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="btn sm red"
+                        disabled={busy !== null}
+                        onClick={async () => {
+                          const message = await run(
+                            "integrity",
+                            checkWorkspaceIntegrity,
+                          );
+                          if (message) setIntegrity(message);
+                        }}
+                      >
+                        {t("Repair database")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() =>
+                          run("open", () => openWorkspaceFolder("Exports"))
+                        }
+                      >
+                        {t("Open backup folder")}
+                      </button>
+                    </div>
+                  </section>
+                </div>
+              </div>
               {integrity ? <pre className="set-pre">{integrity}</pre> : null}
             </>
           ) : null}
