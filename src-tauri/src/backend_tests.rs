@@ -1171,3 +1171,64 @@ fn reopen_recurring_tidak_membuat_duplicate_occurrence_aktif() {
     let tasks = harness.ok("list_tasks", json!({}));
     assert_eq!(tasks.as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn recurring_weekdays_melompati_akhir_pekan() {
+    let harness = Harness::new();
+    let friday = 86_400;
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Weekday series", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "update_task",
+        json!({ "taskId": task["id"], "title": "Weekday series", "description": "", "priority": "medium", "owner": "", "estimate": "", "requirement": "", "projectId": null, "sprintId": null, "dueDate": friday, "startDate": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "weekdays" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let clone = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .unwrap();
+    assert_eq!(clone["due_date"], json!(4 * 86_400));
+}
+
+#[test]
+fn recurring_monthly_mempertahankan_tanggal_dengan_clamp() {
+    let harness = Harness::new();
+    let jan_31_1970 = 30 * 86_400;
+    let feb_28_1970 = 58 * 86_400;
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Monthly series", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "update_task",
+        json!({ "taskId": task["id"], "title": "Monthly series", "description": "", "priority": "medium", "owner": "", "estimate": "", "requirement": "", "projectId": null, "sprintId": null, "dueDate": jan_31_1970, "startDate": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "monthly" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let clone = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .unwrap();
+    assert_eq!(clone["due_date"], json!(feb_28_1970));
+}

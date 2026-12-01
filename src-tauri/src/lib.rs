@@ -3133,28 +3133,94 @@ fn normalize_dependency_ids(
         .join(","))
 }
 
-fn recurrence_days(recurrence: &str) -> Option<i64> {
+const DAY_SECONDS: i64 = 24 * 60 * 60;
+
+fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let mut year = 1970;
+    let mut remaining = days_since_epoch;
+    while remaining >= if is_leap_year(year) { 366 } else { 365 } {
+        remaining -= if is_leap_year(year) { 366 } else { 365 };
+        year += 1;
+    }
+    while remaining < 0 {
+        year -= 1;
+        remaining += if is_leap_year(year) { 366 } else { 365 };
+    }
+    let mut month = 1;
+    loop {
+        let length = i64::from(days_in_month(year, month));
+        if remaining < length {
+            break;
+        }
+        remaining -= length;
+        month += 1;
+    }
+    (year, month, remaining as u32 + 1)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let adjusted_year = year - i64::from(month <= 2);
+    let era = adjusted_year.div_euclid(400);
+    let yoe = adjusted_year.rem_euclid(400);
+    let month_index = i64::from(month) + if month > 2 { -3 } else { 9 };
+    let doy = (153 * month_index + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 30,
+    }
+}
+
+fn unix_weekday(timestamp: i64) -> i64 {
+    // 1970-01-01 adalah Kamis; hasil 0=Senin sampai 6=Minggu.
+    (timestamp.div_euclid(DAY_SECONDS) + 3).rem_euclid(7)
+}
+
+fn add_recurrence(timestamp: i64, recurrence: &str) -> Option<i64> {
     match recurrence {
-        "daily" => Some(1),
-        "weekdays" => Some(1),
-        "weekly" => Some(7),
-        "monthly" => Some(30),
+        "daily" => Some(timestamp + DAY_SECONDS),
+        "weekly" => Some(timestamp + 7 * DAY_SECONDS),
+        "weekdays" => {
+            let mut next = timestamp + DAY_SECONDS;
+            while unix_weekday(next) >= 5 {
+                next += DAY_SECONDS;
+            }
+            Some(next)
+        }
+        "monthly" => {
+            let day_index = timestamp.div_euclid(DAY_SECONDS);
+            let second_of_day = timestamp.rem_euclid(DAY_SECONDS);
+            let (year, month, day) = civil_from_days(day_index);
+            let month_index = year * 12 + i64::from(month - 1) + 1;
+            let next_year = month_index.div_euclid(12);
+            let next_month = month_index.rem_euclid(12) as u32 + 1;
+            let next_day = day.min(days_in_month(next_year, next_month));
+            Some(days_from_civil(next_year, next_month, next_day) * DAY_SECONDS + second_of_day)
+        }
         _ => None,
     }
 }
 
 fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(), String> {
     let task = get_task(connection, task_id)?;
-    let Some(days) = recurrence_days(&task.recurrence) else {
+    let anchor = task.due_date.unwrap_or_else(now_unix);
+    let Some(next_due) = add_recurrence(anchor, &task.recurrence) else {
         return Ok(());
     };
-    let delta = days * 24 * 60 * 60;
-    let next_due = task
-        .due_date
-        .map(|due| due + delta)
-        .or(Some(now_unix() + delta));
+    let delta = next_due - anchor;
     let next_start = match (task.start_date, task.due_date) {
-        (Some(start), Some(due)) => Some(start + (next_due.unwrap_or(due + delta) - due)),
+        (Some(start), Some(due)) => Some(start + (next_due - due)),
         (Some(start), None) => Some(start + delta),
         _ => None,
     };
