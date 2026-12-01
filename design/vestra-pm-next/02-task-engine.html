@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base-next.css"><title>Task engine</title>
+<style>
+.workspace{flex:1;min-height:0;display:grid;grid-template-columns:186px minmax(0,1fr) 300px;gap:12px}
+.views{padding:10px;display:flex;flex-direction:column;gap:5px}
+.view{height:33px;border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 9px;font-size:11px;font-weight:700;color:var(--mut2)}
+.view.on{background:var(--soft2);color:var(--txt)}
+.quick{height:54px;border-radius:13px;border:1px solid oklch(.7 .14 230 / 35%);background:oklch(.7 .14 230 / 8%);display:flex;align-items:center;padding:0 13px;gap:10px;margin-bottom:10px}
+.parse{display:flex;gap:5px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.tasklist{flex:1;min-height:0;overflow:hidden;padding:10px}
+.group-head{height:29px;display:flex;align-items:center;gap:7px;font-size:10px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:var(--mut2)}
+.trow{display:grid;grid-template-columns:25px 24px minmax(0,1.7fr) 112px 88px 108px 80px;gap:6px;align-items:center;min-height:44px;padding:5px 6px;border-radius:9px;border:1px solid transparent;font-size:11px}
+.trow:hover{background:var(--soft)}
+.trow.sel{background:oklch(.7 .14 230 / 8%);border-color:oklch(.7 .14 230 / 24%)}
+.check{width:15px;height:15px;border-radius:5px;border:1.5px solid var(--line2);display:grid;place-items:center;color:transparent}
+.check.on{background:var(--accent);border-color:var(--accent);color:oklch(.12 0 0);font-size:10px}
+.ttitle{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tsub{font-size:9.5px;color:var(--dim2);margin-top:2px;display:flex;gap:5px;align-items:center}
+.progress{height:4px;background:var(--soft2);border-radius:99px;width:74px;overflow:hidden}.progress i{display:block;height:100%;background:var(--good);border-radius:99px}
+.bulkbar{position:absolute;left:28px;right:328px;bottom:22px;height:52px;border-radius:14px;background:oklch(.12 0 0);border:1px solid oklch(.7 .14 230 / 35%);box-shadow:0 20px 60px oklch(0 0 0 / 48%);display:flex;align-items:center;padding:0 12px;gap:8px;z-index:4}
+.detail{padding:12px;display:flex;flex-direction:column;gap:11px;overflow:hidden}
+.fieldrow{display:grid;grid-template-columns:86px 1fr;gap:8px;align-items:center;font-size:10.5px}.fieldrow label{color:var(--mut2)}
+.subtask{display:flex;align-items:center;gap:8px;padding:7px;border-radius:8px;background:var(--soft);font-size:10.5px;margin-top:5px}
+.repeatbox{border:1px solid oklch(.79 .16 84 / 28%);background:oklch(.79 .16 84 / 8%);padding:10px;border-radius:11px}
+.dep{display:flex;align-items:center;gap:6px;margin-top:6px;padding:7px;border-radius:8px;background:var(--soft);font-size:10px}
+</style></head><body>
+<div class="shell">
+  <aside class="sidebar"><div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div><div class="nav-group"><div class="nav-label">Workspace</div><div class="nav-item"><span>▦</span> Overview</div><div class="nav-item"><span>▤</span> Notes</div><div class="nav-item active"><span>☑</span> Tasks <span class="nav-dot"></span></div><div class="nav-item"><span>◫</span> Board</div><div class="nav-item"><span>◷</span> Calendar</div><div class="nav-item"><span>✦</span> Assistant</div></div><div class="nav-group"><div class="nav-label">Library</div><div class="nav-item"><span>▣</span> Files</div><div class="nav-item"><span>⌘</span> Templates</div><div class="nav-item"><span>▽</span> Archive</div></div><div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div></aside>
+  <main class="main" style="position:relative">
+    <div class="topbar"><span>Tasks</span><span>›</span><span style="color:var(--txt)">This week</span><div class="win"><span></span><span></span><span></span></div></div>
+    <div class="screen-title"><div class="title-wrap"><p class="eyebrow">Recommended foundation</p><h1 class="h1 display">Task engine</h1><div class="subtitle">Natural capture, recurring work, subtasks, dependencies, saved views, and safe bulk actions.</div></div><div class="actions"><button class="btn2">Export Excel</button><button class="btn2 primary">Add task</button></div></div>
+    <div class="workspace">
+      <aside class="panel views scrollfake"><div class="panel-sub" style="margin-bottom:6px">Saved views</div><div class="view on"><span>◉</span> This week <span class="chip2 blue" style="margin-left:auto">18</span></div><div class="view"><span>◎</span> Today <span class="chip2 amber" style="margin-left:auto">6</span></div><div class="view"><span>⚠</span> Blocked <span class="chip2 red" style="margin-left:auto">4</span></div><div class="view"><span>↻</span> Recurring</div><div class="view"><span>▣</span> Finance ops</div><div class="divider"></div><div class="panel-sub">Filters</div><div class="view"><span>+</span> Save current filter <span class="chip2 blue new" style="margin-left:auto">New</span></div><div class="divider"></div><div class="panel-sub">Fields</div><div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px"><span class="chip2">Priority</span><span class="chip2">Owner</span><span class="chip2">Estimate</span><span class="chip2 blue new">Labels</span><span class="chip2 blue new">Blocked by</span></div></aside>
+      <section style="min-width:0;display:flex;flex-direction:column">
+        <div class="quick"><span style="font-size:16px;color:var(--accent)">+</span><div style="flex:1"><div style="font-size:12px;font-weight:750">Prepare investor update Friday 14:00 priority high repeat weekly #Vestra</div><div class="parse"><span class="chip2 blue">Due Fri 14:00</span><span class="chip2 red">High</span><span class="chip2 amber new">Repeats weekly</span><span class="chip2 green">Project Vestra</span><span class="chip2 new">Parsed automatically</span></div></div><span class="kbd2">Ctrl</span><span class="kbd2">Shift</span><span class="kbd2">V</span></div>
+        <section class="panel tasklist scrollfake">
+          <div class="group-head"><span>Overdue</span><span class="chip2 red">2</span></div>
+          <div class="trow sel"><span>☑</span><div class="check on">✓</div><div><div class="ttitle">Fix Antigravity callback regression</div><div class="tsub"><span>↻ weekly</span><span>▸ 3/5 subtasks</span><span class="progress"><i style="width:60%"></i></span></div></div><span class="chip2 red">Yesterday</span><span class="chip2 red">Urgent</span><span class="chip2 red new">Blocked by OAuth</span><span class="chip2">2h</span></div>
+          <div class="trow"><span>☐</span><div class="check"></div><div><div class="ttitle">Publish release notes</div><div class="tsub"><span>▸ no subtasks</span><span>linked note</span></div></div><span class="chip2 red">Overdue</span><span class="chip2 amber">High</span><span class="chip2">Ready</span><span class="chip2">30m</span></div>
+          <div class="group-head" style="margin-top:8px"><span>Today</span><span class="chip2 amber">6</span></div>
+          <div class="trow sel"><span>☑</span><div class="check on">✓</div><div><div class="ttitle">Migrate notes editor foundation</div><div class="tsub"><span>▸ 2/8 subtasks</span><span class="progress"><i style="width:25%"></i></span></div></div><span class="chip2 amber">Today</span><span class="chip2 red">Urgent</span><span class="chip2 blue">In progress</span><span class="chip2">3d</span></div>
+          <div class="trow"><span>☐</span><div class="check"></div><div><div class="ttitle">Weekly finance reconciliation</div><div class="tsub"><span>↻ every Monday</span><span>auto-reschedules</span></div></div><span class="chip2 amber">Today</span><span class="chip2 blue">Medium</span><span class="chip2 amber new">Recurring</span><span class="chip2">45m</span></div>
+          <div class="trow"><span>☐</span><div class="check"></div><div><div class="ttitle">Design sprint analytics cards</div><div class="tsub"><span>▸ 0/4 subtasks</span><span>depends on editor migration</span></div></div><span class="chip2">Tomorrow</span><span class="chip2 blue">Medium</span><span class="chip2 blue new">Blocked by 1</span><span class="chip2">2h</span></div>
+          <div class="group-head" style="margin-top:8px"><span>This week</span><span class="chip2 blue">10</span></div>
+          <div class="trow"><span>☐</span><div class="check"></div><div><div class="ttitle">Implement backup restore flow</div><div class="tsub"><span>data safety milestone</span></div></div><span class="chip2">Thu</span><span class="chip2 red">High</span><span class="chip2">Ready</span><span class="chip2">1d</span></div>
+          <div class="trow"><span>☐</span><div class="check"></div><div><div class="ttitle">Mobile quick capture prototype</div><div class="tsub"><span>P2 exploration</span></div></div><span class="chip2">Fri</span><span class="chip2">Low</span><span class="chip2">Idea</span><span class="chip2">4h</span></div>
+        </section>
+      </section>
+      <aside class="panel detail scrollfake"><div><h3 class="panel-title">Task detail</h3><div class="panel-sub">Structured fields stay visible without opening another page.</div></div><div class="display" style="font-size:18px;font-weight:800;line-height:1.25">Migrate notes editor foundation</div><div style="display:flex;gap:5px"><span class="chip2 red">Urgent</span><span class="chip2 amber">Today</span><span class="chip2 blue">Editor</span></div>
+        <div class="repeatbox"><div style="display:flex;align-items:center;gap:7px"><span>↻</span><b style="font-size:11px">Repeat weekly</b><span class="chip2 amber new" style="margin-left:auto">New</span></div><div class="panel-sub">Every Monday · ends after 8 occurrences · next 9 Dec</div></div>
+        <section><h3 class="panel-title" style="font-size:11px">Subtasks <span class="small" style="margin-left:auto">2/8 done</span></h3><div class="subtask"><div class="check on">✓</div> Audit current block serializer</div><div class="subtask"><div class="check on">✓</div> Prototype BlockNote schema</div><div class="subtask"><div class="check"></div> Preserve Markdown round-trip</div><div class="subtask"><div class="check"></div> Migrate paste/copy behavior</div><button class="btn2" style="width:100%;justify-content:center;margin-top:7px">+ Add subtask</button></section>
+        <section><h3 class="panel-title" style="font-size:11px">Dependencies</h3><div class="dep">⚠ Blocked by <b>OAuth regression</b></div><div class="dep">→ Unblocks <b>Editor copy polish</b></div></section>
+        <section><h3 class="panel-title" style="font-size:11px">Custom fields</h3><div class="fieldrow" style="margin-top:7px"><label>Area</label><span class="chip2 blue">Editor</span></div><div class="fieldrow"><label>Impact</label><span class="chip2 red">High</span></div><div class="fieldrow"><label>Effort</label><span class="chip2">3 days</span></div></section>
+        <div class="callout warnbox">Bulk actions always show a preview and can be undone for 10 seconds.</div>
+      </aside>
+    </div>
+    <div class="bulkbar"><span class="chip2 blue">2 selected</span><span class="small">Bulk edit</span><span style="width:1px;height:22px;background:var(--line)"></span><button class="btn2">Set due</button><button class="btn2">Priority</button><button class="btn2">Move project</button><button class="btn2 red">Archive</button><span style="margin-left:auto"></span><button class="btn2 green">Preview changes</button></div>
+  </main>
+</div></body></html>

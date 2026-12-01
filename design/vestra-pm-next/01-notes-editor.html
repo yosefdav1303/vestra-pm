@@ -1,0 +1,89 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base-next.css"><title>Notes editor</title>
+<style>
+.workspace{flex:1;min-height:0;display:grid;grid-template-columns:214px minmax(0,1fr) 236px;gap:12px}
+.note-list{padding:10px;display:flex;flex-direction:column;gap:5px}
+.note-item{padding:9px;border-radius:9px;border:1px solid transparent}
+.note-item.active{background:var(--soft);border-color:var(--line)}
+.note-title{font-size:11px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note-meta{font-size:9px;color:var(--dim2);margin-top:3px;display:flex;gap:5px}
+.editor{min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.editor-head{padding:12px 14px 10px;border-bottom:1px solid var(--line)}
+.doc-title{font-family:"Manrope Variable";font-size:23px;font-weight:800;letter-spacing:-.025em;margin-top:7px}
+.toolbar{height:36px;display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line);padding:0 10px;color:var(--mut2)}
+.tsep{width:1px;height:18px;background:var(--line);margin:0 5px}
+.tbtn{width:27px;height:25px;border-radius:6px;display:grid;place-items:center;font-size:11px;font-weight:800}
+.tbtn.on{background:var(--soft2);color:var(--txt)}
+.doc-body{flex:1;padding:18px 22px 18px 14px;overflow:hidden;position:relative}
+.blockrow{display:grid;grid-template-columns:24px minmax(0,1fr);gap:4px;align-items:start;margin:3px 0;position:relative}
+.handle{opacity:.45;color:var(--dim2);font-size:11px;text-align:center;padding-top:3px;cursor:grab}
+.block{border-radius:8px;padding:3px 8px;line-height:1.58;font-size:12.5px;border:1px solid transparent}
+.block:hover{background:oklch(1 0 0 / 3%);border-color:oklch(1 0 0 / 5%)}
+.block.selected{background:oklch(.7 .14 230 / 9%);border-color:oklch(.7 .14 230 / 22%)}
+.hblock{font-family:"Manrope Variable";font-size:19px;font-weight:800;margin-top:8px}
+.small{font-size:10px;color:var(--mut2)}
+.selection{background:oklch(.7 .14 230 / 35%);border-radius:2px;padding:0 1px}
+.bubble{position:absolute;left:310px;top:104px;z-index:5;height:34px;border-radius:9px;background:oklch(.12 0 0);border:1px solid var(--line2);box-shadow:0 15px 40px oklch(0 0 0 / 40%);display:flex;align-items:center;padding:0 6px;gap:3px}
+.slash{position:absolute;left:70px;bottom:73px;width:266px;border-radius:12px;background:oklch(.115 0 0);border:1px solid var(--line2);box-shadow:0 25px 70px oklch(0 0 0 / 48%);padding:7px;z-index:4}
+.slash-input{height:32px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 8px;color:var(--mut2);font-size:11px}
+.slash-item{height:32px;border-radius:8px;display:flex;align-items:center;gap:9px;padding:0 8px;font-size:11px}
+.slash-item.active{background:oklch(.7 .14 230 / 13%);color:var(--accent)}
+.sidepanel{padding:12px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.ver-row{display:grid;grid-template-columns:18px 1fr;gap:7px;position:relative;padding-bottom:12px}
+.ver-row:before{content:"";position:absolute;left:8px;top:18px;bottom:-1px;width:1px;background:var(--line)}
+.ver-row:last-child:before{display:none}
+.ver-dot{width:9px;height:9px;border-radius:50%;background:var(--accent);margin:4px 0 0 4px;box-shadow:0 0 0 4px oklch(.7 .14 230 / 12%)}
+.linkpill{display:flex;align-items:center;gap:7px;padding:8px;border-radius:9px;background:var(--soft);margin-top:6px;font-size:10.5px}
+.newtag{font-size:8px;color:var(--accent);font-weight:900;text-transform:uppercase;letter-spacing:.08em}
+</style></head><body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div>
+    <div class="nav-group"><div class="nav-label">Workspace</div><div class="nav-item"><span>▦</span> Overview</div><div class="nav-item active"><span>▤</span> Notes <span class="nav-dot"></span></div><div class="nav-item"><span>☑</span> Tasks</div><div class="nav-item"><span>◫</span> Board</div><div class="nav-item"><span>◷</span> Calendar</div><div class="nav-item"><span>◇</span> Canvas</div><div class="nav-item"><span>✦</span> Assistant</div></div>
+    <div class="nav-group"><div class="nav-label">Library</div><div class="nav-item"><span>▣</span> Files</div><div class="nav-item"><span>⌘</span> Templates</div><div class="nav-item"><span>▽</span> Archive</div></div>
+    <div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div>
+  </aside>
+  <main class="main">
+    <div class="topbar"><span>Notes</span><span>›</span><span>Product</span><span>›</span><span style="color:var(--txt)">Launch retrospective</span><div class="win"><span></span><span></span><span></span></div></div>
+    <div class="screen-title"><div class="title-wrap"><p class="eyebrow">Recommended foundation</p><h1 class="h1 display">Notes editor 2.0</h1><div class="subtitle">Block editor, version history, backlinks, and portable export in one writing surface.</div></div><div class="actions"><button class="btn2"><span class="newtag">P0</span> Export</button><button class="btn2">Share snapshot</button><button class="btn2 primary">New note</button></div></div>
+    <div class="workspace">
+      <section class="panel note-list scrollfake">
+        <div class="input" style="height:32px;margin-bottom:7px"><span class="muted">Search notes…</span><span style="margin-left:auto" class="kbd2">⌘K</span></div>
+        <div class="note-item active"><div class="note-title">Launch retrospective</div><div class="note-meta"><span>Product</span><span>·</span><span>edited now</span></div></div>
+        <div class="note-item"><div class="note-title">Pricing decision</div><div class="note-meta"><span>Decision</span><span>·</span><span>2h ago</span></div></div>
+        <div class="note-item"><div class="note-title">Meeting with Raka</div><div class="note-meta"><span>Meeting</span><span>·</span><span>Yesterday</span></div></div>
+        <div class="note-item"><div class="note-title">Release checklist</div><div class="note-meta"><span>Checklist</span><span>·</span><span>Mon</span></div></div>
+        <div class="note-item"><div class="note-title">Research: offline-first sync</div><div class="note-meta"><span>Research</span><span>·</span><span>24 Nov</span></div></div>
+        <div class="note-item"><div class="note-title">Personal journal</div><div class="note-meta"><span>Private</span><span>·</span><span>22 Nov</span></div></div>
+        <div class="divider"></div>
+        <div class="panel-sub">Folders</div>
+        <div class="note-item"><div class="note-title">▸ Product</div></div><div class="note-item"><div class="note-title">▸ Personal</div></div>
+      </section>
+      <section class="panel editor">
+        <div class="editor-head">
+          <div style="display:flex;align-items:center;gap:7px"><span class="chip2 blue new">New editor</span><span class="chip2 green"><span style="width:6px;height:6px;border-radius:50%;background:var(--good)"></span> Autosaved</span><span class="small">v18 · 2 minutes ago</span><span style="margin-left:auto"></span><button class="btn2 blue">Restore version</button><button class="btn2">Markdown ↓</button><button class="btn2">JSON ↓</button></div>
+          <div class="doc-title display">Launch retrospective</div>
+        </div>
+        <div class="toolbar"><span class="tbtn on">B</span><span class="tbtn">I</span><span class="tbtn">U</span><span class="tbtn">S</span><span class="tsep"></span><span class="tbtn">H1</span><span class="tbtn">H2</span><span class="tbtn">•</span><span class="tbtn">1.</span><span class="tbtn">☑</span><span class="tsep"></span><span class="tbtn">⌘</span><span class="tbtn">▦</span><span class="tbtn">◈</span><span class="tbtn">🔗</span><span style="margin-left:auto" class="small">Markdown-aware blocks</span></div>
+        <div class="doc-body">
+          <div class="bubble"><span class="tbtn on">B</span><span class="tbtn">I</span><span class="tbtn">S</span><span class="tsep"></span><span class="tbtn">🔗</span><span class="tbtn">◈</span><span class="tbtn">💬</span></div>
+          <div class="blockrow"><div class="handle">⋮⋮</div><div class="block hblock display">What shipped</div></div>
+          <div class="blockrow"><div class="handle">⋮⋮</div><div class="block">The release shipped with cross-block selection, clipboard-safe notes, and a cleaner assistant flow. <span class="selection">The editor now needs a mature block foundation</span> before adding more surface features.</div></div>
+          <div class="blockrow"><div class="handle">⋮⋮</div><div class="block selected">▸ Nested decision: use BlockNote/TipTap as the editing layer, while Vestra keeps its own project, task, and local-first data model.</div></div>
+          <div class="blockrow"><div class="handle">⋮⋮</div><div class="block">☐ Convert release lessons into tasks<br><span style="display:inline-block;margin-left:24px">☐ Add regression checklist</span><br><span style="display:inline-block;margin-left:24px">☑ Verify installer auto-update</span></div></div>
+          <div class="blockrow"><div class="handle">⋮⋮</div><div class="block"><span class="chip2 blue">[[Pricing decision]]</span> influenced the launch scope. Mentioned in <span class="chip2 amber">Release checklist</span>.</div></div>
+          <div class="blockrow"><div class="handle">⋮⋮</div><div class="block" style="border-left:2px solid var(--good);background:oklch(.75 .16 155 / 7%)">Decision: prioritize data safety and editor reliability before sync or collaboration.</div></div>
+          <div class="blockrow"><div class="handle" style="opacity:1;color:var(--accent)">+</div><div class="block" style="color:var(--dim2)">Type <span class="kbd2">/</span> for blocks, <span class="kbd2">[[</span> for backlinks, or paste Markdown…</div></div>
+          <div class="slash"><div class="slash-input">/ta <span style="margin-left:auto" class="small">2 results</span></div><div class="slash-item active"><span>☑</span><div><b>Task</b><div class="small">Turn this line into a tracked task</div></div><span style="margin-left:auto" class="kbd2">Enter</span></div><div class="slash-item"><span>▦</span><div><b>Table</b><div class="small">Insert editable table</div></div></div><div class="slash-item"><span>◈</span><div><b>Diagram</b><div class="small">Embed React Flow diagram</div></div></div></div>
+        </div>
+      </section>
+      <aside class="panel sidepanel scrollfake">
+        <section><h3 class="panel-title">Version history <span class="chip2 blue new" style="margin-left:auto">New</span></h3><div class="panel-sub">Restore paragraphs without losing newer edits.</div><div style="margin-top:10px"><div class="ver-row"><div class="ver-dot"></div><div><b style="font-size:10.5px">Current · autosaved</b><div class="small">2 minutes ago</div></div></div><div class="ver-row"><div class="ver-dot" style="background:var(--mut2);box-shadow:none"></div><div><b style="font-size:10.5px">Before release edits</b><div class="small">14:32 · 142 words added</div></div></div><div class="ver-row"><div class="ver-dot" style="background:var(--mut2);box-shadow:none"></div><div><b style="font-size:10.5px">Imported copy</b><div class="small">Yesterday · original</div></div></div></div></section>
+        <div class="divider"></div>
+        <section><h3 class="panel-title">Backlinks</h3><div class="linkpill">↩ Pricing decision <span class="small" style="margin-left:auto">Decision</span></div><div class="linkpill">↩ Sprint 12 plan <span class="small" style="margin-left:auto">Project</span></div></section>
+        <div class="divider"></div>
+        <section><h3 class="panel-title">Portable copy</h3><div class="grid2" style="margin-top:8px"><button class="btn2">Markdown</button><button class="btn2">JSON</button><button class="btn2">PDF</button><button class="btn2">Copy text</button></div></section>
+        <div class="callout">Editor contract: every block remains selectable, copyable, exportable, and recoverable. No hidden formatting loss.</div>
+      </aside>
+    </div>
+  </main>
+</div></body></html>
