@@ -93,6 +93,13 @@ function withModel(kind: string, hue: string, model: string) {
     : hue;
 }
 /** Jenis item yang bisa jadi ujung konektor. */
+/** Bentuk menyimpan jenisnya di baris pertama `text`, labelnya di baris sesudahnya. */
+const shapeKind = (item: CanvasItem) => item.text.split("\n")[0];
+const shapeLabel = (item: CanvasItem) =>
+  item.text.split("\n").slice(1).join("\n");
+/** Penghubung berpanah diawali "→"; sisanya label di tengah garis. */
+const ARROW = "→";
+
 const LINKABLE = new Set(["sticky", "frame", "task", "shape", "text"]);
 /** Jenis item yang warnanya bisa diganti. */
 const COLORABLE = new Set(["sticky", "frame", "stroke", "shape", "text"]);
@@ -813,11 +820,17 @@ export function CanvasPage() {
   };
 
   const startEditing = (item: CanvasItem) => {
-    if (item.kind !== "sticky" && item.kind !== "frame" && item.kind !== "text")
+    if (
+      item.kind !== "sticky" &&
+      item.kind !== "frame" &&
+      item.kind !== "text" &&
+      item.kind !== "shape"
+    )
       return;
-    editingRef.current = { id: item.id, text: item.text };
+    const text = item.kind === "shape" ? shapeLabel(item) : item.text;
+    editingRef.current = { id: item.id, text };
     setEditingId(item.id);
-    setEditText(item.text);
+    setEditText(text);
   };
 
   const commitEditing = () => {
@@ -830,6 +843,12 @@ export function CanvasPage() {
     if (item?.kind === "text" && !editing.text.trim()) {
       removeItem(item.id);
       setSelectedId(null);
+      return;
+    }
+    if (item?.kind === "shape") {
+      const label = editing.text.trim();
+      const text = label ? `${shapeKind(item)}\n${label}` : shapeKind(item);
+      if (text !== item.text) commitItem(item, { text });
       return;
     }
     if (item && editing.text !== item.text) {
@@ -1330,15 +1349,35 @@ export function CanvasPage() {
             role="img"
           >
             <title>{t("Connectors between canvas items")}</title>
+            <defs>
+              <marker
+                id="cv-arrow"
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 0 L 10 5 L 0 10 z" className="cv-arrow" />
+              </marker>
+            </defs>
             {connectors.map((connector) => {
               const path = connectorPath(connector);
               if (!path) return null;
               const isSelected = selectedId === connector.id;
+              const arrow = connector.text.startsWith(ARROW);
+              const label = arrow ? connector.text.slice(1) : "";
+              // Titik tengah kurva Bezier, tempat label garis.
+              const n = (path.match(/-?[\d.]+/g) ?? []).map(Number);
+              const midX = (n[0] + 3 * n[2] + 3 * n[4] + n[6]) / 8;
+              const midY = (n[1] + 3 * n[3] + 3 * n[5] + n[7]) / 8;
               return (
                 <g key={connector.id}>
                   <path
                     d={path}
                     fill="none"
+                    markerEnd={arrow ? "url(#cv-arrow)" : undefined}
                     strokeWidth={isSelected ? 2 : 1.5}
                     className={cn(
                       "pointer-events-auto cursor-pointer transition-colors",
@@ -1350,6 +1389,17 @@ export function CanvasPage() {
                       setSelectedId(connector.id);
                     }}
                   />
+                  {label ? (
+                    <text
+                      x={midX}
+                      y={midY}
+                      className="cv-link-label"
+                      textAnchor="middle"
+                      dominantBaseline="middle"
+                    >
+                      {label}
+                    </text>
+                  ) : null}
                 </g>
               );
             })}
@@ -1497,49 +1547,77 @@ export function CanvasPage() {
                       stroke: hex,
                       strokeWidth: 2,
                     } as const;
+                    const kind = shapeKind(item);
+                    const label = shapeLabel(item);
                     return (
-                      <svg
-                        className="h-full w-full overflow-visible"
-                        role="img"
-                        aria-label={`Shape ${item.text}`}
-                      >
-                        {item.text === "ellipse" ? (
-                          <ellipse
-                            cx={size.w / 2}
-                            cy={size.h / 2}
-                            rx={size.w / 2 - 2}
-                            ry={size.h / 2 - 2}
-                            {...common}
-                          />
-                        ) : item.text === "diamond" ? (
-                          <polygon
-                            points={`${size.w / 2},2 ${size.w - 2},${size.h / 2} ${size.w / 2},${size.h - 2} 2,${size.h / 2}`}
-                            {...common}
-                          />
-                        ) : item.text === "arrow" ? (
-                          <g {...common} strokeLinecap="round">
-                            <line
-                              x1="4"
-                              y1={size.h / 2}
-                              x2={size.w - 26}
-                              y2={size.h / 2}
+                      <>
+                        <svg
+                          className="h-full w-full overflow-visible"
+                          role="img"
+                          aria-label={`Shape ${kind}`}
+                        >
+                          {kind === "ellipse" ? (
+                            <ellipse
+                              cx={size.w / 2}
+                              cy={size.h / 2}
+                              rx={size.w / 2 - 2}
+                              ry={size.h / 2 - 2}
+                              {...common}
                             />
-                            <polyline
-                              points={`${size.w - 34},${size.h / 2 - 12} ${size.w - 4},${size.h / 2} ${size.w - 34},${size.h / 2 + 12}`}
-                              fill="none"
+                          ) : kind === "diamond" ? (
+                            <polygon
+                              points={`${size.w / 2},2 ${size.w - 2},${size.h / 2} ${size.w / 2},${size.h - 2} 2,${size.h / 2}`}
+                              {...common}
                             />
-                          </g>
-                        ) : (
-                          <rect
-                            x="2"
-                            y="2"
-                            width={size.w - 4}
-                            height={size.h - 4}
-                            rx="8"
-                            {...common}
+                          ) : kind === "arrow" ? (
+                            <g {...common} strokeLinecap="round">
+                              <line
+                                x1="4"
+                                y1={size.h / 2}
+                                x2={size.w - 26}
+                                y2={size.h / 2}
+                              />
+                              <polyline
+                                points={`${size.w - 34},${size.h / 2 - 12} ${size.w - 4},${size.h / 2} ${size.w - 34},${size.h / 2 + 12}`}
+                                fill="none"
+                              />
+                            </g>
+                          ) : (
+                            <rect
+                              x="2"
+                              y="2"
+                              width={size.w - 4}
+                              height={size.h - 4}
+                              rx="8"
+                              {...common}
+                            />
+                          )}
+                        </svg>
+                        {isEditing ? (
+                          <textarea
+                            // biome-ignore lint/a11y/noAutofocus: editor inline canvas memang harus langsung fokus
+                            autoFocus
+                            value={editText}
+                            onChange={(event) => {
+                              setEditText(event.target.value);
+                              if (editingRef.current)
+                                editingRef.current.text = event.target.value;
+                            }}
+                            onBlur={commitEditing}
+                            onKeyDown={(event) => {
+                              if (event.key === "Escape") {
+                                event.stopPropagation();
+                                commitEditing();
+                              }
+                            }}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            placeholder={t("Write here…")}
+                            className="cv-shape-label in"
                           />
-                        )}
-                      </svg>
+                        ) : label ? (
+                          <p className="cv-shape-label">{label}</p>
+                        ) : null}
+                      </>
                     );
                   })()
                 ) : item.kind === "task" ? (

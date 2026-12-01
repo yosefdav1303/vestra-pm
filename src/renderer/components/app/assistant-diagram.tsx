@@ -213,22 +213,14 @@ export function AssistantDiagram({
           y: item.y,
           w: NODE_W,
           h: NODE_H,
-          text: item.shape === "rounded" ? "rect" : item.shape,
+          // Baris pertama jenis bentuk, sesudahnya teks langkah.
+          text: [item.shape === "rounded" ? "rect" : item.shape, item.label]
+            .filter(Boolean)
+            .join("\n"),
           color: item.color,
           canvasId: canvas.id,
         });
         ids.set(item.id, shape.id);
-        if (item.label)
-          await createCanvasItem({
-            kind: "text",
-            x: item.x + 12,
-            y: item.y + 14,
-            w: NODE_W - 24,
-            h: 0,
-            text: item.label,
-            color: "zinc",
-            canvasId: canvas.id,
-          });
       }
       for (const edge of diagram.edges) {
         const fromId = ids.get(edge.from);
@@ -241,7 +233,8 @@ export function AssistantDiagram({
           y: 0,
           w: 0,
           h: 0,
-          text: "",
+          // "→" menandai garis berpanah; sisanya label cabang.
+          text: `→${edge.label}`,
           color: "amber",
           fromId,
           toId,
