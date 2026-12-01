@@ -1,0 +1,310 @@
+import { CornerDownLeft, GripVertical, OctagonAlert, Trash2 } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
+import { useArchiveTask, useSetTaskStatus } from "@/renderer/hooks/use-tasks";
+import { t } from "@/renderer/lib/i18n";
+import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
+import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
+import { ALLOWED_STATUS, STATUS_LABEL } from "@/renderer/lib/task-utils";
+import { cn } from "@/renderer/lib/utils";
+
+export const BOARD_COLUMNS: TaskStatus[] = [
+  "todo",
+  "in_progress",
+  "blocked",
+  "done",
+];
+
+/** Warna dan nama project yang ditampilkan di kartu, bila board campuran. */
+export type CardProject = { color: string; name: string } | null;
+
+type BoardProps = {
+  items: Task[];
+  onOpen: (id: number) => void;
+  /** Dipanggil saat input kolom dikirim; tanpa ini input tidak ditampilkan. */
+  onAdd?: (status: TaskStatus, title: string) => void;
+  /** Project pemilik kartu (modus semua project); `null` menyembunyikan barisnya. */
+  projectOf?: (task: Task) => CardProject;
+  adding?: boolean;
+};
+
+function code(task: Task): string {
+  return task.requirement || `TSK-${String(task.id).padStart(3, "0")}`;
+}
+
+// Drag yang sedang berjalan di level modul: tiap TaskBoard punya state
+// sendiri, jadi drop di swimlane lain hanya bisa membaca payload ini.
+let activeDrag: { id: number; status: TaskStatus } | null = null;
+
+// Panah memindahkan ke kolom terdekat di arah itu yang transisinya valid;
+// kolom yang tidak valid dilompati (mis. done hanya bisa kembali ke todo).
+function moveTarget(status: TaskStatus, direction: 1 | -1): TaskStatus | null {
+  for (
+    let index = BOARD_COLUMNS.indexOf(status) + direction;
+    index >= 0 && index < BOARD_COLUMNS.length;
+    index += direction
+  ) {
+    const next = BOARD_COLUMNS[index];
+    if (ALLOWED_STATUS[status].includes(next)) return next;
+  }
+  return null;
+}
+
+/** Kartu board: diseret antar kolom atau dipindah dengan panah kiri/kanan. */
+function Card({
+  task,
+  project,
+  onOpen,
+  onDragEnd,
+}: {
+  task: Task;
+  project: CardProject | undefined;
+  onOpen: (id: number) => void;
+  onDragEnd: () => void;
+}) {
+  const setStatus = useSetTaskStatus();
+  const archiveTask = useArchiveTask();
+  const start = dayStart();
+  const late =
+    task.status !== "done" && task.dueDate !== null && task.dueDate < start;
+  const today =
+    task.status !== "done" &&
+    task.dueDate !== null &&
+    task.dueDate >= start &&
+    task.dueDate < start + DAY_SECS;
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: kartu draggable berisi teks multi-baris
+    <div
+      role="button"
+      tabIndex={0}
+      draggable
+      className="kcard"
+      style={task.status === "done" ? { opacity: 0.6 } : undefined}
+      onDragStart={(event) => {
+        // WebKitGTK membatalkan drag yang tidak membawa data.
+        event.dataTransfer.setData("text/plain", String(task.id));
+        event.dataTransfer.effectAllowed = "move";
+        activeDrag = { id: task.id, status: task.status };
+      }}
+      onDragEnd={() => {
+        activeDrag = null;
+        onDragEnd();
+      }}
+      onClick={() => onOpen(task.id)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          onOpen(task.id);
+          return;
+        }
+        // Panah kiri/kanan memindahkan kartu tanpa drag-and-drop.
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        const next = moveTarget(
+          task.status,
+          event.key === "ArrowRight" ? 1 : -1,
+        );
+        if (!next) return;
+        event.preventDefault();
+        setStatus.mutate({ id: task.id, nextStatus: next });
+      }}
+    >
+      <div className="row">
+        <span className="id">{code(task)}</span>
+        <span className={cn("sp chip", PRIORITY_CHIP[task.priority])}>
+          {task.priority}
+        </span>
+        <button
+          type="button"
+          className="ib kcard-del"
+          aria-label={t("Archive task {0}", task.title)}
+          title={t("Archive task")}
+          disabled={archiveTask.isPending}
+          onClick={(event) => {
+            event.stopPropagation();
+            archiveTask.mutate(task.id);
+          }}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <Trash2 />
+        </button>
+        <GripVertical className="kcard-grip" aria-hidden />
+      </div>
+      {project ? (
+        <div className="row mut kcard-proj">
+          <span className="pdot" style={{ background: project.color }} />
+          {project.name}
+        </div>
+      ) : null}
+      <p>{task.title}</p>
+      {task.status === "blocked" ? (
+        <div className="row red" style={{ fontSize: 11.5 }}>
+          <OctagonAlert />
+          {task.description
+            ? t("Waiting on: {0}", task.description.slice(0, 60))
+            : "Blocked"}
+        </div>
+      ) : null}
+      <div className="row" style={{ fontSize: 11.5 }}>
+        <span
+          className={cn("row", late ? "red" : today ? "amber" : "mut")}
+          style={{ gap: 5 }}
+        >
+          {task.status === "done" && task.completedAt
+            ? t("done {0}", formatDay(task.completedAt))
+            : task.dueDate === null
+              ? t("no due date")
+              : late
+                ? t(
+                    "{0} days overdue",
+                    Math.ceil((start - task.dueDate) / DAY_SECS),
+                  )
+                : today
+                  ? t("today")
+                  : formatDay(task.dueDate)}
+        </span>
+        <span className="sp mut">
+          {task.estimate ? t("{0} points", task.estimate) : ""}
+        </span>
+        {task.owner ? (
+          <span className="av">{task.owner[0].toUpperCase()}</span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ColumnInput({
+  status,
+  onAdd,
+  disabled,
+}: {
+  status: TaskStatus;
+  onAdd: (status: TaskStatus, title: string) => void;
+  disabled?: boolean;
+}) {
+  const [title, setTitle] = useState("");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const text = title.trim();
+    if (!text) return;
+    onAdd(status, text);
+    setTitle("");
+  };
+  return (
+    <form className="kadd" onSubmit={submit}>
+      <input
+        className="inp"
+        value={title}
+        disabled={disabled}
+        aria-label={t("Add task {0}", STATUS_LABEL[status])}
+        placeholder={t("Add a task, press Enter…")}
+        onChange={(event) => setTitle(event.target.value)}
+      />
+      <button
+        type="submit"
+        className="btn sm"
+        aria-label={t("Add task")}
+        disabled={disabled || !title.trim()}
+      >
+        <CornerDownLeft />
+      </button>
+    </form>
+  );
+}
+
+/** Board empat kolom dengan input tetap di tiap kolom dan drag-and-drop. */
+export function TaskBoard({
+  items,
+  onOpen,
+  onAdd,
+  projectOf,
+  adding,
+}: BoardProps) {
+  const setStatus = useSetTaskStatus();
+  const [over, setOver] = useState<TaskStatus | null>(null);
+  const [showAllDone, setShowAllDone] = useState(false);
+
+  const drop = (status: TaskStatus) => {
+    setOver(null);
+    if (
+      activeDrag &&
+      activeDrag.status !== status &&
+      ALLOWED_STATUS[activeDrag.status].includes(status)
+    ) {
+      setStatus.mutate({ id: activeDrag.id, nextStatus: status });
+    }
+  };
+
+  return (
+    <div className="board">
+      {BOARD_COLUMNS.map((status) => {
+        const list = items.filter((task) => task.status === status);
+        const denied =
+          activeDrag !== null &&
+          activeDrag.status !== status &&
+          !ALLOWED_STATUS[activeDrag.status].includes(status);
+        return (
+          // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah target drop
+          <div
+            key={status}
+            className={cn(
+              "kcol",
+              over === status && (denied ? "deny" : "over"),
+            )}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setOver(status);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              drop(status);
+            }}
+          >
+            <div className="row" style={{ padding: "2px 2px 4px" }}>
+              <i className={cn("dot", STATUS_TONE[status])} />
+              <b>{STATUS_LABEL[status]}</b>
+              <span className="dim">{list.length}</span>
+              {status === "in_progress" ? (
+                <span className={cn("chip sp", list.length > 3 && "r")}>
+                  WIP {list.length} / 3
+                </span>
+              ) : null}
+            </div>
+            {(status === "done" && !showAllDone ? list.slice(0, 3) : list).map(
+              (task) => (
+                <Card
+                  key={task.id}
+                  task={task}
+                  project={projectOf?.(task)}
+                  onOpen={onOpen}
+                  onDragEnd={() => setOver(null)}
+                />
+              ),
+            )}
+            {list.length === 0 ? (
+              <p className="mut" style={{ fontSize: 11.5, padding: "0 2px" }}>
+                {t("Drop tasks here")}
+              </p>
+            ) : null}
+            {status === "done" && list.length > 3 ? (
+              <button
+                type="button"
+                className="note"
+                style={{ textAlign: "center", padding: 4, fontSize: 11.5 }}
+                onClick={() => setShowAllDone((value) => !value)}
+              >
+                {showAllDone
+                  ? t("Compact")
+                  : t("+ {0} more done tasks", list.length - 3)}
+              </button>
+            ) : null}
+            {/* Kolom blocked tidak punya input: todo → blocked bukan transisi
+                yang valid, task dibuat dulu lalu dipindah. */}
+            {onAdd && status !== "blocked" ? (
+              <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

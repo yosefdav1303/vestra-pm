@@ -1,6 +1,6 @@
 {
   "name": "vestra-productivity",
-  "version": "0.3.11",
+  "version": "0.3.14",
   "private": true,
   "type": "module",
   "scripts": {
@@ -46,6 +46,7 @@
     "@tanstack/react-query": "^5.107.1",
     "@tauri-apps/api": "2.11.1",
     "@tauri-apps/plugin-dialog": "2.6.0",
+    "@xyflow/react": "^13.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
@@ -58,6 +59,7 @@
     "react-router-dom": "6",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.0",
+    "xlsx": "^0.18.5",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },

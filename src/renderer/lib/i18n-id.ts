@@ -60,7 +60,11 @@ export const ID: Record<string, string> = {
   "Save note": "Simpan note",
   "What needs to move forward?": "Apa yang perlu maju?",
   Priority: "Prioritas",
-  "No project": "Tanpa project",
+  "Add a task, press Enter…": "Tulis task, lalu Enter…",
+  "Drop tasks here": "Seret task ke sini",
+  "Move to": "Pindah ke",
+  "Not a valid move from {0}": "Tidak bisa pindah dari {0}",
+  "Project color {0}": "Warna project {0}",
   "No sprint": "Tanpa sprint",
   Description: "Deskripsi",
   "Definition of done, sources, or notes…":
@@ -73,6 +77,8 @@ export const ID: Record<string, string> = {
   "Choose files (max 50 MB each)": "Pilih file (maks 50 MB per file)",
   Favorites: "Favorit",
   "Loading…": "Memuat…",
+  "Chat history could not be saved": "Riwayat chat tidak bisa disimpan",
+  "Saved chat history could not be loaded": "Riwayat chat tersimpan tidak bisa dimuat",
   "No pages yet.": "Belum ada halaman.",
   "Close {0}": "Tutup {0}",
   "New subpage in {0}": "Sub-halaman baru di {0}",
@@ -105,6 +111,8 @@ export const ID: Record<string, string> = {
   'Task "{0}" created': 'Task "{0}" dibuat',
   "Task sprint updated": "Sprint task diperbarui",
   "Task triaged": "Task di-triage",
+  "Archive task": "Arsipkan task",
+  "Archive task {0}": "Arsipkan task {0}",
   "Task archived": "Task diarsipkan",
   "Task cancelled": "Task dibatalkan",
   "Task restored": "Task dipulihkan",
@@ -279,8 +287,37 @@ export const ID: Record<string, string> = {
   Send: "Kirim",
   "Only the selected source snippets are sent to the provider. Everything else stays on this device.":
     "Hanya potongan sumber yang dipilih yang dikirim ke provider. Sisanya tetap di perangkat.",
+  "Only the selected source snippets are sent to the provider. Web search only runs when you ask for it.":
+    "Hanya potongan sumber yang dipilih yang dikirim ke provider. Web search hanya jalan saat kamu memintanya.",
   "Without a provider, answers come from local search. No data leaves this device.":
     "Tanpa provider, jawaban disusun dari pencarian lokal. Tidak ada data yang dikirim keluar.",
+  "Without a provider, answers come from local search. Web search only runs when you ask for it.":
+    "Tanpa provider, jawaban disusun dari pencarian lokal. Web search hanya jalan saat kamu memintanya.",
+  "I found no web results for “{0}”. Try more specific keywords.":
+    "Tidak ada hasil web untuk “{0}”. Coba kata kunci yang lebih spesifik.",
+  "No snippet available.": "Tidak ada cuplikan.",
+  "Web results for “{0}”:": "Hasil web untuk “{0}”:",
+  "Open a result for the exact current figure. Connect an AI provider if you want these results summarized.":
+    "Buka hasilnya untuk angka terkini yang tepat. Hubungkan provider AI bila ingin hasilnya diringkas.",
+  "Open a result from Answer sources for the exact current figure. Connect an AI provider if you want these results summarized.":
+    "Buka hasil dari Sumber jawaban untuk angka terkini yang tepat. Hubungkan provider AI bila ingin hasilnya diringkas.",
+  Creator: "Pembuat",
+  "Done signing in": "Selesai sign in",
+  "Waiting for the sign-in page…": "Menunggu halaman sign-in…",
+  "Entire note copied": "Seluruh note tersalin",
+  "Copy entire note": "Salin seluruh note",
+  "The note could not be copied": "Note tidak bisa disalin",
+  "No project": "Tanpa project",
+  "Unknown project": "Project tidak dikenal",
+  "AI plan": "Rencana AI",
+  "Ask something and the assistant's working plan appears here.": "Ajukan pertanyaan dan rencana kerja assistant tampil di sini.",
+  "Understand the request and recent chat": "Memahami permintaan dan chat terakhir",
+  "Gather workspace evidence": "Mengumpulkan bukti workspace",
+  "Search the web": "Mencari di web",
+  "Design the diagram": "Merancang diagram",
+  "Draft the document": "Menyusun dokumen",
+  "Write the answer": "Menulis jawaban",
+  "Answer sources": "Sumber jawaban",
   "Answer sources ·": "Sumber jawaban ·",
   "Sources show up after an answer.": "Sumber tampil setelah ada jawaban.",
   Scope: "Cakupan",
@@ -619,8 +656,7 @@ export const ID: Record<string, string> = {
   "Choose file": "Pilih file",
   "Only used by Assistant. The API key lives in this session's memory and is never written to SQLite or localStorage.":
     "Hanya dipakai Assistant. API key hidup di memori sesi ini dan tidak pernah ditulis ke SQLite atau localStorage.",
-  "Gone when the app closes": "Hilang saat aplikasi ditutup",
-  "Kept in memory only": "Hanya disimpan di memori",
+  "Saved securely": "Tersimpan aman",
   "Save provider": "Simpan provider",
   "Vestra PM, a local workspace for notes and work.":
     "Vestra PM, workspace lokal untuk catatan dan pekerjaan.",
@@ -940,8 +976,8 @@ export const ID: Record<string, string> = {
   "Just captured": "Baru disimpan",
   "Nothing due on this day.": "Tidak ada tenggat di hari ini.",
   "Nothing due in the next 7 days.": "Tidak ada tenggat 7 hari ke depan.",
-  "Give a task a due date in Tasks or Calendar.":
-    "Beri tenggat pada task lewat Tasks atau Calendar.",
+  "Add a task due date or reminder in Calendar.":
+    "Tambah tanggal task atau pengingat di Calendar.",
   "Next 7 days · tap a day to filter":
     "7 hari ke depan · klik hari untuk menyaring",
   "Find a note, task, file, or project and open it in Vestra.":
@@ -1100,8 +1136,8 @@ export const ID: Record<string, string> = {
   "Only used by Assistant. Use a subscription through the provider's own app, or an API key.":
     "Hanya dipakai Assistant. Pakai langganan lewat program resmi penyedia, atau API key.",
   "Other provider": "Penyedia lain",
-  "For Ollama or a custom URL. This API key lives in this session's memory only.":
-    "Untuk Ollama atau URL sendiri. API key ini hanya ada di memori sesi ini.",
+  "For Ollama or a custom URL. This API key is stored in this computer's credential store.":
+    "Untuk Ollama atau URL sendiri. API key ini disimpan di penyimpanan kredensial komputer ini.",
   "API key saved": "API key tersimpan",
   "Used by Assistant": "Dipakai Assistant",
   Subscription: "Langganan",

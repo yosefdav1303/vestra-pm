@@ -219,6 +219,12 @@ fn percent_decode(value: &str) -> String {
 
 fn unwrap_brave(url: &str) -> String {
     let absolute = url.replace("&amp;", "&");
+    // Hasil Brave saat ini memakai redirect relatif `/go/v1/...`; jadikan
+    // absolute supaya tetap bisa dibuka walau target akhirnya tidak tersedia
+    // sebagai parameter yang bisa didecode.
+    if absolute.starts_with('/') {
+        return format!("https://search.brave.com{absolute}");
+    }
     if !absolute.contains("search.brave.com") {
         return absolute;
     }
@@ -384,8 +390,7 @@ pub async fn github_search(query: String) -> Result<Vec<GithubRepo>, String> {
     Ok(repos)
 }
 
-#[tauri::command]
-pub async fn open_external(url: String) -> Result<(), String> {
+pub(crate) fn open_external_system(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
         return Err("Hanya tautan HTTP/HTTPS yang bisa dibuka.".to_string());
@@ -418,6 +423,11 @@ pub async fn open_external(url: String) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn open_external(url: String) -> Result<(), String> {
+    open_external_system(&url)
 }
 
 /// Benar saat layar Windows terkunci (desktop masukan bukan "Default").
@@ -894,6 +904,26 @@ pub async fn fetch_weather(city: String) -> Result<Option<Weather>, String> {
     ))
     .await?;
     Ok(weather_from(label, &place, &forecast))
+}
+
+#[cfg(test)]
+mod brave_tests {
+    use super::parse_brave;
+
+    #[test]
+    fn relative_redirect_results_are_kept() {
+        let html = r#"
+          <div data-type="web" data-keynav="true">
+            <a href="/go/v1/token" target="_self"><div class="title search-snippet-title line-clamp-1" title="IHSG Hari Ini">IHSG Hari Ini</div></a>
+            <div class="content desktop-default-regular">IHSG berada di level terbaru.</div>
+          </div>
+        "#;
+        let results = parse_brave(html);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "IHSG Hari Ini");
+        assert_eq!(results[0].url, "https://search.brave.com/go/v1/token");
+        assert!(results[0].snippet.contains("level terbaru"));
+    }
 }
 
 #[cfg(test)]

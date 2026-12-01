@@ -12,7 +12,9 @@ import {
   aiCancelLogin,
   aiConnections,
   aiDeleteKey,
+  aiFinishSignIn,
   aiInstall,
+  aiSignInWaiting,
   aiLogin,
   aiSaveKey,
   aiStatus,
@@ -103,6 +105,14 @@ function Card({
     },
   });
   const signingIn = login.isPending || connection.signingIn;
+  // Done hanya aktif setelah agen benar-benar membuka halaman OAuth dan
+  // menunggu jawaban pengguna; mengirimnya lebih awal memutus callback 127.0.0.1.
+  const waitingForSignIn = useQuery({
+    queryKey: ["ai-sign-in-waiting", connection.id],
+    queryFn: () => aiSignInWaiting(connection.id),
+    enabled: signingIn,
+    refetchInterval: signingIn ? 1_000 : false,
+  });
   const signedIn = status.data?.signedIn === true;
 
   return (
@@ -192,18 +202,34 @@ function Card({
           >
             {t("Use")}
           </button>
+        ) : signingIn ? (
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn sm p"
+              disabled={waitingForSignIn.data !== true}
+              onClick={() => void aiFinishSignIn(connection.id)}
+            >
+              {waitingForSignIn.data === true
+                ? t("Done signing in")
+                : t("Waiting for the sign-in page…")}
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => void aiCancelLogin(connection.id).then(refresh)}
+            >
+              {t("Cancel")}
+            </button>
+          </div>
         ) : (
           <button
             type="button"
             className="btn sm"
-            disabled={!signingIn && status.isLoading}
-            onClick={() =>
-              signingIn
-                ? void aiCancelLogin(connection.id).then(refresh)
-                : login.mutate()
-            }
+            disabled={status.isLoading}
+            onClick={() => login.mutate()}
           >
-            {signingIn ? t("Cancel") : t("Sign in")}
+            {t("Sign in")}
           </button>
         )}
       </div>

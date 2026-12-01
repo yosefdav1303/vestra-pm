@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   buildContext,
+  buildWebContext,
   keywords,
   localAnswer,
+  localWebAnswer,
   providerReady,
+  wantsWebSearch,
 } from "@/renderer/lib/assistant";
 import {
   fileExtension,
@@ -115,6 +118,32 @@ describe("assistant grounding", () => {
     const grounded = localAnswer("arsitektur", [hit()]);
     expect(grounded).toContain("[note] Keputusan arsitektur");
     expect(grounded).toContain("nothing is made up");
+  });
+
+  it("mengenali permintaan yang butuh web search", () => {
+    expect(wantsWebSearch("coba web search")).toBe(true);
+    expect(wantsWebSearch("harga IHSG sekarang berapa")).toBe(false);
+    expect(wantsWebSearch("Search the internet for Rust documentation")).toBe(
+      true,
+    );
+    expect(wantsWebSearch("What is the weather in Jakarta today?")).toBe(false);
+    expect(wantsWebSearch("apa itu inflasi")).toBe(false);
+  });
+
+  it("menyusun dan menjawab hasil web tanpa mengarang", () => {
+    const results = [
+      {
+        title: "IHSG hari ini",
+        url: "https://example.com/ihsg",
+        snippet: "IHSG berada di 7.000",
+      },
+    ];
+    expect(buildWebContext(results)).toContain("[1] IHSG hari ini");
+    const answer = localWebAnswer("harga IHSG sekarang", results);
+    expect(answer).toContain("Web results");
+    expect(answer).toContain("**IHSG hari ini**");
+    expect(answer).not.toContain("https://example.com/ihsg");
+    expect(localWebAnswer("kosong", [])).toContain("found no web results");
   });
 });
 

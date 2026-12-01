@@ -58,6 +58,28 @@ fn every_permission_request_is_refused() {
 }
 
 #[test]
+fn reads_sign_in_urls_and_answers_elicitations() {
+    let direct = json!({ "url": "https://accounts.google.com/oauth" });
+    assert_eq!(
+        elicitation_url(&direct),
+        Some("https://accounts.google.com/oauth")
+    );
+    let nested = json!({ "mode": { "url": "https://auth.example.com/login" } });
+    assert_eq!(
+        elicitation_url(&nested),
+        Some("https://auth.example.com/login")
+    );
+    assert_eq!(elicitation_url(&json!({ "url": "file:///tmp/x" })), None);
+    assert_eq!(elicitation_reply("accept")["action"], "accept");
+    assert!(elicitation_reply("accept").get("content").is_some());
+    assert_eq!(elicitation_reply("cancel")["action"], "cancel");
+    assert_eq!(
+        sign_in_elicitation_reply("claude", &json!({}), &|| false)["action"],
+        "cancel"
+    );
+}
+
+#[test]
 fn picks_the_strictest_mode_an_agent_offers() {
     let codex = json!({ "modes": { "currentModeId": "auto", "availableModes": [
         { "id": "read-only" }, { "id": "auto" }, { "id": "full-access" },

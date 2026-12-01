@@ -96,6 +96,14 @@ export function aiCancelLogin(provider: AiProvider): Promise<void> {
   return call<void>("ai_cancel_login", { provider });
 }
 
+export function aiFinishSignIn(provider: AiProvider): Promise<void> {
+  return call<void>("ai_finish_sign_in", { provider });
+}
+
+export function aiSignInWaiting(provider: AiProvider): Promise<boolean> {
+  return call<boolean>("ai_sign_in_waiting", { provider });
+}
+
 const statusSchema = z
   .object({
     signed_in: z.boolean(),
@@ -294,4 +302,16 @@ export function choiceUsable(
   return choice.via === "subscription"
     ? connection.installed
     : connection.hasKey && choice.model.trim().length > 0;
+}
+
+export function aiCustomSaveKey(key: string): Promise<void> {
+  return call<void>("ai_custom_save_key", { key });
+}
+
+export function aiCustomKey(): Promise<string | null> {
+  return call<string | null>("ai_custom_key");
+}
+
+export function aiCustomDeleteKey(): Promise<void> {
+  return call<void>("ai_custom_delete_key");
 }

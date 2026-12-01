@@ -105,6 +105,16 @@ pub fn ai_cancel_login(provider: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+pub fn ai_finish_sign_in(provider: String) {
+    ai_acp::finish_sign_in(&provider);
+}
+
+#[tauri::command]
+pub fn ai_sign_in_waiting(provider: String) -> bool {
+    ai_acp::sign_in_waiting(&provider)
+}
+
 /// Login dan daftar model sebuah penyedia yang sudah terpasang.
 #[tauri::command]
 pub async fn ai_status<R: Runtime>(
@@ -134,6 +144,33 @@ pub fn ai_save_key(provider: String, key: String) -> Result<(), String> {
 pub fn ai_delete_key(provider: String) -> Result<(), String> {
     known(&provider)?;
     match entry(&provider)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+const CUSTOM_KEY_PROVIDER: &str = "custom-provider";
+
+/// API key custom/OpenAI-compatible milik Settings → Other provider.
+#[tauri::command]
+pub fn ai_custom_save_key(key: String) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("API key is empty".to_string());
+    }
+    entry(CUSTOM_KEY_PROVIDER)?
+        .set_password(key)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn ai_custom_key() -> Result<Option<String>, String> {
+    read_key(CUSTOM_KEY_PROVIDER)
+}
+
+#[tauri::command]
+pub fn ai_custom_delete_key() -> Result<(), String> {
+    match entry(CUSTOM_KEY_PROVIDER)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(error.to_string()),
     }

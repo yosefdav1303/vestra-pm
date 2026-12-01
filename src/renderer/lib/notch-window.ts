@@ -12,7 +12,12 @@ export async function toggleNotchWindow(): Promise<"shown" | "hidden"> {
     throw new Error(t("The Notch is only available in the desktop app."));
   }
 
-  const window = await WebviewWindow.getByLabel("notch");
+  let window = await WebviewWindow.getByLabel("notch");
+  if (!window) {
+    // Windows bisa menghancurkan webview lewat taskbar walau notch singleton.
+    await invoke("ensure_notch_window").catch(() => undefined);
+    window = await WebviewWindow.getByLabel("notch");
+  }
   if (!window) throw new Error(t("Notch window not found."));
 
   if (await window.isVisible()) {
@@ -21,6 +26,8 @@ export async function toggleNotchWindow(): Promise<"shown" | "hidden"> {
   }
 
   await window.show();
+  // Windows kadang menampilkan notch lagi di taskbar setelah hide/show.
+  await window.setSkipTaskbar(true).catch(() => undefined);
   // Beberapa window manager melepas always-on-top saat jendela disembunyikan.
   await window.setAlwaysOnTop(true);
   // Window manager bisa menaruh ulang jendela di tengah layar; resize_notch

@@ -428,6 +428,13 @@ export function CalendarPage() {
             {gridCells.map((cell, index) => {
               const list = entries(cell.key);
               const max = view === "week" ? 12 : 3;
+              const dayReminderList = [
+                ...(remindersByDay.get(cell.key) ?? []),
+              ].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+              // Total slot bulan dibagi antara task/sprint dan pengingat; tanpa
+              // batas sel penuh, tetapi pengingat tidak lagi berhenti di satu.
+              const reminderMax =
+                view === "week" ? 12 : Math.max(1, max - list.length);
               return (
                 // biome-ignore lint/a11y/useSemanticElements: sel berisi tombol task, jadi tidak bisa <button>
                 <div
@@ -497,14 +504,17 @@ export function CalendarPage() {
                       +{list.length - max} {t("more")}
                     </div>
                   ) : null}
-                  {(remindersByDay.get(cell.key) ?? [])
-                    .slice(0, 1)
-                    .map((item) => (
-                      <div key={item.id} className="cal-ev cal-rem trunc">
-                        <Bell />
-                        {clock(item.at ?? 0)} {item.text}
-                      </div>
-                    ))}
+                  {dayReminderList.slice(0, reminderMax).map((item) => (
+                    <div key={item.id} className="cal-ev cal-rem trunc">
+                      <Bell />
+                      {clock(item.at ?? 0)} {item.text}
+                    </div>
+                  ))}
+                  {dayReminderList.length > reminderMax ? (
+                    <div className="note">
+                      +{dayReminderList.length - reminderMax} {t("more")}
+                    </div>
+                  ) : null}
                 </div>
               );
             })}

@@ -1,9 +1,8 @@
 import {
   Briefcase,
-  Calendar,
   History,
+  Layers,
   List,
-  OctagonAlert,
   Paperclip,
   Plus,
   Rows3,
@@ -11,12 +10,13 @@ import {
   User,
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { FileShelf, folderSegment } from "@/renderer/components/app/file-shelf";
 import { Pick } from "@/renderer/components/app/pick";
+import { TaskBoard } from "@/renderer/components/app/task-board";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
-import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
+import { PRIORITY_CHIP } from "@/renderer/components/app/v2";
 import { WorkTabs } from "@/renderer/components/app/work-tabs";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useCreateSprint, useSprints } from "@/renderer/hooks/use-sprints";
@@ -29,17 +29,10 @@ import {
 import { plural, t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
-import {
-  ALLOWED_STATUS,
-  PRIORITY_RANK,
-  STATUS_LABEL,
-} from "@/renderer/lib/task-utils";
+import { PRIORITY_RANK } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 import { taskCode } from "./tasks";
 
-const COLUMNS: TaskStatus[] = ["todo", "in_progress", "blocked", "done"];
-const WIP_LIMIT = 3;
-const DONE_VISIBLE = 3;
 type Tab = "board" | "backlog" | "files" | "past";
 
 function points(items: Task[]): number {
@@ -61,15 +54,11 @@ export function ScrumPage() {
   const [tab, setTab] = useState<Tab>("board");
   const [picked, setPicked] = useState<number | null>(null);
   const [owner, setOwner] = useState("all");
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const [project, setProject] = useState(params.get("project") ?? "all");
   const [swimlane, setSwimlane] = useState(false);
-  const [dragging, setDragging] = useState<Task | null>(null);
-  const [over, setOver] = useState<TaskStatus | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
-  const [addingIn, setAddingIn] = useState<TaskStatus | null>(null);
-  const [title, setTitle] = useState("");
-  const [showAllDone, setShowAllDone] = useState(false);
   const [sprintForm, setSprintForm] = useState<{
     name: string;
     goal: string;
@@ -112,7 +101,14 @@ export function ScrumPage() {
     ? Math.ceil((sprint.endsAt - start) / DAY_SECS)
     : null;
   const backlog = all
-    .filter((task) => task.sprintId === null && task.status !== "done")
+    .filter(
+      (task) =>
+        task.sprintId === null &&
+        task.status !== "done" &&
+        // Backlog mengikuti saringan project dan owner, sama seperti board.
+        (owner === "all" || task.owner === owner) &&
+        (project === "all" || String(task.projectId ?? 0) === project),
+    )
     .sort(
       (a, b) =>
         (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9) ||
@@ -120,19 +116,8 @@ export function ScrumPage() {
     );
   const past = sprintList.filter((item) => item.id !== sprint?.id);
 
-  const drop = (status: TaskStatus) => {
-    setOver(null);
-    if (!dragging || dragging.status === status) return;
-    if (ALLOWED_STATUS[dragging.status].includes(status)) {
-      setStatus.mutate({ id: dragging.id, nextStatus: status });
-    }
-    setDragging(null);
-  };
-
-  const onAdd = (event: FormEvent) => {
-    event.preventDefault();
-    const text = title.trim();
-    if (!text) return;
+  // Input tetap di tiap kolom: task dibuat lalu langsung dipindah ke kolom itu.
+  const onAddTask = (status: TaskStatus, text: string) => {
     createTask.mutate(
       {
         title: text,
@@ -149,9 +134,8 @@ export function ScrumPage() {
       },
       {
         onSuccess: (task) => {
-          setTitle("");
-          if (addingIn && addingIn !== "todo" && addingIn !== "blocked") {
-            setStatus.mutate({ id: task.id, nextStatus: addingIn });
+          if (status !== "todo") {
+            setStatus.mutate({ id: task.id, nextStatus: status });
           }
         },
       },
@@ -168,181 +152,6 @@ export function ScrumPage() {
     });
     setSprintForm(null);
     setPicked(created.id);
-  };
-
-  const card = (task: Task) => {
-    const late =
-      task.status !== "done" && task.dueDate !== null && task.dueDate < start;
-    const today =
-      task.status !== "done" &&
-      task.dueDate !== null &&
-      task.dueDate >= start &&
-      task.dueDate < start + DAY_SECS;
-    return (
-      // biome-ignore lint/a11y/useSemanticElements: kartu draggable berisi teks multi-baris
-      <div
-        key={task.id}
-        role="button"
-        tabIndex={0}
-        draggable
-        className="kcard"
-        style={task.status === "done" ? { opacity: 0.6 } : undefined}
-        onDragStart={(event) => {
-          // WebKitGTK membatalkan drag yang tidak membawa data.
-          event.dataTransfer.setData("text/plain", String(task.id));
-          event.dataTransfer.effectAllowed = "move";
-          setDragging(task);
-        }}
-        onDragEnd={() => {
-          setDragging(null);
-          setOver(null);
-        }}
-        onClick={() => setOpenId(task.id)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") setOpenId(task.id);
-        }}
-      >
-        <div className="row">
-          <span className="id">{taskCode(task)}</span>
-          <span className={cn("sp chip", PRIORITY_CHIP[task.priority])}>
-            {task.priority}
-          </span>
-        </div>
-        <p>{task.title}</p>
-        {task.status === "blocked" ? (
-          <div className="row red" style={{ fontSize: 11.5 }}>
-            <OctagonAlert />
-            {task.description
-              ? t("Waiting on: {0}", task.description.slice(0, 60))
-              : "Blocked"}
-          </div>
-        ) : null}
-        <div className="row" style={{ fontSize: 11.5 }}>
-          <span
-            className={cn("row", late ? "red" : today ? "amber" : "mut")}
-            style={{ gap: 5 }}
-          >
-            <Calendar />
-            {task.status === "done" && task.completedAt
-              ? t("done {0}", formatDay(task.completedAt))
-              : task.dueDate === null
-                ? t("no due date")
-                : late
-                  ? t(
-                      "{0} days overdue",
-                      Math.ceil((start - task.dueDate) / DAY_SECS),
-                    )
-                  : today
-                    ? t("today")
-                    : formatDay(task.dueDate)}
-          </span>
-          <span className="sp mut">
-            {task.estimate ? t("{0} points", task.estimate) : ""}
-          </span>
-          {task.owner ? (
-            <span className="av">{task.owner[0].toUpperCase()}</span>
-          ) : null}
-        </div>
-      </div>
-    );
-  };
-
-  const column = (status: TaskStatus, items: Task[]) => {
-    const list = items.filter((task) => task.status === status);
-    const shown =
-      status === "done" && !showAllDone ? list.slice(0, DONE_VISIBLE) : list;
-    const blockedDrop =
-      dragging !== null &&
-      dragging.status !== status &&
-      !ALLOWED_STATUS[dragging.status].includes(status);
-    return (
-      // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah target drop
-      <div
-        key={status}
-        className={cn(
-          "kcol",
-          over === status && (blockedDrop ? "deny" : "over"),
-        )}
-        onDragOver={(event) => {
-          event.preventDefault();
-          setOver(status);
-        }}
-        onDrop={(event) => {
-          event.preventDefault();
-          drop(status);
-        }}
-      >
-        <div className="row" style={{ padding: "2px 2px 4px" }}>
-          <i className={cn("dot", STATUS_TONE[status])} />
-          <b>{STATUS_LABEL[status]}</b>
-          <span className="dim">{list.length}</span>
-          {status === "in_progress" ? (
-            <span className={cn("chip", list.length > WIP_LIMIT && "r")}>
-              WIP {list.length} / {WIP_LIMIT}
-            </span>
-          ) : null}
-          {status !== "blocked" ? (
-            <button
-              type="button"
-              className="sp dim row"
-              aria-label={t("Add task {0}", STATUS_LABEL[status])}
-              onClick={() => {
-                setTitle("");
-                setAddingIn(status);
-              }}
-            >
-              <Plus />
-            </button>
-          ) : null}
-        </div>
-        {shown.map(card)}
-        {addingIn === status ? (
-          <form className="kcard" onSubmit={onAdd}>
-            <input
-              // biome-ignore lint/a11y/noAutofocus: kartu ini dibuka untuk langsung mengetik
-              autoFocus
-              className="inp"
-              value={title}
-              aria-label={t("Task title")}
-              placeholder={t("Task title, then Enter")}
-              onChange={(event) => setTitle(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") setAddingIn(null);
-              }}
-              onBlur={() => {
-                if (!title.trim()) setAddingIn(null);
-              }}
-            />
-          </form>
-        ) : status === "done" ? (
-          list.length > DONE_VISIBLE ? (
-            <button
-              type="button"
-              className="note"
-              style={{ textAlign: "center", padding: 6 }}
-              onClick={() => setShowAllDone((value) => !value)}
-            >
-              {showAllDone
-                ? t("Compact")
-                : t("+ {0} more done tasks", list.length - DONE_VISIBLE)}
-            </button>
-          ) : null
-        ) : status !== "blocked" ? (
-          <button
-            type="button"
-            className="note row"
-            style={{ padding: "4px 2px" }}
-            onClick={() => {
-              setTitle("");
-              setAddingIn(status);
-            }}
-          >
-            <Plus />
-            {t("Add task")}
-          </button>
-        ) : null}
-      </div>
-    );
   };
 
   const lanes = swimlane
@@ -478,6 +287,63 @@ export function ScrumPage() {
         </form>
       ) : null}
 
+      <div className="prow ribbon-scroll">
+        {[
+          { key: "all", name: t("All projects"), color: "" },
+          ...(projects.data ?? [])
+            .filter((item) => item.status !== "archived")
+            .map((item) => ({
+              key: String(item.id),
+              name: item.name,
+              color: item.color,
+            })),
+        ].map((item) => {
+          const open = all.filter(
+            (task) =>
+              task.status !== "done" &&
+              (item.key === "all" || String(task.projectId ?? "") === item.key),
+          ).length;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              className={cn("pt2", project === item.key && "on")}
+              aria-pressed={project === item.key}
+              onClick={() => setProject(item.key)}
+            >
+              {item.color ? (
+                <span className="pdot" style={{ background: item.color }} />
+              ) : (
+                <Layers />
+              )}
+              <span className="trunc">{item.name}</span>
+              <small>{t("{0} open", open)}</small>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={cn("pt2", project === "0" && "on")}
+          aria-pressed={project === "0"}
+          onClick={() => setProject("0")}
+        >
+          <span
+            className="pdot"
+            style={{
+              background: "transparent",
+              border: "1.5px dashed var(--dim)",
+            }}
+          />
+          <span className="trunc">{t("No project")}</span>
+        </button>
+        <button
+          type="button"
+          className="pt2"
+          onClick={() => navigate("/projects")}
+        >
+          <Plus /> {t("New project")}
+        </button>
+      </div>
       <div className="tabs board-tabs">
         <button
           type="button"
@@ -527,22 +393,7 @@ export function ScrumPage() {
               ))}
             </Pick>
           </span>
-          <span className="btn sm sel-wrap">
-            <Briefcase />
-            <Pick
-              aria-label={t("Filter by project")}
-              value={project}
-              onChange={(event) => setProject(event.target.value)}
-            >
-              <option value="all">{t("All projects")}</option>
-              <option value="0">{t("No project")}</option>
-              {projects.data?.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </Pick>
-          </span>
+
           <button
             type="button"
             className="btn sm"
@@ -560,9 +411,24 @@ export function ScrumPage() {
           {lanes.map((lane) => (
             <div key={lane.key} className="col grow" style={{ gap: 8 }}>
               {swimlane ? <div className="eyebrow">{lane.name}</div> : null}
-              <div className="board">
-                {COLUMNS.map((status) => column(status, lane.items))}
-              </div>
+              <TaskBoard
+                items={lane.items}
+                onOpen={setOpenId}
+                onAdd={onAddTask}
+                adding={createTask.isPending}
+                projectOf={
+                  project === "all"
+                    ? (task) => {
+                        const proj = (projects.data ?? []).find(
+                          (item) => item.id === task.projectId,
+                        );
+                        return proj
+                          ? { color: proj.color, name: proj.name }
+                          : null;
+                      }
+                    : undefined
+                }
+              />
             </div>
           ))}
         </div>

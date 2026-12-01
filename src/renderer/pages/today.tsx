@@ -41,6 +41,47 @@ function hhmm(unix: number): string {
   });
 }
 
+type ScheduleBlock = {
+  key: string;
+  top: number;
+  height: number;
+  tone: string;
+  title: string;
+  sub: string;
+};
+
+type LaidOutScheduleBlock = ScheduleBlock & { lane: number; lanes: number };
+
+function assignScheduleLanes(cluster: ScheduleBlock[]): LaidOutScheduleBlock[] {
+  const laneEnds: number[] = [];
+  const assigned = cluster.map((block) => {
+    let lane = laneEnds.findIndex((end) => end <= block.top);
+    if (lane < 0) lane = laneEnds.length;
+    laneEnds[lane] = block.top + block.height;
+    return { ...block, lane, lanes: 0 };
+  });
+  return assigned.map((block) => ({ ...block, lanes: laneEnds.length }));
+}
+
+/** Sesi yang tumpang-tindih diberi jalur samping, bukan ditumpuk satu sama lain. */
+function layoutScheduleBlocks(items: ScheduleBlock[]): LaidOutScheduleBlock[] {
+  const sorted = [...items].sort((a, b) => a.top - b.top);
+  const out: LaidOutScheduleBlock[] = [];
+  let cluster: ScheduleBlock[] = [];
+  let clusterEnd = Number.NEGATIVE_INFINITY;
+  for (const block of sorted) {
+    const end = block.top + block.height;
+    if (cluster.length > 0 && block.top >= clusterEnd) {
+      out.push(...assignScheduleLanes(cluster));
+      cluster = [];
+    }
+    cluster.push(block);
+    clusterEnd = Math.max(clusterEnd, end);
+  }
+  out.push(...assignScheduleLanes(cluster));
+  return out.sort((a, b) => a.top - b.top);
+}
+
 export function TodayPage() {
   const tasks = useTasks();
   const sessions = useFocusSessions();
@@ -238,7 +279,7 @@ export function TodayPage() {
     Math.max(ROWS, Math.floor(nowHours) + 2 - firstHour),
   );
   const top = (hours: number) => (hours - firstHour) * ROW_HEIGHT;
-  const blocks = todaySessions.map((item) => {
+  const rawBlocks: ScheduleBlock[] = todaySessions.map((item) => {
     const hours = (item.startedAt - start) / 3600;
     return {
       key: `s${item.id}`,
@@ -257,7 +298,7 @@ export function TodayPage() {
   });
   if (focus.running && focus.phase === "focus" && focus.startedAt) {
     const startedHours = (focus.startedAt / 1000 - start) / 3600;
-    blocks.push({
+    rawBlocks.push({
       key: "live",
       top: top(startedHours) + 2,
       height: Math.max(30, (focus.focusSeconds / 3600) * ROW_HEIGHT - 4),
@@ -270,6 +311,7 @@ export function TodayPage() {
       ),
     });
   }
+  const blocks = layoutScheduleBlocks(rawBlocks);
   // Pengingat hari ini dulu (urut jam), lalu yang tanpa jam.
   const shownReminders = reminders
     .filter(
@@ -464,20 +506,30 @@ export function TodayPage() {
               <span className="note">{String(hour).padStart(2, "0")}:00</span>
             </div>
           ))}
-          {blocks.map((block) => (
-            <div
-              key={block.key}
-              className={cn(
-                "sched-block",
-                block.tone,
-                block.height < 44 && "short",
-              )}
-              style={{ top: block.top, height: block.height }}
-            >
-              <b className="trunc">{block.title}</b>
-              <div className="note">{block.sub}</div>
-            </div>
-          ))}
+          <div className="sched-blocks">
+            {blocks.map((block) => {
+              const width = 100 / block.lanes;
+              return (
+                <div
+                  key={block.key}
+                  className={cn(
+                    "sched-block",
+                    block.tone,
+                    block.height < 44 && "short",
+                  )}
+                  style={{
+                    top: block.top,
+                    height: block.height,
+                    left: `${block.lane * width}%`,
+                    width: `calc(${width}% - 4px)`,
+                  }}
+                >
+                  <b className="trunc">{block.title}</b>
+                  <div className="note trunc">{block.sub}</div>
+                </div>
+              );
+            })}
+          </div>
           {nowTop >= 0 && nowTop <= rows * ROW_HEIGHT ? (
             <div className="sched-now" style={{ top: nowTop }}>
               <i />

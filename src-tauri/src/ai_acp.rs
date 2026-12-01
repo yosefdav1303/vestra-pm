@@ -9,12 +9,13 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const CODEX_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.12.1";
@@ -189,6 +190,22 @@ pub(crate) fn adopt(_child: &Child) {}
 
 /// Login yang sedang berjalan per penyedia, dengan tanda batalnya.
 static LOGINS: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+pub fn finish_sign_in(provider: &str) {
+    if let Ok(mut states) = SIGN_IN_STATES.lock() {
+        if let Some(state) = states.get_mut(provider) {
+            state.done = true;
+        }
+    }
+}
+
+pub fn sign_in_waiting(provider: &str) -> bool {
+    SIGN_IN_STATES
+        .lock()
+        .ok()
+        .and_then(|states| states.get(provider).map(|state| state.waiting))
+        .unwrap_or(false)
+}
 
 pub fn signing_in(provider: &str) -> bool {
     LOGINS
@@ -553,7 +570,79 @@ fn permission_reply(params: &Value) -> Value {
     }
 }
 
+/// URL dari permintaan elicitation ACP. Bentuk standarnya diratakan di params
+/// (`mode: "url"` + `url`); fallback nested menjaga kompatibilitas agen lama.
+fn elicitation_url(params: &Value) -> Option<&str> {
+    params["url"]
+        .as_str()
+        .or_else(|| params["mode"]["url"].as_str())
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+}
+
+fn elicitation_reply(action: &str) -> Value {
+    if action == "accept" {
+        json!({ "action": "accept", "content": {} })
+    } else {
+        json!({ "action": action })
+    }
+}
+
+/// Saat login, agen mengirim URL OAuth lewat elicitation dan menunggu jawaban
+/// client. Buka URL itu di browser default lalu tunggu Done; menolak, membalas
+/// error, atau menerima terlalu awal membuat agen mematikan server callback
+/// 127.0.0.1 sebelum login selesai.
+#[derive(Default)]
+struct SignInState {
+    waiting: bool,
+    done: bool,
+}
+
+static SIGN_IN_STATES: LazyLock<Mutex<HashMap<String, SignInState>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn sign_in_update(provider: &str, update: impl FnOnce(&mut SignInState)) {
+    if let Ok(mut states) = SIGN_IN_STATES.lock() {
+        update(states.entry(provider.to_string()).or_default());
+    }
+}
+
+fn sign_in_done(provider: &str) -> bool {
+    SIGN_IN_STATES
+        .lock()
+        .ok()
+        .and_then(|states| states.get(provider).map(|state| state.done))
+        .unwrap_or(false)
+}
+
+/// Seperti Troupe: URL dibuka dulu, lalu pengguna menekan Done setelah login
+/// browser selesai. Menerima lebih awal membuat agen menganggap OAuth selesai
+/// sebelum callback 127.0.0.1 sempat diproses.
+fn sign_in_elicitation_reply(
+    provider: &str,
+    params: &Value,
+    cancelled: &dyn Fn() -> bool,
+) -> Value {
+    let Some(url) = elicitation_url(params) else {
+        return elicitation_reply("cancel");
+    };
+    if crate::integrations::open_external_system(url).is_err() {
+        return elicitation_reply("cancel");
+    }
+    let deadline = Instant::now() + Duration::from_secs(270);
+    sign_in_update(provider, |state| state.waiting = true);
+    while !sign_in_done(provider) && !cancelled() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let accepted = sign_in_done(provider);
+    sign_in_update(provider, |state| {
+        state.waiting = false;
+        state.done = false;
+    });
+    elicitation_reply(if accepted { "accept" } else { "cancel" })
+}
+
 pub(crate) struct Client {
+    provider: String,
     child: Child,
     stdin: ChildStdin,
     incoming: Receiver<Value>,
@@ -576,7 +665,7 @@ impl Drop for Client {
 }
 
 impl Client {
-    pub(crate) fn start(agent: &Agent, cwd: &Path) -> Result<Self, String> {
+    pub(crate) fn start(agent: &Agent, cwd: &Path, provider: &str) -> Result<Self, String> {
         let mut command = Command::new(&agent.program);
         command
             .args(&agent.args)
@@ -603,6 +692,7 @@ impl Client {
             }
         });
         Ok(Self {
+            provider: provider.to_string(),
             child,
             stdin,
             incoming,
@@ -718,6 +808,8 @@ impl Client {
                 (Some(their), Some(name)) => {
                     let reply = if name == "session/request_permission" {
                         json!({ "jsonrpc": "2.0", "id": their, "result": permission_reply(&message["params"]) })
+                    } else if name == "elicitation/create" && method == "authenticate" {
+                        json!({ "jsonrpc": "2.0", "id": their, "result": sign_in_elicitation_reply(&self.provider, &message["params"], cancelled) })
                     } else {
                         json!({ "jsonrpc": "2.0", "id": their, "error": { "code": -32601, "message": "Not available in Vestra" } })
                     };
@@ -749,6 +841,8 @@ impl Client {
                 "clientCapabilities": {
                     "fs": { "readTextFile": false, "writeTextFile": false },
                     "terminal": false,
+                    "auth": { "terminal": true },
+                    "elicitation": { "form": {}, "url": {} },
                 },
             }),
             Duration::from_secs(60),
@@ -782,7 +876,7 @@ fn scratch(root: &Path) -> Result<PathBuf, String> {
 pub(crate) fn open(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
     let agent = agent(root, provider).ok_or("Install this provider first")?;
     let cwd = scratch(root)?;
-    let mut client = Client::start(&agent, &cwd)?;
+    let mut client = Client::start(&agent, &cwd, provider)?;
     client.initialize()?;
     client.settle(Duration::from_millis(400));
     Ok((client, cwd))
@@ -810,6 +904,10 @@ pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
 /// Membuka halaman login penyedia di browser dan menunggu sampai selesai.
 pub fn login(root: &Path, provider: &str) -> Result<(), String> {
     // Klik Sign in lagi mengganti login yang masih menunggu.
+    sign_in_update(provider, |state| {
+        state.waiting = false;
+        state.done = false;
+    });
     cancel_login(Some(provider));
     let started = Instant::now();
     let slot = loop {

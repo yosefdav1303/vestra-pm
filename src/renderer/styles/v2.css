@@ -1441,10 +1441,15 @@ html .stage {
     width: 44px;
     padding-top: 4px;
   }
-  .sched-block {
+  .sched-blocks {
     position: absolute;
     left: 48px;
     right: 0;
+    top: 0;
+    bottom: 0;
+  }
+  .sched-block {
+    position: absolute;
     border-radius: 8px;
     padding: 6px 10px;
     font-size: 12px;
@@ -2556,7 +2561,99 @@ html .stage {
     font-size: 13.5px;
     line-height: 1.65;
     min-width: 0;
+    width: 100%;
+  }
+  .asst-md {
+    overflow-wrap: anywhere;
+  }
+  .asst-md > * {
+    margin: 0 0 9px;
+  }
+  .asst-md > *:last-child {
+    margin-bottom: 0;
+  }
+  .asst-md h3,
+  .asst-md h4,
+  .asst-md h5 {
+    margin: 14px 0 7px;
+    line-height: 1.3;
+  }
+  .asst-md h3:first-child,
+  .asst-md h4:first-child,
+  .asst-md h5:first-child {
+    margin-top: 0;
+  }
+  .asst-md h3 {
+    font-size: 16px;
+  }
+  .asst-md h4 {
+    font-size: 14.5px;
+  }
+  .asst-md h5 {
+    font-size: 13.5px;
+  }
+  .asst-md a {
+    color: var(--blue);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .asst-md a:hover {
+    text-decoration: underline;
+  }
+  .asst-li {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 5px;
+  }
+  .asst-li > span {
+    flex: none;
+    min-width: 18px;
+    color: var(--dim);
+    text-align: right;
+  }
+  .asst-li > div {
+    min-width: 0;
+  }
+  .asst-md blockquote {
+    margin-left: 0;
+    padding-left: 10px;
+    border-left: 2px solid var(--bd);
+    color: var(--mut);
+  }
+  .asst-md pre {
+    padding: 8px 10px;
+    border: 1px solid var(--bd);
+    border-radius: 8px;
+    background: var(--card);
     white-space: pre-wrap;
+  }
+  .asst-md code {
+    font-family:
+      "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+    font-size: 0.92em;
+  }
+  .asst-links {
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 8px 0 10px;
+  }
+  .asst-link {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .asst-md table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .asst-md th,
+  .asst-md td {
+    border: 1px solid var(--bd);
+    padding: 5px 7px;
+    text-align: left;
+    vertical-align: top;
   }
   .asst-input {
     padding: 0 20px 20px;
@@ -2586,6 +2683,10 @@ html .stage {
     width: 28px;
     padding: 0;
     justify-content: center;
+  }
+  .asst-plan-active {
+    color: var(--fg);
+    font-weight: 650;
   }
   .asst-side {
     border-left: 1px solid var(--bd);
@@ -2696,12 +2797,33 @@ html .stage {
     background: #fff;
     overflow: hidden;
   }
-  .asst-dg-paper svg {
-    display: block;
+  .asst-dg-paper {
+    position: relative;
+  }
+  .asst-dg-paper .react-flow {
     width: 100%;
     height: 100%;
-    touch-action: none;
-    user-select: none;
+    background: #fff;
+  }
+  .asst-rf-node {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px solid;
+    color: #18181b;
+    font-size: 12.5px;
+    line-height: 1.25;
+    text-align: center;
+    white-space: pre-line;
+    padding: 6px 18px;
+    box-sizing: border-box;
+  }
+  .asst-dg-export {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
   }
   .asst-dg-node {
     cursor: grab;
@@ -4309,4 +4431,136 @@ html.win-frameless.win-max #root {
   border-radius: 8px;
   font-size: 12.5px;
   color: var(--dim);
+}
+
+/* Pita project di atas board: chip berwarna untuk pindah project sekali klik. */
+.ribbon-scroll {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+.pt2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color: var(--dim);
+  background: transparent;
+  white-space: nowrap;
+  cursor: default;
+}
+.pt2 small {
+  font-size: 11px;
+  color: var(--dim);
+}
+.pt2 svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.pt2.on {
+  color: var(--fg);
+  background: var(--hover);
+  border-color: var(--bd2);
+}
+.pdot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex: none;
+}
+/* Pegangan seret dan aksi arsip di kartu board. */
+.kcard-grip {
+  width: 14px;
+  height: 14px;
+  color: var(--dim);
+  opacity: 0.7;
+  flex: none;
+}
+.kcard-del {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--dim);
+  opacity: 0;
+  flex: none;
+}
+.kcard-del svg {
+  width: 13px;
+  height: 13px;
+}
+.kcard:focus-visible .kcard-grip,
+.kcard:hover .kcard-grip,
+.kcard:focus-visible .kcard-del,
+.kcard:focus-within .kcard-del,
+.kcard:hover .kcard-del {
+  opacity: 1;
+}
+.kcard-proj {
+  gap: 6px;
+  font-size: 11px;
+  margin-top: -4px;
+}
+/* Input tetap di dasar tiap kolom board. */
+.kadd {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+}
+.kadd .inp {
+  flex: 1;
+  height: 32px;
+  font-size: 12.5px;
+}
+.kadd .btn {
+  height: 32px;
+  padding: 0 8px;
+}
+.kadd .btn svg {
+  width: 14px;
+  height: 14px;
+}
+/* Strip warna project di atas panel detail task. */
+.sheet-strip {
+  height: 4px;
+  border-radius: 2px;
+  margin-bottom: 10px;
+}
+/* Pilihan project berwarna di detail task. */
+.proj-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.proj-pick-item .n {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--dim);
+}
+.proj-pick-empty {
+  border-top: 1px solid var(--bd);
+}
+
+/* Pilihan warna project di halaman project. */
+.pcolor {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  flex: none;
+  cursor: default;
+}
+.proj-acts {
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.proj-acts .btn svg {
+  width: 12px;
+  height: 12px;
 }

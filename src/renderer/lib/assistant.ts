@@ -1,9 +1,10 @@
 import { t } from "@/renderer/lib/i18n";
+import agentInstructions from "./assistant-agent.md?raw";
 import { type AiChoice, aiAsk } from "./ipc/ai";
+import type { WebResult } from "./ipc/integrations";
 import type { ProviderSettings, SearchHit } from "./ipc/schemas";
 
-const SYSTEM_PROMPT =
-  "You are Vestra Assistant. Answer clearly and briefly. Use the supplied workspace context when relevant. Never claim a task, note, or file action was saved. Say when evidence is insufficient.";
+const SYSTEM_PROMPT = agentInstructions.trim();
 
 export function providerReady(
   provider: ProviderSettings | null,
@@ -60,6 +61,19 @@ function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
   return choices?.[0]?.message?.content ?? "";
 }
 
+export type ChatTurn = { role: "user" | "assistant"; text: string };
+
+/** Riwayat pendek untuk model: cukup menjawab lanjutan seperti "buat diagramnya". */
+export function buildChatHistory(turns: ChatTurn[]): string {
+  const recent = turns.slice(-8).filter((turn) => turn.text.trim());
+  if (!recent.length) return "";
+  const lines = recent.map((turn) => {
+    const text = turn.text.replace(/\s+/g, " ").trim().slice(0, 1400);
+    return `${turn.role === "user" ? "User" : "Assistant"}: ${text}`;
+  });
+  return `Recent conversation (use it to resolve follow-up references):\n${lines.join("\n")}`;
+}
+
 export function buildContext(hits: SearchHit[]): string {
   if (!hits.length) return "No matching local source was found.";
   return hits
@@ -76,20 +90,86 @@ export function askConnection(
   question: string,
   hits: SearchHit[],
   task?: AiTask,
+  web: WebResult[] = [],
+  history = "",
 ): Promise<string> {
-  const { system, user } = task ?? chatTask(question, hits);
+  const { system, user } = task ?? chatTask(question, hits, web, history);
   return aiAsk(choice, system, user);
 }
 
 /** Satu permintaan ke model: instruksi, isi, dan batas panjang jawaban. */
 export type AiTask = { system: string; user: string; maxTokens: number };
 
-function chatTask(question: string, hits: SearchHit[]): AiTask {
+function chatTask(
+  question: string,
+  hits: SearchHit[],
+  web: WebResult[] = [],
+  history = "",
+): AiTask {
+  const evidence: string[] = [];
+  if (history) evidence.push(history);
+  if (hits.length > 0) {
+    evidence.push(`Workspace context:\n${buildContext(hits)}`);
+  }
+  if (web.length > 0) {
+    evidence.push(`Web search results:\n${buildWebContext(web)}`);
+  }
   return {
     system: SYSTEM_PROMPT,
-    user: `Workspace context:\n${buildContext(hits)}\n\nQuestion: ${question}`,
+    user: `${evidence.length ? `${evidence.join("\n\n")}\n\n` : ""}Question: ${question}`,
     maxTokens: 700,
   };
+}
+
+/** Permintaan yang jelas butuh data web/live, bukan hanya workspace lokal. */
+export function wantsWebSearch(question: string): boolean {
+  const text = question.toLowerCase();
+  // Hanya intent eksplisit. Pertanyaan market/cuaca/berita bisa berisi data
+  // privat dan tidak boleh diam-diam dikirim ke mesin pencari eksternal.
+  return /\b(web search|search the web|search online|search the internet|internet search|cari di web|cari di internet|cari online|pencarian web|pencarian internet)\b/.test(
+    text,
+  );
+}
+
+export function buildWebContext(results: WebResult[]): string {
+  return results
+    .slice(0, 5)
+    .map(
+      (result, index) =>
+        `[${index + 1}] ${result.title}\n${result.snippet || "No snippet available."}\n${result.url}`,
+    )
+    .join("\n\n");
+}
+
+export function safeWebText(text: string): string {
+  // Snippet/judul adalah data publisher. Kurung siku diganti supaya isi hasil
+  // pencarian tidak bisa menyisipkan tautan Markdown terselubung ke jawaban.
+  return text.replace(/\[/g, "(").replace(/\]/g, ")");
+}
+
+/** Jawaban mode lokal saat pengguna meminta web search tanpa model AI. */
+export function localWebAnswer(question: string, results: WebResult[]): string {
+  if (!results.length) {
+    return t(
+      "I found no web results for “{0}”. Try more specific keywords.",
+      question,
+    );
+  }
+  const lines = results
+    .slice(0, 5)
+    .map(
+      (result, index) =>
+        `${index + 1}. **${safeWebText(result.title)}** — ${safeWebText(result.snippet || t("No snippet available."))}`,
+    );
+  return [
+    `## ${t("Web results for “{0}”:", question)}`,
+    "",
+    ...lines,
+    "",
+    t(
+      "Open a result from Answer sources for the exact current figure. Connect an AI provider if you want these results summarized.",
+    ),
+  ].join("\n");
 }
 
 export async function callProvider(
@@ -98,12 +178,14 @@ export async function callProvider(
   question: string,
   hits: SearchHit[],
   task?: AiTask,
+  web: WebResult[] = [],
+  history = "",
 ): Promise<string> {
   if (!providerReady(provider, apiKey)) {
     throw new Error(t("Set up a provider and API key in Settings first."));
   }
 
-  const { system, user, maxTokens } = task ?? chatTask(question, hits);
+  const { system, user, maxTokens } = task ?? chatTask(question, hits, web, history);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };

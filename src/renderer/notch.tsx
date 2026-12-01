@@ -709,12 +709,16 @@ function NotchApp() {
   useEffect(() => {
     const read = () => {
       try {
-        const saved = JSON.parse(
-          localStorage.getItem("vestra-notch-reminders") ?? "[]",
+        const raw = localStorage.getItem("vestra-notch-reminders") ?? "[]";
+        const saved = JSON.parse(raw);
+        if (!Array.isArray(saved)) return;
+        // Array baru setiap polling memaksa render ulang Notch walau datanya
+        // sama; di Windows itu membuat webview kecil ini terlihat tidak responsif.
+        setReminders((current) =>
+          JSON.stringify(current) === JSON.stringify(saved) ? current : saved,
         );
-        if (Array.isArray(saved)) setReminders(saved);
       } catch {
-        setReminders([]);
+        setReminders((current) => (current.length === 0 ? current : []));
       }
     };
     read();
@@ -722,12 +726,38 @@ function NotchApp() {
       if (event.key === "vestra-notch-reminders") read();
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    // Event storage tidak selalu sampai antar-webview Tauri; polling ringan
+    // memastikan pengingat dari Calendar/Home tetap masuk Agenda Notch.
+    const timer = window.setInterval(read, 2_000);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.clearInterval(timer);
+    };
   }, []);
 
   const saveReminders = (next: Reminder[]) => {
-    setReminders(next);
-    localStorage.setItem("vestra-notch-reminders", JSON.stringify(next));
+    // `next` biasanya berasal dari state yang beberapa detik lebih tua. Gabung
+    // dengan storage terbaru supaya Done di Notch tidak menghapus pengingat
+    // yang baru saja dibuat Calendar/Home sebelum polling berikutnya.
+    let fresh: Reminder[] = [];
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem("vestra-notch-reminders") ?? "[]",
+      );
+      if (Array.isArray(saved)) fresh = saved;
+    } catch {
+      fresh = [];
+    }
+    const baseIds = new Set(reminders.map((reminder) => reminder.id));
+    const nextIds = new Set(next.map((reminder) => reminder.id));
+    const merged = [
+      ...next,
+      ...fresh.filter(
+        (reminder) => !baseIds.has(reminder.id) && !nextIds.has(reminder.id),
+      ),
+    ];
+    setReminders(merged);
+    localStorage.setItem("vestra-notch-reminders", JSON.stringify(merged));
   };
 
   const notifyMain = () => {
@@ -843,18 +873,32 @@ function NotchApp() {
     const date = new Date(weekStart * 1000);
     date.setDate(date.getDate() + index);
     const start = dayStart(date);
-    return {
-      start,
-      date,
-      tasks: [...buckets.today, ...buckets.upcoming].filter(
-        (task) => dayStart(new Date((task.dueDate ?? 0) * 1000)) === start,
-      ),
-    };
+    const dayTasks = [...buckets.today, ...buckets.upcoming].filter(
+      (task) => dayStart(new Date((task.dueDate ?? 0) * 1000)) === start,
+    );
+    const dayReminders = reminders.filter(
+      (reminder) =>
+        reminder.at !== undefined &&
+        dayStart(new Date(reminder.at)) === start,
+    );
+    return { start, date, tasks: dayTasks, reminders: dayReminders };
   });
   const pickedDay = week.find((day) => day.start === agendaDay);
-  const agenda = (
-    pickedDay ? pickedDay.tasks : week.flatMap((day) => day.tasks)
-  ).slice(0, 4);
+  const agendaDays = pickedDay ? [pickedDay] : week;
+  const agenda = [
+    ...agendaDays.flatMap((day) => day.tasks).map((task) => ({
+      kind: "task" as const,
+      task,
+      at: (task.dueDate ?? 0) * 1000,
+    })),
+    ...agendaDays.flatMap((day) => day.reminders).map((reminder) => ({
+      kind: "reminder" as const,
+      reminder,
+      at: reminder.at ?? 0,
+    })),
+  ]
+    .sort((a, b) => a.at - b.at)
+    .slice(0, 4);
   const doneToday = (tasks.data ?? []).filter(
     (task) => task.status === "done" && (task.completedAt ?? 0) >= weekStart,
   ).length;
@@ -1570,8 +1614,14 @@ function NotchApp() {
                         })}
                       </small>
                       <b>{day.date.getDate()}</b>
-                      <i className={cn(day.tasks.length > 0 && "has")}>
-                        {day.tasks.length > 0 ? day.tasks.length : ""}
+                      <i
+                        className={cn(
+                          day.tasks.length + day.reminders.length > 0 && "has",
+                        )}
+                      >
+                        {day.tasks.length + day.reminders.length > 0
+                          ? day.tasks.length + day.reminders.length
+                          : ""}
                       </i>
                     </button>
                   ))}
@@ -1582,41 +1632,78 @@ function NotchApp() {
                       ? t("Nothing due on this day.")
                       : t("Nothing due in the next 7 days.")}
                     <br />
-                    {t("Give a task a due date in Tasks or Calendar.")}
+                    {t("Add a task due date or reminder in Calendar.")}
                   </p>
                 ) : null}
-                {agenda.map((task, index) => (
-                  <div
-                    className={cn("np-row", index === 0 && "next")}
-                    key={task.id}
-                  >
-                    <span className="sm2" style={{ width: 52, flex: "none" }}>
-                      {formatDay(task.dueDate ?? 0)}
-                    </span>
-                    <button
-                      type="button"
-                      className="grow trunc np-title"
-                      onClick={() => void openInApp("/calendar")}
+                {agenda.map((item, index) =>
+                  item.kind === "task" ? (
+                    <div
+                      className={cn("np-row", index === 0 && "next")}
+                      key={`task-${item.task.id}`}
                     >
-                      {task.title}
-                    </button>
-                    <button
-                      type="button"
-                      className="cb"
-                      aria-label={t("Mark done: {0}", task.title)}
-                      disabled={task.status === "blocked"}
-                      onClick={() => completeTask(task)}
-                    />
-                    <button
-                      type="button"
-                      className="np-ic"
-                      aria-label={t("Start focus: {0}", task.title)}
-                      onClick={() => focusOn(task)}
+                      <span className="sm2" style={{ width: 52, flex: "none" }}>
+                        {formatDay(item.task.dueDate ?? 0)}
+                      </span>
+                      <button
+                        type="button"
+                        className="grow trunc np-title"
+                        onClick={() => void openInApp("/calendar")}
+                      >
+                        {item.task.title}
+                      </button>
+                      <button
+                        type="button"
+                        className="cb"
+                        aria-label={t("Mark done: {0}", item.task.title)}
+                        disabled={item.task.status === "blocked"}
+                        onClick={() => completeTask(item.task)}
+                      />
+                      <button
+                        type="button"
+                        className="np-ic"
+                        aria-label={t("Start focus: {0}", item.task.title)}
+                        onClick={() => focusOn(item.task)}
+                      >
+                        <Timer />
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      className={cn("np-row", index === 0 && "next")}
+                      key={`reminder-${item.reminder.id}`}
                     >
-                      <Timer />
-                    </button>
-                  </div>
-                ))}
+                      <span className="sm2" style={{ width: 52, flex: "none" }}>
+                        {new Date(item.reminder.at ?? 0).toLocaleTimeString(
+                          dateLocale(),
+                          { hour: "2-digit", minute: "2-digit" },
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        className="grow trunc np-title"
+                        onClick={() => void openInApp("/calendar")}
+                      >
+                        {item.reminder.text}
+                      </button>
+                      <Bell />
+                      <button
+                        type="button"
+                        className="bt p"
+                        style={{ height: 24 }}
+                        aria-label={t("Done: {0}", item.reminder.text)}
+                        onClick={() =>
+                          saveReminders(
+                            reminders.filter(
+                              (reminder) => reminder.id !== item.reminder.id,
+                            ),
+                          )
+                        }
+                      >
+                        {t("Done")}
+                      </button>
+                    </div>
+                  ),
+                )}
                 <div className="row sm2 np-foot">
                   <span>
                     {pickedDay

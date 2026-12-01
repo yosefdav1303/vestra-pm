@@ -1,6 +1,8 @@
 import {
   Archive,
+  Briefcase,
   Clock,
+  Copy,
   CornerDownRight,
   FilePlus2,
   FileText,
@@ -22,6 +24,7 @@ import { toast } from "sonner";
 import { BlockEditor } from "@/renderer/components/app/block-editor";
 import { Pick } from "@/renderer/components/app/pick";
 import { Crumbs, TopActions } from "@/renderer/components/app/topbar";
+import { useProjects } from "@/renderer/hooks/use-projects";
 import {
   useArchiveNote,
   useConvertNoteToTask,
@@ -35,6 +38,7 @@ import { importMarkdown } from "@/renderer/lib/blocks";
 import { setCloseGuard } from "@/renderer/lib/close-guard";
 import { formatRelative } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
+import { writeClipboardText } from "@/renderer/lib/ipc/clipboard";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
 import type { Note } from "@/renderer/lib/ipc/schemas";
 import {
@@ -130,6 +134,7 @@ const SIDE_KEY = "vestra.notes.side";
 
 export function NotesPage() {
   const notes = useNotes();
+  const projects = useProjects();
   const createNote = useCreateNote();
   const updateNote = useUpdateNote();
   const archiveNote = useArchiveNote();
@@ -216,6 +221,10 @@ export function NotesPage() {
   // Tanpa filter, daftar tampil sebagai pohon halaman; dengan filter tampil
   // datar supaya hasil yang induknya tidak cocok tetap terlihat.
   const filtering = term.trim() !== "" || folder !== "all";
+  const projectNames = useMemo(
+    () => new Map((projects.data ?? []).map((project) => [project.id, project.name])),
+    [projects.data],
+  );
   const rows = useMemo(
     () =>
       filtering
@@ -642,6 +651,17 @@ export function NotesPage() {
     setDraft(blankNote(parentId, folderName, projectId));
   };
 
+  const copyPage = async () => {
+    if (!draft) return;
+    const text = `${draft.title.trim()}\n\n${draft.body}`.trim();
+    try {
+      await writeClipboardText(text);
+      toast.success(t("Entire note copied"));
+    } catch {
+      toast.error(t("The note could not be copied"));
+    }
+  };
+
   const archiveCurrent = async () => {
     if (!draft) return;
     // Simpan ketikan terakhir sebelum diarsipkan.
@@ -778,6 +798,11 @@ export function NotesPage() {
                 <span className="grow trunc dim">
                   {note.body.split("\n").find((line) => line.trim()) ?? ""}
                 </span>
+                {note.projectId ? (
+                  <span className="chip sq b">
+                    {projectNames.get(note.projectId) ?? t("Project")}
+                  </span>
+                ) : null}
                 <span className="chip sq">{note.folder || "Inbox"}</span>
                 <span className="note">{formatRelative(note.updatedAt)}</span>
               </button>
@@ -877,6 +902,16 @@ export function NotesPage() {
               onClick={() => changeMeta(draft.parentId, !draft.favorite)}
             >
               <Star className={cn(draft.favorite && "amber fill")} />
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              aria-label={t("Copy entire note")}
+              title={t("Copy the title and all blocks in this note")}
+              onClick={() => void copyPage()}
+            >
+              <Copy />
+              {t("Copy all")}
             </button>
             <button
               type="button"
@@ -1040,6 +1075,17 @@ export function NotesPage() {
                     ))}
                   </Pick>
                 </span>
+              </span>
+            </div>
+            <div className="prop">
+              <span>
+                <Briefcase />
+                Project
+              </span>
+              <span className="mut">
+                {draft.projectId
+                  ? (projectNames.get(draft.projectId) ?? t("Unknown project"))
+                  : t("No project")}
               </span>
             </div>
             <div className="prop">

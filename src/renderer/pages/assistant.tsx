@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArchiveRestore,
   ArrowUp,
   Check,
   Copy,
   FilePlus,
   FileText,
+  ListChecks,
   Plus,
   RefreshCw,
   Settings2,
@@ -21,16 +23,22 @@ import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
 import { formatTokens } from "@/renderer/components/app/ai-usage";
 import { AssistantDiagram } from "@/renderer/components/app/assistant-diagram";
 import { AssistantDocument } from "@/renderer/components/app/assistant-document";
+import { AssistantMarkdown } from "@/renderer/components/app/assistant-markdown";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
 import {
   askConnection,
+  buildChatHistory,
   buildContext,
+  buildWebContext,
   callProvider,
   keywords,
   localAnswer,
+  localWebAnswer,
   providerReady,
+  safeWebText,
+  wantsWebSearch,
 } from "@/renderer/lib/assistant";
 import {
   detectSkill,
@@ -52,12 +60,19 @@ import {
   type AiAnswerMeta,
   type AiChoice,
   aiConnections,
+  aiCustomKey,
   aiUsageKey,
   choiceUsable,
   readAiChoice,
   takeAnswerMeta,
   writeAiChoice,
 } from "@/renderer/lib/ipc/ai";
+import { call, isDesktop } from "@/renderer/lib/ipc/client";
+import {
+  openExternal,
+  type WebResult,
+  webSearch,
+} from "@/renderer/lib/ipc/integrations";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
@@ -69,21 +84,51 @@ type Message = {
   role: "user" | "assistant";
   text: string;
   sources?: SearchHit[];
+  webSources?: WebResult[];
   /** Dokumen hasil skill; diedit di panel kanan dan disimpan bersama chat. */
   doc?: GeneratedDocument;
   diagram?: Diagram;
   /** Model, token, dan lama jawab, bila penyedia melaporkannya. */
   meta?: AiAnswerMeta;
 };
-type Chat = { id: number; title: string; at: number; messages: Message[] };
+type Chat = {
+  id: number;
+  title: string;
+  at: number;
+  messages: Message[];
+  archivedAt?: number;
+};
 type ScopeKey = "work" | "note" | "file";
+type PlanStep = { label: string; state: "pending" | "active" | "done" };
 
 const CHATS_KEY = "vestra-assistant-chats";
+const ARCHIVE_KEY = "vestra-assistant-archived-chats";
+const ACTIVE_KEY = "vestra-assistant-active-chat";
 const SCOPES: Array<[ScopeKey, string, SearchHit["entityType"][]]> = [
   ["work", t("Tasks & projects"), ["task", "project"]],
   ["note", t("Pages"), ["note"]],
   ["file", t("Indexed files"), ["file"]],
 ];
+const WEB_META_WORDS = new Set([
+  "search",
+  "internet",
+  "online",
+  "current",
+  "latest",
+  "today",
+  "sekarang",
+  "terbaru",
+  "harga",
+  "price",
+  "stock",
+  "saham",
+  "crypto",
+  "exchange",
+  "weather",
+  "cuaca",
+  "berita",
+]);
+
 const TYPE_LABEL: Record<SearchHit["entityType"], string> = {
   note: t("Pages"),
   task: "Task",
@@ -100,19 +145,142 @@ const suggestions = [
 
 const CHATS_EVENT = "vestra-chats";
 
-function readChats(): Chat[] {
+type HistorySnapshot = {
+  chats: Chat[];
+  archived: Chat[];
+  activeId: number;
+};
+
+let memoryHistory: HistorySnapshot | null = null;
+let historyWriteQueue: Promise<void> = Promise.resolve();
+let historyWarningShown = false;
+let historyVersion = 0;
+let historyWorkspaceRoot: string | null = null;
+let historyReadOnly = false;
+
+function readLocalChats(key: string): Chat[] {
   try {
-    const value = JSON.parse(localStorage.getItem(CHATS_KEY) ?? "[]");
+    const value = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(value) ? value : [];
   } catch {
     return [];
   }
 }
 
+function localHistorySnapshot(): HistorySnapshot {
+  return {
+    chats: readLocalChats(CHATS_KEY),
+    archived: readLocalChats(ARCHIVE_KEY),
+    activeId: Number(localStorage.getItem(ACTIVE_KEY) ?? 0),
+  };
+}
+
+function readChats(): Chat[] {
+  return memoryHistory?.chats ?? readLocalChats(CHATS_KEY);
+}
+
+function readArchivedChats(): Chat[] {
+  return memoryHistory?.archived ?? readLocalChats(ARCHIVE_KEY);
+}
+
+function activeChatId(): number {
+  return (
+    memoryHistory?.activeId ?? Number(localStorage.getItem(ACTIVE_KEY) ?? 0)
+  );
+}
+
+function parseHistory(text: string | null): HistorySnapshot | null {
+  if (!text) return null;
+  try {
+    const value = JSON.parse(text) as Partial<HistorySnapshot>;
+    if (!Array.isArray(value.chats) || !Array.isArray(value.archived)) {
+      return null;
+    }
+    return {
+      chats: value.chats,
+      archived: value.archived,
+      activeId: Number(value.activeId ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistHistory() {
+  if (!memoryHistory || historyReadOnly) return;
+  const snapshot = { ...memoryHistory };
+  const text = JSON.stringify(snapshot);
+  historyWriteQueue = historyWriteQueue
+    .then(async () => {
+      if (isDesktop()) {
+        if (!historyWorkspaceRoot) return;
+        await call("write_assistant_history", {
+          root: historyWorkspaceRoot,
+          text,
+        });
+        localStorage.removeItem(CHATS_KEY);
+        localStorage.removeItem(ARCHIVE_KEY);
+        localStorage.removeItem(ACTIVE_KEY);
+        return;
+      }
+      localStorage.setItem(CHATS_KEY, JSON.stringify(snapshot.chats));
+      localStorage.setItem(ARCHIVE_KEY, JSON.stringify(snapshot.archived));
+      localStorage.setItem(ACTIVE_KEY, String(snapshot.activeId));
+    })
+    .catch(() => {
+      if (historyWarningShown) return;
+      historyWarningShown = true;
+      toast.error(t("Chat history could not be saved"));
+    });
+}
+
+function writeChats(next: Chat[]) {
+  const current = memoryHistory ?? localHistorySnapshot();
+  memoryHistory = { ...current, chats: next };
+  historyVersion += 1;
+  persistHistory();
+}
+
+function writeArchivedChats(next: Chat[]) {
+  const current = memoryHistory ?? localHistorySnapshot();
+  memoryHistory = { ...current, archived: next };
+  historyVersion += 1;
+  persistHistory();
+}
+
+function writeActiveChat(id: number) {
+  const current = memoryHistory ?? localHistorySnapshot();
+  memoryHistory = { ...current, activeId: id };
+  historyVersion += 1;
+  persistHistory();
+}
+
+function mergeHistory(
+  base: HistorySnapshot,
+  overlay: HistorySnapshot,
+): HistorySnapshot {
+  const mergeChats = (first: Chat[], second: Chat[]) => [
+    ...first,
+    ...second.filter((chat) => !first.some((item) => item.id === chat.id)),
+  ];
+  return {
+    chats: mergeChats(overlay.chats, base.chats),
+    archived: mergeChats(overlay.archived, base.archived),
+    activeId: overlay.activeId || base.activeId,
+  };
+}
+
+function savedActiveChat(): { id: number; messages: Message[] } {
+  const id = activeChatId();
+  const chat = id ? readChats().find((item) => item.id === id) : undefined;
+  return { id: chat?.id ?? Date.now(), messages: chat?.messages ?? [] };
+}
+
 export function AssistantPage() {
   const queryClient = useQueryClient();
   const provider = useProviderSettings();
   const apiKey = useUiStore((state) => state.apiKey);
+  const setApiKey = useUiStore((state) => state.setApiKey);
   const seed = useUiStore((state) => state.assistantSeed);
   const setSeed = useUiStore((state) => state.setAssistantSeed);
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
@@ -121,22 +289,105 @@ export function AssistantPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [chats, setChats] = useState<Chat[]>(readChats);
-  const [chatId, setChatId] = useState<number>(() => Date.now());
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [archivedChats, setArchivedChats] =
+    useState<Chat[]>(readArchivedChats);
+  const [chatId, setChatId] = useState<number>(() => savedActiveChat().id);
+  const [messages, setMessages] = useState<Message[]>(
+    () => savedActiveChat().messages,
+  );
+  const [historyReady, setHistoryReady] = useState(false);
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
+  // Muat riwayat dari workspace dulu; localStorage hanya dipakai untuk
+  // migrasi versi lama karena kuotanya kecil.
+  useEffect(() => {
+    let live = true;
+    const startedVersion = historyVersion;
+    const finish = (snapshot: HistorySnapshot, persist = true) => {
+      if (historyVersion !== startedVersion && memoryHistory) {
+        snapshot = mergeHistory(snapshot, memoryHistory);
+      }
+      memoryHistory = snapshot;
+      if (persist) persistHistory();
+      if (!live) return;
+      setChats(snapshot.chats);
+      setArchivedChats(snapshot.archived);
+      const active = snapshot.chats.find((chat) => chat.id === snapshot.activeId);
+      if (active) {
+        setChatId(active.id);
+        setMessages(active.messages);
+        nextMessageId.current =
+          Math.max(0, ...active.messages.map((message) => message.id)) + 1;
+      }
+      setHistoryReady(true);
+    };
+    const load = async () => {
+      if (memoryHistory) {
+        finish(memoryHistory);
+        return;
+      }
+      if (isDesktop()) {
+        const file = await call<{ root: string; text: string | null }>(
+          "read_assistant_history",
+        );
+        historyWorkspaceRoot = file.root;
+        if (file.text === null) {
+          finish(localHistorySnapshot());
+          return;
+        }
+        const saved = parseHistory(file.text);
+        if (!saved) throw new Error("Invalid assistant history");
+        finish(saved);
+        return;
+      }
+      finish(localHistorySnapshot());
+    };
+    void load().catch(() => {
+      historyReadOnly = true;
+      toast.error(t("Saved chat history could not be loaded"));
+      finish(localHistorySnapshot(), false);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   // Halaman yang sudah ditutup tidak lagi menyimpan state; jawaban yang
   // datang belakangan ditulis langsung ke riwayat.
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    const reload = () => setChats(readChats());
+    const reload = () => {
+      const storedChats = readChats();
+      setChats(storedChats);
+      const stored = storedChats.find((chat) => chat.id === chatIdRef.current);
+      if (
+        stored &&
+        stored.messages.length > messagesRef.current.length &&
+        messagesRef.current.every(
+          (message, index) => stored.messages[index]?.id === message.id,
+        )
+      ) {
+        setMessages(stored.messages);
+        nextMessageId.current =
+          Math.max(0, ...stored.messages.map((message) => message.id)) + 1;
+      }
+    };
     window.addEventListener(CHATS_EVENT, reload);
     return () => {
       mounted.current = false;
       window.removeEventListener(CHATS_EVENT, reload);
     };
   }, []);
+  // Key custom disimpan di credential store; memuatnya di sini membuat
+  // Assistant tetap siap walau pengguna tidak membuka Settings dulu.
+  useEffect(() => {
+    if (apiKey) return;
+    aiCustomKey()
+      .then((key) => {
+        if (key) setApiKey(key);
+      })
+      .catch(() => undefined);
+  }, [apiKey, setApiKey]);
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [scope, setScope] = useState<Record<ScopeKey, boolean>>({
     work: true,
@@ -144,11 +395,16 @@ export function AssistantPage() {
     file: true,
   });
   const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<PlanStep[]>([]);
   const [openDoc, setOpenDoc] = useState<number | null>(null);
   const [skillIndex, setSkillIndex] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const nextMessageId = useRef(1);
+  const nextMessageId = useRef(0);
+  if (nextMessageId.current === 0) {
+    nextMessageId.current =
+      Math.max(0, ...messages.map((message) => message.id)) + 1;
+  }
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
 
@@ -164,7 +420,10 @@ export function AssistantPage() {
   const choice = choiceUsable(stored, connections.data) ? stored : null;
   const ready = choice !== null || providerReady(provider.data ?? null, apiKey);
 
-  const collectHits = async (value: string): Promise<SearchHit[]> => {
+  const collectHits = async (
+    value: string,
+    webIntent = false,
+  ): Promise<SearchHit[]> => {
     const merged = new Map<string, SearchHit>();
     const push = (hits: SearchHit[]) => {
       for (const hit of hits) merged.set(`${hit.entityType}-${hit.id}`, hit);
@@ -172,6 +431,7 @@ export function AssistantPage() {
 
     push(await searchWorkspace(value));
     for (const word of keywords(value)) {
+      if (webIntent && WEB_META_WORDS.has(word)) continue;
       push(await searchWorkspace(word));
     }
 
@@ -183,10 +443,20 @@ export function AssistantPage() {
       .slice(0, 6);
   };
 
-  const ask = async (value: string) => {
+  const ask = async (value: string, baseMessages?: Message[]) => {
     const trimmed = value.trim();
     if (!trimmed || busy) return;
 
+    const history = buildChatHistory(
+      (baseMessages ?? messagesRef.current).map((message) => ({
+        role: message.role,
+        text: message.diagram
+          ? diagramText(message.diagram)
+          : message.doc
+            ? message.doc.body
+            : message.text,
+      })),
+    );
     setSeed("");
     setQuestion("");
     setMessages((current) => [
@@ -219,7 +489,7 @@ export function AssistantPage() {
             }
           : chat,
       );
-      localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+      writeChats(next);
       setChats(next);
       // Halaman Assistant yang dibuka ulang memuat riwayat terbaru.
       window.dispatchEvent(new Event(CHATS_EVENT));
@@ -251,16 +521,61 @@ export function AssistantPage() {
       }
 
       const subject = detected?.rest ?? trimmed;
+      const useWebSearch =
+        detected?.skill !== "paraphrase" && wantsWebSearch(trimmed);
+      const labels = [
+        t("Understand the request and recent chat"),
+        t("Gather workspace evidence"),
+        ...(useWebSearch ? [t("Search the web")] : []),
+        skill?.id === "diagram"
+          ? t("Design the diagram")
+          : skill?.id === "document"
+            ? t("Draft the document")
+            : t("Write the answer"),
+      ];
+      const paintPlan = (active: number, done = false) =>
+        setPlan(
+          labels.map((label, index) => ({
+            label,
+            state: done || index < active ? "done" : index === active ? "active" : "pending",
+          })),
+        );
+      paintPlan(1);
       const hits =
-        detected?.skill === "paraphrase" ? [] : await collectHits(subject);
-      const task = detected
-        ? skillTask(detected.skill, detected.rest, hits)
+        detected?.skill === "paraphrase"
+          ? []
+          : await collectHits(subject, useWebSearch);
+      const webSources = useWebSearch
+        ? (await webSearch(trimmed)).slice(0, 5)
+        : [];
+      const skillRequest = detected
+        ? skillTask(detected.skill, detected.rest, hits, history)
         : undefined;
+      const task =
+        skillRequest && webSources.length > 0
+          ? {
+              ...skillRequest,
+              user: `Web search results:\n${buildWebContext(webSources)}\n\n${skillRequest.user}`,
+            }
+          : skillRequest;
+      const useLocalWeb =
+        !choice && !ready && (webSources.length > 0 || useWebSearch);
+      paintPlan(labels.length - 1);
       const answer = choice
-        ? await askConnection(choice, trimmed, hits, task)
+        ? await askConnection(choice, trimmed, hits, task, webSources, history)
         : provider.data && ready
-          ? await callProvider(provider.data, apiKey, trimmed, hits, task)
-          : localAnswer(trimmed, hits);
+          ? await callProvider(
+              provider.data,
+              apiKey,
+              trimmed,
+              hits,
+              task,
+              webSources,
+              history,
+            )
+          : useLocalWeb
+            ? localWebAnswer(trimmed, webSources)
+            : localAnswer(trimmed, hits);
 
       const doc =
         detected?.skill === "document"
@@ -274,11 +589,13 @@ export function AssistantPage() {
         detected?.skill === "diagram" && !diagram
           ? `${t("The model did not return a diagram. Try again or pick another model.")}\n\n${answer}`
           : answer;
+      paintPlan(labels.length, true);
       const meta = (choice && takeAnswerMeta()) || undefined;
       const id = deliver({
         role: "assistant",
         text,
-        sources: hits,
+        sources: useLocalWeb ? [] : hits,
+        webSources,
         doc,
         diagram,
         meta,
@@ -309,17 +626,21 @@ export function AssistantPage() {
 
   // Percakapan disimpan lokal supaya riwayat tetap ada setelah app ditutup.
   useEffect(() => {
-    if (messages.length === 0) return;
+    if (!historyReady || messages.length === 0) return;
     setChats((current) => {
       const title = messages[0].text.slice(0, 60);
       const next = [
         { id: chatId, title, at: Math.floor(Date.now() / 1000), messages },
         ...current.filter((chat) => chat.id !== chatId),
-      ].slice(0, 30);
-      localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+      ];
+      writeChats(next);
       return next;
     });
-  }, [messages, chatId]);
+  }, [messages, chatId, historyReady]);
+
+  useEffect(() => {
+    if (historyReady) writeActiveChat(chatId);
+  }, [chatId, historyReady]);
 
   useEffect(() => {
     if (params.get("q")) setParams({}, { replace: true });
@@ -339,18 +660,49 @@ export function AssistantPage() {
       Math.max(0, ...chat.messages.map((message) => message.id)) + 1;
   };
   const removeChat = (id: number) => {
+    const doomed = chats.find((chat) => chat.id === id);
     const next = chats.filter((chat) => chat.id !== id);
-    localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+    writeChats(next);
     setChats(next);
+    if (doomed) {
+      const archived = [
+        { ...doomed, archivedAt: Math.floor(Date.now() / 1000) },
+        ...archivedChats.filter((chat) => chat.id !== id),
+      ];
+      writeArchivedChats(archived);
+      setArchivedChats(archived);
+      toast.success(t("Chat moved to archive"));
+    }
     if (id === chatId) newChat();
+  };
+  const restoreChat = (chat: Chat) => {
+    const restored = { ...chat };
+    delete restored.archivedAt;
+    const active = [restored, ...chats.filter((item) => item.id !== chat.id)];
+    const archived = archivedChats.filter((item) => item.id !== chat.id);
+    writeChats(active);
+    writeArchivedChats(archived);
+    setChats(active);
+    setArchivedChats(archived);
+    openChat(restored);
+    toast.success(t("Chat restored"));
   };
   const retry = (message: Message) => {
     const list = messagesRef.current;
     const index = list.findIndex((item) => item.id === message.id);
     const prompt = list[index - 1];
     if (prompt?.role !== "user") return;
-    setMessages(list.slice(0, index - 1));
-    void ask(prompt.text);
+    const next = list.slice(0, index - 1);
+    setMessages(next);
+    void ask(prompt.text, next);
+  };
+  const answerText = (message: Message) => {
+    if (!message.webSources?.length) return message.text;
+    const sources = message.webSources.map(
+      (result, index) =>
+        `${index + 1}. ${safeWebText(result.title)} — [${t("Open source")}](<${result.url}>)`,
+    );
+    return `${message.text}\n\n${t("Answer sources")}:\n${sources.join("\n")}`;
   };
   const saveAsPage = async (message: Message) => {
     const list = messagesRef.current;
@@ -366,7 +718,7 @@ export function AssistantPage() {
         ? diagramText(message.diagram)
         : message.doc
           ? message.doc.body
-          : message.text,
+          : answerText(message),
       parentId: null,
     });
     navigate(`/notes?note=${created.id}`);
@@ -390,6 +742,7 @@ export function AssistantPage() {
     .reverse()
     .find((message) => message.role === "assistant");
   const sources = lastAnswer?.sources ?? [];
+  const webSources = lastAnswer?.webSources ?? [];
   const title = messages[0]?.text.slice(0, 40) ?? t("New chat");
   const docMessage =
     messages.find(
@@ -415,6 +768,10 @@ export function AssistantPage() {
     setSkillIndex(0);
     input.current?.focus();
   };
+
+  if (!historyReady) {
+    return <div className="pad mut">{t("Loading…")}</div>;
+  }
 
   return (
     <div className={cn("asst", docMessage && "with-doc")}>
@@ -454,7 +811,7 @@ export function AssistantPage() {
                 <button
                   type="button"
                   className="del"
-                  aria-label={t("Delete chat {0}", chat.title)}
+                  aria-label={t("Archive chat {0}", chat.title)}
                   onClick={() => removeChat(chat.id)}
                 >
                   <Trash2 />
@@ -463,6 +820,27 @@ export function AssistantPage() {
             ))}
           </div>
         ))}
+        {archivedChats.length > 0 ? (
+          <div>
+            <div className="eyebrow" style={{ padding: "12px 8px 6px" }}>
+              {t("Archived chats")}
+            </div>
+            {archivedChats.map((chat) => (
+              <div key={chat.id} className="ni asst-chat">
+                <span className="trunc grow mut">{chat.title}</span>
+                <button
+                  type="button"
+                  className="del"
+                  aria-label={t("Restore chat {0}", chat.title)}
+                  title={t("Restore chat")}
+                  onClick={() => restoreChat(chat)}
+                >
+                  <ArchiveRestore />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       <div className="col" style={{ minWidth: 0, minHeight: 0 }}>
@@ -539,8 +917,32 @@ export function AssistantPage() {
                         </span>
                       </button>
                     ) : (
-                      <p>{message.text}</p>
+                      <AssistantMarkdown text={message.text} />
                     )}
+                    {message.webSources?.length ? (
+                      <div className="row asst-links">
+                        {message.webSources.map((result, index) => (
+                          <button
+                            key={`${message.id}-${result.url}`}
+                            type="button"
+                            className="chip sq asst-link"
+                            title={result.url}
+                            onClick={() => void openExternal(result.url)}
+                          >
+                            {index + 1} · {(() => {
+                              try {
+                                return new URL(result.url).hostname.replace(
+                                  /^www\./,
+                                  "",
+                                );
+                              } catch {
+                                return t("Web");
+                              }
+                            })()}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                     {message.meta ? (
                       <p className="note asst-meta">
                         {[
@@ -592,7 +994,7 @@ export function AssistantPage() {
                               ? `# ${message.diagram.title}\n\n${diagramText(message.diagram)}`
                               : message.doc
                                 ? `# ${message.doc.title}\n\n${message.doc.body}`
-                                : message.text,
+                                : answerText(message),
                           );
                           toast.success(t("Answer copied"));
                         }}
@@ -723,10 +1125,10 @@ export function AssistantPage() {
           <p className="note" style={{ textAlign: "center", marginTop: 8 }}>
             {ready
               ? t(
-                  "Only the selected source snippets are sent to the provider. Everything else stays on this device.",
+                  "Only the selected source snippets are sent to the provider. Web search only runs when you ask for it.",
                 )
               : t(
-                  "Without a provider, answers come from local search. No data leaves this device.",
+                  "Without a provider, answers come from local search. Web search only runs when you ask for it.",
                 )}
           </p>
         </div>
@@ -750,13 +1152,58 @@ export function AssistantPage() {
         />
       ) : null}
       <aside className={cn("col asst-side", docMessage && "hidden")}>
+        <div className="eyebrow row">
+          <ListChecks />
+          {t("AI plan")}
+        </div>
+        <div className="col" style={{ gap: 7, margin: "10px 0 18px" }}>
+          {plan.length === 0 ? (
+            <p className="note">
+              {t("Ask something and the assistant's working plan appears here.")}
+            </p>
+          ) : (
+            plan.map((step) => (
+              <div key={step.label} className="row" style={{ gap: 8 }}>
+                <span className={cn("cb", step.state === "done" && "done")}>
+                  {step.state === "done" ? <Check /> : null}
+                </span>
+                <span
+                  className={cn(
+                    "note",
+                    step.state === "active" && "asst-plan-active",
+                    step.state === "pending" && "mut",
+                  )}
+                >
+                  {step.label}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
         <div className="eyebrow">
-          {t("Answer sources ·")} {sources.length}
+          {t("Answer sources ·")} {sources.length + webSources.length}
         </div>
         <div className="col" style={{ gap: 8, marginTop: 10 }}>
-          {sources.length === 0 ? (
+          {sources.length === 0 && webSources.length === 0 ? (
             <p className="note">{t("Sources show up after an answer.")}</p>
           ) : null}
+          {webSources.map((result, index) => (
+            <button
+              key={result.url}
+              type="button"
+              className="card asst-src"
+              onClick={() => void openExternal(result.url)}
+            >
+              <div className="row">
+                <span className="chip sq">{index + 1}</span>
+                <b className="trunc">{result.title}</b>
+              </div>
+              <p className="note" style={{ marginTop: 4 }}>
+                {t("Web")}
+                {result.snippet ? ` · ${result.snippet.slice(0, 90)}` : ""}
+              </p>
+            </button>
+          ))}
           {sources.map((hit, index) => (
             <button
               key={`${hit.entityType}-${hit.id}`}
@@ -775,7 +1222,7 @@ export function AssistantPage() {
               }
             >
               <div className="row">
-                <span className="chip sq">{index + 1}</span>
+                <span className="chip sq">{webSources.length + index + 1}</span>
                 <b className="trunc">{hit.title}</b>
               </div>
               <p className="note" style={{ marginTop: 4 }}>

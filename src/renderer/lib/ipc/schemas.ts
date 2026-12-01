@@ -97,6 +97,7 @@ export const projectSchema = z
     name: z.string(),
     description: z.string(),
     status: z.string(),
+    color: z.string().default(""),
     updated_at: int,
   })
   .transform(({ updated_at, ...rest }) => ({ ...rest, updatedAt: updated_at }));

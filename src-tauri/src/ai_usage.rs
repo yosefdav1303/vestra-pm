@@ -68,7 +68,7 @@ fn codex(root: &Path) -> AiUsage {
         program,
         args: vec!["app-server"],
     };
-    let Ok(mut client) = Client::start(&agent, root) else {
+    let Ok(mut client) = Client::start(&agent, root, "chatgpt") else {
         return AiUsage::state("unavailable", "Codex usage is not available");
     };
     let wait = Duration::from_secs(20);

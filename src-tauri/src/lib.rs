@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,7 +22,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -90,6 +90,7 @@ pub struct Project {
     pub name: String,
     pub description: String,
     pub status: String,
+    pub color: String,
     pub updated_at: i64,
 }
 
@@ -350,6 +351,17 @@ pub(crate) fn relocate_workspace(
         }
         for folder in ["Notes", "Projects", "Files", "Exports"] {
             copy_dir_missing(&source_root.join(folder), &destination.join(folder))?;
+        }
+        for name in [
+            "assistant-history.json",
+            "assistant-history.json.bak",
+            "assistant-history.json.tmp",
+        ] {
+            let source_file = source_root.join(".vestra").join(name);
+            if source_file.is_file() {
+                fs::copy(&source_file, destination.join(".vestra").join(name))
+                    .map_err(|error| error.to_string())?;
+            }
         }
         // Pindah hanya dianggap berhasil kalau salinannya sehat dan lengkap.
         let check = open_database(&target_db)?;
@@ -631,6 +643,21 @@ fn open_database(path: &Path) -> Result<Connection, String> {
             // Task punya tanggal mulai selain tenggat.
             transaction
                 .execute_batch("ALTER TABLE tasks ADD COLUMN start_date INTEGER;")
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 11 {
+            // Project punya warna sendiri; yang lama diisi dari palet sesuai urutan id.
+            transaction
+                .execute_batch(
+                    "ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '';
+                     UPDATE projects SET color = CASE (id % 5)
+                         WHEN 0 THEN '#5b9dff'
+                         WHEN 1 THEN '#ef6b6b'
+                         WHEN 2 THEN '#5fd08f'
+                         WHEN 3 THEN '#e5b454'
+                         ELSE '#b48cff'
+                     END;",
+                )
                 .map_err(|error| error.to_string())?;
         }
         if version < 10 {
@@ -1219,6 +1246,138 @@ fn open_workspace_folder<R: Runtime>(app: AppHandle<R>, folder: String) -> Resul
     fs::create_dir_all(&target).map_err(|error| error.to_string())?;
     open_in_os(&target)?;
     Ok(target.display().to_string())
+}
+
+fn assistant_history_path(root: &Path) -> PathBuf {
+    root.join(".vestra").join("assistant-history.json")
+}
+
+fn assistant_history_temp_path(path: &Path) -> PathBuf {
+    path.with_extension("json.tmp")
+}
+
+fn assistant_history_backup_path(path: &Path) -> PathBuf {
+    path.with_extension("json.bak")
+}
+
+fn assistant_history_write_path(path: &Path) -> PathBuf {
+    path.with_extension("json.write")
+}
+
+fn valid_assistant_history(text: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    value["chats"].is_array() && value["archived"].is_array()
+}
+
+fn read_assistant_history_candidate(path: &Path) -> Result<Option<(PathBuf, String)>, String> {
+    let mut saw_invalid = false;
+    for candidate in [
+        path.to_path_buf(),
+        assistant_history_temp_path(path),
+        assistant_history_backup_path(path),
+    ] {
+        match fs::read_to_string(&candidate) {
+            Ok(text) if valid_assistant_history(&text) => {
+                return Ok(Some((candidate, text)));
+            }
+            Ok(_) => saw_invalid = true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                saw_invalid = true;
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    if saw_invalid {
+        return Err("Saved assistant history is corrupted".to_string());
+    }
+    Ok(None)
+}
+
+fn read_assistant_history_file(path: &Path) -> Result<Option<String>, String> {
+    Ok(read_assistant_history_candidate(path)?.map(|(_, text)| text))
+}
+
+#[derive(Debug, Serialize)]
+struct AssistantHistoryFile {
+    root: String,
+    text: Option<String>,
+}
+
+/// Riwayat chat Assistant disimpan di workspace, bukan localStorage webview
+/// yang kuotanya kecil. Formatnya JSON agar migrasi dari versi lama mudah.
+#[tauri::command]
+async fn read_assistant_history<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<AssistantHistoryFile, String> {
+    let root = workspace_root(&app)?;
+    let text = read_assistant_history_file(&assistant_history_path(&root))?;
+    Ok(AssistantHistoryFile {
+        root: root.display().to_string(),
+        text,
+    })
+}
+
+#[tauri::command]
+async fn write_assistant_history<R: Runtime>(
+    app: AppHandle<R>,
+    root: String,
+    text: String,
+) -> Result<(), String> {
+    let current = workspace_root(&app)?;
+    if current != Path::new(&root) {
+        return Err("The workspace changed before this chat history could be saved".to_string());
+    }
+    let path = assistant_history_path(&current);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    // Pertahankan snapshot valid terakhir. File sumber tidak pernah diubah
+    // in-place setelah ini: data baru ditulis lewat file `.write` terpisah.
+    let backup = assistant_history_backup_path(&path);
+    if let Some((source, _)) = read_assistant_history_candidate(&path)? {
+        if source != backup {
+            if backup.exists() {
+                fs::remove_file(&backup).map_err(|error| error.to_string())?;
+            }
+            if fs::hard_link(&source, &backup).is_err() {
+                fs::copy(&source, &backup).map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    // Tulis file lengkap ke `.write`, lalu rename bertahap. File staging lama
+    // tidak pernah dipotong in-place, jadi hard link backup tetap menunjuk ke
+    // snapshot lama yang valid sampai primary baru selesai.
+    let writing = assistant_history_write_path(&path);
+    {
+        let mut file = fs::File::create(&writing).map_err(|error| error.to_string())?;
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|error| error.to_string())?;
+    }
+    let temp = assistant_history_temp_path(&path);
+    let replace = |source: &Path, target: &Path| -> Result<(), String> {
+        if fs::rename(source, target).is_ok() {
+            return Ok(());
+        }
+        if target.exists() {
+            fs::remove_file(target).map_err(|error| error.to_string())?;
+        }
+        fs::rename(source, target).map_err(|error| error.to_string())
+    };
+    replace(&writing, &temp)?;
+    replace(&temp, &path)?;
+    // Setelah primary aman, perbarui backup. Hard link dipakai bila tersedia;
+    // filesystem seperti exFAT jatuh ke salinan biasa.
+    if backup.exists() {
+        let _ = fs::remove_file(&backup);
+    }
+    if fs::hard_link(&path, &backup).is_err() {
+        let _ = fs::copy(&path, &backup);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1976,7 +2135,7 @@ fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String>
 fn list_projects<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Project>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
-        .prepare("SELECT id, name, description, status, updated_at FROM projects ORDER BY updated_at DESC, id DESC")
+        .prepare("SELECT id, name, description, status, color, updated_at FROM projects ORDER BY updated_at DESC, id DESC")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| {
@@ -1985,7 +2144,8 @@ fn list_projects<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Project>, String> 
                 name: row.get(1)?,
                 description: row.get(2)?,
                 status: row.get(3)?,
-                updated_at: row.get(4)?,
+                color: row.get(4)?,
+                updated_at: row.get(5)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -1998,6 +2158,7 @@ fn create_project<R: Runtime>(
     app: AppHandle<R>,
     name: String,
     description: String,
+    color: Option<String>,
 ) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -2006,10 +2167,20 @@ fn create_project<R: Runtime>(
     let description = description.trim().to_string();
     let updated_at = now_unix();
     let (_, connection) = open_workspace_database(&app)?;
+    // Warna bawaan bergiliran dari palet supaya tiap project beda sejak awal.
+    let color = color
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| {
+            const PALETTE: [&str; 5] = ["#5b9dff", "#ef6b6b", "#5fd08f", "#e5b454", "#b48cff"];
+            let count: i64 = connection
+                .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
+                .unwrap_or(0);
+            PALETTE[(count as usize) % PALETTE.len()].to_string()
+        });
     connection
         .execute(
-            "INSERT INTO projects(name, description, status, created_at, updated_at) VALUES (?1, ?2, 'active', ?3, ?3)",
-            params![name, description, updated_at],
+            "INSERT INTO projects(name, description, status, color, created_at, updated_at) VALUES (?1, ?2, 'active', ?3, ?4, ?4)",
+            params![name, description, color, updated_at],
         )
         .map_err(|error| error.to_string())?;
     Ok(Project {
@@ -2017,6 +2188,7 @@ fn create_project<R: Runtime>(
         name,
         description,
         status: "active".to_string(),
+        color,
         updated_at,
     })
 }
@@ -2027,6 +2199,7 @@ fn update_project<R: Runtime>(
     project_id: i64,
     name: String,
     description: String,
+    color: Option<String>,
 ) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -2036,8 +2209,8 @@ fn update_project<R: Runtime>(
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
         .execute(
-            "UPDATE projects SET name = ?1, description = ?2, updated_at = ?3 WHERE id = ?4",
-            params![name, description, now_unix(), project_id],
+            "UPDATE projects SET name = ?1, description = ?2, color = COALESCE(?3, color), updated_at = ?4 WHERE id = ?5",
+            params![name, description, color, now_unix(), project_id],
         )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
@@ -2045,7 +2218,7 @@ fn update_project<R: Runtime>(
     }
     connection
         .query_row(
-            "SELECT id, name, description, status, updated_at FROM projects WHERE id = ?1",
+            "SELECT id, name, description, status, color, updated_at FROM projects WHERE id = ?1",
             params![project_id],
             |row| {
                 Ok(Project {
@@ -2053,7 +2226,8 @@ fn update_project<R: Runtime>(
                     name: row.get(1)?,
                     description: row.get(2)?,
                     status: row.get(3)?,
-                    updated_at: row.get(4)?,
+                    color: row.get(4)?,
+                    updated_at: row.get(5)?,
                 })
             },
         )
@@ -2096,7 +2270,7 @@ fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Pro
     }
     connection
         .query_row(
-            "SELECT id, name, description, status, updated_at FROM projects WHERE id = ?1",
+            "SELECT id, name, description, status, color, updated_at FROM projects WHERE id = ?1",
             params![project_id],
             |row| {
                 Ok(Project {
@@ -2104,7 +2278,8 @@ fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Pro
                     name: row.get(1)?,
                     description: row.get(2)?,
                     status: row.get(3)?,
-                    updated_at: row.get(4)?,
+                    color: row.get(4)?,
+                    updated_at: row.get(5)?,
                 })
             },
         )
@@ -2250,6 +2425,13 @@ fn set_task_status<R: Runtime>(
         "todo" | "in_progress" | "blocked" | "done" | "cancelled"
     ) {
         return Err("Unsupported task status".to_string());
+    }
+    // Status yang sama bukan transisi: tanpa penjaga ini completed_at
+    // task yang sudah done tertimpa seolah-olah selesai hari ini.
+    if current_status == next_status {
+        return connection
+            .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
+            .map_err(|error| error.to_string());
     }
     let updated_at = now_unix();
     let completed_at = if next_status == "done" {
@@ -2727,6 +2909,30 @@ fn import_file_bytes<R: Runtime>(
     )
 }
 
+/// Menulis teks ke clipboard OS. WebView2/Windows kadang menolak
+/// `navigator.clipboard` untuk window desktop, jadi copy-note memakai backend.
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    // X11/Wayland mengosongkan clipboard saat ownership dilepas. Proses Vestra
+    // memang tetap hidup, tetapi object Clipboard yang drop tetap melepas
+    // ownership; thread ini menunggu sampai user menyalin hal lain.
+    #[cfg(target_os = "linux")]
+    {
+        std::thread::spawn(move || {
+            use arboard::SetExtLinux;
+            if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                let _ = clipboard.set().wait().text(text);
+            }
+        });
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+        clipboard.set_text(text).map_err(|error| error.to_string())
+    }
+}
+
 /// Gambar di clipboard sistem sebagai PNG. WebView tidak selalu menyerahkan
 /// gambar lewat event paste (WebKitGTK tidak), jadi ini jalur cadangannya.
 fn clipboard_png() -> Result<Option<Vec<u8>>, String> {
@@ -2981,6 +3187,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         register_file_asset,
         import_file_bytes,
         import_clipboard_image,
+        copy_text,
         add_files,
         add_paths,
         add_folder,
@@ -2993,6 +3200,8 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         open_file_asset,
         reveal_file_asset,
         open_workspace_folder,
+        read_assistant_history,
+        write_assistant_history,
         export_workspace_backup,
         docx::export_docx,
         docx::export_image,
@@ -3003,10 +3212,15 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         ai::ai_connections,
         ai::ai_save_key,
         ai::ai_delete_key,
+        ai::ai_custom_save_key,
+        ai::ai_custom_key,
+        ai::ai_custom_delete_key,
         ai::ai_ask,
         ai::ai_install,
         ai::ai_login,
         ai::ai_cancel_login,
+        ai::ai_finish_sign_in,
+        ai::ai_sign_in_waiting,
         ai::ai_status,
         ai::ai_usage,
         get_provider_settings,
@@ -3020,6 +3234,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         autostart::get_autostart,
         autostart::set_autostart,
         show_main_window,
+        ensure_notch_window,
         updater::check_update,
         updater::download_update,
         updater::launch_update,
@@ -3047,6 +3262,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // Jendela utama yang tidak sedang dipakai melepas memorinya.
         .on_window_event(|window, event| {
+            if window.label() == "notch" {
+                // X di taskbar/window manager tidak boleh menghancurkan Notch:
+                // window ini singleton dan dibuat ulang hanya saat app restart.
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
@@ -3154,9 +3378,6 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
     window
         .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|error| error.to_string())?;
-    // Notch yang sedang kecil (pil) tidak butuh memori penuh.
-    // Batasnya di atas pil terbesar (ukuran Notch 140%).
-    set_memory_low(&window, height <= 72.0);
     if let Some(monitor) = window
         .current_monitor()
         .map_err(|error| error.to_string())?
@@ -3171,6 +3392,12 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// Memastikan Notch ada lagi walau window manager sempat menghancurkannya.
+#[tauri::command]
+async fn ensure_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    create_notch_window(&app).map_err(|error| error.to_string())
 }
 
 /// Meminta WebView2 menekan pemakaian memori saat jendelanya sedang tidak
@@ -3201,7 +3428,7 @@ fn set_memory_low<R: Runtime>(window: &tauri::WebviewWindow<R>, low: bool) {
 #[cfg(not(windows))]
 fn set_memory_low<R: Runtime>(_window: &tauri::WebviewWindow<R>, _low: bool) {}
 
-fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
+fn create_notch_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     use tauri::{PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
     if app.get_webview_window("notch").is_some() {
@@ -3222,6 +3449,7 @@ fn create_notch_window(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .visible(true)
         .build()?;
+    let _ = window.set_skip_taskbar(true);
 
     window.center()?;
     if let Some(monitor) = window.current_monitor()? {

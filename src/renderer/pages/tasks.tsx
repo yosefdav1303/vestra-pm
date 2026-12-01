@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleDot,
+  FileSpreadsheet,
   Flag,
   Gauge,
   Hash,
@@ -41,7 +42,9 @@ import {
   PRIORITY_RANK,
   STATUS_LABEL,
 } from "@/renderer/lib/task-utils";
+import { exportTasksToExcel } from "@/renderer/lib/task-export";
 import { cn } from "@/renderer/lib/utils";
+import { toast } from "sonner";
 
 type SortKey = "due" | "priority" | "updated" | "title";
 type StatusFilter = "open" | "all" | "done";
@@ -248,6 +251,15 @@ export function TasksPage() {
     setSelected(new Set());
   };
 
+  const exportExcel = () => {
+    try {
+      const filename = exportTasksToExcel(rows, projectName, sprintName);
+      toast.success(t("Tasks exported to {0}", filename));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const openTask = (tasks.data ?? []).find((task) => task.id === openId);
 
   return (
@@ -267,6 +279,15 @@ export function TasksPage() {
         </div>
         <div className="row" style={{ marginTop: 10 }}>
           <span className="sp row">
+            <button
+              type="button"
+              className="btn sm"
+              disabled={rows.length === 0}
+              onClick={exportExcel}
+            >
+              <FileSpreadsheet />
+              {t("Export Excel")}
+            </button>
             <button
               type="button"
               className="btn sm"
