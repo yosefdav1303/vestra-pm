@@ -32,6 +32,10 @@ function code(task: Task): string {
   return task.requirement || `TSK-${String(task.id).padStart(3, "0")}`;
 }
 
+// Drag yang sedang berjalan di level modul: tiap TaskBoard punya state
+// sendiri, jadi drop di swimlane lain hanya bisa membaca payload ini.
+let activeDrag: { id: number; status: TaskStatus } | null = null;
+
 // Panah memindahkan ke kolom terdekat di arah itu yang transisinya valid;
 // kolom yang tidak valid dilompati (mis. done hanya bisa kembali ke todo).
 function moveTarget(status: TaskStatus, direction: 1 | -1): TaskStatus | null {
@@ -51,13 +55,11 @@ function Card({
   task,
   project,
   onOpen,
-  onDragStart,
   onDragEnd,
 }: {
   task: Task;
   project: CardProject | undefined;
   onOpen: (id: number) => void;
-  onDragStart: (task: Task) => void;
   onDragEnd: () => void;
 }) {
   const setStatus = useSetTaskStatus();
@@ -81,9 +83,12 @@ function Card({
         // WebKitGTK membatalkan drag yang tidak membawa data.
         event.dataTransfer.setData("text/plain", String(task.id));
         event.dataTransfer.effectAllowed = "move";
-        onDragStart(task);
+        activeDrag = { id: task.id, status: task.status };
       }}
-      onDragEnd={onDragEnd}
+      onDragEnd={() => {
+        activeDrag = null;
+        onDragEnd();
+      }}
       onClick={() => onOpen(task.id)}
       onKeyDown={(event) => {
         if (event.key === "Enter") {
@@ -200,20 +205,18 @@ export function TaskBoard({
   adding,
 }: BoardProps) {
   const setStatus = useSetTaskStatus();
-  const [dragging, setDragging] = useState<Task | null>(null);
   const [over, setOver] = useState<TaskStatus | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
 
   const drop = (status: TaskStatus) => {
     setOver(null);
     if (
-      dragging &&
-      dragging.status !== status &&
-      ALLOWED_STATUS[dragging.status].includes(status)
+      activeDrag &&
+      activeDrag.status !== status &&
+      ALLOWED_STATUS[activeDrag.status].includes(status)
     ) {
-      setStatus.mutate({ id: dragging.id, nextStatus: status });
+      setStatus.mutate({ id: activeDrag.id, nextStatus: status });
     }
-    setDragging(null);
   };
 
   return (
@@ -221,9 +224,9 @@ export function TaskBoard({
       {BOARD_COLUMNS.map((status) => {
         const list = items.filter((task) => task.status === status);
         const denied =
-          dragging !== null &&
-          dragging.status !== status &&
-          !ALLOWED_STATUS[dragging.status].includes(status);
+          activeDrag !== null &&
+          activeDrag.status !== status &&
+          !ALLOWED_STATUS[activeDrag.status].includes(status);
         return (
           // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah target drop
           <div
@@ -258,11 +261,7 @@ export function TaskBoard({
                   task={task}
                   project={projectOf?.(task)}
                   onOpen={onOpen}
-                  onDragStart={setDragging}
-                  onDragEnd={() => {
-                    setDragging(null);
-                    setOver(null);
-                  }}
+                  onDragEnd={() => setOver(null)}
                 />
               ),
             )}
