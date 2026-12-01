@@ -4247,8 +4247,17 @@ html.win-frameless.win-max #root {
   row-gap: 6px;
   min-width: 0;
 }
+.asst-usage {
+  /* Rincian menempel pada kotak tanya, jadi tidak keluar dari kolom chat. */
+  position: static;
+  min-width: 0;
+  max-width: 100%;
+}
+.asst-input form {
+  position: relative;
+}
 .asst-usage > .btn {
-  max-width: 220px;
+  max-width: min(220px, 100%);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -4257,5 +4266,9 @@ html.win-frameless.win-max #root {
   flex: none;
 }
 .asst-usage-pop {
-  max-width: calc(100vw - 40px);
+  left: auto;
+  right: 0;
+  width: min(300px, 100%);
+  /* Lapisan dasar tak tembus pandang di bawah warna kartu. */
+  background: linear-gradient(var(--card), var(--card)), var(--bg);
 }
