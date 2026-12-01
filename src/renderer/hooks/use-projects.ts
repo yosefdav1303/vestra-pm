@@ -22,10 +22,12 @@ export function useCreateProject() {
     mutationFn: ({
       name,
       description,
+      color,
     }: {
       name: string;
       description: string;
-    }) => createProject(name, description),
+      color?: string;
+    }) => createProject(name, description, color),
     onSuccess: (project) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects });
       toast.success(t('Project "{0}" created', project.name));
@@ -42,7 +44,7 @@ export function useUpdateProject() {
       input,
     }: {
       id: number;
-      input: { name: string; description: string };
+      input: { name: string; description: string; color?: string };
     }) => updateProject(id, input),
     onSuccess: (project) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects });

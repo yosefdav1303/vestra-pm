@@ -4402,3 +4402,120 @@ html.win-frameless.win-max #root {
   font-size: 12.5px;
   color: var(--dim);
 }
+
+/* Pita project di atas board: chip berwarna untuk pindah project sekali klik. */
+.ribbon-scroll {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+.pt2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color: var(--dim);
+  background: transparent;
+  white-space: nowrap;
+  cursor: default;
+}
+.pt2 small {
+  font-size: 11px;
+  color: var(--dim);
+}
+.pt2 svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.pt2.on {
+  color: var(--fg);
+  background: var(--hover);
+  border-color: var(--bd2);
+}
+.pdot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex: none;
+}
+/* Pegangan seret di kartu board. */
+.kcard-grip {
+  width: 14px;
+  height: 14px;
+  color: var(--dim);
+  opacity: 0.7;
+  flex: none;
+}
+.kcard:focus-visible .kcard-grip,
+.kcard:hover .kcard-grip {
+  opacity: 1;
+}
+.kcard-proj {
+  gap: 6px;
+  font-size: 11px;
+  margin-top: -4px;
+}
+/* Input tetap di dasar tiap kolom board. */
+.kadd {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+}
+.kadd .inp {
+  flex: 1;
+  height: 32px;
+  font-size: 12.5px;
+}
+.kadd .btn {
+  height: 32px;
+  padding: 0 8px;
+}
+.kadd .btn svg {
+  width: 14px;
+  height: 14px;
+}
+/* Strip warna project di atas panel detail task. */
+.sheet-strip {
+  height: 4px;
+  border-radius: 2px;
+  margin-bottom: 10px;
+}
+/* Pilihan project berwarna di detail task. */
+.proj-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.proj-pick-item .n {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--dim);
+}
+.proj-pick-empty {
+  border-top: 1px solid var(--bd);
+}
+
+/* Pilihan warna project di halaman project. */
+.pcolor {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  flex: none;
+  cursor: default;
+}
+.proj-acts {
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.proj-acts .btn svg {
+  width: 12px;
+  height: 12px;
+}

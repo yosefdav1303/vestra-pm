@@ -61,6 +61,11 @@ export const ID: Record<string, string> = {
   "What needs to move forward?": "Apa yang perlu maju?",
   Priority: "Prioritas",
   "No project": "Tanpa project",
+  "Add a task, press Enter…": "Tulis task, lalu Enter…",
+  "Drop tasks here": "Seret task ke sini",
+  "Move to": "Pindah ke",
+  "Not a valid move from {0}": "Tidak bisa pindah dari {0}",
+  "Project color {0}": "Warna project {0}",
   "No sprint": "Tanpa sprint",
   Description: "Deskripsi",
   "Definition of done, sources, or notes…":

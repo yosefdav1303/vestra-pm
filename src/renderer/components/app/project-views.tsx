@@ -1,113 +1,49 @@
-import { useState } from "react";
-import { Due, PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
-import { useSetTaskStatus } from "@/renderer/hooks/use-tasks";
+import { TaskBoard } from "@/renderer/components/app/task-board";
+import { useCreateTask, useSetTaskStatus } from "@/renderer/hooks/use-tasks";
 import { t } from "@/renderer/lib/i18n";
-import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
+import type { Task } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
-import { ALLOWED_STATUS, STATUS_LABEL } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
-
-const COLUMNS: TaskStatus[] = ["todo", "in_progress", "blocked", "done"];
-
-function code(task: Task): string {
-  return task.requirement || `TSK-${String(task.id).padStart(3, "0")}`;
-}
 
 type Props = { items: Task[]; onOpen: (id: number) => void };
 
-/** Board satu project: task per status, seret kartu untuk mengubah status. */
-export function ProjectBoard({ items, onOpen }: Props) {
+/** Board satu project: kolom dengan input tetap, seret atau panah untuk memindah. */
+export function ProjectBoard({
+  items,
+  onOpen,
+  projectId,
+}: Props & { projectId: number | null }) {
+  const createTask = useCreateTask();
   const setStatus = useSetTaskStatus();
-  const [dragging, setDragging] = useState<Task | null>(null);
-  const [over, setOver] = useState<TaskStatus | null>(null);
-
-  const drop = (status: TaskStatus) => {
-    setOver(null);
-    if (
-      dragging &&
-      dragging.status !== status &&
-      ALLOWED_STATUS[dragging.status].includes(status)
-    ) {
-      setStatus.mutate({ id: dragging.id, nextStatus: status });
-    }
-    setDragging(null);
-  };
-
   return (
-    <div className="board pw-board">
-      {COLUMNS.map((status) => {
-        const list = items.filter((task) => task.status === status);
-        const denied =
-          dragging !== null &&
-          dragging.status !== status &&
-          !ALLOWED_STATUS[dragging.status].includes(status);
-        return (
-          // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah target drop
-          <div
-            key={status}
-            className={cn(
-              "kcol",
-              over === status && (denied ? "deny" : "over"),
-            )}
-            onDragOver={(event) => {
-              event.preventDefault();
-              setOver(status);
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              drop(status);
-            }}
-          >
-            <div className="row" style={{ padding: "2px 2px 4px" }}>
-              <i className={cn("dot", STATUS_TONE[status])} />
-              <b>{STATUS_LABEL[status]}</b>
-              <span className="dim">{list.length}</span>
-            </div>
-            {list.map((task) => (
-              // biome-ignore lint/a11y/useSemanticElements: kartu draggable berisi teks multi-baris
-              <div
-                key={task.id}
-                role="button"
-                tabIndex={0}
-                draggable
-                className="kcard"
-                style={task.status === "done" ? { opacity: 0.6 } : undefined}
-                onDragStart={(event) => {
-                  // WebKitGTK membatalkan drag yang tidak membawa data.
-                  event.dataTransfer.setData("text/plain", String(task.id));
-                  event.dataTransfer.effectAllowed = "move";
-                  setDragging(task);
-                }}
-                onDragEnd={() => {
-                  setDragging(null);
-                  setOver(null);
-                }}
-                onClick={() => onOpen(task.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") onOpen(task.id);
-                }}
-              >
-                <div className="row">
-                  <span className="id">{code(task)}</span>
-                  <span className={cn("sp chip", PRIORITY_CHIP[task.priority])}>
-                    {task.priority}
-                  </span>
-                </div>
-                <p>{task.title}</p>
-                <Due task={task} />
-              </div>
-            ))}
-            {list.length === 0 ? (
-              <span className="note">{t("No tasks here.")}</span>
-            ) : null}
-          </div>
-        );
-      })}
+    <div className="pw-board">
+      <TaskBoard
+        items={items}
+        onOpen={onOpen}
+        adding={createTask.isPending}
+        onAdd={(status, text) => {
+          createTask.mutate(
+            {
+              title: text,
+              description: "",
+              priority: "medium",
+              projectId,
+              sprintId: null,
+            },
+            {
+              onSuccess: (task) => {
+                if (status !== "todo") {
+                  setStatus.mutate({ id: task.id, nextStatus: status });
+                }
+              },
+            },
+          );
+        }}
+      />
     </div>
   );
 }
 
-/** Timeline satu project: tiap task sebagai batang dari tanggal mulai ke tenggat. */
 export function ProjectTimeline({ items, onOpen }: Props) {
   const today = dayStart();
   const dated = items

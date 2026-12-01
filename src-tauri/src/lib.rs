@@ -22,7 +22,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -90,6 +90,7 @@ pub struct Project {
     pub name: String,
     pub description: String,
     pub status: String,
+    pub color: String,
     pub updated_at: i64,
 }
 
@@ -631,6 +632,21 @@ fn open_database(path: &Path) -> Result<Connection, String> {
             // Task punya tanggal mulai selain tenggat.
             transaction
                 .execute_batch("ALTER TABLE tasks ADD COLUMN start_date INTEGER;")
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 11 {
+            // Project punya warna sendiri; yang lama diisi dari palet sesuai urutan id.
+            transaction
+                .execute_batch(
+                    "ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '';
+                     UPDATE projects SET color = CASE (id % 5)
+                         WHEN 0 THEN '#5b9dff'
+                         WHEN 1 THEN '#ef6b6b'
+                         WHEN 2 THEN '#5fd08f'
+                         WHEN 3 THEN '#e5b454'
+                         ELSE '#b48cff'
+                     END;",
+                )
                 .map_err(|error| error.to_string())?;
         }
         if version < 10 {
@@ -1976,7 +1992,7 @@ fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String>
 fn list_projects<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Project>, String> {
     let (_, connection) = open_workspace_database(&app)?;
     let mut statement = connection
-        .prepare("SELECT id, name, description, status, updated_at FROM projects ORDER BY updated_at DESC, id DESC")
+        .prepare("SELECT id, name, description, status, color, updated_at FROM projects ORDER BY updated_at DESC, id DESC")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| {
@@ -1985,7 +2001,8 @@ fn list_projects<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Project>, String> 
                 name: row.get(1)?,
                 description: row.get(2)?,
                 status: row.get(3)?,
-                updated_at: row.get(4)?,
+                color: row.get(4)?,
+                updated_at: row.get(5)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -1998,6 +2015,7 @@ fn create_project<R: Runtime>(
     app: AppHandle<R>,
     name: String,
     description: String,
+    color: Option<String>,
 ) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -2006,10 +2024,20 @@ fn create_project<R: Runtime>(
     let description = description.trim().to_string();
     let updated_at = now_unix();
     let (_, connection) = open_workspace_database(&app)?;
+    // Warna bawaan bergiliran dari palet supaya tiap project beda sejak awal.
+    let color = color
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| {
+            const PALETTE: [&str; 5] = ["#5b9dff", "#ef6b6b", "#5fd08f", "#e5b454", "#b48cff"];
+            let count: i64 = connection
+                .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
+                .unwrap_or(0);
+            PALETTE[(count as usize) % PALETTE.len()].to_string()
+        });
     connection
         .execute(
-            "INSERT INTO projects(name, description, status, created_at, updated_at) VALUES (?1, ?2, 'active', ?3, ?3)",
-            params![name, description, updated_at],
+            "INSERT INTO projects(name, description, status, color, created_at, updated_at) VALUES (?1, ?2, 'active', ?3, ?4, ?4)",
+            params![name, description, color, updated_at],
         )
         .map_err(|error| error.to_string())?;
     Ok(Project {
@@ -2017,6 +2045,7 @@ fn create_project<R: Runtime>(
         name,
         description,
         status: "active".to_string(),
+        color,
         updated_at,
     })
 }
@@ -2027,6 +2056,7 @@ fn update_project<R: Runtime>(
     project_id: i64,
     name: String,
     description: String,
+    color: Option<String>,
 ) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -2036,8 +2066,8 @@ fn update_project<R: Runtime>(
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
         .execute(
-            "UPDATE projects SET name = ?1, description = ?2, updated_at = ?3 WHERE id = ?4",
-            params![name, description, now_unix(), project_id],
+            "UPDATE projects SET name = ?1, description = ?2, color = COALESCE(?3, color), updated_at = ?4 WHERE id = ?5",
+            params![name, description, color, now_unix(), project_id],
         )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
@@ -2045,7 +2075,7 @@ fn update_project<R: Runtime>(
     }
     connection
         .query_row(
-            "SELECT id, name, description, status, updated_at FROM projects WHERE id = ?1",
+            "SELECT id, name, description, status, color, updated_at FROM projects WHERE id = ?1",
             params![project_id],
             |row| {
                 Ok(Project {
@@ -2053,7 +2083,8 @@ fn update_project<R: Runtime>(
                     name: row.get(1)?,
                     description: row.get(2)?,
                     status: row.get(3)?,
-                    updated_at: row.get(4)?,
+                    color: row.get(4)?,
+                    updated_at: row.get(5)?,
                 })
             },
         )
@@ -2096,7 +2127,7 @@ fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Pro
     }
     connection
         .query_row(
-            "SELECT id, name, description, status, updated_at FROM projects WHERE id = ?1",
+            "SELECT id, name, description, status, color, updated_at FROM projects WHERE id = ?1",
             params![project_id],
             |row| {
                 Ok(Project {
@@ -2104,7 +2135,8 @@ fn archive_project<R: Runtime>(app: AppHandle<R>, project_id: i64) -> Result<Pro
                     name: row.get(1)?,
                     description: row.get(2)?,
                     status: row.get(3)?,
-                    updated_at: row.get(4)?,
+                    color: row.get(4)?,
+                    updated_at: row.get(5)?,
                 })
             },
         )
@@ -2250,6 +2282,13 @@ fn set_task_status<R: Runtime>(
         "todo" | "in_progress" | "blocked" | "done" | "cancelled"
     ) {
         return Err("Unsupported task status".to_string());
+    }
+    // Status yang sama bukan transisi: tanpa penjaga ini completed_at
+    // task yang sudah done tertimpa seolah-olah selesai hari ini.
+    if current_status == next_status {
+        return connection
+            .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
+            .map_err(|error| error.to_string());
     }
     let updated_at = now_unix();
     let completed_at = if next_status == "done" {
