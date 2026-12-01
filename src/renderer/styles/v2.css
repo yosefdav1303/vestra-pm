@@ -1441,10 +1441,15 @@ html .stage {
     width: 44px;
     padding-top: 4px;
   }
-  .sched-block {
+  .sched-blocks {
     position: absolute;
     left: 48px;
     right: 0;
+    top: 0;
+    bottom: 0;
+  }
+  .sched-block {
+    position: absolute;
     border-radius: 8px;
     padding: 6px 10px;
     font-size: 12px;
