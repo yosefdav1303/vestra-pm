@@ -112,7 +112,14 @@ export function ScrumPage() {
     ? Math.ceil((sprint.endsAt - start) / DAY_SECS)
     : null;
   const backlog = all
-    .filter((task) => task.sprintId === null && task.status !== "done")
+    .filter(
+      (task) =>
+        task.sprintId === null &&
+        task.status !== "done" &&
+        // Backlog mengikuti saringan project dan owner, sama seperti board.
+        (owner === "all" || task.owner === owner) &&
+        (project === "all" || String(task.projectId ?? 0) === project),
+    )
     .sort(
       (a, b) =>
         (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9) ||
