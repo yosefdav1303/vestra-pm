@@ -311,3 +311,7 @@ export function aiCustomSaveKey(key: string): Promise<void> {
 export function aiCustomKey(): Promise<string | null> {
   return call<string | null>("ai_custom_key");
 }
+
+export function aiCustomDeleteKey(): Promise<void> {
+  return call<void>("ai_custom_delete_key");
+}

@@ -168,6 +168,14 @@ pub fn ai_custom_key() -> Result<Option<String>, String> {
     read_key(CUSTOM_KEY_PROVIDER)
 }
 
+#[tauri::command]
+pub fn ai_custom_delete_key() -> Result<(), String> {
+    match entry(CUSTOM_KEY_PROVIDER)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn api_text(provider: &str, data: &serde_json::Value) -> String {
     let parts = match provider {
         "claude" => data["content"].as_array(),

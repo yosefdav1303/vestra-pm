@@ -23,7 +23,11 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { AiConnections } from "@/renderer/components/app/ai-connections";
-import { aiCustomKey, aiCustomSaveKey } from "@/renderer/lib/ipc/ai";
+import {
+  aiCustomDeleteKey,
+  aiCustomKey,
+  aiCustomSaveKey,
+} from "@/renderer/lib/ipc/ai";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import {
   useProviderSettings,
@@ -316,6 +320,7 @@ export function SettingsPage() {
   const saveProvider = async () => {
     try {
       if (apiKey.trim()) await aiCustomSaveKey(apiKey);
+      else await aiCustomDeleteKey();
       save.mutate(form);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));

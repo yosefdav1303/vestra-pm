@@ -3069,6 +3069,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         ai::ai_delete_key,
         ai::ai_custom_save_key,
         ai::ai_custom_key,
+        ai::ai_custom_delete_key,
         ai::ai_ask,
         ai::ai_install,
         ai::ai_login,
