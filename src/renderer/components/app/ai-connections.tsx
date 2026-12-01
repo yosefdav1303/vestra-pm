@@ -306,7 +306,6 @@ function Card({
           <button
             type="button"
             className="btn sm"
-            disabled={status.isLoading}
             onClick={() => login.mutate()}
           >
             {t("Sign in")}

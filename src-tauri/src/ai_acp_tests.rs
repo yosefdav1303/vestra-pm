@@ -185,3 +185,55 @@ fn reads_auth_urls_from_agent_stderr() {
     );
     assert_eq!(stderr_sign_in_url("unrelated https://example.com"), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn status_selesai_meski_agen_terus_mengirim_notifikasi() {
+    let root = std::env::temp_dir().join(format!(
+        "vestra-ai-flood-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let bin = root.join("chatgpt/node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let agent = bin.join("codex-acp");
+    std::fs::write(
+        &agent,
+        r#"#!/bin/sh
+(
+  while :; do
+    echo '{"jsonrpc":"2.0","method":"auth/status_update","params":{"state":"unauthenticated"}}'
+    sleep 0.05
+  done
+) &
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  if [ -n "$id" ]; then
+    echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}"
+  fi
+done
+"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(&agent).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&agent, permissions).unwrap();
+    }
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let root_for_check = root.clone();
+    std::thread::spawn(move || {
+        let _ = sender.send(status(&root_for_check, "chatgpt"));
+    });
+    let checked = receiver
+        .recv_timeout(Duration::from_secs(4))
+        .expect("status should finish even when notifications never stop");
+    assert!(checked.is_ok());
+    let _ = std::fs::remove_dir_all(root);
+}
