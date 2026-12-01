@@ -67,6 +67,7 @@ import {
   takeAnswerMeta,
   writeAiChoice,
 } from "@/renderer/lib/ipc/ai";
+import { call, isDesktop } from "@/renderer/lib/ipc/client";
 import {
   openExternal,
   type WebResult,
@@ -144,26 +145,127 @@ const suggestions = [
 
 const CHATS_EVENT = "vestra-chats";
 
-function readChats(): Chat[] {
+type HistorySnapshot = {
+  chats: Chat[];
+  archived: Chat[];
+  activeId: number;
+};
+
+let memoryHistory: HistorySnapshot | null = null;
+let historyWriteQueue: Promise<void> = Promise.resolve();
+let historyWarningShown = false;
+let historyVersion = 0;
+
+function readLocalChats(key: string): Chat[] {
   try {
-    const value = JSON.parse(localStorage.getItem(CHATS_KEY) ?? "[]");
+    const value = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(value) ? value : [];
   } catch {
     return [];
   }
+}
+
+function localHistorySnapshot(): HistorySnapshot {
+  return {
+    chats: readLocalChats(CHATS_KEY),
+    archived: readLocalChats(ARCHIVE_KEY),
+    activeId: Number(localStorage.getItem(ACTIVE_KEY) ?? 0),
+  };
+}
+
+function readChats(): Chat[] {
+  return memoryHistory?.chats ?? readLocalChats(CHATS_KEY);
 }
 
 function readArchivedChats(): Chat[] {
+  return memoryHistory?.archived ?? readLocalChats(ARCHIVE_KEY);
+}
+
+function activeChatId(): number {
+  return (
+    memoryHistory?.activeId ?? Number(localStorage.getItem(ACTIVE_KEY) ?? 0)
+  );
+}
+
+function parseHistory(text: string | null): HistorySnapshot | null {
+  if (!text) return null;
   try {
-    const value = JSON.parse(localStorage.getItem(ARCHIVE_KEY) ?? "[]");
-    return Array.isArray(value) ? value : [];
+    const value = JSON.parse(text) as Partial<HistorySnapshot>;
+    if (!Array.isArray(value.chats) || !Array.isArray(value.archived)) {
+      return null;
+    }
+    return {
+      chats: value.chats,
+      archived: value.archived,
+      activeId: Number(value.activeId ?? 0),
+    };
   } catch {
-    return [];
+    return null;
   }
 }
 
+function persistHistory() {
+  if (!memoryHistory) return;
+  const snapshot = { ...memoryHistory };
+  const text = JSON.stringify(snapshot);
+  historyWriteQueue = historyWriteQueue
+    .then(async () => {
+      if (isDesktop()) {
+        await call("write_assistant_history", { text });
+        localStorage.removeItem(CHATS_KEY);
+        localStorage.removeItem(ARCHIVE_KEY);
+        localStorage.removeItem(ACTIVE_KEY);
+        return;
+      }
+      localStorage.setItem(CHATS_KEY, JSON.stringify(snapshot.chats));
+      localStorage.setItem(ARCHIVE_KEY, JSON.stringify(snapshot.archived));
+      localStorage.setItem(ACTIVE_KEY, String(snapshot.activeId));
+    })
+    .catch(() => {
+      if (historyWarningShown) return;
+      historyWarningShown = true;
+      toast.error(t("Chat history could not be saved"));
+    });
+}
+
+function writeChats(next: Chat[]) {
+  const current = memoryHistory ?? localHistorySnapshot();
+  memoryHistory = { ...current, chats: next };
+  historyVersion += 1;
+  persistHistory();
+}
+
+function writeArchivedChats(next: Chat[]) {
+  const current = memoryHistory ?? localHistorySnapshot();
+  memoryHistory = { ...current, archived: next };
+  historyVersion += 1;
+  persistHistory();
+}
+
+function writeActiveChat(id: number) {
+  const current = memoryHistory ?? localHistorySnapshot();
+  memoryHistory = { ...current, activeId: id };
+  historyVersion += 1;
+  persistHistory();
+}
+
+function mergeHistory(
+  base: HistorySnapshot,
+  overlay: HistorySnapshot,
+): HistorySnapshot {
+  const mergeChats = (first: Chat[], second: Chat[]) => [
+    ...first,
+    ...second.filter((chat) => !first.some((item) => item.id === chat.id)),
+  ];
+  return {
+    chats: mergeChats(overlay.chats, base.chats),
+    archived: mergeChats(overlay.archived, base.archived),
+    activeId: overlay.activeId || base.activeId,
+  };
+}
+
 function savedActiveChat(): { id: number; messages: Message[] } {
-  const id = Number(localStorage.getItem(ACTIVE_KEY) ?? 0);
+  const id = activeChatId();
   const chat = id ? readChats().find((item) => item.id === id) : undefined;
   return { id: chat?.id ?? Date.now(), messages: chat?.messages ?? [] };
 }
@@ -187,8 +289,52 @@ export function AssistantPage() {
   const [messages, setMessages] = useState<Message[]>(
     () => savedActiveChat().messages,
   );
+  const [historyReady, setHistoryReady] = useState(false);
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
+  // Muat riwayat dari workspace dulu; localStorage hanya dipakai untuk
+  // migrasi versi lama karena kuotanya kecil.
+  useEffect(() => {
+    let live = true;
+    const startedVersion = historyVersion;
+    const finish = (snapshot: HistorySnapshot) => {
+      if (historyVersion !== startedVersion && memoryHistory) {
+        snapshot = mergeHistory(snapshot, memoryHistory);
+      }
+      memoryHistory = snapshot;
+      persistHistory();
+      if (!live) return;
+      setChats(snapshot.chats);
+      setArchivedChats(snapshot.archived);
+      const active = snapshot.chats.find((chat) => chat.id === snapshot.activeId);
+      if (active) {
+        setChatId(active.id);
+        setMessages(active.messages);
+        nextMessageId.current =
+          Math.max(0, ...active.messages.map((message) => message.id)) + 1;
+      }
+      setHistoryReady(true);
+    };
+    const load = async () => {
+      if (memoryHistory) {
+        finish(memoryHistory);
+        return;
+      }
+      if (isDesktop()) {
+        const text = await call<string | null>("read_assistant_history");
+        const saved = parseHistory(text);
+        if (saved) {
+          finish(saved);
+          return;
+        }
+      }
+      finish(localHistorySnapshot());
+    };
+    void load().catch(() => finish(localHistorySnapshot()));
+    return () => {
+      live = false;
+    };
+  }, []);
   // Halaman yang sudah ditutup tidak lagi menyimpan state; jawaban yang
   // datang belakangan ditulis langsung ke riwayat.
   const mounted = useRef(true);
@@ -327,7 +473,7 @@ export function AssistantPage() {
             }
           : chat,
       );
-      localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+      writeChats(next);
       setChats(next);
       // Halaman Assistant yang dibuka ulang memuat riwayat terbaru.
       window.dispatchEvent(new Event(CHATS_EVENT));
@@ -464,25 +610,21 @@ export function AssistantPage() {
 
   // Percakapan disimpan lokal supaya riwayat tetap ada setelah app ditutup.
   useEffect(() => {
-    if (messages.length === 0) return;
+    if (!historyReady || messages.length === 0) return;
     setChats((current) => {
       const title = messages[0].text.slice(0, 60);
       const next = [
         { id: chatId, title, at: Math.floor(Date.now() / 1000), messages },
         ...current.filter((chat) => chat.id !== chatId),
       ];
-      localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+      writeChats(next);
       return next;
     });
-  }, [messages, chatId]);
+  }, [messages, chatId, historyReady]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(ACTIVE_KEY, String(chatId));
-    } catch {
-      // Riwayat tetap bekerja walau penyimpanan penuh.
-    }
-  }, [chatId]);
+    if (historyReady) writeActiveChat(chatId);
+  }, [chatId, historyReady]);
 
   useEffect(() => {
     if (params.get("q")) setParams({}, { replace: true });
@@ -504,14 +646,14 @@ export function AssistantPage() {
   const removeChat = (id: number) => {
     const doomed = chats.find((chat) => chat.id === id);
     const next = chats.filter((chat) => chat.id !== id);
-    localStorage.setItem(CHATS_KEY, JSON.stringify(next));
+    writeChats(next);
     setChats(next);
     if (doomed) {
       const archived = [
         { ...doomed, archivedAt: Math.floor(Date.now() / 1000) },
         ...archivedChats.filter((chat) => chat.id !== id),
       ];
-      localStorage.setItem(ARCHIVE_KEY, JSON.stringify(archived));
+      writeArchivedChats(archived);
       setArchivedChats(archived);
       toast.success(t("Chat moved to archive"));
     }
@@ -522,8 +664,8 @@ export function AssistantPage() {
     delete restored.archivedAt;
     const active = [restored, ...chats.filter((item) => item.id !== chat.id)];
     const archived = archivedChats.filter((item) => item.id !== chat.id);
-    localStorage.setItem(CHATS_KEY, JSON.stringify(active));
-    localStorage.setItem(ARCHIVE_KEY, JSON.stringify(archived));
+    writeChats(active);
+    writeArchivedChats(archived);
     setChats(active);
     setArchivedChats(archived);
     openChat(restored);
@@ -610,6 +752,10 @@ export function AssistantPage() {
     setSkillIndex(0);
     input.current?.focus();
   };
+
+  if (!historyReady) {
+    return <div className="pad mut">{t("Loading…")}</div>;
+  }
 
   return (
     <div className={cn("asst", docMessage && "with-doc")}>

@@ -77,6 +77,7 @@ export const ID: Record<string, string> = {
   "Choose files (max 50 MB each)": "Pilih file (maks 50 MB per file)",
   Favorites: "Favorit",
   "Loading…": "Memuat…",
+  "Chat history could not be saved": "Riwayat chat tidak bisa disimpan",
   "No pages yet.": "Belum ada halaman.",
   "Close {0}": "Tutup {0}",
   "New subpage in {0}": "Sub-halaman baru di {0}",

@@ -1237,6 +1237,33 @@ fn open_workspace_folder<R: Runtime>(app: AppHandle<R>, folder: String) -> Resul
     Ok(target.display().to_string())
 }
 
+fn assistant_history_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    Ok(workspace_root(app)?
+        .join(".vestra")
+        .join("assistant-history.json"))
+}
+
+/// Riwayat chat Assistant disimpan di workspace, bukan localStorage webview
+/// yang kuotanya kecil. Formatnya JSON agar migrasi dari versi lama mudah.
+#[tauri::command]
+fn read_assistant_history<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+    let path = assistant_history_path(&app)?;
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+fn write_assistant_history<R: Runtime>(app: AppHandle<R>, text: String) -> Result<(), String> {
+    let path = assistant_history_path(&app)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    fs::write(path, text).map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 fn export_workspace_backup<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     let (root, source) = open_workspace_database(&app)?;
@@ -3057,6 +3084,8 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         open_file_asset,
         reveal_file_asset,
         open_workspace_folder,
+        read_assistant_history,
+        write_assistant_history,
         export_workspace_backup,
         docx::export_docx,
         docx::export_image,
