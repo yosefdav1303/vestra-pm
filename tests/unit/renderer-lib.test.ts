@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildContext,
   buildWebContext,
-  isWorkspaceQuery,
   keywords,
   localAnswer,
   localWebAnswer,
@@ -129,8 +128,6 @@ describe("assistant grounding", () => {
     );
     expect(wantsWebSearch("What is the weather in Jakarta today?")).toBe(true);
     expect(wantsWebSearch("apa itu inflasi")).toBe(false);
-    expect(isWorkspaceQuery("bandingkan dengan notes saya")).toBe(true);
-    expect(isWorkspaceQuery("web search harga IHSG sekarang")).toBe(false);
   });
 
   it("menyusun dan menjawab hasil web tanpa mengarang", () => {

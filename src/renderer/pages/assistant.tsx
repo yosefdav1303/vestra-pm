@@ -29,7 +29,6 @@ import {
   buildContext,
   buildWebContext,
   callProvider,
-  isWorkspaceQuery,
   keywords,
   localAnswer,
   localWebAnswer,
@@ -94,6 +93,26 @@ const SCOPES: Array<[ScopeKey, string, SearchHit["entityType"][]]> = [
   ["note", t("Pages"), ["note"]],
   ["file", t("Indexed files"), ["file"]],
 ];
+const WEB_META_WORDS = new Set([
+  "search",
+  "internet",
+  "online",
+  "current",
+  "latest",
+  "today",
+  "sekarang",
+  "terbaru",
+  "harga",
+  "price",
+  "stock",
+  "saham",
+  "crypto",
+  "exchange",
+  "weather",
+  "cuaca",
+  "berita",
+]);
+
 const TYPE_LABEL: Record<SearchHit["entityType"], string> = {
   note: t("Pages"),
   task: "Task",
@@ -174,7 +193,10 @@ export function AssistantPage() {
   const choice = choiceUsable(stored, connections.data) ? stored : null;
   const ready = choice !== null || providerReady(provider.data ?? null, apiKey);
 
-  const collectHits = async (value: string): Promise<SearchHit[]> => {
+  const collectHits = async (
+    value: string,
+    webIntent = false,
+  ): Promise<SearchHit[]> => {
     const merged = new Map<string, SearchHit>();
     const push = (hits: SearchHit[]) => {
       for (const hit of hits) merged.set(`${hit.entityType}-${hit.id}`, hit);
@@ -182,6 +204,7 @@ export function AssistantPage() {
 
     push(await searchWorkspace(value));
     for (const word of keywords(value)) {
+      if (webIntent && WEB_META_WORDS.has(word)) continue;
       push(await searchWorkspace(word));
     }
 
@@ -264,10 +287,9 @@ export function AssistantPage() {
       const useWebSearch =
         detected?.skill !== "paraphrase" && wantsWebSearch(trimmed);
       const hits =
-        detected?.skill === "paraphrase" ||
-        (useWebSearch && !isWorkspaceQuery(trimmed))
+        detected?.skill === "paraphrase"
           ? []
-          : await collectHits(subject);
+          : await collectHits(subject, useWebSearch);
       const webSources = useWebSearch ? await webSearch(trimmed) : [];
       const skillRequest = detected
         ? skillTask(detected.skill, detected.rest, hits)
