@@ -21,7 +21,7 @@ const CODEX_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.12.1";
 const CLAUDE_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.113.0";
 
 /// Variabel yang membuat agen memakai (dan menagih) API key, bukan langganan.
-const API_KEY_ENV: [&str; 6] = [
+pub(crate) const API_KEY_ENV: [&str; 6] = [
     "OPENAI_API_KEY",
     "CODEX_API_KEY",
     "ANTHROPIC_API_KEY",
@@ -90,7 +90,7 @@ fn search_path() -> std::ffi::OsString {
     std::env::join_paths(dirs).unwrap_or(inherited)
 }
 
-fn on_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
     find_program(name, &search_path().to_string_lossy())
 }
 
@@ -123,7 +123,7 @@ pub fn has_node() -> bool {
     on_path("node").is_some() && on_path("npm").is_some()
 }
 
-fn quiet(command: &mut Command) {
+pub(crate) fn quiet(command: &mut Command) {
     // Agen npm adalah skrip yang memanggil `node`; ia harus menemukannya
     // walau Node.js dipasang setelah Vestra dibuka.
     command.env("PATH", search_path());
@@ -148,7 +148,7 @@ fn quiet(command: &mut Command) {
 /// Windows: satu Job untuk semua anak proses, ditutup (dan anak-anaknya
 /// dimatikan) saat Vestra berakhir dengan cara apa pun.
 #[cfg(windows)]
-fn adopt(child: &Child) {
+pub(crate) fn adopt(child: &Child) {
     use std::os::windows::io::AsRawHandle;
     use std::sync::OnceLock;
     use windows::Win32::Foundation::HANDLE;
@@ -182,7 +182,7 @@ fn adopt(child: &Child) {
 }
 
 #[cfg(not(windows))]
-fn adopt(_child: &Child) {}
+pub(crate) fn adopt(_child: &Child) {}
 
 /// Login yang sedang berjalan per penyedia, dengan tanda batalnya.
 static LOGINS: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
@@ -230,12 +230,12 @@ impl Drop for LoginSlot {
     }
 }
 
-struct Agent {
-    program: PathBuf,
-    args: Vec<&'static str>,
+pub(crate) struct Agent {
+    pub(crate) program: PathBuf,
+    pub(crate) args: Vec<&'static str>,
 }
 
-fn npm_bin(home: &Path, name: &str) -> PathBuf {
+pub(crate) fn npm_bin(home: &Path, name: &str) -> PathBuf {
     let file = if cfg!(windows) {
         format!("{name}.cmd")
     } else {
@@ -535,14 +535,19 @@ fn permission_reply(params: &Value) -> Value {
     }
 }
 
-struct Client {
+pub(crate) struct Client {
     child: Child,
     stdin: ChildStdin,
     incoming: Receiver<Value>,
     next: u64,
-    answer: String,
+    pub(crate) answer: String,
     signed_out: bool,
     api_key_login: bool,
+    /// Token yang terpakai di sesi ini dan ukuran jendela konteksnya.
+    used: Option<u64>,
+    size: Option<u64>,
+    /// Perintah "/" yang diumumkan agen.
+    pub(crate) commands: Vec<String>,
 }
 
 impl Drop for Client {
@@ -553,7 +558,7 @@ impl Drop for Client {
 }
 
 impl Client {
-    fn start(agent: &Agent, cwd: &Path) -> Result<Self, String> {
+    pub(crate) fn start(agent: &Agent, cwd: &Path) -> Result<Self, String> {
         let mut command = Command::new(&agent.program);
         command
             .args(&agent.args)
@@ -587,14 +592,17 @@ impl Client {
             answer: String::new(),
             signed_out: false,
             api_key_login: false,
+            used: None,
+            size: None,
+            commands: Vec::new(),
         })
     }
 
-    fn no_subscription(&self) -> bool {
+    pub(crate) fn no_subscription(&self) -> bool {
         self.signed_out || self.api_key_login
     }
 
-    fn send(&mut self, message: &Value) -> Result<(), String> {
+    pub(crate) fn send(&mut self, message: &Value) -> Result<(), String> {
         writeln!(self.stdin, "{message}")
             .and_then(|()| self.stdin.flush())
             .map_err(|error| error.to_string())
@@ -612,10 +620,28 @@ impl Client {
             }
             Some("session/update") => {
                 let update = &message["params"]["update"];
-                if update["sessionUpdate"] == "agent_message_chunk" {
-                    if let Some(text) = update["content"]["text"].as_str() {
-                        self.answer.push_str(text);
+                match update["sessionUpdate"].as_str() {
+                    Some("agent_message_chunk") => {
+                        if let Some(text) = update["content"]["text"].as_str() {
+                            self.answer.push_str(text);
+                        }
                     }
+                    Some("usage_update") => {
+                        self.used = update["used"].as_u64().or(self.used);
+                        self.size = update["size"].as_u64().or(self.size);
+                    }
+                    Some("available_commands_update") => {
+                        self.commands = update["availableCommands"]
+                            .as_array()
+                            .map(|list| {
+                                list.iter()
+                                    .filter_map(|item| item["name"].as_str())
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                    }
+                    _ => {}
                 }
             }
             _ => {}
@@ -623,7 +649,7 @@ impl Client {
     }
 
     /// Kumpulkan pemberitahuan yang datang sesaat setelah sebuah jawaban.
-    fn settle(&mut self, wait: Duration) {
+    pub(crate) fn settle(&mut self, wait: Duration) {
         while let Ok(message) = self.incoming.recv_timeout(wait) {
             if message.get("id").is_none() {
                 self.notice(&message);
@@ -631,7 +657,12 @@ impl Client {
         }
     }
 
-    fn request(&mut self, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
+    pub(crate) fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        wait: Duration,
+    ) -> Result<Value, String> {
         self.request_until(method, params, wait, &|| false)
     }
 
@@ -706,7 +737,7 @@ impl Client {
         )
     }
 
-    fn new_session(&mut self, cwd: &Path) -> Result<Value, String> {
+    pub(crate) fn new_session(&mut self, cwd: &Path) -> Result<Value, String> {
         self.request(
             "session/new",
             json!({
@@ -730,7 +761,7 @@ fn scratch(root: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn open(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
+pub(crate) fn open(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
     let agent = agent(root, provider).ok_or("Install this provider first")?;
     let cwd = scratch(root)?;
     let mut client = Client::start(&agent, &cwd)?;
@@ -823,7 +854,33 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
         .map(|_| ())
 }
 
-pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<String, String> {
+/// Jawaban agen beserta token yang dilaporkannya, bila ada.
+#[derive(Debug, Default, Serialize)]
+pub struct AiAnswer {
+    pub text: String,
+    /// Token permintaan ini (masuk + keluar).
+    pub tokens: Option<u64>,
+    /// Token yang mengisi konteks chat, dan ukuran konteks model.
+    pub used: Option<u64>,
+    pub size: Option<u64>,
+}
+
+/// Jumlah token dari balasan `session/prompt`, bila agen melaporkannya.
+pub(crate) fn prompt_tokens(result: &Value) -> Option<u64> {
+    let usage = &result["usage"];
+    usage["totalTokens"].as_u64().or_else(|| {
+        let parts = [
+            usage["inputTokens"].as_u64(),
+            usage["outputTokens"].as_u64(),
+        ];
+        parts
+            .iter()
+            .any(Option::is_some)
+            .then(|| parts.iter().flatten().sum())
+    })
+}
+
+pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiAnswer, String> {
     let (mut client, cwd) = open(root, provider)?;
     if client.no_subscription() {
         return Err(SIGN_IN_FIRST.to_string());
@@ -864,7 +921,7 @@ pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<Str
         }
     }
     client.answer.clear();
-    client.request(
+    let result = client.request(
         "session/prompt",
         json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
         Duration::from_secs(300),
@@ -874,7 +931,12 @@ pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<Str
     if answer.is_empty() {
         return Err("The AI agent returned no answer".to_string());
     }
-    Ok(answer)
+    Ok(AiAnswer {
+        text: answer,
+        tokens: prompt_tokens(&result),
+        used: client.used,
+        size: client.size,
+    })
 }
 
 #[cfg(test)]

@@ -6,7 +6,8 @@
 //! - API key: disimpan di penyimpanan kredensial OS (Windows Credential
 //!   Manager), tidak di SQLite dan tidak dikirim balik ke renderer.
 
-use crate::ai_acp::{self, AiStatus};
+use crate::ai_acp::{self, AiAnswer, AiStatus};
+use crate::ai_usage::{self, AiUsage};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Runtime};
@@ -162,7 +163,7 @@ async fn run_api(
     model: &str,
     system: &str,
     prompt: &str,
-) -> Result<String, String> {
+) -> Result<AiAnswer, String> {
     let key = read_key(provider)?.ok_or("No API key saved for this provider")?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
@@ -214,7 +215,34 @@ async fn run_api(
     if text.is_empty() {
         return Err("Provider returned no text.".to_string());
     }
-    Ok(text)
+    Ok(AiAnswer {
+        text,
+        tokens: api_tokens(provider, &data),
+        ..AiAnswer::default()
+    })
+}
+
+/// Token yang ditagihkan penyedia untuk satu permintaan API key.
+fn api_tokens(provider: &str, data: &serde_json::Value) -> Option<u64> {
+    match provider {
+        "claude" => {
+            let usage = &data["usage"];
+            Some(usage["input_tokens"].as_u64()? + usage["output_tokens"].as_u64()?)
+        }
+        "antigravity" => data["usageMetadata"]["totalTokenCount"].as_u64(),
+        _ => data["usage"]["total_tokens"].as_u64(),
+    }
+}
+
+/// Batas langganan penyedia (persen terpakai dan waktu reset), dibaca dari
+/// program resminya.
+#[tauri::command]
+pub async fn ai_usage<R: Runtime>(app: AppHandle<R>, provider: String) -> Result<AiUsage, String> {
+    known(&provider)?;
+    let root = ai_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || ai_usage::read(&root, &provider))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -225,7 +253,7 @@ pub async fn ai_ask<R: Runtime>(
     model: String,
     system: String,
     prompt: String,
-) -> Result<String, String> {
+) -> Result<AiAnswer, String> {
     known(&provider)?;
     // Gemini menampilkan nama model sebagai "models/<nama>".
     let model = model.trim().trim_start_matches("models/").to_string();
@@ -263,6 +291,17 @@ mod tests {
         assert_eq!(api_text("chatgpt", &openai), "a");
         assert_eq!(api_text("claude", &claude), "b\nc");
         assert_eq!(api_text("antigravity", &gemini), "d");
+    }
+
+    #[test]
+    fn reads_billed_tokens_per_provider() {
+        let openai = serde_json::json!({ "usage": { "total_tokens": 30 } });
+        let claude = serde_json::json!({ "usage": { "input_tokens": 12, "output_tokens": 8 } });
+        let gemini = serde_json::json!({ "usageMetadata": { "totalTokenCount": 7 } });
+        assert_eq!(api_tokens("chatgpt", &openai), Some(30));
+        assert_eq!(api_tokens("claude", &claude), Some(20));
+        assert_eq!(api_tokens("antigravity", &gemini), Some(7));
+        assert_eq!(api_tokens("chatgpt", &serde_json::json!({})), None);
     }
 
     #[test]
