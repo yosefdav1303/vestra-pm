@@ -124,19 +124,10 @@ function chatTask(
 /** Permintaan yang jelas butuh data web/live, bukan hanya workspace lokal. */
 export function wantsWebSearch(question: string): boolean {
   const text = question.toLowerCase();
-  return (
-    /\b(web search|search the web|search online|search the internet|internet search|cari di web|cari di internet|cari online|pencarian web|pencarian internet)\b/.test(
-      text,
-    ) ||
-    (/\b(harga|price|stock|saham|ihsg|crypto|kurs|exchange rate)\b/.test(
-      text,
-    ) &&
-      /\b(sekarang|skrng|saat ini|hari ini|today|current|now|live|terbaru|latest)\b/.test(
-        text,
-      )) ||
-    (/\b(weather|cuaca)\b/.test(text) &&
-      /\b(sekarang|saat ini|hari ini|today|current|now)\b/.test(text)) ||
-    /\b(berita terbaru|latest news|current news)\b/.test(text)
+  // Hanya intent eksplisit. Pertanyaan market/cuaca/berita bisa berisi data
+  // privat dan tidak boleh diam-diam dikirim ke mesin pencari eksternal.
+  return /\b(web search|search the web|search online|search the internet|internet search|cari di web|cari di internet|cari online|pencarian web|pencarian internet)\b/.test(
+    text,
   );
 }
 

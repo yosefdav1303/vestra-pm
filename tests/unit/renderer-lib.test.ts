@@ -122,11 +122,11 @@ describe("assistant grounding", () => {
 
   it("mengenali permintaan yang butuh web search", () => {
     expect(wantsWebSearch("coba web search")).toBe(true);
-    expect(wantsWebSearch("harga IHSG sekarang berapa")).toBe(true);
+    expect(wantsWebSearch("harga IHSG sekarang berapa")).toBe(false);
     expect(wantsWebSearch("Search the internet for Rust documentation")).toBe(
       true,
     );
-    expect(wantsWebSearch("What is the weather in Jakarta today?")).toBe(true);
+    expect(wantsWebSearch("What is the weather in Jakarta today?")).toBe(false);
     expect(wantsWebSearch("apa itu inflasi")).toBe(false);
   });
 
