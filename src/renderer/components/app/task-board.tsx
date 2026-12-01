@@ -32,10 +32,18 @@ function code(task: Task): string {
   return task.requirement || `TSK-${String(task.id).padStart(3, "0")}`;
 }
 
+// Panah memindahkan ke kolom terdekat di arah itu yang transisinya valid;
+// kolom yang tidak valid dilompati (mis. done hanya bisa kembali ke todo).
 function moveTarget(status: TaskStatus, direction: 1 | -1): TaskStatus | null {
-  const index = BOARD_COLUMNS.indexOf(status) + direction;
-  const next = BOARD_COLUMNS[index];
-  return next && ALLOWED_STATUS[status].includes(next) ? next : null;
+  for (
+    let index = BOARD_COLUMNS.indexOf(status) + direction;
+    index >= 0 && index < BOARD_COLUMNS.length;
+    index += direction
+  ) {
+    const next = BOARD_COLUMNS[index];
+    if (ALLOWED_STATUS[status].includes(next)) return next;
+  }
+  return null;
 }
 
 /** Kartu board: diseret antar kolom atau dipindah dengan panah kiri/kanan. */
