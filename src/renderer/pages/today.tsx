@@ -1,6 +1,7 @@
-import { Calendar, Check, Moon, Plus, Timer } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { Bell, Calendar, Check, Moon, Plus, Timer, Trash2 } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { Cb, PriorityChip } from "@/renderer/components/app/v2";
@@ -20,13 +21,17 @@ import {
   dayStart,
   formatTimer,
 } from "@/renderer/lib/planning";
+import {
+  loadReminders,
+  REMINDERS_KEY,
+  type Reminder,
+} from "@/renderer/lib/reminders";
 import { taskUpdateInput } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 import { focusRemaining, useFocusStore } from "@/renderer/stores/focus-store";
 
 const ROW_HEIGHT = 66;
 const ROWS = 10;
-const REMINDERS_KEY = "vestra-notch-reminders";
 
 function hhmm(unix: number): string {
   return new Date(unix * 1000).toLocaleTimeString(dateLocale(), {
@@ -44,11 +49,43 @@ export function TodayPage() {
   const createTask = useCreateTask();
   const navigate = useNavigate();
   const focus = useFocusStore();
-  const now = useFocusTicker();
+  // Dipanggil supaya halaman ikut berdetak selama sesi fokus berjalan.
+  useFocusTicker();
+  // Garis "sekarang" mengikuti jam, juga saat tidak ada sesi fokus.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [openId, setOpenId] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const [closing, setClosing] = useState(false);
+
+  // Pengingat dibagi dengan Notch dan Calendar lewat localStorage.
+  const [reminders, setReminders] = useState<Reminder[]>(loadReminders);
+  const [addingReminder, setAddingReminder] = useState(false);
+  const [reminderText, setReminderText] = useState("");
+  const [reminderTime, setReminderTime] = useState("");
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === REMINDERS_KEY) setReminders(loadReminders());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  const saveReminders = (change: (list: Reminder[]) => Reminder[]) => {
+    // Baca ulang dulu supaya tambahan dari Notch tidak tertimpa.
+    const next = change(loadReminders());
+    try {
+      localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
+      setReminders(next);
+      return true;
+    } catch {
+      toast.error(t("The reminder could not be saved."));
+      return false;
+    }
+  };
 
   const all = tasks.data ?? [];
   const buckets = useMemo(() => bucketTasks(tasks.data ?? []), [tasks.data]);
@@ -190,10 +227,15 @@ export function TodayPage() {
     (min, item) => Math.min(min, (item.startedAt - start) / 3600),
     nowHours,
   );
+  // Mulai dari sesi paling pagi (paling lambat pukul 9) dan memanjang sampai
+  // lewat jam sekarang, supaya sesi pagi tidak hilang saat hari makin sore.
   const firstHour = Math.max(
     0,
     Math.min(24 - ROWS, Math.floor(Math.min(9, earliest))),
-    Math.floor(nowHours) - ROWS + 2,
+  );
+  const rows = Math.min(
+    24 - firstHour,
+    Math.max(ROWS, Math.floor(nowHours) + 2 - firstHour),
   );
   const top = (hours: number) => (hours - firstHour) * ROW_HEIGHT;
   const blocks = todaySessions.map((item) => {
@@ -228,15 +270,38 @@ export function TodayPage() {
       ),
     });
   }
-  let reminders: Array<{ id: number; text: string }> = [];
-  try {
-    const value = JSON.parse(localStorage.getItem(REMINDERS_KEY) ?? "[]");
-    if (Array.isArray(value)) reminders = value;
-  } catch {
-    reminders = [];
-  }
+  // Pengingat hari ini dulu (urut jam), lalu yang tanpa jam.
+  const shownReminders = reminders
+    .filter(
+      (item) =>
+        item.at === undefined ||
+        (item.at >= start * 1000 && item.at < (start + DAY_SECS) * 1000),
+    )
+    .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  const addReminder = (event: FormEvent) => {
+    event.preventDefault();
+    const text = reminderText.trim();
+    if (!text) return;
+    const [hour, minute] = reminderTime.split(":").map(Number);
+    const at = new Date();
+    at.setHours(hour, minute, 0, 0);
+    if (!Number.isFinite(at.getTime()) || at.getTime() <= Date.now()) {
+      toast.error(t("Choose a time later today for the reminder."));
+      return;
+    }
+    if (
+      saveReminders((list) => [
+        { id: Date.now(), text, at: at.getTime() },
+        ...list,
+      ])
+    ) {
+      setReminderText("");
+      setAddingReminder(false);
+      toast.success(t("Reminder set for {0}", hhmm(at.getTime() / 1000)));
+    }
+  };
   const nowTop = top(nowHours);
-  const hours = Array.from({ length: ROWS }, (_, index) => firstHour + index);
+  const hours = Array.from({ length: rows }, (_, index) => firstHour + index);
   const openTask = all.find((task) => task.id === openId);
 
   return (
@@ -383,7 +448,17 @@ export function TodayPage() {
           <h2 className="h2">{t("Schedule")}</h2>
           <span className="note sp">{t("focus sessions today")}</span>
         </div>
-        <div className="sched">
+        <div
+          className="sched"
+          // Sesi menjelang tengah malam melewati baris terakhir; kisi ikut
+          // memanjang supaya bloknya utuh tanpa menimpa sesi lain.
+          style={{
+            minHeight: Math.max(
+              0,
+              ...blocks.map((block) => block.top + block.height + 2),
+            ),
+          }}
+        >
           {hours.map((hour) => (
             <div key={hour} className="sched-row">
               <span className="note">{String(hour).padStart(2, "0")}:00</span>
@@ -392,30 +467,101 @@ export function TodayPage() {
           {blocks.map((block) => (
             <div
               key={block.key}
-              className={`sched-block ${block.tone}`}
+              className={cn(
+                "sched-block",
+                block.tone,
+                block.height < 44 && "short",
+              )}
               style={{ top: block.top, height: block.height }}
             >
               <b className="trunc">{block.title}</b>
               <div className="note">{block.sub}</div>
             </div>
           ))}
-          {nowTop >= 0 && nowTop <= ROWS * ROW_HEIGHT ? (
+          {nowTop >= 0 && nowTop <= rows * ROW_HEIGHT ? (
             <div className="sched-now" style={{ top: nowTop }}>
               <i />
             </div>
           ) : null}
         </div>
-        {reminders.length > 0 ? (
-          <div className="col" style={{ gap: 6, marginTop: 10 }}>
-            {reminders.slice(0, 3).map((item) => (
-              <div key={item.id} className="sched-block amber static">
-                <b className="trunc">
-                  {t("Reminder:")} {item.text}
-                </b>
-              </div>
-            ))}
-          </div>
+        <div className="row" style={{ marginTop: 14 }}>
+          <h2 className="h2">{t("Today's reminders")}</h2>
+          <button
+            type="button"
+            className="btn sm sp"
+            onClick={() => setAddingReminder(true)}
+          >
+            <Bell />
+            {t("Add reminder")}
+          </button>
+        </div>
+        {addingReminder ? (
+          <form className="card col today-rem-add" onSubmit={addReminder}>
+            <input
+              // biome-ignore lint/a11y/noAutofocus: form ini dibuka untuk langsung mengetik
+              autoFocus
+              className="inp"
+              maxLength={200}
+              value={reminderText}
+              aria-label={t("Reminder")}
+              placeholder={t("Remind me to…")}
+              onChange={(event) => setReminderText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setAddingReminder(false);
+              }}
+            />
+            <div className="row" style={{ gap: 8 }}>
+              <input
+                className="inp cal-time"
+                type="time"
+                required
+                aria-label={t("Time")}
+                value={reminderTime}
+                onChange={(event) => setReminderTime(event.target.value)}
+              />
+              <button
+                type="button"
+                className="btn g sm sp"
+                onClick={() => setAddingReminder(false)}
+              >
+                {t("Cancel")}
+              </button>
+              <button
+                type="submit"
+                className="btn p sm"
+                disabled={!reminderText.trim()}
+              >
+                {t("Add")}
+              </button>
+            </div>
+          </form>
         ) : null}
+        <div className="col" style={{ gap: 6, marginTop: 8 }}>
+          {shownReminders.length === 0 && !addingReminder ? (
+            <p className="note">{t("No reminders for today.")}</p>
+          ) : null}
+          {shownReminders.map((item) => (
+            <div key={item.id} className="card row cal-item">
+              <Bell className="mut" />
+              {item.at !== undefined ? (
+                <b className="cal-rem-time">{hhmm(item.at / 1000)}</b>
+              ) : null}
+              <span className="trunc grow">{item.text}</span>
+              <button
+                type="button"
+                className="ib"
+                aria-label={t("Delete reminder {0}", item.text)}
+                onClick={() =>
+                  saveReminders((list) =>
+                    list.filter((entry) => entry.id !== item.id),
+                  )
+                }
+              >
+                <Trash2 />
+              </button>
+            </div>
+          ))}
+        </div>
       </aside>
 
       {openTask ? (

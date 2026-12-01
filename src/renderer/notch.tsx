@@ -2072,7 +2072,6 @@ function NotchApp() {
             </>
           ) : (
             <>
-              <i className="dot g" />
               <span>{time}</span>
               <small className="sp">
                 {new Date().toLocaleDateString(dateLocale(), {

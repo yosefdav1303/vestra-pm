@@ -1,8 +1,6 @@
 import {
   ArrowUpDown,
   Calendar,
-  CalendarDays,
-  ChartGantt,
   Check,
   ChevronDown,
   ChevronRight,
@@ -16,13 +14,11 @@ import {
   Repeat,
   Rows3,
   Settings2,
-  SquareKanban,
   Table2,
   Type,
   User,
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
@@ -61,7 +57,7 @@ type Column =
   | "sprint";
 
 const SORTS: Array<[SortKey, string]> = [
-  ["due", "Due date"],
+  ["due", t("Due date")],
   ["priority", t("Priority")],
   ["updated", t("Last modified")],
   ["title", t("Title")],
@@ -80,8 +76,8 @@ const COLUMNS: Array<[Column, string]> = [
   ["id", "ID"],
   ["status", "Status"],
   ["priority", t("Priority")],
-  ["due", "Due"],
-  ["owner", "Owner"],
+  ["due", t("Due")],
+  ["owner", t("Owner")],
   ["estimate", t("Estimate")],
   ["sprint", "Sprint"],
 ];
@@ -126,7 +122,6 @@ export function TasksPage() {
   const setSprint = useSetTaskSprint();
   const archive = useArchiveTask();
   const createTask = useCreateTask();
-  const navigate = useNavigate();
 
   const [view, setView] = useState<View>("table");
   const [filter, setFilter] = useState<StatusFilter>("open");
@@ -270,48 +265,17 @@ export function TasksPage() {
             {plural(projects.data?.length ?? 0, "project")}
           </span>
         </div>
-        <div className="tabs" style={{ marginTop: 10 }}>
-          <button
-            type="button"
-            className={cn("tab", view === "table" && "on")}
-            onClick={() => setView("table")}
-          >
-            <Table2 />
-            {t("Table")}
-          </button>
-          <button
-            type="button"
-            className="tab"
-            onClick={() => navigate("/scrum")}
-          >
-            <SquareKanban />
-            Board
-          </button>
-          <button
-            type="button"
-            className="tab"
-            onClick={() => navigate("/calendar")}
-          >
-            <CalendarDays />
-            {t("Calendar")}
-          </button>
-          <button
-            type="button"
-            className="tab"
-            onClick={() => navigate("/timeline")}
-          >
-            <ChartGantt />
-            Timeline
-          </button>
-          <button
-            type="button"
-            className={cn("tab", view === "list" && "on")}
-            onClick={() => setView("list")}
-          >
-            <List />
-            {t("List")}
-          </button>
-          <span className="sp row" style={{ paddingBottom: 5 }}>
+        <div className="row" style={{ marginTop: 10 }}>
+          <span className="sp row">
+            <button
+              type="button"
+              className="btn sm"
+              aria-pressed={view === "list"}
+              onClick={() => setView(view === "table" ? "list" : "table")}
+            >
+              {view === "table" ? <Table2 /> : <List />}
+              {t("Layout:")} {view === "table" ? t("Table") : t("Compact")}
+            </button>
             <button
               type="button"
               className="btn sm"
@@ -407,13 +371,13 @@ export function TasksPage() {
               {show("due") ? (
                 <th>
                   <Calendar />
-                  Due
+                  {t("Due")}
                 </th>
               ) : null}
               {show("owner") ? (
                 <th>
                   <User />
-                  Owner
+                  {t("Owner")}
                 </th>
               ) : null}
               {show("estimate") ? (
