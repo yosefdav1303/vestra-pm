@@ -1231,6 +1231,56 @@ fn recurring_monthly_mempertahankan_tanggal_dengan_clamp() {
         .find(|item| item["id"] != task["id"])
         .unwrap();
     assert_eq!(clone["due_date"], json!(feb_28_1970));
+
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": clone["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 3);
+    let grandchild = tasks
+        .iter()
+        .find(|item| item["recurring_parent_id"] == clone["id"])
+        .unwrap();
+    let march_31_1970 = 89 * 86_400;
+    assert_eq!(grandchild["due_date"], json!(march_31_1970));
+}
+
+#[test]
+fn recurring_weekdays_memakai_kalender_lokal_bukan_utc() {
+    std::env::set_var("TZ", "Asia/Jakarta");
+    let harness = Harness::new();
+    // Jumat 1970-01-02 00:00 WIB = Kamis 17:00 UTC. Implementasi UTC-native
+    // salah membaca ini sebagai Kamis dan menghasilkan Sabtu lokal.
+    let friday_local_midnight = 61_200;
+    let monday_local_midnight = 320_400;
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Local weekday", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "update_task",
+        json!({ "taskId": task["id"], "title": "Local weekday", "description": "", "priority": "medium", "owner": "", "estimate": "", "requirement": "", "projectId": null, "sprintId": null, "dueDate": friday_local_midnight, "startDate": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "weekdays" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let clone = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .unwrap();
+    assert_eq!(clone["due_date"], json!(monday_local_midnight));
+    drop(harness);
+    std::env::set_var("TZ", "UTC");
 }
 
 #[test]

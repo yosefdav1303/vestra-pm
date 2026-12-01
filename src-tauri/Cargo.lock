@@ -5408,6 +5408,7 @@ name = "vestra"
 version = "0.3.18"
 dependencies = [
  "arboard",
+ "chrono",
  "embed-resource",
  "keyring",
  "libc",

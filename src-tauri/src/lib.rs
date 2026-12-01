@@ -1,3 +1,4 @@
+use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, TimeZone, Weekday};
 use rusqlite::backup::Backup;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
@@ -23,7 +24,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -754,6 +755,13 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                     "ALTER TABLE tasks ADD COLUMN recurring_parent_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL;
                      CREATE INDEX IF NOT EXISTS idx_tasks_recurring_parent ON tasks(recurring_parent_id);",
                 )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 15 {
+            // Anchor seri mempertahankan tanggal asli monthly (mis. 31)
+            // meskipun occurrence sebelumnya ter-clamp ke 28/30.
+            transaction
+                .execute_batch("ALTER TABLE tasks ADD COLUMN recurrence_anchor INTEGER;")
                 .map_err(|error| error.to_string())?;
         }
         transaction
@@ -3316,89 +3324,101 @@ fn normalize_dependency_ids(
         .join(","))
 }
 
-const DAY_SECONDS: i64 = 24 * 60 * 60;
-
-fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
-    let mut year = 1970;
-    let mut remaining = days_since_epoch;
-    while remaining >= if is_leap_year(year) { 366 } else { 365 } {
-        remaining -= if is_leap_year(year) { 366 } else { 365 };
-        year += 1;
-    }
-    while remaining < 0 {
-        year -= 1;
-        remaining += if is_leap_year(year) { 366 } else { 365 };
-    }
-    let mut month = 1;
-    loop {
-        let length = i64::from(days_in_month(year, month));
-        if remaining < length {
-            break;
-        }
-        remaining -= length;
-        month += 1;
-    }
-    (year, month, remaining as u32 + 1)
+fn local_datetime(timestamp: i64) -> Option<DateTime<Local>> {
+    DateTime::from_timestamp(timestamp, 0).map(|value| value.with_timezone(&Local))
 }
 
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let adjusted_year = year - i64::from(month <= 2);
-    let era = adjusted_year.div_euclid(400);
-    let yoe = adjusted_year.rem_euclid(400);
-    let month_index = i64::from(month) + if month > 2 { -3 } else { 9 };
-    let doy = (153 * month_index + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn is_leap_year(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-fn days_in_month(year: i64, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        _ => 30,
+fn local_from_naive(naive: chrono::NaiveDateTime) -> Option<DateTime<Local>> {
+    match Local.from_local_datetime(&naive) {
+        LocalResult::Single(value) => Some(value),
+        LocalResult::Ambiguous(value, _) => Some(value),
+        // Waktu yang tidak ada saat DST maju digeser ke jam valid berikutnya.
+        LocalResult::None => match Local.from_local_datetime(&(naive + Duration::hours(1))) {
+            LocalResult::Single(value) => Some(value),
+            LocalResult::Ambiguous(value, _) => Some(value),
+            LocalResult::None => None,
+        },
     }
 }
 
-fn unix_weekday(timestamp: i64) -> i64 {
-    // 1970-01-01 adalah Kamis; hasil 0=Senin sampai 6=Minggu.
-    (timestamp.div_euclid(DAY_SECONDS) + 3).rem_euclid(7)
+fn add_days_local(timestamp: i64, days: u64) -> Option<i64> {
+    let local = local_datetime(timestamp)?;
+    let date = local
+        .date_naive()
+        .checked_add_days(chrono::Days::new(days))?;
+    let naive = date.and_time(local.time());
+    Some(local_from_naive(naive)?.timestamp())
+}
+
+fn last_day_of_month(year: i32, month: u32) -> Option<u32> {
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    NaiveDate::from_ymd_opt(next_year, next_month, 1)?
+        .pred_opt()
+        .map(|date| date.day())
+}
+
+fn add_months_local(timestamp: i64, months: i64) -> Option<i64> {
+    let local = local_datetime(timestamp)?;
+    let date = local.date_naive();
+    let month_index = i64::from(date.year()) * 12 + i64::from(date.month()) - 1 + months;
+    let year = month_index.div_euclid(12) as i32;
+    let month = month_index.rem_euclid(12) as u32 + 1;
+    let day = date.day().min(last_day_of_month(year, month)?);
+    let next_date = NaiveDate::from_ymd_opt(year, month, day)?;
+    let naive = next_date.and_time(local.time());
+    Some(local_from_naive(naive)?.timestamp())
 }
 
 fn add_recurrence(timestamp: i64, recurrence: &str) -> Option<i64> {
     match recurrence {
-        "daily" => Some(timestamp + DAY_SECONDS),
-        "weekly" => Some(timestamp + 7 * DAY_SECONDS),
+        "daily" => add_days_local(timestamp, 1),
+        "weekly" => add_days_local(timestamp, 7),
         "weekdays" => {
-            let mut next = timestamp + DAY_SECONDS;
-            while unix_weekday(next) >= 5 {
-                next += DAY_SECONDS;
+            let mut next = add_days_local(timestamp, 1)?;
+            while matches!(local_datetime(next)?.weekday(), Weekday::Sat | Weekday::Sun) {
+                next = add_days_local(next, 1)?;
             }
             Some(next)
         }
-        "monthly" => {
-            let day_index = timestamp.div_euclid(DAY_SECONDS);
-            let second_of_day = timestamp.rem_euclid(DAY_SECONDS);
-            let (year, month, day) = civil_from_days(day_index);
-            let month_index = year * 12 + i64::from(month - 1) + 1;
-            let next_year = month_index.div_euclid(12);
-            let next_month = month_index.rem_euclid(12) as u32 + 1;
-            let next_day = day.min(days_in_month(next_year, next_month));
-            Some(days_from_civil(next_year, next_month, next_day) * DAY_SECONDS + second_of_day)
-        }
+        "monthly" => add_months_local(timestamp, 1),
         _ => None,
     }
+}
+
+fn next_monthly_occurrence(anchor: i64, current_due: i64) -> Option<i64> {
+    // Hitung dari anchor seri, bukan dari tanggal clamp sebelumnya. Jan 31 →
+    // Feb 28/29 → Mar 31, bukan Mar 28/29. Batas 100 tahun cukup sebagai
+    // perlindungan loop untuk data timestamp yang tidak masuk akal.
+    for months in 1..=1200 {
+        let candidate = add_months_local(anchor, months)?;
+        if candidate > current_due {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(), String> {
     let task = get_task(connection, task_id)?;
     let anchor = task.due_date.unwrap_or_else(now_unix);
-    let Some(next_due) = add_recurrence(anchor, &task.recurrence) else {
+    let stored_anchor: Option<i64> = connection
+        .query_row(
+            "SELECT recurrence_anchor FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(None);
+    let series_anchor = stored_anchor.unwrap_or(anchor);
+    let next_due = if task.recurrence == "monthly" {
+        next_monthly_occurrence(series_anchor, anchor)
+    } else {
+        add_recurrence(anchor, &task.recurrence)
+    };
+    let Some(next_due) = next_due else {
         return Ok(());
     };
     let delta = next_due - anchor;
@@ -3420,7 +3440,7 @@ fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(), Str
     let timestamp = now_unix();
     connection
         .execute(
-            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, needs_triage, created_at, updated_at, due_date, start_date) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?11, ?12, ?13)",
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, needs_triage, created_at, updated_at, due_date, start_date) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?12, ?13, ?14)",
             params![
                 task.title,
                 task.description,
@@ -3432,6 +3452,7 @@ fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(), Str
                 task.depends_on,
                 task.custom_fields,
                 task_id,
+                series_anchor,
                 timestamp,
                 next_due,
                 next_start
@@ -3476,8 +3497,8 @@ fn set_task_recurrence<R: Runtime>(
     let (_, connection) = open_workspace_database(&app)?;
     let changed = connection
         .execute(
-            "UPDATE tasks SET recurrence = ?1, updated_at = ?2 WHERE id = ?3",
-            params![recurrence, now_unix(), task_id],
+            "UPDATE tasks SET recurrence = ?1, recurrence_anchor = CASE WHEN ?1 = '' THEN NULL ELSE COALESCE(recurrence_anchor, due_date, ?4) END, updated_at = ?2 WHERE id = ?3",
+            params![recurrence, now_unix(), task_id, now_unix()],
         )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
