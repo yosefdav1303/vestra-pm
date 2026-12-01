@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base-next.css"><title>Canvas polish</title>
+<style>
+.workspace{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 286px;gap:12px}
+.canvas-wrap{position:relative;overflow:hidden;background:radial-gradient(circle,oklch(1 0 0 / 7%) 1px,transparent 1px);background-size:22px 22px}
+.canvas-toolbar{position:absolute;left:14px;top:14px;z-index:2;display:flex;gap:6px;padding:6px;border:1px solid var(--line);border-radius:11px;background:oklch(.12 0 0 / 90%);box-shadow:0 12px 35px oklch(0 0 0 / 24%)}
+.tool{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--mut2);font-size:13px;background:transparent;border:1px solid transparent}.tool.active{background:oklch(.7 .14 230 / 16%);border-color:oklch(.7 .14 230 / 32%);color:var(--accent)}
+.node{position:absolute;border:1px solid var(--line2);border-radius:13px;background:oklch(.19 0 0 / 95%);box-shadow:0 14px 35px oklch(0 0 0 / 23%);padding:10px;min-width:132px}.node.selected{border-color:oklch(.7 .14 230 / 75%);box-shadow:0 0 0 3px oklch(.7 .14 230 / 16%),0 18px 40px oklch(0 0 0 / 28%)}.node-title{font-size:11px;font-weight:800}.node-sub{font-size:9.5px;color:var(--mut2);margin-top:3px}.node .dotrow{display:flex;gap:4px;margin-top:8px}.dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.connector{position:absolute;height:2px;background:oklch(.7 .14 230 / 55%);transform-origin:left center}.connector:after{content:"";position:absolute;right:-2px;top:-4px;border-left:8px solid oklch(.7 .14 230 / 75%);border-top:5px solid transparent;border-bottom:5px solid transparent}
+.guide-x,.guide-y{position:absolute;background:oklch(.79 .16 84 / 70%);z-index:1}.guide-x{height:1px;left:0;right:0}.guide-y{width:1px;top:0;bottom:0}.guide-label{position:absolute;background:oklch(.79 .16 84 / 14%);color:var(--accent2);border:1px solid oklch(.79 .16 84 / 35%);font-size:9px;border-radius:999px;padding:2px 6px;z-index:2}
+.groupbox{position:absolute;border:1px dashed oklch(.75 .16 155 / 55%);border-radius:16px;background:oklch(.75 .16 155 / 5%)}.grouplabel{position:absolute;top:-11px;left:12px;background:oklch(.16 0 0);padding:0 6px;color:var(--good);font-size:9px;font-weight:800}
+.minimap{position:absolute;right:14px;bottom:14px;width:150px;height:100px;border:1px solid var(--line2);border-radius:12px;background:oklch(.12 0 0 / 91%);overflow:hidden;box-shadow:0 14px 35px oklch(0 0 0 / 26%)}.minimap:before{content:"";position:absolute;inset:0;background:radial-gradient(circle,oklch(1 0 0 / 8%) 1px,transparent 1px);background-size:12px 12px}.viewport{position:absolute;left:23px;top:20px;width:70px;height:42px;border:1.5px solid var(--accent);border-radius:5px;background:oklch(.7 .14 230 / 10%)}.mininode{position:absolute;border-radius:3px;background:var(--accent2)}
+.side{padding:12px;display:flex;flex-direction:column;gap:10px;overflow:hidden}.minirow{display:flex;align-items:center;justify-content:space-between;padding:8px;border-radius:9px;background:var(--soft);font-size:10.5px}.exportbox{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--soft)}.history{display:grid;gap:6px}.hist{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--mut2)}.hist b{color:var(--txt);font-size:10.5px}.hist .time{margin-left:auto;color:var(--dim2);font-size:9px}.aligngrid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}.alignbtn{height:28px;border-radius:7px;background:var(--soft2);border:1px solid var(--line);display:grid;place-items:center;color:var(--mut2);font-size:10px}
+</style></head><body>
+<div class="shell">
+  <aside class="sidebar"><div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div><div class="nav-group"><div class="nav-label">Workspace</div><div class="nav-item"><span>▦</span> Overview</div><div class="nav-item"><span>▤</span> Notes</div><div class="nav-item"><span>☑</span> Tasks</div><div class="nav-item active"><span>◈</span> Canvas <span class="nav-dot"></span></div><div class="nav-item"><span>✦</span> Assistant</div></div><div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div></aside>
+  <main class="main">
+    <div class="topbar"><span>Canvas</span><span>›</span><span style="color:var(--txt)">Release architecture</span><div class="win"><span></span><span></span><span></span></div></div>
+    <div class="screen-title"><div class="title-wrap"><p class="eyebrow">Visual thinking</p><h1 class="h1 display">Canvas polish</h1><div class="subtitle">Precise connectors, snapping, grouping, export, minimap navigation, and reliable undo.</div></div><div class="actions"><button class="btn2">Undo</button><button class="btn2">Redo</button><button class="btn2 green">Export PNG</button><button class="btn2 primary">Present</button></div></div>
+    <div class="workspace">
+      <section class="panel canvas-wrap">
+        <div class="canvas-toolbar"><div class="tool active">↖</div><div class="tool">□</div><div class="tool">○</div><div class="tool">⟶</div><div class="tool">T</div><div class="tool">▦</div><div class="tool">⌘</div></div>
+        <div class="groupbox" style="left:70px;top:102px;width:500px;height:280px"><span class="grouplabel">Grouped: release system</span></div>
+        <div class="guide-y" style="left:170px"></div><div class="guide-x" style="top:151px"></div><div class="guide-label" style="left:178px;top:136px">Aligned to center</div>
+        <div class="connector" style="left:266px;top:184px;width:118px;transform:rotate(15deg)"></div>
+        <div class="connector" style="left:411px;top:215px;width:107px;transform:rotate(-18deg)"></div>
+        <div class="node selected" style="left:126px;top:151px;width:142px"><div class="node-title">Windows installer</div><div class="node-sub">NSIS + auto-update</div><div class="dotrow"><span class="dot"></span><span class="dot" style="background:var(--good)"></span></div></div>
+        <div class="node" style="left:385px;top:205px;width:130px"><div class="node-title">Release API</div><div class="node-sub">latest metadata</div></div>
+        <div class="node" style="left:510px;top:145px;width:132px"><div class="node-title">User device</div><div class="node-sub">detects v0.4.0</div></div>
+        <div class="node" style="left:284px;top:310px;width:154px"><div class="node-title">Rollback path</div><div class="node-sub">restore point verified</div></div>
+        <div class="minimap"><div class="viewport"></div><span class="mininode" style="left:32px;top:28px;width:18px;height:10px"></span><span class="mininode" style="left:74px;top:50px;width:16px;height:9px;background:var(--accent)"></span><span class="mininode" style="left:100px;top:26px;width:15px;height:9px;background:var(--good)"></span></div>
+      </section>
+      <aside class="panel side scrollfake">
+        <div><h3 class="panel-title">Arrange</h3><div class="panel-sub">Snapping and alignment controls stay visible while editing.</div></div>
+        <div class="aligngrid"><div class="alignbtn">⇤</div><div class="alignbtn">⇹</div><div class="alignbtn">⇥</div><div class="alignbtn">⬒</div><div class="alignbtn">□</div><div class="alignbtn">⬓</div></div>
+        <div class="minirow"><span>Smart guides</span><span class="chip2 green">On</span></div>
+        <div class="minirow"><span>Grid snap</span><span class="chip2 blue">8 px</span></div>
+        <div class="minirow"><span>Connector routing</span><span class="chip2 blue">Auto</span></div>
+        <div class="minirow"><span>Group selection</span><span class="chip2 green">4 items</span></div>
+        <div class="divider"></div>
+        <div class="exportbox"><h3 class="panel-title">Export</h3><div class="panel-sub">Share diagrams outside Vestra.</div><div style="display:flex;gap:6px;margin-top:9px"><button class="btn2 green">PNG</button><button class="btn2 green">SVG</button><button class="btn2">Copy</button></div></div>
+        <div><h3 class="panel-title">Canvas history</h3><div class="history"><div class="hist"><span>1</span><b>Moved installer node</b><span class="time">now</span></div><div class="hist"><span>2</span><b>Connected release API</b><span class="time">2m</span></div><div class="hist"><span>3</span><b>Grouped release system</b><span class="time">5m</span></div><div class="hist"><span>4</span><b>Created rollback path</b><span class="time">8m</span></div></div></div>
+        <div class="callout">Undo/redo works per canvas operation, including connector edits, grouping, alignment, and delete.</div>
+      </aside>
+    </div>
+  </main>
+</div></body></html>
