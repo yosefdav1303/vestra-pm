@@ -595,6 +595,13 @@ fn elicitation_reply(action: &str) -> Value {
 struct SignInState {
     waiting: bool,
     done: bool,
+    url: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SignInPrompt {
+    pub waiting: bool,
+    pub url: Option<String>,
 }
 
 static SIGN_IN_STATES: LazyLock<Mutex<HashMap<String, SignInState>>> =
@@ -614,9 +621,26 @@ fn sign_in_done(provider: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Seperti Troupe: URL dibuka dulu, lalu pengguna menekan Done setelah login
-/// browser selesai. Menerima lebih awal membuat agen menganggap OAuth selesai
-/// sebelum callback 127.0.0.1 sempat diproses.
+pub fn sign_in_prompt(provider: &str) -> SignInPrompt {
+    SIGN_IN_STATES
+        .lock()
+        .ok()
+        .and_then(|states| {
+            states.get(provider).map(|state| SignInPrompt {
+                waiting: state.waiting,
+                url: state.url.clone(),
+            })
+        })
+        .unwrap_or(SignInPrompt {
+            waiting: false,
+            url: None,
+        })
+}
+
+/// Seperti Troupe: tampilkan URL OAuth kepada pengguna, lalu pengguna membuka
+/// halaman itu dan menekan Done setelah login browser selesai. Menerima lebih
+/// awal membuat agen menganggap OAuth selesai sebelum callback 127.0.0.1
+/// sempat diproses.
 fn sign_in_elicitation_reply(
     provider: &str,
     params: &Value,
@@ -625,11 +649,14 @@ fn sign_in_elicitation_reply(
     let Some(url) = elicitation_url(params) else {
         return elicitation_reply("cancel");
     };
-    if crate::integrations::open_external_system(url).is_err() {
-        return elicitation_reply("cancel");
-    }
+    // Seperti Troupe: jangan buka URL otomatis begitu elicitation datang.
+    // Agent bisa belum selesai menyalakan listener callback loopback; pengguna
+    // membukanya lewat tombol setelah prompt sign-in muncul.
     let deadline = Instant::now() + Duration::from_secs(270);
-    sign_in_update(provider, |state| state.waiting = true);
+    sign_in_update(provider, |state| {
+        state.waiting = true;
+        state.url = Some(url.to_string());
+    });
     while !sign_in_done(provider) && !cancelled() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -637,8 +664,57 @@ fn sign_in_elicitation_reply(
     sign_in_update(provider, |state| {
         state.waiting = false;
         state.done = false;
+        state.url = None;
     });
     elicitation_reply(if accepted { "accept" } else { "cancel" })
+}
+
+fn loopback_host(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    bare.eq_ignore_ascii_case("localhost")
+        || bare.ends_with(".localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn localhost_as_ipv4(url: &str) -> Option<String> {
+    let mut parsed = reqwest::Url::parse(url).ok()?;
+    if !parsed.host_str()?.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+    parsed.set_host(Some("127.0.0.1")).ok()?;
+    Some(parsed.to_string())
+}
+
+/// Replay redirect loopback yang disalin pengguna, seperti Troupe paste-back.
+pub async fn deliver_auth_redirect(url: &str) -> Result<u16, String> {
+    let parsed =
+        reqwest::Url::parse(url).map_err(|_| "The redirect URL is not valid".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.host_str().is_some_and(loopback_host)
+    {
+        return Err("The redirect URL must use localhost or 127.0.0.1".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let response = match client.get(url).send().await {
+        Ok(response) => response,
+        Err(first_error) => {
+            if let Some(ipv4) = localhost_as_ipv4(url) {
+                client
+                    .get(ipv4)
+                    .send()
+                    .await
+                    .map_err(|error| error.without_url().to_string())?
+            } else {
+                return Err(first_error.without_url().to_string());
+            }
+        }
+    };
+    Ok(response.status().as_u16())
 }
 
 pub(crate) struct Client {
@@ -675,6 +751,15 @@ impl Client {
             .stderr(Stdio::null());
         for name in API_KEY_ENV {
             command.env_remove(name);
+        }
+        if provider == "antigravity" {
+            // Troupe memakai home terpisah dan token file untuk account managed.
+            if let Some(root) = cwd.parent() {
+                let home = root.join("antigravity").join("home");
+                std::fs::create_dir_all(&home).map_err(|error| error.to_string())?;
+                command.env("GEMINI_HOME", home);
+                command.env("AGY_ACP_FORCE_FILE_STORAGE", "1");
+            }
         }
         quiet(&mut command);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
@@ -907,6 +992,7 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
     sign_in_update(provider, |state| {
         state.waiting = false;
         state.done = false;
+        state.url = None;
     });
     cancel_login(Some(provider));
     let started = Instant::now();

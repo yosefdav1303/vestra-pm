@@ -1272,4 +1272,11 @@ export const ID: Record<string, string> = {
   Dashed: "Putus-putus",
   Filled: "Berisi warna",
   "Drag to another item to connect": "Seret ke benda lain untuk menyambung",
+  "Open sign-in page": "Buka halaman sign-in",
+  "Paste the failed localhost redirect": "Tempel redirect localhost yang gagal",
+  "Use redirect": "Pakai redirect",
+  "Redirect delivered. Finish signing in below.":
+    "Redirect terkirim. Selesaikan sign-in di bawah.",
+  "The sign-in listener rejected that redirect.":
+    "Listener sign-in menolak redirect itu.",
 };

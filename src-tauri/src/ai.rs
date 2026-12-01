@@ -115,6 +115,16 @@ pub fn ai_sign_in_waiting(provider: String) -> bool {
     ai_acp::sign_in_waiting(&provider)
 }
 
+#[tauri::command]
+pub fn ai_sign_in_prompt(provider: String) -> ai_acp::SignInPrompt {
+    ai_acp::sign_in_prompt(&provider)
+}
+
+#[tauri::command]
+pub async fn ai_deliver_auth_redirect(url: String) -> Result<u16, String> {
+    ai_acp::deliver_auth_redirect(&url).await
+}
+
 /// Login dan daftar model sebuah penyedia yang sudah terpasang.
 #[tauri::command]
 pub async fn ai_status<R: Runtime>(

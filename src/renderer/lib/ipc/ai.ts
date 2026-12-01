@@ -104,6 +104,16 @@ export function aiSignInWaiting(provider: AiProvider): Promise<boolean> {
   return call<boolean>("ai_sign_in_waiting", { provider });
 }
 
+export type AiSignInPrompt = { waiting: boolean; url: string | null };
+
+export function aiSignInPrompt(provider: AiProvider): Promise<AiSignInPrompt> {
+  return call<AiSignInPrompt>("ai_sign_in_prompt", { provider });
+}
+
+export function aiDeliverAuthRedirect(url: string): Promise<number> {
+  return call<number>("ai_deliver_auth_redirect", { url });
+}
+
 const statusSchema = z
   .object({
     signed_in: z.boolean(),

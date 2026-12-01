@@ -162,3 +162,16 @@ fn usual_dirs_cover_the_user_folders() {
     assert!(dirs.contains(&home.join(".local").join("bin")));
     assert!(dirs.contains(&home.join(".volta").join("bin")));
 }
+
+#[test]
+fn auth_redirect_accepts_only_loopback_and_rewrites_localhost() {
+    assert!(loopback_host("localhost"));
+    assert!(loopback_host("127.0.0.1"));
+    assert!(loopback_host("[::1]"));
+    assert!(!loopback_host("example.com"));
+    assert_eq!(
+        localhost_as_ipv4("http://localhost:4100/cb?code=x"),
+        Some("http://127.0.0.1:4100/cb?code=x".to_string())
+    );
+    assert_eq!(localhost_as_ipv4("http://127.0.0.1:4100/cb"), None);
+}
