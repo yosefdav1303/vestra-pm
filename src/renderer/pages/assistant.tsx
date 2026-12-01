@@ -104,6 +104,8 @@ const suggestions = [
   t("Which files relate to this sprint?"),
 ];
 
+const CHATS_EVENT = "vestra-chats";
+
 function readChats(): Chat[] {
   try {
     const value = JSON.parse(localStorage.getItem(CHATS_KEY) ?? "[]");
@@ -134,8 +136,11 @@ export function AssistantPage() {
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
+    const reload = () => setChats(readChats());
+    window.addEventListener(CHATS_EVENT, reload);
     return () => {
       mounted.current = false;
+      window.removeEventListener(CHATS_EVENT, reload);
     };
   }, []);
   const [question, setQuestion] = useState(seed || params.get("q") || "");
@@ -222,6 +227,8 @@ export function AssistantPage() {
       );
       localStorage.setItem(CHATS_KEY, JSON.stringify(next));
       setChats(next);
+      // Halaman Assistant yang dibuka ulang memuat riwayat terbaru.
+      window.dispatchEvent(new Event(CHATS_EVENT));
       return null;
     };
 
