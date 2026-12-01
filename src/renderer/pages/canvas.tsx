@@ -1401,7 +1401,14 @@ export function CanvasPage() {
                     <text
                       x={midX}
                       y={midY}
-                      className="cv-link-label"
+                      className={cn(
+                        "cv-link-label pointer-events-auto cursor-pointer",
+                        isSelected && "on",
+                      )}
+                      onPointerDown={(event) => {
+                        event.stopPropagation();
+                        setSelectedId(connector.id);
+                      }}
                       textAnchor={anchor}
                       dominantBaseline="middle"
                     >

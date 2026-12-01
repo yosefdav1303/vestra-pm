@@ -4289,3 +4289,6 @@ html.win-frameless.win-max #root {
   stroke-width: 4px;
   stroke-linejoin: round;
 }
+.cv-link-label.on {
+  text-decoration: underline;
+}
