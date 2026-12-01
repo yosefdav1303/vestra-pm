@@ -4288,3 +4288,18 @@ html.win-frameless.win-max #root {
 .ai-meters.compact .ai-meter > .trunc {
   grid-column: 1 / -1;
 }
+
+/* Kolom chat sempit: tombol jawaban tidak melebar keluar dari kolom. */
+.asst-acts {
+  min-width: 0;
+}
+.asst-acts > .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 26px;
+  white-space: normal;
+  text-align: left;
+}
+.asst-acts > .btn > svg {
+  flex: none;
+}
