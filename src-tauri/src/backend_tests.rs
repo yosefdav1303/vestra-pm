@@ -1450,3 +1450,34 @@ fn snapshot_incomplete_tidak_menggusur_restore_point_lengkap() {
         .iter()
         .any(|snapshot| snapshot["path"] == json!(complete)));
 }
+
+#[test]
+fn mengubah_due_date_menggeser_anchor_recurring_monthly() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Move monthly", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "monthly" }),
+    );
+    let dec_15_1970 = 348 * 86_400;
+    let jan_15_1971 = 379 * 86_400;
+    harness.ok(
+        "update_task",
+        json!({ "taskId": task["id"], "title": "Move monthly", "description": "", "priority": "medium", "owner": "", "estimate": "", "requirement": "", "projectId": null, "sprintId": null, "dueDate": dec_15_1970, "startDate": null }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let clone = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .unwrap();
+    assert_eq!(clone["due_date"], json!(jan_15_1971));
+}

@@ -3221,9 +3221,11 @@ fn update_task<R: Runtime>(
         _ => start_date,
     };
     let (_, connection) = open_workspace_database(&app)?;
+    let previous = get_task(&connection, task_id)?;
+    let due_date_changed = previous.due_date != due_date;
     let changed = connection
         .execute(
-            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10, start_date = ?12 WHERE id = ?11",
+            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10, start_date = ?12, recurrence_anchor = CASE WHEN recurrence != '' AND ?13 THEN ?9 ELSE recurrence_anchor END WHERE id = ?11",
             params![
                 title,
                 // Field teks bebas tidak di-trim: autosave menyimpan di tengah
@@ -3238,7 +3240,8 @@ fn update_task<R: Runtime>(
                 due_date,
                 now_unix(),
                 task_id,
-                start_date
+                start_date,
+                due_date_changed
             ],
         )
         .map_err(|error| error.to_string())?;
