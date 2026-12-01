@@ -74,7 +74,7 @@ fn reads_sign_in_urls_and_answers_elicitations() {
     assert!(elicitation_reply("accept").get("content").is_some());
     assert_eq!(elicitation_reply("cancel")["action"], "cancel");
     assert_eq!(
-        sign_in_elicitation_reply(&json!({}), &|| false)["action"],
+        sign_in_elicitation_reply("claude", &json!({}), &|| false)["action"],
         "cancel"
     );
 }

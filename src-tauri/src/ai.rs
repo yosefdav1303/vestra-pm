@@ -106,13 +106,13 @@ pub fn ai_cancel_login(provider: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn ai_finish_sign_in() {
-    ai_acp::finish_sign_in();
+pub fn ai_finish_sign_in(provider: String) {
+    ai_acp::finish_sign_in(&provider);
 }
 
 #[tauri::command]
-pub fn ai_sign_in_waiting() -> bool {
-    ai_acp::sign_in_waiting()
+pub fn ai_sign_in_waiting(provider: String) -> bool {
+    ai_acp::sign_in_waiting(&provider)
 }
 
 /// Login dan daftar model sebuah penyedia yang sudah terpasang.

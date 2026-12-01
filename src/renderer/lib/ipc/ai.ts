@@ -96,12 +96,12 @@ export function aiCancelLogin(provider: AiProvider): Promise<void> {
   return call<void>("ai_cancel_login", { provider });
 }
 
-export function aiFinishSignIn(): Promise<void> {
-  return call<void>("ai_finish_sign_in");
+export function aiFinishSignIn(provider: AiProvider): Promise<void> {
+  return call<void>("ai_finish_sign_in", { provider });
 }
 
-export function aiSignInWaiting(): Promise<boolean> {
-  return call<boolean>("ai_sign_in_waiting");
+export function aiSignInWaiting(provider: AiProvider): Promise<boolean> {
+  return call<boolean>("ai_sign_in_waiting", { provider });
 }
 
 const statusSchema = z

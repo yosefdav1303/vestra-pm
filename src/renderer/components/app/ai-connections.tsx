@@ -109,7 +109,7 @@ function Card({
   // menunggu jawaban pengguna; mengirimnya lebih awal memutus callback 127.0.0.1.
   const waitingForSignIn = useQuery({
     queryKey: ["ai-sign-in-waiting", connection.id],
-    queryFn: aiSignInWaiting,
+    queryFn: () => aiSignInWaiting(connection.id),
     enabled: signingIn,
     refetchInterval: signingIn ? 1_000 : false,
   });
@@ -208,7 +208,7 @@ function Card({
               type="button"
               className="btn sm p"
               disabled={waitingForSignIn.data !== true}
-              onClick={() => void aiFinishSignIn()}
+              onClick={() => void aiFinishSignIn(connection.id)}
             >
               {waitingForSignIn.data === true
                 ? t("Done signing in")
