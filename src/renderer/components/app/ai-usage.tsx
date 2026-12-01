@@ -49,6 +49,12 @@ export function fullestWindow(usage: AiUsage | undefined) {
   );
 }
 
+/** Nama batas diterjemahkan; nama model di belakang " · " dibiarkan. */
+export function usageLabel(t: (text: string) => string, label: string): string {
+  const [kind, ...rest] = label.split(" · ");
+  return [t(kind), ...rest].join(" · ");
+}
+
 export function UsageMeters({
   usage,
   compact,
@@ -61,11 +67,11 @@ export function UsageMeters({
       {usage.windows.map((window, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: daftar tetap, nama bisa kembar
         <div key={`${index}-${window.label}`} className="ai-meter">
-          <span className="trunc">{t(window.label)}</span>
+          <span className="trunc">{usageLabel(t, window.label)}</span>
           <span
             className="ai-bar"
             role="progressbar"
-            aria-label={t(window.label)}
+            aria-label={usageLabel(t, window.label)}
             aria-valuenow={Math.round(window.percent)}
             aria-valuemin={0}
             aria-valuemax={100}

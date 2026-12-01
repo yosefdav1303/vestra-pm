@@ -3050,7 +3050,7 @@ html .stage {
   .set-main {
     padding: 24px 32px;
     display: grid;
-    grid-template-columns: 1fr 440px;
+    grid-template-columns: minmax(0, 1fr) 440px;
     gap: 28px;
     overflow-y: auto;
     min-height: 0;
@@ -4271,4 +4271,11 @@ html.win-frameless.win-max #root {
   width: min(300px, 100%);
   /* Lapisan dasar tak tembus pandang di bawah warna kartu. */
   background: linear-gradient(var(--card), var(--card)), var(--bg);
+}
+
+/* Jendela sempit: pratinjau Settings turun ke bawah, tidak menutupi kartu. */
+@media (max-width: 1180px) {
+  .set-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

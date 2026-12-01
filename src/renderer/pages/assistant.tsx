@@ -22,6 +22,7 @@ import {
   formatTokens,
   fullestWindow,
   UsageMeters,
+  usageLabel,
   useAiUsage,
 } from "@/renderer/components/app/ai-usage";
 import { AssistantDiagram } from "@/renderer/components/app/assistant-diagram";
@@ -848,7 +849,7 @@ function UsagePill({
           className="ai-ring"
           style={{ "--p": `${top.percent}%` } as React.CSSProperties}
         />
-        {Math.round(top.percent)}% · {t(top.label)}
+        {Math.round(top.percent)}% · {usageLabel(t, top.label)}
       </button>
       {open ? (
         <div className="asst-usage-pop card">
