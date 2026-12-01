@@ -1368,10 +1368,13 @@ export function CanvasPage() {
               const isSelected = selectedId === connector.id;
               const arrow = connector.text.startsWith(ARROW);
               const label = arrow ? connector.text.slice(1) : "";
-              // Titik tengah kurva Bezier, tempat label garis.
+              // Label di sepertiga awal kurva, dekat asalnya, supaya dua garis
+              // berlawanan arah di antara benda yang sama tidak bertumpuk.
               const n = (path.match(/-?[\d.]+/g) ?? []).map(Number);
-              const midX = (n[0] + 3 * n[2] + 3 * n[4] + n[6]) / 8;
-              const midY = (n[1] + 3 * n[3] + 3 * n[5] + n[7]) / 8;
+              const at = (a: number, b: number, c: number, d: number) =>
+                0.343 * a + 0.441 * b + 0.189 * c + 0.027 * d;
+              const midX = at(n[0], n[2], n[4], n[6]);
+              const midY = at(n[1], n[3], n[5], n[7]);
               return (
                 <g key={connector.id}>
                   <path
