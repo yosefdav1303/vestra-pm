@@ -1246,7 +1246,7 @@ fn assistant_history_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, Str
 /// Riwayat chat Assistant disimpan di workspace, bukan localStorage webview
 /// yang kuotanya kecil. Formatnya JSON agar migrasi dari versi lama mudah.
 #[tauri::command]
-fn read_assistant_history<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+async fn read_assistant_history<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
     let path = assistant_history_path(&app)?;
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
@@ -1256,7 +1256,10 @@ fn read_assistant_history<R: Runtime>(app: AppHandle<R>) -> Result<Option<String
 }
 
 #[tauri::command]
-fn write_assistant_history<R: Runtime>(app: AppHandle<R>, text: String) -> Result<(), String> {
+async fn write_assistant_history<R: Runtime>(
+    app: AppHandle<R>,
+    text: String,
+) -> Result<(), String> {
     let path = assistant_history_path(&app)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
