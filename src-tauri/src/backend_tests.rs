@@ -1565,3 +1565,42 @@ fn snapshot_terakhir_dengan_attachment_unik_tidak_dipruning() {
         .iter()
         .any(|snapshot| snapshot["path"] == json!(complete)));
 }
+
+#[test]
+fn attachment_lama_tetap_disimpan_saat_path_dipakai_ulang() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "reused.txt", "mimeType": "text/plain", "bytes": [111, 108, 100], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    let original = harness.ok("backup_workspace_now", json!({}));
+    let original = original.as_str().unwrap().to_string();
+    fs::write(harness.root.join("Files/reused.txt"), b"new").unwrap();
+    let replacement = harness.ok("backup_workspace_now", json!({}));
+    let replacement = replacement.as_str().unwrap().to_string();
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    let base = now_unix() + 30_000;
+    for index in 0..45 {
+        let stamp = base + index;
+        fs::copy(
+            &replacement,
+            backup_dir.join(format!("snapshot-{stamp}.db")),
+        )
+        .unwrap();
+        fs::copy(
+            backup_dir.join(format!(
+                "{}-files.json",
+                Path::new(&replacement)
+                    .file_stem()
+                    .unwrap()
+                    .to_string_lossy()
+            )),
+            backup_dir.join(format!("snapshot-{stamp}-files.json")),
+        )
+        .unwrap();
+    }
+
+    harness.ok("backup_workspace_now", json!({}));
+    assert!(Path::new(&original).exists());
+}

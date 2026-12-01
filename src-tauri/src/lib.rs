@@ -1590,7 +1590,7 @@ fn attachment_counts(path: &Path, file_asset_count: i64) -> (i64, i64, i64) {
     (copied, missing, 0)
 }
 
-fn snapshot_copied_paths(path: &Path) -> Vec<String> {
+fn snapshot_copied_attachment_keys(path: &Path) -> Vec<(String, String)> {
     let Ok(raw) = fs::read_to_string(snapshot_manifest_path(path)) else {
         return Vec::new();
     };
@@ -1603,8 +1603,21 @@ fn snapshot_copied_paths(path: &Path) -> Vec<String> {
         .map(|items| {
             items
                 .iter()
-                .filter_map(|item| item.get("path").and_then(|path| path.as_str()))
-                .map(|path| path.to_string())
+                .filter_map(|item| {
+                    let relative_path = item.get("path").and_then(|path| path.as_str())?;
+                    let checksum = item
+                        .get("sha256")
+                        .and_then(|checksum| checksum.as_str())
+                        .map(|checksum| checksum.to_string())
+                        // Manifest lama belum menyimpan checksum. Hitung dari
+                        // file companion supaya path yang dipakai ulang oleh
+                        // attachment berbeda tidak dianggap salinan yang sama.
+                        .or_else(|| {
+                            let relative = checked_relative_path(relative_path).ok()?;
+                            sha256_file(&snapshot_companion_path(path).join(relative)).ok()
+                        })?;
+                    Some((relative_path.to_string(), checksum))
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -1792,7 +1805,7 @@ fn copy_snapshot_attachments(
     let mut errors = Vec::new();
     for row in rows {
         let relative_path = row.map_err(|error| error.to_string())?;
-        let result = (|| -> Result<Option<u64>, String> {
+        let result = (|| -> Result<Option<(u64, String)>, String> {
             let relative = checked_relative_path(&relative_path)?;
             if !root.join(&relative).is_file() {
                 return Ok(None);
@@ -1803,16 +1816,17 @@ fn copy_snapshot_attachments(
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
             fs::copy(&source, &target).map_err(|error| error.to_string())?;
-            Ok(Some(
-                fs::metadata(&target)
-                    .map(|metadata| metadata.len())
-                    .unwrap_or(0),
-            ))
+            let size = fs::metadata(&target)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0);
+            let checksum = sha256_file(&target)?;
+            Ok(Some((size, checksum)))
         })();
         match result {
-            Ok(Some(size)) => copied.push(serde_json::json!({
+            Ok(Some((size, checksum))) => copied.push(serde_json::json!({
                 "path": relative_path,
                 "size": size,
+                "sha256": checksum,
             })),
             Ok(None) => missing.push(serde_json::json!({
                 "path": relative_path,
@@ -1913,7 +1927,7 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
         .collect::<Vec<_>>();
     let mut complete_index = 0;
     let mut incomplete_index = 0;
-    let mut preserved_attachment_paths = std::collections::HashSet::new();
+    let mut preserved_attachment_keys = std::collections::HashSet::new();
     for snapshot in automatic {
         let incomplete = snapshot.error_attachments > 0;
         let remove = if incomplete {
@@ -1930,16 +1944,16 @@ fn create_workspace_snapshot_impl<R: Runtime>(app: &AppHandle<R>) -> Result<Stri
             complete_index > 42 || (complete_index > 5 && snapshot.created_at < cutoff)
         };
         let snapshot_path = Path::new(&snapshot.path);
-        let copied_paths = snapshot_copied_paths(snapshot_path);
+        let copied_paths = snapshot_copied_attachment_keys(snapshot_path);
         let has_unique_attachment = copied_paths
             .iter()
-            .any(|path| !preserved_attachment_paths.contains(path));
+            .any(|path| !preserved_attachment_keys.contains(path));
         if remove && !has_unique_attachment {
             let _ = fs::remove_file(snapshot_path);
             let _ = fs::remove_file(snapshot_manifest_path(snapshot_path));
             let _ = fs::remove_dir_all(snapshot_companion_path(snapshot_path));
         } else {
-            preserved_attachment_paths.extend(copied_paths);
+            preserved_attachment_keys.extend(copied_paths);
         }
     }
     Ok(target_path.display().to_string())
