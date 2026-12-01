@@ -194,3 +194,15 @@ export async function importFile(
   const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
   return importFileBytes(file.name, file.type, bytes, folder, owner);
 }
+
+/** Menyimpan gambar dari clipboard sistem; `null` bila clipboard tanpa gambar. */
+export function importClipboardImage(
+  name: string,
+  folder: string,
+): Promise<FileAsset | null> {
+  return callParsed(
+    "import_clipboard_image",
+    (value) => (value === null ? null : fileAssetSchema.parse(value)),
+    { name, folder },
+  );
+}

@@ -2727,6 +2727,54 @@ fn import_file_bytes<R: Runtime>(
     )
 }
 
+/// Gambar di clipboard sistem sebagai PNG. WebView tidak selalu menyerahkan
+/// gambar lewat event paste (WebKitGTK tidak), jadi ini jalur cadangannya.
+fn clipboard_png() -> Result<Option<Vec<u8>>, String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+    let image = match clipboard.get_image() {
+        Ok(image) => image,
+        Err(arboard::Error::ContentNotAvailable) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, image.width as u32, image.height as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+        writer
+            .write_image_data(&image.bytes)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(Some(bytes))
+}
+
+/// Menyimpan gambar clipboard ke Files; `None` bila clipboard tidak berisi gambar.
+#[tauri::command]
+async fn import_clipboard_image<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    folder: String,
+) -> Result<Option<FileAsset>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(bytes) = clipboard_png()? else {
+            return Ok(None);
+        };
+        import_file_bytes(
+            app,
+            name,
+            "image/png".to_string(),
+            bytes,
+            folder,
+            None,
+            None,
+        )
+        .map(Some)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 fn get_provider_settings<R: Runtime>(
     app: AppHandle<R>,
@@ -2932,6 +2980,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         list_file_assets,
         register_file_asset,
         import_file_bytes,
+        import_clipboard_image,
         add_files,
         add_paths,
         add_folder,

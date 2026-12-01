@@ -49,7 +49,11 @@ import {
   tableRow,
 } from "@/renderer/lib/blocks";
 import { t } from "@/renderer/lib/i18n";
-import { importFile, previewFileAsset } from "@/renderer/lib/ipc/files";
+import {
+  importClipboardImage,
+  importFile,
+  previewFileAsset,
+} from "@/renderer/lib/ipc/files";
 import { cn } from "@/renderer/lib/utils";
 
 interface BlockEditorProps {
@@ -499,20 +503,29 @@ export function BlockEditor({
     const file = Array.from(data.files).find((item) =>
       item.type.startsWith("image/"),
     );
-    if (!file) return;
-    event.preventDefault();
+    // Tanpa teks dan tanpa file: tanyakan clipboard sistem, karena sebagian
+    // WebView tidak menyertakan gambar di event paste.
+    if (!file && data.types.length > 0) return;
+    if (file) event.preventDefault();
     const at = editingRef.current;
-    const extension = file.type.split("/")[1]?.split("+")[0] || "png";
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    const extension = file?.type.split("/")[1]?.split("+")[0] || "png";
     const name =
-      file.name && file.name !== "image.png"
+      file?.name && file.name !== "image.png"
         ? file.name
-        : `pasted-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${extension}`;
-    importFile(new File([file], name, { type: file.type }), "Notes")
+        : `pasted-${stamp}.${extension}`;
+    (file
+      ? importFile(new File([file], name, { type: file.type }), "Notes")
+      : importClipboardImage(name, "Notes")
+    )
       .then((asset) => {
+        if (!asset) return;
         // Impor selesai belakangan: pakai commit dan ketikan terbaru, bukan
         // closure saat tempel, supaya ketikan sesudahnya tidak membatalkannya.
         const now = editingRef.current;
-        if (now !== null) latestRef.current.flushEdit(now);
+        // Baris tabel menyimpan selnya sendiri; editText di sana basi.
+        if (now !== null && committedRef.current[now]?.type !== "table")
+          latestRef.current.flushEdit(now);
         const next = [...committedRef.current];
         const index = Math.min(at ?? next.length - 1, next.length - 1);
         const block: Block = { type: "image", text: imageLine(name, asset.id) };
