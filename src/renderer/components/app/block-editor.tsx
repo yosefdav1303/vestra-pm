@@ -504,8 +504,8 @@ export function BlockEditor({
       item.type.startsWith("image/"),
     );
     // Tanpa teks dan tanpa file: tanyakan clipboard sistem, karena sebagian
-    // WebView tidak menyertakan gambar di event paste.
-    if (!file && data.types.length > 0) return;
+    // WebView tidak menyertakan gambar di event paste (atau hanya mengiklankan
+    // "Files" tanpa isinya).
     if (file) event.preventDefault();
     const at = editingRef.current;
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
