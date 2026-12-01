@@ -1226,4 +1226,11 @@ export const ID: Record<string, string> = {
     "{0} task tanpa tanggal tidak ditampilkan.",
   "Project shown on this board": "Project yang tampil di board ini",
   Owner: "Pemilik",
+  Square: "Kotak",
+  Circle: "Lingkaran",
+  Solid: "Tebal",
+  Outline: "Garis",
+  Dashed: "Putus-putus",
+  Filled: "Berisi warna",
+  "Drag to another item to connect": "Seret ke benda lain untuk menyambung",
 };
