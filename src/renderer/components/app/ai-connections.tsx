@@ -26,6 +26,7 @@ import {
   writeAiChoice,
   writeKeyModel,
 } from "@/renderer/lib/ipc/ai";
+import { writeClipboardText } from "@/renderer/lib/ipc/clipboard";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
 import { cn } from "@/renderer/lib/utils";
 
@@ -116,11 +117,33 @@ function Card({
     refetchInterval: signingIn ? 1_000 : false,
   });
   const promptUrl = signInPrompt.data?.url ?? null;
+  const openSignInPage = () => {
+    if (!promptUrl) return;
+    // Seperti Troupe: accept berarti halaman dibuka. Agent tetap menunggu
+    // callback loopback sampai login browser benar-benar selesai. Tombol Copy
+    // tetap ada kalau browser gagal dibuka.
+    void openExternal(promptUrl).catch((error) => toast.error(String(error)));
+    if (signInPrompt.data?.waiting === true) {
+      void aiFinishSignIn(connection.id);
+    }
+  };
+  const copySignInUrl = async () => {
+    if (!promptUrl) return;
+    try {
+      await writeClipboardText(promptUrl);
+      if (signInPrompt.data?.waiting === true) {
+        void aiFinishSignIn(connection.id);
+      }
+      toast.success(t("Sign-in URL copied"));
+    } catch (error) {
+      toast.error(String(error));
+    }
+  };
   const sendRedirect = async () => {
     try {
       const statusCode = await aiDeliverAuthRedirect(redirectUrl.trim());
       if (statusCode < 400) {
-        toast.success(t("Redirect delivered. Finish signing in below."));
+        toast.success(t("Redirect delivered — finishing sign-in."));
       } else {
         toast.error(t("The sign-in listener rejected that redirect."));
       }
@@ -219,26 +242,34 @@ function Card({
           </button>
         ) : signingIn ? (
           <div className="col" style={{ gap: 8, alignItems: "flex-end" }}>
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               {promptUrl ? (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => void openExternal(promptUrl)}
-                >
-                  {t("Open sign-in page")}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="btn sm p"
-                disabled={signInPrompt.data?.waiting !== true}
-                onClick={() => void aiFinishSignIn(connection.id)}
-              >
-                {signInPrompt.data?.waiting === true
-                  ? t("Done signing in")
-                  : t("Waiting for the sign-in page…")}
-              </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn sm p"
+                    onClick={openSignInPage}
+                  >
+                    {t("Open sign-in page")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => void copySignInUrl()}
+                  >
+                    {t("Copy sign-in URL")}
+                  </button>
+                  {signInPrompt.data?.waiting === false ? (
+                    <span className="mut" style={{ fontSize: 11 }}>
+                      {t("Finish signing in in your browser.")}
+                    </span>
+                  ) : null}
+                </>
+              ) : (
+                <span className="mut" style={{ fontSize: 11 }}>
+                  {t("Waiting for the sign-in page…")}
+                </span>
+              )}
               <button
                 type="button"
                 className="btn sm"
@@ -248,21 +279,26 @@ function Card({
               </button>
             </div>
             {promptUrl ? (
-              <div className="row" style={{ gap: 6, width: "100%" }}>
-                <input
-                  className="input sm grow"
-                  value={redirectUrl}
-                  onChange={(event) => setRedirectUrl(event.target.value)}
-                  placeholder={t("Paste the failed localhost redirect")}
-                />
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={!redirectUrl.trim()}
-                  onClick={() => void sendRedirect()}
-                >
-                  {t("Use redirect")}
-                </button>
+              <div className="col" style={{ gap: 5, width: "100%" }}>
+                <div className="row" style={{ gap: 6, width: "100%" }}>
+                  <input
+                    className="input sm grow"
+                    value={redirectUrl}
+                    onChange={(event) => setRedirectUrl(event.target.value)}
+                    placeholder={t("Paste the failed localhost redirect")}
+                  />
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={!redirectUrl.trim()}
+                    onClick={() => void sendRedirect()}
+                  >
+                    {t("Complete sign-in")}
+                  </button>
+                </div>
+                <span className="mut" style={{ fontSize: 10.5 }}>
+                  {t("If the browser cannot load localhost, copy the full address bar URL here.")}
+                </span>
               </div>
             ) : null}
           </div>
