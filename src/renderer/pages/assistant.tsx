@@ -34,6 +34,7 @@ import {
   localAnswer,
   localWebAnswer,
   providerReady,
+  safeWebText,
   wantsWebSearch,
 } from "@/renderer/lib/assistant";
 import {
@@ -415,7 +416,8 @@ export function AssistantPage() {
   const answerText = (message: Message) => {
     if (!message.webSources?.length) return message.text;
     const sources = message.webSources.map(
-      (result, index) => `${index + 1}. ${result.title} — ${result.url}`,
+      (result, index) =>
+        `${index + 1}. ${safeWebText(result.title)} — [${t("Open source")}](<${result.url}>)`,
     );
     return `${message.text}\n\n${t("Answer sources")}:\n${sources.join("\n")}`;
   };
@@ -609,6 +611,30 @@ export function AssistantPage() {
                     ) : (
                       <AssistantMarkdown text={message.text} />
                     )}
+                    {message.webSources?.length ? (
+                      <div className="row asst-links">
+                        {message.webSources.map((result, index) => (
+                          <button
+                            key={`${message.id}-${result.url}`}
+                            type="button"
+                            className="chip sq asst-link"
+                            title={result.url}
+                            onClick={() => void openExternal(result.url)}
+                          >
+                            {index + 1} · {(() => {
+                              try {
+                                return new URL(result.url).hostname.replace(
+                                  /^www\./,
+                                  "",
+                                );
+                              } catch {
+                                return t("Web");
+                              }
+                            })()}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                     {message.meta ? (
                       <p className="note asst-meta">
                         {[

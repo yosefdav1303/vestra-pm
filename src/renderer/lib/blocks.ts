@@ -215,7 +215,7 @@ export interface InlineSegment {
 }
 
 const INLINE_PATTERN =
-  /(\[\[[^\]]+\]\]|\[[^\]\n]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\)|\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|`[^`]+`|https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?])/g;
+  /(\[\[[^\]]+\]\]|\[[^\]\n]+\]\((?:<https?:\/\/[^\s<>]+>|https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|`[^`]+`|https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?])/g;
 
 export function parseInline(text: string): InlineSegment[] {
   const segments: InlineSegment[] = [];
@@ -229,9 +229,13 @@ export function parseInline(text: string): InlineSegment[] {
       segments.push({ text: target, link: target });
     } else if (token.startsWith("[")) {
       const split = token.lastIndexOf("](");
+      const rawHref = token.slice(split + 2, -1);
       segments.push({
         text: token.slice(1, split),
-        href: token.slice(split + 2, -1),
+        href:
+          rawHref.startsWith("<") && rawHref.endsWith(">")
+            ? rawHref.slice(1, -1)
+            : rawHref,
       });
     } else if (token.startsWith("http")) {
       // ")" penutup kalimat bukan bagian tautan, kecuali ada "(" pasangannya.

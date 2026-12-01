@@ -134,7 +134,7 @@ export function buildWebContext(results: WebResult[]): string {
     .join("\n\n");
 }
 
-function safeWebText(text: string): string {
+export function safeWebText(text: string): string {
   // Snippet/judul adalah data publisher. Kurung siku diganti supaya isi hasil
   // pencarian tidak bisa menyisipkan tautan Markdown terselubung ke jawaban.
   return text.replace(/\[/g, "(").replace(/\]/g, ")");

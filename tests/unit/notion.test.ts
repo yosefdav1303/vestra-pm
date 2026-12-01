@@ -99,6 +99,12 @@ describe("notion-style blocks", () => {
     ]);
   });
 
+  it("keeps exact URLs in angle-bracket link destinations", () => {
+    expect(parseInline("[source](<https://a.b/x_(y)>)")).toEqual([
+      { text: "source", href: "https://a.b/x_(y)" },
+    ]);
+  });
+
   it("imports 2-space nesting and nested fences", () => {
     const page = importMarkdown(
       [
