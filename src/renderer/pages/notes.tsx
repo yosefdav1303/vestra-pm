@@ -554,10 +554,20 @@ export function NotesPage() {
       window.clearTimeout(timerRef.current);
       if (!(await persist(draft, versionRef.current))) return;
     }
+    const restoreInputVersion = versionRef.current;
     restoreNoteVersion.mutate(
       { id: draft.id, versionId },
       {
         onSuccess: (note) => {
+          if (
+            versionRef.current !== restoreInputVersion &&
+            dirtyRef.current === note.id
+          ) {
+            // User sudah mengetik lagi selama restore. Draft baru itu yang
+            // harus menang dan akan tersimpan oleh autosave berikutnya.
+            toast.success(t("Version restored; newer typing was kept"));
+            return;
+          }
           dirtyRef.current = null;
           setDraft(note);
           setDraftSeq((value) => value + 1);

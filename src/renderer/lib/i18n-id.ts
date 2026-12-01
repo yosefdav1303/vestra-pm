@@ -1397,4 +1397,8 @@ export const ID: Record<string, string> = {
   "Undo last bulk edit": "Undo bulk edit terakhir",
   "{0} tasks updated — use Undo last bulk edit to revert":
     "{0} task diperbarui — gunakan Undo bulk edit terakhir untuk revert",
+  "Bulk edit undone for {0} tasks; {1} changed later were kept":
+    "Bulk edit dibatalkan untuk {0} task; {1} yang berubah kemudian dipertahankan",
+  "Version restored; newer typing was kept":
+    "Versi dipulihkan; ketikan yang lebih baru dipertahankan",
 };

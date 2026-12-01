@@ -41,6 +41,7 @@ import {
 import { plural, t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import {
+  listTasks,
   restoreTaskState,
   setTaskRecurrence,
   setTaskStatus,
@@ -85,6 +86,8 @@ type BulkPreview = {
     id: number;
     status: TaskStatus;
     completedAt: number | null;
+    targetStatus: TaskStatus;
+    targetCompletedAt: number | null;
   }>;
 };
 
@@ -292,6 +295,8 @@ export function TasksPage() {
         id: task.id,
         status: task.status,
         completedAt: task.completedAt,
+        targetStatus: status,
+        targetCompletedAt: null,
       })),
     });
   };
@@ -300,16 +305,39 @@ export function TasksPage() {
     snapshots: BulkPreview["snapshots"],
   ): Promise<void> => {
     try {
+      const currentRows = await listTasks();
+      let restored = 0;
+      let skipped = 0;
       for (const snapshot of snapshots) {
+        const current = currentRows.find((task) => task.id === snapshot.id);
+        // Undo hanya boleh membalik status yang masih merupakan hasil bulk
+        // edit. Perubahan manual sesudah itu tidak boleh ditimpa.
+        if (
+          !current ||
+          current.status !== snapshot.targetStatus ||
+          current.completedAt !== snapshot.targetCompletedAt
+        ) {
+          skipped += 1;
+          continue;
+        }
         await restoreTaskState(
           snapshot.id,
           snapshot.status,
           snapshot.completedAt,
         );
+        restored += 1;
       }
       await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       setLastBulkUndo(null);
-      toast.success(t("Bulk edit undone"));
+      toast.success(
+        skipped
+          ? t(
+              "Bulk edit undone for {0} tasks; {1} changed later were kept",
+              restored,
+              skipped,
+            )
+          : t("Bulk edit undone"),
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     }
@@ -320,12 +348,18 @@ export function TasksPage() {
     if (!preview) return;
     setBulkPreview(null);
     try {
+      const targetCompletedAt = new Map<number, number | null>();
       for (const task of preview.tasks) {
-        await setTaskStatus(task.id, preview.status);
+        const updated = await setTaskStatus(task.id, preview.status);
+        targetCompletedAt.set(task.id, updated.completedAt);
       }
+      const undoSnapshots = preview.snapshots.map((snapshot) => ({
+        ...snapshot,
+        targetCompletedAt: targetCompletedAt.get(snapshot.id) ?? null,
+      }));
       await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       setSelected(new Set());
-      setLastBulkUndo(preview.snapshots);
+      setLastBulkUndo(undoSnapshots);
       toast.success(
         t(
           "{0} tasks updated — use Undo last bulk edit to revert",
