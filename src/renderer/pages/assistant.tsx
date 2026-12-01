@@ -129,6 +129,15 @@ export function AssistantPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
+  // Halaman yang sudah ditutup tidak lagi menyimpan state; jawaban yang
+  // datang belakangan ditulis langsung ke riwayat.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [scope, setScope] = useState<Record<ScopeKey, boolean>>({
     work: true,
@@ -190,7 +199,7 @@ export function AssistantPage() {
     // sudah pindah ke percakapan lain sebelum jawabannya datang.
     const origin = chatIdRef.current;
     const deliver = (reply: Omit<Message, "id">): number | null => {
-      if (chatIdRef.current === origin) {
+      if (mounted.current && chatIdRef.current === origin) {
         const id = nextMessageId.current++;
         setMessages((current) => [...current, { ...reply, id }]);
         return id;
