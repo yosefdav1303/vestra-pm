@@ -242,7 +242,9 @@ export function AssistantDiagram({
         });
       }
       localStorage.setItem("vestra.canvas.active", String(canvas.id));
-      await queryClient.invalidateQueries({ queryKey: queryKeys.canvas });
+      // Daftar canvas dimuat ulang walau halaman Canvas sedang tertutup;
+      // kalau tidak, canvas baru dianggap tidak ada dan dialihkan ke Main.
+      await queryClient.refetchQueries({ queryKey: queryKeys.canvas });
       navigate("/canvas");
       return null;
     });
