@@ -12,9 +12,10 @@ import {
   aiCancelLogin,
   aiConnections,
   aiDeleteKey,
+  aiDeliverAuthRedirect,
   aiFinishSignIn,
   aiInstall,
-  aiSignInWaiting,
+  aiSignInPrompt,
   aiLogin,
   aiSaveKey,
   aiStatus,
@@ -43,6 +44,7 @@ function Card({
   const client = useQueryClient();
   const byAccountOnly = connection.id === "antigravity";
   const [key, setKey] = useState("");
+  const [redirectUrl, setRedirectUrl] = useState("");
   const active = choice?.provider === connection.id ? choice : null;
   const [model, setModel] = useState(() =>
     active?.via === "key" ? active.model : readKeyModel(connection.id),
@@ -105,14 +107,27 @@ function Card({
     },
   });
   const signingIn = login.isPending || connection.signingIn;
-  // Done hanya aktif setelah agen benar-benar membuka halaman OAuth dan
-  // menunggu jawaban pengguna; mengirimnya lebih awal memutus callback 127.0.0.1.
-  const waitingForSignIn = useQuery({
-    queryKey: ["ai-sign-in-waiting", connection.id],
-    queryFn: () => aiSignInWaiting(connection.id),
+  // Done hanya aktif setelah agen mengirim URL OAuth dan menunggu jawaban;
+  // mengirimnya lebih awal memutus callback 127.0.0.1.
+  const signInPrompt = useQuery({
+    queryKey: ["ai-sign-in-prompt", connection.id],
+    queryFn: () => aiSignInPrompt(connection.id),
     enabled: signingIn,
     refetchInterval: signingIn ? 1_000 : false,
   });
+  const promptUrl = signInPrompt.data?.url ?? null;
+  const sendRedirect = async () => {
+    try {
+      const statusCode = await aiDeliverAuthRedirect(redirectUrl.trim());
+      if (statusCode < 400) {
+        toast.success(t("Redirect delivered. Finish signing in below."));
+      } else {
+        toast.error(t("The sign-in listener rejected that redirect."));
+      }
+    } catch (error) {
+      toast.error(String(error));
+    }
+  };
   const signedIn = status.data?.signedIn === true;
 
   return (
@@ -203,24 +218,53 @@ function Card({
             {t("Use")}
           </button>
         ) : signingIn ? (
-          <div className="row" style={{ gap: 6 }}>
-            <button
-              type="button"
-              className="btn sm p"
-              disabled={waitingForSignIn.data !== true}
-              onClick={() => void aiFinishSignIn(connection.id)}
-            >
-              {waitingForSignIn.data === true
-                ? t("Done signing in")
-                : t("Waiting for the sign-in page…")}
-            </button>
-            <button
-              type="button"
-              className="btn sm"
-              onClick={() => void aiCancelLogin(connection.id).then(refresh)}
-            >
-              {t("Cancel")}
-            </button>
+          <div className="col" style={{ gap: 8, alignItems: "flex-end" }}>
+            <div className="row" style={{ gap: 6 }}>
+              {promptUrl ? (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => void openExternal(promptUrl)}
+                >
+                  {t("Open sign-in page")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn sm p"
+                disabled={signInPrompt.data?.waiting !== true}
+                onClick={() => void aiFinishSignIn(connection.id)}
+              >
+                {signInPrompt.data?.waiting === true
+                  ? t("Done signing in")
+                  : t("Waiting for the sign-in page…")}
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => void aiCancelLogin(connection.id).then(refresh)}
+              >
+                {t("Cancel")}
+              </button>
+            </div>
+            {promptUrl ? (
+              <div className="row" style={{ gap: 6, width: "100%" }}>
+                <input
+                  className="input sm grow"
+                  value={redirectUrl}
+                  onChange={(event) => setRedirectUrl(event.target.value)}
+                  placeholder={t("Paste the failed localhost redirect")}
+                />
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={!redirectUrl.trim()}
+                  onClick={() => void sendRedirect()}
+                >
+                  {t("Use redirect")}
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : (
           <button
