@@ -1675,7 +1675,11 @@ fn create_workspace_snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<String, S
             .and_then(|value| value.to_str())
             .unwrap_or("snapshot")
     ));
-    copy_snapshot_attachments(&source, &root, &companion)?;
+    if let Err(error) = copy_snapshot_attachments(&source, &root, &companion) {
+        let _ = fs::remove_file(&target_path);
+        let _ = fs::remove_dir_all(&companion);
+        return Err(error);
+    }
     fs::write(backup_state_path(&root), fingerprint).map_err(|error| error.to_string())?;
 
     // Retention hanya menghitung snapshot otomatis. Export manual di folder
