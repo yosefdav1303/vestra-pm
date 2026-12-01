@@ -2,7 +2,6 @@ import {
   Archive,
   Briefcase,
   Clock,
-  Copy,
   CornerDownRight,
   FilePlus2,
   FileText,
@@ -24,7 +23,6 @@ import { toast } from "sonner";
 import { BlockEditor } from "@/renderer/components/app/block-editor";
 import { Pick } from "@/renderer/components/app/pick";
 import { Crumbs, TopActions } from "@/renderer/components/app/topbar";
-import { useProjects } from "@/renderer/hooks/use-projects";
 import {
   useArchiveNote,
   useConvertNoteToTask,
@@ -34,11 +32,11 @@ import {
   useSetNoteMeta,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
+import { useProjects } from "@/renderer/hooks/use-projects";
 import { importMarkdown } from "@/renderer/lib/blocks";
 import { setCloseGuard } from "@/renderer/lib/close-guard";
 import { formatRelative } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
-import { writeClipboardText } from "@/renderer/lib/ipc/clipboard";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
 import type { Note } from "@/renderer/lib/ipc/schemas";
 import {
@@ -222,7 +220,10 @@ export function NotesPage() {
   // datar supaya hasil yang induknya tidak cocok tetap terlihat.
   const filtering = term.trim() !== "" || folder !== "all";
   const projectNames = useMemo(
-    () => new Map((projects.data ?? []).map((project) => [project.id, project.name])),
+    () =>
+      new Map(
+        (projects.data ?? []).map((project) => [project.id, project.name]),
+      ),
     [projects.data],
   );
   const rows = useMemo(
@@ -651,17 +652,6 @@ export function NotesPage() {
     setDraft(blankNote(parentId, folderName, projectId));
   };
 
-  const copyPage = async () => {
-    if (!draft) return;
-    const text = `${draft.title.trim()}\n\n${draft.body}`.trim();
-    try {
-      await writeClipboardText(text);
-      toast.success(t("Entire note copied"));
-    } catch {
-      toast.error(t("The note could not be copied"));
-    }
-  };
-
   const archiveCurrent = async () => {
     if (!draft) return;
     // Simpan ketikan terakhir sebelum diarsipkan.
@@ -902,16 +892,6 @@ export function NotesPage() {
               onClick={() => changeMeta(draft.parentId, !draft.favorite)}
             >
               <Star className={cn(draft.favorite && "amber fill")} />
-            </button>
-            <button
-              type="button"
-              className="btn sm"
-              aria-label={t("Copy entire note")}
-              title={t("Copy the title and all blocks in this note")}
-              onClick={() => void copyPage()}
-            >
-              <Copy />
-              {t("Copy all")}
             </button>
             <button
               type="button"

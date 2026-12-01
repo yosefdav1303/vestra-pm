@@ -78,7 +78,8 @@ export const ID: Record<string, string> = {
   Favorites: "Favorit",
   "Loading…": "Memuat…",
   "Chat history could not be saved": "Riwayat chat tidak bisa disimpan",
-  "Saved chat history could not be loaded": "Riwayat chat tersimpan tidak bisa dimuat",
+  "Saved chat history could not be loaded":
+    "Riwayat chat tersimpan tidak bisa dimuat",
   "No pages yet.": "Belum ada halaman.",
   "Close {0}": "Tutup {0}",
   "New subpage in {0}": "Sub-halaman baru di {0}",
@@ -304,14 +305,13 @@ export const ID: Record<string, string> = {
   Creator: "Pembuat",
   "Done signing in": "Selesai sign in",
   "Waiting for the sign-in page…": "Menunggu halaman sign-in…",
-  "Entire note copied": "Seluruh note tersalin",
-  "Copy entire note": "Salin seluruh note",
-  "The note could not be copied": "Note tidak bisa disalin",
   "No project": "Tanpa project",
   "Unknown project": "Project tidak dikenal",
   "AI plan": "Rencana AI",
-  "Ask something and the assistant's working plan appears here.": "Ajukan pertanyaan dan rencana kerja assistant tampil di sini.",
-  "Understand the request and recent chat": "Memahami permintaan dan chat terakhir",
+  "Ask something and the assistant's working plan appears here.":
+    "Ajukan pertanyaan dan rencana kerja assistant tampil di sini.",
+  "Understand the request and recent chat":
+    "Memahami permintaan dan chat terakhir",
   "Gather workspace evidence": "Mengumpulkan bukti workspace",
   "Search the web": "Mencari di web",
   "Design the diagram": "Merancang diagram",
