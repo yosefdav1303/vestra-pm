@@ -5005,3 +5005,15 @@ html.win-frameless.win-max #root {
   width: 20000px;
   height: 1px;
 }
+
+.cal-conflict {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  border-color: oklch(0.79 0.16 84 / 35%);
+  background: oklch(0.79 0.16 84 / 7%);
+}
+
+.cal-conflict b {
+  font-size: 11px;
+}

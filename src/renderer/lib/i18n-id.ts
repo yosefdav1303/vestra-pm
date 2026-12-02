@@ -1473,4 +1473,7 @@ export const ID: Record<string, string> = {
   "Future recurrence preview": "Preview recurrence mendatang",
   "This answer cannot be regenerated because it has workspace approvals.":
     "Jawaban ini tidak bisa diregenerate karena punya approval workspace.",
+  Redo: "Ulangi",
+  "Redo (Ctrl+Shift+Z)": "Ulangi (Ctrl+Shift+Z)",
+  "Possible time conflict": "Kemungkinan bentrok waktu",
 };

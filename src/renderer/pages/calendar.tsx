@@ -316,6 +316,45 @@ export function CalendarPage() {
     new Date(`${selected}T00:00:00`).getTime() / 1000,
   );
   const dayEntries = entries(selected);
+  const timeConflicts = useMemo(() => {
+    const dayEnd = selectedUnix + DAY_SECS;
+    const blocks = live.filter(
+      (task) =>
+        task.status !== "done" &&
+        task.startDate !== null &&
+        task.dueDate !== null &&
+        task.startDate < dayEnd &&
+        task.dueDate > selectedUnix,
+    );
+    const conflicts: string[] = [];
+    for (let index = 0; index < blocks.length; index += 1) {
+      for (let other = index + 1; other < blocks.length; other += 1) {
+        const left = blocks[index];
+        const right = blocks[other];
+        if (
+          (left.startDate ?? 0) < (right.dueDate ?? 0) &&
+          (right.startDate ?? 0) < (left.dueDate ?? 0)
+        )
+          conflicts.push(`${left.title} + ${right.title}`);
+      }
+    }
+    const orderedReminders = (remindersByDay.get(selected) ?? [])
+      .filter((item) => item.at !== undefined)
+      .sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+    for (let index = 1; index < orderedReminders.length; index += 1) {
+      if (
+        Math.abs(
+          (orderedReminders[index].at ?? 0) -
+            (orderedReminders[index - 1].at ?? 0),
+        ) <
+        30 * 60_000
+      )
+        conflicts.push(
+          `${orderedReminders[index - 1].text} + ${orderedReminders[index].text}`,
+        );
+    }
+    return [...new Set(conflicts)].slice(0, 3);
+  }, [live, remindersByDay, selected, selectedUnix]);
   const submitAdd = () => {
     const text = add.text.trim();
     if (!text) return;
@@ -672,6 +711,16 @@ export function CalendarPage() {
             </button>
           </div>
         </form>
+        {timeConflicts.length > 0 ? (
+          <div className="card pad cal-conflict">
+            <b>{t("Possible time conflict")}</b>
+            {timeConflicts.map((conflict) => (
+              <span key={conflict} className="note trunc">
+                {conflict}
+              </span>
+            ))}
+          </div>
+        ) : null}
         {dayReminders.length > 0 ? (
           <div className="col" style={{ gap: 6, marginTop: 10 }}>
             {dayReminders.map((reminder) => (
