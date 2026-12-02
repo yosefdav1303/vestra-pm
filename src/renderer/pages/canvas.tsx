@@ -1,8 +1,10 @@
+import { toPng, toSvg } from "html-to-image";
 import {
   ArrowRight,
   CheckSquare,
   Circle,
   Diamond,
+  Download,
   Eraser,
   Frame,
   Link2,
@@ -19,6 +21,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { CanvasSwitcher } from "@/renderer/components/app/canvas-switcher";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { PRIORITY_CHIP } from "@/renderer/components/app/v2";
@@ -122,6 +125,11 @@ const ZOOM_MAX = 2;
 
 function clampZoom(zoom: number) {
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom));
+}
+
+const SNAP_GRID = 8;
+function snapValue(value: number, bypass: boolean) {
+  return bypass ? value : Math.round(value / SNAP_GRID) * SNAP_GRID;
 }
 
 const ACTIVE_CANVAS_KEY = "vestra.canvas.active";
@@ -266,8 +274,10 @@ export function CanvasPage() {
     [activeTasks, placedTaskIds],
   );
 
-  const posOf = (item: CanvasItem) =>
-    dragOffsets[item.id] ?? { x: item.x, y: item.y };
+  const posOf = useCallback(
+    (item: CanvasItem) => dragOffsets[item.id] ?? { x: item.x, y: item.y },
+    [dragOffsets],
+  );
 
   const nodeById = useMemo(() => {
     const map = new Map<number, CanvasItem>();
@@ -718,16 +728,22 @@ export function CanvasPage() {
       setSizeOffsets((current) => ({
         ...current,
         [drag.itemId as number]: {
-          w: Math.max(min.w, (drag.originW ?? 0) + dx / camera.zoom),
-          h: Math.max(min.h, (drag.originH ?? 0) + dy / camera.zoom),
+          w: snapValue(
+            Math.max(min.w, (drag.originW ?? 0) + dx / camera.zoom),
+            event.altKey,
+          ),
+          h: snapValue(
+            Math.max(min.h, (drag.originH ?? 0) + dy / camera.zoom),
+            event.altKey,
+          ),
         },
       }));
     } else if (drag.itemId != null) {
       setDragOffsets((current) => ({
         ...current,
         [drag.itemId as number]: {
-          x: drag.originX + dx / camera.zoom,
-          y: drag.originY + dy / camera.zoom,
+          x: snapValue(drag.originX + dx / camera.zoom, event.altKey),
+          y: snapValue(drag.originY + dy / camera.zoom, event.altKey),
         },
       }));
     }
@@ -787,13 +803,19 @@ export function CanvasPage() {
       // sempat dirender saat tombol dilepas.
       const min = MIN_SIZE[drag.item?.kind ?? ""] ?? MIN_SIZE.sticky;
       const size = {
-        w: Math.max(
-          min.w,
-          (drag.originW ?? 0) + (event.clientX - drag.startX) / camera.zoom,
+        w: snapValue(
+          Math.max(
+            min.w,
+            (drag.originW ?? 0) + (event.clientX - drag.startX) / camera.zoom,
+          ),
+          event.altKey,
         ),
-        h: Math.max(
-          min.h,
-          (drag.originH ?? 0) + (event.clientY - drag.startY) / camera.zoom,
+        h: snapValue(
+          Math.max(
+            min.h,
+            (drag.originH ?? 0) + (event.clientY - drag.startY) / camera.zoom,
+          ),
+          event.altKey,
         ),
       };
       if (drag.item && drag.moved) {
@@ -893,6 +915,32 @@ export function CanvasPage() {
       y: rect.height / 2 - ((minY + maxY) / 2) * zoom,
       zoom,
     });
+  };
+
+  const exportCanvas = async (format: "png" | "svg") => {
+    const node = viewportRef.current;
+    if (!node) return;
+    try {
+      const render = format === "png" ? toPng : toSvg;
+      const dataUrl = await render(node, {
+        backgroundColor: "#111111",
+        pixelRatio: format === "png" ? 2 : 1,
+        filter: (element) =>
+          !(
+            element instanceof HTMLElement &&
+            element.closest(".pop,.cv-hint") !== null
+          ),
+      });
+      const link = document.createElement("a");
+      link.download = `vestra-canvas-${new Date().toISOString().slice(0, 10)}.${format}`;
+      link.href = dataUrl;
+      link.click();
+      toast.success(t("Canvas exported as {0}", format.toUpperCase()));
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("The canvas export failed."),
+      );
+    }
   };
 
   const undoLatest = useRef(undo);
@@ -1111,6 +1159,54 @@ export function CanvasPage() {
         {icon}
       </button>
     );
+  };
+
+  const minimap = useMemo(() => {
+    if (nodes.length === 0) return null;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const node of nodes) {
+      const pos = posOf(node);
+      const height = node.h || (node.kind === "text" ? 40 : 100);
+      minX = Math.min(minX, pos.x);
+      minY = Math.min(minY, pos.y);
+      maxX = Math.max(maxX, pos.x + Math.max(30, node.w));
+      maxY = Math.max(maxY, pos.y + Math.max(24, height));
+    }
+    const pad = 8;
+    const width = 150;
+    const height = 100;
+    const scale = Math.min(
+      (width - pad * 2) / Math.max(1, maxX - minX),
+      (height - pad * 2) / Math.max(1, maxY - minY),
+    );
+    const rect = viewportRef.current?.getBoundingClientRect();
+    const view = {
+      x: -camera.x / camera.zoom,
+      y: -camera.y / camera.zoom,
+      w: (rect?.width ?? 800) / camera.zoom,
+      h: (rect?.height ?? 600) / camera.zoom,
+    };
+    return { minX, minY, maxX, maxY, pad, width, height, scale, view };
+    // posOf bergantung pada offset drag aktif; node query cukup menjadi input
+    // stabil untuk minimap, sedangkan camera ikut memposisikan viewport.
+  }, [nodes, camera, posOf]);
+
+  const jumpMinimap = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (!minimap) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const worldX =
+      minimap.minX + (event.clientX - rect.left - minimap.pad) / minimap.scale;
+    const worldY =
+      minimap.minY + (event.clientY - rect.top - minimap.pad) / minimap.scale;
+    const viewport = viewportRef.current?.getBoundingClientRect();
+    setCamera((current) => ({
+      ...current,
+      x: (viewport?.width ?? 800) / 2 - worldX * current.zoom,
+      y: (viewport?.height ?? 600) / 2 - worldY * current.zoom,
+    }));
   };
 
   return (
@@ -1786,6 +1882,47 @@ export function CanvasPage() {
           </div>
         ) : null}
 
+        {minimap ? (
+          <button
+            type="button"
+            className="pop cv-minimap"
+            aria-label={t("Canvas minimap")}
+            onClick={jumpMinimap}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") fitView();
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            {nodes.map((node) => {
+              const pos = posOf(node);
+              const height = node.h || (node.kind === "text" ? 40 : 100);
+              return (
+                <span
+                  key={node.id}
+                  className={cn("cv-mini-item", hueOf(node.color))}
+                  style={{
+                    left: minimap.pad + (pos.x - minimap.minX) * minimap.scale,
+                    top: minimap.pad + (pos.y - minimap.minY) * minimap.scale,
+                    width: Math.max(3, Math.max(30, node.w) * minimap.scale),
+                    height: Math.max(2, Math.max(24, height) * minimap.scale),
+                  }}
+                />
+              );
+            })}
+            <span
+              className="cv-mini-view"
+              style={{
+                left:
+                  minimap.pad + (minimap.view.x - minimap.minX) * minimap.scale,
+                top:
+                  minimap.pad + (minimap.view.y - minimap.minY) * minimap.scale,
+                width: minimap.view.w * minimap.scale,
+                height: minimap.view.h * minimap.scale,
+              }}
+            />
+          </button>
+        ) : null}
+
         <div
           className="pop row cv-zoom"
           onPointerDown={(event) => event.stopPropagation()}
@@ -1818,6 +1955,24 @@ export function CanvasPage() {
             }
           >
             <Plus />
+          </button>
+          <button
+            type="button"
+            className="ib"
+            aria-label={t("Export PNG")}
+            title={t("Export PNG")}
+            onClick={() => void exportCanvas("png")}
+          >
+            <Download />
+          </button>
+          <button
+            type="button"
+            className="ib cv-export-svg"
+            aria-label={t("Export SVG")}
+            title={t("Export SVG")}
+            onClick={() => void exportCanvas("svg")}
+          >
+            SVG
           </button>
           <button
             type="button"

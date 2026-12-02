@@ -19,6 +19,25 @@ describe("parseQuickAddTask", () => {
     expect(parsed.dueDate).not.toBeNull();
   });
 
+  it("parses clock time with weekday and repeat wording", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Prepare investor update Friday 14:00 priority high repeat weekly",
+      now,
+    );
+    expect(parsed.title).toBe("Prepare investor update");
+    expect(parsed.priority).toBe("high");
+    expect(parsed.recurrence).toBe("weekly");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(14);
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getMinutes()).toBe(0);
+  });
+
+  it("does not treat plain numbers as times", () => {
+    const parsed = parseQuickAddTask("Review task 2");
+    expect(parsed.title).toBe("Review task 2");
+    expect(parsed.dueDate).toBeNull();
+  });
+
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();

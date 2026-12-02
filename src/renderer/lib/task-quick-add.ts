@@ -22,15 +22,15 @@ const WEEKDAYS: Record<string, number> = {
   sabtu: 6,
 };
 
-function dayStart(offsetDays: number): number {
-  const date = new Date();
+function dayStart(offsetDays: number, now = new Date()): number {
+  const date = new Date(now);
   date.setHours(12, 0, 0, 0);
   date.setDate(date.getDate() + offsetDays);
   return Math.floor(date.getTime() / 1000);
 }
 
-function nextWeekday(target: number): number {
-  const date = new Date();
+function nextWeekday(target: number, now = new Date()): number {
+  const date = new Date(now);
   date.setHours(12, 0, 0, 0);
   let delta = (target - date.getDay() + 7) % 7;
   if (delta === 0) delta = 7;
@@ -47,7 +47,6 @@ export function parseQuickAddTask(
   input: string,
   now = new Date(),
 ): QuickAddTask {
-  void now;
   let title = input.trim();
   let dueDate: number | null = null;
   let priority = "medium";
@@ -55,9 +54,15 @@ export function parseQuickAddTask(
 
   const recurrences: Array<[RegExp, QuickAddTask["recurrence"]]> = [
     [/\b(every weekday|tiap hari kerja|setiap hari kerja)\b/i, "weekdays"],
-    [/\b(every day|daily|tiap hari|setiap hari)\b/i, "daily"],
-    [/\b(every week|weekly|tiap minggu|setiap minggu|mingguan)\b/i, "weekly"],
-    [/\b(every month|monthly|tiap bulan|setiap bulan|bulanan)\b/i, "monthly"],
+    [/\b(every day|daily|repeat daily|tiap hari|setiap hari)\b/i, "daily"],
+    [
+      /\b(every week|weekly|repeat weekly|tiap minggu|setiap minggu|mingguan)\b/i,
+      "weekly",
+    ],
+    [
+      /\b(every month|monthly|repeat monthly|tiap bulan|setiap bulan|bulanan)\b/i,
+      "monthly",
+    ],
   ];
   for (const [pattern, value] of recurrences) {
     if (pattern.test(title)) {
@@ -89,7 +94,7 @@ export function parseQuickAddTask(
   ];
   for (const [pattern, offset] of fixedDates) {
     if (pattern.test(title)) {
-      dueDate = dayStart(offset);
+      dueDate = dayStart(offset, now);
       title = removePattern(title, pattern);
       break;
     }
@@ -99,9 +104,41 @@ export function parseQuickAddTask(
     for (const [name, weekday] of Object.entries(WEEKDAYS)) {
       const pattern = new RegExp(`\\b(on )?${name}\\b`, "i");
       if (pattern.test(title)) {
-        dueDate = nextWeekday(weekday);
+        dueDate = nextWeekday(weekday, now);
         title = removePattern(title, pattern);
         break;
+      }
+    }
+  }
+
+  const timeMatch = title.match(
+    /\b(?:(at|jam)\s+)?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*(am|pm|pagi|sore|malam)?\b/i,
+  );
+  if (timeMatch) {
+    const [, prefix, hourText, minuteText, markerText] = timeMatch;
+    // Angka polos seperti "task 2" bukan jam; harus ada titik dua, at/jam,
+    // atau penanda am/pm/pagi/sore/malam.
+    if (minuteText || prefix || markerText) {
+      let hour = Number(hourText);
+      const minute = Number(minuteText ?? 0);
+      const marker = (markerText ?? "").toLowerCase();
+      const afternoon =
+        marker === "pm" || marker === "sore" || marker === "malam";
+      if (afternoon && hour < 12) hour += 12;
+      if ((marker === "am" || marker === "pagi") && hour === 12) hour = 0;
+      if (hour <= 23 && minute <= 59) {
+        if (dueDate === null) {
+          const candidate = new Date(now);
+          candidate.setHours(hour, minute, 0, 0);
+          if (candidate.getTime() <= now.getTime())
+            candidate.setDate(candidate.getDate() + 1);
+          dueDate = Math.floor(candidate.getTime() / 1000);
+        } else {
+          const date = new Date(dueDate * 1000);
+          date.setHours(hour, minute, 0, 0);
+          dueDate = Math.floor(date.getTime() / 1000);
+        }
+        title = title.replace(timeMatch[0], " ").replace(/\s+/g, " ").trim();
       }
     }
   }
