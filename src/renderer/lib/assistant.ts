@@ -1,6 +1,6 @@
 import { t } from "@/renderer/lib/i18n";
 import agentInstructions from "./assistant-agent.md?raw";
-import { type AiChoice, aiAsk } from "./ipc/ai";
+import { type AiChoice, type AiChunkHandler, aiAsk } from "./ipc/ai";
 import type { WebResult } from "./ipc/integrations";
 import type { ProviderSettings, SearchHit } from "./ipc/schemas";
 
@@ -92,9 +92,10 @@ export function askConnection(
   task?: AiTask,
   web: WebResult[] = [],
   history = "",
+  onChunk?: AiChunkHandler,
 ): Promise<string> {
   const { system, user } = task ?? chatTask(question, hits, web, history);
-  return aiAsk(choice, system, user);
+  return aiAsk(choice, system, user, onChunk);
 }
 
 /** Satu permintaan ke model: instruksi, isi, dan batas panjang jawaban. */
@@ -185,7 +186,8 @@ export async function callProvider(
     throw new Error(t("Set up a provider and API key in Settings first."));
   }
 
-  const { system, user, maxTokens } = task ?? chatTask(question, hits, web, history);
+  const { system, user, maxTokens } =
+    task ?? chatTask(question, hits, web, history);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };

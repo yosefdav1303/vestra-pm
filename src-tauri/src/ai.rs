@@ -10,7 +10,7 @@ use crate::ai_acp::{self, AiAnswer, AiStatus};
 use crate::ai_usage::{self, AiUsage};
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 const SERVICE: &str = "Vestra AI";
 const PROVIDERS: [&str; 3] = ["chatgpt", "claude", "antigravity"];
@@ -303,6 +303,7 @@ pub async fn ai_ask<R: Runtime>(
     model: String,
     system: String,
     prompt: String,
+    stream_id: Option<String>,
 ) -> Result<AiAnswer, String> {
     known(&provider)?;
     // Gemini menampilkan nama model sebagai "models/<nama>".
@@ -316,8 +317,17 @@ pub async fn ai_ask<R: Runtime>(
     if via == "subscription" {
         let root = ai_root(&app)?;
         let full = format!("{system}\n\n{prompt}");
+        let stream_app = app.clone();
         return tauri::async_runtime::spawn_blocking(move || {
-            ai_acp::ask(&root, &provider, &model, &full)
+            let stream = stream_id.filter(|id| !id.is_empty()).map(|id| {
+                Box::new(move |text: &str| {
+                    let _ = stream_app.emit(
+                        "vestra-ai-chunk",
+                        serde_json::json!({ "id": id, "text": text }),
+                    );
+                }) as Box<dyn Fn(&str) + Send>
+            });
+            ai_acp::ask_stream(&root, &provider, &model, &full, stream)
         })
         .await
         .map_err(|error| error.to_string())?;

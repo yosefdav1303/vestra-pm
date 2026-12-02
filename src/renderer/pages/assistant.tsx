@@ -507,6 +507,10 @@ export function AssistantPage() {
     file: true,
   });
   const [busy, setBusy] = useState(false);
+  const [streamPreview, setStreamPreview] = useState<{
+    chat: number;
+    text: string;
+  } | null>(null);
   const [plan, setPlan] = useState<PlanStep[]>([]);
   const [openDoc, setOpenDoc] = useState<number | null>(null);
   const [skillIndex, setSkillIndex] = useState(0);
@@ -579,7 +583,15 @@ export function AssistantPage() {
     // Jawaban milik percakapan tempat pertanyaannya dikirim, walau pengguna
     // sudah pindah ke percakapan lain sebelum jawabannya datang.
     const origin = chatIdRef.current;
+    let streamingText = "";
+    let streamingFlush: number | null = null;
     const deliver = (reply: Omit<Message, "id">): number | null => {
+      if (streamingFlush !== null) {
+        window.clearTimeout(streamingFlush);
+        streamingFlush = null;
+      }
+      setStreamPreview(null);
+      streamingText = "";
       if (mounted.current && chatIdRef.current === origin) {
         const id = nextMessageId.current++;
         setMessages((current) => [...current, { ...reply, id }]);
@@ -606,6 +618,29 @@ export function AssistantPage() {
       // Halaman Assistant yang dibuka ulang memuat riwayat terbaru.
       window.dispatchEvent(new Event(CHATS_EVENT));
       return null;
+    };
+
+    const beginStreamingAnswer = () => {
+      streamingText = "";
+      setStreamPreview({ chat: origin, text: "" });
+      return (chunk: string) => {
+        streamingText += chunk;
+        if (streamingFlush !== null) return;
+        streamingFlush = window.setTimeout(() => {
+          streamingFlush = null;
+          setStreamPreview((current) =>
+            current?.chat === origin
+              ? { chat: origin, text: streamingText }
+              : current,
+          );
+          requestAnimationFrame(() => {
+            scroller.current?.scrollTo({
+              top: scroller.current.scrollHeight,
+              behavior: "smooth",
+            });
+          });
+        }, 100);
+      };
     };
 
     try {
@@ -804,8 +839,22 @@ export function AssistantPage() {
       const useLocalWeb =
         !choice && !ready && (webSources.length > 0 || useWebSearch);
       paintPlan(labels.length - 1);
+      const streamAnswer =
+        choice?.via === "subscription" &&
+        detected?.skill !== "diagram" &&
+        detected?.skill !== "document"
+          ? beginStreamingAnswer()
+          : undefined;
       const answer = choice
-        ? await askConnection(choice, trimmed, hits, task, webSources, history)
+        ? await askConnection(
+            choice,
+            trimmed,
+            hits,
+            task,
+            webSources,
+            history,
+            streamAnswer,
+          )
         : provider.data && ready
           ? await callProvider(
               provider.data,
@@ -1518,7 +1567,20 @@ export function AssistantPage() {
                 </div>
               ),
             )}
-            {busy ? (
+            {streamPreview?.chat === chatId ? (
+              <div className="row asst-bot">
+                <span className="pg-ic md">
+                  <Sparkles />
+                </span>
+                <div className="asst-text">
+                  {streamPreview.text ? (
+                    <AssistantMarkdown text={streamPreview.text} />
+                  ) : (
+                    <span className="mut">{t("Writing an answer…")}</span>
+                  )}
+                </div>
+              </div>
+            ) : busy ? (
               <div className="row asst-bot">
                 <span className="pg-ic md">
                   <Sparkles />
