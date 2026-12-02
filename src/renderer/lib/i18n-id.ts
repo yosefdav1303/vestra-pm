@@ -1012,6 +1012,8 @@ export const ID: Record<string, string> = {
   "Text: click the canvas and type": "Teks: klik canvas lalu ketik",
   "Undo (Ctrl+Z)": "Urungkan (Ctrl+Z)",
   Undo: "Urungkan",
+  "Auto layout": "Rapikan otomatis",
+  "Canvas layout tidied": "Layout canvas sudah dirapikan",
   page: "halaman",
   "Hide page panel": "Sembunyikan panel halaman",
   "Show page panel": "Tampilkan panel halaman",

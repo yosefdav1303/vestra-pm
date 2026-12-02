@@ -63,7 +63,7 @@ const DOCUMENT_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|tulis(kan)?|susun(kan)?|write|draft|create|make|generate|prepare)\b[^.?!\n]{0,60}\b(dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|rencana|plan)\b/i;
 
 const DIAGRAM_REQUEST =
-  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram|flow ?chart|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
+  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram(nya)?|flow ?chart|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
 
 /**
  * Skill untuk sebuah pesan: "/nama isi" bila diketik, atau dokumen bila
