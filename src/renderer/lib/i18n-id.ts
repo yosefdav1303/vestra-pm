@@ -528,6 +528,14 @@ export const ID: Record<string, string> = {
   "Up next ·": "Berikutnya ·",
   "Loading tasks…": "Memuat task…",
   "The answer could not be copied.": "Jawaban tidak bisa disalin.",
+  "Read the local file {0} and include it in this AI request?":
+    "Baca file lokal {0} dan sertakan dalam permintaan AI ini?",
+  "{0} document attachments require an AI provider to summarize":
+    "{0} lampiran dokumen butuh AI provider untuk diringkas",
+  "{0} image attachments require an AI vision provider":
+    "{0} lampiran gambar butuh AI vision provider",
+  "Reasoning is only configurable for API key providers":
+    "Reasoning hanya bisa diatur untuk provider API key",
   "Data could not be loaded": "Data tidak bisa dimuat",
   "Try loading this page again.": "Coba muat halaman ini lagi.",
   "Loading data…": "Memuat data…",

@@ -414,10 +414,7 @@ fn percent_decode(input: &str) -> String {
 
 fn local_path(input: &str) -> PathBuf {
     let trimmed = input.trim().trim_matches('"');
-    let without_scheme = trimmed
-        .strip_prefix("file:///")
-        .or_else(|| trimmed.strip_prefix("file://"))
-        .unwrap_or(trimmed);
+    let without_scheme = trimmed.strip_prefix("file://").unwrap_or(trimmed);
     let decoded = percent_decode(without_scheme);
     let normalized = if decoded.len() > 2
         && decoded.starts_with('/')
