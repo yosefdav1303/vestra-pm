@@ -1501,29 +1501,35 @@ export function AssistantPage() {
     const action = message.action;
     if (action?.state !== "applied") return;
     const ownerChatId = chatIdRef.current;
-    if (action.kind === "split_task") {
-      for (const childId of action.childIds ?? [])
-        await archiveTask.mutateAsync(childId);
-    } else if (action.kind === "schedule_task") {
-      if (!action.taskId || !action.taskSnapshot) return;
-      const refreshed = await tasks.refetch();
-      const latest = refreshed.data?.find((task) => task.id === action.taskId);
-      if (!latest) return;
-      await updateTask.mutateAsync({
-        id: action.taskId,
-        input: {
-          ...taskSnapshotOf(latest),
-          dueDate: action.taskSnapshot.dueDate,
-          startDate: action.taskSnapshot.startDate,
-          recurrenceAnchor: action.taskSnapshot.recurrenceAnchor,
-        },
-      });
-    } else {
-      if (!action.taskId) return;
-      await archiveTask.mutateAsync(action.taskId);
+    try {
+      if (action.kind === "split_task") {
+        for (const childId of action.childIds ?? [])
+          await archiveTask.mutateAsync(childId);
+      } else if (action.kind === "schedule_task") {
+        if (!action.taskId || !action.taskSnapshot) return;
+        const refreshed = await tasks.refetch();
+        const latest = refreshed.data?.find(
+          (task) => task.id === action.taskId,
+        );
+        if (!latest) return;
+        await updateTask.mutateAsync({
+          id: action.taskId,
+          input: {
+            ...taskSnapshotOf(latest),
+            dueDate: action.taskSnapshot.dueDate,
+            startDate: action.taskSnapshot.startDate,
+            recurrenceAnchor: action.taskSnapshot.recurrenceAnchor,
+          },
+        });
+      } else {
+        if (!action.taskId) return;
+        await archiveTask.mutateAsync(action.taskId);
+      }
+      updateAction(ownerChatId, message.id, { ...action, state: "undone" });
+      toast.success(t("Assistant action undone"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
     }
-    updateAction(ownerChatId, message.id, { ...action, state: "undone" });
-    toast.success(t("Assistant action undone"));
   };
 
   const today = dayStart();
@@ -1951,14 +1957,18 @@ export function AssistantPage() {
                         className="ib"
                         aria-label={t("Copy answer")}
                         onClick={() => {
-                          void navigator.clipboard.writeText(
-                            message.diagram
-                              ? `# ${message.diagram.title}\n\n${diagramText(message.diagram)}`
-                              : message.doc
-                                ? `# ${message.doc.title}\n\n${message.doc.body}`
-                                : answerText(message),
-                          );
-                          toast.success(t("Answer copied"));
+                          void navigator.clipboard
+                            .writeText(
+                              message.diagram
+                                ? `# ${message.diagram.title}\n\n${diagramText(message.diagram)}`
+                                : message.doc
+                                  ? `# ${message.doc.title}\n\n${message.doc.body}`
+                                  : answerText(message),
+                            )
+                            .then(() => toast.success(t("Answer copied")))
+                            .catch(() =>
+                              toast.error(t("The answer could not be copied.")),
+                            );
                         }}
                       >
                         <Copy />

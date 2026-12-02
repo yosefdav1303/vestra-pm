@@ -527,6 +527,7 @@ export const ID: Record<string, string> = {
   "Due today ·": "Jatuh tempo hari ini ·",
   "Up next ·": "Berikutnya ·",
   "Loading tasks…": "Memuat task…",
+  "The answer could not be copied.": "Jawaban tidak bisa disalin.",
   "No tasks with a due date yet. Set dates from Tasks or Calendar.":
     "Belum ada task berjatuh tempo. Beri tanggal dari Tasks atau Calendar.",
   "{0} items waiting for triage in Inbox": "{0} item menunggu triage di Inbox",
