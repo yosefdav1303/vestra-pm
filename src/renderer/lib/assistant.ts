@@ -110,6 +110,17 @@ function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
 
 export type ChatTurn = { role: "user" | "assistant"; text: string };
 
+export type AiImage = {
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+};
+
+function imagePayload(image: AiImage): { mimeType: string; data: string } {
+  const [, data = ""] = image.dataUrl.split(",", 2);
+  return { mimeType: image.mimeType || "image/png", data };
+}
+
 /** Riwayat pendek untuk model: cukup menjawab lanjutan seperti "buat diagramnya". */
 export function buildChatHistory(turns: ChatTurn[]): string {
   const recent = turns.slice(-8).filter((turn) => turn.text.trim());
@@ -151,6 +162,7 @@ export type AiTask = {
   user: string;
   maxTokens: number;
   jsonResponse?: boolean;
+  images?: AiImage[];
 };
 
 const REASONING_TOKEN_ALLOWANCE = 1024;
@@ -251,6 +263,7 @@ export async function callProvider(
   task?: AiTask,
   web: WebResult[] = [],
   history = "",
+  images: AiImage[] = [],
 ): Promise<string> {
   if (!providerReady(provider, apiKey)) {
     throw new Error(t("Set up a provider and API key in Settings first."));
@@ -258,6 +271,7 @@ export async function callProvider(
 
   const { system, user, maxTokens } =
     task ?? chatTask(question, hits, web, history);
+  const taskImages = task?.images ?? images;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -273,7 +287,20 @@ export async function callProvider(
       messages: [
         {
           role: "user",
-          content: user,
+          content:
+            taskImages.length > 0
+              ? [
+                  { type: "text", text: user },
+                  ...taskImages.map((image) => ({
+                    type: "image",
+                    source: {
+                      type: "base64",
+                      media_type: imagePayload(image).mimeType,
+                      data: imagePayload(image).data,
+                    },
+                  })),
+                ]
+              : user,
         },
       ],
     };
@@ -286,6 +313,12 @@ export async function callProvider(
             {
               text: `${system}\n\n${user}`,
             },
+            ...taskImages.map((image) => ({
+              inline_data: {
+                mime_type: imagePayload(image).mimeType,
+                data: imagePayload(image).data,
+              },
+            })),
           ],
         },
       ],
@@ -300,6 +333,10 @@ export async function callProvider(
         {
           role: "user",
           content: user,
+          images:
+            taskImages.length > 0
+              ? taskImages.map((image) => imagePayload(image).data)
+              : undefined,
         },
       ],
     };
@@ -312,7 +349,16 @@ export async function callProvider(
         { role: "system", content: system },
         {
           role: "user",
-          content: user,
+          content:
+            taskImages.length > 0
+              ? [
+                  { type: "text", text: user },
+                  ...taskImages.map((image) => ({
+                    type: "image_url",
+                    image_url: { url: image.dataUrl },
+                  })),
+                ]
+              : user,
         },
       ],
     };

@@ -27,6 +27,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+pdf-extract = "0.9"
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
