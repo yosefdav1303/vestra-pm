@@ -90,6 +90,30 @@ describe("parseQuickAddTask", () => {
     expect(parseQuickAddTask(".NET upgrade").title).toBe(".NET upgrade");
     expect(parseQuickAddTask(".env").title).toBe(".env");
   });
+
+  it("keeps explicit times after version wording and date removal", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Deploy the new version tomorrow at 3pm",
+      now,
+    );
+    expect(parsed.title).toBe("Deploy the new version");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(15);
+  });
+
+  it("prefers marked times over street address numbers", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Meet tomorrow 3pm at 5 Main Street", now);
+    expect(parsed.title).toBe("Meet at 5 Main Street");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(15);
+  });
+
+  it("removes comma separators left by scheduling phrases", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Send report, tomorrow", now);
+    expect(parsed.title).toBe("Send report");
+    expect(parsed.dueDate).not.toBeNull();
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();

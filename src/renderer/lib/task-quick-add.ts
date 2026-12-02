@@ -52,6 +52,69 @@ export function parseQuickAddTask(
   let priority = "medium";
   let recurrence: QuickAddTask["recurrence"] = "";
 
+  // Scan jam pada input asli sebelum kata tanggal/prioritas dibuang. Ini
+  // menjaga konteks seperti "version" tetap akurat dan memungkinkan kandidat
+  // eksplisit ("at 3pm") menang atas angka ambigu di alamat/nomor versi.
+  const timePattern =
+    /\b(?:(at|jam)\s+)?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*(am|pm|pagi|sore|malam)?\b/gi;
+  let timeMatch: RegExpExecArray | null = null;
+  let timeScore = -1;
+  for (const match of title.matchAll(timePattern)) {
+    const [, prefix, , minuteText, markerText] = match;
+    const before = match.index > 0 ? title[match.index - 1] : "";
+    const after = title[match.index + match[0].length] ?? "";
+    const afterVersionDot =
+      after === "." &&
+      /^\d/.test(title.slice(match.index + match[0].length + 1));
+    const beforeVersionDot =
+      before === "." && /\d/.test(title[match.index - 2] ?? "");
+    const contextBefore = title
+      .slice(Math.max(0, match.index - 24), match.index)
+      .toLowerCase();
+    const versionContext = /\b(version|versi|v)\s*$/.test(contextBefore);
+    if (
+      afterVersionDot ||
+      beforeVersionDot ||
+      versionContext ||
+      !(minuteText || prefix || markerText)
+    )
+      continue;
+    // Marker pm/am adalah bukti jam paling kuat. Prefix at/jam pada angka
+    // polos sengaja lebih lemah karena bisa berarti alamat ("at 5 Main St").
+    const score =
+      (markerText ? 100 : 0) +
+      (match[0].includes(":") ? 60 : 0) +
+      (prefix ? 30 : 0) +
+      (minuteText ? 20 : 0);
+    if (score > timeScore) {
+      timeMatch = match;
+      timeScore = score;
+    }
+  }
+
+  let parsedHour: number | null = null;
+  let parsedMinute = 0;
+  if (timeMatch) {
+    const [, , hourText, minuteText, markerText] = timeMatch;
+    let hour = Number(hourText);
+    const minute = Number(minuteText ?? 0);
+    const marker = (markerText ?? "").toLowerCase();
+    const afternoon =
+      marker === "pm" || marker === "sore" || marker === "malam";
+    if (afternoon && hour < 12) hour += 12;
+    if ((marker === "am" || marker === "pagi") && hour === 12) hour = 0;
+    if (hour <= 23 && minute <= 59) {
+      parsedHour = hour;
+      parsedMinute = minute;
+      let removeEnd = timeMatch.index + timeMatch[0].length;
+      if (title[removeEnd] === "." && !/\d/.test(title[removeEnd + 1] ?? ""))
+        removeEnd += 1;
+      title = `${title.slice(0, timeMatch.index)} ${title.slice(removeEnd)}`
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+  }
+
   const recurrences: Array<[RegExp, QuickAddTask["recurrence"]]> = [
     [/\b(every weekday|tiap hari kerja|setiap hari kerja)\b/i, "weekdays"],
     [/\b(every day|daily|repeat daily|tiap hari|setiap hari)\b/i, "daily"],
@@ -111,86 +174,22 @@ export function parseQuickAddTask(
     }
   }
 
-  const timePattern =
-    /\b(?:(at|jam)\s+)?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*(am|pm|pagi|sore|malam)?\b/gi;
-  let timeMatch: RegExpExecArray | null = null;
-  let timeScore = -1;
-  for (const match of title.matchAll(timePattern)) {
-    const [, prefix, , minuteText, markerText] = match;
-    const before = match.index > 0 ? title[match.index - 1] : "";
-    const after = title[match.index + match[0].length] ?? "";
-    // Angka polos seperti "task 2" bukan jam; harus ada titik dua, at/jam,
-    // atau penanda am/pm/pagi/sore/malam. Angka di dalam versi seperti
-    // 2.15.0 juga bukan jam. Titik di akhir kalimat ("3pm.") adalah
-    // punctuation, bukan lanjutan versi, karena tidak diikuti digit.
-    const afterVersionDot =
-      after === "." &&
-      /^\d/.test(title.slice(match.index + match[0].length + 1));
-    const beforeVersionDot =
-      before === "." && /\d/.test(title[match.index - 2] ?? "");
-    const contextBefore = title
-      .slice(Math.max(0, match.index - 24), match.index)
-      .toLowerCase();
-    const versionContext = /\b(version|versi|v)\s*$/.test(contextBefore);
-    if (
-      afterVersionDot ||
-      beforeVersionDot ||
-      versionContext ||
-      !(minuteText || prefix || markerText)
-    )
-      continue;
-
-    // Jangan berhenti di kandidat pertama: "2.15" dalam nomor versi bisa
-    // tampak seperti jam, sedangkan "at 3pm" kemudian adalah waktu yang
-    // jauh lebih eksplisit. Prefix at/jam dan marker pm/am memberi skor
-    // terbesar; angka dotted tanpa konteks tetap kandidat, tetapi lemah.
-    const score =
-      (prefix ? 100 : 0) +
-      (markerText ? 50 : 0) +
-      (match[0].includes(":") ? 30 : 0) +
-      (minuteText ? 10 : 0);
-    if (score > timeScore) {
-      timeMatch = match;
-      timeScore = score;
-    }
-  }
-  if (timeMatch) {
-    const [, , hourText, minuteText, markerText] = timeMatch;
-    let hour = Number(hourText);
-    const minute = Number(minuteText ?? 0);
-    const marker = (markerText ?? "").toLowerCase();
-    const afternoon =
-      marker === "pm" || marker === "sore" || marker === "malam";
-    if (afternoon && hour < 12) hour += 12;
-    if ((marker === "am" || marker === "pagi") && hour === 12) hour = 0;
-    if (hour <= 23 && minute <= 59) {
-      if (dueDate === null) {
-        const candidate = new Date(now);
-        candidate.setHours(hour, minute, 0, 0);
-        if (candidate.getTime() <= now.getTime())
-          candidate.setDate(candidate.getDate() + 1);
-        dueDate = Math.floor(candidate.getTime() / 1000);
-      } else {
-        const date = new Date(dueDate * 1000);
-        date.setHours(hour, minute, 0, 0);
-        dueDate = Math.floor(date.getTime() / 1000);
-      }
-      // Hapus tepat occurrence yang dipilih. String.replace biasa menghapus
-      // kemunculan pertama, sehingga "2.15" di akhir bisa salah memotong
-      // versi "2.15.0" di awal kalimat.
-      let removeEnd = timeMatch.index + timeMatch[0].length;
-      // Titik yang langsung menempel setelah jam adalah punctuation kalimat,
-      // jadi ikut dibuang bersama teks waktu.
-      if (title[removeEnd] === "." && !/\d/.test(title[removeEnd + 1] ?? ""))
-        removeEnd += 1;
-      title = `${title.slice(0, timeMatch.index)} ${title.slice(removeEnd)}`
-        .replace(/\s+/g, " ")
-        .trim();
+  if (parsedHour !== null) {
+    if (dueDate === null) {
+      const candidate = new Date(now);
+      candidate.setHours(parsedHour, parsedMinute, 0, 0);
+      if (candidate.getTime() <= now.getTime())
+        candidate.setDate(candidate.getDate() + 1);
+      dueDate = Math.floor(candidate.getTime() / 1000);
+    } else {
+      const date = new Date(dueDate * 1000);
+      date.setHours(parsedHour, parsedMinute, 0, 0);
+      dueDate = Math.floor(date.getTime() / 1000);
     }
   }
 
   return {
-    title: title.replace(/^[\s:;-]+|[\s:;-]+$/g, ""),
+    title: title.replace(/^[\s:;,-]+|[\s:;,-]+$/g, ""),
     dueDate,
     priority,
     recurrence,
