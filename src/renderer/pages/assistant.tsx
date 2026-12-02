@@ -762,7 +762,15 @@ export function AssistantPage() {
     const index = list.findIndex((item) => item.id === message.id);
     const prompt = list[index - 1];
     if (prompt?.role !== "user") return;
-    if (list.slice(index).some((item) => item.action)) {
+    if (
+      list
+        .slice(index)
+        .some(
+          (item) =>
+            item.action?.state === "pending" ||
+            item.action?.state === "applied",
+        )
+    ) {
       toast.error(
         t(
           "This answer cannot be regenerated because it has workspace approvals.",
