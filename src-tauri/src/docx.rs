@@ -452,6 +452,11 @@ fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String> {
 /// file:// URL) menjadi teks konteks. Akses tetap lokal di perangkat user.
 #[tauri::command]
 pub fn read_local_document(path: String) -> Result<DocumentText, String> {
+    let raw = path.trim().trim_matches('"');
+    let lower = raw.to_lowercase();
+    if raw.starts_with(r"\\") || raw.starts_with("//") || (lower.starts_with("file://") && !lower.starts_with("file:///")) || lower.starts_with("file:////") {
+        return Err("Network paths are not supported. Copy the file to this device first.".into());
+    }
     let path = local_path(&path);
     let name = path
         .file_name()
