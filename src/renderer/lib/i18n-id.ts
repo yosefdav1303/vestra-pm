@@ -254,7 +254,7 @@ export const ID: Record<string, string> = {
   "Original location": "Lokasi asal",
   Deleted: "Dihapus",
   "Select {0}": "Pilih {0}",
-  Restore: "Pulihkan ukuran",
+  Restore: "Pulihkan",
   "Really delete permanently?": "Yakin hapus permanen?",
   selected: "dipilih",
   "Move to trash": "Pindah ke sampah",
@@ -1281,4 +1281,126 @@ export const ID: Record<string, string> = {
     "Redirect terkirim — menyelesaikan sign-in.",
   "The sign-in listener rejected that redirect.":
     "Listener sign-in menolak redirect itu.",
+  "Add subtask": "Tambah subtask",
+  Apply: "Terapkan",
+  "Automatic local backup": "Backup lokal otomatis",
+  "Back up now": "Backup sekarang",
+  "Blocked by": "Diblokir oleh",
+  "Bulk edit undone": "Bulk edit dibatalkan",
+  "CSV tasks": "Task CSV",
+  "Check needed": "Perlu dicek",
+  "Choose backup file": "Pilih file backup",
+  "Choose the Markdown files from the export zip.":
+    "Pilih file Markdown dari zip export.",
+  "Columns: title, description, priority.":
+    "Kolom: title, description, priority.",
+  "Complete machine-readable snapshot.":
+    "Snapshot lengkap yang bisa dibaca mesin.",
+  "Current tasks with project and sprint fields.":
+    "Task saat ini lengkap dengan field project dan sprint.",
+  "Custom fields": "Custom field",
+  Daily: "Harian",
+  "Data safety center": "Pusat keamanan data",
+  "Does not repeat": "Tidak berulang",
+  Enabled: "Aktif",
+  "Excel tasks": "Task Excel",
+  Export: "Export",
+  "Export Excel": "Export Excel",
+  "Export center": "Pusat export",
+  Healthy: "Sehat",
+  "Import center": "Pusat import",
+  "Import notes or a Notion Markdown export.":
+    "Import notes atau export Markdown Notion.",
+  "Integrity:": "Integritas:",
+  "Attachments:": "Lampiran:",
+  "Missing attachments:": "Lampiran hilang:",
+  "JSON export created: {0}": "Export JSON dibuat: {0}",
+  "JSON workspace": "Workspace JSON",
+  "Last automatic backup": "Backup otomatis terakhir",
+  "Latest snapshot": "Snapshot terbaru",
+  "Markdown export created: {0}": "Export Markdown dibuat: {0}",
+  "Markdown files": "File Markdown",
+  "Markdown zip": "Zip Markdown",
+  Monthly: "Bulanan",
+  "Name this saved view": "Beri nama view ini",
+  "No subtasks yet": "Belum ada subtask",
+  "Notion export": "Export Notion",
+  Off: "Mati",
+  "One per line: client: Acme": "Satu per baris: client: Acme",
+  "Open backup folder": "Buka folder backup",
+  "PDF notes": "PDF notes",
+  "Portable export coverage": "Cakupan export portable",
+  "Portable formats for backup and migration.":
+    "Format portable untuk backup dan migrasi.",
+  "Preview bulk edit": "Preview bulk edit",
+  Print: "Print",
+  "Quick add task": "Quick add task",
+  "Recovery tools": "Alat pemulihan",
+  "Repair database": "Perbaiki database",
+  Repeat: "Berulang",
+  "Repeats {0}": "Berulang {0}",
+  "Restore into a separate safe folder.":
+    "Restore ke folder terpisah yang aman.",
+  "Restore points": "Restore point",
+  "Restore points kept": "Restore point disimpan",
+  "SQLite backup": "Backup SQLite",
+  "Save view": "Simpan view",
+  "Saved as structured portable JSON.":
+    "Disimpan sebagai JSON portable terstruktur.",
+  "Saved views": "Saved view",
+  "Selected pages for reading or sharing.":
+    "Halaman terpilih untuk dibaca atau dibagikan.",
+  "Snapshot created: {0}": "Snapshot dibuat: {0}",
+  "Source:": "Sumber:",
+  Subtask: "Subtask",
+  "Subtask of": "Subtask dari",
+  Subtasks: "Subtask",
+  "Tasks exported to {0}": "Task di-export ke {0}",
+  "The CSV file does not contain tasks": "File CSV tidak berisi task",
+  "The CSV file needs a title column": "File CSV perlu kolom title",
+  "Toggle {0}": "Ubah {0}",
+  "Use only if the workspace fails to open.":
+    "Gunakan hanya jika workspace gagal dibuka.",
+  "Verify workspace": "Verifikasi workspace",
+  "Vestra backup": "Backup Vestra",
+  "Vestra notes": "Vestra notes",
+  Weekdays: "Hari kerja",
+  Weekly: "Mingguan",
+  "Workspace copy": "Salinan workspace",
+  snapshots: "snapshot",
+  "{0} tasks imported": "{0} task diimport",
+  "{0} tasks updated": "{0} task diperbarui",
+  "Waiting on {0}": "Menunggu {0}",
+  "Try: follow up vendor tomorrow priority high every week":
+    "Coba: follow up vendor tomorrow priority high every week",
+  "Save this view": "Simpan view ini",
+  "Bulk edit": "Bulk edit",
+  "Automatic local backups, restore points, integrity checks, and portable exports.":
+    "Backup lokal otomatis, restore point, cek integritas, dan export portable.",
+  "Snapshot every 15 minutes when content changes. Restore never overwrites the active workspace.":
+    "Snapshot tiap 15 menit saat konten berubah. Restore tidak pernah menimpa workspace aktif.",
+  "Preview before restoring. Existing data is never overwritten silently.":
+    "Preview sebelum restore. Data yang ada tidak pernah ditimpa diam-diam.",
+  "Large imports create a restore point automatically before merging.":
+    "Import besar otomatis membuat restore point sebelum digabung.",
+  "Restore modes: restore into a separate Restored folder, or choose a backup .db file manually.":
+    "Mode restore: restore ke folder Restored terpisah, atau pilih file backup .db manual.",
+  "No snapshots yet. Back up now to create the first restore point.":
+    "Belum ada snapshot. Backup sekarang untuk membuat restore point pertama.",
+  "Notes, folders, backlinks, and attachments metadata.":
+    "Notes, folder, backlink, dan metadata lampiran.",
+  "Restore this version? The current page is snapshotted first.":
+    "Restore versi ini? Halaman saat ini di-snapshot dulu.",
+  "Version restored": "Versi dipulihkan",
+  "Version history": "Riwayat versi",
+  "Versions appear after you edit this page.":
+    "Versi muncul setelah halaman ini diedit.",
+  "No preview available": "Preview tidak tersedia",
+  "Undo last bulk edit": "Undo bulk edit terakhir",
+  "{0} tasks updated — use Undo last bulk edit to revert":
+    "{0} task diperbarui — gunakan Undo bulk edit terakhir untuk revert",
+  "Bulk edit undone for {0} tasks; {1} changed later were kept":
+    "Bulk edit dibatalkan untuk {0} task; {1} yang berubah kemudian dipertahankan",
+  "Version restored; newer typing was kept":
+    "Versi dipulihkan; ketikan yang lebih baru dipertahankan",
 };

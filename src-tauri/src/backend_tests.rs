@@ -765,3 +765,842 @@ fn pindah_workspace_menyalin_semua_note_dan_tidak_menyentuh_folder_asal() {
         json!({ "target": outside.path.display().to_string() }),
     );
 }
+
+#[test]
+fn snapshot_otomatis_terdaftar_dan_bisa_direstore_aman() {
+    let harness = Harness::new();
+    harness.ok(
+        "create_note",
+        json!({ "title": "Snapshot note", "folder": "Work", "tags": "", "body": "isi snapshot" }),
+    );
+
+    let first_tick = harness.ok("tick_workspace_auto_backup", json!({}));
+    assert_eq!(first_tick, json!(true));
+    let second_tick = harness.ok("tick_workspace_auto_backup", json!({}));
+    assert_eq!(second_tick, json!(false));
+
+    let status = harness.ok("backup_safety_status", json!({}));
+    assert_eq!(status["enabled"], json!(true));
+    assert!(status["snapshot_count"].as_i64().unwrap() >= 1);
+    assert_eq!(status["integrity"], json!("ok"));
+
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    let first = snapshots.as_array().unwrap().first().unwrap();
+    assert_eq!(first["note_count"].as_i64().unwrap(), 1);
+    let restored = harness.ok(
+        "restore_workspace_snapshot",
+        json!({ "path": first["path"].as_str().unwrap() }),
+    );
+    let restored = restored.as_str().unwrap();
+    assert!(restored.contains("Restored-"));
+    assert!(Path::new(restored).exists());
+
+    let off = harness.ok("set_auto_backup_enabled", json!({ "enabled": false }));
+    assert_eq!(off["enabled"], json!(false));
+}
+
+#[test]
+fn ekspor_json_dan_markdown_zip_dibuat_di_folder_exports() {
+    let harness = Harness::new();
+    harness.ok(
+        "create_note",
+        json!({ "title": "Export me", "folder": "Work", "tags": "tag", "body": "# Isi\n\nteks" }),
+    );
+    harness.ok(
+        "create_task",
+        json!({ "title": "Export task", "description": "", "priority": "high", "projectId": null, "sprintId": null }),
+    );
+
+    let json_path = harness.ok("export_workspace_json", json!({}));
+    let json_path = json_path.as_str().unwrap();
+    let exported: Value = serde_json::from_str(&fs::read_to_string(json_path).unwrap()).unwrap();
+    assert_eq!(exported["format"], json!("vestra-workspace-json-v1"));
+    assert_eq!(exported["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["tasks"].as_array().unwrap().len(), 1);
+
+    let zip_path = harness.ok("export_notes_markdown_zip", json!({}));
+    let zip_path = zip_path.as_str().unwrap();
+    assert!(zip_path.ends_with(".zip"));
+    let archive = fs::File::open(zip_path).unwrap();
+    let mut zip = zip::ZipArchive::new(archive).unwrap();
+    assert_eq!(zip.len(), 1);
+    let mut content = String::new();
+    use std::io::Read;
+    zip.by_index(0)
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    assert!(content.contains("Export me"));
+    assert!(content.contains("# Isi"));
+}
+
+#[test]
+fn subtask_hanya_satu_level_dan_mewarisi_project() {
+    let harness = Harness::new();
+    let project = harness.ok(
+        "create_project",
+        json!({ "name": "Engine", "description": "" }),
+    );
+    let parent = harness.ok(
+        "create_task",
+        json!({ "title": "Parent", "description": "", "priority": "high", "projectId": project["id"], "sprintId": null }),
+    );
+    let child = harness.ok(
+        "create_subtask",
+        json!({ "parentId": parent["id"], "title": "Child" }),
+    );
+    assert_eq!(child["parent_id"], parent["id"]);
+    assert_eq!(child["project_id"], project["id"]);
+    assert_eq!(child["priority"], json!("high"));
+
+    let error = harness.err(
+        "create_subtask",
+        json!({ "parentId": child["id"], "title": "Too deep" }),
+    );
+    assert!(error.to_string().contains("one level"));
+}
+
+#[test]
+fn dependency_divalidasi_dan_siklus_ditolak() {
+    let harness = Harness::new();
+    let first = harness.ok(
+        "create_task",
+        json!({ "title": "First", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let second = harness.ok(
+        "create_task",
+        json!({ "title": "Second", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+
+    let updated = harness.ok(
+        "set_task_dependencies",
+        json!({ "taskId": second["id"], "dependsOn": [first["id"]] }),
+    );
+    assert_eq!(
+        updated["depends_on"],
+        json!(first["id"].as_i64().unwrap().to_string())
+    );
+
+    let error = harness.err(
+        "set_task_dependencies",
+        json!({ "taskId": first["id"], "dependsOn": [second["id"]] }),
+    );
+    assert!(error.to_string().contains("cycle"));
+
+    let error = harness.err(
+        "set_task_dependencies",
+        json!({ "taskId": first["id"], "dependsOn": [first["id"]] }),
+    );
+    assert!(error.to_string().contains("itself"));
+}
+
+#[test]
+fn recurring_task_membuat_instance_berikutnya_saat_done() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Water plants", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "daily" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    let clone = tasks
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .expect("recurring clone");
+    assert_eq!(clone["title"], json!("Water plants"));
+    assert_eq!(clone["status"], json!("todo"));
+    assert_eq!(clone["recurrence"], json!("daily"));
+    assert!(clone["due_date"].as_i64().unwrap() > 0);
+}
+
+#[test]
+fn custom_fields_harus_json_object_dan_restore_state_bisa_undo_bulk() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Custom", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let error = harness.err(
+        "set_task_custom_fields",
+        json!({ "taskId": task["id"], "customFields": "[]" }),
+    );
+    assert!(error.to_string().contains("JSON object"));
+
+    let updated = harness.ok(
+        "set_task_custom_fields",
+        json!({ "taskId": task["id"], "customFields": "{\"client\":\"Acme\"}" }),
+    );
+    assert!(updated["custom_fields"].as_str().unwrap().contains("Acme"));
+
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let restored = harness.ok(
+        "restore_task_state",
+        json!({ "taskId": task["id"], "status": "in_progress", "completedAt": null }),
+    );
+    assert_eq!(restored["status"], json!("in_progress"));
+    assert_eq!(restored["completed_at"], Value::Null);
+}
+
+#[test]
+fn note_versions_menyimpan_snapshot_dan_restore_bisa_diundo() {
+    let harness = Harness::new();
+    let note = harness.ok(
+        "create_note",
+        json!({ "title": "Versioned", "folder": "Work", "tags": "", "body": "v1", "parentId": null, "projectId": null }),
+    );
+    harness.ok(
+        "update_note",
+        json!({ "noteId": note["id"], "title": "Versioned", "folder": "Work", "tags": "", "body": "v2" }),
+    );
+    harness.ok(
+        "update_note",
+        json!({ "noteId": note["id"], "title": "Versioned", "folder": "Work", "tags": "", "body": "v3" }),
+    );
+
+    let versions = harness.ok("list_note_versions", json!({ "noteId": note["id"] }));
+    let versions = versions.as_array().unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0]["preview"], json!("v1"));
+
+    let restored = harness.ok(
+        "restore_note_version",
+        json!({ "noteId": note["id"], "versionId": versions[0]["id"] }),
+    );
+    assert_eq!(restored["body"], json!("v1"));
+
+    let versions_after = harness.ok("list_note_versions", json!({ "noteId": note["id"] }));
+    assert_eq!(versions_after.as_array().unwrap().len(), 2);
+    assert!(versions_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["preview"] == json!("v3")));
+}
+
+#[test]
+fn undo_completion_recurring_menarik_clone_yang_belum_diedit() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Recurring undo", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "daily" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    harness.ok(
+        "restore_task_state",
+        json!({ "taskId": task["id"], "status": "todo", "completedAt": null }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    let original = tasks.iter().find(|item| item["id"] == task["id"]).unwrap();
+    let clone = tasks.iter().find(|item| item["id"] != task["id"]).unwrap();
+    assert_eq!(original["status"], json!("todo"));
+    assert_eq!(clone["status"], json!("cancelled"));
+}
+
+#[test]
+fn snapshot_membawa_attachment_dan_restore_mengembalikan_filenya() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "lampiran.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files" }),
+    );
+    let snapshot = harness.ok("backup_workspace_now", json!({}));
+    let snapshot = snapshot.as_str().unwrap();
+    let snapshot_path = Path::new(snapshot);
+    let companion = snapshot_path.with_file_name(format!(
+        "{}-files",
+        snapshot_path.file_stem().unwrap().to_str().unwrap()
+    ));
+    assert!(companion.join("Files/lampiran.txt").exists());
+
+    let restored = harness.ok("restore_workspace_snapshot", json!({ "path": snapshot }));
+    let restored = restored.as_str().unwrap();
+    assert_eq!(
+        fs::read(Path::new(restored).join("Files/lampiran.txt")).unwrap(),
+        vec![104, 105]
+    );
+}
+
+#[test]
+fn snapshot_recovery_tetap_terlihat_saat_database_aktif_rusak() {
+    let harness = Harness::new();
+    harness.ok("backup_workspace_now", json!({}));
+    fs::write(harness.root.join(".vestra/workspace.db"), b"corrupt").unwrap();
+
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    assert!(!snapshots.as_array().unwrap().is_empty());
+    let status = harness.ok("backup_safety_status", json!({}));
+    assert!(status["snapshot_count"].as_i64().unwrap() >= 1);
+}
+
+#[test]
+fn auto_backup_idle_tidak_membuat_snapshot_identik() {
+    let harness = Harness::new();
+    harness.ok(
+        "create_note",
+        json!({ "title": "Idle", "folder": "Work", "tags": "", "body": "v1", "parentId": null, "projectId": null }),
+    );
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    let snapshot = fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().and_then(|value| value.to_str()) == Some("db"))
+        .unwrap();
+    let old_snapshot = backup_dir.join("snapshot-1.db");
+    fs::rename(&snapshot, &old_snapshot).unwrap();
+
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(false)
+    );
+    let count = fs::read_dir(&backup_dir)
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .path()
+                .extension()
+                .and_then(|value| value.to_str())
+                == Some("db")
+        })
+        .count();
+    assert_eq!(count, 1);
+
+    let note = harness.ok("list_notes", json!({}));
+    let note_id = note.as_array().unwrap()[0]["id"].as_i64().unwrap();
+    harness.ok(
+        "update_note",
+        json!({ "noteId": note_id, "title": "Idle", "folder": "Work", "tags": "", "body": "v2" }),
+    );
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+}
+
+#[test]
+fn recurring_undo_hanya_membatalkan_clone_milik_completion_itu() {
+    let harness = Harness::new();
+    let first = harness.ok(
+        "create_task",
+        json!({ "title": "Same series", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let second = harness.ok(
+        "create_task",
+        json!({ "title": "Same series", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    for task in [&first, &second] {
+        harness.ok(
+            "set_task_recurrence",
+            json!({ "taskId": task["id"], "recurrence": "daily" }),
+        );
+        harness.ok(
+            "set_task_status",
+            json!({ "taskId": task["id"], "nextStatus": "done" }),
+        );
+    }
+    harness.ok(
+        "restore_task_state",
+        json!({ "taskId": first["id"], "status": "todo", "completedAt": null }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    let first_clone = tasks
+        .iter()
+        .find(|item| item["recurring_parent_id"] == first["id"])
+        .expect("first clone");
+    let second_clone = tasks
+        .iter()
+        .find(|item| item["recurring_parent_id"] == second["id"])
+        .expect("second clone");
+    assert_eq!(first_clone["status"], json!("cancelled"));
+    assert_eq!(second_clone["status"], json!("todo"));
+}
+
+#[test]
+fn reopen_recurring_tidak_membuat_duplicate_occurrence_aktif() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "No duplicate recurrence", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "daily" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "todo" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+
+    let tasks = harness.ok("list_tasks", json!({}));
+    assert_eq!(tasks.as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn recurring_weekdays_melompati_akhir_pekan() {
+    let harness = Harness::new();
+    let friday = 86_400;
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Weekday series", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "update_task",
+        json!({ "taskId": task["id"], "title": "Weekday series", "description": "", "priority": "medium", "owner": "", "estimate": "", "requirement": "", "projectId": null, "sprintId": null, "dueDate": friday, "startDate": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "weekdays" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let clone = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .unwrap();
+    assert_eq!(clone["due_date"], json!(4 * 86_400));
+}
+
+#[test]
+fn recurring_monthly_mempertahankan_tanggal_dengan_clamp() {
+    let harness = Harness::new();
+    let jan_31_1970 = 30 * 86_400;
+    let feb_28_1970 = 58 * 86_400;
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Monthly series", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "update_task",
+        json!({ "taskId": task["id"], "title": "Monthly series", "description": "", "priority": "medium", "owner": "", "estimate": "", "requirement": "", "projectId": null, "sprintId": null, "dueDate": jan_31_1970, "startDate": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "monthly" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let clone = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .unwrap();
+    assert_eq!(clone["due_date"], json!(feb_28_1970));
+
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": clone["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 3);
+    let grandchild = tasks
+        .iter()
+        .find(|item| item["recurring_parent_id"] == clone["id"])
+        .unwrap();
+    let march_31_1970 = 89 * 86_400;
+    assert_eq!(grandchild["due_date"], json!(march_31_1970));
+}
+
+#[test]
+fn recurring_weekdays_memakai_kalender_lokal_bukan_utc() {
+    std::env::set_var("TZ", "Asia/Jakarta");
+    let harness = Harness::new();
+    // Jumat 1970-01-02 00:00 WIB = Kamis 17:00 UTC. Implementasi UTC-native
+    // salah membaca ini sebagai Kamis dan menghasilkan Sabtu lokal.
+    let friday_local_midnight = 61_200;
+    let monday_local_midnight = 320_400;
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Local weekday", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "update_task",
+        json!({ "taskId": task["id"], "title": "Local weekday", "description": "", "priority": "medium", "owner": "", "estimate": "", "requirement": "", "projectId": null, "sprintId": null, "dueDate": friday_local_midnight, "startDate": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "weekdays" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let clone = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .unwrap();
+    assert_eq!(clone["due_date"], json!(monday_local_midnight));
+    drop(harness);
+    std::env::set_var("TZ", "UTC");
+}
+
+#[test]
+fn backup_tetap_berhasil_saat_attachment_hilang_dan_menandainya() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "hilang.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    fs::remove_file(harness.root.join("Files/hilang.txt")).unwrap();
+
+    let snapshot = harness.ok("backup_workspace_now", json!({}));
+    assert!(Path::new(snapshot.as_str().unwrap()).exists());
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    let first = &snapshots.as_array().unwrap()[0];
+    assert_eq!(first["missing_attachments"], json!(1));
+    assert_eq!(first["copied_attachments"], json!(0));
+}
+
+#[test]
+fn edit_attachment_memicu_auto_backup_meski_database_tidak_berubah() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "edit.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    let snapshot = fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().and_then(|value| value.to_str()) == Some("db"))
+        .unwrap();
+    fs::rename(&snapshot, backup_dir.join("snapshot-1.db")).unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(harness.root.join("Files/edit.txt"))
+        .unwrap()
+        .write_all(b"!")
+        .unwrap();
+
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+}
+
+#[test]
+fn snapshot_yang_dihapus_memaksa_auto_backup_baru() {
+    let harness = Harness::new();
+    harness.ok(
+        "create_note",
+        json!({ "title": "Restore", "folder": "Work", "tags": "", "body": "v1", "parentId": null, "projectId": null }),
+    );
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+    let backup_dir = harness.root.join(".vestra/backups");
+    for entry in fs::read_dir(&backup_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|value| value.to_str()) == Some("db") {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+}
+
+#[test]
+fn snapshot_incomplete_berextension_tmp_tidak_terlihat() {
+    let harness = Harness::new();
+    let snapshot = harness.ok("backup_workspace_now", json!({}));
+    let snapshot = snapshot.as_str().unwrap();
+    let backup_dir = harness.root.join(".vestra/backups");
+    fs::copy(snapshot, backup_dir.join("unfinished.tmp")).unwrap();
+
+    let before = harness.ok("list_workspace_snapshots", json!({}));
+    let count = before
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["name"].as_str().unwrap().ends_with(".tmp"))
+        .count();
+    assert_eq!(count, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn attachment_copy_error_tidak_menandai_workspace_sudah_aman() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "locked.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    let file = harness.root.join("Files/locked.txt");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0)).unwrap();
+
+    let snapshot = harness.ok("backup_workspace_now", json!({}));
+    assert!(Path::new(snapshot.as_str().unwrap()).exists());
+    assert!(harness.root.join(".vestra/backups/content.sha256").exists());
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    assert_eq!(
+        snapshots.as_array().unwrap()[0]["error_attachments"],
+        json!(1)
+    );
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    fs::rename(snapshot.as_str().unwrap(), backup_dir.join("snapshot-1.db")).unwrap();
+    // Selama file tetap unreadable, fingerprint sama dan backup incomplete
+    // tidak digandakan terus-menerus.
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(false)
+    );
+
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+    assert!(harness.root.join(".vestra/backups/content.sha256").exists());
+}
+
+#[test]
+fn snapshot_incomplete_tidak_menggusur_restore_point_lengkap() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "retention.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    let complete = harness.ok("backup_workspace_now", json!({}));
+    let complete = complete.as_str().unwrap().to_string();
+    fs::remove_file(harness.root.join("Files/retention.txt")).unwrap();
+    let incomplete = harness.ok("backup_workspace_now", json!({}));
+    let incomplete = incomplete.as_str().unwrap().to_string();
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    let base = now_unix() + 10_000;
+    for index in 0..45 {
+        let stamp = base + index;
+        let target = backup_dir.join(format!("snapshot-{stamp}.db"));
+        fs::copy(&incomplete, &target).unwrap();
+        fs::write(
+            backup_dir.join(format!("snapshot-{stamp}-files.json")),
+            r#"{"copied":[],"missing":[],"errors":[{"path":"Files/retention.txt","error":"locked"}]}"#,
+        )
+        .unwrap();
+    }
+
+    harness.ok("backup_workspace_now", json!({}));
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    let snapshots = snapshots.as_array().unwrap();
+    assert!(snapshots
+        .iter()
+        .any(|snapshot| snapshot["missing_attachments"] == json!(0)));
+    assert!(snapshots
+        .iter()
+        .any(|snapshot| snapshot["path"] == json!(complete)));
+}
+
+#[test]
+fn mengubah_due_date_menggeser_anchor_recurring_monthly() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Move monthly", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    harness.ok(
+        "set_task_recurrence",
+        json!({ "taskId": task["id"], "recurrence": "monthly" }),
+    );
+    let dec_15_1970 = 348 * 86_400;
+    let jan_15_1971 = 379 * 86_400;
+    harness.ok(
+        "update_task",
+        json!({ "taskId": task["id"], "title": "Move monthly", "description": "", "priority": "medium", "owner": "", "estimate": "", "requirement": "", "projectId": null, "sprintId": null, "dueDate": dec_15_1970, "startDate": null }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "done" }),
+    );
+    let tasks = harness.ok("list_tasks", json!({}));
+    let clone = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] != task["id"])
+        .unwrap();
+    assert_eq!(clone["due_date"], json!(jan_15_1971));
+}
+
+#[test]
+fn copy_error_aksi_backup_diretry_setelah_jeda_dan_tujuan_sehat() {
+    let harness = Harness::new();
+    harness.ok(
+        "create_note",
+        json!({ "title": "Retry destination", "folder": "Work", "tags": "", "body": "v1", "parentId": null, "projectId": null }),
+    );
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+    let backup_dir = harness.root.join(".vestra/backups");
+    let snapshot = fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().and_then(|value| value.to_str()) == Some("db"))
+        .unwrap();
+
+    let recent_stamp = now_unix() - 16 * 60;
+    let recent = backup_dir.join(format!("snapshot-{recent_stamp}.db"));
+    fs::rename(&snapshot, &recent).unwrap();
+    let recent_manifest = backup_dir.join(format!("snapshot-{recent_stamp}-files.json"));
+    fs::write(
+        &recent_manifest,
+        r#"{"copied":[],"missing":[],"errors":[{"path":"Files/x","error":"destination full"}]}"#,
+    )
+    .unwrap();
+    // Error baru saja terjadi: jangan langsung membuat duplikat incomplete.
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(false)
+    );
+
+    let old_stamp = now_unix() - 2 * 60 * 60;
+    let old = backup_dir.join(format!("snapshot-{old_stamp}.db"));
+    fs::rename(&recent, &old).unwrap();
+    fs::rename(
+        &recent_manifest,
+        backup_dir.join(format!("snapshot-{old_stamp}-files.json")),
+    )
+    .unwrap();
+    // Setelah cukup lama dan tujuan menulis sehat, retry dilakukan walau
+    // konten workspace tidak berubah.
+    assert_eq!(
+        harness.ok("tick_workspace_auto_backup", json!({})),
+        json!(true)
+    );
+}
+
+#[test]
+fn snapshot_terakhir_dengan_attachment_unik_tidak_dipruning() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "unique.txt", "mimeType": "text/plain", "bytes": [104, 105], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    let complete = harness.ok("backup_workspace_now", json!({}));
+    let complete = complete.as_str().unwrap().to_string();
+    fs::remove_file(harness.root.join("Files/unique.txt")).unwrap();
+    let missing = harness.ok("backup_workspace_now", json!({}));
+    let missing = missing.as_str().unwrap().to_string();
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    let base = now_unix() + 20_000;
+    for index in 0..45 {
+        let stamp = base + index;
+        fs::copy(&missing, backup_dir.join(format!("snapshot-{stamp}.db"))).unwrap();
+        fs::write(
+            backup_dir.join(format!("snapshot-{stamp}-files.json")),
+            r#"{"copied":[],"missing":[{"path":"Files/unique.txt","error":"file is missing"}],"errors":[]}"#,
+        )
+        .unwrap();
+    }
+
+    harness.ok("backup_workspace_now", json!({}));
+    assert!(Path::new(&complete).exists());
+    let snapshots = harness.ok("list_workspace_snapshots", json!({}));
+    assert!(snapshots
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|snapshot| snapshot["path"] == json!(complete)));
+}
+
+#[test]
+fn attachment_lama_tetap_disimpan_saat_path_dipakai_ulang() {
+    let harness = Harness::new();
+    harness.ok(
+        "import_file_bytes",
+        json!({ "name": "reused.txt", "mimeType": "text/plain", "bytes": [111, 108, 100], "folder": "Files", "projectId": null, "sprintId": null }),
+    );
+    let original = harness.ok("backup_workspace_now", json!({}));
+    let original = original.as_str().unwrap().to_string();
+    fs::write(harness.root.join("Files/reused.txt"), b"new").unwrap();
+    let replacement = harness.ok("backup_workspace_now", json!({}));
+    let replacement = replacement.as_str().unwrap().to_string();
+
+    let backup_dir = harness.root.join(".vestra/backups");
+    let base = now_unix() + 30_000;
+    for index in 0..45 {
+        let stamp = base + index;
+        fs::copy(
+            &replacement,
+            backup_dir.join(format!("snapshot-{stamp}.db")),
+        )
+        .unwrap();
+        fs::copy(
+            backup_dir.join(format!(
+                "{}-files.json",
+                Path::new(&replacement)
+                    .file_stem()
+                    .unwrap()
+                    .to_string_lossy()
+            )),
+            backup_dir.join(format!("snapshot-{stamp}-files.json")),
+        )
+        .unwrap();
+    }
+
+    harness.ok("backup_workspace_now", json!({}));
+    assert!(Path::new(&original).exists());
+}

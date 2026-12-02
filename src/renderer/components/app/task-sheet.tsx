@@ -20,6 +20,10 @@ import { Textarea } from "@/renderer/components/ui/textarea";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import {
+  useCreateSubtask,
+  useSetTaskCustomFields,
+  useSetTaskDependencies,
+  useSetTaskRecurrence,
   useSetTaskStatus,
   useTasks,
   useUpdateTask,
@@ -29,6 +33,24 @@ import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { ALLOWED_STATUS } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
+
+function customFieldsText(value: Record<string, unknown>): string {
+  return Object.entries(value)
+    .map(([key, item]) => `${key}: ${String(item)}`)
+    .join("\n");
+}
+
+function parseCustomFieldsText(text: string): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const line of text.split("\n")) {
+    const index = line.indexOf(":");
+    if (index <= 0) continue;
+    const key = line.slice(0, index).trim();
+    const value = line.slice(index + 1).trim();
+    if (key) result[key] = value;
+  }
+  return result;
+}
 
 const STATUS_OPTIONS: Array<{ value: TaskStatus; label: string }> = [
   { value: "todo", label: "Todo" },
@@ -117,6 +139,10 @@ export function TaskSheet({
   const tasks = useTasks();
   const updateTask = useUpdateTask();
   const setTaskStatus = useSetTaskStatus();
+  const createSubtask = useCreateSubtask();
+  const setRecurrence = useSetTaskRecurrence();
+  const setDependencies = useSetTaskDependencies();
+  const setCustomFields = useSetTaskCustomFields();
 
   const [draft, setDraft] = useState<Draft>(() => draftFromTask(task));
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -277,6 +303,39 @@ export function TaskSheet({
     ).focus();
   };
 
+  const childTasks = (tasks.data ?? []).filter(
+    (item) => item.parentId === task.id && item.status !== "cancelled",
+  );
+  const parentTask = (tasks.data ?? []).find(
+    (item) => item.id === task.parentId,
+  );
+  const dependencyTasks = task.dependsOn
+    .map((id) => (tasks.data ?? []).find((item) => item.id === id))
+    .filter((item): item is Task => Boolean(item));
+  const openDependencies = dependencyTasks.filter(
+    (item) => item.status !== "done" && item.status !== "cancelled",
+  );
+  const dependencyOptions = (tasks.data ?? [])
+    .filter(
+      (item) =>
+        item.id !== task.id &&
+        item.parentId !== task.id &&
+        item.status !== "cancelled",
+    )
+    .slice(0, 80);
+
+  const submitSubtask = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = form.elements.namedItem("subtask") as HTMLInputElement | null;
+    const title = input?.value.trim() ?? "";
+    if (!title) return;
+    createSubtask.mutate(
+      { parentId: task.id, title },
+      { onSuccess: () => form.reset() },
+    );
+  };
+
   const fieldLabel =
     "mb-1 block text-[11px] font-semibold text-muted-foreground";
 
@@ -345,6 +404,151 @@ export function TaskSheet({
         </div>
 
         <div className="grid flex-1 content-start gap-3.5 overflow-y-auto px-4 py-3.5">
+          {parentTask ? (
+            <div className="rounded-lg border border-border/60 bg-secondary/30 px-2.5 py-2 text-[10.5px] text-muted-foreground">
+              {t("Subtask of")}{" "}
+              <b className="text-foreground">{parentTask.title}</b>
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <span className={fieldLabel}>{t("Repeat")}</span>
+              <Select
+                value={task.recurrence || "none"}
+                onValueChange={(value) =>
+                  setRecurrence.mutate({
+                    id: task.id,
+                    recurrence: value === "none" ? "" : value,
+                  })
+                }
+              >
+                <SelectTrigger className="h-8 text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">{t("Does not repeat")}</SelectItem>
+                  <SelectItem value="daily">{t("Daily")}</SelectItem>
+                  <SelectItem value="weekdays">{t("Weekdays")}</SelectItem>
+                  <SelectItem value="weekly">{t("Weekly")}</SelectItem>
+                  <SelectItem value="monthly">{t("Monthly")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <span className={fieldLabel}>{t("Blocked by")}</span>
+              <select
+                multiple
+                value={task.dependsOn.map(String)}
+                onChange={(event) =>
+                  setDependencies.mutate({
+                    id: task.id,
+                    dependsOn: Array.from(event.target.selectedOptions).map(
+                      (option) => Number(option.value),
+                    ),
+                  })
+                }
+                className="min-h-[64px] w-full rounded-md border border-input bg-transparent px-2 py-1 text-[10.5px]"
+              >
+                {dependencyOptions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    #{item.id} {item.title}
+                  </option>
+                ))}
+              </select>
+              {openDependencies.length > 0 ? (
+                <p className="mt-1 text-[9.5px] font-semibold text-amber-300">
+                  {t(
+                    "Waiting on {0}",
+                    openDependencies.map((item) => `#${item.id}`).join(", "),
+                  )}
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-border/60 p-2.5">
+            <div className="mb-2 flex items-center justify-between">
+              <span className={cn(fieldLabel, "mb-0")}>{t("Subtasks")}</span>
+              <span className="text-[10px] text-muted-foreground">
+                {childTasks.filter((item) => item.status === "done").length}/
+                {childTasks.length}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {childTasks.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-2 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    className={cn(
+                      "size-3.5 rounded-full border",
+                      item.status === "done"
+                        ? "border-emerald-400 bg-emerald-400"
+                        : "border-muted-foreground/50",
+                    )}
+                    aria-label={t("Toggle {0}", item.title)}
+                    onClick={() =>
+                      setTaskStatus.mutate({
+                        id: item.id,
+                        nextStatus: item.status === "done" ? "todo" : "done",
+                      })
+                    }
+                  />
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate",
+                      item.status === "done" && "line-through opacity-60",
+                    )}
+                  >
+                    {item.title}
+                  </span>
+                </div>
+              ))}
+              {childTasks.length === 0 ? (
+                <p className="text-[10px] text-muted-foreground">
+                  {t("No subtasks yet")}
+                </p>
+              ) : null}
+            </div>
+            <form className="mt-2 flex gap-1.5" onSubmit={submitSubtask}>
+              <Input
+                name="subtask"
+                placeholder={t("Add subtask")}
+                className="h-7 text-[10.5px]"
+              />
+              <Button
+                type="submit"
+                size="sm"
+                className="h-7 px-2 text-[10.5px]"
+              >
+                {t("Add")}
+              </Button>
+            </form>
+          </div>
+
+          <div>
+            <span className={fieldLabel}>{t("Custom fields")}</span>
+            <Textarea
+              key={`${task.id}-${task.updatedAt}`}
+              defaultValue={customFieldsText(task.customFields)}
+              rows={2}
+              placeholder={t("One per line: client: Acme")}
+              className="text-[11px] leading-relaxed"
+              onBlur={(event) =>
+                setCustomFields.mutate({
+                  id: task.id,
+                  customFields: parseCustomFieldsText(event.target.value),
+                })
+              }
+            />
+            <p className="mt-1 text-[9.5px] text-muted-foreground">
+              {t("Saved as structured portable JSON.")}
+            </p>
+          </div>
+
           <div className="order-last">
             <span className={fieldLabel}>{t("Description")}</span>
             <Textarea

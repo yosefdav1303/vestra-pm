@@ -90,3 +90,60 @@ export function restoreTask(id: number): Promise<Task> {
     taskId: id,
   });
 }
+
+export function createSubtask(parentId: number, title: string): Promise<Task> {
+  return callParsed("create_subtask", (value) => taskSchema.parse(value), {
+    parentId,
+    title,
+  });
+}
+
+export function setTaskRecurrence(
+  taskId: number,
+  recurrence: string,
+): Promise<Task> {
+  return callParsed("set_task_recurrence", (value) => taskSchema.parse(value), {
+    taskId,
+    recurrence,
+  });
+}
+
+export function setTaskDependencies(
+  taskId: number,
+  dependsOn: number[],
+): Promise<Task> {
+  return callParsed(
+    "set_task_dependencies",
+    (value) => taskSchema.parse(value),
+    {
+      taskId,
+      dependsOn,
+    },
+  );
+}
+
+export function setTaskCustomFields(
+  taskId: number,
+  customFields: Record<string, unknown>,
+): Promise<Task> {
+  return callParsed(
+    "set_task_custom_fields",
+    (value) => taskSchema.parse(value),
+    {
+      taskId,
+      customFields: JSON.stringify(customFields),
+    },
+  );
+}
+
+export function restoreTaskState(
+  taskId: number,
+  status: TaskStatus,
+  completedAt: number | null,
+): Promise<Task> {
+  return callParsed("restore_task_state", (value) => taskSchema.parse(value), {
+    taskId,
+    status,
+    completedAt,
+  });
+}

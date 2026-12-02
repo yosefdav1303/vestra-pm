@@ -7,14 +7,40 @@ import {
   createNote,
   deleteNote,
   listNotes,
+  listNoteVersions,
   listTrashedNotes,
   type NoteInput,
   purgeNote,
   restoreNote,
+  restoreNoteVersion,
   setNoteMeta,
   updateNote,
 } from "@/renderer/lib/ipc/notes";
 import { queryKeys } from "@/renderer/lib/query/keys";
+
+export function useNoteVersions(id: number | null) {
+  return useQuery({
+    queryKey: ["notes", id, "versions"] as const,
+    queryFn: () => listNoteVersions(id ?? 0),
+    enabled: Boolean(id),
+  });
+}
+
+export function useRestoreNoteVersion() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, versionId }: { id: number; versionId: number }) =>
+      restoreNoteVersion(id, versionId),
+    onSuccess: (_note, variables) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.notes });
+      queryClient.invalidateQueries({
+        queryKey: ["notes", variables.id, "versions"],
+      });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
 
 export function useNotes() {
   return useQuery({

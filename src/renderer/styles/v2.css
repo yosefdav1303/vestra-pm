@@ -4573,3 +4573,201 @@ html.win-frameless.win-max #root {
   width: 12px;
   height: 12px;
 }
+
+@layer components {
+  .safe-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .safe-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+    min-height: 92px;
+  }
+  .safe-stat b {
+    font-family: "Manrope Variable", sans-serif;
+    font-size: 19px;
+    line-height: 1.1;
+  }
+  .safe-lower {
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(280px, 0.88fr);
+    gap: 10px;
+    margin-top: 10px;
+    align-items: start;
+  }
+  .snap-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .snap-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 10px;
+    border: 1px solid var(--bd);
+    background: oklch(var(--tint) / 3%);
+  }
+  .snap-row.current {
+    border-color: oklch(0.75 0.16 155 / 30%);
+    background: var(--ok-bg);
+  }
+  .snap-row .grow {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+  }
+  .snap-row .dim,
+  .snap-row .note {
+    font-size: 10px;
+    overflow-wrap: anywhere;
+  }
+  .snap-icon {
+    width: 24px;
+    height: 24px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 8px;
+    background: oklch(var(--tint) / 6%);
+    color: var(--mut);
+  }
+  .snap-icon.ok {
+    color: var(--ok);
+    background: var(--ok-bg);
+  }
+  .io-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .io-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    min-height: 104px;
+    padding: 9px;
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    background: oklch(var(--tint) / 3%);
+    color: var(--fg);
+    font: inherit;
+    text-align: left;
+  }
+  .io-card span {
+    flex: 1;
+    color: var(--mut);
+    font-size: 10px;
+    line-height: 1.35;
+  }
+  .io-card svg {
+    color: var(--blue);
+  }
+  .io-card.btnlike {
+    cursor: pointer;
+  }
+  .io-card.btnlike:hover {
+    background: oklch(var(--tint) / 6%);
+  }
+  .safe-danger {
+    border-color: oklch(0.704 0.191 22 / 28%);
+    background: var(--red-bg);
+  }
+  @media (max-width: 980px) {
+    .safe-stats,
+    .safe-lower {
+      grid-template-columns: 1fr;
+    }
+  }
+}
+
+@layer components {
+  .quick-add {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in oklab, var(--blue) 24%, var(--bd));
+    border-radius: 12px;
+    background: linear-gradient(
+      90deg,
+      color-mix(in oklab, var(--blue) 7%, transparent),
+      transparent
+    );
+  }
+  .quick-add > svg {
+    color: var(--blue);
+    flex: none;
+  }
+  .quick-add input {
+    min-width: 160px;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--fg);
+    font-size: 12px;
+  }
+  .quick-preview {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    flex-wrap: wrap;
+    max-width: 58%;
+  }
+  .bulk-preview {
+    position: sticky;
+    bottom: 34px;
+    z-index: 8;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 18px 6px;
+    padding: 9px 10px;
+    border: 1px solid color-mix(in oklab, var(--amber) 32%, var(--bd));
+    border-radius: 12px;
+    background: color-mix(in oklab, var(--card) 92%, transparent);
+    box-shadow: 0 12px 34px rgb(0 0 0 / 28%);
+  }
+  .bulk-preview .grow {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+  }
+}
+
+@layer components {
+  .version-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 5px;
+  }
+  .version-row .lr {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .version-row .dim {
+    font-size: 9.5px;
+  }
+  .notes-side .eyebrow svg {
+    width: 12px;
+    height: 12px;
+    vertical-align: -2px;
+    margin-right: 4px;
+  }
+}

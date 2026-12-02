@@ -101,6 +101,11 @@ describe("taskSchema", () => {
       requirement: "",
       completedAt: null,
       startDate: null,
+      parentId: null,
+      recurrence: "",
+      dependsOn: [],
+      customFields: {},
+      recurringParentId: null,
     });
   });
 
