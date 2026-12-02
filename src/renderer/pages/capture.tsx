@@ -136,7 +136,14 @@ export function CapturePage() {
       ...result,
     };
     const next = [item, ...readRecent()].slice(0, 6);
-    writeRecent(next);
+    try {
+      // Riwayat hanya umpan balik UX. Kegagalan quota localStorage tidak boleh
+      // menggagalkan pembersihan outbox untuk capture yang sudah benar-benar
+      // tersimpan, atau item itu akan di-sync ulang sebagai duplikat.
+      writeRecent(next);
+    } catch {
+      // State in-memory tetap menunjukkan capture terakhir selama halaman hidup.
+    }
     setRecent(next);
   };
 
