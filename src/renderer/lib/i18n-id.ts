@@ -1573,5 +1573,7 @@ export const ID: Record<string, string> = {
     "Selesaikan atau jeda sesi fokus aktif dulu.",
   "The day could not be closed.": "Hari tidak bisa ditutup.",
   "The task could not be saved.": "Task tidak bisa disimpan.",
+  "{0} task rows could not be imported": "{0} baris task tidak bisa diimpor",
+  "AI provider settings saved": "Setelan AI provider tersimpan",
   "You can attach up to 4 files.": "Maksimal 4 file bisa dilampirkan.",
 };

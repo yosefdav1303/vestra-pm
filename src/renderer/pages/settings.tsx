@@ -489,21 +489,33 @@ export function SettingsPage() {
     const descriptionIndex = indexOf("description", "notes", "body");
     const priorityIndex = indexOf("priority");
     let done = 0;
+    let failed = 0;
     for (const row of rows.slice(1)) {
       const title = row[titleIndex]?.trim();
       if (!title) continue;
-      await createTask({
-        title,
-        description: descriptionIndex >= 0 ? (row[descriptionIndex] ?? "") : "",
-        priority:
-          priorityIndex >= 0 ? csvPriority(row[priorityIndex] ?? "") : "medium",
-        projectId: null,
-        sprintId: null,
-      });
-      done += 1;
+      try {
+        await createTask({
+          title,
+          description:
+            descriptionIndex >= 0 ? (row[descriptionIndex] ?? "") : "",
+          priority:
+            priorityIndex >= 0
+              ? csvPriority(row[priorityIndex] ?? "")
+              : "medium",
+          projectId: null,
+          sprintId: null,
+        });
+        done += 1;
+      } catch {
+        failed += 1;
+      }
     }
     await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-    toast.success(t("{0} tasks imported", done));
+    if (done > 0) toast.success(t("{0} tasks imported", done));
+    if (failed > 0)
+      toast.error(t("{0} task rows could not be imported", failed));
+    if (done === 0 && failed === 0)
+      toast.error(t("The CSV file does not contain tasks"));
   };
 
   const exportAllNotesPdf = async () => {
@@ -528,7 +540,8 @@ export function SettingsPage() {
     try {
       if (apiKey.trim()) await aiCustomSaveKey(apiKey);
       else await aiCustomDeleteKey();
-      save.mutate(form);
+      await save.mutateAsync(form);
+      toast.success(t("AI provider settings saved"));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     }
