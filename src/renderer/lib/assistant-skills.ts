@@ -75,7 +75,7 @@ export function matchSkills(
 
 /** Teks sebelum kursor masih berupa "/nama" tanpa spasi: menu skill terbuka. */
 export function slashQuery(text: string): string | null {
-  const match = /^\/([a-z-]*)$/i.exec(text);
+  const match = /^\/([a-z0-9-]*)$/i.exec(text);
   return match ? match[1] : null;
 }
 
@@ -96,7 +96,7 @@ export function detectSkill(
   text: string,
   available: Skill[] = SKILLS,
 ): { skill: SkillId; rest: string } | null {
-  const slash = /^\/([a-z-]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  const slash = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (slash) {
     const name = slash[1].toLowerCase();
     const skill = available.find((item) => item.names.includes(name));
@@ -285,6 +285,38 @@ async function skillFiles(slug: string): Promise<GithubSkillFile[]> {
   return browserSkillFiles(slug);
 }
 
+function sameSkillRepo(source: string | undefined, slug: string): boolean {
+  return (
+    source?.split("/").slice(0, 2).join("/").toLowerCase() ===
+    slug.toLowerCase()
+  );
+}
+
+function uniqueSkillName(
+  base: string,
+  slug: string,
+  existing: Skill[],
+  used: Set<string>,
+): string {
+  const owner = slugify(slug.split("/")[0] ?? "github") || "github";
+  const taken = (candidate: string) =>
+    used.has(candidate) ||
+    SKILLS.some(
+      (skill) => skill.id === candidate || skill.names.includes(candidate),
+    ) ||
+    existing.some(
+      (skill) =>
+        !sameSkillRepo(skill.source, slug) &&
+        (skill.id === candidate || skill.names.includes(candidate)),
+    );
+  if (!taken(base)) return base;
+  for (const suffix of [owner, `${owner}-2`, `${owner}-3`]) {
+    const candidate = `${base}-${suffix}`.slice(0, 48);
+    if (!taken(candidate)) return candidate;
+  }
+  return `${base.slice(0, 36)}-${Date.now().toString(36)}`;
+}
+
 /** Memasang skill dari repo GitHub: hanya SKILL.md/Markdown dibaca sebagai prompt, script tidak pernah dijalankan. */
 export async function installGithubSkills(input: string): Promise<Skill[]> {
   const slug = repoSlug(input);
@@ -294,13 +326,19 @@ export async function installGithubSkills(input: string): Promise<Skill[]> {
     throw new Error("No SKILL.md files were found in that repository");
   }
   const installed: Skill[] = [];
+  const existing = readCustomSkills();
+  const used = new Set<string>();
   for (const file of files.slice(0, 16)) {
     const raw = file.text;
     const meta = frontmatter(raw);
     const folder =
       file.path.split("/").slice(0, -1).pop() || file.path.split("/")[0];
-    const name = slugify(meta.name || folder.replace(/\.md$/i, "") || "skill");
-    if (!name) continue;
+    const baseName = slugify(
+      meta.name || folder.replace(/\.md$/i, "") || "skill",
+    );
+    if (!baseName) continue;
+    const name = uniqueSkillName(baseName, slug, existing, used);
+    used.add(name);
     const prompt = stripFrontmatter(raw).slice(0, MAX_SKILL_PROMPT_CHARS);
     if (!prompt) continue;
     installed.push({
@@ -315,7 +353,7 @@ export async function installGithubSkills(input: string): Promise<Skill[]> {
   }
   if (!installed.length) throw new Error("The skill files could not be read");
   const merged = [
-    ...readCustomSkills().filter(
+    ...existing.filter(
       (item) => !installed.some((next) => next.id === item.id),
     ),
     ...installed,

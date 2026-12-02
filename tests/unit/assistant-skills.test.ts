@@ -28,6 +28,17 @@ describe("assistant skills", () => {
     });
     expect(detectSkill("/ringkas")).toEqual({ skill: "summarize", rest: "" });
     expect(detectSkill("/unknown text")).toBeNull();
+    expect(
+      detectSkill("/wcag-2 audit", [
+        {
+          id: "wcag-2",
+          names: ["wcag-2"],
+          title: "wcag-2",
+          hint: "",
+          example: "",
+        },
+      ]),
+    ).toEqual({ skill: "wcag-2", rest: "audit" });
   });
 
   it("treats a plain request for a document as the document skill", () => {
