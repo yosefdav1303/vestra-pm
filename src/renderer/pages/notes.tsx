@@ -877,6 +877,24 @@ export function NotesPage() {
 
   return (
     <div className={showSide ? "notes" : "notes no-side"}>
+      {notes.isError ? (
+        <div className="card pad" style={{ margin: 12 }}>
+          <b>{t("Data could not be loaded")}</b>
+          <p className="note">{t("Try loading this page again.")}</p>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => notes.refetch()}
+          >
+            {t("Try again")}
+          </button>
+        </div>
+      ) : null}
+      {notes.isLoading ? (
+        <div className="card pad mut" style={{ margin: 12 }}>
+          {t("Loading data…")}
+        </div>
+      ) : null}
       <Crumbs
         items={[
           ...breadcrumb.map((note) => ({

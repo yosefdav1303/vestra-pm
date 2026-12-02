@@ -258,6 +258,24 @@ export function ScrumPage() {
 
   return (
     <div className="col" style={{ height: "100%", gap: 14 }}>
+      {tasks.isError ? (
+        <div className="card pad" style={{ margin: 12 }}>
+          <b>{t("Data could not be loaded")}</b>
+          <p className="note">{t("Try loading this page again.")}</p>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => tasks.refetch()}
+          >
+            {t("Try again")}
+          </button>
+        </div>
+      ) : null}
+      {tasks.isLoading ? (
+        <div className="card pad mut" style={{ margin: 12 }}>
+          {t("Loading data…")}
+        </div>
+      ) : null}
       <Crumbs
         items={["Work", "Tasks", openProject, sprint?.name ?? t("All tasks")]}
       />

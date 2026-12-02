@@ -528,6 +528,9 @@ export const ID: Record<string, string> = {
   "Up next ·": "Berikutnya ·",
   "Loading tasks…": "Memuat task…",
   "The answer could not be copied.": "Jawaban tidak bisa disalin.",
+  "Data could not be loaded": "Data tidak bisa dimuat",
+  "Try loading this page again.": "Coba muat halaman ini lagi.",
+  "Loading data…": "Memuat data…",
   "No tasks with a due date yet. Set dates from Tasks or Calendar.":
     "Belum ada task berjatuh tempo. Beri tanggal dari Tasks atau Calendar.",
   "{0} items waiting for triage in Inbox": "{0} item menunggu triage di Inbox",
