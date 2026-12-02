@@ -1470,4 +1470,7 @@ export const ID: Record<string, string> = {
   "{0} queued": "{0} antre",
   "Capture first; Vestra parses dates, priority, and recurrence before saving.":
     "Capture dulu; Vestra mem-parse tanggal, prioritas, dan recurrence sebelum menyimpan.",
+  "Future recurrence preview": "Preview recurrence mendatang",
+  "This answer cannot be regenerated because it has workspace approvals.":
+    "Jawaban ini tidak bisa diregenerate karena punya approval workspace.",
 };

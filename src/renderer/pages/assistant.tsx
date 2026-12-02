@@ -762,6 +762,14 @@ export function AssistantPage() {
     const index = list.findIndex((item) => item.id === message.id);
     const prompt = list[index - 1];
     if (prompt?.role !== "user") return;
+    if (list.slice(index).some((item) => item.action)) {
+      toast.error(
+        t(
+          "This answer cannot be regenerated because it has workspace approvals.",
+        ),
+      );
+      return;
+    }
     const next = list.slice(0, index - 1);
     setMessages(next);
     void ask(prompt.text, next);
@@ -794,16 +802,27 @@ export function AssistantPage() {
     navigate(`/notes?note=${created.id}`);
   };
 
-  const updateAction = (messageId: number, action: WorkspaceAction) =>
-    setMessages((current) =>
-      current.map((item) =>
-        item.id === messageId ? { ...item, action } : item,
-      ),
+  const updateAction = (
+    ownerChatId: number,
+    messageId: number,
+    action: WorkspaceAction,
+  ) => {
+    const patch = (items: Message[]) =>
+      items.map((item) => (item.id === messageId ? { ...item, action } : item));
+    if (ownerChatId === chatIdRef.current) setMessages(patch);
+    const next = readChats().map((chat) =>
+      chat.id === ownerChatId
+        ? { ...chat, messages: patch(chat.messages) }
+        : chat,
     );
+    writeChats(next);
+    setChats(next);
+  };
 
   const applyAction = async (message: Message) => {
     const action = message.action;
     if (action?.state !== "pending") return;
+    const ownerChatId = chatIdRef.current;
     setPlan([
       { label: t("Approval received"), state: "done" },
       { label: t("Create undo checkpoint"), state: "done" },
@@ -839,7 +858,7 @@ export function AssistantPage() {
         recurrence: action.recurrence,
       });
     }
-    updateAction(message.id, {
+    updateAction(ownerChatId, message.id, {
       ...action,
       state: "applied",
       taskId: created.id,
@@ -855,14 +874,18 @@ export function AssistantPage() {
   const dismissAction = (message: Message) => {
     const action = message.action;
     if (action?.state !== "pending") return;
-    updateAction(message.id, { ...action, state: "dismissed" });
+    updateAction(chatIdRef.current, message.id, {
+      ...action,
+      state: "dismissed",
+    });
   };
 
   const undoAction = async (message: Message) => {
     const action = message.action;
     if (action?.state !== "applied" || !action.taskId) return;
+    const ownerChatId = chatIdRef.current;
     await archiveTask.mutateAsync(action.taskId);
-    updateAction(message.id, { ...action, state: "undone" });
+    updateAction(ownerChatId, message.id, { ...action, state: "undone" });
     toast.success(t("Assistant action undone"));
   };
 
