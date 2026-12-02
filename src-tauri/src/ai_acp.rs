@@ -1214,8 +1214,15 @@ pub(crate) fn prompt_tokens(result: &Value) -> Option<u64> {
     })
 }
 
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiImageInput {
+    pub mime_type: String,
+    pub data: String,
+}
+
 pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiAnswer, String> {
-    ask_stream(root, provider, model, prompt, None)
+    ask_stream(root, provider, model, prompt, &[], None)
 }
 
 pub fn ask_stream(
@@ -1223,6 +1230,7 @@ pub fn ask_stream(
     provider: &str,
     model: &str,
     prompt: &str,
+    images: &[AiImageInput],
     on_chunk: Option<Box<dyn Fn(&str) + Send>>,
 ) -> Result<AiAnswer, String> {
     let key = format!("{}:{}", root.display(), provider);
@@ -1298,9 +1306,20 @@ pub fn ask_stream(
         client.answer.clear();
         client.used = None;
         client.size = None;
+        let mut prompt_blocks = vec![json!({ "type": "text", "text": prompt })];
+        for image in images.iter().take(4) {
+            if image.data.len() > 14 * 1024 * 1024 || image.mime_type.is_empty() {
+                continue;
+            }
+            prompt_blocks.push(json!({
+                "type": "image",
+                "mimeType": image.mime_type,
+                "data": image.data,
+            }));
+        }
         let result = client.request(
             "session/prompt",
-            json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
+            json!({ "sessionId": id, "prompt": prompt_blocks }),
             Duration::from_secs(300),
         )?;
         client.settle(Duration::from_millis(200));

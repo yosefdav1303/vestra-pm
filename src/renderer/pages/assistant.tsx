@@ -48,6 +48,7 @@ import {
   localAnswer,
   localWebAnswer,
   providerReady,
+  type ReasoningEffort,
   safeWebText,
   wantsWebSearch,
 } from "@/renderer/lib/assistant";
@@ -345,10 +346,14 @@ function attachmentContext(attachments: AssistantAttachment[]): string {
 }
 
 function localFilePath(text: string): string | null {
-  const match = text.match(
-    /file:\/\/\/\S+|file:\/\/\S+|[A-Za-z]:[\\/]\S+|\/[\w%.,()[\]{}+~@-][^\n]*/,
-  );
-  return match?.[0]?.trim() ?? null;
+  const match =
+    text.match(/file:\/\/\S+/i) ??
+    text.match(/[A-Za-z]:[\\/]\S+/) ??
+    text.match(
+      /(?:^|\s)(\/[^\s]+\.(?:pdf|docx|txt|md|markdown|csv|json|log|xml|html|htm))(?:\s|$)/i,
+    );
+  const value = match?.[1] ?? match?.[0];
+  return value?.trim().replace(/[.,;!?]+$/, "") || null;
 }
 
 const CHATS_EVENT = "vestra-chats";
@@ -605,6 +610,16 @@ export function AssistantPage() {
   }, [apiKey, setApiKey]);
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
+  const [reasoning, setReasoningState] = useState<ReasoningEffort>(() => {
+    const saved = localStorage.getItem("vestra.assistant.reasoning");
+    return saved === "low" || saved === "medium" || saved === "high"
+      ? saved
+      : "off";
+  });
+  const setReasoning = (value: ReasoningEffort) => {
+    localStorage.setItem("vestra.assistant.reasoning", value);
+    setReasoningState(value);
+  };
   const fileInput = useRef<HTMLInputElement>(null);
   const [scope, setScope] = useState<Record<ScopeKey, boolean>>({
     work: true,
@@ -996,7 +1011,7 @@ export function AssistantPage() {
         return;
       }
 
-      const subject = detected?.rest ?? trimmed;
+      const subject = detected?.rest ?? sentText;
       const useWebSearch =
         detected?.skill !== "paraphrase" && wantsWebSearch(sentText);
       const labels = [
@@ -1064,6 +1079,7 @@ export function AssistantPage() {
             webSources,
             history,
             streamAnswer,
+            imageAttachments,
           )
         : provider.data && ready
           ? await callProvider(
@@ -1075,6 +1091,7 @@ export function AssistantPage() {
               webSources,
               history,
               imageAttachments,
+              reasoning,
             )
           : useLocalWeb
             ? localWebAnswer(trimmed, webSources)
@@ -1426,6 +1443,28 @@ export function AssistantPage() {
     messages.find(
       (message) => message.id === openDoc && (message.doc || message.diagram),
     ) ?? null;
+  const openAttachedDocument = (
+    message: Message,
+    attachment: AssistantAttachment,
+  ) => {
+    if (!attachment.text) return;
+    const title = attachment.name.replace(/\.[^.]+$/, "") || t("Document");
+    setMessages((current) =>
+      current.map((item) =>
+        item.id === message.id
+          ? {
+              ...item,
+              doc: {
+                title,
+                body: attachment.text ?? "",
+              },
+            }
+          : item,
+      ),
+    );
+    setOpenDoc(message.id);
+  };
+
   const changeDiagram = (diagram: Diagram) =>
     setMessages((current) =>
       current.map((message) =>
@@ -1453,7 +1492,7 @@ export function AssistantPage() {
 
   return (
     <div className={cn("asst", docMessage && "with-doc")}>
-      <Crumbs items={["Assistant", title]} />
+      <Crumbs items={["AI Assistant", title]} />
       <div className="asst-nav">
         <button
           type="button"
@@ -1563,9 +1602,15 @@ export function AssistantPage() {
                             className="asst-att-image"
                           />
                         ) : (
-                          <span key={item.id} className="chip sq">
+                          <button
+                            key={item.id}
+                            type="button"
+                            className="chip sq"
+                            title={t("Open document")}
+                            onClick={() => openAttachedDocument(message, item)}
+                          >
                             {item.name}
-                          </span>
+                          </button>
                         ),
                       )}
                     </span>
@@ -1956,6 +2001,19 @@ export function AssistantPage() {
               >
                 <Paperclip />
               </button>
+              <select
+                className="asst-reasoning"
+                aria-label={t("Reasoning mode")}
+                value={reasoning}
+                onChange={(event) =>
+                  setReasoning(event.target.value as ReasoningEffort)
+                }
+              >
+                <option value="off">{t("Reasoning off")}</option>
+                <option value="low">{t("Reasoning low")}</option>
+                <option value="medium">{t("Reasoning medium")}</option>
+                <option value="high">{t("Reasoning high")}</option>
+              </select>
               <AiModelPicker
                 connections={connections.data ?? []}
                 choice={choice}

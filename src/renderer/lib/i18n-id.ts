@@ -1536,4 +1536,14 @@ export const ID: Record<string, string> = {
   "No detailed notes are available for this release.":
     "Belum ada catatan detail untuk rilis ini.",
   "Remove queued capture": "Hapus capture dari antrean",
+  "Reasoning mode": "Mode reasoning",
+  "Reasoning off": "Reasoning mati",
+  "Reasoning low": "Reasoning rendah",
+  "Reasoning medium": "Reasoning sedang",
+  "Reasoning high": "Reasoning tinggi",
+  "Attach image or document": "Lampirkan gambar atau dokumen",
+  "Remove attachment": "Hapus lampiran",
+  "Pasted image": "Gambar tempel",
+  "Please read the attached file.": "Tolong baca file terlampir.",
+  "Open document": "Buka dokumen",
 };

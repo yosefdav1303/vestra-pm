@@ -6,7 +6,7 @@
 //! - API key: disimpan di penyimpanan kredensial OS (Windows Credential
 //!   Manager), tidak di SQLite dan tidak dikirim balik ke renderer.
 
-use crate::ai_acp::{self, AiAnswer, AiStatus};
+use crate::ai_acp::{self, AiAnswer, AiImageInput, AiStatus};
 use crate::ai_usage::{self, AiUsage};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -213,12 +213,43 @@ async fn run_api(
     model: &str,
     system: &str,
     prompt: &str,
+    images: &[AiImageInput],
 ) -> Result<AiAnswer, String> {
     let key = read_key(provider)?.ok_or("No API key saved for this provider")?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|error| error.to_string())?;
+    let openai_content = if images.is_empty() {
+        serde_json::json!(prompt)
+    } else {
+        let mut parts = vec![serde_json::json!({ "type": "text", "text": prompt })];
+        for image in images.iter().take(4) {
+            parts.push(serde_json::json!({
+                "type": "image_url",
+                "image_url": { "url": format!("data:{};base64,{}", image.mime_type, image.data) },
+            }));
+        }
+        serde_json::json!(parts)
+    };
+    let claude_content = if images.is_empty() {
+        serde_json::json!(prompt)
+    } else {
+        let mut parts = vec![serde_json::json!({ "type": "text", "text": prompt })];
+        for image in images.iter().take(4) {
+            parts.push(serde_json::json!({
+                "type": "image",
+                "source": { "type": "base64", "media_type": image.mime_type, "data": image.data },
+            }));
+        }
+        serde_json::json!(parts)
+    };
+    let mut google_parts = vec![serde_json::json!({ "text": prompt })];
+    for image in images.iter().take(4) {
+        google_parts.push(serde_json::json!({
+            "inline_data": { "mime_type": image.mime_type, "data": image.data },
+        }));
+    }
     let request = match provider {
         "claude" => client
             .post("https://api.anthropic.com/v1/messages")
@@ -228,7 +259,7 @@ async fn run_api(
                 "model": model,
                 "max_tokens": 4096,
                 "system": system,
-                "messages": [{ "role": "user", "content": prompt }],
+                "messages": [{ "role": "user", "content": claude_content }],
             })),
         "antigravity" => client
             .post(format!(
@@ -237,7 +268,7 @@ async fn run_api(
             .header("x-goog-api-key", &key)
             .json(&serde_json::json!({
                 "systemInstruction": { "parts": [{ "text": system }] },
-                "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
+                "contents": [{ "role": "user", "parts": google_parts }],
             })),
         _ => client
             .post("https://api.openai.com/v1/chat/completions")
@@ -246,7 +277,7 @@ async fn run_api(
                 "model": model,
                 "messages": [
                     { "role": "system", "content": system },
-                    { "role": "user", "content": prompt },
+                    { "role": "user", "content": openai_content },
                 ],
             })),
     };
@@ -304,6 +335,7 @@ pub async fn ai_ask<R: Runtime>(
     system: String,
     prompt: String,
     stream_id: Option<String>,
+    images: Option<Vec<AiImageInput>>,
 ) -> Result<AiAnswer, String> {
     known(&provider)?;
     // Gemini menampilkan nama model sebagai "models/<nama>".
@@ -327,7 +359,7 @@ pub async fn ai_ask<R: Runtime>(
                     );
                 }) as Box<dyn Fn(&str) + Send>
             });
-            ai_acp::ask_stream(&root, &provider, &model, &full, stream)
+            ai_acp::ask_stream(&root, &provider, &model, &full, &images.unwrap_or_default(), stream)
         })
         .await
         .map_err(|error| error.to_string())?;
@@ -335,7 +367,7 @@ pub async fn ai_ask<R: Runtime>(
     if model.is_empty() {
         return Err("Choose a model first".to_string());
     }
-    run_api(&provider, &model, &system, &prompt).await
+    run_api(&provider, &model, &system, &prompt, &images.unwrap_or_default()).await
 }
 
 #[cfg(test)]

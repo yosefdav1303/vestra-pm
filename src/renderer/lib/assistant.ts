@@ -1,6 +1,11 @@
 import { t } from "@/renderer/lib/i18n";
 import agentInstructions from "./assistant-agent.md?raw";
-import { type AiChoice, type AiChunkHandler, aiAsk } from "./ipc/ai";
+import {
+  type AiAskImage,
+  type AiChoice,
+  type AiChunkHandler,
+  aiAsk,
+} from "./ipc/ai";
 import type { WebResult } from "./ipc/integrations";
 import type { ProviderSettings, SearchHit } from "./ipc/schemas";
 
@@ -110,6 +115,8 @@ function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
 
 export type ChatTurn = { role: "user" | "assistant"; text: string };
 
+export type ReasoningEffort = "off" | "low" | "medium" | "high";
+
 export type AiImage = {
   name: string;
   mimeType: string;
@@ -151,9 +158,14 @@ export function askConnection(
   web: WebResult[] = [],
   history = "",
   onChunk?: AiChunkHandler,
+  images: AiImage[] = [],
 ): Promise<string> {
   const { system, user } = task ?? chatTask(question, hits, web, history);
-  return aiAsk(choice, system, user, onChunk);
+  const payload: AiAskImage[] = images.flatMap((image) => {
+    const [, data = ""] = image.dataUrl.split(",", 2);
+    return data ? [{ mimeType: image.mimeType, data }] : [];
+  });
+  return aiAsk(choice, system, user, onChunk, payload);
 }
 
 /** Satu permintaan ke model: instruksi, isi, dan batas panjang jawaban. */
@@ -264,6 +276,7 @@ export async function callProvider(
   web: WebResult[] = [],
   history = "",
   images: AiImage[] = [],
+  reasoning: ReasoningEffort = "off",
 ): Promise<string> {
   if (!providerReady(provider, apiKey)) {
     throw new Error(t("Set up a provider and API key in Settings first."));
@@ -364,18 +377,24 @@ export async function callProvider(
     };
     if (needsLowReasoning(provider)) {
       // Sumo/Laras Router mengaktifkan reasoning DeepSeek secara default.
-      // Tanpa batas rendah, model bisa menghabiskan seluruh output budget
-      // untuk reasoning_content sehingga content final kosong.
+      // Reasoning dihitung sebagai output, jadi cadangan token mengikuti mode
+      // yang dipilih user; mode off mematikan thinking bila upstream mendukung.
+      const allowance =
+        reasoning === "high"
+          ? REASONING_TOKEN_ALLOWANCE * 4
+          : reasoning === "medium"
+            ? REASONING_TOKEN_ALLOWANCE * 2
+            : REASONING_TOKEN_ALLOWANCE;
       if (isReasoningRouter(provider)) {
-        body.max_completion_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
+        body.max_completion_tokens = maxTokens + allowance;
       } else {
-        body.max_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
+        body.max_tokens = maxTokens + allowance;
       }
-      body.reasoning_effort = "low";
-      if (provider.model.toLowerCase().includes("deepseek")) {
-        // DeepSeek menghitung reasoning sebagai output. Assistant Vestra tidak
-        // butuh chain-of-thought panjang, jadi matikan bila upstream mendukung;
-        // reasoning_effort low tetap menjadi cadangan bila field ini diabaikan.
+      body.reasoning_effort = reasoning === "off" ? "low" : reasoning;
+      if (
+        provider.model.toLowerCase().includes("deepseek") &&
+        reasoning === "off"
+      ) {
         body.thinking = { type: "disabled" };
       }
       // Jangan memakai response_format JSON saat reasoning aktif: beberapa
