@@ -205,3 +205,13 @@ it("release notes markdown diubah menjadi bagian informatif", async () => {
     ),
   ).toEqual([{ title: "Notes", items: ["visible after fence"] }]);
 });
+
+it("calendar monthly recurrence memakai anchor seri setelah bulan pendek", async () => {
+  const { recurrenceOnDay } = await import(
+    "@/renderer/lib/calendar-recurrence"
+  );
+  const jan31 = Math.floor(new Date(2026, 0, 31, 12).getTime() / 1000);
+  expect(recurrenceOnDay("monthly", jan31, "2026-02-28")).toBe(true);
+  expect(recurrenceOnDay("monthly", jan31, "2026-03-31")).toBe(true);
+  expect(recurrenceOnDay("monthly", jan31, "2026-03-28")).toBe(false);
+});

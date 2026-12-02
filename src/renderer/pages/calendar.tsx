@@ -19,6 +19,7 @@ import {
   useTasks,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
+import { recurrenceOnDay } from "@/renderer/lib/calendar-recurrence";
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayKey, dayStart, monthGrid } from "@/renderer/lib/planning";
@@ -45,41 +46,6 @@ type Entry =
       projected: boolean;
     }
   | { kind: "sprint"; key: string; tone: string; label: string };
-
-function utcDay(date: Date): number {
-  return Math.floor(
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) /
-      DAY_SECS /
-      1000,
-  );
-}
-
-function recurrenceOnDay(
-  recurrence: Task["recurrence"],
-  anchorUnix: number,
-  key: string,
-): boolean {
-  const target = new Date(`${key}T12:00:00`);
-  const anchor = new Date(anchorUnix * 1000);
-  const anchorDay = utcDay(anchor);
-  const targetDay = utcDay(target);
-  if (targetDay < anchorDay) return false;
-  if (recurrence === "daily") return true;
-  if (recurrence === "weekdays") {
-    const day = target.getDay();
-    return day >= 1 && day <= 5;
-  }
-  if (recurrence === "weekly") return (targetDay - anchorDay) % 7 === 0;
-  if (recurrence === "monthly") {
-    const last = new Date(
-      target.getFullYear(),
-      target.getMonth() + 1,
-      0,
-    ).getDate();
-    return target.getDate() === Math.min(anchor.getDate(), last);
-  }
-  return false;
-}
 
 const WEEKDAYS = [
   t("Mon"),
@@ -163,14 +129,19 @@ export function CalendarPage() {
     };
     for (const task of live) {
       if (task.dueDate === null) continue;
-      if (!task.recurrence) {
+      if (!task.recurrence || task.status === "done") {
+        // Occurrence yang sudah selesai tetap terlihat di tanggal aslinya,
+        // tetapi tidak ikut memproyeksikan masa depan. Itu tugas successor
+        // recurring yang dibuat backend saat completion.
         put(dayKey(task.dueDate), task);
         continue;
       }
       // Recurrence diproyeksikan ke seluruh sel bulan yang tampil, sehingga
       // occurrence berikutnya terlihat sebelum instance baru dibuat backend.
+      // Anchor seri dipakai agar monthly tanggal 31 tidak drift setelah bulan pendek.
+      const anchor = task.recurrenceAnchor ?? task.dueDate;
       for (const cell of cells) {
-        if (recurrenceOnDay(task.recurrence, task.dueDate, cell.key))
+        if (recurrenceOnDay(task.recurrence, anchor, cell.key))
           put(cell.key, task);
       }
     }
