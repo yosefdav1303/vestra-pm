@@ -1546,4 +1546,22 @@ export const ID: Record<string, string> = {
   "Pasted image": "Gambar tempel",
   "Please read the attached file.": "Tolong baca file terlampir.",
   "Open document": "Buka dokumen",
+  "Design the UI/UX wireframe": "Desain wireframe UI/UX",
+  "The model did not return a UI/UX design. Try again or pick another model.":
+    "Model tidak mengembalikan desain UI/UX. Coba lagi atau pilih model lain.",
+  "UI/UX design is ready and opened in Canvas.":
+    "Desain UI/UX sudah jadi dan dibuka di Canvas.",
+  "The design is ready, but it could not be opened in Canvas.":
+    "Desain sudah jadi, tetapi tidak bisa dibuka di Canvas.",
+  "UI/UX design": "Desain UI/UX",
+  "{0} anti-slop skills installed": "{0} skill anti-slop terpasang",
+  "Assistant skills": "Skill AI Assistant",
+  "Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository.":
+    "Pasang paket SKILL.md dari GitHub. Vestra hanya membacanya sebagai instruksi dan tidak pernah menjalankan script dari repository.",
+  "GitHub repository": "Repository GitHub",
+  "Example: owner/repo or a GitHub repository URL.":
+    "Contoh: owner/repo atau URL repository GitHub.",
+  "{0} skills installed": "{0} skill terpasang",
+  "Install skills": "Pasang skill",
+  "Remove skill {0}": "Hapus skill {0}",
 };

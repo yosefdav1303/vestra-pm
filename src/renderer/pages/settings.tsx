@@ -38,6 +38,12 @@ import {
   useSaveProviderSettings,
 } from "@/renderer/hooks/use-settings";
 import { useWorkspace } from "@/renderer/hooks/use-workspace";
+import {
+  installGithubSkills,
+  readCustomSkills,
+  removeCustomSkill,
+  type Skill,
+} from "@/renderer/lib/assistant-skills";
 import { importMarkdown } from "@/renderer/lib/blocks";
 import { printDocument } from "@/renderer/lib/document-html";
 import { formatRelative, formatSize } from "@/renderer/lib/format";
@@ -288,6 +294,10 @@ export function SettingsPage() {
     model: providerPresets.openai.model,
     url: providerPresets.openai.url,
   });
+  const [skillRepo, setSkillRepo] = useState("");
+  const [assistantSkills, setAssistantSkills] = useState<Skill[]>(() =>
+    readCustomSkills(),
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [integrity, setIntegrity] = useState<string>("");
   const [section, setSection] = useState<Section>("appearance");
@@ -307,6 +317,22 @@ export function SettingsPage() {
       .catch(() => undefined);
   }, []);
   const [autoUpdate, setAutoUpdateState] = useState(autoUpdateEnabled);
+
+  const installSkills = async () => {
+    const repo = skillRepo.trim();
+    if (!repo) return;
+    setBusy("skills");
+    try {
+      const installed = await installGithubSkills(repo);
+      setAssistantSkills(readCustomSkills());
+      setSkillRepo("");
+      toast.success(t("{0} skills installed", installed.length));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const mounted = useRef(true);
   useEffect(() => {
@@ -1627,6 +1653,60 @@ export function SettingsPage() {
                   {save.isPending ? t("Saving…") : t("Save provider")}
                 </button>
               </div>
+
+              <h2 className="h2" style={{ margin: "24px 0 2px" }}>
+                {t("Assistant skills")}
+              </h2>
+              <p className="mut" style={{ margin: "0 0 10px" }}>
+                {t(
+                  "Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository.",
+                )}
+              </p>
+              <SetRow
+                title={t("GitHub repository")}
+                note={t("Example: owner/repo or a GitHub repository URL.")}
+              >
+                <input
+                  className="set-inp"
+                  aria-label={t("GitHub repository")}
+                  value={skillRepo}
+                  onChange={(event) => setSkillRepo(event.target.value)}
+                  placeholder="miqdadbadjuber/anti-slop"
+                />
+              </SetRow>
+              <div className="row" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="btn sm p"
+                  disabled={busy === "skills" || !skillRepo.trim()}
+                  onClick={() => void installSkills()}
+                >
+                  {busy === "skills" ? t("Installing…") : t("Install skills")}
+                </button>
+              </div>
+              {assistantSkills.length > 0 ? (
+                <div
+                  className="row"
+                  style={{ flexWrap: "wrap", marginTop: 10 }}
+                >
+                  {assistantSkills.map((skill) => (
+                    <span key={skill.id} className="chip sq">
+                      /{skill.names[0]}
+                      <button
+                        type="button"
+                        className="ib"
+                        aria-label={t("Remove skill {0}", skill.title)}
+                        onClick={() => {
+                          removeCustomSkill(skill.id);
+                          setAssistantSkills(readCustomSkills());
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </>
           ) : null}
 

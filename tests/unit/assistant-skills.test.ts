@@ -15,7 +15,7 @@ describe("assistant skills", () => {
   });
 
   it("matches English and Indonesian names", () => {
-    expect(matchSkills("").length).toBe(4);
+    expect(matchSkills("").length).toBe(5);
     expect(matchSkills("dok").map((skill) => skill.id)).toEqual(["document"]);
     expect(matchSkills("ring").map((skill) => skill.id)).toEqual(["summarize"]);
     expect(matchSkills("zzz")).toEqual([]);
@@ -54,6 +54,52 @@ describe("assistant skills", () => {
       title: "permintaan",
       body: "Tanpa judul",
     });
+  });
+});
+
+describe("design skill", () => {
+  it("detects UI/UX design requests and parses canvas elements", async () => {
+    const { detectSkill, skillTask } = await import(
+      "@/renderer/lib/assistant-skills"
+    );
+    const { parseUiDesign } = await import("@/renderer/lib/ui-design");
+    expect(detectSkill("buatkan desain UI dashboard penjualan")?.skill).toBe(
+      "design",
+    );
+    expect(detectSkill("/design landing page")?.skill).toBe("design");
+    expect(skillTask("design", "x", []).system).toContain("wireframes");
+    const design = parseUiDesign(
+      '{"title":"Dashboard","viewport":"desktop","elements":[{"kind":"frame","x":0,"y":0,"w":1440,"h":900,"label":"Dashboard"},{"kind":"button","x":40,"y":80,"w":140,"h":44,"label":"Create report","color":"blue"}]}',
+      "fallback",
+    );
+    expect(design?.title).toBe("Dashboard");
+    expect(design?.elements).toHaveLength(2);
+    expect(design?.elements[1].kind).toBe("button");
+  });
+});
+
+describe("custom skills", () => {
+  it("detects and prompts user-installed skills", async () => {
+    const { detectSkill, skillTask } = await import(
+      "@/renderer/lib/assistant-skills"
+    );
+    const skills = [
+      {
+        id: "antislop",
+        names: ["antislop"],
+        title: "antislop",
+        hint: "filter",
+        example: "review UI",
+        prompt: "Avoid generic design patterns.",
+      },
+    ];
+    expect(detectSkill("/antislop audit dashboard", skills)).toEqual({
+      skill: "antislop",
+      rest: "audit dashboard",
+    });
+    const task = skillTask("antislop", "audit", [], "", skills);
+    expect(task.system).toContain("Avoid generic design patterns");
+    expect(task.system).toContain("never execute code");
   });
 });
 

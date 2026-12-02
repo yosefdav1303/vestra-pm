@@ -17,6 +17,7 @@ mod ai_acp;
 mod ai_usage;
 mod autostart;
 mod docx;
+mod github_skills;
 mod integrations;
 mod system;
 mod updater;
@@ -4706,6 +4707,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         integrations::media_control,
         integrations::web_search,
         integrations::github_search,
+        github_skills::download_github_skill_files,
         integrations::open_external,
         autostart::get_autostart,
         autostart::set_autostart,

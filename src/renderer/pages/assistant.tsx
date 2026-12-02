@@ -53,10 +53,14 @@ import {
   wantsWebSearch,
 } from "@/renderer/lib/assistant";
 import {
+  ASSISTANT_SKILLS_EVENT,
+  allAssistantSkills,
   detectSkill,
   type GeneratedDocument,
+  installGithubSkills,
   matchSkills,
   SKILLS,
+  type Skill,
   skillTask,
   slashQuery,
   splitDocument,
@@ -102,6 +106,7 @@ import {
   parseQuickAddTask,
   type QuickAddTask,
 } from "@/renderer/lib/task-quick-add";
+import { parseUiDesign, type UiDesign } from "@/renderer/lib/ui-design";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -123,6 +128,7 @@ type Message = {
   /** Dokumen hasil skill; diedit di panel kanan dan disimpan bersama chat. */
   doc?: GeneratedDocument;
   diagram?: Diagram;
+  design?: UiDesign;
   /** Model, token, dan lama jawab, bila penyedia melaporkannya. */
   meta?: AiAnswerMeta;
   /** Perubahan workspace yang harus disetujui user sebelum dieksekusi. */
@@ -608,6 +614,30 @@ export function AssistantPage() {
       })
       .catch(() => undefined);
   }, [apiKey, setApiKey]);
+  const [availableSkills, setAvailableSkills] = useState<Skill[]>(() =>
+    allAssistantSkills(),
+  );
+  useEffect(() => {
+    const reload = () => setAvailableSkills(allAssistantSkills());
+    window.addEventListener(ASSISTANT_SKILLS_EVENT, reload);
+    return () => window.removeEventListener(ASSISTANT_SKILLS_EVENT, reload);
+  }, []);
+
+  // anti-slop adalah skill default: pasang sekali dari GitHub di latar belakang.
+  // Kegagalan jaringan tidak mengganggu Assistant dan dicoba lagi di sesi berikutnya.
+  useEffect(() => {
+    if (availableSkills.some((skill) => skill.id === "antislop")) return;
+    if (sessionStorage.getItem("vestra.antislop.install-attempted")) return;
+    sessionStorage.setItem("vestra.antislop.install-attempted", "1");
+    installGithubSkills("miqdadbadjuber/anti-slop")
+      .then((installed) => {
+        setAvailableSkills(allAssistantSkills());
+        if (installed.length)
+          toast.success(t("{0} anti-slop skills installed", installed.length));
+      })
+      .catch(() => undefined);
+  }, [availableSkills]);
+
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
   const [reasoning, setReasoningState] = useState<ReasoningEffort>(() => {
@@ -736,6 +766,46 @@ export function AssistantPage() {
         color: "amber",
         fromId,
         toId,
+        canvasId: canvas.id,
+      });
+    }
+    localStorage.setItem("vestra.canvas.active", String(canvas.id));
+    await queryClient.refetchQueries({ queryKey: queryKeys.canvas });
+    navigate("/canvas");
+  };
+
+  const openDesignInCanvas = async (design: UiDesign) => {
+    const canvas = await createCanvas(design.title || t("UI/UX design"));
+    const ordered = [...design.elements].sort((a, b) => {
+      if (a.kind === b.kind) return a.y - b.y;
+      return a.kind === "frame" ? -1 : b.kind === "frame" ? 1 : a.y - b.y;
+    });
+    for (const element of ordered.slice(0, 80)) {
+      const label =
+        element.kind === "frame" || element.kind === "text"
+          ? element.label
+          : element.label || element.kind;
+      await createCanvasItem({
+        kind:
+          element.kind === "frame"
+            ? "frame"
+            : element.kind === "text"
+              ? "text"
+              : "shape",
+        x: element.x,
+        y: element.y,
+        w: element.w,
+        h: element.h,
+        text:
+          element.kind === "frame" || element.kind === "text"
+            ? label
+            : `rect\n${label}`,
+        color:
+          element.kind === "button"
+            ? "blue"
+            : element.color === "zinc"
+              ? "slate"
+              : element.color,
         canvasId: canvas.id,
       });
     }
@@ -988,7 +1058,7 @@ export function AssistantPage() {
         return;
       }
 
-      const detected = detectSkill(sentText);
+      const detected = detectSkill(sentText, availableSkills);
       const skill = detected
         ? SKILLS.find((item) => item.id === detected.skill)
         : undefined;
@@ -1020,9 +1090,11 @@ export function AssistantPage() {
         ...(useWebSearch ? [t("Search the web")] : []),
         skill?.id === "diagram"
           ? t("Design the diagram")
-          : skill?.id === "document"
-            ? t("Draft the document")
-            : t("Write the answer"),
+          : skill?.id === "design"
+            ? t("Design the UI/UX wireframe")
+            : skill?.id === "document"
+              ? t("Draft the document")
+              : t("Write the answer"),
       ];
       const paintPlan = (active: number, done = false) =>
         setPlan(
@@ -1052,6 +1124,7 @@ export function AssistantPage() {
               : detected.rest,
             hits,
             history,
+            availableSkills,
           )
         : undefined;
       const task =
@@ -1067,6 +1140,7 @@ export function AssistantPage() {
       const streamAnswer =
         choice?.via === "subscription" &&
         detected?.skill !== "diagram" &&
+        detected?.skill !== "design" &&
         detected?.skill !== "document"
           ? beginStreamingAnswer()
           : undefined;
@@ -1105,10 +1179,18 @@ export function AssistantPage() {
         detected?.skill === "diagram"
           ? (parseDiagram(answer, detected.rest) ?? undefined)
           : undefined;
+      const design =
+        detected?.skill === "design"
+          ? (parseUiDesign(answer, detected.rest) ?? undefined)
+          : undefined;
       const text =
         detected?.skill === "diagram" && !diagram
           ? `${t("The model did not return a diagram. Try again or pick another model.")}\n\n${answer}`
-          : answer;
+          : detected?.skill === "design" && !design
+            ? `${t("The model did not return a UI/UX design. Try again or pick another model.")}\n\n${answer}`
+            : detected?.skill === "design"
+              ? t("UI/UX design is ready and opened in Canvas.")
+              : answer;
       paintPlan(labels.length, true);
       const meta = (choice && takeAnswerMeta()) || undefined;
       const id = deliver({
@@ -1118,6 +1200,7 @@ export function AssistantPage() {
         webSources,
         doc,
         diagram,
+        design,
         meta,
       });
       if (choice?.via === "subscription")
@@ -1129,6 +1212,13 @@ export function AssistantPage() {
         void openDiagramInCanvas(diagram).catch(() => {
           toast.error(
             t("The diagram is ready, but it could not be opened in Canvas."),
+          );
+        });
+      }
+      if (id !== null && design) {
+        void openDesignInCanvas(design).catch(() => {
+          toast.error(
+            t("The design is ready, but it could not be opened in Canvas."),
           );
         });
       }
@@ -1478,7 +1568,7 @@ export function AssistantPage() {
       ),
     );
   const query = slashQuery(question);
-  const skills = query === null ? [] : matchSkills(query);
+  const skills = query === null ? [] : matchSkills(query, availableSkills);
   const skillAt = Math.min(skillIndex, Math.max(0, skills.length - 1));
   const pickSkill = (name: string) => {
     setQuestion(`/${name} `);
