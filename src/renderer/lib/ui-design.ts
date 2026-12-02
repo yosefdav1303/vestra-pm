@@ -155,6 +155,33 @@ function resolveStructuralOverlaps(elements: UiElement[]) {
   }
 }
 
+function minimumHeight(
+  kind: UiElementKind,
+  detail: string | undefined,
+  items: string[] | undefined,
+): number {
+  const rows = items?.length ?? 0;
+  if (kind === "sidebar") return Math.max(120, 54 + rows * 31);
+  if (kind === "nav") return 46;
+  if (kind === "hero") return detail ? 118 : 76;
+  if (kind === "header" || kind === "heading") return detail ? 82 : 42;
+  if (kind === "text") return detail ? 58 : 28;
+  if (kind === "button") return 40;
+  if (kind === "input") return 42;
+  if (kind === "card") return Math.max(72, 52 + rows * 25);
+  if (kind === "image") return 96;
+  if (kind === "chart") return 140;
+  if (kind === "table") return Math.max(92, 52 + rows * 30);
+  if (kind === "avatar") return 32;
+  if (kind === "badge") return 24;
+  if (kind === "metric") return 78;
+  if (kind === "list") return Math.max(64, 52 + rows * 28);
+  if (kind === "progress") return 48;
+  if (kind === "tabs") return 42;
+  if (kind === "divider") return 8;
+  return 48;
+}
+
 function shellKind(kind: UiElementKind): boolean {
   return kind === "frame" || kind === "browser" || kind === "phone";
 }
@@ -188,21 +215,27 @@ export function parseUiDesign(
   const viewportRaw = (parsed.data.viewport ?? "").toLowerCase();
   const elements: UiElement[] = parsed.data.elements
     .slice(0, 80)
-    .map((item) => ({
-      kind: kindOf(item.kind ?? item.type),
-      x: dimension(item.x, 0),
-      y: dimension(item.y, 0),
-      w: dimension(item.w, 120),
-      h: dimension(item.h, 48),
-      label: (item.label ?? item.text ?? "").trim().slice(0, 180),
-      detail: item.detail?.trim().slice(0, 260) || undefined,
-      items: item.items
+    .map((item) => {
+      const kind = kindOf(item.kind ?? item.type);
+      const label = (item.label ?? item.text ?? "").trim().slice(0, 180);
+      const detail = item.detail?.trim().slice(0, 260) || undefined;
+      const items = item.items
         ?.map((entry) => entry.trim().slice(0, 90))
         .filter(Boolean)
-        .slice(0, 8),
-      variant: item.variant?.trim().slice(0, 40) || undefined,
-      color: item.color?.trim() || "zinc",
-    }))
+        .slice(0, 8);
+      return {
+        kind,
+        x: dimension(item.x, 0),
+        y: dimension(item.y, 0),
+        w: dimension(item.w, 120),
+        h: Math.max(dimension(item.h, 48), minimumHeight(kind, detail, items)),
+        label,
+        detail,
+        items,
+        variant: item.variant?.trim().slice(0, 40) || undefined,
+        color: item.color?.trim() || "zinc",
+      };
+    })
     .filter(
       (item) =>
         shellKind(item.kind) ||

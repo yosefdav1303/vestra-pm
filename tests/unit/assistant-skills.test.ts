@@ -89,6 +89,16 @@ describe("design skill", () => {
     expect(design?.elements[0].kind).toBe("frame");
   });
 
+  it("expands content components enough for their rows", async () => {
+    const { parseUiDesign } = await import("@/renderer/lib/ui-design");
+    const design = parseUiDesign(
+      '{"title":"Mobile","viewport":"mobile","elements":[{"kind":"phone","x":0,"y":0,"w":390,"h":844,"label":"POS"},{"kind":"list","x":20,"y":700,"w":350,"h":106,"label":"Transactions","items":["one","two","three"]}]}',
+      "fallback",
+    );
+    const list = design?.elements.find((item) => item.kind === "list");
+    expect(list?.h).toBeGreaterThanOrEqual(136);
+  });
+
   it("separates structural components that overlap", async () => {
     const { parseUiDesign } = await import("@/renderer/lib/ui-design");
     const design = parseUiDesign(
