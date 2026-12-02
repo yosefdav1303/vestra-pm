@@ -1486,6 +1486,8 @@ export const ID: Record<string, string> = {
   "Saved in Notes · Inbox": "Tersimpan di Notes · Inbox",
   "Unsaved draft": "Draft yang belum tersimpan",
   "unknown time": "waktu tidak diketahui",
+  "Resolved deadline": "Deadline hasil parse",
+  Recurrence: "Pengulangan",
   "Queued {0} at {1}": "{0} dalam antrean pada {1}",
   "Recovered Capture items": "Item Capture yang dipulihkan",
   "The Capture menu was removed. These unsaved items were recovered automatically.":

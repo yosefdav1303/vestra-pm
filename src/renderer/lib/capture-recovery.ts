@@ -9,6 +9,11 @@ type LegacyQueuedCapture = {
   mode?: unknown;
   text?: unknown;
   at?: unknown;
+  parsedTask?: {
+    dueDate?: unknown;
+    priority?: unknown;
+    recurrence?: unknown;
+  };
 };
 
 function readLegacyQueue(): LegacyQueuedCapture[] {
@@ -50,7 +55,30 @@ async function recoverNow() {
       typeof item.at === "number"
         ? new Date(item.at).toLocaleString()
         : t("unknown time");
-    sections.push(`## ${t("Queued {0} at {1}", mode, when)}\n\n${text}`);
+    const details: string[] = [];
+    const dueDate = item.parsedTask?.dueDate;
+    if (typeof dueDate === "number" && Number.isFinite(dueDate)) {
+      details.push(
+        `${t("Resolved deadline")}: ${new Date(dueDate * 1000).toLocaleString()}`,
+      );
+    }
+    if (
+      typeof item.parsedTask?.recurrence === "string" &&
+      item.parsedTask.recurrence
+    ) {
+      details.push(`${t("Recurrence")}: ${item.parsedTask.recurrence}`);
+    }
+    if (
+      typeof item.parsedTask?.priority === "string" &&
+      item.parsedTask.priority &&
+      item.parsedTask.priority !== "medium"
+    ) {
+      details.push(`${t("Priority")}: ${item.parsedTask.priority}`);
+    }
+    const detailBlock = details.length ? `${details.join("\n")}\n\n` : "";
+    sections.push(
+      `## ${t("Queued {0} at {1}", mode, when)}\n\n${detailBlock}${text}`,
+    );
   }
 
   if (sections.length > 0) {
