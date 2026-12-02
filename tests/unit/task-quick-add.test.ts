@@ -51,6 +51,24 @@ describe("parseQuickAddTask", () => {
     expect(parsed.dueDate).toBeNull();
   });
 
+  it("ignores sentence-ending punctuation after explicit times", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Send report at 3pm.", now);
+    expect(parsed.title).toBe("Send report");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(15);
+  });
+
+  it("removes the exact dotted time occurrence instead of a matching version", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Deploy version 2.15.0 tomorrow 2.15",
+      now,
+    );
+    expect(parsed.title).toBe("Deploy version 2.15.0");
+    const due = new Date((parsed.dueDate ?? 0) * 1000);
+    expect(due.getHours()).toBe(2);
+    expect(due.getMinutes()).toBe(15);
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();

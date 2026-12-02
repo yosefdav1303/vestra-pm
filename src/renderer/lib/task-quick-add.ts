@@ -120,9 +120,18 @@ export function parseQuickAddTask(
     const after = title[match.index + match[0].length] ?? "";
     // Angka polos seperti "task 2" bukan jam; harus ada titik dua, at/jam,
     // atau penanda am/pm/pagi/sore/malam. Angka di dalam versi seperti
-    // 2.15.0 juga bukan jam walau memakai titik.
-    const partOfVersion = before === "." || after === ".";
-    if (!partOfVersion && (minuteText || prefix || markerText)) {
+    // 2.15.0 juga bukan jam. Titik di akhir kalimat ("3pm.") adalah
+    // punctuation, bukan lanjutan versi, karena tidak diikuti digit.
+    const afterVersionDot =
+      after === "." &&
+      /^\d/.test(title.slice(match.index + match[0].length + 1));
+    const beforeVersionDot =
+      before === "." && /\d/.test(title[match.index - 2] ?? "");
+    if (
+      !afterVersionDot &&
+      !beforeVersionDot &&
+      (minuteText || prefix || markerText)
+    ) {
       timeMatch = match;
       break;
     }
@@ -148,12 +157,19 @@ export function parseQuickAddTask(
         date.setHours(hour, minute, 0, 0);
         dueDate = Math.floor(date.getTime() / 1000);
       }
-      title = title.replace(timeMatch[0], " ").replace(/\s+/g, " ").trim();
+      // Hapus tepat occurrence yang dipilih. String.replace biasa menghapus
+      // kemunculan pertama, sehingga "2.15" di akhir bisa salah memotong
+      // versi "2.15.0" di awal kalimat.
+      title = `${title.slice(0, timeMatch.index)} ${title.slice(
+        timeMatch.index + timeMatch[0].length,
+      )}`
+        .replace(/\s+/g, " ")
+        .trim();
     }
   }
 
   return {
-    title: title.replace(/^[\s:;,-]+|[\s:;,-]+$/g, ""),
+    title: title.replace(/^[\s:;,.-]+|[\s:;,.-]+$/g, ""),
     dueDate,
     priority,
     recurrence,
