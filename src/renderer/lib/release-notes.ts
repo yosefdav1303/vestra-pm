@@ -29,9 +29,14 @@ export function parseReleaseNotes(markdown: string): ReleaseNoteSection[] {
     return current;
   };
 
+  let fenced = false;
   for (const raw of markdown.split(/\r?\n/)) {
     const line = raw.trim();
-    if (!line || /^```/.test(line) || /^---+$/.test(line)) continue;
+    if (/^```/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced || !line || /^---+$/.test(line)) continue;
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     if (heading) {
       current = { title: inlineText(heading[2]) || "Highlights", items: [] };

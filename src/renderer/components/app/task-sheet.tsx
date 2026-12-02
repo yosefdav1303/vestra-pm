@@ -374,7 +374,8 @@ export function TaskSheet({
       <div className="absolute inset-0" onClick={onClose} />
       <aside
         ref={asideRef}
-        className="relative flex max-h-full w-full max-w-[1080px] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+        className="relative flex max-h-full flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+        style={{ width: "min(1080px, 100%)" }}
       >
         {/* Sentinel awal: Shift+Tab dari elemen pertama mendarat di sini lalu dilempar ke elemen terakhir. */}
         <button
