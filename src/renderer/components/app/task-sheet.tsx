@@ -70,12 +70,26 @@ function unixToDateInput(value: number | null): string {
   return `${year}-${month}-${day}`;
 }
 
-function dateInputToUnix(value: string): number | null {
+function dateInputToUnix(
+  value: string,
+  preserveTimeFrom: number | null = null,
+): number | null {
   if (!value) return null;
   const date = new Date(`${value}T12:00:00`);
-  return Number.isNaN(date.getTime())
-    ? null
-    : Math.floor(date.getTime() / 1000);
+  if (Number.isNaN(date.getTime())) return null;
+  if (
+    preserveTimeFrom !== null &&
+    unixToDateInput(preserveTimeFrom) === value
+  ) {
+    const original = new Date(preserveTimeFrom * 1000);
+    date.setHours(
+      original.getHours(),
+      original.getMinutes(),
+      original.getSeconds(),
+      0,
+    );
+  }
+  return Math.floor(date.getTime() / 1000);
 }
 
 interface Draft {
@@ -175,8 +189,8 @@ export function TaskSheet({
           requirement: next.requirement,
           projectId: next.projectId === "none" ? null : Number(next.projectId),
           sprintId: next.sprintId === "none" ? null : Number(next.sprintId),
-          dueDate: dateInputToUnix(next.due),
-          startDate: dateInputToUnix(next.start),
+          dueDate: dateInputToUnix(next.due, taskRef.current.dueDate),
+          startDate: dateInputToUnix(next.start, taskRef.current.startDate),
         },
       },
       {
