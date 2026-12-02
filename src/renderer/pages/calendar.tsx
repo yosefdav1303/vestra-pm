@@ -293,12 +293,12 @@ export function CalendarPage() {
     putReminder(dayKey(Math.floor(reminder.at / 1000)), reminder);
     if (!reminder.recurrence || cells.length === 0) continue;
     const end = cells[cells.length - 1].unix + DAY_SECS;
+    const anchorAt = reminder.anchorAt ?? reminder.at;
     let occurrence = reminder.at / 1000;
     // Proyeksikan hanya sampai akhir grid bulan yang sedang tampil.
     for (let guard = 0; guard < 500; guard += 1) {
       occurrence =
-        nextReminderAt(reminder.at, reminder.recurrence, occurrence * 1000) /
-        1000;
+        nextReminderAt(anchorAt, reminder.recurrence, occurrence * 1000) / 1000;
       if (occurrence > end) break;
       putReminder(dayKey(Math.floor(occurrence)), reminder, occurrence * 1000);
     }
@@ -385,6 +385,7 @@ export function CalendarPage() {
             id: Date.now(),
             text: recurring.text || text,
             at,
+            anchorAt: at,
             ...(recurring.recurrence
               ? { recurrence: recurring.recurrence }
               : {}),

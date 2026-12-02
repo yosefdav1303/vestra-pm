@@ -1936,7 +1936,11 @@ function NotchApp() {
                               saveReminders(
                                 reminders.map((item) =>
                                   item.id === reminder.id
-                                    ? { ...item, at: Date.now() + SNOOZE_MS }
+                                    ? {
+                                        ...item,
+                                        at: Date.now() + SNOOZE_MS,
+                                        anchorAt: item.anchorAt ?? item.at,
+                                      }
                                     : item,
                                 ),
                               )
@@ -1958,10 +1962,13 @@ function NotchApp() {
                                       ? {
                                           ...item,
                                           at: nextReminderAt(
-                                            item.at ?? Date.now(),
+                                            item.anchorAt ??
+                                              item.at ??
+                                              Date.now(),
                                             item.recurrence,
                                             Date.now(),
                                           ),
+                                          anchorAt: item.anchorAt ?? item.at,
                                         }
                                       : item,
                                   )

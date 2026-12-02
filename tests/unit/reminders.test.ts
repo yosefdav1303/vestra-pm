@@ -26,6 +26,20 @@ describe("reminders", () => {
     expect(new Date(next).getHours()).toBe(9);
   });
 
+  it("keeps the original month day after short months", () => {
+    const jan31 = new Date(2026, 0, 31, 9, 0).getTime();
+    const feb28 = new Date(2026, 1, 28, 10, 0).getTime();
+    const march = nextReminderAt(jan31, "monthly", feb28);
+    expect(new Date(march).getMonth()).toBe(2);
+    expect(new Date(march).getDate()).toBe(31);
+  });
+
+  it("moves weekday reminders off weekends", () => {
+    const saturday = new Date(2026, 11, 5, 10, 0).getTime();
+    const reminder = parseReminder("09.00 stand-up tiap hari kerja", saturday);
+    expect(new Date(reminder.at ?? 0).getDay()).toBe(1);
+  });
+
   it("keeps reminders without a time untimed", () => {
     expect(parseReminder("buy 2 cables", now)).toEqual({
       text: "buy 2 cables",

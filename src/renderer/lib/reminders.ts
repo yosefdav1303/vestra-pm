@@ -9,6 +9,8 @@ export type Reminder = {
   text: string;
   at?: number;
   recurrence?: ReminderRecurrence;
+  /** Waktu seri asli; `at` bisa berubah karena snooze/complete. */
+  anchorAt?: number;
 };
 
 export const SNOOZE_MS = 10 * 60_000;
@@ -52,17 +54,37 @@ export function nextReminderAt(
 ): number {
   if (!recurrence) return at;
   const next = new Date(at);
-  let guard = 0;
-  do {
-    if (recurrence === "daily") next.setDate(next.getDate() + 1);
-    else if (recurrence === "weekdays") {
+  if (recurrence === "monthly") {
+    const anchor = new Date(at);
+    const fromDate = new Date(from);
+    let months = Math.max(
+      1,
+      (fromDate.getFullYear() - anchor.getFullYear()) * 12 +
+        (fromDate.getMonth() - anchor.getMonth()),
+    );
+    let candidate = new Date(anchor);
+    addMonthsClamped(candidate, months);
+    while (candidate.getTime() <= from) {
+      months += 1;
+      candidate = new Date(anchor);
+      addMonthsClamped(candidate, months);
+    }
+    return candidate.getTime();
+  }
+
+  const msPerDay = 86_400_000;
+  const jump = Math.max(1, Math.floor((from - next.getTime()) / msPerDay) + 1);
+  if (recurrence === "daily") {
+    next.setDate(next.getDate() + jump);
+    while (next.getTime() <= from) next.setDate(next.getDate() + 1);
+  } else if (recurrence === "weekdays") {
+    next.setDate(next.getDate() + jump);
+    while (next.getTime() <= from || next.getDay() === 0 || next.getDay() === 6)
       next.setDate(next.getDate() + 1);
-      while (next.getDay() === 0 || next.getDay() === 6)
-        next.setDate(next.getDate() + 1);
-    } else if (recurrence === "weekly") next.setDate(next.getDate() + 7);
-    else addMonthsClamped(next, 1);
-    guard += 1;
-  } while (next.getTime() <= from && guard < 500);
+  } else if (recurrence === "weekly") {
+    next.setDate(next.getDate() + jump * 7);
+    while (next.getTime() <= from) next.setDate(next.getDate() + 7);
+  }
   return next.getTime();
 }
 
@@ -90,10 +112,14 @@ export function parseReminder(
   const at = new Date(now);
   at.setHours(Number(match[1]), Number(match[2]), 0, 0);
   if (at.getTime() <= now) at.setDate(at.getDate() + 1);
+  if (recurring.recurrence === "weekdays") {
+    while (at.getDay() === 0 || at.getDay() === 6) at.setDate(at.getDate() + 1);
+  }
   return {
     text: text || recurring.text || input.trim(),
     at: at.getTime(),
     ...(recurring.recurrence ? { recurrence: recurring.recurrence } : {}),
+    anchorAt: at.getTime(),
   };
 }
 
