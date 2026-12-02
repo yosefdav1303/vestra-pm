@@ -29,14 +29,16 @@ export function parseReleaseNotes(markdown: string): ReleaseNoteSection[] {
     return current;
   };
 
-  let fenced = false;
+  let fenceLength = 0;
   for (const raw of markdown.split(/\r?\n/)) {
     const line = raw.trim();
-    if (/^```/.test(line)) {
-      fenced = !fenced;
+    const fence = /^(```+)/.exec(line);
+    if (fence) {
+      if (fenceLength === 0) fenceLength = fence[1].length;
+      else if (fence[1].length >= fenceLength) fenceLength = 0;
       continue;
     }
-    if (fenced || !line || /^---+$/.test(line)) continue;
+    if (fenceLength > 0 || !line || /^---+$/.test(line)) continue;
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     if (heading) {
       current = { title: inlineText(heading[2]) || "Highlights", items: [] };

@@ -199,4 +199,9 @@ it("release notes markdown diubah menjadi bagian informatif", async () => {
       items: ["ClickUp-style task detail", "Release page"],
     },
   ]);
+  expect(
+    parseReleaseNotes(
+      "## Notes\n````\n```\ncode\n```\nhidden\n````\n- visible after fence",
+    ),
+  ).toEqual([{ title: "Notes", items: ["visible after fence"] }]);
 });
