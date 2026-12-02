@@ -86,6 +86,8 @@ const DESIGN_STRONG =
   /\b(desain(kan)?|design)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|dashboard|screen|layar|mobile app|web app)\b/i;
 const DESIGN_CREATE =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual)\b/i;
+const DESIGN_SCREEN_CREATE =
+  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(screen|layar|dashboard|mobile app|web app)\b/i;
 
 const DIAGRAM_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram(nya)?|flow ?chart|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
@@ -108,8 +110,10 @@ export function detectSkill(
     return { skill: "diagram", rest: text.trim() };
   if (DESIGN_STRONG.test(text) || DESIGN_CREATE.test(text))
     return { skill: "design", rest: text.trim() };
-  return DOCUMENT_REQUEST.test(text)
-    ? { skill: "document", rest: text.trim() }
+  if (DOCUMENT_REQUEST.test(text))
+    return { skill: "document", rest: text.trim() };
+  return DESIGN_SCREEN_CREATE.test(text)
+    ? { skill: "design", rest: text.trim() }
     : null;
 }
 
