@@ -1,9 +1,9 @@
 import {
   Bell,
-  Check,
   FileText,
   ListChecks,
   SendHorizonal,
+  Trash2,
   Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -12,16 +12,13 @@ import { toast } from "sonner";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { PRIORITY_CHIP } from "@/renderer/components/app/v2";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
-import {
-  useCreateTask,
-  useSetTaskRecurrence,
-  useTasks,
-  useUpdateTask,
-} from "@/renderer/hooks/use-tasks";
+import { useCreateCaptureTask, useTasks } from "@/renderer/hooks/use-tasks";
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import { loadReminders, REMINDERS_KEY } from "@/renderer/lib/reminders";
-import { parseQuickAddTask } from "@/renderer/lib/task-quick-add";
-import { taskUpdateInput } from "@/renderer/lib/task-utils";
+import {
+  parseQuickAddTask,
+  type QuickAddTask,
+} from "@/renderer/lib/task-quick-add";
 import { cn } from "@/renderer/lib/utils";
 import { taskCode } from "./tasks";
 
@@ -31,6 +28,8 @@ type QueuedCapture = {
   mode: CaptureMode;
   text: string;
   at: number;
+  /** Hasil parse saat capture dibuat, supaya "tomorrow" tidak bergeser saat retry. */
+  parsedTask?: QuickAddTask;
 };
 
 const DRAFT_KEY = "vestra-capture-draft";
@@ -52,9 +51,7 @@ function writeQueue(items: QueuedCapture[]) {
 export function CapturePage() {
   const navigate = useNavigate();
   const tasks = useTasks();
-  const createTask = useCreateTask();
-  const updateTask = useUpdateTask();
-  const setRecurrence = useSetTaskRecurrence();
+  const createCaptureTask = useCreateCaptureTask();
   const createNote = useCreateNote();
   const [mode, setMode] = useState<CaptureMode>("task");
   const [text, setText] = useState(() => localStorage.getItem(DRAFT_KEY) ?? "");
@@ -88,30 +85,26 @@ export function CapturePage() {
       .slice(0, 5);
   }, [tasks.data]);
 
-  const saveTask = async (source: string) => {
-    const parsedTask = parseQuickAddTask(source);
-    const created = await createTask.mutateAsync({
+  const saveTask = async (
+    source: string,
+    parsedTask = parseQuickAddTask(source),
+  ) => {
+    // Satu command backend atomik: task, tanggal, dan recurrence ditulis dalam
+    // satu insert. Kalau aplikasi/interaksi terputus, retry outbox tidak
+    // membuat duplikat dari task yang sudah sempat ter-insert sebagian.
+    await createCaptureTask.mutateAsync({
       title: parsedTask.title || source.trim(),
-      description: "",
       priority: parsedTask.priority,
-      projectId: null,
-      sprintId: null,
+      dueDate: parsedTask.dueDate,
+      recurrence: parsedTask.recurrence,
     });
-    if (parsedTask.dueDate !== null) {
-      await updateTask.mutateAsync({
-        id: created.id,
-        input: taskUpdateInput(created, { dueDate: parsedTask.dueDate }),
-      });
-    }
-    if (parsedTask.recurrence) {
-      await setRecurrence.mutateAsync({
-        id: created.id,
-        recurrence: parsedTask.recurrence,
-      });
-    }
   };
 
-  const saveOne = async (captureMode: CaptureMode, source: string) => {
+  const saveOne = async (
+    captureMode: CaptureMode,
+    source: string,
+    parsedTask = parseQuickAddTask(source),
+  ) => {
     if (captureMode === "note") {
       const lines = source.trim().split("\n");
       await createNote.mutateAsync({
@@ -124,7 +117,7 @@ export function CapturePage() {
       return;
     }
     if (captureMode === "reminder") {
-      const parsedReminder = parseQuickAddTask(source);
+      const parsedReminder = parsedTask;
       if (parsedReminder.dueDate === null)
         throw new Error(t("Add a date or time for the reminder."));
       const next = [
@@ -141,7 +134,7 @@ export function CapturePage() {
       localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
       return;
     }
-    await saveTask(source);
+    await saveTask(source, parsedTask);
   };
 
   const save = async () => {
@@ -150,7 +143,18 @@ export function CapturePage() {
     // Simpan dulu di outbox lokal sebelum request dimulai. Kalau app ditutup
     // saat save offline menggantung, capture tetap bisa di-retry; saat save
     // sukses item ini dibuang lagi dari antrean.
-    const queued = { id: Date.now(), mode, text: source, at: Date.now() };
+    const parsedCapture = parseQuickAddTask(source);
+    if (mode === "reminder" && parsedCapture.dueDate === null) {
+      toast.error(t("Add a date or time for the reminder."));
+      return;
+    }
+    const queued = {
+      id: Date.now(),
+      mode,
+      text: source,
+      at: Date.now(),
+      parsedTask: parsedCapture,
+    };
     // Basis penulisan selalu storage terbaru: tab/jendela lain bisa menambah
     // capture selama halaman ini terbuka.
     const withPending = [queued, ...readQueue()];
@@ -181,6 +185,12 @@ export function CapturePage() {
     }
   };
 
+  const removeQueued = (id: number) => {
+    const next = readQueue().filter((item) => item.id !== id);
+    writeQueue(next);
+    setQueue(next);
+  };
+
   const flushQueue = async () => {
     const currentQueue = readQueue();
     setQueue(currentQueue);
@@ -189,7 +199,7 @@ export function CapturePage() {
     const failed: QueuedCapture[] = [];
     for (const item of [...currentQueue].reverse()) {
       try {
-        await saveOne(item.mode, item.text);
+        await saveOne(item.mode, item.text, item.parsedTask);
       } catch {
         failed.unshift(item);
       }
@@ -355,7 +365,15 @@ export function CapturePage() {
               <div key={item.id} className="capture-task">
                 <span className="chip sq">{item.mode}</span>
                 <span className="trunc grow">{item.text}</span>
-                <Check className="dim" />
+                <button
+                  type="button"
+                  className="ib"
+                  aria-label={t("Remove queued capture")}
+                  title={t("Remove queued capture")}
+                  onClick={() => removeQueued(item.id)}
+                >
+                  <Trash2 />
+                </button>
               </div>
             ))
           )}

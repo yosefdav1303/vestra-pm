@@ -5,6 +5,8 @@ import type { TaskStatus } from "@/renderer/lib/ipc/schemas";
 import {
   addTaskComment,
   archiveTask,
+  type CaptureTaskInput,
+  createCaptureTask,
   createSubtask,
   createTask,
   dismissTask,
@@ -48,6 +50,18 @@ export function useAddTaskComment() {
       queryClient.invalidateQueries({
         queryKey: queryKeys.taskComments(comment.taskId),
       });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useCreateCaptureTask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: CaptureTaskInput) => createCaptureTask(input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
     },
     onError: (error) => toast.error(error.message),
   });

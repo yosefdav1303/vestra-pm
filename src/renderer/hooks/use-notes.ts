@@ -14,6 +14,7 @@ import {
   restoreNote,
   restoreNoteVersion,
   setNoteMeta,
+  setNoteProject,
   updateNote,
 } from "@/renderer/lib/ipc/notes";
 import { queryKeys } from "@/renderer/lib/query/keys";
@@ -137,6 +138,19 @@ export function useSetNoteMeta() {
       parentId: number | null;
       favorite: boolean;
     }) => setNoteMeta(id, parentId, favorite),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.notes });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useSetNoteProject() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, projectId }: { id: number; projectId: number | null }) =>
+      setNoteProject(id, projectId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
     },

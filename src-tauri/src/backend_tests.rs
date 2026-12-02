@@ -1649,3 +1649,56 @@ fn komentar_task_manual_dan_aktivitas_status_berurutan() {
     );
     assert!(error.to_string().contains("needs text"));
 }
+
+#[test]
+fn capture_task_atomic_membawa_due_dan_recurrence() {
+    let harness = Harness::new();
+    let due = 1_800_000_000i64;
+    let task = harness.ok(
+        "create_capture_task",
+        json!({ "title": "Capture atomic", "priority": "high", "dueDate": due, "recurrence": "weekly" }),
+    );
+    assert_eq!(task["title"], json!("Capture atomic"));
+    assert_eq!(task["priority"], json!("high"));
+    assert_eq!(task["due_date"], json!(due));
+    assert_eq!(task["recurrence"], json!("weekly"));
+    assert_eq!(task["recurrence_anchor"], json!(due));
+
+    let error = harness.err(
+        "create_capture_task",
+        json!({ "title": "Bad recurrence", "priority": "medium", "dueDate": null, "recurrence": "yearly" }),
+    );
+    assert!(error.to_string().contains("Unsupported recurrence"));
+}
+
+#[test]
+fn project_note_bisa_diubah_dari_editor() {
+    let harness = Harness::new();
+    let project = harness.ok(
+        "create_project",
+        json!({ "name": "Core", "description": "" }),
+    );
+    let note = harness.ok(
+        "create_note",
+        json!({ "title": "Direct note", "folder": "Work", "tags": "", "body": "body", "parentId": null, "projectId": null }),
+    );
+    assert_eq!(note["project_id"], Value::Null);
+
+    let linked = harness.ok(
+        "set_note_project",
+        json!({ "noteId": note["id"], "projectId": project["id"] }),
+    );
+    assert_eq!(linked["project_id"], project["id"]);
+
+    let unlinked = harness.ok(
+        "set_note_project",
+        json!({ "noteId": note["id"], "projectId": null }),
+    );
+    assert_eq!(unlinked["project_id"], Value::Null);
+
+    let error = harness.err(
+        "set_note_project",
+        json!({ "noteId": note["id"], "projectId": 999_999 }),
+    );
+    assert!(error.to_string().contains("Project not found"));
+}

@@ -2954,6 +2954,37 @@ fn restore_note_version<R: Runtime>(
     get_note(&connection, note_id)
 }
 
+#[tauri::command]
+fn set_note_project<R: Runtime>(
+    app: AppHandle<R>,
+    note_id: i64,
+    project_id: Option<i64>,
+) -> Result<Note, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    if let Some(project_id) = project_id {
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+                params![project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            return Err("Project not found".to_string());
+        }
+    }
+    let changed = connection
+        .execute(
+            "UPDATE notes SET project_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![project_id, now_unix(), note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    get_note(&connection, note_id)
+}
+
 /// Ubah induk dan/atau status favorit tanpa menyentuh isi note.
 #[tauri::command]
 fn set_note_meta<R: Runtime>(
@@ -3303,6 +3334,36 @@ fn create_task<R: Runtime>(
         .execute(
             "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, 1, ?6, ?6)",
             params![title, description, priority, project_id, sprint_id, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
+    let id = connection.last_insert_rowid();
+    add_task_activity(&connection, id, "Task created")?;
+    get_task(&connection, id)
+}
+
+#[tauri::command]
+fn create_capture_task<R: Runtime>(
+    app: AppHandle<R>,
+    title: String,
+    priority: String,
+    due_date: Option<i64>,
+    recurrence: String,
+) -> Result<Task, String> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("A task needs a title".to_string());
+    }
+    let priority = match priority.trim() {
+        "low" | "medium" | "high" | "urgent" => priority.trim().to_string(),
+        _ => "medium".to_string(),
+    };
+    let recurrence = normalized_recurrence(&recurrence)?;
+    let updated_at = now_unix();
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'todo', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE ?4 END, 1, ?5, ?5, ?4)",
+            params![title, priority, recurrence, due_date, updated_at],
         )
         .map_err(|error| error.to_string())?;
     let id = connection.last_insert_rowid();
@@ -4556,6 +4617,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         delete_note,
         list_trashed_notes,
         set_note_meta,
+        set_note_project,
         restore_note,
         purge_note,
         set_sprint_dates,
@@ -4567,6 +4629,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         archive_project,
         list_tasks,
         create_task,
+        create_capture_task,
         create_subtask,
         list_task_comments,
         add_task_comment,

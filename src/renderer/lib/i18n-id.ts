@@ -1507,4 +1507,5 @@ export const ID: Record<string, string> = {
   "What's new in this version": "Yang baru di versi ini",
   "No detailed notes are available for this release.":
     "Belum ada catatan detail untuk rilis ini.",
+  "Remove queued capture": "Hapus capture dari antrean",
 };

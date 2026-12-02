@@ -21,6 +21,21 @@ export function listTasks(): Promise<Task[]> {
   return callParsed("list_tasks", (value) => tasksSchema.parse(value));
 }
 
+export type CaptureTaskInput = {
+  title: string;
+  priority: string;
+  dueDate: number | null;
+  recurrence: string;
+};
+
+export function createCaptureTask(input: CaptureTaskInput): Promise<Task> {
+  return callParsed(
+    "create_capture_task",
+    (value) => taskSchema.parse(value),
+    input,
+  );
+}
+
 export function createTask(input: TaskInput): Promise<Task> {
   return callParsed("create_task", (value) => taskSchema.parse(value), input);
 }
