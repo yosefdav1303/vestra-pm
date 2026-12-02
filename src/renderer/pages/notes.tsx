@@ -193,6 +193,7 @@ export function NotesPage() {
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const draftRef = useRef<Note | null>(null);
+  const creatingDraftRef = useRef(false);
   const dirtyRef = useRef<number | null>(null);
   const versionRef = useRef(0);
   const previousOpenRef = useRef(0);
@@ -252,6 +253,7 @@ export function NotesPage() {
     }
     if (latest) leaveNewRef.current(latest);
     previousOpenRef.current = 0;
+    creatingDraftRef.current = true;
     setDraftSeq((value) => value + 1);
     setDraft({
       ...blankNote(
@@ -268,6 +270,13 @@ export function NotesPage() {
 
   useEffect(() => {
     const current = draftRef.current;
+    // `?new=1` mengantre draft baru dalam render yang sama; state queued itu
+    // belum terlihat di draftRef sampai render berikutnya. Jangan biarkan efek
+    // sinkronisasi lama menimpanya dengan null.
+    if (creatingDraftRef.current) {
+      if (current?.id === 0) creatingDraftRef.current = false;
+      return;
+    }
     // Draft baru (id 0) tidak pernah ditimpa efek ini — navigasi React
     // Router dan refresh query bisa tiba dalam urutan apa pun, jadi pose
     // "sedang membuat" harus bertahan sampai disimpan atau diganti lewat
