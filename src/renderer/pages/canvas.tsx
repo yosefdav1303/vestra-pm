@@ -2099,7 +2099,8 @@ export function CanvasPage() {
                       ? 110
                       : item.kind === "task" ||
                           item.kind === "text" ||
-                          item.kind === "shape"
+                          item.kind === "shape" ||
+                          item.kind === "component"
                         ? 0
                         : 84,
                   ),
