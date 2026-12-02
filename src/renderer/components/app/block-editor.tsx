@@ -489,10 +489,15 @@ export function BlockEditor({
 
   const commit = (next: Block[]) => {
     const serialized = serializeBlocks(next);
-    if (serialized === serializeBlocks(committedRef.current)) return;
+    const previous = serializeBlocks(committedRef.current);
+    if (serialized === previous) return;
     committedRef.current = next;
     lastWrittenRef.current = serialized;
-    pastRef.current.push(value);
+    // Snapshot history harus berasal dari state editor yang benar-benar
+    // terakhir, bukan prop `value` yang bisa tertinggal satu render saat
+    // pengguna mengetik cepat. Kalau memakai prop basi, Ctrl+Z pertama bisa
+    // melompat terlalu jauh atau terlihat tidak berfungsi.
+    pastRef.current.push(previous);
     if (pastRef.current.length > 100) pastRef.current.shift();
     futureRef.current = [];
     onChange(serialized);
@@ -556,7 +561,7 @@ export function BlockEditor({
   const undo = () => {
     const previous = pastRef.current.pop();
     if (previous === undefined) return;
-    futureRef.current.push(value);
+    futureRef.current.push(serializeBlocks(committedRef.current));
     committedRef.current = normalizeBlocks(parseBlocks(previous));
     lastWrittenRef.current = previous;
     onChange(previous);
@@ -567,7 +572,7 @@ export function BlockEditor({
   const redo = () => {
     const nextValue = futureRef.current.pop();
     if (nextValue === undefined) return;
-    pastRef.current.push(value);
+    pastRef.current.push(serializeBlocks(committedRef.current));
     committedRef.current = normalizeBlocks(parseBlocks(nextValue));
     lastWrittenRef.current = nextValue;
     onChange(nextValue);

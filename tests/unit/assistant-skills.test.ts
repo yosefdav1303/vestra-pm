@@ -91,6 +91,7 @@ describe("diagram skill", () => {
     expect(detectSkill("buatkan diagram rencana proyek")?.skill).toBe(
       "diagram",
     );
+    expect(detectSkill("bro buatkan diagramnya")?.skill).toBe("diagram");
     expect(detectSkill("apa itu diagram?")).toBeNull();
     expect(skillTask("diagram", "x", []).system).toContain('"nodes"');
   });
