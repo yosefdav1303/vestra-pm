@@ -43,7 +43,7 @@ export const SKILLS: Skill[] = [
     id: "design",
     names: ["design", "desain"],
     title: "Design",
-    hint: "Create a UI/UX wireframe you can edit on Canvas",
+    hint: "Create a high-fidelity UI/UX mockup you can edit on Canvas",
     example: "a mobile banking dashboard",
   },
   {

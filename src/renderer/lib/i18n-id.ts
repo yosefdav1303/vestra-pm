@@ -1547,7 +1547,9 @@ export const ID: Record<string, string> = {
   "Pasted image": "Gambar tempel",
   "Please read the attached file.": "Tolong baca file terlampir.",
   "Open document": "Buka dokumen",
-  "Design the UI/UX wireframe": "Desain wireframe UI/UX",
+  "Design the UI/UX mockup": "Desain mockup UI/UX",
+  "Create a high-fidelity UI/UX mockup you can edit on Canvas":
+    "Buat mockup UI/UX high-fidelity yang bisa diedit di Canvas",
   "The model did not return a UI/UX design. Try again or pick another model.":
     "Model tidak mengembalikan desain UI/UX. Coba lagi atau pilih model lain.",
   "UI/UX design is ready and opened in Canvas.":

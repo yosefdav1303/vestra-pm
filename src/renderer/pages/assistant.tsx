@@ -1092,7 +1092,7 @@ export function AssistantPage() {
         skill?.id === "diagram"
           ? t("Design the diagram")
           : skill?.id === "design"
-            ? t("Design the UI/UX wireframe")
+            ? t("Design the UI/UX mockup")
             : skill?.id === "document"
               ? t("Draft the document")
               : t("Write the answer"),
