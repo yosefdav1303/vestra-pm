@@ -298,7 +298,7 @@ export function NotesPage() {
         current.id !== activeId
       ) {
         window.clearTimeout(timerRef.current);
-        void persistRef.current(current, versionRef.current);
+        leaveSaveRef.current(current, versionRef.current);
       }
       // Jangan timpa ketikan yang belum tersimpan saat daftar note me-refresh.
       if (dirtyRef.current === activeId && current?.id === activeId)
@@ -704,7 +704,12 @@ export function NotesPage() {
       toast.error(t("The note could not be saved, so it was not archived"));
       return;
     }
-    archiveNote.mutate(draft.id);
+    archiveNote.mutate(draft.id, {
+      onSuccess: () => {
+        setParams({});
+        setDraft(null);
+      },
+    });
   };
 
   const trashCurrent = async () => {

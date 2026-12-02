@@ -240,7 +240,7 @@ export function QuickAdd() {
                   onChange={(event) =>
                     setNote({ ...note, tags: event.target.value })
                   }
-                  placeholder="product, decision"
+                  placeholder="Product, decision"
                 />
               </div>
             </div>

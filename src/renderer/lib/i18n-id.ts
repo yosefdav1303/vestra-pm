@@ -1567,5 +1567,11 @@ export const ID: Record<string, string> = {
   "{0} skills installed": "{0} skill terpasang",
   "Install skills": "Pasang skill",
   "Remove skill {0}": "Hapus skill {0}",
+  "Previous week": "Minggu sebelumnya",
+  "Next week": "Minggu berikutnya",
+  "Finish or pause the active focus session first.":
+    "Selesaikan atau jeda sesi fokus aktif dulu.",
+  "The day could not be closed.": "Hari tidak bisa ditutup.",
+  "The task could not be saved.": "Task tidak bisa disimpan.",
   "You can attach up to 4 files.": "Maksimal 4 file bisa dilampirkan.",
 };

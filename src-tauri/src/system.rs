@@ -27,7 +27,7 @@ fn read_windows_status() -> SystemStatus {
     let ok = unsafe { GetSystemPowerStatus(&mut raw) }.is_ok();
 
     let on_ac = ok && raw.ACLineStatus == 1;
-    let charging = ok && (raw.BatteryFlag & 0x08) != 0 || (raw.BatteryFlag & 0x80) != 0;
+    let charging = ok && (raw.BatteryFlag & 0x08) != 0 && (raw.BatteryFlag & 0x80) == 0;
     let battery_percent = if ok && raw.BatteryLifePercent != 255 {
         Some(raw.BatteryLifePercent)
     } else {

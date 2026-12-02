@@ -9,8 +9,10 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::PhysicalPosition;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 mod ai;
 mod ai_acp;
@@ -411,6 +413,7 @@ pub(crate) fn relocate_workspace(
     if existing_real.starts_with(&source_real) {
         return Err("Choose a folder outside the current workspace".to_string());
     }
+    let destination_existed = destination.exists();
     fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
     if has_workspace(&destination) {
         return Ok((destination, true));
@@ -460,7 +463,22 @@ pub(crate) fn relocate_workspace(
         Ok(())
     })();
     if let Err(error) = copied {
-        let _ = fs::remove_dir_all(&destination);
+        if destination_existed {
+            // Folder target sudah menjadi milik user sebelum operasi dimulai.
+            // Bersihkan hanya hasil copy parsial; jangan hapus foldernya.
+            if let Ok(entries) = fs::read_dir(&destination) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        let _ = fs::remove_dir_all(path);
+                    } else {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+        } else {
+            let _ = fs::remove_dir_all(&destination);
+        }
         return Err(error);
     }
     Ok((destination, false))
@@ -532,8 +550,8 @@ fn open_database(path: &Path) -> Result<Connection, String> {
     connection
         .execute_batch(
             "PRAGMA foreign_keys = ON;
-             PRAGMA journal_mode = WAL;
              PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = WAL;
              CREATE TABLE IF NOT EXISTS schema_migrations (
                  version INTEGER PRIMARY KEY,
                  applied_at INTEGER NOT NULL
@@ -1354,27 +1372,48 @@ fn move_file_asset<R: Runtime>(
     let target_folder = root.join(&folder);
     fs::create_dir_all(&target_folder).map_err(|error| error.to_string())?;
     let target = target_folder.join(&name);
-    if fs::canonicalize(&target).ok().as_ref() == Some(&source) {
+    let next_relative = format!("{folder}/{name}");
+    if next_relative == relative_path {
+        return file_asset_by_id(&root, &connection, file_id);
+    }
+    let same_file_case_variant =
+        source.to_string_lossy().to_lowercase() == target.to_string_lossy().to_lowercase();
+    if !same_file_case_variant && fs::canonicalize(&target).ok().as_ref() == Some(&source) {
         return file_asset_by_id(&root, &connection, file_id);
     }
     let taken: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM file_assets WHERE relative_path = ?1 AND id != ?2)",
-            params![format!("{folder}/{name}"), file_id],
+            params![next_relative, file_id],
             |row| row.get(0),
         )
         .map_err(|error| error.to_string())?;
     // Nama yang masih tercatat (walau filenya hilang) tidak boleh dipakai.
-    if taken || target.exists() {
+    // Di Windows target.exists() juga true untuk rename yang hanya mengubah
+    // besar/kecil huruf; kasus itu justru harus tetap dilanjutkan.
+    if taken || (target.exists() && !same_file_case_variant) {
         return Err(format!("{name} already exists in {folder}"));
     }
-    fs::rename(&source, &target).map_err(|error| error.to_string())?;
-    connection
-        .execute(
-            "UPDATE file_assets SET name = ?1, relative_path = ?2, folder = ?3, updated_at = ?4 WHERE id = ?5",
-            params![name, format!("{folder}/{name}"), folder, now_unix(), file_id],
-        )
-        .map_err(|error| error.to_string())?;
+    if same_file_case_variant && target.exists() {
+        // NTFS tidak bisa rename case-only secara langsung. Lewatkan lewat nama
+        // sementara di folder yang sama.
+        let temporary =
+            target_folder.join(format!(".vestra-rename-{}-{}", file_id, std::process::id()));
+        fs::rename(&source, &temporary).map_err(|error| error.to_string())?;
+        if let Err(error) = fs::rename(&temporary, &target) {
+            let _ = fs::rename(&temporary, &source);
+            return Err(error.to_string());
+        }
+    } else {
+        fs::rename(&source, &target).map_err(|error| error.to_string())?;
+    }
+    if let Err(error) = connection.execute(
+        "UPDATE file_assets SET name = ?1, relative_path = ?2, folder = ?3, updated_at = ?4 WHERE id = ?5",
+        params![name, next_relative, folder, now_unix(), file_id],
+    ) {
+        let _ = fs::rename(&target, &source);
+        return Err(error.to_string());
+    }
     file_asset_by_id(&root, &connection, file_id)
 }
 
@@ -2878,20 +2917,26 @@ fn update_note<R: Runtime>(
         folder.trim().to_string()
     };
     let tags = tags.trim().to_string();
-    let (_, connection) = open_workspace_database(&app)?;
-    if let Ok(existing) = get_note(&connection, note_id) {
-        if existing.title != title || existing.body != body {
-            record_note_version(&connection, note_id, false)?;
+    let (_, mut connection) = open_workspace_database(&app)?;
+    {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        if let Ok(existing) = get_note(&transaction, note_id) {
+            if existing.title != title || existing.body != body {
+                record_note_version(&transaction, note_id, false)?;
+            }
         }
-    }
-    let changed = connection
-        .execute(
-            "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
-            params![title, folder, tags, body, now_unix(), note_id],
-        )
-        .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Note not found".to_string());
+        let changed = transaction
+            .execute(
+                "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
+                params![title, folder, tags, body, now_unix(), note_id],
+            )
+            .map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Err("Note not found".to_string());
+        }
+        transaction.commit().map_err(|error| error.to_string())?;
     }
     get_note(&connection, note_id)
 }
@@ -3330,15 +3375,22 @@ fn create_task<R: Runtime>(
     };
     let description = description.trim().to_string();
     let updated_at = now_unix();
-    let (_, connection) = open_workspace_database(&app)?;
-    connection
-        .execute(
-            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, 1, ?6, ?6)",
-            params![title, description, priority, project_id, sprint_id, updated_at],
-        )
-        .map_err(|error| error.to_string())?;
-    let id = connection.last_insert_rowid();
-    add_task_activity(&connection, id, "Task created")?;
+    let (_, mut connection) = open_workspace_database(&app)?;
+    let id = {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute(
+                "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, 1, ?6, ?6)",
+                params![title, description, priority, project_id, sprint_id, updated_at],
+            )
+            .map_err(|error| error.to_string())?;
+        let id = transaction.last_insert_rowid();
+        add_task_activity(&transaction, id, "Task created")?;
+        transaction.commit().map_err(|error| error.to_string())?;
+        id
+    };
     get_task(&connection, id)
 }
 
@@ -3360,15 +3412,22 @@ fn create_capture_task<R: Runtime>(
     };
     let recurrence = normalized_recurrence(&recurrence)?;
     let updated_at = now_unix();
-    let (_, connection) = open_workspace_database(&app)?;
-    connection
-        .execute(
-            "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'todo', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4)",
-            params![title, priority, recurrence, due_date, updated_at],
-        )
-        .map_err(|error| error.to_string())?;
-    let id = connection.last_insert_rowid();
-    add_task_activity(&connection, id, "Task created")?;
+    let (_, mut connection) = open_workspace_database(&app)?;
+    let id = {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute(
+                "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'todo', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4)",
+                params![title, priority, recurrence, due_date, updated_at],
+            )
+            .map_err(|error| error.to_string())?;
+        let id = transaction.last_insert_rowid();
+        add_task_activity(&transaction, id, "Task created")?;
+        transaction.commit().map_err(|error| error.to_string())?;
+        id
+    };
     get_task(&connection, id)
 }
 
@@ -3819,28 +3878,34 @@ fn restore_task_state<R: Runtime>(
     ) {
         return Err("Unsupported task status".to_string());
     }
-    let (_, connection) = open_workspace_database(&app)?;
-    let previous = get_task(&connection, task_id)?;
-    if previous.status == "done" && status != "done" && !previous.recurrence.is_empty() {
-        // Undo atas completion recurring juga menarik occurrence berikutnya yang
-        // masih untouched. Clone yang sudah diedit user tidak disentuh.
-        if let Some(done_at) = previous.completed_at {
-            connection
-                .execute(
-                    "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE recurring_parent_id = ?2 AND status = 'todo' AND created_at >= ?3 AND updated_at = created_at",
-                    params![now_unix(), task_id, done_at.saturating_sub(2)],
-                )
-                .map_err(|error| error.to_string())?;
+    let (_, mut connection) = open_workspace_database(&app)?;
+    {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        let previous = get_task(&transaction, task_id)?;
+        if previous.status == "done" && status != "done" && !previous.recurrence.is_empty() {
+            // Undo atas completion recurring juga menarik occurrence berikutnya yang
+            // masih untouched. Clone yang sudah diedit user tidak disentuh.
+            if let Some(done_at) = previous.completed_at {
+                transaction
+                    .execute(
+                        "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE recurring_parent_id = ?2 AND status = 'todo' AND created_at >= ?3 AND updated_at = created_at",
+                        params![now_unix(), task_id, done_at.saturating_sub(2)],
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
         }
-    }
-    let changed = connection
-        .execute(
-            "UPDATE tasks SET status = ?1, completed_at = ?2, updated_at = ?3 WHERE id = ?4",
-            params![status, completed_at, now_unix(), task_id],
-        )
-        .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Task not found".to_string());
+        let changed = transaction
+            .execute(
+                "UPDATE tasks SET status = ?1, completed_at = ?2, updated_at = ?3 WHERE id = ?4",
+                params![status, completed_at, now_unix(), task_id],
+            )
+            .map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Err("Task not found".to_string());
+        }
+        transaction.commit().map_err(|error| error.to_string())?;
     }
     get_task(&connection, task_id)
 }
@@ -3852,51 +3917,59 @@ fn set_task_status<R: Runtime>(
     next_status: String,
 ) -> Result<Task, String> {
     let next_status = next_status.trim().to_string();
-    let (_, connection) = open_workspace_database(&app)?;
-    let current_status: String = connection
-        .query_row(
-            "SELECT status FROM tasks WHERE id = ?1",
-            params![task_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    if current_status != next_status && !transition_allowed(&current_status, &next_status) {
-        return Err(format!(
-            "Invalid task transition: {current_status} -> {next_status}"
-        ));
-    }
-    if !matches!(
-        next_status.as_str(),
-        "todo" | "in_progress" | "blocked" | "done" | "cancelled"
-    ) {
-        return Err("Unsupported task status".to_string());
-    }
-    // Status yang sama bukan transisi: tanpa penjaga ini completed_at
-    // task yang sudah done tertimpa seolah-olah selesai hari ini.
-    if current_status == next_status {
-        return connection
-            .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
-            .map_err(|error| error.to_string());
-    }
-    let updated_at = now_unix();
-    let completed_at = if next_status == "done" {
-        Some(updated_at)
-    } else {
-        None
-    };
-    connection
-        .execute(
-            "UPDATE tasks SET status = ?1, updated_at = ?2, completed_at = ?3, needs_triage = 0 WHERE id = ?4",
-            params![next_status, updated_at, completed_at, task_id],
-        )
-        .map_err(|error| error.to_string())?;
-    add_task_activity(
-        &connection,
-        task_id,
-        format!("Status changed from {current_status} to {next_status}"),
-    )?;
-    if next_status == "done" {
-        spawn_recurring_task(&connection, task_id)?;
+    let (_, mut connection) = open_workspace_database(&app)?;
+    {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        let current_status: String = transaction
+            .query_row(
+                "SELECT status FROM tasks WHERE id = ?1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if current_status != next_status && !transition_allowed(&current_status, &next_status) {
+            return Err(format!(
+                "Invalid task transition: {current_status} -> {next_status}"
+            ));
+        }
+        if !matches!(
+            next_status.as_str(),
+            "todo" | "in_progress" | "blocked" | "done" | "cancelled"
+        ) {
+            return Err("Unsupported task status".to_string());
+        }
+        // Status yang sama bukan transisi: tanpa penjaga ini completed_at
+        // task yang sudah done tertimpa seolah-olah selesai hari ini.
+        if current_status == next_status {
+            let task = transaction
+                .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
+                .map_err(|error| error.to_string())?;
+            transaction.commit().map_err(|error| error.to_string())?;
+            return Ok(task);
+        }
+        let updated_at = now_unix();
+        let completed_at = if next_status == "done" {
+            Some(updated_at)
+        } else {
+            None
+        };
+        transaction
+            .execute(
+                "UPDATE tasks SET status = ?1, updated_at = ?2, completed_at = ?3, needs_triage = 0 WHERE id = ?4",
+                params![next_status, updated_at, completed_at, task_id],
+            )
+            .map_err(|error| error.to_string())?;
+        add_task_activity(
+            &transaction,
+            task_id,
+            format!("Status changed from {current_status} to {next_status}"),
+        )?;
+        if next_status == "done" {
+            spawn_recurring_task(&transaction, task_id)?;
+        }
+        transaction.commit().map_err(|error| error.to_string())?;
     }
     connection
         .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
@@ -4315,7 +4388,13 @@ fn register_file_asset<R: Runtime>(
     source_path: String,
     folder: String,
 ) -> Result<FileAsset, String> {
-    let source = PathBuf::from(source_path.trim());
+    let trimmed = source_path.trim();
+    if trimmed.starts_with("//") || trimmed.starts_with(r"\\") {
+        return Err(
+            "Network paths are not supported. Copy the file to this device first.".to_string(),
+        );
+    }
+    let source = PathBuf::from(trimmed);
     let metadata = fs::metadata(&source).map_err(|error| error.to_string())?;
     if !metadata.is_file() {
         return Err("The selected path is not a file".to_string());
@@ -4727,7 +4806,8 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         integrations::fetch_weather,
         integrations::session_locked,
         resize_notch,
-        system::system_status
+        system::system_status,
+        quit_app
     ])
 }
 
@@ -4766,6 +4846,44 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            let open_item = MenuItem::with_id(app, "open", "Open Vestra", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit Vestra", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+            let mut tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .tooltip("Vestra")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            let _ = show_main(&app);
+                        });
+                    }
+                    "quit" => {
+                        let _ = app.emit("vestra:quit-requested", ());
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            ..
+                        }
+                    ) {
+                        let app = tray.app_handle().clone();
+                        std::thread::spawn(move || {
+                            let _ = show_main(&app);
+                        });
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            let _tray = tray.build(app)?;
+
             create_notch_window(app.handle())?;
             autostart::enable_once(app.handle());
             system::watch_levels(app.handle().clone());
@@ -4785,6 +4903,11 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Vestra");
+}
+
+#[tauri::command]
+fn quit_app<R: Runtime>(app: AppHandle<R>) {
+    app.exit(0);
 }
 
 /// Memunculkan jendela utama; dibuat ulang dari konfigurasi kalau sudah ditutup.

@@ -236,6 +236,7 @@ export function CanvasPage() {
   canvasIdRef.current = canvasId;
   const selectCanvas = useCallback((id: number) => {
     if (id === canvasIdRef.current) return;
+    commitEditingRef.current();
     localStorage.setItem(ACTIVE_CANVAS_KEY, String(id));
     setCanvasId(id);
     undoRef.current = [];
@@ -276,6 +277,8 @@ export function CanvasPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const editingRef = useRef<{ id: number; text: string } | null>(null);
+  const commitEditingRef = useRef<() => void>(() => {});
+  const pendingItemsRef = useRef(new Map<number, CanvasItem>());
   const [penPoints, setPenPoints] = useState<Array<[number, number]> | null>(
     null,
   );
@@ -536,6 +539,7 @@ export function CanvasPage() {
         // Canvas sudah diganti sebelum item selesai dibuat: jangan masuk ke
         // riwayat undo canvas yang lain.
         if (owner !== canvasIdRef.current) return;
+        pendingItemsRef.current.set(item.id, item);
         pushUndo({ type: "create", id: item.id, item });
         options?.onSuccess?.(item);
       },
@@ -1178,7 +1182,22 @@ export function CanvasPage() {
       drag.item &&
       drag.moved
     ) {
-      const offset = dragOffsets[drag.itemId];
+      const item = drag.item;
+      const width = item.w;
+      const height =
+        sizeOffsets[item.id]?.h ??
+        item.h ??
+        (item.kind === "text" ? 36 : item.kind === "frame" ? 110 : 84);
+      const snapped = smartSnapPosition(
+        drag.originX + (event.clientX - drag.startX) / camera.zoom,
+        drag.originY + (event.clientY - drag.startY) / camera.zoom,
+        width,
+        height,
+        drag.itemId,
+        itemsRef.current,
+        event.altKey,
+      );
+      const offset = dragOffsets[drag.itemId] ?? snapped;
       if (offset) {
         const x = Math.round(offset.x);
         const y = Math.round(offset.y);
@@ -1270,7 +1289,8 @@ export function CanvasPage() {
     editingRef.current = null;
     setEditingId(null);
     if (!editing) return;
-    const item = nodeById.get(editing.id);
+    const item =
+      nodeById.get(editing.id) ?? pendingItemsRef.current.get(editing.id);
     // Teks yang dibiarkan kosong tidak meninggalkan item tak terlihat.
     if (item?.kind === "text" && !editing.text.trim()) {
       removeItem(item.id);
@@ -1295,6 +1315,8 @@ export function CanvasPage() {
       commitItem(item, { text: editing.text });
     }
   };
+
+  commitEditingRef.current = commitEditing;
 
   const removeSelected = () => {
     if (selectedId === null) return;

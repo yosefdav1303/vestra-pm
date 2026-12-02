@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -9,7 +10,7 @@ import {
   Plus,
   Search,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -80,6 +81,8 @@ export function AppShell() {
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const location = useLocation();
   const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const tasks = useTasks();
   const [notchBusy, setNotchBusy] = useState(false);
   const queryClient = useQueryClient();
@@ -103,13 +106,13 @@ export function AppShell() {
         typeof pending?.route === "string" &&
         Date.now() - Number(pending.at) < 15000
       )
-        navigate(pending.route);
+        navigateRef.current(pending.route);
     } catch {
       // Titipan rusak diabaikan.
     }
     const unlisten = listen<string>("vestra:navigate", (event) => {
       localStorage.removeItem("vestra.pending-route");
-      if (active) navigate(event.payload);
+      if (active) navigateRef.current(event.payload);
     }).catch(() => undefined);
     // Tutup = sembunyikan, setelah halaman aktif selesai menyimpan.
     const appWindow = getCurrentWindow();
@@ -123,14 +126,22 @@ export function AppShell() {
     const unlistenData = listen("vestra:data-changed", () => {
       if (active) void queryClient.invalidateQueries();
     }).catch(() => undefined);
+    // Tray Quit melewati penjaga yang sama seperti tombol tutup, supaya
+    // ketikan Notes sempat disimpan sebelum proses benar-benar berhenti.
+    const unlistenQuit = listen("vestra:quit-requested", () => {
+      void mayClose().then((allowed) => {
+        if (allowed) void invoke("quit_app");
+      });
+    }).catch(() => undefined);
 
     return () => {
       active = false;
       unlisten.then((stop) => stop?.()).catch(() => undefined);
       unlistenClose.then((stop) => stop?.()).catch(() => undefined);
       unlistenData.then((stop) => stop?.()).catch(() => undefined);
+      unlistenQuit.then((stop) => stop?.()).catch(() => undefined);
     };
-  }, [navigate, queryClient]);
+  }, [queryClient]);
 
   // Cek versi baru sekali saat aplikasi dibuka. Pemasangan dilakukan dari
   // Settings, supaya halaman Notes sempat menyimpan ketikan terakhir.
@@ -145,7 +156,7 @@ export function AppShell() {
           duration: 15_000,
           action: {
             label: t("View update"),
-            onClick: () => navigate("/settings?section=updates"),
+            onClick: () => navigateRef.current("/settings?section=updates"),
           },
         });
       })
@@ -153,7 +164,7 @@ export function AppShell() {
     return () => {
       active = false;
     };
-  }, [navigate]);
+  }, []);
 
   const buckets = bucketTasks(tasks.data ?? []);
   const todayCount = buckets.overdue.length + buckets.today.length;

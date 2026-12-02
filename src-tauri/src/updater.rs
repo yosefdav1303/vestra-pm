@@ -5,6 +5,7 @@
 //! dijalankan.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -169,10 +170,23 @@ pub(crate) fn verify_download(bytes: &[u8], size: u64, digest: Option<&str>) -> 
     Ok(())
 }
 
+static DOWNLOADING: AtomicBool = AtomicBool::new(false);
+
+struct DownloadFlag;
+impl Drop for DownloadFlag {
+    fn drop(&mut self) {
+        DOWNLOADING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Mengunduh installer rilis terbaru dan mengembalikan versinya. Aplikasi
 /// belum ditutup di sini; `launch_update` yang menjalankannya.
 #[tauri::command]
 pub async fn download_update<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+    if DOWNLOADING.swap(true, Ordering::SeqCst) {
+        return Err("An update download is already in progress.".to_string());
+    }
+    let _download_flag = DownloadFlag;
     let current = app.package_info().version.to_string();
     let release = latest_release().await?;
     if !is_newer(&release.tag_name, &current) {

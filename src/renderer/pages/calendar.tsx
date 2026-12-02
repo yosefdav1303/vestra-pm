@@ -179,6 +179,15 @@ export function CalendarPage() {
   );
 
   const shift = (delta: number) => {
+    if (view === "week") {
+      // Di mode minggu tombol panah berarti geser seminggu, bukan meloncat
+      // sebulan dan meninggalkan tanggal terpilih di luar rentang terlihat.
+      const date = new Date(`${selected}T12:00:00`);
+      date.setDate(date.getDate() + delta * 7);
+      setSelected(dayKey(Math.floor(date.getTime() / 1000)));
+      setCursor({ year: date.getFullYear(), month: date.getMonth() });
+      return;
+    }
     const date = new Date(cursor.year, cursor.month + delta, 1);
     setCursor({ year: date.getFullYear(), month: date.getMonth() });
   };
@@ -396,7 +405,13 @@ export function CalendarPage() {
           }),
         });
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : t("The task could not be saved."),
+        );
+      });
   };
   const filterLabel =
     [show.task && "Task", show.sprint && "Sprint"]
@@ -414,7 +429,9 @@ export function CalendarPage() {
           <button
             type="button"
             className="ib b"
-            aria-label={t("Previous month")}
+            aria-label={
+              view === "week" ? t("Previous week") : t("Previous month")
+            }
             onClick={() => shift(-1)}
           >
             <ChevronLeft />
@@ -422,7 +439,7 @@ export function CalendarPage() {
           <button
             type="button"
             className="ib b"
-            aria-label={t("Next month")}
+            aria-label={view === "week" ? t("Next week") : t("Next month")}
             onClick={() => shift(1)}
           >
             <ChevronRight />
@@ -443,7 +460,15 @@ export function CalendarPage() {
                 type="button"
                 className={cn("btn sm", view !== id && "g")}
                 aria-pressed={view === id}
-                onClick={() => setView(id)}
+                onClick={() => {
+                  if (
+                    id === "week" &&
+                    !cells.some((cell) => cell.key === selected)
+                  ) {
+                    setSelected(cells[0]?.key ?? todayKey);
+                  }
+                  setView(id);
+                }}
               >
                 {name}
               </button>
