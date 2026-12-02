@@ -53,6 +53,27 @@ function openAiFinishReason(data: unknown): string {
   return typeof reason === "string" ? reason : "";
 }
 
+function openAiReasoningText(data: unknown): string {
+  if (typeof data !== "object" || data === null) return "";
+  const choices = (
+    data as { choices?: Array<{ message?: { reasoning_content?: unknown } }> }
+  ).choices;
+  return openAiText(choices?.[0]?.message?.reasoning_content);
+}
+
+function exactJsonObject(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return "";
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? trimmed
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
   if (typeof data !== "object" || data === null) return "";
   const record = data as Record<string, unknown>;
@@ -302,9 +323,9 @@ export async function callProvider(
         body.max_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
       }
       body.reasoning_effort = "low";
-      if (task?.jsonResponse) {
-        body.response_format = { type: "json_object" };
-      }
+      // Jangan memakai response_format JSON saat reasoning aktif: beberapa
+      // DeepSeek menaruh seluruh JSON di reasoning_content dan mengosongkan
+      // content final. Instruksi JSON tetap ada di prompt dan divalidasi Vestra.
     }
   }
 
@@ -324,7 +345,10 @@ export async function callProvider(
     );
   }
 
-  const answer = providerText(data, provider.kind);
+  let answer = providerText(data, provider.kind);
+  if (!answer && provider.kind === "openai" && task?.jsonResponse) {
+    answer = exactJsonObject(openAiReasoningText(data));
+  }
   if (!answer) throw new Error(t("Provider returned no text."));
   if (provider.kind === "openai" && openAiFinishReason(data) === "length") {
     throw new Error(

@@ -200,7 +200,7 @@ describe("assistant grounding", () => {
     expect(body.max_completion_tokens).toBe(4224);
     expect(body.max_tokens).toBeUndefined();
     expect(body.reasoning_effort).toBe("low");
-    expect(body.response_format).toEqual({ type: "json_object" });
+    expect(body.response_format).toBeUndefined();
 
     const nativeBody = JSON.parse(String(calls[1][1].body)) as Record<
       string,
@@ -209,6 +209,43 @@ describe("assistant grounding", () => {
     expect(nativeBody.max_tokens).toBe(4224);
     expect(nativeBody.max_completion_tokens).toBeUndefined();
     expect(nativeBody.reasoning_effort).toBe("low");
+  });
+
+  it("memakai JSON utuh dari reasoning_content sebagai fallback diagram", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: "",
+                  reasoning_content: "{\"title\":\"RTGS\",\"nodes\":[]}",
+                },
+                finish_reason: "stop",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const answer = await callProvider(
+      {
+        kind: "openai",
+        name: "Sumo Router",
+        model: "deepseek-v4.1-flashnight",
+        url: "https://ai.brandkamu.id/v1",
+      },
+      "key",
+      "buat diagram",
+      [],
+      { system: "system", user: "user", maxTokens: 3200, jsonResponse: true },
+    );
+    vi.unstubAllGlobals();
+
+    expect(answer).toBe('{"title":"RTGS","nodes":[]}');
   });
 });
 
