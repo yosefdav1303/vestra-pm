@@ -88,6 +88,17 @@ describe("design skill", () => {
     expect(design?.elements[1].kind).toBe("button");
     expect(design?.elements[0].kind).toBe("frame");
   });
+
+  it("separates structural components that overlap", async () => {
+    const { parseUiDesign } = await import("@/renderer/lib/ui-design");
+    const design = parseUiDesign(
+      '{"title":"Dashboard","elements":[{"kind":"browser","x":0,"y":0,"w":1440,"h":900,"label":"Dashboard"},{"kind":"input","x":80,"y":100,"w":300,"h":64,"label":"Search"},{"kind":"metric","x":80,"y":132,"w":220,"h":90,"label":"Revenue"}]}',
+      "fallback",
+    );
+    const input = design?.elements.find((item) => item.kind === "input");
+    const metric = design?.elements.find((item) => item.kind === "metric");
+    expect(input && metric && metric.y >= input.y + input.h).toBe(true);
+  });
 });
 
 describe("custom skills", () => {

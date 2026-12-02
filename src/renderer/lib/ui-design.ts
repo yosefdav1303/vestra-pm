@@ -109,6 +109,64 @@ function dimension(value: number | null | undefined, fallback: number): number {
     : fallback;
 }
 
+const STRUCTURAL_KINDS = new Set<UiElementKind>([
+  "sidebar",
+  "nav",
+  "header",
+  "hero",
+  "button",
+  "input",
+  "card",
+  "image",
+  "chart",
+  "table",
+  "metric",
+  "list",
+  "progress",
+  "tabs",
+]);
+
+function intersects(a: UiElement, b: UiElement): boolean {
+  return (
+    Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 4 &&
+    Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 4
+  );
+}
+
+/** Model sering memberi koordinat komponen yang bertumpuk; turunkan komponen
+ * yang lebih bawah agar tetap berada pada grid visual yang bersih. */
+function resolveStructuralOverlaps(elements: UiElement[]) {
+  const structural = elements.filter((item) => STRUCTURAL_KINDS.has(item.kind));
+  for (let pass = 0; pass < 4; pass += 1) {
+    let moved = false;
+    structural.sort((a, b) => a.y - b.y || a.x - b.x);
+    for (let index = 1; index < structural.length; index += 1) {
+      const item = structural[index];
+      for (const other of structural.slice(0, index)) {
+        if (!intersects(item, other)) continue;
+        const nextY = other.y + other.h + 16;
+        if (item.y < nextY) {
+          item.y = nextY;
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+}
+
+function fitShell(elements: UiElement[]) {
+  const shell = elements.find((item) =>
+    ["frame", "browser", "phone"].includes(item.kind),
+  );
+  if (!shell) return;
+  const content = elements.filter((item) => item !== shell);
+  const maxX = Math.max(...content.map((item) => item.x + item.w));
+  const maxY = Math.max(...content.map((item) => item.y + item.h));
+  shell.w = Math.max(shell.w, maxX - shell.x + 24);
+  shell.h = Math.max(shell.h, maxY - shell.y + 24);
+}
+
 /** Membaca JSON wireframe UI/UX dari jawaban model. */
 export function parseUiDesign(
   answer: string,
@@ -145,6 +203,7 @@ export function parseUiDesign(
     }))
     .filter((item) => item.kind === "frame" || item.label);
   if (!elements.length) return null;
+  resolveStructuralOverlaps(elements);
   const viewport = viewportRaw.includes("mobile")
     ? ("mobile" as const)
     : viewportRaw.includes("tablet")
@@ -172,5 +231,6 @@ export function parseUiDesign(
       color: "zinc",
     });
   }
+  fitShell(elements);
   return { title, viewport, elements };
 }
