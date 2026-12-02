@@ -133,17 +133,6 @@ pub(crate) fn quiet(command: &mut Command) {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    // Anak proses ikut mati bila Vestra dimatikan paksa. Setiap anak hanya
-    // dipakai di dalam panggilan yang membuatnya, jadi thread pembuatnya
-    // hidup selama anak itu dibutuhkan.
-    #[cfg(target_os = "linux")]
-    unsafe {
-        use std::os::unix::process::CommandExt;
-        command.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            Ok(())
-        });
-    }
 }
 
 /// Windows: satu Job untuk semua anak proses, ditutup (dan anak-anaknya
