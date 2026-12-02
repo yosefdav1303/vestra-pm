@@ -85,7 +85,7 @@ const DOCUMENT_REQUEST =
 const DESIGN_STRONG =
   /\b(desain(kan)?|design)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|dashboard|screen|layar|mobile app|web app)\b/i;
 const DESIGN_CREATE =
-  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual)\b/i;
+  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual|prototype|prototipe)\b/i;
 const DESIGN_SCREEN_CREATE =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(screen|layar)\b/i;
 
