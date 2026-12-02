@@ -561,9 +561,13 @@ export function ScrumPage() {
       </div>
 
       {tab === "board" ? (
-        <div className="board-scroll">
+        <div className={cn("board-scroll", swimlane && "swimlanes")}>
           {lanes.map((lane) => (
-            <div key={lane.key} className="col grow" style={{ gap: 8 }}>
+            <div
+              key={lane.key}
+              className={cn("col", !swimlane && "grow", swimlane && "swimlane")}
+              style={{ gap: 8 }}
+            >
               {swimlane ? <div className="eyebrow">{lane.name}</div> : null}
               <TaskBoard
                 items={lane.items}

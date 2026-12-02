@@ -1575,5 +1575,12 @@ export const ID: Record<string, string> = {
   "The task could not be saved.": "Task tidak bisa disimpan.",
   "{0} task rows could not be imported": "{0} baris task tidak bisa diimpor",
   "AI provider settings saved": "Setelan AI provider tersimpan",
+  "{0} tasks could not be moved": "{0} task tidak bisa dipindahkan",
+  "{0} tasks moved": "{0} task dipindahkan",
+  "{0} tasks could not be archived": "{0} task tidak bisa diarsipkan",
+  "{0} tasks archived": "{0} task diarsipkan",
+  "Tasks could not be loaded": "Task tidak bisa dimuat",
+  "Check the workspace database, then try again.":
+    "Periksa database workspace, lalu coba lagi.",
   "You can attach up to 4 files.": "Maksimal 4 file bisa dilampirkan.",
 };

@@ -427,16 +427,45 @@ export function TasksPage() {
       toast.error(error instanceof Error ? error.message : String(error));
     }
   };
-  const bulkSprint = (value: string) => {
-    for (const task of picked)
-      setSprint.mutate({
-        id: task.id,
-        sprintId: value === "none" ? null : Number(value),
-      });
+  const bulkSprint = async (value: string) => {
+    if (picked.length === 0) return;
+    const sprintId = value === "none" ? null : Number(value);
+    const results = await Promise.allSettled(
+      picked.map((task) => setSprint.mutateAsync({ id: task.id, sprintId })),
+    );
+    const failed = results.filter(
+      (result) => result.status === "rejected",
+    ).length;
+    await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+    if (failed) {
+      toast.error(t("{0} tasks could not be moved", failed));
+    } else {
+      toast.success(t("{0} tasks moved", picked.length));
+    }
   };
-  const bulkArchive = () => {
-    for (const task of picked) archive.mutate(task.id);
-    setSelected(new Set());
+  const bulkArchive = async () => {
+    if (picked.length === 0) return;
+    const results = await Promise.allSettled(
+      picked.map((task) => archive.mutateAsync(task.id)),
+    );
+    const successful = picked.filter(
+      (_, index) => results[index].status === "fulfilled",
+    );
+    const failed = results.length - successful.length;
+    await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+    // Task yang gagal tetap terseleksi supaya pengguna bisa mencoba lagi.
+    setSelected(
+      new Set(
+        picked
+          .filter((_, index) => results[index].status === "rejected")
+          .map((task) => task.id),
+      ),
+    );
+    if (failed) {
+      toast.error(t("{0} tasks could not be archived", failed));
+    } else if (successful.length) {
+      toast.success(t("{0} tasks archived", successful.length));
+    }
   };
 
   const exportExcel = () => {
@@ -623,6 +652,24 @@ export function TasksPage() {
       </div>
 
       <div className="db-wrap">
+        {tasks.isError ? (
+          <div className="card pad">
+            <b>{t("Tasks could not be loaded")}</b>
+            <p className="note">
+              {t("Check the workspace database, then try again.")}
+            </p>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => tasks.refetch()}
+            >
+              {t("Try again")}
+            </button>
+          </div>
+        ) : null}
+        {tasks.isLoading ? (
+          <div className="card pad mut">{t("Loading tasks…")}</div>
+        ) : null}
         <table className="db">
           <thead>
             <tr>

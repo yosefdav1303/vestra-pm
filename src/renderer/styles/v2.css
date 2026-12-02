@@ -4874,6 +4874,19 @@ html.win-frameless.win-max #root {
   gap: 8px;
 }
 
+
+.board-scroll.swimlanes {
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.board-scroll.swimlanes .swimlane {
+  flex: none;
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--bd);
+}
+
 .si-metric {
   min-width: 0;
   padding: 10px;
