@@ -455,6 +455,7 @@ pub fn installing(provider: &str) -> bool {
 }
 
 pub async fn install(root: PathBuf, provider: String) -> Result<(), String> {
+    drop_ask_clients(&provider);
     let _guard = Installing::begin(&provider).ok_or("Already installing")?;
     let home = root.join(&provider);
     match provider.as_str() {
@@ -749,6 +750,13 @@ pub(crate) struct Client {
     size: Option<u64>,
     /// Perintah "/" yang diumumkan agen.
     pub(crate) commands: Vec<String>,
+    /// Potongan jawaban untuk streaming ke renderer selama prompt berjalan.
+    stream: Option<Box<dyn Fn(&str) + Send>>,
+    /// Sesi prompt yang sedang aktif; notifikasi sesi lama di pool diabaikan.
+    active_session: Option<String>,
+    /// Agent mengiklankan `session/close`, sehingga sesi sekali pakai bisa
+    /// dibersihkan tanpa menunggu proses agent berakhir.
+    close_capable: bool,
 }
 
 impl Drop for Client {
@@ -821,6 +829,9 @@ impl Client {
             used: None,
             size: None,
             commands: Vec::new(),
+            stream: None,
+            active_session: None,
+            close_capable: false,
         })
     }
 
@@ -853,11 +864,22 @@ impl Client {
                 self.signed_out = message["params"]["state"] == "unauthenticated";
             }
             Some("session/update") => {
+                if let Some(active) = self.active_session.as_deref() {
+                    let same = message["params"]["sessionId"]
+                        .as_str()
+                        .map_or(true, |id| id == active);
+                    if !same {
+                        return;
+                    }
+                }
                 let update = &message["params"]["update"];
                 match update["sessionUpdate"].as_str() {
                     Some("agent_message_chunk") => {
                         if let Some(text) = update["content"]["text"].as_str() {
                             self.answer.push_str(text);
+                            if let Some(stream) = self.stream.as_ref() {
+                                stream(text);
+                            }
                         }
                     }
                     Some("usage_update") => {
@@ -971,7 +993,7 @@ impl Client {
     }
 
     fn initialize(&mut self) -> Result<Value, String> {
-        self.request(
+        let result = self.request(
             "initialize",
             json!({
                 "protocolVersion": 1,
@@ -983,7 +1005,9 @@ impl Client {
                 },
             }),
             Duration::from_secs(60),
-        )
+        )?;
+        self.close_capable = !result["agentCapabilities"]["sessionCapabilities"]["close"].is_null();
+        Ok(result)
     }
 
     pub(crate) fn new_session(&mut self, cwd: &Path) -> Result<Value, String> {
@@ -1009,6 +1033,26 @@ impl Client {
 /// biaya spawn+initialize yang sebelumnya terjadi pada setiap pesan.
 static ASK_CLIENTS: LazyLock<Mutex<HashMap<String, (Client, PathBuf)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Buang agent pooled saat login/instalasi berubah. Drop dilakukan di luar
+/// lock supaya proses yang lambat berhenti tidak menghalangi prompt lain.
+fn drop_ask_clients(provider: &str) {
+    let suffix = format!(":{provider}");
+    let dropped = {
+        let mut pool = ASK_CLIENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let keys: Vec<String> = pool
+            .keys()
+            .filter(|key| key.ends_with(&suffix))
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| pool.remove(&key))
+            .collect::<Vec<_>>()
+    };
+    drop(dropped);
+}
 
 /// Folder kosong: agen tidak punya file pengguna untuk dibaca atau diubah.
 fn scratch(root: &Path) -> Result<PathBuf, String> {
@@ -1063,6 +1107,7 @@ pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
 
 /// Membuka halaman login penyedia di browser dan menunggu sampai selesai.
 pub fn login(root: &Path, provider: &str) -> Result<(), String> {
+    drop_ask_clients(provider);
     // Klik Sign in lagi mengganti login yang masih menunggu.
     sign_in_update(provider, |state| {
         state.waiting = false;
@@ -1164,6 +1209,16 @@ pub(crate) fn prompt_tokens(result: &Value) -> Option<u64> {
 }
 
 pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiAnswer, String> {
+    ask_stream(root, provider, model, prompt, None)
+}
+
+pub fn ask_stream(
+    root: &Path,
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    on_chunk: Option<Box<dyn Fn(&str) + Send>>,
+) -> Result<AiAnswer, String> {
     let key = format!("{}:{}", root.display(), provider);
     let mut pool = ASK_CLIENTS
         .lock()
@@ -1174,6 +1229,7 @@ pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiA
     let Some((client, cwd)) = pool.get_mut(&key) else {
         return Err("The AI agent could not be started".to_string());
     };
+    client.stream = on_chunk;
     let result = (|| {
         if client.no_subscription() {
             return Err(SIGN_IN_FIRST.to_string());
@@ -1183,6 +1239,7 @@ pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiA
             .as_str()
             .ok_or("The AI agent did not open a session")?
             .to_string();
+        client.active_session = Some(id.clone());
         let (models, current, switch) = session_models(&session);
         // Mode paling ketat yang ditawarkan agen (Codex: hanya-baca, Claude:
         // tanya dulu); setiap izin yang diminta lalu ditolak.
@@ -1226,13 +1283,25 @@ pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiA
         if answer.is_empty() {
             return Err("The AI agent returned no answer".to_string());
         }
-        Ok(AiAnswer {
+        let output = AiAnswer {
             text: answer,
             tokens: prompt_tokens(&result),
             used: client.used,
             size: client.size,
-        })
+        };
+        // Sesi Vestra sekali pakai: riwayat dikirim eksplisit pada prompt
+        // berikutnya, jadi sesi ACP ini tidak perlu disimpan agent.
+        if client.close_capable {
+            let _ = client.request(
+                "session/close",
+                json!({ "sessionId": id }),
+                Duration::from_secs(5),
+            );
+        }
+        Ok(output)
     })();
+    client.stream = None;
+    client.active_session = None;
     // Kesalahan protokol bisa berarti proses agen mati atau login berubah.
     // Buang dari pool supaya prompt berikutnya memulai ulang bersih; prompt
     // yang sedang berjalan tidak diulang otomatis karena bisa menagih dua
