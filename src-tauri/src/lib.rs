@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::PhysicalPosition;
@@ -4708,6 +4709,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         autostart::set_autostart,
         show_main_window,
         ensure_notch_window,
+        toggle_notch_window,
         updater::check_update,
         updater::download_update,
         updater::launch_update,
@@ -4741,6 +4743,7 @@ pub fn run() {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = window.hide();
+                    NOTCH_VISIBLE.store(false, Ordering::SeqCst);
                 }
                 return;
             }
@@ -4827,11 +4830,11 @@ fn fit_and_center<R: Runtime>(window: &tauri::WebviewWindow<R>) -> tauri::Result
 
 /// Notch bergaya Dynamic Island: jendela transparan tanpa dekorasi di tengah atas.
 /// Dibuat dari Rust supaya posisinya selalu dihitung dari ukuran monitor aktif.
-#[tauri::command]
-fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Result<(), String> {
-    let window = app
-        .get_webview_window("notch")
-        .ok_or_else(|| "Notch window tidak ditemukan".to_string())?;
+fn resize_notch_window<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
     // GTK mengunci ukuran jendela non-resizable lewat min=max dan menerapkan
     // resize secara asinkron, jadi di Linux jendela dibiarkan resizable dan
     // ukurannya dipaku lewat batas min/max.
@@ -4870,6 +4873,67 @@ fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Resul
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+fn resize_notch<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Result<(), String> {
+    let window = app
+        .get_webview_window("notch")
+        .ok_or_else(|| "Notch window tidak ditemukan".to_string())?;
+    resize_notch_window(&window, width, height)
+}
+
+/// Status otoritatif toggle user/OS untuk Notch. Jangan memakai isVisible:
+/// WebView2 dapat melaporkan status basi setelah hide/show, sedangkan event
+/// close window manager diintersep dan ikut memutakhirkan flag ini.
+static NOTCH_VISIBLE: AtomicBool = AtomicBool::new(true);
+
+fn show_notch<R: Runtime>(window: &tauri::WebviewWindow<R>) -> Result<(), String> {
+    let size = window.inner_size().map_err(|error| error.to_string())?;
+    let scale = window.scale_factor().map_err(|error| error.to_string())?;
+    let width = size.width as f64 / scale;
+    let height = size.height as f64 / scale;
+    window.unminimize().map_err(|error| error.to_string())?;
+    window
+        .set_always_on_top(true)
+        .map_err(|error| error.to_string())?;
+    window
+        .set_skip_taskbar(true)
+        .map_err(|error| error.to_string())?;
+    resize_notch_window(window, width, height)?;
+    window.show().map_err(|error| error.to_string())?;
+    // Windows membuat ulang tombol taskbar saat jendela hidden ditampilkan;
+    // karena itu skip-taskbar harus dipasang lagi setelah show, bukan hanya
+    // sebelumnya.
+    window
+        .set_skip_taskbar(true)
+        .map_err(|error| error.to_string())?;
+    // Beberapa window manager menaruh ulang posisi setelah show; paku lagi.
+    resize_notch_window(window, width, height)?;
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// Toggle Notch dari jendela utama. State disimpan di backend supaya restart,
+/// close lewat taskbar/window manager, dan show dari toolbar tidak keliru
+/// mengulang aksi yang sama.
+#[tauri::command]
+async fn toggle_notch_window<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+    if app.get_webview_window("notch").is_none() {
+        create_notch_window(&app).map_err(|error| error.to_string())?;
+    }
+    let window = app
+        .get_webview_window("notch")
+        .ok_or_else(|| "Notch window tidak ditemukan".to_string())?;
+    if NOTCH_VISIBLE.load(Ordering::SeqCst) {
+        window.hide().map_err(|error| error.to_string())?;
+        NOTCH_VISIBLE.store(false, Ordering::SeqCst);
+        Ok("hidden".to_string())
+    } else {
+        show_notch(&window)?;
+        NOTCH_VISIBLE.store(true, Ordering::SeqCst);
+        Ok("shown".to_string())
+    }
 }
 
 /// Memastikan Notch ada lagi walau window manager sempat menghancurkannya.
