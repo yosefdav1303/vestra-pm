@@ -169,6 +169,7 @@ export function TaskSheet({
   const taskRef = useRef(task);
   const editVersionRef = useRef(0);
   const dateFieldRef = useRef<"start" | "due">("due");
+  const commentSubmittingRef = useRef(false);
   const lastTaskIdRef = useRef(task.id);
   draftRef.current = draft;
   taskRef.current = task;
@@ -339,13 +340,23 @@ export function TaskSheet({
 
   const submitComment = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (commentSubmittingRef.current || addComment.isPending) return;
     const form = event.currentTarget;
     const input = form.elements.namedItem(
       "comment",
     ) as HTMLTextAreaElement | null;
     const body = input?.value.trim() ?? "";
     if (!body) return;
-    addComment.mutate({ id: task.id, body }, { onSuccess: () => form.reset() });
+    commentSubmittingRef.current = true;
+    addComment.mutate(
+      { id: task.id, body },
+      {
+        onSuccess: () => form.reset(),
+        onSettled: () => {
+          commentSubmittingRef.current = false;
+        },
+      },
+    );
   };
 
   const fieldLabel =
