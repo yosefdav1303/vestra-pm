@@ -3626,8 +3626,9 @@ fn create_subtask<R: Runtime>(
             params![title, parent.priority, parent.project_id, parent.sprint_id, parent_id, timestamp],
         )
         .map_err(|error| error.to_string())?;
+    let id = connection.last_insert_rowid();
     add_task_activity(&connection, parent_id, format!("Subtask added: {title}"))?;
-    get_task(&connection, connection.last_insert_rowid())
+    get_task(&connection, id)
 }
 
 #[tauri::command]

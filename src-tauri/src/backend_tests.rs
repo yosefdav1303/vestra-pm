@@ -845,10 +845,17 @@ fn subtask_hanya_satu_level_dan_mewarisi_project() {
         "create_task",
         json!({ "title": "Parent", "description": "", "priority": "high", "projectId": project["id"], "sprintId": null }),
     );
+    // Komentar manual membuat id di task_comments berbeda dari id task baru;
+    // create_subtask tetap harus mengembalikan task yang baru dibuat.
+    harness.ok(
+        "add_task_comment",
+        json!({ "taskId": parent["id"], "body": "progress" }),
+    );
     let child = harness.ok(
         "create_subtask",
         json!({ "parentId": parent["id"], "title": "Child" }),
     );
+    assert_eq!(child["title"], json!("Child"));
     assert_eq!(child["parent_id"], parent["id"]);
     assert_eq!(child["project_id"], project["id"]);
     assert_eq!(child["priority"], json!("high"));
