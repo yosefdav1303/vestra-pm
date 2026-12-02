@@ -196,6 +196,29 @@ describe("parseQuickAddTask", () => {
     expect(parsed.title).toBe("Deploy the new version");
     expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(15);
   });
+
+  it("does not treat payment amounts or section numbers as deadlines", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const amount = parseQuickAddTask("Pay $12.30 tomorrow", now);
+    expect(amount.title).toBe("Pay $12.30");
+    expect(new Date((amount.dueDate ?? 0) * 1000).getHours()).toBe(12);
+    const section = parseQuickAddTask("Read section 2.15 tomorrow", now);
+    expect(section.title).toBe("Read section 2.15");
+    expect(new Date((section.dueDate ?? 0) * 1000).getHours()).toBe(12);
+  });
+
+  it("accepts marked times after chapter wording", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Read the next chapter 9pm tomorrow", now);
+    expect(parsed.title).toBe("Read the next chapter");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(21);
+  });
+
+  it("does not treat prefixed version targets as times", () => {
+    const parsed = parseQuickAddTask("Keep version at 2.15");
+    expect(parsed.title).toBe("Keep version at 2.15");
+    expect(parsed.dueDate).toBeNull();
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();

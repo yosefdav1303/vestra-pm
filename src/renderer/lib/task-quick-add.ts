@@ -73,7 +73,12 @@ export function parseQuickAddTask(
       .toLowerCase();
     const versionContext = /\b(version|versi|v)\s*$/.test(contextBefore);
     const timestampContext = /\b(timestamp|time stamp)\s*$/.test(contextBefore);
-    const chapterContext = /\bchapter\s*$/.test(contextBefore);
+    const sectionContext = /\b(chapter|section|page|episode|part)\s*$/.test(
+      contextBefore,
+    );
+    const currencyAmount = /^\$|^£|^€/.test(
+      title.slice(Math.max(0, match.index - 1), match.index),
+    );
     const following = title.slice(match.index + match[0].length);
     const streetContext =
       /^\s+(?:[A-Za-z0-9][\w'.-]*\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|drive|dr)\b/i.test(
@@ -82,9 +87,10 @@ export function parseQuickAddTask(
     if (
       afterVersionDot ||
       beforeVersionDot ||
-      (versionContext && !prefix) ||
+      (versionContext && match[0].includes(".")) ||
       timestampContext ||
-      (chapterContext && !prefix) ||
+      currencyAmount ||
+      (sectionContext && minuteText && !markerText) ||
       (prefix && !minuteText && !markerText && streetContext) ||
       !(minuteText || prefix || markerText) ||
       (minuteText &&
