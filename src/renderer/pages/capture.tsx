@@ -147,8 +147,7 @@ export function CapturePage() {
     setBusy(true);
     try {
       await saveOne(mode, source);
-      setText("");
-      localStorage.removeItem(DRAFT_KEY);
+      setText((current) => (current.trim() === source ? "" : current));
       toast.success(t("Capture saved"));
     } catch (error) {
       const next = [
@@ -157,8 +156,7 @@ export function CapturePage() {
       ];
       setQueue(next);
       writeQueue(next);
-      setText("");
-      localStorage.removeItem(DRAFT_KEY);
+      setText((current) => (current.trim() === source ? "" : current));
       toast.error(
         error instanceof Error ? error.message : t("Capture queued for retry."),
       );
