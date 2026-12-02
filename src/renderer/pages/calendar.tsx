@@ -136,11 +136,19 @@ export function CalendarPage() {
         put(dayKey(task.dueDate), task);
         continue;
       }
-      // Recurrence diproyeksikan ke seluruh sel bulan yang tampil, sehingga
-      // occurrence berikutnya terlihat sebelum instance baru dibuat backend.
-      // Anchor seri dipakai agar monthly tanggal 31 tidak drift setelah bulan pendek.
-      const anchor = task.recurrenceAnchor ?? task.dueDate;
+      // Instance aktif selalu tampil di due date-nya sendiri. Proyeksi hanya
+      // dimulai setelah due date itu supaya successor tidak menumpuk di
+      // occurrence lama yang sudah selesai. Daily/weekly memakai due date
+      // sebagai fase saat ini; monthly tetap memakai anchor seri supaya
+      // tanggal 31 tidak drift setelah bulan pendek.
+      const dueKey = dayKey(task.dueDate);
+      put(dueKey, task);
+      const anchor =
+        task.recurrence === "monthly"
+          ? (task.recurrenceAnchor ?? task.dueDate)
+          : task.dueDate;
       for (const cell of cells) {
+        if (cell.key <= dueKey) continue;
         if (recurrenceOnDay(task.recurrence, anchor, cell.key))
           put(cell.key, task);
       }
