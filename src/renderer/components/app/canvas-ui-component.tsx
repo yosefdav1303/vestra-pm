@@ -23,7 +23,16 @@ export function encodeCanvasUi(element: UiElement): string {
 export function parseCanvasUi(text: string): CanvasUiPayload | null {
   try {
     const value = JSON.parse(text) as CanvasUiPayload;
-    return value?.v === 1 && typeof value.kind === "string" ? value : null;
+    return value?.v === 1 &&
+      typeof value.kind === "string" &&
+      typeof value.label === "string" &&
+      typeof value.x === "number" &&
+      typeof value.y === "number" &&
+      typeof value.w === "number" &&
+      typeof value.h === "number" &&
+      typeof value.color === "string"
+      ? value
+      : null;
   } catch {
     return null;
   }

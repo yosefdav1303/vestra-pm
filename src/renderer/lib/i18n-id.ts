@@ -1413,6 +1413,7 @@ export const ID: Record<string, string> = {
   "Version restored; newer typing was kept":
     "Versi dipulihkan; ketikan yang lebih baru dipertahankan",
   "Canvas exported as {0}": "Canvas diekspor sebagai {0}",
+  "UI component could not be read.": "Komponen UI tidak bisa dibaca.",
   "The canvas export failed.": "Export canvas gagal.",
   "Canvas minimap": "Minimap canvas",
   "Export PNG": "Export PNG",

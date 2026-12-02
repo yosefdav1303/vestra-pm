@@ -155,10 +155,12 @@ function resolveStructuralOverlaps(elements: UiElement[]) {
   }
 }
 
+function shellKind(kind: UiElementKind): boolean {
+  return kind === "frame" || kind === "browser" || kind === "phone";
+}
+
 function fitShell(elements: UiElement[]) {
-  const shell = elements.find((item) =>
-    ["frame", "browser", "phone"].includes(item.kind),
-  );
+  const shell = elements.find((item) => shellKind(item.kind));
   if (!shell) return;
   const content = elements.filter((item) => item !== shell);
   const maxX = Math.max(...content.map((item) => item.x + item.w));
@@ -201,7 +203,13 @@ export function parseUiDesign(
       variant: item.variant?.trim().slice(0, 40) || undefined,
       color: item.color?.trim() || "zinc",
     }))
-    .filter((item) => item.kind === "frame" || item.label);
+    .filter(
+      (item) =>
+        shellKind(item.kind) ||
+        item.label ||
+        item.detail ||
+        Boolean(item.items?.length),
+    );
   if (!elements.length) return null;
   resolveStructuralOverlaps(elements);
   const viewport = viewportRaw.includes("mobile")
@@ -210,9 +218,7 @@ export function parseUiDesign(
       ? ("tablet" as const)
       : ("desktop" as const);
   const title = (parsed.data.title ?? fallback).trim().slice(0, 90) || fallback;
-  const hasShell = elements.some((item) =>
-    ["frame", "browser", "phone"].includes(item.kind),
-  );
+  const hasShell = elements.some((item) => shellKind(item.kind));
   if (!hasShell) {
     const minX = Math.min(...elements.map((item) => item.x));
     const minY = Math.min(...elements.map((item) => item.y));
@@ -220,12 +226,14 @@ export function parseUiDesign(
     const maxY = Math.max(...elements.map((item) => item.y + item.h));
     const shellWidth =
       viewport === "mobile" ? 390 : viewport === "tablet" ? 834 : 1440;
+    const shellX = Math.max(0, minX - 24);
+    const shellY = Math.max(0, minY - 24);
     elements.unshift({
       kind: viewport === "mobile" ? "phone" : "browser",
-      x: Math.max(0, minX - 24),
-      y: Math.max(0, minY - 24),
-      w: Math.min(1600, Math.max(shellWidth, maxX + 48)),
-      h: Math.max(viewport === "mobile" ? 844 : 900, maxY + 48),
+      x: shellX,
+      y: shellY,
+      w: Math.min(1600, Math.max(shellWidth, maxX - shellX + 48)),
+      h: Math.max(viewport === "mobile" ? 844 : 900, maxY - shellY + 48),
       label: title,
       detail: title,
       color: "zinc",
