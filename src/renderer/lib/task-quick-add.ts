@@ -82,9 +82,14 @@ export function parseQuickAddTask(
     if (
       afterVersionDot ||
       beforeVersionDot ||
-      (versionContext && !prefix) ||
+      versionContext ||
       (prefix && !minuteText && !markerText && streetContext) ||
-      !(minuteText || prefix || markerText)
+      !(minuteText || prefix || markerText) ||
+      (minuteText &&
+        match[0].includes(".") &&
+        !prefix &&
+        !markerText &&
+        !/^\s*[.!?]?\s*$/.test(following))
     )
       continue;
     // Marker pm/am adalah bukti jam paling kuat. Prefix at/jam pada angka
@@ -92,9 +97,9 @@ export function parseQuickAddTask(
     const score =
       (markerText ? 100 : 0) +
       (match[0].includes(":") ? 60 : 0) +
-      (prefix ? 40 : 0) +
+      (prefix ? 120 : 0) +
       (minuteText ? 20 : 0);
-    if (score > timeScore) {
+    if (score >= timeScore) {
       timeMatch = match;
       timeScore = score;
     }

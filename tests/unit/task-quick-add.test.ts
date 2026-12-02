@@ -153,6 +153,33 @@ describe("parseQuickAddTask", () => {
     expect(parsed.title).toBe("Meet - Main Street");
     expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
   });
+
+  it("prefers later explicit deadlines over footage offsets", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Review footage from 1:30 tomorrow at 9",
+      now,
+    );
+    expect(parsed.title).toBe("Review footage from 1:30");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
+  });
+
+  it("does not treat bare dotted chapter numbers as times", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Read chapter 2.15 tomorrow", now);
+    expect(parsed.title).toBe("Read chapter 2.15");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(12);
+  });
+
+  it("does not treat prefixed recording timestamps as deadlines", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Review timestamp at 1:30 in the recording tomorrow at 9",
+      now,
+    );
+    expect(parsed.title).toBe("Review timestamp at 1:30 in the recording");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();
