@@ -1376,11 +1376,14 @@ fn move_file_asset<R: Runtime>(
     if next_relative == relative_path {
         return file_asset_by_id(&root, &connection, file_id);
     }
-    let same_file_case_variant =
-        source.to_string_lossy().to_lowercase() == target.to_string_lossy().to_lowercase();
-    if !same_file_case_variant && fs::canonicalize(&target).ok().as_ref() == Some(&source) {
-        return file_asset_by_id(&root, &connection, file_id);
-    }
+    // Nama yang hanya berbeda besar/kecil belum tentu file yang sama. Di
+    // filesystem case-sensitive `a.txt` dan `A.txt` bisa dua file berbeda;
+    // hanya lanjutkan rename case-only bila target benar-benar resolve ke
+    // file sumber (kasus NTFS/Windows).
+    let same_file_case_variant = target.exists()
+        && fs::canonicalize(&source).ok().is_some_and(|source_file| {
+            fs::canonicalize(&target).ok() == Some(source_file)
+        });
     let taken: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM file_assets WHERE relative_path = ?1 AND id != ?2)",
