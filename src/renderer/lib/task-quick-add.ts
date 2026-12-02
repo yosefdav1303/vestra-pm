@@ -111,35 +111,44 @@ export function parseQuickAddTask(
     }
   }
 
-  const timeMatch = title.match(
-    /\b(?:(at|jam)\s+)?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*(am|pm|pagi|sore|malam)?\b/i,
-  );
-  if (timeMatch) {
-    const [, prefix, hourText, minuteText, markerText] = timeMatch;
+  const timePattern =
+    /\b(?:(at|jam)\s+)?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*(am|pm|pagi|sore|malam)?\b/gi;
+  let timeMatch: RegExpExecArray | null = null;
+  for (const match of title.matchAll(timePattern)) {
+    const [, prefix, , minuteText, markerText] = match;
+    const before = match.index > 0 ? title[match.index - 1] : "";
+    const after = title[match.index + match[0].length] ?? "";
     // Angka polos seperti "task 2" bukan jam; harus ada titik dua, at/jam,
-    // atau penanda am/pm/pagi/sore/malam.
-    if (minuteText || prefix || markerText) {
-      let hour = Number(hourText);
-      const minute = Number(minuteText ?? 0);
-      const marker = (markerText ?? "").toLowerCase();
-      const afternoon =
-        marker === "pm" || marker === "sore" || marker === "malam";
-      if (afternoon && hour < 12) hour += 12;
-      if ((marker === "am" || marker === "pagi") && hour === 12) hour = 0;
-      if (hour <= 23 && minute <= 59) {
-        if (dueDate === null) {
-          const candidate = new Date(now);
-          candidate.setHours(hour, minute, 0, 0);
-          if (candidate.getTime() <= now.getTime())
-            candidate.setDate(candidate.getDate() + 1);
-          dueDate = Math.floor(candidate.getTime() / 1000);
-        } else {
-          const date = new Date(dueDate * 1000);
-          date.setHours(hour, minute, 0, 0);
-          dueDate = Math.floor(date.getTime() / 1000);
-        }
-        title = title.replace(timeMatch[0], " ").replace(/\s+/g, " ").trim();
+    // atau penanda am/pm/pagi/sore/malam. Angka di dalam versi seperti
+    // 2.15.0 juga bukan jam walau memakai titik.
+    const partOfVersion = before === "." || after === ".";
+    if (!partOfVersion && (minuteText || prefix || markerText)) {
+      timeMatch = match;
+      break;
+    }
+  }
+  if (timeMatch) {
+    const [, , hourText, minuteText, markerText] = timeMatch;
+    let hour = Number(hourText);
+    const minute = Number(minuteText ?? 0);
+    const marker = (markerText ?? "").toLowerCase();
+    const afternoon =
+      marker === "pm" || marker === "sore" || marker === "malam";
+    if (afternoon && hour < 12) hour += 12;
+    if ((marker === "am" || marker === "pagi") && hour === 12) hour = 0;
+    if (hour <= 23 && minute <= 59) {
+      if (dueDate === null) {
+        const candidate = new Date(now);
+        candidate.setHours(hour, minute, 0, 0);
+        if (candidate.getTime() <= now.getTime())
+          candidate.setDate(candidate.getDate() + 1);
+        dueDate = Math.floor(candidate.getTime() / 1000);
+      } else {
+        const date = new Date(dueDate * 1000);
+        date.setHours(hour, minute, 0, 0);
+        dueDate = Math.floor(date.getTime() / 1000);
       }
+      title = title.replace(timeMatch[0], " ").replace(/\s+/g, " ").trim();
     }
   }
 

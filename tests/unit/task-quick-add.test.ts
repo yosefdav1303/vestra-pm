@@ -38,6 +38,19 @@ describe("parseQuickAddTask", () => {
     expect(parsed.dueDate).toBeNull();
   });
 
+  it("keeps scanning after plain numbers until an explicit time", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Review chapter 2 at 3pm", now);
+    expect(parsed.title).toBe("Review chapter 2");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(15);
+  });
+
+  it("does not treat dotted version numbers as times", () => {
+    const parsed = parseQuickAddTask("Check 2.15.0 release");
+    expect(parsed.title).toBe("Check 2.15.0 release");
+    expect(parsed.dueDate).toBeNull();
+  });
+
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();
