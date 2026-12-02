@@ -87,6 +87,7 @@ import {
 } from "@/renderer/lib/notch-settings";
 import { getName, setName } from "@/renderer/lib/profile";
 import { queryKeys } from "@/renderer/lib/query/keys";
+import { parseReleaseNotes } from "@/renderer/lib/release-notes";
 import { exportTasksToExcel } from "@/renderer/lib/task-export";
 import {
   getPalette,
@@ -1714,17 +1715,39 @@ export function SettingsPage() {
                   }}
                 />
               </SetRow>
-              {update?.available && update.notes.trim() ? (
+              {update?.notes.trim() ? (
                 <>
                   <div className="eyebrow" style={{ margin: "16px 0 6px" }}>
-                    {t("What's new")}
+                    {t("What's new in this version")}
                   </div>
-                  <p
-                    className="mut"
-                    style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}
-                  >
-                    {update.notes.trim()}
-                  </p>
+                  {parseReleaseNotes(update.notes).length > 0 ? (
+                    <div className="col" style={{ gap: 8 }}>
+                      {parseReleaseNotes(update.notes).map((section) => (
+                        <section
+                          key={section.title}
+                          className="card"
+                          style={{ padding: 10 }}
+                        >
+                          <b style={{ fontSize: 12.5 }}>{section.title}</b>
+                          <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                            {section.items.map((item) => (
+                              <li
+                                key={item}
+                                className="mut"
+                                style={{ fontSize: 12, marginTop: 3 }}
+                              >
+                                {item}
+                              </li>
+                            ))}
+                          </ul>
+                        </section>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mut" style={{ fontSize: 12.5 }}>
+                      {t("No detailed notes are available for this release.")}
+                    </p>
+                  )}
                 </>
               ) : null}
             </>

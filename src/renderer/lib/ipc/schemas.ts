@@ -149,6 +149,7 @@ export const taskSchema = z
     depends_on: z.string().default(""),
     custom_fields: z.string().default("{}"),
     recurring_parent_id: int.nullable().default(null),
+    recurrence_anchor: int.nullable().default(null),
   })
   .transform(
     ({
@@ -163,6 +164,7 @@ export const taskSchema = z
       depends_on,
       custom_fields,
       recurring_parent_id,
+      recurrence_anchor,
       ...rest
     }) => ({
       startDate: start_date,
@@ -179,6 +181,7 @@ export const taskSchema = z
         .map((value) => Number(value.trim()))
         .filter((value) => Number.isInteger(value) && value > 0),
       recurringParentId: recurring_parent_id,
+      recurrenceAnchor: recurrence_anchor,
       customFields: (() => {
         try {
           const parsed = JSON.parse(custom_fields || "{}") as unknown;
@@ -194,6 +197,22 @@ export const taskSchema = z
 export type Task = z.infer<typeof taskSchema>;
 
 export const tasksSchema = z.array(taskSchema);
+
+export const taskCommentSchema = z
+  .object({
+    id: int,
+    task_id: int,
+    body: z.string(),
+    kind: z.enum(["comment", "activity"]).default("comment"),
+    created_at: int,
+  })
+  .transform(({ task_id, created_at, ...rest }) => ({
+    ...rest,
+    taskId: task_id,
+    createdAt: created_at,
+  }));
+export type TaskComment = z.infer<typeof taskCommentSchema>;
+export const taskCommentsSchema = z.array(taskCommentSchema);
 
 export const fileAssetSchema = z
   .object({

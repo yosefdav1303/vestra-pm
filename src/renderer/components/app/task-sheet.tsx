@@ -1,4 +1,4 @@
-import { Loader2, X } from "lucide-react";
+import { Loader2, MessageSquare, Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/renderer/components/ui/button";
 import {
@@ -20,11 +20,13 @@ import { Textarea } from "@/renderer/components/ui/textarea";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import {
+  useAddTaskComment,
   useCreateSubtask,
   useSetTaskCustomFields,
   useSetTaskDependencies,
   useSetTaskRecurrence,
   useSetTaskStatus,
+  useTaskComments,
   useTasks,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
@@ -70,12 +72,26 @@ function unixToDateInput(value: number | null): string {
   return `${year}-${month}-${day}`;
 }
 
-function dateInputToUnix(value: string): number | null {
+function dateInputToUnix(
+  value: string,
+  preserveTimeFrom: number | null = null,
+): number | null {
   if (!value) return null;
   const date = new Date(`${value}T12:00:00`);
-  return Number.isNaN(date.getTime())
-    ? null
-    : Math.floor(date.getTime() / 1000);
+  if (Number.isNaN(date.getTime())) return null;
+  if (
+    preserveTimeFrom !== null &&
+    unixToDateInput(preserveTimeFrom) === value
+  ) {
+    const original = new Date(preserveTimeFrom * 1000);
+    date.setHours(
+      original.getHours(),
+      original.getMinutes(),
+      original.getSeconds(),
+      0,
+    );
+  }
+  return Math.floor(date.getTime() / 1000);
 }
 
 interface Draft {
@@ -140,6 +156,8 @@ export function TaskSheet({
   const updateTask = useUpdateTask();
   const setTaskStatus = useSetTaskStatus();
   const createSubtask = useCreateSubtask();
+  const comments = useTaskComments(task.id);
+  const addComment = useAddTaskComment();
   const setRecurrence = useSetTaskRecurrence();
   const setDependencies = useSetTaskDependencies();
   const setCustomFields = useSetTaskCustomFields();
@@ -175,8 +193,8 @@ export function TaskSheet({
           requirement: next.requirement,
           projectId: next.projectId === "none" ? null : Number(next.projectId),
           sprintId: next.sprintId === "none" ? null : Number(next.sprintId),
-          dueDate: dateInputToUnix(next.due),
-          startDate: dateInputToUnix(next.start),
+          dueDate: dateInputToUnix(next.due, taskRef.current.dueDate),
+          startDate: dateInputToUnix(next.start, taskRef.current.startDate),
         },
       },
       {
@@ -336,6 +354,17 @@ export function TaskSheet({
     );
   };
 
+  const submitComment = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = form.elements.namedItem(
+      "comment",
+    ) as HTMLTextAreaElement | null;
+    const body = input?.value.trim() ?? "";
+    if (!body) return;
+    addComment.mutate({ id: task.id, body }, { onSuccess: () => form.reset() });
+  };
+
   const fieldLabel =
     "mb-1 block text-[11px] font-semibold text-muted-foreground";
 
@@ -345,7 +374,8 @@ export function TaskSheet({
       <div className="absolute inset-0" onClick={onClose} />
       <aside
         ref={asideRef}
-        className="relative flex max-h-full w-full max-w-[560px] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+        className="relative flex max-h-full flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+        style={{ width: "min(1080px, 100%)" }}
       >
         {/* Sentinel awal: Shift+Tab dari elemen pertama mendarat di sini lalu dilempar ke elemen terakhir. */}
         <button
@@ -403,396 +433,473 @@ export function TaskSheet({
           </Button>
         </div>
 
-        <div className="grid flex-1 content-start gap-3.5 overflow-y-auto px-4 py-3.5">
-          {parentTask ? (
-            <div className="rounded-lg border border-border/60 bg-secondary/30 px-2.5 py-2 text-[10.5px] text-muted-foreground">
-              {t("Subtask of")}{" "}
-              <b className="text-foreground">{parentTask.title}</b>
-            </div>
-          ) : null}
+        <div className="flex min-h-0 flex-1">
+          <div className="grid flex-1 content-start gap-3.5 overflow-y-auto px-4 py-3.5">
+            {parentTask ? (
+              <div className="rounded-lg border border-border/60 bg-secondary/30 px-2.5 py-2 text-[10.5px] text-muted-foreground">
+                {t("Subtask of")}{" "}
+                <b className="text-foreground">{parentTask.title}</b>
+              </div>
+            ) : null}
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <span className={fieldLabel}>{t("Repeat")}</span>
-              <Select
-                value={task.recurrence || "none"}
-                onValueChange={(value) =>
-                  setRecurrence.mutate({
-                    id: task.id,
-                    recurrence: value === "none" ? "" : value,
-                  })
-                }
-              >
-                <SelectTrigger className="h-8 text-[11px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">{t("Does not repeat")}</SelectItem>
-                  <SelectItem value="daily">{t("Daily")}</SelectItem>
-                  <SelectItem value="weekdays">{t("Weekdays")}</SelectItem>
-                  <SelectItem value="weekly">{t("Weekly")}</SelectItem>
-                  <SelectItem value="monthly">{t("Monthly")}</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <span className={fieldLabel}>{t("Repeat")}</span>
+                <Select
+                  value={task.recurrence || "none"}
+                  onValueChange={(value) =>
+                    setRecurrence.mutate({
+                      id: task.id,
+                      recurrence: value === "none" ? "" : value,
+                    })
+                  }
+                >
+                  <SelectTrigger className="h-8 text-[11px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">{t("Does not repeat")}</SelectItem>
+                    <SelectItem value="daily">{t("Daily")}</SelectItem>
+                    <SelectItem value="weekdays">{t("Weekdays")}</SelectItem>
+                    <SelectItem value="weekly">{t("Weekly")}</SelectItem>
+                    <SelectItem value="monthly">{t("Monthly")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <span className={fieldLabel}>{t("Blocked by")}</span>
+                <select
+                  multiple
+                  value={task.dependsOn.map(String)}
+                  onChange={(event) =>
+                    setDependencies.mutate({
+                      id: task.id,
+                      dependsOn: Array.from(event.target.selectedOptions).map(
+                        (option) => Number(option.value),
+                      ),
+                    })
+                  }
+                  className="min-h-[64px] w-full rounded-md border border-input bg-transparent px-2 py-1 text-[10.5px]"
+                >
+                  {dependencyOptions.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      #{item.id} {item.title}
+                    </option>
+                  ))}
+                </select>
+                {openDependencies.length > 0 ? (
+                  <p className="mt-1 text-[9.5px] font-semibold text-amber-300">
+                    {t(
+                      "Waiting on {0}",
+                      openDependencies.map((item) => `#${item.id}`).join(", "),
+                    )}
+                  </p>
+                ) : null}
+              </div>
             </div>
+
+            <div className="rounded-lg border border-border/60 p-2.5">
+              <div className="mb-2 flex items-center justify-between">
+                <span className={cn(fieldLabel, "mb-0")}>{t("Subtasks")}</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {childTasks.filter((item) => item.status === "done").length}/
+                  {childTasks.length}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {childTasks.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-2 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      className={cn(
+                        "size-3.5 rounded-full border",
+                        item.status === "done"
+                          ? "border-emerald-400 bg-emerald-400"
+                          : "border-muted-foreground/50",
+                      )}
+                      aria-label={t("Toggle {0}", item.title)}
+                      onClick={() =>
+                        setTaskStatus.mutate({
+                          id: item.id,
+                          nextStatus: item.status === "done" ? "todo" : "done",
+                        })
+                      }
+                    />
+                    <span
+                      className={cn(
+                        "min-w-0 flex-1 truncate",
+                        item.status === "done" && "line-through opacity-60",
+                      )}
+                    >
+                      {item.title}
+                    </span>
+                  </div>
+                ))}
+                {childTasks.length === 0 ? (
+                  <p className="text-[10px] text-muted-foreground">
+                    {t("No subtasks yet")}
+                  </p>
+                ) : null}
+              </div>
+              <form className="mt-2 flex gap-1.5" onSubmit={submitSubtask}>
+                <Input
+                  name="subtask"
+                  placeholder={t("Add subtask")}
+                  className="h-7 text-[10.5px]"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-7 px-2 text-[10.5px]"
+                >
+                  {t("Add")}
+                </Button>
+              </form>
+            </div>
+
             <div>
-              <span className={fieldLabel}>{t("Blocked by")}</span>
-              <select
-                multiple
-                value={task.dependsOn.map(String)}
-                onChange={(event) =>
-                  setDependencies.mutate({
+              <span className={fieldLabel}>{t("Custom fields")}</span>
+              <Textarea
+                key={`${task.id}-${task.updatedAt}`}
+                defaultValue={customFieldsText(task.customFields)}
+                rows={2}
+                placeholder={t("One per line: client: Acme")}
+                className="text-[11px] leading-relaxed"
+                onBlur={(event) =>
+                  setCustomFields.mutate({
                     id: task.id,
-                    dependsOn: Array.from(event.target.selectedOptions).map(
-                      (option) => Number(option.value),
-                    ),
+                    customFields: parseCustomFieldsText(event.target.value),
                   })
                 }
-                className="min-h-[64px] w-full rounded-md border border-input bg-transparent px-2 py-1 text-[10.5px]"
-              >
-                {dependencyOptions.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    #{item.id} {item.title}
-                  </option>
-                ))}
-              </select>
-              {openDependencies.length > 0 ? (
-                <p className="mt-1 text-[9.5px] font-semibold text-amber-300">
+              />
+              <p className="mt-1 text-[9.5px] text-muted-foreground">
+                {t("Saved as structured portable JSON.")}
+              </p>
+            </div>
+
+            <div className="order-last">
+              <span className={fieldLabel}>{t("Description")}</span>
+              <Textarea
+                value={draft.description}
+                onChange={(event) => edit({ description: event.target.value })}
+                rows={3}
+                placeholder={t("Context, scenarios, recovery path…")}
+                className="text-[11.5px] leading-relaxed"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <span className={fieldLabel}>{t("Move to")}</span>
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {STATUS_OPTIONS.map((option) => {
+                    const active = draft.status === option.value;
+                    const allowed =
+                      active ||
+                      ALLOWED_STATUS[draft.status].includes(option.value);
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        disabled={!allowed}
+                        aria-pressed={active}
+                        title={
+                          allowed
+                            ? option.label
+                            : t("Not a valid move from {0}", draft.status)
+                        }
+                        className={cn(
+                          "h-7 rounded-md border border-border px-2 text-[10.5px]",
+                          active
+                            ? "border-primary/60 bg-primary/15 text-foreground"
+                            : allowed
+                              ? "text-muted-foreground hover:bg-muted"
+                              : "cursor-not-allowed text-muted-foreground/35",
+                        )}
+                        onClick={() => {
+                          // Chip status yang sedang aktif bukan perpindahan.
+                          if (active) return;
+                          const nextStatus = option.value;
+                          setDraft({ ...draftRef.current, status: nextStatus });
+                          // Transisi status tervalidasi backend — tidak lewat update_task.
+                          setTaskStatus.mutate(
+                            { id: task.id, nextStatus },
+                            {
+                              onError: () =>
+                                // Transisi ditolak: kembalikan tampilan ke status
+                                // sebenarnya.
+                                setDraft((current) => ({
+                                  ...current,
+                                  status: taskRef.current.status,
+                                })),
+                            },
+                          );
+                        }}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <span className={fieldLabel}>Priority</span>
+                <Select
+                  value={draft.priority}
+                  onValueChange={(value) => edit({ priority: value }, true)}
+                >
+                  <SelectTrigger className="h-8 text-[11px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PRIORITY_OPTIONS.map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {option}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <span className={fieldLabel}>Start date</span>
+                <Input
+                  type="date"
+                  value={draft.start}
+                  onChange={(event) => editDate("start", event.target.value)}
+                  onBlur={settleDates}
+                  className="h-8 text-[11px]"
+                />
+              </div>
+              <div>
+                <span className={fieldLabel}>Due date</span>
+                <Input
+                  type="date"
+                  value={draft.due}
+                  onChange={(event) => editDate("due", event.target.value)}
+                  onBlur={settleDates}
+                  className={cn(
+                    "h-8 text-[11px]",
+                    task.dueDate !== null &&
+                      task.dueDate < Math.floor(Date.now() / 1000) &&
+                      task.status !== "done" &&
+                      "text-rose-300",
+                  )}
+                />
+              </div>
+              <div>
+                <span className={fieldLabel}>Owner</span>
+                <Input
+                  value={draft.owner}
+                  onChange={(event) => edit({ owner: event.target.value })}
+                  placeholder={t("not set")}
+                  className="h-8 text-[11px]"
+                />
+              </div>
+              <div>
+                <span className={fieldLabel}>Project</span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex h-8 w-full items-center gap-2 rounded-md border border-input bg-transparent px-2 text-[11px]"
+                    >
+                      {(() => {
+                        const current = (projects.data ?? []).find(
+                          (project) => String(project.id) === draft.projectId,
+                        );
+                        return (
+                          <>
+                            <span
+                              className="pdot"
+                              style={
+                                current
+                                  ? { background: current.color }
+                                  : {
+                                      background: "transparent",
+                                      border: "1.5px dashed var(--dim)",
+                                    }
+                              }
+                            />
+                            <span className="min-w-0 flex-1 truncate text-left">
+                              {current?.name ?? t("No project")}
+                            </span>
+                          </>
+                        );
+                      })()}
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-64">
+                    <DropdownMenuRadioGroup
+                      value={draft.projectId}
+                      onValueChange={(value) =>
+                        edit({ projectId: value }, true)
+                      }
+                    >
+                      {(projects.data ?? [])
+                        .filter((project) => project.status !== "archived")
+                        .map((project) => {
+                          const open = (tasks.data ?? []).filter(
+                            (task) =>
+                              task.projectId === project.id &&
+                              task.status !== "done" &&
+                              task.status !== "cancelled",
+                          ).length;
+                          return (
+                            <DropdownMenuRadioItem
+                              key={project.id}
+                              value={String(project.id)}
+                            >
+                              <span className="proj-pick-item">
+                                <span
+                                  className="pdot"
+                                  style={{ background: project.color }}
+                                />
+                                <span className="min-w-0 flex-1 truncate">
+                                  {project.name}
+                                </span>
+                                <span className="n">
+                                  {open} {t("open")}
+                                </span>
+                              </span>
+                            </DropdownMenuRadioItem>
+                          );
+                        })}
+                      <DropdownMenuRadioItem
+                        value="none"
+                        className="proj-pick-empty"
+                      >
+                        <span className="proj-pick-item">
+                          <span
+                            className="pdot"
+                            style={{
+                              background: "transparent",
+                              border: "1.5px dashed var(--dim)",
+                            }}
+                          />
+                          <span className="min-w-0 flex-1 truncate">
+                            {t("No project")}
+                          </span>
+                        </span>
+                      </DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+              <div>
+                <span className={fieldLabel}>Sprint</span>
+                <Select
+                  value={draft.sprintId}
+                  onValueChange={(value) => edit({ sprintId: value }, true)}
+                >
+                  <SelectTrigger className="h-8 text-[11px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">{t("No sprint")}</SelectItem>
+                    {sprints.data?.map((sprint) => (
+                      <SelectItem key={sprint.id} value={String(sprint.id)}>
+                        {sprint.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <span className={fieldLabel}>Estimate</span>
+                <Input
+                  value={draft.estimate}
+                  onChange={(event) => edit({ estimate: event.target.value })}
+                  placeholder={t("5 hours")}
+                  className="h-8 text-[11px]"
+                />
+              </div>
+              <div>
+                <span className={fieldLabel}>Requirement</span>
+                <Input
+                  value={draft.requirement}
+                  onChange={(event) =>
+                    edit({ requirement: event.target.value })
+                  }
+                  placeholder="REQ-014"
+                  className="h-8 text-[11px]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <section
+            className="flex w-[320px] shrink-0 flex-col border-l border-border/60 bg-secondary/10"
+            aria-label={t("Comments")}
+          >
+            <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2.5">
+              <MessageSquare className="size-3.5 text-muted-foreground" />
+              <b className="text-[12px]">{t("Comments")}</b>
+              <span className="ml-auto text-[10px] text-muted-foreground">
+                {comments.data?.length ?? 0}
+              </span>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 py-3">
+              {(comments.data ?? []).length === 0 ? (
+                <p className="text-[10.5px] text-muted-foreground">
                   {t(
-                    "Waiting on {0}",
-                    openDependencies.map((item) => `#${item.id}`).join(", "),
+                    "No comments yet. Write progress, blockers, or decisions here.",
                   )}
                 </p>
               ) : null}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-border/60 p-2.5">
-            <div className="mb-2 flex items-center justify-between">
-              <span className={cn(fieldLabel, "mb-0")}>{t("Subtasks")}</span>
-              <span className="text-[10px] text-muted-foreground">
-                {childTasks.filter((item) => item.status === "done").length}/
-                {childTasks.length}
-              </span>
-            </div>
-            <div className="space-y-1.5">
-              {childTasks.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center gap-2 text-[11px]"
+              {(comments.data ?? []).map((comment) => (
+                <article
+                  key={comment.id}
+                  className={cn(
+                    "rounded-lg border px-2.5 py-2",
+                    comment.kind === "activity"
+                      ? "border-border/50 bg-secondary/30"
+                      : "border-border bg-card",
+                  )}
                 >
-                  <button
-                    type="button"
-                    className={cn(
-                      "size-3.5 rounded-full border",
-                      item.status === "done"
-                        ? "border-emerald-400 bg-emerald-400"
-                        : "border-muted-foreground/50",
+                  <p className="whitespace-pre-wrap text-[11px] leading-relaxed">
+                    {comment.body}
+                  </p>
+                  <time className="mt-1 block text-[9.5px] font-semibold text-muted-foreground">
+                    {new Date(comment.createdAt * 1000).toLocaleString(
+                      dateLocale(),
+                      {
+                        day: "2-digit",
+                        month: "short",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      },
                     )}
-                    aria-label={t("Toggle {0}", item.title)}
-                    onClick={() =>
-                      setTaskStatus.mutate({
-                        id: item.id,
-                        nextStatus: item.status === "done" ? "todo" : "done",
-                      })
-                    }
-                  />
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate",
-                      item.status === "done" && "line-through opacity-60",
-                    )}
-                  >
-                    {item.title}
-                  </span>
-                </div>
+                    {comment.kind === "activity" ? ` · ${t("Activity")}` : ""}
+                  </time>
+                </article>
               ))}
-              {childTasks.length === 0 ? (
-                <p className="text-[10px] text-muted-foreground">
-                  {t("No subtasks yet")}
-                </p>
-              ) : null}
             </div>
-            <form className="mt-2 flex gap-1.5" onSubmit={submitSubtask}>
-              <Input
-                name="subtask"
-                placeholder={t("Add subtask")}
-                className="h-7 text-[10.5px]"
+            <form
+              className="border-t border-border/60 p-2.5"
+              onSubmit={submitComment}
+            >
+              <Textarea
+                name="comment"
+                rows={2}
+                placeholder={t("Write a progress comment…")}
+                className="resize-none text-[11px]"
               />
-              <Button
-                type="submit"
-                size="sm"
-                className="h-7 px-2 text-[10.5px]"
-              >
-                {t("Add")}
-              </Button>
-            </form>
-          </div>
-
-          <div>
-            <span className={fieldLabel}>{t("Custom fields")}</span>
-            <Textarea
-              key={`${task.id}-${task.updatedAt}`}
-              defaultValue={customFieldsText(task.customFields)}
-              rows={2}
-              placeholder={t("One per line: client: Acme")}
-              className="text-[11px] leading-relaxed"
-              onBlur={(event) =>
-                setCustomFields.mutate({
-                  id: task.id,
-                  customFields: parseCustomFieldsText(event.target.value),
-                })
-              }
-            />
-            <p className="mt-1 text-[9.5px] text-muted-foreground">
-              {t("Saved as structured portable JSON.")}
-            </p>
-          </div>
-
-          <div className="order-last">
-            <span className={fieldLabel}>{t("Description")}</span>
-            <Textarea
-              value={draft.description}
-              onChange={(event) => edit({ description: event.target.value })}
-              rows={3}
-              placeholder={t("Context, scenarios, recovery path…")}
-              className="text-[11.5px] leading-relaxed"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <span className={fieldLabel}>{t("Move to")}</span>
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {STATUS_OPTIONS.map((option) => {
-                  const active = draft.status === option.value;
-                  const allowed =
-                    active ||
-                    ALLOWED_STATUS[draft.status].includes(option.value);
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      disabled={!allowed}
-                      aria-pressed={active}
-                      title={
-                        allowed
-                          ? option.label
-                          : t("Not a valid move from {0}", draft.status)
-                      }
-                      className={cn(
-                        "h-7 rounded-md border border-border px-2 text-[10.5px]",
-                        active
-                          ? "border-primary/60 bg-primary/15 text-foreground"
-                          : allowed
-                            ? "text-muted-foreground hover:bg-muted"
-                            : "cursor-not-allowed text-muted-foreground/35",
-                      )}
-                      onClick={() => {
-                        // Chip status yang sedang aktif bukan perpindahan.
-                        if (active) return;
-                        const nextStatus = option.value;
-                        setDraft({ ...draftRef.current, status: nextStatus });
-                        // Transisi status tervalidasi backend — tidak lewat update_task.
-                        setTaskStatus.mutate(
-                          { id: task.id, nextStatus },
-                          {
-                            onError: () =>
-                              // Transisi ditolak: kembalikan tampilan ke status
-                              // sebenarnya.
-                              setDraft((current) => ({
-                                ...current,
-                                status: taskRef.current.status,
-                              })),
-                          },
-                        );
-                      }}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
+              <div className="mt-1.5 flex justify-end">
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-7 gap-1 px-2.5 text-[10.5px]"
+                  disabled={addComment.isPending}
+                >
+                  <Send className="size-3" />
+                  {t("Post")}
+                </Button>
               </div>
-            </div>
-            <div>
-              <span className={fieldLabel}>Priority</span>
-              <Select
-                value={draft.priority}
-                onValueChange={(value) => edit({ priority: value }, true)}
-              >
-                <SelectTrigger className="h-8 text-[11px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {PRIORITY_OPTIONS.map((option) => (
-                    <SelectItem key={option} value={option}>
-                      {option}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <span className={fieldLabel}>Start date</span>
-              <Input
-                type="date"
-                value={draft.start}
-                onChange={(event) => editDate("start", event.target.value)}
-                onBlur={settleDates}
-                className="h-8 text-[11px]"
-              />
-            </div>
-            <div>
-              <span className={fieldLabel}>Due date</span>
-              <Input
-                type="date"
-                value={draft.due}
-                onChange={(event) => editDate("due", event.target.value)}
-                onBlur={settleDates}
-                className={cn(
-                  "h-8 text-[11px]",
-                  task.dueDate !== null &&
-                    task.dueDate < Math.floor(Date.now() / 1000) &&
-                    task.status !== "done" &&
-                    "text-rose-300",
-                )}
-              />
-            </div>
-            <div>
-              <span className={fieldLabel}>Owner</span>
-              <Input
-                value={draft.owner}
-                onChange={(event) => edit({ owner: event.target.value })}
-                placeholder={t("not set")}
-                className="h-8 text-[11px]"
-              />
-            </div>
-            <div>
-              <span className={fieldLabel}>Project</span>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex h-8 w-full items-center gap-2 rounded-md border border-input bg-transparent px-2 text-[11px]"
-                  >
-                    {(() => {
-                      const current = (projects.data ?? []).find(
-                        (project) => String(project.id) === draft.projectId,
-                      );
-                      return (
-                        <>
-                          <span
-                            className="pdot"
-                            style={
-                              current
-                                ? { background: current.color }
-                                : {
-                                    background: "transparent",
-                                    border: "1.5px dashed var(--dim)",
-                                  }
-                            }
-                          />
-                          <span className="min-w-0 flex-1 truncate text-left">
-                            {current?.name ?? t("No project")}
-                          </span>
-                        </>
-                      );
-                    })()}
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64">
-                  <DropdownMenuRadioGroup
-                    value={draft.projectId}
-                    onValueChange={(value) => edit({ projectId: value }, true)}
-                  >
-                    {(projects.data ?? [])
-                      .filter((project) => project.status !== "archived")
-                      .map((project) => {
-                        const open = (tasks.data ?? []).filter(
-                          (task) =>
-                            task.projectId === project.id &&
-                            task.status !== "done" &&
-                            task.status !== "cancelled",
-                        ).length;
-                        return (
-                          <DropdownMenuRadioItem
-                            key={project.id}
-                            value={String(project.id)}
-                          >
-                            <span className="proj-pick-item">
-                              <span
-                                className="pdot"
-                                style={{ background: project.color }}
-                              />
-                              <span className="min-w-0 flex-1 truncate">
-                                {project.name}
-                              </span>
-                              <span className="n">
-                                {open} {t("open")}
-                              </span>
-                            </span>
-                          </DropdownMenuRadioItem>
-                        );
-                      })}
-                    <DropdownMenuRadioItem
-                      value="none"
-                      className="proj-pick-empty"
-                    >
-                      <span className="proj-pick-item">
-                        <span
-                          className="pdot"
-                          style={{
-                            background: "transparent",
-                            border: "1.5px dashed var(--dim)",
-                          }}
-                        />
-                        <span className="min-w-0 flex-1 truncate">
-                          {t("No project")}
-                        </span>
-                      </span>
-                    </DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-            <div>
-              <span className={fieldLabel}>Sprint</span>
-              <Select
-                value={draft.sprintId}
-                onValueChange={(value) => edit({ sprintId: value }, true)}
-              >
-                <SelectTrigger className="h-8 text-[11px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">{t("No sprint")}</SelectItem>
-                  {sprints.data?.map((sprint) => (
-                    <SelectItem key={sprint.id} value={String(sprint.id)}>
-                      {sprint.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <span className={fieldLabel}>Estimate</span>
-              <Input
-                value={draft.estimate}
-                onChange={(event) => edit({ estimate: event.target.value })}
-                placeholder={t("5 hours")}
-                className="h-8 text-[11px]"
-              />
-            </div>
-            <div>
-              <span className={fieldLabel}>Requirement</span>
-              <Input
-                value={draft.requirement}
-                onChange={(event) => edit({ requirement: event.target.value })}
-                placeholder="REQ-014"
-                className="h-8 text-[11px]"
-              />
-            </div>
-          </div>
+            </form>
+          </section>
         </div>
 
         <div className="flex items-center justify-between border-t border-border/60 px-4 py-2.5">

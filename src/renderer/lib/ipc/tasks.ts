@@ -1,5 +1,13 @@
 import { callParsed } from "./client";
-import { type Task, type TaskStatus, taskSchema, tasksSchema } from "./schemas";
+import {
+  type Task,
+  type TaskComment,
+  type TaskStatus,
+  taskCommentSchema,
+  taskCommentsSchema,
+  taskSchema,
+  tasksSchema,
+} from "./schemas";
 
 export type TaskInput = {
   title: string;
@@ -11,6 +19,21 @@ export type TaskInput = {
 
 export function listTasks(): Promise<Task[]> {
   return callParsed("list_tasks", (value) => tasksSchema.parse(value));
+}
+
+export type CaptureTaskInput = {
+  title: string;
+  priority: string;
+  dueDate: number | null;
+  recurrence: string;
+};
+
+export function createCaptureTask(input: CaptureTaskInput): Promise<Task> {
+  return callParsed(
+    "create_capture_task",
+    (value) => taskSchema.parse(value),
+    input,
+  );
 }
 
 export function createTask(input: TaskInput): Promise<Task> {
@@ -64,6 +87,7 @@ export type UpdateTaskInput = {
   sprintId: number | null;
   dueDate: number | null;
   startDate: number | null;
+  recurrenceAnchor?: number | null;
 };
 
 export function updateTask(id: number, input: UpdateTaskInput): Promise<Task> {
@@ -96,6 +120,25 @@ export function createSubtask(parentId: number, title: string): Promise<Task> {
     parentId,
     title,
   });
+}
+
+export function listTaskComments(taskId: number): Promise<TaskComment[]> {
+  return callParsed(
+    "list_task_comments",
+    (value) => taskCommentsSchema.parse(value),
+    { taskId },
+  );
+}
+
+export function addTaskComment(
+  taskId: number,
+  body: string,
+): Promise<TaskComment> {
+  return callParsed(
+    "add_task_comment",
+    (value) => taskCommentSchema.parse(value),
+    { taskId, body },
+  );
 }
 
 export function setTaskRecurrence(

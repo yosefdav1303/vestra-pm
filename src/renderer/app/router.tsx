@@ -3,6 +3,7 @@ import { ArchivePage } from "@/renderer/pages/archive";
 import { AssistantPage } from "@/renderer/pages/assistant";
 import { CalendarPage } from "@/renderer/pages/calendar";
 import { CanvasPage } from "@/renderer/pages/canvas";
+import { CapturePage } from "@/renderer/pages/capture";
 import { FilesPage } from "@/renderer/pages/files";
 import { FocusPage } from "@/renderer/pages/focus";
 import { NotesPage } from "@/renderer/pages/notes";
@@ -34,6 +35,7 @@ export function AppRouter() {
           <Route path="/archive" element={<ArchivePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/today" element={<TodayPage />} />
+          <Route path="/capture" element={<CapturePage />} />
           <Route path="/tasks" element={<TasksPage />} />
           <Route path="/calendar" element={<CalendarPage />} />
           <Route path="/timeline" element={<TimelinePage />} />

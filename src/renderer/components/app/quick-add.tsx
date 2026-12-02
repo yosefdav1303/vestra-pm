@@ -1,5 +1,5 @@
 import { FileUp, Loader2, NotebookPen, SquareCheckBig } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/renderer/components/ui/button";
 import {
@@ -29,8 +29,13 @@ import { useImportFile } from "@/renderer/hooks/use-files";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
-import { useCreateTask } from "@/renderer/hooks/use-tasks";
+import {
+  useCreateTask,
+  useSetTaskRecurrence,
+  useUpdateTask,
+} from "@/renderer/hooks/use-tasks";
 import { t } from "@/renderer/lib/i18n";
+import { parseQuickAddTask } from "@/renderer/lib/task-quick-add";
 import type { QuickAddTab } from "@/renderer/stores/ui-store";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -46,6 +51,8 @@ export function QuickAdd() {
   const sprints = useSprints();
   const createNote = useCreateNote();
   const createTask = useCreateTask();
+  const updateTask = useUpdateTask();
+  const setRecurrence = useSetTaskRecurrence();
   const importFile = useImportFile();
   const fileInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
@@ -103,15 +110,53 @@ export function QuickAdd() {
     }
   };
 
+  const parsedTask = useMemo(() => parseQuickAddTask(task.title), [task.title]);
+  const priorityFromText =
+    parsedTask.priority !== "medium" ||
+    /\b(priority|prioritas|mendesak|penting|p[0-3])\b/i.test(task.title);
+  const effectiveTask = {
+    ...parsedTask,
+    title: parsedTask.title || task.title.trim(),
+    priority: priorityFromText ? parsedTask.priority : task.priority,
+  };
+  const hasParsedDetails =
+    parsedTask.title !== task.title.trim() ||
+    parsedTask.dueDate !== null ||
+    parsedTask.recurrence !== "" ||
+    priorityFromText;
+
   const submitTask = async () => {
-    if (!task.title.trim()) return;
-    await createTask.mutateAsync({
-      title: task.title.trim(),
+    if (!effectiveTask.title) return;
+    const created = await createTask.mutateAsync({
+      title: effectiveTask.title,
       description: task.description.trim(),
-      priority: task.priority,
+      priority: effectiveTask.priority,
       projectId: task.projectId === "none" ? null : Number(task.projectId),
       sprintId: task.sprintId === "none" ? null : Number(task.sprintId),
     });
+    if (effectiveTask.dueDate !== null) {
+      await updateTask.mutateAsync({
+        id: created.id,
+        input: {
+          title: created.title,
+          description: created.description,
+          priority: created.priority,
+          owner: created.owner,
+          estimate: created.estimate,
+          requirement: created.requirement,
+          projectId: created.projectId,
+          sprintId: created.sprintId,
+          dueDate: effectiveTask.dueDate,
+          startDate: null,
+        },
+      });
+    }
+    if (effectiveTask.recurrence) {
+      await setRecurrence.mutateAsync({
+        id: created.id,
+        recurrence: effectiveTask.recurrence,
+      });
+    }
     close();
   };
 
@@ -243,6 +288,31 @@ export function QuickAdd() {
                 placeholder={t("What needs to move forward?")}
               />
             </div>
+            {hasParsedDetails ? (
+              <div className="flex flex-wrap gap-1.5 rounded-[9px] border border-border/60 bg-secondary/35 px-2 py-1.5">
+                <span className="text-[10px] font-semibold text-muted-foreground">
+                  {t("Parsed")}
+                </span>
+                {effectiveTask.title !== task.title.trim() ? (
+                  <span className="chip sq">{effectiveTask.title}</span>
+                ) : null}
+                {effectiveTask.dueDate !== null ? (
+                  <span className="chip sq a">
+                    {new Date(
+                      effectiveTask.dueDate * 1000,
+                    ).toLocaleDateString()}
+                  </span>
+                ) : null}
+                {priorityFromText ? (
+                  <span className="chip sq a">{effectiveTask.priority}</span>
+                ) : null}
+                {effectiveTask.recurrence ? (
+                  <span className="chip sq g">
+                    {t("Repeats {0}", effectiveTask.recurrence)}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             <div className="grid grid-cols-3 gap-3">
               <div className="grid gap-1.5">
                 <Label htmlFor="qa-task-priority">{t("Priority")}</Label>
@@ -322,7 +392,7 @@ export function QuickAdd() {
             </p>
             <Button
               onClick={submitTask}
-              disabled={createTask.isPending || !task.title.trim()}
+              disabled={createTask.isPending || !effectiveTask.title}
             >
               {createTask.isPending ? (
                 <Loader2 className="size-4 animate-spin" />

@@ -1,8 +1,10 @@
+import { toPng, toSvg } from "html-to-image";
 import {
   ArrowRight,
   CheckSquare,
   Circle,
   Diamond,
+  Download,
   Eraser,
   Frame,
   Link2,
@@ -12,6 +14,7 @@ import {
   MousePointer2,
   PenLine,
   Plus,
+  Redo2,
   Square,
   StickyNote,
   Trash2,
@@ -19,6 +22,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { CanvasSwitcher } from "@/renderer/components/app/canvas-switcher";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { PRIORITY_CHIP } from "@/renderer/components/app/v2";
@@ -112,9 +116,11 @@ type ItemState = {
   text: string;
   color: string;
 };
+type UpdateEntry = { id: number; before: ItemState; after: ItemState };
 type UndoEntry =
-  | { type: "create"; id: number }
-  | { type: "update"; id: number; before: ItemState }
+  | { type: "create"; id: number; item: CanvasItem }
+  | { type: "update"; id: number; before: ItemState; after: ItemState }
+  | { type: "batch"; updates: UpdateEntry[] }
   | { type: "delete"; item: CanvasItem; links: CanvasItem[] };
 
 const ZOOM_MIN = 0.3;
@@ -122,6 +128,67 @@ const ZOOM_MAX = 2;
 
 function clampZoom(zoom: number) {
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom));
+}
+
+const SNAP_GRID = 8;
+function snapValue(value: number, bypass: boolean) {
+  return bypass ? value : Math.round(value / SNAP_GRID) * SNAP_GRID;
+}
+
+function smartSnapPosition(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  itemId: number,
+  items: CanvasItem[],
+  bypass: boolean,
+) {
+  const grid = {
+    x: snapValue(x, bypass),
+    y: snapValue(y, bypass),
+  };
+  if (bypass) return grid;
+  const threshold = 6;
+  let bestX: { delta: number; value: number } | null = null;
+  let bestY: { delta: number; value: number } | null = null;
+  for (const other of items) {
+    if (
+      other.id === itemId ||
+      other.kind === "connector" ||
+      other.kind === "stroke"
+    )
+      continue;
+    const otherH =
+      other.h ||
+      (other.kind === "text" ? 36 : other.kind === "frame" ? 110 : 84);
+    const xs = [other.x, other.x + other.w / 2, other.x + other.w];
+    const ys = [other.y, other.y + otherH / 2, other.y + otherH];
+    const ownXs = [grid.x, grid.x + w / 2, grid.x + w];
+    const ownYs = [grid.y, grid.y + h / 2, grid.y + h];
+    for (let ownIndex = 0; ownIndex < ownXs.length; ownIndex += 1) {
+      for (const target of xs) {
+        const delta = target - ownXs[ownIndex];
+        if (
+          Math.abs(delta) <= threshold &&
+          (!bestX || Math.abs(delta) < Math.abs(bestX.delta))
+        )
+          bestX = { delta, value: target };
+      }
+      for (const target of ys) {
+        const delta = target - ownYs[ownIndex];
+        if (
+          Math.abs(delta) <= threshold &&
+          (!bestY || Math.abs(delta) < Math.abs(bestY.delta))
+        )
+          bestY = { delta, value: target };
+      }
+    }
+  }
+  return {
+    x: Math.round(grid.x + (bestX?.delta ?? 0)),
+    y: Math.round(grid.y + (bestY?.delta ?? 0)),
+  };
 }
 
 const ACTIVE_CANVAS_KEY = "vestra.canvas.active";
@@ -148,6 +215,8 @@ export function CanvasPage() {
     setCanvasId(id);
     undoRef.current = [];
     setUndoCount(0);
+    redoRef.current = [];
+    setRedoCount(0);
     setSelectedId(null);
     setLinkFromId(null);
     setEditingId(null);
@@ -205,6 +274,7 @@ export function CanvasPage() {
     originH?: number;
     itemId?: number;
     item?: CanvasItem;
+    children?: Array<{ id: number; x: number; y: number; item: CanvasItem }>;
     moved: boolean;
   } | null>(null);
 
@@ -266,8 +336,10 @@ export function CanvasPage() {
     [activeTasks, placedTaskIds],
   );
 
-  const posOf = (item: CanvasItem) =>
-    dragOffsets[item.id] ?? { x: item.x, y: item.y };
+  const posOf = useCallback(
+    (item: CanvasItem) => dragOffsets[item.id] ?? { x: item.x, y: item.y },
+    [dragOffsets],
+  );
 
   const nodeById = useMemo(() => {
     const map = new Map<number, CanvasItem>();
@@ -357,10 +429,76 @@ export function CanvasPage() {
 
   // ── Undo ──────────────────────────────────────────────────────────────
   const undoRef = useRef<UndoEntry[]>([]);
+  const redoRef = useRef<UndoEntry[]>([]);
   const [undoCount, setUndoCount] = useState(0);
-  const pushUndo = (entry: UndoEntry) => {
+  const [redoCount, setRedoCount] = useState(0);
+  const pushUndo = (entry: UndoEntry, keepRedo = false) => {
     undoRef.current = [...undoRef.current.slice(-99), entry];
     setUndoCount(undoRef.current.length);
+    if (!keepRedo) {
+      redoRef.current = [];
+      setRedoCount(0);
+    }
+  };
+  const pushRedo = (entry: UndoEntry) => {
+    redoRef.current = [...redoRef.current.slice(-99), entry];
+    setRedoCount(redoRef.current.length);
+  };
+  const canvasInput = (source: CanvasItem) => ({
+    kind: source.kind,
+    x: source.x,
+    y: source.y,
+    w: source.w,
+    h: source.h,
+    text: source.text,
+    color: source.color,
+    fromId: source.fromId,
+    toId: source.toId,
+  });
+  const fixItemId = (
+    source: CanvasItem,
+    from: number,
+    to: number,
+  ): CanvasItem => ({
+    ...source,
+    id: source.id === from ? to : source.id,
+    fromId: source.fromId === from ? to : source.fromId,
+    toId: source.toId === from ? to : source.toId,
+  });
+  const remapEntry = (
+    entry: UndoEntry,
+    from: number,
+    to: number,
+  ): UndoEntry => {
+    if (entry.type === "delete")
+      return {
+        ...entry,
+        item: fixItemId(entry.item, from, to),
+        links: entry.links.map((link) => fixItemId(link, from, to)),
+      };
+    if (entry.type === "create")
+      return {
+        ...entry,
+        id: entry.id === from ? to : entry.id,
+        item: fixItemId(entry.item, from, to),
+      };
+    if (entry.type === "batch")
+      return {
+        ...entry,
+        updates: entry.updates.map((update) => ({
+          ...update,
+          id: update.id === from ? to : update.id,
+        })),
+      };
+    return { ...entry, id: entry.id === from ? to : entry.id };
+  };
+  const remapIds = (from: number, to: number) => {
+    undoRef.current = undoRef.current.map((entry) =>
+      remapEntry(entry, from, to),
+    );
+    redoRef.current = redoRef.current.map((entry) =>
+      remapEntry(entry, from, to),
+    );
   };
 
   const addItem = (
@@ -373,7 +511,7 @@ export function CanvasPage() {
         // Canvas sudah diganti sebelum item selesai dibuat: jangan masuk ke
         // riwayat undo canvas yang lain.
         if (owner !== canvasIdRef.current) return;
-        pushUndo({ type: "create", id: item.id });
+        pushUndo({ type: "create", id: item.id, item });
         options?.onSuccess?.(item);
       },
     });
@@ -409,6 +547,7 @@ export function CanvasPage() {
     if (!entry) return;
     undoRef.current = undoRef.current.slice(0, -1);
     setUndoCount(undoRef.current.length);
+    pushRedo(entry);
     setSelectedId(null);
     if (entry.type === "create") {
       delete latestRef.current[entry.id];
@@ -420,48 +559,142 @@ export function CanvasPage() {
       updateItem.mutate({ id: entry.id, input: entry.before });
       return;
     }
+    if (entry.type === "batch") {
+      for (const update of [...entry.updates].reverse()) {
+        latestRef.current[update.id] = update.before;
+        updateItem.mutate({ id: update.id, input: update.before });
+      }
+      return;
+    }
     const owner = canvasIdRef.current;
-    const input = (source: CanvasItem) => ({
-      kind: source.kind,
-      x: source.x,
-      y: source.y,
-      w: source.w,
-      h: source.h,
-      text: source.text,
-      color: source.color,
-      fromId: source.fromId,
-      toId: source.toId,
-    });
-    // Item yang dipulihkan mendapat id baru: semua langkah undo yang lebih
-    // lama (termasuk garis penghubung yang ikut terhapus) diarahkan ke id itu.
+    // Item yang dipulihkan mendapat id baru: semua langkah undo/redo yang
+    // lebih lama (termasuk garis penghubung yang ikut terhapus) diarahkan ke id itu.
     const swapId = (from: number, to: number) => {
-      const fix = (source: CanvasItem): CanvasItem => ({
-        ...source,
-        id: source.id === from ? to : source.id,
-        fromId: source.fromId === from ? to : source.fromId,
-        toId: source.toId === from ? to : source.toId,
-      });
-      undoRef.current = undoRef.current.map((older) =>
-        older.type === "delete"
-          ? { ...older, item: fix(older.item), links: older.links.map(fix) }
-          : older.id === from
-            ? { ...older, id: to }
-            : older,
-      );
-      return fix;
+      remapIds(from, to);
+      return (source: CanvasItem) => fixItemId(source, from, to);
     };
-    createItem.mutate(input(entry.item), {
+    createItem.mutate(canvasInput(entry.item), {
       onSuccess: (restored) => {
         if (owner !== canvasIdRef.current) return;
         const fix = swapId(entry.item.id, restored.id);
         for (const link of entry.links)
-          createItem.mutate(input(fix(link)), {
+          createItem.mutate(canvasInput(fix(link)), {
             onSuccess: (line) => {
               if (owner === canvasIdRef.current) swapId(link.id, line.id);
             },
           });
       },
     });
+  };
+
+  const redo = () => {
+    const entry = redoRef.current[redoRef.current.length - 1];
+    if (!entry) return;
+    redoRef.current = redoRef.current.slice(0, -1);
+    setRedoCount(redoRef.current.length);
+    setSelectedId(null);
+    if (entry.type === "create") {
+      const owner = canvasIdRef.current;
+      createItem.mutate(canvasInput(entry.item), {
+        onSuccess: (item) => {
+          if (owner !== canvasIdRef.current) return;
+          remapIds(entry.item.id, item.id);
+          pushUndo({ type: "create", id: item.id, item }, true);
+        },
+      });
+      return;
+    }
+    if (entry.type === "update") {
+      latestRef.current[entry.id] = entry.after;
+      updateItem.mutate({ id: entry.id, input: entry.after });
+      pushUndo(entry, true);
+      return;
+    }
+    if (entry.type === "batch") {
+      for (const update of entry.updates) {
+        latestRef.current[update.id] = update.after;
+        updateItem.mutate({ id: update.id, input: update.after });
+      }
+      pushUndo(entry, true);
+      return;
+    }
+    // Menghapus endpoint ikut cascade konektornya di SQLite, jadi redo delete
+    // cukup menghapus item utama lalu menyimpan kembali snapshot undo-nya.
+    delete latestRef.current[entry.item.id];
+    deleteItem.mutate(entry.item.id);
+    pushUndo(entry, true);
+  };
+
+  const commitMany = (
+    changes: Array<{
+      item: CanvasItem;
+      patch: Partial<{
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        text: string;
+        color: string;
+      }>;
+    }>,
+  ) => {
+    const updates: UpdateEntry[] = [];
+    for (const { item, patch } of changes) {
+      const base = latestRef.current[item.id] ?? {
+        x: item.x,
+        y: item.y,
+        w: item.w,
+        h: item.h,
+        text: item.text,
+        color: item.color,
+      };
+      const merged = { ...base, ...patch };
+      if (
+        merged.x === base.x &&
+        merged.y === base.y &&
+        merged.w === base.w &&
+        merged.h === base.h &&
+        merged.text === base.text &&
+        merged.color === base.color
+      )
+        continue;
+      latestRef.current[item.id] = merged;
+      updates.push({ id: item.id, before: base, after: merged });
+    }
+    if (updates.length === 0) return;
+    if (updates.length === 1) {
+      const update = updates[0];
+      const last = undoRef.current[undoRef.current.length - 1];
+      const firstText =
+        last?.type === "create" &&
+        last.id === update.id &&
+        update.before.text === "" &&
+        update.before.x === update.after.x &&
+        update.before.y === update.after.y &&
+        update.before.w === update.after.w &&
+        update.before.h === update.after.h &&
+        update.before.color === update.after.color;
+      if (firstText) {
+        // Teks pertama tetap satu langkah dengan pembuatan item. Snapshot create
+        // ikut membawa teks itu agar redo tidak memulihkan item kosong.
+        undoRef.current = undoRef.current.map((entry, index) =>
+          index === undoRef.current.length - 1 && entry.type === "create"
+            ? { ...entry, item: { ...entry.item, text: update.after.text } }
+            : entry,
+        );
+      } else {
+        pushUndo({
+          type: "update",
+          id: update.id,
+          before: update.before,
+          after: update.after,
+        });
+      }
+    } else {
+      pushUndo({ type: "batch", updates });
+    }
+    for (const update of updates)
+      updateItem.mutate({ id: update.id, input: update.after });
   };
 
   const commitItem = (
@@ -474,41 +707,7 @@ export function CanvasPage() {
       text: string;
       color: string;
     }>,
-  ) => {
-    const base = latestRef.current[item.id] ?? {
-      x: item.x,
-      y: item.y,
-      w: item.w,
-      h: item.h,
-      text: item.text,
-      color: item.color,
-    };
-    const merged = { ...base, ...patch };
-    if (
-      merged.x === base.x &&
-      merged.y === base.y &&
-      merged.w === base.w &&
-      merged.h === base.h &&
-      merged.text === base.text &&
-      merged.color === base.color
-    )
-      return;
-    latestRef.current[item.id] = merged;
-    const last = undoRef.current[undoRef.current.length - 1];
-    // Teks pertama pada item yang baru dibuat menyatu dengan langkah
-    // pembuatannya, supaya undo tidak menyisakan item kosong.
-    const firstText =
-      last?.type === "create" &&
-      last.id === item.id &&
-      base.text === "" &&
-      merged.x === base.x &&
-      merged.y === base.y &&
-      merged.w === base.w &&
-      merged.h === base.h &&
-      merged.color === base.color;
-    if (!firstText) pushUndo({ type: "update", id: item.id, before: base });
-    updateItem.mutate({ id: item.id, input: merged });
-  };
+  ) => commitMany([{ item, patch }]);
 
   // Hapus item di titik pointer — dipakai saat klik maupun drag erase.
   const eraseAt = (clientX: number, clientY: number) => {
@@ -561,6 +760,31 @@ export function CanvasPage() {
     setSelectedId(item.id);
     if (editingId === item.id) return;
     const start = posOf(item);
+    const frameWidth = sizeOffsets[item.id]?.w ?? item.w;
+    const frameHeight = sizeOffsets[item.id]?.h ?? heightOf(item);
+    const children =
+      item.kind === "frame"
+        ? nodes
+            .filter((other) => {
+              if (other.id === item.id || other.kind === "connector")
+                return false;
+              const at = posOf(other);
+              const width = sizeOffsets[other.id]?.w ?? other.w;
+              const height = sizeOffsets[other.id]?.h ?? heightOf(other);
+              const centerX = at.x + width / 2;
+              const centerY = at.y + height / 2;
+              return (
+                centerX >= start.x &&
+                centerX <= start.x + frameWidth &&
+                centerY >= start.y &&
+                centerY <= start.y + frameHeight
+              );
+            })
+            .map((other) => {
+              const at = posOf(other);
+              return { id: other.id, x: at.x, y: at.y, item: other };
+            })
+        : [];
     dragRef.current = {
       kind: "item",
       pointerId: event.pointerId,
@@ -570,6 +794,7 @@ export function CanvasPage() {
       originY: start.y,
       itemId: item.id,
       item,
+      children,
       moved: false,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -718,18 +943,47 @@ export function CanvasPage() {
       setSizeOffsets((current) => ({
         ...current,
         [drag.itemId as number]: {
-          w: Math.max(min.w, (drag.originW ?? 0) + dx / camera.zoom),
-          h: Math.max(min.h, (drag.originH ?? 0) + dy / camera.zoom),
+          w: snapValue(
+            Math.max(min.w, (drag.originW ?? 0) + dx / camera.zoom),
+            event.altKey,
+          ),
+          h: snapValue(
+            Math.max(min.h, (drag.originH ?? 0) + dy / camera.zoom),
+            event.altKey,
+          ),
         },
       }));
     } else if (drag.itemId != null) {
-      setDragOffsets((current) => ({
-        ...current,
-        [drag.itemId as number]: {
-          x: drag.originX + dx / camera.zoom,
-          y: drag.originY + dy / camera.zoom,
-        },
-      }));
+      const item = drag.item;
+      const width = item?.w ?? 100;
+      const height =
+        (item ? sizeOffsets[item.id]?.h : 0) ||
+        item?.h ||
+        (item?.kind === "text" ? 36 : item?.kind === "frame" ? 110 : 84);
+      const snapped = smartSnapPosition(
+        drag.originX + dx / camera.zoom,
+        drag.originY + dy / camera.zoom,
+        width,
+        height,
+        drag.itemId as number,
+        itemsRef.current,
+        event.altKey,
+      );
+      const deltaX = snapped.x - drag.originX;
+      const deltaY = snapped.y - drag.originY;
+      setDragOffsets((current) => {
+        const next = {
+          ...current,
+          [drag.itemId as number]: snapped,
+        };
+        for (const child of drag.children ?? []) {
+          next[child.id] = {
+            x: Math.round(child.x + deltaX),
+            y: Math.round(child.y + deltaY),
+          };
+        }
+        return next;
+      });
     }
   };
 
@@ -776,10 +1030,25 @@ export function CanvasPage() {
     ) {
       const offset = dragOffsets[drag.itemId];
       if (offset) {
-        commitItem(drag.item, {
-          x: Math.round(offset.x),
-          y: Math.round(offset.y),
-        });
+        const x = Math.round(offset.x);
+        const y = Math.round(offset.y);
+        const children = drag.children ?? [];
+        if (children.length > 0) {
+          const deltaX = x - drag.originX;
+          const deltaY = y - drag.originY;
+          commitMany([
+            { item: drag.item, patch: { x, y } },
+            ...children.map((child) => ({
+              item: child.item,
+              patch: {
+                x: Math.round(child.x + deltaX),
+                y: Math.round(child.y + deltaY),
+              },
+            })),
+          ]);
+        } else {
+          commitItem(drag.item, { x, y });
+        }
       }
     }
     if (drag.kind === "resize" && drag.itemId != null) {
@@ -787,13 +1056,19 @@ export function CanvasPage() {
       // sempat dirender saat tombol dilepas.
       const min = MIN_SIZE[drag.item?.kind ?? ""] ?? MIN_SIZE.sticky;
       const size = {
-        w: Math.max(
-          min.w,
-          (drag.originW ?? 0) + (event.clientX - drag.startX) / camera.zoom,
+        w: snapValue(
+          Math.max(
+            min.w,
+            (drag.originW ?? 0) + (event.clientX - drag.startX) / camera.zoom,
+          ),
+          event.altKey,
         ),
-        h: Math.max(
-          min.h,
-          (drag.originH ?? 0) + (event.clientY - drag.startY) / camera.zoom,
+        h: snapValue(
+          Math.max(
+            min.h,
+            (drag.originH ?? 0) + (event.clientY - drag.startY) / camera.zoom,
+          ),
+          event.altKey,
         ),
       };
       if (drag.item && drag.moved) {
@@ -814,6 +1089,7 @@ export function CanvasPage() {
       setDragOffsets((current) => {
         const next = { ...current };
         delete next[drag.itemId as number];
+        for (const child of drag.children ?? []) delete next[child.id];
         return next;
       });
     }
@@ -895,8 +1171,36 @@ export function CanvasPage() {
     });
   };
 
+  const exportCanvas = async (format: "png" | "svg") => {
+    const node = viewportRef.current;
+    if (!node) return;
+    try {
+      const render = format === "png" ? toPng : toSvg;
+      const dataUrl = await render(node, {
+        backgroundColor: "#111111",
+        pixelRatio: format === "png" ? 2 : 1,
+        filter: (element) =>
+          !(
+            element instanceof HTMLElement &&
+            element.closest(".pop,.cv-hint") !== null
+          ),
+      });
+      const link = document.createElement("a");
+      link.download = `vestra-canvas-${new Date().toISOString().slice(0, 10)}.${format}`;
+      link.href = dataUrl;
+      link.click();
+      toast.success(t("Canvas exported as {0}", format.toUpperCase()));
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("The canvas export failed."),
+      );
+    }
+  };
+
   const undoLatest = useRef(undo);
   undoLatest.current = undo;
+  const redoLatest = useRef(redo);
+  redoLatest.current = redo;
   const removeLatest = useRef(removeItem);
   removeLatest.current = removeItem;
   useEffect(() => {
@@ -920,6 +1224,21 @@ export function CanvasPage() {
         setSelectedId(null);
         setLinkFromId(null);
         setTool("select");
+      }
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        ((event.shiftKey && event.key.toLowerCase() === "z") ||
+          event.key.toLowerCase() === "y")
+      ) {
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+        )
+          return;
+        event.preventDefault();
+        redoLatest.current();
+        return;
       }
       if (
         (event.ctrlKey || event.metaKey) &&
@@ -1004,11 +1323,13 @@ export function CanvasPage() {
 
   // Tinggi render aktual item (fallback estimasi per kind bila belum ter-render).
   const heightOf = (item: CanvasItem) => {
+    // Stroke/shape punya geometri eksplisit. Wrapper DOM menambah area handle
+    // di bawah tinta, sehingga tidak boleh dipakai untuk hit-test grouping.
+    if (item.kind === "stroke" || item.kind === "shape") return item.h;
     const el = viewportRef.current?.querySelector<HTMLElement>(
       `[data-canvas-item="${item.id}"]`,
     );
     if (el) return el.offsetHeight;
-    if (item.kind === "stroke" || item.kind === "shape") return item.h;
     if (item.kind === "text") return 36;
     return item.kind === "frame" ? 110 : item.kind === "task" ? 90 : 84;
   };
@@ -1111,6 +1432,98 @@ export function CanvasPage() {
         {icon}
       </button>
     );
+  };
+
+  const alignmentGuides = useMemo(() => {
+    if (selectedId === null) return [];
+    const pos = dragOffsets[selectedId];
+    if (!pos) return [];
+    const id = selectedId;
+    const item = nodes.find((entry) => entry.id === id);
+    if (!item) return [];
+    const width = sizeOffsets[id]?.w ?? item.w;
+    const height =
+      sizeOffsets[id]?.h ??
+      item.h ??
+      (item.kind === "text" ? 36 : item.kind === "frame" ? 110 : 84);
+    const ownX = [pos.x, pos.x + width / 2, pos.x + width];
+    const ownY = [pos.y, pos.y + height / 2, pos.y + height];
+    const vertical = new Set<number>();
+    const horizontal = new Set<number>();
+    for (const other of nodes) {
+      if (other.id === id || other.kind === "stroke") continue;
+      const otherH =
+        other.h ||
+        (other.kind === "text" ? 36 : other.kind === "frame" ? 110 : 84);
+      for (const target of [
+        other.x,
+        other.x + other.w / 2,
+        other.x + other.w,
+      ]) {
+        if (ownX.some((value) => Math.abs(value - target) < 0.5))
+          vertical.add(target);
+      }
+      for (const target of [other.y, other.y + otherH / 2, other.y + otherH]) {
+        if (ownY.some((value) => Math.abs(value - target) < 0.5))
+          horizontal.add(target);
+      }
+    }
+    return [
+      ...[...vertical]
+        .slice(0, 2)
+        .map((value) => ({ axis: "x" as const, value })),
+      ...[...horizontal]
+        .slice(0, 2)
+        .map((value) => ({ axis: "y" as const, value })),
+    ];
+  }, [dragOffsets, nodes, selectedId, sizeOffsets]);
+
+  const minimap = useMemo(() => {
+    if (nodes.length === 0) return null;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const node of nodes) {
+      const pos = posOf(node);
+      const height = node.h || (node.kind === "text" ? 40 : 100);
+      minX = Math.min(minX, pos.x);
+      minY = Math.min(minY, pos.y);
+      maxX = Math.max(maxX, pos.x + Math.max(30, node.w));
+      maxY = Math.max(maxY, pos.y + Math.max(24, height));
+    }
+    const pad = 8;
+    const width = 150;
+    const height = 100;
+    const scale = Math.min(
+      (width - pad * 2) / Math.max(1, maxX - minX),
+      (height - pad * 2) / Math.max(1, maxY - minY),
+    );
+    const rect = viewportRef.current?.getBoundingClientRect();
+    const view = {
+      x: -camera.x / camera.zoom,
+      y: -camera.y / camera.zoom,
+      w: (rect?.width ?? 800) / camera.zoom,
+      h: (rect?.height ?? 600) / camera.zoom,
+    };
+    return { minX, minY, maxX, maxY, pad, width, height, scale, view };
+    // posOf bergantung pada offset drag aktif; node query cukup menjadi input
+    // stabil untuk minimap, sedangkan camera ikut memposisikan viewport.
+  }, [nodes, camera, posOf]);
+
+  const jumpMinimap = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (!minimap) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const worldX =
+      minimap.minX + (event.clientX - rect.left - minimap.pad) / minimap.scale;
+    const worldY =
+      minimap.minY + (event.clientY - rect.top - minimap.pad) / minimap.scale;
+    const viewport = viewportRef.current?.getBoundingClientRect();
+    setCamera((current) => ({
+      ...current,
+      x: (viewport?.width ?? 800) / 2 - worldX * current.zoom,
+      y: (viewport?.height ?? 600) / 2 - worldY * current.zoom,
+    }));
   };
 
   return (
@@ -1264,6 +1677,16 @@ export function CanvasPage() {
             onClick={undo}
           >
             <Undo2 />
+          </button>
+          <button
+            type="button"
+            className="ib"
+            title={t("Redo (Ctrl+Shift+Z)")}
+            aria-label={t("Redo")}
+            disabled={redoCount === 0}
+            onClick={redo}
+          >
+            <Redo2 />
           </button>
         </div>
 
@@ -1443,6 +1866,22 @@ export function CanvasPage() {
               />
             ) : null}
           </svg>
+
+          {alignmentGuides.map((guide) =>
+            guide.axis === "x" ? (
+              <div
+                key={`x-${guide.value}`}
+                className="cv-guide cv-guide-x"
+                style={{ left: guide.value }}
+              />
+            ) : (
+              <div
+                key={`y-${guide.value}`}
+                className="cv-guide cv-guide-y"
+                style={{ top: guide.value }}
+              />
+            ),
+          )}
 
           {nodes.map((item) => {
             const pos = posOf(item);
@@ -1786,6 +2225,47 @@ export function CanvasPage() {
           </div>
         ) : null}
 
+        {minimap ? (
+          <button
+            type="button"
+            className="pop cv-minimap"
+            aria-label={t("Canvas minimap")}
+            onClick={jumpMinimap}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") fitView();
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            {nodes.map((node) => {
+              const pos = posOf(node);
+              const height = node.h || (node.kind === "text" ? 40 : 100);
+              return (
+                <span
+                  key={node.id}
+                  className={cn("cv-mini-item", hueOf(node.color))}
+                  style={{
+                    left: minimap.pad + (pos.x - minimap.minX) * minimap.scale,
+                    top: minimap.pad + (pos.y - minimap.minY) * minimap.scale,
+                    width: Math.max(3, Math.max(30, node.w) * minimap.scale),
+                    height: Math.max(2, Math.max(24, height) * minimap.scale),
+                  }}
+                />
+              );
+            })}
+            <span
+              className="cv-mini-view"
+              style={{
+                left:
+                  minimap.pad + (minimap.view.x - minimap.minX) * minimap.scale,
+                top:
+                  minimap.pad + (minimap.view.y - minimap.minY) * minimap.scale,
+                width: minimap.view.w * minimap.scale,
+                height: minimap.view.h * minimap.scale,
+              }}
+            />
+          </button>
+        ) : null}
+
         <div
           className="pop row cv-zoom"
           onPointerDown={(event) => event.stopPropagation()}
@@ -1818,6 +2298,24 @@ export function CanvasPage() {
             }
           >
             <Plus />
+          </button>
+          <button
+            type="button"
+            className="ib"
+            aria-label={t("Export PNG")}
+            title={t("Export PNG")}
+            onClick={() => void exportCanvas("png")}
+          >
+            <Download />
+          </button>
+          <button
+            type="button"
+            className="ib cv-export-svg"
+            aria-label={t("Export SVG")}
+            title={t("Export SVG")}
+            onClick={() => void exportCanvas("svg")}
+          >
+            SVG
           </button>
           <button
             type="button"

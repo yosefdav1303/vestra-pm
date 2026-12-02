@@ -182,3 +182,36 @@ describe("skema integrasi", () => {
     expect(parsed.duration).toBe(213);
   });
 });
+
+it("release notes markdown diubah menjadi bagian informatif", async () => {
+  const { parseReleaseNotes } = await import("@/renderer/lib/release-notes");
+  expect(
+    parseReleaseNotes(
+      `## Fixes\n- **Notch** no longer freezes\n- Notes copy works across lines\n\n## Enhancements\n1. ClickUp-style task detail\n[Release page](https://example.com)`,
+    ),
+  ).toEqual([
+    {
+      title: "Fixes",
+      items: ["Notch no longer freezes", "Notes copy works across lines"],
+    },
+    {
+      title: "Enhancements",
+      items: ["ClickUp-style task detail", "Release page"],
+    },
+  ]);
+  expect(
+    parseReleaseNotes(
+      "## Notes\n````\n```\ncode\n```\nhidden\n````\n- visible after fence",
+    ),
+  ).toEqual([{ title: "Notes", items: ["visible after fence"] }]);
+});
+
+it("calendar monthly recurrence memakai anchor seri setelah bulan pendek", async () => {
+  const { recurrenceOnDay } = await import(
+    "@/renderer/lib/calendar-recurrence"
+  );
+  const jan31 = Math.floor(new Date(2026, 0, 31, 12).getTime() / 1000);
+  expect(recurrenceOnDay("monthly", jan31, "2026-02-28")).toBe(true);
+  expect(recurrenceOnDay("monthly", jan31, "2026-03-31")).toBe(true);
+  expect(recurrenceOnDay("monthly", jan31, "2026-03-28")).toBe(false);
+});

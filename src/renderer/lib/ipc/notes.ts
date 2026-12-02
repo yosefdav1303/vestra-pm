@@ -51,6 +51,16 @@ export function setNoteMeta(
   });
 }
 
+export function setNoteProject(
+  id: number,
+  projectId: number | null,
+): Promise<Note> {
+  return callParsed("set_note_project", (value) => noteSchema.parse(value), {
+    noteId: id,
+    projectId,
+  });
+}
+
 export function restoreNote(id: number): Promise<Note> {
   return callParsed("restore_note", (value) => noteSchema.parse(value), {
     noteId: id,

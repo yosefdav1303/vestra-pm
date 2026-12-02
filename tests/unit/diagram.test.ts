@@ -77,6 +77,48 @@ describe("parseDiagram", () => {
     expect(y("done")).toBeGreaterThan(y("valid"));
   });
 
+  it("honors complete AI-chosen canvas coordinates", () => {
+    const diagram = parseDiagram(
+      answer({
+        layout: "organic",
+        nodes: [
+          { id: "a", x: "120", y: 80 },
+          { id: "b", x: 620, y: "300" },
+        ],
+        edges: [{ from: "a", to: "b" }],
+      }),
+      "x",
+    );
+    expect(diagram?.layout).toBe("organic");
+    expect(diagram?.nodes.map((node) => [node.x, node.y])).toEqual([
+      [120, 80],
+      [620, 300],
+    ]);
+  });
+
+  it("lays a radial mind map around its central topic", () => {
+    const diagram = parseDiagram(
+      answer({
+        layout: "radial",
+        nodes: [{ id: "center" }, { id: "a" }, { id: "b" }],
+        edges: [
+          { from: "center", to: "a" },
+          { from: "center", to: "b" },
+        ],
+      }),
+      "x",
+    );
+    const center = diagram?.nodes.find((node) => node.id === "center");
+    const branch = diagram?.nodes.find((node) => node.id === "a");
+    expect(center && branch).toBeTruthy();
+    expect(
+      Math.hypot(
+        (branch?.x ?? 0) - (center?.x ?? 0),
+        (branch?.y ?? 0) - (center?.y ?? 0),
+      ),
+    ).toBeGreaterThan(100);
+  });
+
   it("rejects answers without a usable diagram", () => {
     expect(parseDiagram("Sorry, I cannot.", "x")).toBeNull();
     expect(parseDiagram('{"nodes": []}', "x")).toBeNull();

@@ -2944,6 +2944,59 @@ html .stage {
     transform: translateX(-50%);
     bottom: 58px;
   }
+  .cv-minimap {
+    right: 14px;
+    bottom: 58px;
+    width: 150px;
+    height: 100px;
+    border-radius: 12px;
+    overflow: hidden;
+    cursor: crosshair;
+    background:
+      radial-gradient(oklch(1 0 0 / 8%) 1px, transparent 1px) 0 0 / 12px 12px,
+      oklch(var(--card) / 94%);
+  }
+  .cv-mini-item {
+    position: absolute;
+    border-radius: 2px;
+    background: oklch(var(--tint) / 65%);
+  }
+  .cv-mini-item.amber {
+    background: #fbbf24;
+  }
+  .cv-mini-item.emerald {
+    background: #34d399;
+  }
+  .cv-mini-item.red {
+    background: #f87171;
+  }
+  .cv-mini-item.blue {
+    background: #60a5fa;
+  }
+  .cv-mini-item.violet {
+    background: #a78bfa;
+  }
+  .cv-mini-item.pink {
+    background: #f472b6;
+  }
+  .cv-mini-item.orange {
+    background: #fb923c;
+  }
+  .cv-mini-item.zinc {
+    background: #d4d4d8;
+  }
+  .cv-mini-view {
+    position: absolute;
+    border: 1.5px solid var(--accent);
+    border-radius: 4px;
+    background: oklch(var(--tint) / 8%);
+    pointer-events: none;
+  }
+  .cv-export-svg {
+    font-size: 8.5px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+  }
   .cv-swatch {
     width: 14px;
     height: 14px;
@@ -4770,4 +4823,202 @@ html.win-frameless.win-max #root {
     vertical-align: -2px;
     margin-right: 4px;
   }
+}
+
+.sprint-intel {
+  flex: none;
+}
+
+.si-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.si-metric {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--soft);
+}
+
+.si-metric span,
+.si-metric small {
+  display: block;
+  color: var(--mut2);
+  font-size: 9.5px;
+}
+
+.si-metric b {
+  display: block;
+  margin: 3px 0 2px;
+  font-family: var(--display);
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.si-bars {
+  display: flex;
+  align-items: end;
+  gap: 4px;
+  height: 42px;
+  margin-top: 10px;
+}
+
+.si-bars i {
+  flex: 1;
+  min-height: 5px;
+  border-radius: 3px 3px 0 0;
+  background: oklch(var(--tint) / 45%);
+}
+
+@media (max-width: 900px) {
+  .si-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.asst-action {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 11px;
+  border: 1px solid oklch(0.79 0.16 84 / 30%);
+  border-radius: 13px;
+  background: oklch(0.79 0.16 84 / 7%);
+}
+
+.asst-action-title {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.capture-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 980px;
+  height: 100%;
+}
+
+.capture-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.capture-input-card textarea {
+  width: 100%;
+  min-height: 108px;
+  resize: vertical;
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid var(--line2);
+  border-radius: 13px;
+  outline: none;
+  background: oklch(var(--card) / 65%);
+  color: var(--fg);
+  font: inherit;
+}
+
+.capture-modes,
+.capture-parse {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.capture-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--mut2);
+  font-size: 11px;
+}
+
+.capture-mode.on {
+  border-color: oklch(var(--tint) / 40%);
+  background: oklch(var(--tint) / 11%);
+  color: var(--fg);
+}
+
+.capture-mode svg {
+  width: 14px;
+  height: 14px;
+}
+
+.capture-parse {
+  margin: -3px 0 9px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+
+.capture-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.capture-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.capture-task:last-child {
+  border-bottom: 0;
+}
+
+@media (max-width: 760px) {
+  .capture-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .capture-page {
+    max-width: none;
+  }
+}
+
+.cv-guide {
+  position: absolute;
+  pointer-events: none;
+  background: oklch(0.72 0.17 340 / 85%);
+  box-shadow: 0 0 8px oklch(0.72 0.17 340 / 35%);
+  z-index: 4;
+}
+
+.cv-guide-x {
+  top: -10000px;
+  width: 1px;
+  height: 20000px;
+}
+
+.cv-guide-y {
+  left: -10000px;
+  width: 20000px;
+  height: 1px;
+}
+
+.cal-conflict {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  border-color: oklch(0.79 0.16 84 / 35%);
+  background: oklch(0.79 0.16 84 / 7%);
+}
+
+.cal-conflict b {
+  font-size: 11px;
 }

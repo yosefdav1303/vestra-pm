@@ -24,7 +24,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -128,9 +128,10 @@ pub struct Task {
     pub depends_on: String,
     pub custom_fields: String,
     pub recurring_parent_id: Option<i64>,
+    pub recurrence_anchor: Option<i64>,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor";
 
 fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -154,6 +155,7 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         depends_on: row.get(17)?,
         custom_fields: row.get(18)?,
         recurring_parent_id: row.get(19)?,
+        recurrence_anchor: row.get(20)?,
     })
 }
 
@@ -169,6 +171,39 @@ fn get_task(connection: &rusqlite::Connection, task_id: i64) -> Result<Task, Str
     connection
         .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskComment {
+    pub id: i64,
+    pub task_id: i64,
+    pub body: String,
+    pub kind: String,
+    pub created_at: i64,
+}
+
+fn map_task_comment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskComment> {
+    Ok(TaskComment {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        body: row.get(2)?,
+        kind: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+fn add_task_activity(
+    connection: &Connection,
+    task_id: i64,
+    body: impl AsRef<str>,
+) -> Result<(), String> {
+    connection
+        .execute(
+            "INSERT INTO task_comments(task_id, body, kind, created_at) VALUES (?1, ?2, 'activity', ?3)",
+            params![task_id, body.as_ref(), now_unix()],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -763,6 +798,21 @@ fn open_database(path: &Path) -> Result<Connection, String> {
             // meskipun occurrence sebelumnya ter-clamp ke 28/30.
             transaction
                 .execute_batch("ALTER TABLE tasks ADD COLUMN recurrence_anchor INTEGER;")
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 16 {
+            // Aktivitas task hanya menambah catatan; task existing tidak berubah.
+            transaction
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS task_comments (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                         body TEXT NOT NULL,
+                         kind TEXT NOT NULL DEFAULT 'comment',
+                         created_at INTEGER NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments(task_id, created_at);",
+                )
                 .map_err(|error| error.to_string())?;
         }
         transaction
@@ -2904,6 +2954,37 @@ fn restore_note_version<R: Runtime>(
     get_note(&connection, note_id)
 }
 
+#[tauri::command]
+fn set_note_project<R: Runtime>(
+    app: AppHandle<R>,
+    note_id: i64,
+    project_id: Option<i64>,
+) -> Result<Note, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    if let Some(project_id) = project_id {
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+                params![project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            return Err("Project not found".to_string());
+        }
+    }
+    let changed = connection
+        .execute(
+            "UPDATE notes SET project_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![project_id, now_unix(), note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    get_note(&connection, note_id)
+}
+
 /// Ubah induk dan/atau status favorit tanpa menyentuh isi note.
 #[tauri::command]
 fn set_note_meta<R: Runtime>(
@@ -3256,6 +3337,37 @@ fn create_task<R: Runtime>(
         )
         .map_err(|error| error.to_string())?;
     let id = connection.last_insert_rowid();
+    add_task_activity(&connection, id, "Task created")?;
+    get_task(&connection, id)
+}
+
+#[tauri::command]
+fn create_capture_task<R: Runtime>(
+    app: AppHandle<R>,
+    title: String,
+    priority: String,
+    due_date: Option<i64>,
+    recurrence: String,
+) -> Result<Task, String> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("A task needs a title".to_string());
+    }
+    let priority = match priority.trim() {
+        "low" | "medium" | "high" | "urgent" => priority.trim().to_string(),
+        _ => "medium".to_string(),
+    };
+    let recurrence = normalized_recurrence(&recurrence)?;
+    let updated_at = now_unix();
+    let (_, connection) = open_workspace_database(&app)?;
+    connection
+        .execute(
+            "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'todo', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4)",
+            params![title, priority, recurrence, due_date, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
+    let id = connection.last_insert_rowid();
+    add_task_activity(&connection, id, "Task created")?;
     get_task(&connection, id)
 }
 
@@ -3273,6 +3385,7 @@ fn update_task<R: Runtime>(
     sprint_id: Option<i64>,
     due_date: Option<i64>,
     start_date: Option<i64>,
+    recurrence_anchor: Option<i64>,
 ) -> Result<Task, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
@@ -3293,7 +3406,7 @@ fn update_task<R: Runtime>(
     let due_date_changed = previous.due_date != due_date;
     let changed = connection
         .execute(
-            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10, start_date = ?12, recurrence_anchor = CASE WHEN recurrence != '' AND ?13 THEN ?9 ELSE recurrence_anchor END WHERE id = ?11",
+            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10, start_date = ?12, recurrence_anchor = CASE WHEN recurrence != '' THEN COALESCE(?14, CASE WHEN ?13 THEN ?9 ELSE recurrence_anchor END) ELSE recurrence_anchor END WHERE id = ?11",
             params![
                 title,
                 // Field teks bebas tidak di-trim: autosave menyimpan di tengah
@@ -3309,7 +3422,8 @@ fn update_task<R: Runtime>(
                 now_unix(),
                 task_id,
                 start_date,
-                due_date_changed
+                due_date_changed,
+                recurrence_anchor
             ],
         )
         .map_err(|error| error.to_string())?;
@@ -3573,7 +3687,60 @@ fn create_subtask<R: Runtime>(
             params![title, parent.priority, parent.project_id, parent.sprint_id, parent_id, timestamp],
         )
         .map_err(|error| error.to_string())?;
-    get_task(&connection, connection.last_insert_rowid())
+    let id = connection.last_insert_rowid();
+    add_task_activity(&connection, parent_id, format!("Subtask added: {title}"))?;
+    get_task(&connection, id)
+}
+
+#[tauri::command]
+fn list_task_comments<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+) -> Result<Vec<TaskComment>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    get_task(&connection, task_id)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT id, task_id, body, kind, created_at FROM task_comments WHERE task_id = ?1 ORDER BY created_at, id",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(params![task_id], map_task_comment_row)
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn add_task_comment<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    body: String,
+) -> Result<TaskComment, String> {
+    let body = body.trim().to_string();
+    if body.is_empty() {
+        return Err("A comment needs text".to_string());
+    }
+    if body.chars().count() > 4000 {
+        return Err("A comment is limited to 4000 characters".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    get_task(&connection, task_id)?;
+    let timestamp = now_unix();
+    connection
+        .execute(
+            "INSERT INTO task_comments(task_id, body, kind, created_at) VALUES (?1, ?2, 'comment', ?3)",
+            params![task_id, body, timestamp],
+        )
+        .map_err(|error| error.to_string())?;
+    let id = connection.last_insert_rowid();
+    connection
+        .query_row(
+            "SELECT id, task_id, body, kind, created_at FROM task_comments WHERE id = ?1",
+            params![id],
+            map_task_comment_row,
+        )
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -3722,6 +3889,11 @@ fn set_task_status<R: Runtime>(
             params![next_status, updated_at, completed_at, task_id],
         )
         .map_err(|error| error.to_string())?;
+    add_task_activity(
+        &connection,
+        task_id,
+        format!("Status changed from {current_status} to {next_status}"),
+    )?;
     if next_status == "done" {
         spawn_recurring_task(&connection, task_id)?;
     }
@@ -4445,6 +4617,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         delete_note,
         list_trashed_notes,
         set_note_meta,
+        set_note_project,
         restore_note,
         purge_note,
         set_sprint_dates,
@@ -4456,7 +4629,10 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         archive_project,
         list_tasks,
         create_task,
+        create_capture_task,
         create_subtask,
+        list_task_comments,
+        add_task_comment,
         set_task_recurrence,
         set_task_dependencies,
         set_task_custom_fields,

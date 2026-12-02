@@ -33,6 +33,7 @@ import {
   useNoteVersions,
   useRestoreNoteVersion,
   useSetNoteMeta,
+  useSetNoteProject,
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
 import { useProjects } from "@/renderer/hooks/use-projects";
@@ -142,6 +143,7 @@ export function NotesPage() {
   const deleteNote = useDeleteNote();
   const convert = useConvertNoteToTask();
   const setMeta = useSetNoteMeta();
+  const setNoteProject = useSetNoteProject();
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -1103,10 +1105,32 @@ export function NotesPage() {
                 <Briefcase />
                 Project
               </span>
-              <span className="mut">
-                {draft.projectId
-                  ? (projectNames.get(draft.projectId) ?? t("Unknown project"))
-                  : t("No project")}
+              <span>
+                <span className="chip sq sel-wrap">
+                  <Pick
+                    aria-label={t("Project")}
+                    value={draft.projectId ? String(draft.projectId) : "none"}
+                    onChange={(event) => {
+                      const projectId =
+                        event.target.value === "none"
+                          ? null
+                          : Number(event.target.value);
+                      setDraft({ ...draft, projectId });
+                      if (draft.id) {
+                        setNoteProject.mutate({ id: draft.id, projectId });
+                      }
+                    }}
+                  >
+                    <option value="none">{t("No project")}</option>
+                    {(projects.data ?? [])
+                      .filter((project) => project.status !== "archived")
+                      .map((project) => (
+                        <option key={project.id} value={project.id}>
+                          {project.name}
+                        </option>
+                      ))}
+                  </Pick>
+                </span>
               </span>
             </div>
             <div className="prop">

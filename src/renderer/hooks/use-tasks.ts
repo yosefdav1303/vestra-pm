@@ -3,10 +3,14 @@ import { toast } from "sonner";
 import { t } from "@/renderer/lib/i18n";
 import type { TaskStatus } from "@/renderer/lib/ipc/schemas";
 import {
+  addTaskComment,
   archiveTask,
+  type CaptureTaskInput,
+  createCaptureTask,
   createSubtask,
   createTask,
   dismissTask,
+  listTaskComments,
   listTasks,
   restoreTask,
   restoreTaskState,
@@ -29,6 +33,40 @@ export function useTasks() {
   });
 }
 
+export function useTaskComments(taskId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.taskComments(taskId ?? 0),
+    queryFn: () => listTaskComments(taskId ?? 0),
+    enabled: taskId !== null,
+  });
+}
+
+export function useAddTaskComment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: string }) =>
+      addTaskComment(id, body),
+    onSuccess: (comment) => {
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.taskComments(comment.taskId),
+      });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useCreateCaptureTask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: CaptureTaskInput) => createCaptureTask(input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
 export function useCreateTask() {
   const queryClient = useQueryClient();
 
@@ -48,8 +86,11 @@ export function useSetTaskStatus() {
   return useMutation({
     mutationFn: ({ id, nextStatus }: { id: number; nextStatus: TaskStatus }) =>
       setTaskStatus(id, nextStatus),
-    onSuccess: () => {
+    onSuccess: (task) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.taskComments(task.id),
+      });
     },
     onError: (error) => toast.error(error.message),
   });
@@ -153,8 +194,13 @@ export function useCreateSubtask() {
   return useMutation({
     mutationFn: ({ parentId, title }: { parentId: number; title: string }) =>
       createSubtask(parentId, title),
-    onSuccess: () => {
+    onSuccess: (task) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      if (task.parentId !== null) {
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.taskComments(task.parentId),
+        });
+      }
       toast.success(t("Subtask created"));
     },
     onError: (error) => toast.error(error.message),

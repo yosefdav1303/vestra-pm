@@ -13,6 +13,7 @@ const sizes = {
   '04-quick-capture-calendar':[1440,940],
   '05-ai-operator':[1440,940],
   '06-mobile-companion':[1280,940],
+  '07-canvas-polish':[1440,940],
 };
 const browser = await chromium.launch({
   executablePath:'/opt/.devin/chrome/chrome/linux-156.0.8078.47/chrome-linux64/chrome',

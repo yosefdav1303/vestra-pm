@@ -42,6 +42,15 @@ function points(items: Task[]): number {
   );
 }
 
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
 export function ScrumPage() {
   const tasks = useTasks();
   const sprints = useSprints();
@@ -161,6 +170,80 @@ export function ScrumPage() {
         items: visible.filter((task) => (task.projectId ?? 0) === id),
       }))
     : [{ key: -1, name: "", items: visible }];
+  const intelligence = useMemo(() => {
+    const openItems = inSprint.filter((task) => task.status !== "done");
+    const dependencyDone = new Set(
+      all.filter((task) => task.status === "done").map((task) => task.id),
+    );
+    const blocked = openItems.filter(
+      (task) =>
+        task.status === "blocked" ||
+        task.dependsOn.some((id) => !dependencyDone.has(id)),
+    );
+    const blockedDays = blocked.map((task) =>
+      Math.max(0, (Date.now() / 1000 - task.updatedAt) / DAY_SECS),
+    );
+    const cycles = done
+      .filter((task) => task.completedAt !== null && task.startDate !== null)
+      .map((task) =>
+        Math.max(
+          0,
+          ((task.completedAt ?? task.updatedAt) - (task.startDate ?? 0)) /
+            DAY_SECS,
+        ),
+      );
+    const elapsedWeeks =
+      sprint?.startsAt && sprint.endsAt
+        ? Math.max(1, (start - sprint.startsAt) / DAY_SECS / 7)
+        : 1;
+    const velocity = points(done) / elapsedWeeks;
+    const workload = new Map<string, { count: number; points: number }>();
+    for (const task of openItems) {
+      const key = task.owner || t("Unassigned");
+      const current = workload.get(key) ?? { count: 0, points: 0 };
+      current.count += 1;
+      current.points += Number.parseFloat(task.estimate) || 0;
+      workload.set(key, current);
+    }
+    const busiest = [...workload.entries()].sort(
+      (a, b) => b[1].points - a[1].points || b[1].count - a[1].count,
+    )[0];
+    const trend = sprintList.slice(0, 5).map((item) => {
+      const items = all.filter((task) => task.sprintId === item.id);
+      const total = points(items);
+      return {
+        id: item.id,
+        value:
+          total > 0
+            ? Math.round(
+                (points(items.filter((task) => task.status === "done")) /
+                  total) *
+                  100,
+              )
+            : 0,
+      };
+    });
+    return {
+      blockedCount: blocked.length,
+      blockedAging: median(blockedDays),
+      cycleTime: median(cycles),
+      velocity,
+      busiest,
+      trend:
+        trend.length > 0 ? trend : [{ id: sprint?.id ?? 0, value: percent }],
+    };
+  }, [
+    all,
+    done,
+    inSprint,
+    percent,
+    sprint?.startsAt,
+    sprint?.endsAt,
+    sprintList,
+    start,
+    sprint?.id,
+  ]);
+
   const openTask = (tasks.data ?? []).find((task) => task.id === openId);
 
   // Project yang sedang tampil: dari saringan, atau project milik sprint ini.
@@ -285,6 +368,77 @@ export function ScrumPage() {
             {t("Create sprint")}
           </button>
         </form>
+      ) : null}
+
+      {sprint ? (
+        <section
+          className="card pad sprint-intel"
+          aria-label={t("Sprint intelligence")}
+        >
+          <div className="row" style={{ marginBottom: 10 }}>
+            <div>
+              <h2 className="h2">{t("Sprint intelligence")}</h2>
+              <p className="mut" style={{ marginTop: 2 }}>
+                {t(
+                  "Velocity, blocked aging, cycle time, and workload for this sprint.",
+                )}
+              </p>
+            </div>
+            <span className="sp" />
+            <span className="chip sq b">{t("Live")}</span>
+          </div>
+          <div className="si-grid">
+            <div className="si-metric">
+              <span>{t("Velocity")}</span>
+              <b>{intelligence.velocity.toFixed(1)}</b>
+              <small>{t("points/week")}</small>
+            </div>
+            <div className="si-metric">
+              <span>{t("Blocked aging")}</span>
+              <b>
+                {intelligence.blockedAging === null
+                  ? "—"
+                  : t("{0}d", intelligence.blockedAging.toFixed(1))}
+              </b>
+              <small>{t("{0} blocked", intelligence.blockedCount)}</small>
+            </div>
+            <div className="si-metric">
+              <span>{t("Cycle time")}</span>
+              <b>
+                {intelligence.cycleTime === null
+                  ? "—"
+                  : t("{0}d", intelligence.cycleTime.toFixed(1))}
+              </b>
+              <small>{t("median")}</small>
+            </div>
+            <div className="si-metric">
+              <span>{t("Workload")}</span>
+              <b className="trunc">{intelligence.busiest?.[0] ?? "—"}</b>
+              <small>
+                {intelligence.busiest
+                  ? t(
+                      "{0} open · {1} pts",
+                      intelligence.busiest[1].count,
+                      intelligence.busiest[1].points,
+                    )
+                  : t("No open tasks")}
+              </small>
+            </div>
+          </div>
+          <div
+            className="si-bars"
+            role="img"
+            aria-label={t("Sprint completion trend")}
+          >
+            {intelligence.trend.map((item) => (
+              <i
+                key={item.id}
+                style={{ height: `${Math.max(8, item.value)}%` }}
+                title={t("{0}% complete", item.value)}
+              />
+            ))}
+          </div>
+        </section>
       ) : null}
 
       <div className="prow ribbon-scroll">

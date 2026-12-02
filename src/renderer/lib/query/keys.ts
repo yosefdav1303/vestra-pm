@@ -10,6 +10,7 @@ export const queryKeys = {
   canvas: ["canvas"] as const,
   note: (id: number) => ["notes", id] as const,
   tasks: ["tasks"] as const,
+  taskComments: (id: number) => ["task-comments", id] as const,
   projects: ["projects"] as const,
   sprints: ["sprints"] as const,
   files: ["files"] as const,

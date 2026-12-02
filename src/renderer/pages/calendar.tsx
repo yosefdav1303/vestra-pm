@@ -19,11 +19,14 @@ import {
   useTasks,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
+import { recurrenceOnDay } from "@/renderer/lib/calendar-recurrence";
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayKey, dayStart, monthGrid } from "@/renderer/lib/planning";
 import {
   loadReminders,
+  nextReminderAt,
+  parseReminderRecurrence,
   REMINDERS_KEY,
   type Reminder,
   reminderAt,
@@ -34,7 +37,14 @@ import { taskCode } from "./tasks";
 
 type View = "month" | "week" | "agenda";
 type Entry =
-  | { kind: "task"; key: string; tone: string; label: string; task: Task }
+  | {
+      kind: "task";
+      key: string;
+      tone: string;
+      label: string;
+      task: Task;
+      projected: boolean;
+    }
   | { kind: "sprint"; key: string; tone: string; label: string };
 
 const WEEKDAYS = [
@@ -46,6 +56,11 @@ const WEEKDAYS = [
   t("Sat"),
   t("Sun"),
 ];
+
+type CalendarReminder = Reminder & {
+  projected?: boolean;
+  occurrenceAt?: number;
+};
 
 export function CalendarPage() {
   const tasks = useTasks();
@@ -106,16 +121,42 @@ export function CalendarPage() {
   );
 
   const byDay = useMemo(() => {
-    const map = new Map<string, Task[]>();
+    const map = new Map<string, Map<number, Task>>();
+    const put = (key: string, task: Task) => {
+      const list = map.get(key) ?? new Map<number, Task>();
+      list.set(task.id, task);
+      map.set(key, list);
+    };
     for (const task of live) {
       if (task.dueDate === null) continue;
-      const key = dayKey(task.dueDate);
-      const list = map.get(key);
-      if (list) list.push(task);
-      else map.set(key, [task]);
+      if (!task.recurrence || task.status === "done") {
+        // Occurrence yang sudah selesai tetap terlihat di tanggal aslinya,
+        // tetapi tidak ikut memproyeksikan masa depan. Itu tugas successor
+        // recurring yang dibuat backend saat completion.
+        put(dayKey(task.dueDate), task);
+        continue;
+      }
+      // Instance aktif selalu tampil di due date-nya sendiri. Proyeksi hanya
+      // dimulai setelah due date itu supaya successor tidak menumpuk di
+      // occurrence lama yang sudah selesai. Daily/weekly memakai due date
+      // sebagai fase saat ini; monthly tetap memakai anchor seri supaya
+      // tanggal 31 tidak drift setelah bulan pendek.
+      const dueKey = dayKey(task.dueDate);
+      put(dueKey, task);
+      const anchor =
+        task.recurrence === "monthly"
+          ? (task.recurrenceAnchor ?? task.dueDate)
+          : task.dueDate;
+      for (const cell of cells) {
+        if (cell.key <= dueKey) continue;
+        if (recurrenceOnDay(task.recurrence, anchor, cell.key))
+          put(cell.key, task);
+      }
     }
-    return map;
-  }, [live]);
+    return new Map(
+      [...map.entries()].map(([key, value]) => [key, [...value.values()]]),
+    );
+  }, [cells, live]);
 
   const sprintMarks = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -182,14 +223,16 @@ export function CalendarPage() {
       ? (byDay.get(key) ?? []).map(
           (task): Entry => ({
             kind: "task",
-            key: `t-${task.id}`,
+            key: `t-${task.id}-${key}`,
+            projected:
+              task.recurrence !== "" && dayKey(task.dueDate ?? 0) !== key,
             tone:
               task.status === "done"
                 ? ""
                 : task.priority === "urgent" || task.priority === "high"
                   ? "a"
                   : "b",
-            label: task.title,
+            label: task.recurrence ? `↻ ${task.title}` : task.title,
             task,
           }),
         )
@@ -209,14 +252,38 @@ export function CalendarPage() {
     Math.floor(selectedIndex / 7) * 7 + 7,
   );
   const gridCells = view === "week" ? weekCells : monthCells;
-  const remindersByDay = new Map<string, Reminder[]>();
+  const remindersByDay = new Map<string, CalendarReminder[]>();
+  const putReminder = (
+    key: string,
+    reminder: Reminder,
+    occurrenceAt = reminder.at,
+  ) => {
+    const list = remindersByDay.get(key) ?? [];
+    if (list.some((item) => item.id === reminder.id)) return;
+    list.push({
+      ...reminder,
+      projected: occurrenceAt !== reminder.at,
+      occurrenceAt,
+    });
+    remindersByDay.set(key, list);
+  };
   for (const reminder of reminders) {
     if (reminder.at === undefined) continue;
-    const key = dayKey(Math.floor(reminder.at / 1000));
-    remindersByDay.set(key, [...(remindersByDay.get(key) ?? []), reminder]);
+    putReminder(dayKey(Math.floor(reminder.at / 1000)), reminder);
+    if (!reminder.recurrence || cells.length === 0) continue;
+    const end = cells[cells.length - 1].unix + DAY_SECS;
+    const anchorAt = reminder.anchorAt ?? reminder.at;
+    let occurrence = reminder.at / 1000;
+    // Proyeksikan hanya sampai akhir grid bulan yang sedang tampil.
+    for (let guard = 0; guard < 500; guard += 1) {
+      occurrence =
+        nextReminderAt(anchorAt, reminder.recurrence, occurrence * 1000) / 1000;
+      if (occurrence > end) break;
+      putReminder(dayKey(Math.floor(occurrence)), reminder, occurrence * 1000);
+    }
   }
   const dayReminders = (remindersByDay.get(selected) ?? []).sort(
-    (a, b) => (a.at ?? 0) - (b.at ?? 0),
+    (a, b) => (a.occurrenceAt ?? 0) - (b.occurrenceAt ?? 0),
   );
   const clock = (at: number) =>
     new Date(at).toLocaleTimeString(dateLocale(), {
@@ -242,6 +309,45 @@ export function CalendarPage() {
     new Date(`${selected}T00:00:00`).getTime() / 1000,
   );
   const dayEntries = entries(selected);
+  const timeConflicts = useMemo(() => {
+    const dayEnd = selectedUnix + DAY_SECS;
+    const blocks = live.filter(
+      (task) =>
+        task.status !== "done" &&
+        task.startDate !== null &&
+        task.dueDate !== null &&
+        task.startDate < dayEnd &&
+        task.dueDate > selectedUnix,
+    );
+    const conflicts: string[] = [];
+    for (let index = 0; index < blocks.length; index += 1) {
+      for (let other = index + 1; other < blocks.length; other += 1) {
+        const left = blocks[index];
+        const right = blocks[other];
+        if (
+          (left.startDate ?? 0) < (right.dueDate ?? 0) &&
+          (right.startDate ?? 0) < (left.dueDate ?? 0)
+        )
+          conflicts.push(`${left.title} + ${right.title}`);
+      }
+    }
+    const orderedReminders = (remindersByDay.get(selected) ?? [])
+      .filter((item) => item.at !== undefined)
+      .sort((a, b) => (a.occurrenceAt ?? 0) - (b.occurrenceAt ?? 0));
+    for (let index = 1; index < orderedReminders.length; index += 1) {
+      if (
+        Math.abs(
+          (orderedReminders[index].occurrenceAt ?? 0) -
+            (orderedReminders[index - 1].occurrenceAt ?? 0),
+        ) <
+        30 * 60_000
+      )
+        conflicts.push(
+          `${orderedReminders[index - 1].text} + ${orderedReminders[index].text}`,
+        );
+    }
+    return [...new Set(conflicts)].slice(0, 3);
+  }, [live, remindersByDay, selected, selectedUnix]);
   const submitAdd = () => {
     const text = add.text.trim();
     if (!text) return;
@@ -251,7 +357,21 @@ export function CalendarPage() {
         toast.error(t("Choose a time for the reminder."));
         return;
       }
-      if (saveReminders((list) => [{ id: Date.now(), text, at }, ...list])) {
+      const recurring = parseReminderRecurrence(text);
+      if (
+        saveReminders((list) => [
+          {
+            id: Date.now(),
+            text: recurring.text || text,
+            at,
+            anchorAt: at,
+            ...(recurring.recurrence
+              ? { recurrence: recurring.recurrence }
+              : {}),
+          },
+          ...list,
+        ])
+      ) {
         setAdd({ ...add, text: "" });
         toast.success(t("Reminder set for {0}", clock(at)));
       }
@@ -478,13 +598,15 @@ export function CalendarPage() {
                       <button
                         key={entry.key}
                         type="button"
-                        draggable
+                        draggable={!entry.projected}
                         className={cn(
                           "cal-ev trunc",
                           entry.tone || "n",
                           entry.task.status === "done" && "strike",
                         )}
-                        onDragStart={(event) => dragStart(event, entry.task)}
+                        onDragStart={(event) => {
+                          if (!entry.projected) dragStart(event, entry.task);
+                        }}
                         onClick={(event) => {
                           event.stopPropagation();
                           setSelected(cell.key);
@@ -583,17 +705,43 @@ export function CalendarPage() {
             </button>
           </div>
         </form>
+        {timeConflicts.length > 0 ? (
+          <div className="card pad cal-conflict">
+            <b>{t("Possible time conflict")}</b>
+            {timeConflicts.map((conflict) => (
+              <span key={conflict} className="note trunc">
+                {conflict}
+              </span>
+            ))}
+          </div>
+        ) : null}
         {dayReminders.length > 0 ? (
           <div className="col" style={{ gap: 6, marginTop: 10 }}>
             {dayReminders.map((reminder) => (
               <div key={reminder.id} className="card row cal-item">
                 <Bell className="mut" />
-                <b className="cal-rem-time">{clock(reminder.at ?? 0)}</b>
+                <b className="cal-rem-time">
+                  {clock(reminder.occurrenceAt ?? reminder.at ?? 0)}
+                </b>
                 <span className="trunc grow">{reminder.text}</span>
                 <button
                   type="button"
                   className="ib"
-                  aria-label={t("Delete reminder {0}", reminder.text)}
+                  aria-label={
+                    reminder.projected
+                      ? t(
+                          "Open the first occurrence to delete the reminder series",
+                        )
+                      : t("Delete reminder {0}", reminder.text)
+                  }
+                  title={
+                    reminder.projected
+                      ? t(
+                          "Open the first occurrence to delete the reminder series",
+                        )
+                      : undefined
+                  }
+                  disabled={reminder.projected}
                   onClick={() =>
                     saveReminders((list) =>
                       list.filter((item) => item.id !== reminder.id),
@@ -614,16 +762,23 @@ export function CalendarPage() {
             entry.kind === "task" ? (
               <div key={entry.key} className="card cal-item">
                 <div className="row">
-                  <Cb
-                    task={entry.task}
-                    onToggle={() =>
-                      setStatus.mutate({
-                        id: entry.task.id,
-                        nextStatus:
-                          entry.task.status === "done" ? "todo" : "done",
-                      })
-                    }
-                  />
+                  {entry.projected ? (
+                    <span
+                      className="cb"
+                      title={t("Future recurrence preview")}
+                    />
+                  ) : (
+                    <Cb
+                      task={entry.task}
+                      onToggle={() =>
+                        setStatus.mutate({
+                          id: entry.task.id,
+                          nextStatus:
+                            entry.task.status === "done" ? "todo" : "done",
+                        })
+                      }
+                    />
+                  )}
                   <button
                     type="button"
                     className="trunc tl"

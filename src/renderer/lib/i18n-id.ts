@@ -1403,4 +1403,109 @@ export const ID: Record<string, string> = {
     "Bulk edit dibatalkan untuk {0} task; {1} yang berubah kemudian dipertahankan",
   "Version restored; newer typing was kept":
     "Versi dipulihkan; ketikan yang lebih baru dipertahankan",
+  "Canvas exported as {0}": "Canvas diekspor sebagai {0}",
+  "The canvas export failed.": "Export canvas gagal.",
+  "Canvas minimap": "Minimap canvas",
+  "Export PNG": "Export PNG",
+  "Export SVG": "Export SVG",
+  Parsed: "Terparse",
+  Unassigned: "Belum ditugaskan",
+  "{0}% complete": "{0}% selesai",
+  "Sprint completion trend": "Tren penyelesaian sprint",
+  "No open tasks": "Tidak ada task open",
+  "{0} open · {1} pts": "{0} open · {1} poin",
+  Workload: "Workload",
+  median: "median",
+  "Cycle time": "Cycle time",
+  "{0} blocked": "{0} blocked",
+  "Blocked aging": "Umur blocked",
+  "points/week": "poin/minggu",
+  Velocity: "Velocity",
+  Live: "Live",
+  "Velocity, blocked aging, cycle time, and workload for this sprint.":
+    "Velocity, umur blocked, cycle time, dan workload untuk sprint ini.",
+  "Sprint intelligence": "Intelijen sprint",
+  "Undo archives the created task; it can be restored from Archive.":
+    "Undo mengarsipkan task yang dibuat; task bisa direstore dari Archive.",
+  Accept: "Setujui",
+  Dismissed: "Diabaikan",
+  Undone: "Di-undo",
+  Applied: "Diterapkan",
+  "Approval required": "Approval diperlukan",
+  "Assistant action undone": "Aksi Assistant di-undo",
+  "Task created": "Task dibuat",
+  "Created by Assistant after approval.":
+    "Dibuat oleh Assistant setelah approval.",
+  "Create task in workspace": "Membuat task di workspace",
+  "Create undo checkpoint": "Membuat checkpoint undo",
+  "Approval received": "Approval diterima",
+  "I can create this task after your approval. Nothing has been written yet.":
+    "Saya bisa membuat task ini setelah approval kamu. Belum ada data yang ditulis.",
+  "Wait for approval before writing data":
+    "Menunggu approval sebelum menulis data",
+  "Parse task details": "Mem-parse detail task",
+  "Understand the workspace change request":
+    "Memahami permintaan perubahan workspace",
+  "Add a date or time for the reminder.":
+    "Tambahkan tanggal atau jam untuk pengingat.",
+  "Queue is empty. Failed captures are stored here before retry.":
+    "Antrean kosong. Capture yang gagal disimpan di sini sebelum retry.",
+  "Sync queue": "Sinkron antrean",
+  "Offline queue": "Antrean offline",
+  "No tasks due today.": "Tidak ada task jatuh tempo hari ini.",
+  "Open today": "Buka today",
+  "Today glance": "Sekilas hari ini",
+  "Some captures are still queued.": "Sebagian capture masih antre.",
+  "Capture queue synced": "Antrean capture tersinkron",
+  "Capture queued for retry.": "Capture diantrekan untuk retry.",
+  "Capture saved": "Capture tersimpan",
+  "Ctrl+Enter saves instantly": "Ctrl+Enter menyimpan langsung",
+  "Save capture": "Simpan capture",
+  "Parse preview": "Preview parse",
+  "Tomorrow 09:00 follow up invoice, high priority, repeat weekly…":
+    "Besok 09:00 follow up invoice, prioritas tinggi, repeat weekly…",
+  Note: "Note",
+  "Capture type": "Tipe capture",
+  "Local draft safe": "Draft lokal aman",
+  "{0} queued": "{0} antre",
+  "Capture first; Vestra parses dates, priority, and recurrence before saving.":
+    "Capture dulu; Vestra mem-parse tanggal, prioritas, dan recurrence sebelum menyimpan.",
+  "Future recurrence preview": "Preview recurrence mendatang",
+  "This answer cannot be regenerated because it has workspace approvals.":
+    "Jawaban ini tidak bisa diregenerate karena punya approval workspace.",
+  Redo: "Ulangi",
+  "Redo (Ctrl+Shift+Z)": "Ulangi (Ctrl+Shift+Z)",
+  "Possible time conflict": "Kemungkinan bentrok waktu",
+  "Open the first occurrence to delete the reminder series":
+    "Buka occurrence pertama untuk menghapus seri reminder",
+  "I could not find an active task matching {0}.":
+    "Aku tidak menemukan task aktif yang cocok dengan {0}.",
+  "I can split this task after your approval. Nothing has been written yet.":
+    "Aku bisa memecah task ini setelah kamu setujui. Belum ada data yang ditulis.",
+  "I need an active task name and a clear date or time to schedule it.":
+    "Aku butuh nama task aktif dan tanggal atau jam yang jelas untuk menjadwalkannya.",
+  "I can schedule this task after your approval. Nothing has been written yet.":
+    "Aku bisa menjadwalkan task ini setelah kamu setujui. Belum ada data yang ditulis.",
+  "Create subtasks in workspace": "Buat subtask di workspace",
+  "Update the task schedule": "Perbarui jadwal task",
+  "The split request is incomplete.": "Permintaan split belum lengkap.",
+  "The schedule request is incomplete.": "Permintaan jadwal belum lengkap.",
+  "Workspace change applied": "Perubahan workspace diterapkan",
+  "Find the parent task": "Temukan task induk",
+  "Parse the schedule": "Baca jadwal",
+  "Split task": "Pecah task",
+  "Schedule task": "Jadwalkan task",
+  "Undo restores the prior workspace state where possible.":
+    "Undo mengembalikan kondisi workspace sebelumnya sebisa mungkin.",
+  "I could not find one unambiguous active parent task matching {0}. Use a more specific name or #ID.":
+    "Aku tidak menemukan satu task induk aktif yang tidak ambigu untuk {0}. Gunakan nama lebih spesifik atau #ID.",
+  Comments: "Komentar",
+  "No comments yet. Write progress, blockers, or decisions here.":
+    "Belum ada komentar. Tulis progres, blocker, atau keputusan di sini.",
+  "Write a progress comment…": "Tulis komentar progres…",
+  Post: "Kirim",
+  "What's new in this version": "Yang baru di versi ini",
+  "No detailed notes are available for this release.":
+    "Belum ada catatan detail untuk rilis ini.",
+  "Remove queued capture": "Hapus capture dari antrean",
 };

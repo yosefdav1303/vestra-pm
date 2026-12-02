@@ -28,6 +28,14 @@ import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
 import {
+  useArchiveTask,
+  useCreateSubtask,
+  useCreateTask,
+  useSetTaskRecurrence,
+  useTasks,
+  useUpdateTask,
+} from "@/renderer/hooks/use-tasks";
+import {
   askConnection,
   buildChatHistory,
   buildContext,
@@ -73,9 +81,14 @@ import {
   type WebResult,
   webSearch,
 } from "@/renderer/lib/ipc/integrations";
-import type { SearchHit } from "@/renderer/lib/ipc/schemas";
+import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
+import type { UpdateTaskInput } from "@/renderer/lib/ipc/tasks";
 import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
+import {
+  parseQuickAddTask,
+  type QuickAddTask,
+} from "@/renderer/lib/task-quick-add";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -90,6 +103,8 @@ type Message = {
   diagram?: Diagram;
   /** Model, token, dan lama jawab, bila penyedia melaporkannya. */
   meta?: AiAnswerMeta;
+  /** Perubahan workspace yang harus disetujui user sebelum dieksekusi. */
+  action?: WorkspaceAction;
 };
 type Chat = {
   id: number;
@@ -100,6 +115,21 @@ type Chat = {
 };
 type ScopeKey = "work" | "note" | "file";
 type PlanStep = { label: string; state: "pending" | "active" | "done" };
+type WorkspaceAction = {
+  kind: "create_task" | "split_task" | "schedule_task";
+  title: string;
+  priority: string;
+  dueDate: number | null;
+  recurrence: QuickAddTask["recurrence"];
+  state: "pending" | "applied" | "dismissed" | "undone";
+  taskId?: number;
+  parentId?: number;
+  parentTitle?: string;
+  subtasks?: string[];
+  childIds?: number[];
+  nextDueDate?: number | null;
+  taskSnapshot?: UpdateTaskInput;
+};
 
 const CHATS_KEY = "vestra-assistant-chats";
 const ARCHIVE_KEY = "vestra-assistant-archived-chats";
@@ -142,6 +172,81 @@ const suggestions = [
   t("Summarize the latest research note"),
   t("Which files relate to this sprint?"),
 ];
+
+function operatorTaskInput(input: string): string | null {
+  const match = input.match(
+    /^(?:\/task\s+|(?:buat|buatkan|tambah|tambahkan|create|add)\s+(?:task|tugas)\s+)(.+)$/i,
+  );
+  const value = match?.[1]?.trim() ?? "";
+  return value.length > 0 ? value : null;
+}
+
+function operatorSplitInput(
+  input: string,
+): { parent: string; subtasks: string[] } | null {
+  const match = input.match(
+    /^(?:pecah|split)\s+(?:task|tugas)\s+(.+?)\s+(?:menjadi|into)\s+(.+)$/i,
+  );
+  if (!match) return null;
+  const subtasks = match[2]
+    .split(/,|;|\s+(?:dan|and)\s+/i)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  if (!match[1].trim() || subtasks.length < 2) return null;
+  return { parent: match[1].trim(), subtasks };
+}
+
+function operatorScheduleInput(input: string): string | null {
+  const match = input.match(
+    /^(?:jadwalkan|schedule)\s+(?:task|tugas)?\s*(.+)$/i,
+  );
+  const value = match?.[1]?.trim() ?? "";
+  return value.length > 0 ? value : null;
+}
+
+function taskSnapshotOf(task: Task): UpdateTaskInput {
+  return {
+    title: task.title,
+    description: task.description,
+    priority: task.priority,
+    owner: task.owner,
+    estimate: task.estimate,
+    requirement: task.requirement,
+    projectId: task.projectId,
+    sprintId: task.sprintId,
+    dueDate: task.dueDate,
+    startDate: task.startDate,
+    recurrenceAnchor: task.recurrenceAnchor,
+  };
+}
+
+function findWorkspaceTask(
+  tasks: Task[] | undefined,
+  fragment: string,
+  allowSubtasks = true,
+): Task | null {
+  const needle = fragment.trim().toLowerCase();
+  if (!needle || !tasks) return null;
+  const candidates = tasks.filter(
+    (task) =>
+      task.status !== "cancelled" &&
+      task.status !== "done" &&
+      (allowSubtasks || task.parentId === null),
+  );
+  const numeric = needle.match(/^#(\d+)$/);
+  if (numeric)
+    return candidates.find((task) => task.id === Number(numeric[1])) ?? null;
+  const exact = candidates.filter(
+    (task) => task.title.toLowerCase() === needle,
+  );
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const partial = candidates.filter((task) =>
+    task.title.toLowerCase().includes(needle),
+  );
+  return partial.length === 1 ? partial[0] : null;
+}
 
 const CHATS_EVENT = "vestra-chats";
 
@@ -285,12 +390,17 @@ export function AssistantPage() {
   const setSeed = useUiStore((state) => state.setAssistantSeed);
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
+  const tasks = useTasks();
   const createNote = useCreateNote();
+  const createTask = useCreateTask();
+  const createSubtask = useCreateSubtask();
+  const updateTask = useUpdateTask();
+  const setTaskRecurrence = useSetTaskRecurrence();
+  const archiveTask = useArchiveTask();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [chats, setChats] = useState<Chat[]>(readChats);
-  const [archivedChats, setArchivedChats] =
-    useState<Chat[]>(readArchivedChats);
+  const [archivedChats, setArchivedChats] = useState<Chat[]>(readArchivedChats);
   const [chatId, setChatId] = useState<number>(() => savedActiveChat().id);
   const [messages, setMessages] = useState<Message[]>(
     () => savedActiveChat().messages,
@@ -312,7 +422,9 @@ export function AssistantPage() {
       if (!live) return;
       setChats(snapshot.chats);
       setArchivedChats(snapshot.archived);
-      const active = snapshot.chats.find((chat) => chat.id === snapshot.activeId);
+      const active = snapshot.chats.find(
+        (chat) => chat.id === snapshot.activeId,
+      );
       if (active) {
         setChatId(active.id);
         setMessages(active.messages);
@@ -532,6 +644,132 @@ export function AssistantPage() {
     };
 
     try {
+      const splitRequest = operatorSplitInput(trimmed);
+      if (splitRequest) {
+        const parent = findWorkspaceTask(
+          tasks.data,
+          splitRequest.parent,
+          false,
+        );
+        if (!parent) {
+          deliver({
+            role: "assistant",
+            text: t(
+              "I could not find an active task matching {0}.",
+              splitRequest.parent,
+            ),
+          });
+          return;
+        }
+        setPlan([
+          {
+            label: t("Understand the workspace change request"),
+            state: "done",
+          },
+          { label: t("Find the parent task"), state: "done" },
+          {
+            label: t("Wait for approval before writing data"),
+            state: "active",
+          },
+        ]);
+        deliver({
+          role: "assistant",
+          text: t(
+            "I can split this task after your approval. Nothing has been written yet.",
+          ),
+          action: {
+            kind: "split_task",
+            title: parent.title,
+            priority: parent.priority,
+            dueDate: parent.dueDate,
+            recurrence: "",
+            state: "pending",
+            parentId: parent.id,
+            parentTitle: parent.title,
+            subtasks: splitRequest.subtasks,
+          },
+        });
+        return;
+      }
+
+      const scheduleInput = operatorScheduleInput(trimmed);
+      if (scheduleInput) {
+        const parsed = parseQuickAddTask(scheduleInput);
+        const target = findWorkspaceTask(
+          tasks.data,
+          parsed.title || scheduleInput,
+        );
+        if (!target || parsed.dueDate === null) {
+          deliver({
+            role: "assistant",
+            text: t(
+              "I need an active task name and a clear date or time to schedule it.",
+            ),
+          });
+          return;
+        }
+        setPlan([
+          {
+            label: t("Understand the workspace change request"),
+            state: "done",
+          },
+          { label: t("Parse the schedule"), state: "done" },
+          {
+            label: t("Wait for approval before writing data"),
+            state: "active",
+          },
+        ]);
+        deliver({
+          role: "assistant",
+          text: t(
+            "I can schedule this task after your approval. Nothing has been written yet.",
+          ),
+          action: {
+            kind: "schedule_task",
+            title: target.title,
+            priority: target.priority,
+            dueDate: parsed.dueDate,
+            recurrence: "",
+            state: "pending",
+            taskId: target.id,
+            nextDueDate: parsed.dueDate,
+            taskSnapshot: taskSnapshotOf(target),
+          },
+        });
+        return;
+      }
+
+      const operatorInput = operatorTaskInput(trimmed);
+      if (operatorInput) {
+        setPlan([
+          {
+            label: t("Understand the workspace change request"),
+            state: "done",
+          },
+          { label: t("Parse task details"), state: "done" },
+          {
+            label: t("Wait for approval before writing data"),
+            state: "active",
+          },
+        ]);
+        const parsed = parseQuickAddTask(operatorInput);
+        deliver({
+          role: "assistant",
+          text: t(
+            "I can create this task after your approval. Nothing has been written yet.",
+          ),
+          action: {
+            kind: "create_task",
+            title: parsed.title || operatorInput,
+            priority: parsed.priority,
+            dueDate: parsed.dueDate,
+            recurrence: parsed.recurrence,
+            state: "pending",
+          },
+        });
+        return;
+      }
+
       const detected = detectSkill(trimmed);
       const skill = detected
         ? SKILLS.find((item) => item.id === detected.skill)
@@ -572,7 +810,12 @@ export function AssistantPage() {
         setPlan(
           labels.map((label, index) => ({
             label,
-            state: done || index < active ? "done" : index === active ? "active" : "pending",
+            state:
+              done || index < active
+                ? "done"
+                : index === active
+                  ? "active"
+                  : "pending",
           })),
         );
       paintPlan(1);
@@ -741,6 +984,22 @@ export function AssistantPage() {
     const index = list.findIndex((item) => item.id === message.id);
     const prompt = list[index - 1];
     if (prompt?.role !== "user") return;
+    if (
+      list
+        .slice(index)
+        .some(
+          (item) =>
+            item.action?.state === "pending" ||
+            item.action?.state === "applied",
+        )
+    ) {
+      toast.error(
+        t(
+          "This answer cannot be regenerated because it has workspace approvals.",
+        ),
+      );
+      return;
+    }
     const next = list.slice(0, index - 1);
     setMessages(next);
     void ask(prompt.text, next);
@@ -771,6 +1030,158 @@ export function AssistantPage() {
       parentId: null,
     });
     navigate(`/notes?note=${created.id}`);
+  };
+
+  const updateAction = (
+    ownerChatId: number,
+    messageId: number,
+    action: WorkspaceAction,
+  ) => {
+    const patch = (items: Message[]) =>
+      items.map((item) => (item.id === messageId ? { ...item, action } : item));
+    if (ownerChatId === chatIdRef.current) setMessages(patch);
+    const next = readChats().map((chat) =>
+      chat.id === ownerChatId
+        ? { ...chat, messages: patch(chat.messages) }
+        : chat,
+    );
+    writeChats(next);
+    setChats(next);
+  };
+
+  const applyAction = async (message: Message) => {
+    const action = message.action;
+    if (action?.state !== "pending") return;
+    const ownerChatId = chatIdRef.current;
+    const writeLabel =
+      action.kind === "split_task"
+        ? t("Create subtasks in workspace")
+        : action.kind === "schedule_task"
+          ? t("Update the task schedule")
+          : t("Create task in workspace");
+    setPlan([
+      { label: t("Approval received"), state: "done" },
+      { label: t("Create undo checkpoint"), state: "done" },
+      { label: writeLabel, state: "active" },
+    ]);
+
+    if (action.kind === "split_task") {
+      if (!action.parentId || !action.subtasks?.length)
+        throw new Error(t("The split request is incomplete."));
+      const childIds: number[] = [];
+      for (const title of action.subtasks) {
+        const child = await createSubtask.mutateAsync({
+          parentId: action.parentId,
+          title,
+        });
+        childIds.push(child.id);
+      }
+      updateAction(ownerChatId, message.id, {
+        ...action,
+        state: "applied",
+        childIds,
+      });
+    } else if (action.kind === "schedule_task") {
+      if (!action.taskId || !action.taskSnapshot || action.nextDueDate == null)
+        throw new Error(t("The schedule request is incomplete."));
+      const refreshed = await tasks.refetch();
+      const latest = refreshed.data?.find((task) => task.id === action.taskId);
+      if (!latest) throw new Error(t("The schedule request is incomplete."));
+      const checkpoint = taskSnapshotOf(latest);
+      const scheduleInput = { ...checkpoint };
+      // Biarkan backend menghitung anchor recurrence untuk due date baru;
+      // checkpoint lengkap tetap disimpan terpisah untuk undo.
+      delete scheduleInput.recurrenceAnchor;
+      await updateTask.mutateAsync({
+        id: action.taskId,
+        input: { ...scheduleInput, dueDate: action.nextDueDate },
+      });
+      updateAction(ownerChatId, message.id, {
+        ...action,
+        state: "applied",
+        taskSnapshot: checkpoint,
+      });
+    } else {
+      const created = await createTask.mutateAsync({
+        title: action.title,
+        description: t("Created by Assistant after approval."),
+        priority: action.priority,
+        projectId: null,
+        sprintId: null,
+      });
+      if (action.dueDate !== null) {
+        await updateTask.mutateAsync({
+          id: created.id,
+          input: {
+            title: created.title,
+            description: created.description,
+            priority: created.priority,
+            owner: created.owner,
+            estimate: created.estimate,
+            requirement: created.requirement,
+            projectId: created.projectId,
+            sprintId: created.sprintId,
+            dueDate: action.dueDate,
+            startDate: null,
+          },
+        });
+      }
+      if (action.recurrence) {
+        await setTaskRecurrence.mutateAsync({
+          id: created.id,
+          recurrence: action.recurrence,
+        });
+      }
+      updateAction(ownerChatId, message.id, {
+        ...action,
+        state: "applied",
+        taskId: created.id,
+      });
+    }
+    setPlan([
+      { label: t("Approval received"), state: "done" },
+      { label: t("Create undo checkpoint"), state: "done" },
+      { label: writeLabel, state: "done" },
+    ]);
+    toast.success(t("Workspace change applied"));
+  };
+
+  const dismissAction = (message: Message) => {
+    const action = message.action;
+    if (action?.state !== "pending") return;
+    updateAction(chatIdRef.current, message.id, {
+      ...action,
+      state: "dismissed",
+    });
+  };
+
+  const undoAction = async (message: Message) => {
+    const action = message.action;
+    if (action?.state !== "applied") return;
+    const ownerChatId = chatIdRef.current;
+    if (action.kind === "split_task") {
+      for (const childId of action.childIds ?? [])
+        await archiveTask.mutateAsync(childId);
+    } else if (action.kind === "schedule_task") {
+      if (!action.taskId || !action.taskSnapshot) return;
+      const refreshed = await tasks.refetch();
+      const latest = refreshed.data?.find((task) => task.id === action.taskId);
+      if (!latest) return;
+      await updateTask.mutateAsync({
+        id: action.taskId,
+        input: {
+          ...taskSnapshotOf(latest),
+          dueDate: action.taskSnapshot.dueDate,
+          startDate: action.taskSnapshot.startDate,
+          recurrenceAnchor: action.taskSnapshot.recurrenceAnchor,
+        },
+      });
+    } else {
+      if (!action.taskId) return;
+      await archiveTask.mutateAsync(action.taskId);
+    }
+    updateAction(ownerChatId, message.id, { ...action, state: "undone" });
+    toast.success(t("Assistant action undone"));
   };
 
   const today = dayStart();
@@ -968,6 +1379,105 @@ export function AssistantPage() {
                     ) : (
                       <AssistantMarkdown text={message.text} />
                     )}
+                    {message.action ? (
+                      <div className="asst-action">
+                        <div className="row" style={{ alignItems: "center" }}>
+                          <span
+                            className={cn(
+                              "chip sq",
+                              message.action.state === "pending" ? "a" : "g",
+                            )}
+                          >
+                            {message.action.state === "pending"
+                              ? t("Approval required")
+                              : message.action.state === "applied"
+                                ? t("Applied")
+                                : message.action.state === "undone"
+                                  ? t("Undone")
+                                  : t("Dismissed")}
+                          </span>
+                          <b>
+                            {message.action.kind === "split_task"
+                              ? t("Split task")
+                              : message.action.kind === "schedule_task"
+                                ? t("Schedule task")
+                                : t("Create task")}
+                          </b>
+                        </div>
+                        <div className="asst-action-title">
+                          {message.action.title}
+                        </div>
+                        {message.action.kind === "split_task" ? (
+                          <div className="note">
+                            {t("Subtasks")}:{" "}
+                            {message.action.subtasks?.join(" · ")}
+                          </div>
+                        ) : null}
+                        <div
+                          className="row"
+                          style={{ flexWrap: "wrap", gap: 5 }}
+                        >
+                          <span className="chip sq">
+                            {message.action.priority}
+                          </span>
+                          {message.action.dueDate !== null ? (
+                            <span className="chip sq a">
+                              {new Date(
+                                message.action.dueDate * 1000,
+                              ).toLocaleString()}
+                            </span>
+                          ) : null}
+                          {message.action.recurrence ? (
+                            <span className="chip sq g">
+                              {t("Repeats {0}", message.action.recurrence)}
+                            </span>
+                          ) : null}
+                        </div>
+                        {message.action.state === "pending" ? (
+                          <div className="row">
+                            <button
+                              type="button"
+                              className="btn sm p"
+                              disabled={
+                                createTask.isPending ||
+                                createSubtask.isPending ||
+                                updateTask.isPending ||
+                                setTaskRecurrence.isPending
+                              }
+                              onClick={() => void applyAction(message)}
+                            >
+                              <Check />
+                              {t("Accept")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn sm"
+                              onClick={() => dismissAction(message)}
+                            >
+                              {t("Dismiss")}
+                            </button>
+                          </div>
+                        ) : message.action.state === "applied" ? (
+                          <div className="row">
+                            <button
+                              type="button"
+                              className="btn sm"
+                              disabled={
+                                archiveTask.isPending || updateTask.isPending
+                              }
+                              onClick={() => void undoAction(message)}
+                            >
+                              {t("Undo")}
+                            </button>
+                            <span className="note">
+                              {t(
+                                "Undo restores the prior workspace state where possible.",
+                              )}
+                            </span>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     {message.webSources?.length ? (
                       <div className="row asst-links">
                         {message.webSources.map((result, index) => (
@@ -1221,7 +1731,9 @@ export function AssistantPage() {
         <div className="col" style={{ gap: 7, margin: "10px 0 18px" }}>
           {plan.length === 0 ? (
             <p className="note">
-              {t("Ask something and the assistant's working plan appears here.")}
+              {t(
+                "Ask something and the assistant's working plan appears here.",
+              )}
             </p>
           ) : (
             plan.map((step) => (
