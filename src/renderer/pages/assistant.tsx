@@ -392,12 +392,17 @@ function withLocalAttachmentNotice(
 }
 
 function localFilePath(input: string) {
+  const names = [
+    ...allAssistantSkills().flatMap((skill) => skill.names),
+    "task",
+    "split",
+    "schedule",
+  ]
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|");
   const text = input
     .trim()
-    .replace(
-      /^\/(?:summarize|paraphrase|parafrase|document|dokumen|diagram|design|desain|task|split|schedule)\s+/i,
-      "",
-    );
+    .replace(new RegExp(`^\\/(?:${names})\\s+`, "i"), "");
   const ext = "pdf|docx|txt|md|markdown|csv|json|log|xml|html|htm";
   const match =
     text.match(new RegExp(`(file://[^\\n]+?\\.(?:${ext}))(?:\\s|$)`, "i")) ??
