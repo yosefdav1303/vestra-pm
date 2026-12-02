@@ -443,6 +443,7 @@ export const ID: Record<string, string> = {
   "Reminder saved, also shown in the Notch":
     "Pengingat disimpan, tampil juga di Notch",
   Tomorrow: "Besok",
+  Upcoming: "Mendatang",
   "Select all": "Tandai semua",
   Activity: "Aktivitas",
   "Loading inbox…": "Memuat inbox…",
@@ -1302,6 +1303,8 @@ export const ID: Record<string, string> = {
   Daily: "Harian",
   "Data safety center": "Pusat keamanan data",
   "Does not repeat": "Tidak berulang",
+  "Creates the next task when this one is done; set Due date for the schedule.":
+    "Membuat task berikutnya saat task ini selesai; atur Due date untuk jadwalnya.",
   Enabled: "Aktif",
   "Excel tasks": "Task Excel",
   Export: "Export",
@@ -1470,6 +1473,17 @@ export const ID: Record<string, string> = {
   "{0} queued": "{0} antre",
   "Capture first; Vestra parses dates, priority, and recurrence before saving.":
     "Capture dulu; Vestra mem-parse tanggal, prioritas, dan recurrence sebelum menyimpan.",
+  "Capture first: Task goes to Tasks, Note goes to Notes · Inbox, and Reminder goes to Today and the Notch.":
+    "Capture dulu: Task masuk ke Tasks, Note masuk ke Notes · Inbox, dan Reminder masuk ke Today serta Notch.",
+  "Will be saved to Tasks": "Akan disimpan ke Tasks",
+  "Will be saved to Notes · Inbox": "Akan disimpan ke Notes · Inbox",
+  "Will be saved to Today and the Notch": "Akan disimpan ke Today dan Notch",
+  "Recently captured": "Capture terbaru",
+  "Saved captures appear here with their destination.":
+    "Capture yang tersimpan muncul di sini beserta tujuannya.",
+  "Capture saved to {0}": "Capture tersimpan ke {0}",
+  "No due date": "Tanpa tanggal jatuh tempo",
+  "Saved in Notes · Inbox": "Tersimpan di Notes · Inbox",
   "Future recurrence preview": "Preview recurrence mendatang",
   "This answer cannot be regenerated because it has workspace approvals.":
     "Jawaban ini tidak bisa diregenerate karena punya approval workspace.",
