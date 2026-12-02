@@ -144,22 +144,28 @@ export function CapturePage() {
   const save = async () => {
     const source = text.trim();
     if (!source || busy) return;
-    // Draft teks yang sedang dikirim tidak boleh muncul lagi kalau user
-    // berpindah halaman sebelum save selesai. Input baru selama save tetap
-    // ditulis ulang ke draft oleh effect di bawah.
+    // Simpan dulu di outbox lokal sebelum request dimulai. Kalau app ditutup
+    // saat save offline menggantung, capture tetap bisa di-retry; saat save
+    // sukses item ini dibuang lagi dari antrean.
+    const queued = { id: Date.now(), mode, text: source, at: Date.now() };
+    const withPending = [queued, ...queue];
+    setQueue(withPending);
+    writeQueue(withPending);
     localStorage.removeItem(DRAFT_KEY);
     setBusy(true);
+    const clearQueued = () => {
+      setQueue((current) => {
+        const next = current.filter((item) => item.id !== queued.id);
+        writeQueue(next);
+        return next;
+      });
+    };
     try {
       await saveOne(mode, source);
+      clearQueued();
       setText((current) => (current.trim() === source ? "" : current));
       toast.success(t("Capture saved"));
     } catch (error) {
-      const next = [
-        { id: Date.now(), mode, text: source, at: Date.now() },
-        ...queue,
-      ];
-      setQueue(next);
-      writeQueue(next);
       setText((current) => (current.trim() === source ? "" : current));
       toast.error(
         error instanceof Error ? error.message : t("Capture queued for retry."),
