@@ -148,17 +148,20 @@ export function CapturePage() {
     // saat save offline menggantung, capture tetap bisa di-retry; saat save
     // sukses item ini dibuang lagi dari antrean.
     const queued = { id: Date.now(), mode, text: source, at: Date.now() };
-    const withPending = [queued, ...queue];
+    // Basis penulisan selalu storage terbaru: tab/jendela lain bisa menambah
+    // capture selama halaman ini terbuka.
+    const withPending = [queued, ...readQueue()];
     setQueue(withPending);
     writeQueue(withPending);
     localStorage.removeItem(DRAFT_KEY);
     setBusy(true);
     const clearQueued = () => {
-      setQueue((current) => {
-        const next = current.filter((item) => item.id !== queued.id);
-        writeQueue(next);
-        return next;
-      });
+      // Jangan bergantung pada setState/React component lifecycle: save bisa
+      // selesai setelah halaman Capture unmount, tetapi item outbox tetap
+      // harus terhapus dari localStorage agar tidak di-sync ulang.
+      const next = readQueue().filter((item) => item.id !== queued.id);
+      writeQueue(next);
+      setQueue(next);
     };
     try {
       await saveOne(mode, source);
@@ -176,18 +179,26 @@ export function CapturePage() {
   };
 
   const flushQueue = async () => {
-    if (queue.length === 0 || busy) return;
+    const currentQueue = readQueue();
+    setQueue(currentQueue);
+    if (currentQueue.length === 0 || busy) return;
     setBusy(true);
     const failed: QueuedCapture[] = [];
-    for (const item of [...queue].reverse()) {
+    for (const item of [...currentQueue].reverse()) {
       try {
         await saveOne(item.mode, item.text);
       } catch {
         failed.unshift(item);
       }
     }
-    setQueue(failed);
-    writeQueue(failed);
+    // Item yang ditambahkan tab lain selama flush tidak ikut terhapus.
+    const processed = new Set(currentQueue.map((item) => item.id));
+    const next = [
+      ...failed,
+      ...readQueue().filter((item) => !processed.has(item.id)),
+    ];
+    setQueue(next);
+    writeQueue(next);
     setBusy(false);
     if (failed.length === 0) toast.success(t("Capture queue synced"));
     else toast.error(t("Some captures are still queued."));
