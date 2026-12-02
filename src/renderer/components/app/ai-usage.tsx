@@ -36,10 +36,14 @@ export function useAiUsage(provider: AiProvider | null, enabled: boolean) {
   const cacheKey = `vestra-ai-usage-${id}`;
   const cached = (() => {
     try {
-      const value = JSON.parse(localStorage.getItem(cacheKey) ?? "null");
-      return value && typeof value === "object"
-        ? (value as AiUsage)
-        : undefined;
+      const stored = JSON.parse(localStorage.getItem(cacheKey) ?? "null");
+      if (!stored || typeof stored !== "object") return undefined;
+      // Format baru menyimpan waktu snapshot; format lama dianggap sangat
+      // basi supaya mount langsung revalidate di background.
+      if ("value" in stored && typeof stored.at === "number") {
+        return { data: stored.value as AiUsage, at: stored.at as number };
+      }
+      return { data: stored as AiUsage, at: 0 };
     } catch {
       return undefined;
     }
@@ -50,11 +54,12 @@ export function useAiUsage(provider: AiProvider | null, enabled: boolean) {
       const value = await aiUsage(id);
       // Snapshot terakhir langsung tampil saat Settings dibuka; React Query
       // tetap refresh di background karena provider agent bisa lambat.
-      localStorage.setItem(cacheKey, JSON.stringify(value));
+      localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), value }));
       return value;
     },
     enabled: enabled && provider !== null,
-    initialData: cached,
+    initialData: cached?.data,
+    initialDataUpdatedAt: cached?.at,
     staleTime: 5 * 60_000,
     retry: false,
   });
