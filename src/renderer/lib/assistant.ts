@@ -326,18 +326,34 @@ export async function callProvider(
         body.max_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
       }
       body.reasoning_effort = "low";
+      if (provider.model.toLowerCase().includes("deepseek")) {
+        // DeepSeek menghitung reasoning sebagai output. Assistant Vestra tidak
+        // butuh chain-of-thought panjang, jadi matikan bila upstream mendukung;
+        // reasoning_effort low tetap menjadi cadangan bila field ini diabaikan.
+        body.thinking = { type: "disabled" };
+      }
       // Jangan memakai response_format JSON saat reasoning aktif: beberapa
       // DeepSeek menaruh seluruh JSON di reasoning_content dan mengosongkan
       // content final. Instruksi JSON tetap ada di prompt dan divalidasi Vestra.
     }
   }
 
-  const response = await fetch(providerEndpoint(provider, apiKey), {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-  });
-  const data = await response.json().catch(() => ({}));
+  const endpoint = providerEndpoint(provider, apiKey);
+  const post = () =>
+    fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+  let response = await post();
+  let data = await response.json().catch(() => ({}));
+  if (!response.ok && body.thinking) {
+    // Beberapa proxy OpenAI-compatible menolak field DeepSeek thinking; ulangi
+    // dengan reasoning_effort low saja daripada menggagalkan pertanyaan user.
+    delete body.thinking;
+    response = await post();
+    data = await response.json().catch(() => ({}));
+  }
 
   if (!response.ok) {
     const record = data as { error?: { message?: string } | string };

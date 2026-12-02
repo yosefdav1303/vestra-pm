@@ -200,6 +200,7 @@ describe("assistant grounding", () => {
     expect(body.max_completion_tokens).toBe(4224);
     expect(body.max_tokens).toBeUndefined();
     expect(body.reasoning_effort).toBe("low");
+    expect(body.thinking).toEqual({ type: "disabled" });
     expect(body.response_format).toBeUndefined();
 
     const nativeBody = JSON.parse(String(calls[1][1].body)) as Record<
@@ -209,6 +210,7 @@ describe("assistant grounding", () => {
     expect(nativeBody.max_tokens).toBe(4224);
     expect(nativeBody.max_completion_tokens).toBeUndefined();
     expect(nativeBody.reasoning_effort).toBe("low");
+    expect(nativeBody.thinking).toEqual({ type: "disabled" });
   });
 
   it("memakai JSON utuh dari reasoning_content sebagai fallback diagram", async () => {
