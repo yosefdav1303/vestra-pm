@@ -51,7 +51,7 @@ const coordinate = z
       .regex(/^-?\d+(?:\.\d+)?$/)
       .transform(Number),
   ])
-  .optional();
+  .nullish();
 const answerSchema = z.object({
   title: text.optional(),
   nodes: z
@@ -208,8 +208,13 @@ function layoutRadial(
   for (const [ring, ringNodes] of [...rings.entries()].sort(
     (a, b) => a[0] - b[0],
   )) {
-    const radiusX = 230 + ring * 95;
-    const radiusY = 105 + ring * 62;
+    // Lebar cincin mengikuti jumlah cabang; mind map padat tidak boleh
+    // menumpuk label satu sama lain.
+    const radiusX = Math.max(
+      230 + ring * 95,
+      Math.ceil((ringNodes.length * (NODE_W + 42)) / (Math.PI * 2)),
+    );
+    const radiusY = Math.max(105 + ring * 62, Math.round(radiusX * 0.46));
     ringNodes.forEach((node, index) => {
       const angle =
         (Math.PI * 2 * index) / ringNodes.length - Math.PI / 2 + ring * 0.37;
