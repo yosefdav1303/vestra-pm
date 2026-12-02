@@ -78,7 +78,7 @@ describe("design skill", () => {
       "design",
     );
     expect(detectSkill("/design landing page")?.skill).toBe("design");
-    expect(skillTask("design", "x", []).system).toContain("wireframes");
+    expect(skillTask("design", "x", []).system).toContain("production-quality");
     const design = parseUiDesign(
       '{"title":"Dashboard","viewport":"desktop","elements":[{"kind":"frame","x":0,"y":0,"w":1440,"h":900,"label":"Dashboard"},{"kind":"button","x":40,"y":80,"w":140,"h":44,"label":"Create report","color":"blue"}]}',
       "fallback",
@@ -86,6 +86,7 @@ describe("design skill", () => {
     expect(design?.title).toBe("Dashboard");
     expect(design?.elements).toHaveLength(2);
     expect(design?.elements[1].kind).toBe("button");
+    expect(design?.elements[0].kind).toBe("frame");
   });
 });
 

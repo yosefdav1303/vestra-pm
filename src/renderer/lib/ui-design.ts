@@ -2,15 +2,27 @@ import { z } from "zod";
 
 export const UI_ELEMENT_KINDS = [
   "frame",
+  "browser",
+  "phone",
+  "sidebar",
+  "nav",
+  "header",
+  "hero",
+  "heading",
   "text",
   "button",
   "input",
-  "image",
   "card",
-  "nav",
+  "image",
   "chart",
   "table",
   "avatar",
+  "badge",
+  "metric",
+  "list",
+  "progress",
+  "tabs",
+  "divider",
 ] as const;
 export type UiElementKind = (typeof UI_ELEMENT_KINDS)[number];
 
@@ -21,6 +33,9 @@ export type UiElement = {
   w: number;
   h: number;
   label: string;
+  detail?: string;
+  items?: string[];
+  variant?: string;
   color: string;
 };
 export type UiDesign = {
@@ -53,6 +68,9 @@ const schema = z.object({
         h: coordinate,
         label: text.optional(),
         text: text.optional(),
+        detail: text.optional(),
+        items: z.array(text).max(8).optional(),
+        variant: z.string().optional(),
         color: z.string().optional(),
       }),
     )
@@ -60,10 +78,29 @@ const schema = z.object({
 });
 
 function kindOf(value: string | undefined): UiElementKind {
-  const normalized = (value ?? "").toLowerCase();
-  return UI_ELEMENT_KINDS.includes(normalized as UiElementKind)
-    ? (normalized as UiElementKind)
-    : "card";
+  const normalized = (value ?? "").toLowerCase().replace(/[\s_-]+/g, "");
+  const aliases: Record<string, UiElementKind> = {
+    artboard: "browser",
+    container: "frame",
+    topbar: "nav",
+    navbar: "nav",
+    title: "heading",
+    paragraph: "text",
+    formfield: "input",
+    field: "input",
+    picture: "image",
+    media: "image",
+    graph: "chart",
+    datatable: "table",
+    user: "avatar",
+    tag: "badge",
+    stat: "metric",
+    progressbar: "progress",
+    tabbar: "tabs",
+  };
+  if (UI_ELEMENT_KINDS.includes(normalized as UiElementKind))
+    return normalized as UiElementKind;
+  return aliases[normalized] ?? "card";
 }
 
 function dimension(value: number | null | undefined, fallback: number): number {
@@ -89,7 +126,7 @@ export function parseUiDesign(
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return null;
   const viewportRaw = (parsed.data.viewport ?? "").toLowerCase();
-  const elements = parsed.data.elements
+  const elements: UiElement[] = parsed.data.elements
     .slice(0, 80)
     .map((item) => ({
       kind: kindOf(item.kind ?? item.type),
@@ -98,18 +135,42 @@ export function parseUiDesign(
       w: dimension(item.w, 120),
       h: dimension(item.h, 48),
       label: (item.label ?? item.text ?? "").trim().slice(0, 180),
+      detail: item.detail?.trim().slice(0, 260) || undefined,
+      items: item.items
+        ?.map((entry) => entry.trim().slice(0, 90))
+        .filter(Boolean)
+        .slice(0, 8),
+      variant: item.variant?.trim().slice(0, 40) || undefined,
       color: item.color?.trim() || "zinc",
     }))
     .filter((item) => item.kind === "frame" || item.label);
-  return elements.length
-    ? {
-        title: (parsed.data.title ?? fallback).trim().slice(0, 90) || fallback,
-        viewport: viewportRaw.includes("mobile")
-          ? "mobile"
-          : viewportRaw.includes("tablet")
-            ? "tablet"
-            : "desktop",
-        elements,
-      }
-    : null;
+  if (!elements.length) return null;
+  const viewport = viewportRaw.includes("mobile")
+    ? ("mobile" as const)
+    : viewportRaw.includes("tablet")
+      ? ("tablet" as const)
+      : ("desktop" as const);
+  const title = (parsed.data.title ?? fallback).trim().slice(0, 90) || fallback;
+  const hasShell = elements.some((item) =>
+    ["frame", "browser", "phone"].includes(item.kind),
+  );
+  if (!hasShell) {
+    const minX = Math.min(...elements.map((item) => item.x));
+    const minY = Math.min(...elements.map((item) => item.y));
+    const maxX = Math.max(...elements.map((item) => item.x + item.w));
+    const maxY = Math.max(...elements.map((item) => item.y + item.h));
+    const shellWidth =
+      viewport === "mobile" ? 390 : viewport === "tablet" ? 834 : 1440;
+    elements.unshift({
+      kind: viewport === "mobile" ? "phone" : "browser",
+      x: Math.max(0, minX - 24),
+      y: Math.max(0, minY - 24),
+      w: Math.min(1600, Math.max(shellWidth, maxX + 48)),
+      h: Math.max(viewport === "mobile" ? 844 : 900, maxY + 48),
+      label: title,
+      detail: title,
+      color: "zinc",
+    });
+  }
+  return { title, viewport, elements };
 }

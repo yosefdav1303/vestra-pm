@@ -26,6 +26,7 @@ import { formatTokens } from "@/renderer/components/app/ai-usage";
 import { AssistantDiagram } from "@/renderer/components/app/assistant-diagram";
 import { AssistantDocument } from "@/renderer/components/app/assistant-document";
 import { AssistantMarkdown } from "@/renderer/components/app/assistant-markdown";
+import { encodeCanvasUi } from "@/renderer/components/app/canvas-ui-component";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
@@ -787,36 +788,21 @@ export function AssistantPage() {
 
   const openDesignInCanvas = async (design: UiDesign) => {
     const canvas = await createCanvas(design.title || t("UI/UX design"));
+    const shell = (kind: string) =>
+      kind === "frame" || kind === "browser" || kind === "phone";
     const ordered = [...design.elements].sort((a, b) => {
-      if (a.kind === b.kind) return a.y - b.y;
-      return a.kind === "frame" ? -1 : b.kind === "frame" ? 1 : a.y - b.y;
+      if (shell(a.kind) !== shell(b.kind)) return shell(a.kind) ? -1 : 1;
+      return a.y - b.y || a.x - b.x;
     });
     for (const element of ordered.slice(0, 80)) {
-      const label =
-        element.kind === "frame" || element.kind === "text"
-          ? element.label
-          : element.label || element.kind;
       await createCanvasItem({
-        kind:
-          element.kind === "frame"
-            ? "frame"
-            : element.kind === "text"
-              ? "text"
-              : "shape",
+        kind: "component",
         x: element.x,
         y: element.y,
         w: element.w,
         h: element.h,
-        text:
-          element.kind === "frame" || element.kind === "text"
-            ? label
-            : `rect\n${label}`,
-        color:
-          element.kind === "button"
-            ? "blue"
-            : element.color === "zinc"
-              ? "slate"
-              : element.color,
+        text: encodeCanvasUi(element),
+        color: element.color === "zinc" ? "slate" : element.color,
         canvasId: canvas.id,
       });
     }

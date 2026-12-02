@@ -24,6 +24,10 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CanvasSwitcher } from "@/renderer/components/app/canvas-switcher";
+import {
+  CanvasUiComponent,
+  parseCanvasUi,
+} from "@/renderer/components/app/canvas-ui-component";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { PRIORITY_CHIP } from "@/renderer/components/app/v2";
 import {
@@ -101,12 +105,32 @@ function withModel(kind: string, hue: string, model: string) {
 const shapeKind = (item: CanvasItem) => item.text.split("\n")[0];
 const shapeLabel = (item: CanvasItem) =>
   item.text.split("\n").slice(1).join("\n");
+function uiShell(item: CanvasItem): boolean {
+  if (item.kind !== "component") return false;
+  const kind = parseCanvasUi(item.text)?.kind;
+  return kind === "frame" || kind === "browser" || kind === "phone";
+}
+
 /** Penghubung berpanah diawali "→"; sisanya label di tengah garis. */
 const ARROW = "→";
 
-const LINKABLE = new Set(["sticky", "frame", "task", "shape", "text"]);
+const LINKABLE = new Set([
+  "sticky",
+  "frame",
+  "task",
+  "shape",
+  "text",
+  "component",
+]);
 /** Jenis item yang warnanya bisa diganti. */
-const COLORABLE = new Set(["sticky", "frame", "stroke", "shape", "text"]);
+const COLORABLE = new Set([
+  "sticky",
+  "frame",
+  "stroke",
+  "shape",
+  "text",
+  "component",
+]);
 
 type ItemState = {
   x: number;
@@ -199,6 +223,7 @@ const MIN_SIZE: Record<string, { w: number; h: number }> = {
   task: { w: 150, h: 0 },
   text: { w: 80, h: 0 },
   shape: { w: 40, h: 30 },
+  component: { w: 36, h: 24 },
 };
 
 export function CanvasPage() {
@@ -888,7 +913,7 @@ export function CanvasPage() {
     const frameWidth = sizeOffsets[item.id]?.w ?? item.w;
     const frameHeight = sizeOffsets[item.id]?.h ?? heightOf(item);
     const children =
-      item.kind === "frame"
+      item.kind === "frame" || uiShell(item)
         ? nodes
             .filter((other) => {
               if (other.id === item.id || other.kind === "connector")
@@ -1225,10 +1250,16 @@ export function CanvasPage() {
       item.kind !== "sticky" &&
       item.kind !== "frame" &&
       item.kind !== "text" &&
-      item.kind !== "shape"
+      item.kind !== "shape" &&
+      item.kind !== "component"
     )
       return;
-    const text = item.kind === "shape" ? shapeLabel(item) : item.text;
+    const text =
+      item.kind === "shape"
+        ? shapeLabel(item)
+        : item.kind === "component"
+          ? (parseCanvasUi(item.text)?.label ?? "")
+          : item.text;
     editingRef.current = { id: item.id, text };
     setEditingId(item.id);
     setEditText(text);
@@ -1250,6 +1281,14 @@ export function CanvasPage() {
       const label = editing.text.trim();
       const text = label ? `${shapeKind(item)}\n${label}` : shapeKind(item);
       if (text !== item.text) commitItem(item, { text });
+      return;
+    }
+    if (item?.kind === "component") {
+      const payload = parseCanvasUi(item.text);
+      if (payload) {
+        const text = JSON.stringify({ ...payload, label: editing.text.trim() });
+        if (text !== item.text) commitItem(item, { text });
+      }
       return;
     }
     if (item && editing.text !== item.text) {
@@ -1450,7 +1489,12 @@ export function CanvasPage() {
   const heightOf = (item: CanvasItem) => {
     // Stroke/shape punya geometri eksplisit. Wrapper DOM menambah area handle
     // di bawah tinta, sehingga tidak boleh dipakai untuk hit-test grouping.
-    if (item.kind === "stroke" || item.kind === "shape") return item.h;
+    if (
+      item.kind === "stroke" ||
+      item.kind === "shape" ||
+      item.kind === "component"
+    )
+      return item.h;
     const el = viewportRef.current?.querySelector<HTMLElement>(
       `[data-canvas-item="${item.id}"]`,
     );
@@ -2073,7 +2117,7 @@ export function CanvasPage() {
                   height:
                     item.kind === "stroke"
                       ? item.h
-                      : item.kind === "shape"
+                      : item.kind === "shape" || item.kind === "component"
                         ? size.h
                         : undefined,
                 }}
@@ -2204,6 +2248,40 @@ export function CanvasPage() {
                           <p className="cv-shape-label">{label}</p>
                         ) : null}
                       </>
+                    );
+                  })()
+                ) : item.kind === "component" ? (
+                  (() => {
+                    const payload = parseCanvasUi(item.text);
+                    return payload ? (
+                      isEditing ? (
+                        <textarea
+                          // biome-ignore lint/a11y/noAutofocus: editor inline canvas memang harus langsung fokus
+                          autoFocus
+                          value={editText}
+                          onChange={(event) => {
+                            setEditText(event.target.value);
+                            if (editingRef.current)
+                              editingRef.current.text = event.target.value;
+                          }}
+                          onBlur={commitEditing}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              event.stopPropagation();
+                              commitEditing();
+                            }
+                          }}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          placeholder={t("Write here…")}
+                          className="cv-text-in"
+                        />
+                      ) : (
+                        <CanvasUiComponent payload={payload} />
+                      )
+                    ) : (
+                      <p className="text-[11.5px] italic text-muted-foreground">
+                        {t("UI component could not be read.")}
+                      </p>
                     );
                   })()
                 ) : item.kind === "task" ? (

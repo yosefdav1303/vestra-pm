@@ -7,7 +7,15 @@ import {
 } from "./schemas";
 
 export type CanvasItemInput = {
-  kind: "sticky" | "frame" | "task" | "connector" | "stroke" | "shape" | "text";
+  kind:
+    | "sticky"
+    | "frame"
+    | "task"
+    | "connector"
+    | "stroke"
+    | "shape"
+    | "text"
+    | "component";
   x: number;
   y: number;
   w: number;
