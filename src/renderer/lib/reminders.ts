@@ -46,6 +46,12 @@ function addMonthsClamped(date: Date, months: number) {
   date.setDate(Math.min(day, last));
 }
 
+function localDayIndex(date: Date): number {
+  return Math.floor(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000,
+  );
+}
+
 /** Occurrence berikutnya setelah `from`, dengan jam menit asal dipertahankan. */
 export function nextReminderAt(
   at: number,
@@ -53,12 +59,13 @@ export function nextReminderAt(
   from: number,
 ): number {
   if (!recurrence) return at;
-  const next = new Date(at);
+  const anchor = new Date(at);
+  const fromDate = new Date(from);
+  const dayDiff = localDayIndex(fromDate) - localDayIndex(anchor);
+
   if (recurrence === "monthly") {
-    const anchor = new Date(at);
-    const fromDate = new Date(from);
     let months = Math.max(
-      1,
+      0,
       (fromDate.getFullYear() - anchor.getFullYear()) * 12 +
         (fromDate.getMonth() - anchor.getMonth()),
     );
@@ -72,20 +79,26 @@ export function nextReminderAt(
     return candidate.getTime();
   }
 
-  const msPerDay = 86_400_000;
-  const jump = Math.max(1, Math.floor((from - next.getTime()) / msPerDay) + 1);
-  if (recurrence === "daily") {
-    next.setDate(next.getDate() + jump);
-    while (next.getTime() <= from) next.setDate(next.getDate() + 1);
-  } else if (recurrence === "weekdays") {
-    next.setDate(next.getDate() + jump);
-    while (next.getTime() <= from || next.getDay() === 0 || next.getDay() === 6)
-      next.setDate(next.getDate() + 1);
-  } else if (recurrence === "weekly") {
-    next.setDate(next.getDate() + jump * 7);
-    while (next.getTime() <= from) next.setDate(next.getDate() + 7);
+  const candidate = new Date(anchor);
+  if (recurrence === "weekly") {
+    candidate.setDate(
+      anchor.getDate() + Math.max(0, Math.floor(dayDiff / 7)) * 7,
+    );
+    while (candidate.getTime() <= from)
+      candidate.setDate(candidate.getDate() + 7);
+    return candidate.getTime();
   }
-  return next.getTime();
+
+  // setDate bergerak per hari kalender lokal, bukan per 24 jam absolut. Ini
+  // menjaga jam dinding tetap saat DST berubah dan hari lokal berdurasi 23/25 jam.
+  candidate.setDate(anchor.getDate() + Math.max(0, dayDiff));
+  while (
+    candidate.getTime() <= from ||
+    (recurrence === "weekdays" &&
+      (candidate.getDay() === 0 || candidate.getDay() === 6))
+  )
+    candidate.setDate(candidate.getDate() + 1);
+  return candidate.getTime();
 }
 
 /**

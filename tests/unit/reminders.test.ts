@@ -22,7 +22,7 @@ describe("reminders", () => {
     expect(reminder.text).toBe("stand-up");
     expect(reminder.recurrence).toBe("daily");
     const next = nextReminderAt(reminder.at ?? 0, "daily", now);
-    expect(new Date(next).getDate()).toBe(2);
+    expect(new Date(next).getDate()).toBe(1);
     expect(new Date(next).getHours()).toBe(9);
   });
 
@@ -38,6 +38,19 @@ describe("reminders", () => {
     const saturday = new Date(2026, 11, 5, 10, 0).getTime();
     const reminder = parseReminder("09.00 stand-up tiap hari kerja", saturday);
     expect(new Date(reminder.at ?? 0).getDay()).toBe(1);
+  });
+
+  it("advances weekly reminders one week at a time", () => {
+    const monday = new Date(2026, 11, 7, 9, 0).getTime();
+    const oneWeekLater = new Date(2026, 11, 14, 9, 0).getTime();
+    const next = nextReminderAt(monday, "weekly", oneWeekLater);
+    expect(new Date(next).getDate()).toBe(21);
+  });
+
+  it("keeps a future first occurrence when calculating from before it", () => {
+    const tomorrow = new Date(2026, 11, 2, 9, 0).getTime();
+    const before = new Date(2026, 11, 1, 8, 0).getTime();
+    expect(nextReminderAt(tomorrow, "daily", before)).toBe(tomorrow);
   });
 
   it("keeps reminders without a time untimed", () => {

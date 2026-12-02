@@ -1966,7 +1966,7 @@ function NotchApp() {
                                               item.at ??
                                               Date.now(),
                                             item.recurrence,
-                                            Date.now(),
+                                            Math.max(Date.now(), item.at ?? 0),
                                           ),
                                           anchorAt: item.anchorAt ?? item.at,
                                         }
