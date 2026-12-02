@@ -53,6 +53,30 @@ function openAiFinishReason(data: unknown): string {
   return typeof reason === "string" ? reason : "";
 }
 
+function openAiReasoningText(data: unknown): string {
+  if (typeof data !== "object" || data === null) return "";
+  const choices = (
+    data as { choices?: Array<{ message?: { reasoning_content?: unknown } }> }
+  ).choices;
+  return openAiText(choices?.[0]?.message?.reasoning_content);
+}
+
+function exactJsonObject(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return "";
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      return "";
+    // Fallback reasoning hanya dipakai untuk output diagram. JSON valid yang
+    // bukan diagram tidak boleh bocor mentah ke percakapan.
+    const nodes = (parsed as { nodes?: unknown }).nodes;
+    return Array.isArray(nodes) && nodes.length > 0 ? trimmed : "";
+  } catch {
+    return "";
+  }
+}
+
 function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
   if (typeof data !== "object" || data === null) return "";
   const record = data as Record<string, unknown>;
@@ -140,7 +164,7 @@ function isReasoningRouter(provider: ProviderSettings): boolean {
   );
 }
 
-function useLowReasoning(provider: ProviderSettings): boolean {
+function needsLowReasoning(provider: ProviderSettings): boolean {
   return (
     provider.model.toLowerCase().includes("deepseek") ||
     isReasoningRouter(provider)
@@ -292,7 +316,7 @@ export async function callProvider(
         },
       ],
     };
-    if (useLowReasoning(provider)) {
+    if (needsLowReasoning(provider)) {
       // Sumo/Laras Router mengaktifkan reasoning DeepSeek secara default.
       // Tanpa batas rendah, model bisa menghabiskan seluruh output budget
       // untuk reasoning_content sehingga content final kosong.
@@ -302,18 +326,34 @@ export async function callProvider(
         body.max_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
       }
       body.reasoning_effort = "low";
-      if (task?.jsonResponse) {
-        body.response_format = { type: "json_object" };
+      if (provider.model.toLowerCase().includes("deepseek")) {
+        // DeepSeek menghitung reasoning sebagai output. Assistant Vestra tidak
+        // butuh chain-of-thought panjang, jadi matikan bila upstream mendukung;
+        // reasoning_effort low tetap menjadi cadangan bila field ini diabaikan.
+        body.thinking = { type: "disabled" };
       }
+      // Jangan memakai response_format JSON saat reasoning aktif: beberapa
+      // DeepSeek menaruh seluruh JSON di reasoning_content dan mengosongkan
+      // content final. Instruksi JSON tetap ada di prompt dan divalidasi Vestra.
     }
   }
 
-  const response = await fetch(providerEndpoint(provider, apiKey), {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-  });
-  const data = await response.json().catch(() => ({}));
+  const endpoint = providerEndpoint(provider, apiKey);
+  const post = () =>
+    fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+  let response = await post();
+  let data = await response.json().catch(() => ({}));
+  if (!response.ok && body.thinking) {
+    // Beberapa proxy OpenAI-compatible menolak field DeepSeek thinking; ulangi
+    // dengan reasoning_effort low saja daripada menggagalkan pertanyaan user.
+    delete body.thinking;
+    response = await post();
+    data = await response.json().catch(() => ({}));
+  }
 
   if (!response.ok) {
     const record = data as { error?: { message?: string } | string };
@@ -324,7 +364,10 @@ export async function callProvider(
     );
   }
 
-  const answer = providerText(data, provider.kind);
+  let answer = providerText(data, provider.kind);
+  if (!answer && provider.kind === "openai" && task?.jsonResponse) {
+    answer = exactJsonObject(openAiReasoningText(data));
+  }
   if (!answer) throw new Error(t("Provider returned no text."));
   if (provider.kind === "openai" && openAiFinishReason(data) === "length") {
     throw new Error(
