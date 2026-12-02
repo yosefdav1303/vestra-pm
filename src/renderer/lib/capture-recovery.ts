@@ -56,19 +56,26 @@ async function recoverNow() {
         ? new Date(item.at).toLocaleString()
         : t("unknown time");
     const details: string[] = [];
+    const schedulingApplies = mode === "task" || mode === "reminder";
     const dueDate = item.parsedTask?.dueDate;
-    if (typeof dueDate === "number" && Number.isFinite(dueDate)) {
+    if (
+      schedulingApplies &&
+      typeof dueDate === "number" &&
+      Number.isFinite(dueDate)
+    ) {
       details.push(
         `${t("Resolved deadline")}: ${new Date(dueDate * 1000).toLocaleString()}`,
       );
     }
     if (
+      schedulingApplies &&
       typeof item.parsedTask?.recurrence === "string" &&
       item.parsedTask.recurrence
     ) {
       details.push(`${t("Recurrence")}: ${item.parsedTask.recurrence}`);
     }
     if (
+      mode === "task" &&
       typeof item.parsedTask?.priority === "string" &&
       item.parsedTask.priority &&
       item.parsedTask.priority !== "medium"
