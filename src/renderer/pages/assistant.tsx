@@ -92,6 +92,7 @@ import {
   extractPdfText,
   readLocalDocument,
 } from "@/renderer/lib/ipc/documents";
+import { readClipboardImage } from "@/renderer/lib/ipc/files";
 import {
   openExternal,
   type WebResult,
@@ -2072,7 +2073,19 @@ export function AssistantPage() {
                 if (files.length > 0) {
                   event.preventDefault();
                   void addAttachmentFiles(files);
+                  return;
                 }
+                if (!isDesktop()) return;
+                void readClipboardImage().then((bytes) => {
+                  if (!bytes?.length) return;
+                  event.preventDefault();
+                  const file = new File(
+                    [new Uint8Array(bytes)],
+                    `pasted-${Date.now()}.png`,
+                    { type: "image/png" },
+                  );
+                  void addAttachmentFiles([file]);
+                });
               }}
               onKeyDown={(event) => {
                 if (skills.length > 0) {

@@ -4408,6 +4408,12 @@ fn clipboard_png() -> Result<Option<Vec<u8>>, String> {
     Ok(Some(bytes))
 }
 
+/// Membaca gambar clipboard sebagai PNG untuk lampiran Assistant tanpa menyimpannya dulu.
+#[tauri::command]
+fn read_clipboard_image() -> Result<Option<Vec<u8>>, String> {
+    clipboard_png()
+}
+
 /// Menyimpan gambar clipboard ke Files; `None` bila clipboard tidak berisi gambar.
 #[tauri::command]
 async fn import_clipboard_image<R: Runtime>(
@@ -4650,6 +4656,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         list_file_assets,
         register_file_asset,
         import_file_bytes,
+        read_clipboard_image,
         import_clipboard_image,
         copy_text,
         add_files,

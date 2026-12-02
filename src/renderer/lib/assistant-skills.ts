@@ -200,14 +200,19 @@ export function readCustomSkills(): Skill[] {
   try {
     const value = JSON.parse(localStorage.getItem(CUSTOM_SKILLS_KEY) ?? "[]");
     if (!Array.isArray(value)) return [];
-    return value.flatMap((item) =>
-      item &&
-      typeof item.id === "string" &&
-      Array.isArray(item.names) &&
-      typeof item.prompt === "string"
-        ? [item as Skill]
-        : [],
-    );
+    const seen = new Set<string>();
+    return value.flatMap((item) => {
+      if (
+        !item ||
+        typeof item.id !== "string" ||
+        !Array.isArray(item.names) ||
+        typeof item.prompt !== "string" ||
+        seen.has(item.id)
+      )
+        return [];
+      seen.add(item.id);
+      return [item as Skill];
+    });
   } catch {
     return [];
   }
