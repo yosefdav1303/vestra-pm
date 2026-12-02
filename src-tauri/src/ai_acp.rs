@@ -967,6 +967,13 @@ impl Client {
     }
 }
 
+/// Agen Assistant dipakai ulang seperti Troupe: proses penyedia tetap hidup
+/// antar-prompt, sementara setiap jawaban tetap memakai sesi ACP baru supaya
+/// riwayat yang Vestra susun sendiri tidak dobel di memori agen. Ini memotong
+/// biaya spawn+initialize yang sebelumnya terjadi pada setiap pesan.
+static ASK_CLIENTS: LazyLock<Mutex<HashMap<String, (Client, PathBuf)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 /// Folder kosong: agen tidak punya file pengguna untuk dibaca atau diubah.
 fn scratch(root: &Path) -> Result<PathBuf, String> {
     let dir = root.join("scratch");
@@ -1105,62 +1112,83 @@ pub(crate) fn prompt_tokens(result: &Value) -> Option<u64> {
 }
 
 pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiAnswer, String> {
-    let (mut client, cwd) = open(root, provider)?;
-    if client.no_subscription() {
-        return Err(SIGN_IN_FIRST.to_string());
+    let key = format!("{}:{}", root.display(), provider);
+    let mut pool = ASK_CLIENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !pool.contains_key(&key) {
+        pool.insert(key.clone(), open(root, provider)?);
     }
-    let session = client.new_session(&cwd)?;
-    let id = session["sessionId"]
-        .as_str()
-        .ok_or("The AI agent did not open a session")?
-        .to_string();
-    let (models, current, switch) = session_models(&session);
-    // Mode paling ketat yang ditawarkan agen (Codex: hanya-baca, Claude:
-    // tanya dulu); setiap izin yang diminta lalu ditolak.
-    if let Some(mode) = strict_mode(&session) {
-        client.request(
-            "session/set_mode",
-            json!({ "sessionId": id, "modeId": mode }),
-            Duration::from_secs(30),
-        )?;
-    }
-    if !model.is_empty() && model != current && models.iter().any(|item| item.id == model) {
-        let wait = Duration::from_secs(30);
-        match switch {
-            ModelSwitch::SetModel => {
-                client.request(
-                    "session/set_model",
-                    json!({ "sessionId": id, "modelId": model }),
-                    wait,
-                )?;
-            }
-            ModelSwitch::ConfigOption(option) => {
-                client.request(
-                    "session/set_config_option",
-                    json!({ "sessionId": id, "configId": option, "value": model }),
-                    wait,
-                )?;
-            }
-            ModelSwitch::None => {}
+    let Some((client, cwd)) = pool.get_mut(&key) else {
+        return Err("The AI agent could not be started".to_string());
+    };
+    let result = (|| {
+        if client.no_subscription() {
+            return Err(SIGN_IN_FIRST.to_string());
         }
+        let session = client.new_session(cwd)?;
+        let id = session["sessionId"]
+            .as_str()
+            .ok_or("The AI agent did not open a session")?
+            .to_string();
+        let (models, current, switch) = session_models(&session);
+        // Mode paling ketat yang ditawarkan agen (Codex: hanya-baca, Claude:
+        // tanya dulu); setiap izin yang diminta lalu ditolak.
+        if let Some(mode) = strict_mode(&session) {
+            client.request(
+                "session/set_mode",
+                json!({ "sessionId": id, "modeId": mode }),
+                Duration::from_secs(30),
+            )?;
+        }
+        if !model.is_empty() && model != current && models.iter().any(|item| item.id == model) {
+            let wait = Duration::from_secs(30);
+            match switch {
+                ModelSwitch::SetModel => {
+                    client.request(
+                        "session/set_model",
+                        json!({ "sessionId": id, "modelId": model }),
+                        wait,
+                    )?;
+                }
+                ModelSwitch::ConfigOption(option) => {
+                    client.request(
+                        "session/set_config_option",
+                        json!({ "sessionId": id, "configId": option, "value": model }),
+                        wait,
+                    )?;
+                }
+                ModelSwitch::None => {}
+            }
+        }
+        client.answer.clear();
+        client.used = None;
+        client.size = None;
+        let result = client.request(
+            "session/prompt",
+            json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
+            Duration::from_secs(300),
+        )?;
+        client.settle(Duration::from_millis(200));
+        let answer = client.answer.trim().to_string();
+        if answer.is_empty() {
+            return Err("The AI agent returned no answer".to_string());
+        }
+        Ok(AiAnswer {
+            text: answer,
+            tokens: prompt_tokens(&result),
+            used: client.used,
+            size: client.size,
+        })
+    })();
+    // Kesalahan protokol bisa berarti proses agen mati atau login berubah.
+    // Buang dari pool supaya prompt berikutnya memulai ulang bersih; prompt
+    // yang sedang berjalan tidak diulang otomatis karena bisa menagih dua
+    // kali atau menimbulkan efek samping ganda.
+    if result.is_err() {
+        pool.remove(&key);
     }
-    client.answer.clear();
-    let result = client.request(
-        "session/prompt",
-        json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
-        Duration::from_secs(300),
-    )?;
-    client.settle(Duration::from_millis(200));
-    let answer = client.answer.trim().to_string();
-    if answer.is_empty() {
-        return Err("The AI agent returned no answer".to_string());
-    }
-    Ok(AiAnswer {
-        text: answer,
-        tokens: prompt_tokens(&result),
-        used: client.used,
-        size: client.size,
-    })
+    result
 }
 
 #[cfg(test)]
