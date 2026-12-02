@@ -30,6 +30,21 @@ function providerEndpoint(provider: ProviderSettings, apiKey: string): string {
   return `${base}/chat/completions`;
 }
 
+function openAiText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((item) => {
+      if (typeof item !== "object" || item === null) return "";
+      const part = item as { text?: unknown; content?: unknown };
+      if (typeof part.text === "string") return part.text;
+      if (typeof part.content === "string") return part.content;
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
 function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
   if (typeof data !== "object" || data === null) return "";
   const record = data as Record<string, unknown>;
@@ -56,9 +71,9 @@ function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
   }
 
   const choices = record.choices as
-    | Array<{ message?: { content?: string } }>
+    | Array<{ message?: { content?: unknown } }>
     | undefined;
-  return choices?.[0]?.message?.content ?? "";
+  return openAiText(choices?.[0]?.message?.content);
 }
 
 export type ChatTurn = { role: "user" | "assistant"; text: string };
@@ -99,7 +114,23 @@ export function askConnection(
 }
 
 /** Satu permintaan ke model: instruksi, isi, dan batas panjang jawaban. */
-export type AiTask = { system: string; user: string; maxTokens: number };
+export type AiTask = {
+  system: string;
+  user: string;
+  maxTokens: number;
+  jsonResponse?: boolean;
+};
+
+function useLowReasoning(provider: ProviderSettings): boolean {
+  const model = provider.model.toLowerCase();
+  const host = provider.url.toLowerCase();
+  return (
+    model.includes("deepseek") ||
+    host.includes("brandkamu") ||
+    host.includes("sumorouter") ||
+    host.includes("larasrouter")
+  );
+}
 
 function chatTask(
   question: string,
@@ -246,6 +277,16 @@ export async function callProvider(
         },
       ],
     };
+    if (useLowReasoning(provider)) {
+      // Sumo/Laras Router mengaktifkan reasoning DeepSeek secara default.
+      // Tanpa batas rendah, model bisa menghabiskan seluruh output budget
+      // untuk reasoning_content sehingga content final kosong.
+      body.max_completion_tokens = maxTokens;
+      body.reasoning_effort = "low";
+      if (task?.jsonResponse) {
+        body.response_format = { type: "json_object" };
+      }
+    }
   }
 
   const response = await fetch(providerEndpoint(provider, apiKey), {

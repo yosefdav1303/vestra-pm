@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildContext,
   buildWebContext,
+  callProvider,
   keywords,
   localAnswer,
   localWebAnswer,
@@ -144,6 +145,49 @@ describe("assistant grounding", () => {
     expect(answer).toContain("**IHSG hari ini**");
     expect(answer).not.toContain("https://example.com/ihsg");
     expect(localWebAnswer("kosong", [])).toContain("found no web results");
+  });
+
+  it("membatasi reasoning DeepSeek dan membaca content array OpenAI-compatible", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: [{ type: "text", text: "{\"title\":\"RTGS\"}" }],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const answer = await callProvider(
+      {
+        kind: "openai",
+        name: "Sumo Router",
+        model: "deepseek-v4.1-flash",
+        url: "https://ai.brandkamu.id/v1",
+      },
+      "key",
+      "buat diagram",
+      [],
+      { system: "system", user: "user", maxTokens: 3200, jsonResponse: true },
+    );
+    vi.unstubAllGlobals();
+
+    expect(answer).toBe('{"title":"RTGS"}');
+    const calls = fetchMock.mock.calls as unknown as Array<
+      [string, RequestInit]
+    >;
+    const init = calls[0][1];
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    expect(body.max_completion_tokens).toBe(3200);
+    expect(body.reasoning_effort).toBe("low");
+    expect(body.response_format).toEqual({ type: "json_object" });
   });
 });
 
