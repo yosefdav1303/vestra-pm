@@ -711,7 +711,23 @@ export function CanvasPage() {
 
   /** Menyusun ulang diagram berlapis kiri→kanan mengikuti konektor. */
   const autoLayout = () => {
-    const movable = nodes.filter((item) => item.kind !== "frame");
+    const frames = nodes.filter((item) => item.kind === "frame");
+    const insideFrame = (item: CanvasItem) =>
+      frames.some((frame) => {
+        const centerX = item.x + item.w / 2;
+        const centerY = item.y + heightOf(item) / 2;
+        return (
+          centerX >= frame.x &&
+          centerX <= frame.x + frame.w &&
+          centerY >= frame.y &&
+          centerY <= frame.y + heightOf(frame)
+        );
+      });
+    // Item yang sudah digroup dalam frame dibiarkan bersama frame-nya;
+    // memindahkannya keluar akan merusak grouping saat frame di-drag.
+    const movable = nodes.filter(
+      (item) => item.kind !== "frame" && !insideFrame(item),
+    );
     if (movable.length < 2) return;
     const known = new Set(movable.map((item) => item.id));
     const edges = connectors
@@ -784,7 +800,7 @@ export function CanvasPage() {
         column: sorted,
         width: Math.max(...sorted.map((item) => item.w)),
         height:
-          sorted.reduce((sum, item) => sum + item.h, 0) +
+          sorted.reduce((sum, item) => sum + heightOf(item), 0) +
           Math.max(0, sorted.length - 1) * gapY,
       };
     });
@@ -806,7 +822,7 @@ export function CanvasPage() {
             y: Math.round(y),
           },
         });
-        y += item.h + gapY;
+        y += heightOf(item) + gapY;
       }
       x += metric.width + gapX;
     }

@@ -493,11 +493,11 @@ export function BlockEditor({
     if (serialized === previous) return;
     committedRef.current = next;
     lastWrittenRef.current = serialized;
-    // Snapshot history harus berasal dari state editor yang benar-benar
-    // terakhir, bukan prop `value` yang bisa tertinggal satu render saat
-    // pengguna mengetik cepat. Kalau memakai prop basi, Ctrl+Z pertama bisa
-    // melompat terlalu jauh atau terlihat tidak berfungsi.
-    pastRef.current.push(previous);
+    // Snapshot pertama memakai body parent apa adanya supaya format impor
+    // yang tidak direpresentasikan blok (mis. alignment tabel Markdown) bisa
+    // dipulihkan persis. Snapshot berikutnya memakai state editor terakhir,
+    // bukan prop `value` yang bisa tertinggal satu render saat mengetik cepat.
+    pastRef.current.push(pastRef.current.length === 0 ? value : previous);
     if (pastRef.current.length > 100) pastRef.current.shift();
     futureRef.current = [];
     onChange(serialized);
