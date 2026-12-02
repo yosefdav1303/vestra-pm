@@ -274,8 +274,8 @@ export function NotesPage() {
     // belum terlihat di draftRef sampai render berikutnya. Jangan biarkan efek
     // sinkronisasi lama menimpanya dengan null.
     if (creatingDraftRef.current) {
-      if (current?.id === 0) creatingDraftRef.current = false;
-      return;
+      if (current?.id !== 0) return;
+      creatingDraftRef.current = false;
     }
     // Draft baru (id 0) tidak pernah ditimpa efek ini — navigasi React
     // Router dan refresh query bisa tiba dalam urutan apa pun, jadi pose
