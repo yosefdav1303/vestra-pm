@@ -199,6 +199,15 @@ html .stage {
 }
 
 @layer components {
+  button:focus-visible,
+  [role="button"]:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
   .display,
   h1,
   h2,
@@ -1025,9 +1034,11 @@ html .stage {
     font: inherit;
   }
   .ni.pg .pg-add {
-    display: none;
+    display: flex;
     flex: none;
     color: var(--dim);
+    opacity: 0;
+    pointer-events: none;
   }
   .ni.pg .pg-add svg {
     width: 12px;
@@ -1035,7 +1046,8 @@ html .stage {
   }
   .ni.pg:hover .pg-add,
   .ni.pg .pg-add:focus-visible {
-    display: flex;
+    opacity: 1;
+    pointer-events: auto;
   }
   .ni.pg:hover .pg-add + .n {
     display: none;
@@ -1421,11 +1433,14 @@ html .stage {
     height: 11px;
   }
   .hover-only {
-    display: none;
+    display: inline-flex;
+    opacity: 0;
+    pointer-events: none;
   }
   :hover > .hover-only,
   .hover-only:focus-visible {
-    display: inline-flex;
+    opacity: 1;
+    pointer-events: auto;
   }
   .strike {
     text-decoration: line-through;
@@ -4135,7 +4150,15 @@ html.win-frameless.win-max #root {
   .ai-tally-empty {
     margin-top: 10px;
   }
-  .asst-meta {
+  .asst-time {
+  display: block;
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--dim);
+  text-align: right;
+}
+
+.asst-meta {
     margin-top: 4px;
   }
 }

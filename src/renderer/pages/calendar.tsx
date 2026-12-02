@@ -6,7 +6,7 @@ import {
   ListFilter,
   Trash2,
 } from "lucide-react";
-import { type DragEvent, useEffect, useMemo, useState } from "react";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
@@ -109,6 +109,23 @@ export function CalendarPage() {
   const [view, setView] = useState<View>("month");
   const [show, setShow] = useState({ task: true, sprint: true });
   const [filterOpen, setFilterOpen] = useState(false);
+  const filterRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFilterOpen(false);
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (!filterRef.current?.contains(event.target as Node))
+        setFilterOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onPointer);
+    };
+  }, [filterOpen]);
 
   const cells = useMemo(
     () => monthGrid(cursor.year, cursor.month),
@@ -473,7 +490,7 @@ export function CalendarPage() {
                 {name}
               </button>
             ))}
-            <span className="rel">
+            <span className="rel" ref={filterRef}>
               <button
                 type="button"
                 className="btn sm"

@@ -73,7 +73,7 @@ import {
   NODE_W,
   parseDiagram,
 } from "@/renderer/lib/diagram";
-import { t } from "@/renderer/lib/i18n";
+import { dateLocale, t } from "@/renderer/lib/i18n";
 import {
   AI_INFO,
   type AiAnswerMeta,
@@ -138,6 +138,8 @@ type Message = {
   attachments?: AssistantAttachment[];
   /** Lampiran yang sedang dibuka sebagai dokumen di panel kanan. */
   docAttachmentId?: string;
+  /** Epoch ms saat pesan dibuat; chat lama mungkin belum memilikinya. */
+  at?: number;
 };
 type Chat = {
   id: number;
@@ -163,6 +165,15 @@ type WorkspaceAction = {
   nextDueDate?: number | null;
   taskSnapshot?: UpdateTaskInput;
 };
+
+function messageTime(at?: number): string | null {
+  if (!at) return null;
+  return new Date(at).toLocaleTimeString(dateLocale(), {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
 
 const CHATS_KEY = "vestra-assistant-chats";
 const ARCHIVE_KEY = "vestra-assistant-archived-chats";
@@ -841,6 +852,7 @@ export function AssistantPage() {
         role: "user",
         text: sentText,
         attachments: sentAttachments,
+        at: Date.now(),
       },
     ]);
     scrollChatBottom("auto");
@@ -883,7 +895,10 @@ export function AssistantPage() {
       streamingText = "";
       if (mounted.current && chatIdRef.current === origin) {
         const id = nextMessageId.current++;
-        setMessages((current) => [...current, { ...reply, id }]);
+        setMessages((current) => [
+          ...current,
+          { ...reply, id, at: reply.at ?? Date.now() },
+        ]);
         return id;
       }
       // Baca dari penyimpanan, bukan dari state: halaman ini bisa sudah
@@ -897,6 +912,7 @@ export function AssistantPage() {
                 {
                   ...reply,
                   id: Math.max(0, ...chat.messages.map((m) => m.id)) + 1,
+                  at: reply.at ?? Date.now(),
                 },
               ],
             }
@@ -1718,6 +1734,9 @@ export function AssistantPage() {
                     </span>
                   ) : null}
                   {message.text}
+                  {messageTime(message.at) ? (
+                    <span className="asst-time">{messageTime(message.at)}</span>
+                  ) : null}
                 </div>
               ) : (
                 <div key={message.id} className="row asst-bot">
@@ -1888,6 +1907,7 @@ export function AssistantPage() {
                     {message.meta ? (
                       <p className="note asst-meta">
                         {[
+                          messageTime(message.at),
                           message.meta.model ||
                             AI_INFO[message.meta.provider].name,
                           message.meta.tokens

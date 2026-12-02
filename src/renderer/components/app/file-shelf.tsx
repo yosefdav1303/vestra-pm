@@ -207,6 +207,7 @@ export function FileShelf({
                   <button
                     type="button"
                     className="btn sm"
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
                       setConfirm(null);
                       deleteFile.mutate(file.id);
