@@ -34,7 +34,14 @@ import { taskCode } from "./tasks";
 
 type View = "month" | "week" | "agenda";
 type Entry =
-  | { kind: "task"; key: string; tone: string; label: string; task: Task }
+  | {
+      kind: "task";
+      key: string;
+      tone: string;
+      label: string;
+      task: Task;
+      projected: boolean;
+    }
   | { kind: "sprint"; key: string; tone: string; label: string };
 
 function utcDay(date: Date): number {
@@ -230,7 +237,9 @@ export function CalendarPage() {
       ? (byDay.get(key) ?? []).map(
           (task): Entry => ({
             kind: "task",
-            key: `t-${task.id}`,
+            key: `t-${task.id}-${key}`,
+            projected:
+              task.recurrence !== "" && dayKey(task.dueDate ?? 0) !== key,
             tone:
               task.status === "done"
                 ? ""
@@ -526,13 +535,15 @@ export function CalendarPage() {
                       <button
                         key={entry.key}
                         type="button"
-                        draggable
+                        draggable={!entry.projected}
                         className={cn(
                           "cal-ev trunc",
                           entry.tone || "n",
                           entry.task.status === "done" && "strike",
                         )}
-                        onDragStart={(event) => dragStart(event, entry.task)}
+                        onDragStart={(event) => {
+                          if (!entry.projected) dragStart(event, entry.task);
+                        }}
                         onClick={(event) => {
                           event.stopPropagation();
                           setSelected(cell.key);
@@ -662,16 +673,23 @@ export function CalendarPage() {
             entry.kind === "task" ? (
               <div key={entry.key} className="card cal-item">
                 <div className="row">
-                  <Cb
-                    task={entry.task}
-                    onToggle={() =>
-                      setStatus.mutate({
-                        id: entry.task.id,
-                        nextStatus:
-                          entry.task.status === "done" ? "todo" : "done",
-                      })
-                    }
-                  />
+                  {entry.projected ? (
+                    <span
+                      className="cb"
+                      title={t("Future recurrence preview")}
+                    />
+                  ) : (
+                    <Cb
+                      task={entry.task}
+                      onToggle={() =>
+                        setStatus.mutate({
+                          id: entry.task.id,
+                          nextStatus:
+                            entry.task.status === "done" ? "todo" : "done",
+                        })
+                      }
+                    />
+                  )}
                   <button
                     type="button"
                     className="trunc tl"
