@@ -195,6 +195,11 @@ export async function importFile(
   return importFileBytes(file.name, file.type, bytes, folder, owner);
 }
 
+/** Membaca gambar clipboard sebagai byte PNG; `null` bila clipboard tanpa gambar. */
+export function readClipboardImage(): Promise<number[] | null> {
+  return call("read_clipboard_image");
+}
+
 /** Menyimpan gambar dari clipboard sistem; `null` bila clipboard tanpa gambar. */
 export function importClipboardImage(
   name: string,

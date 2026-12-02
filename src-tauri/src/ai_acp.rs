@@ -448,6 +448,53 @@ impl Drop for Installing {
     }
 }
 
+
+struct InstallFileLock(PathBuf);
+
+impl Drop for InstallFileLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Lock file lintas proses. Single-instance menutup kasus umum, tetapi lock
+/// ini tetap menjaga folder agen bila Vestra/instalasi luar kebetulan berjalan
+/// bersamaan. Lock yang lebih tua dua jam dianggap sisa crash dan dibuang.
+fn acquire_install_file_lock(root: &Path, provider: &str) -> Result<InstallFileLock, String> {
+    std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
+    let path = root.join(format!(".{provider}.install-lock"));
+    for attempt in 0..2 {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                writeln!(file, "{}", std::process::id()).map_err(|error| error.to_string())?;
+                return Ok(InstallFileLock(path));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt == 0 => {
+                let stale = std::fs::metadata(&path)
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+                    .and_then(|modified| modified.elapsed().ok())
+                    .map(|age| age > Duration::from_secs(2 * 60 * 60))
+                    .unwrap_or(false);
+                if stale {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                return Err("Already installing".to_string());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err("Already installing".to_string());
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("Already installing".to_string())
+}
+
 pub fn installing(provider: &str) -> bool {
     INSTALLING
         .lock()
@@ -457,6 +504,7 @@ pub fn installing(provider: &str) -> bool {
 pub async fn install(root: PathBuf, provider: String) -> Result<(), String> {
     drop_ask_clients(&provider);
     let _guard = Installing::begin(&provider).ok_or("Already installing")?;
+    let _file_lock = acquire_install_file_lock(&root, &provider)?;
     let home = root.join(&provider);
     match provider.as_str() {
         "antigravity" => install_agy(&home).await?,
@@ -1214,8 +1262,15 @@ pub(crate) fn prompt_tokens(result: &Value) -> Option<u64> {
     })
 }
 
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiImageInput {
+    pub mime_type: String,
+    pub data: String,
+}
+
 pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiAnswer, String> {
-    ask_stream(root, provider, model, prompt, None)
+    ask_stream(root, provider, model, prompt, &[], None)
 }
 
 pub fn ask_stream(
@@ -1223,6 +1278,7 @@ pub fn ask_stream(
     provider: &str,
     model: &str,
     prompt: &str,
+    images: &[AiImageInput],
     on_chunk: Option<Box<dyn Fn(&str) + Send>>,
 ) -> Result<AiAnswer, String> {
     let key = format!("{}:{}", root.display(), provider);
@@ -1298,9 +1354,20 @@ pub fn ask_stream(
         client.answer.clear();
         client.used = None;
         client.size = None;
+        let mut prompt_blocks = vec![json!({ "type": "text", "text": prompt })];
+        for image in images.iter().take(4) {
+            if image.data.len() > 14 * 1024 * 1024 || image.mime_type.is_empty() {
+                continue;
+            }
+            prompt_blocks.push(json!({
+                "type": "image",
+                "mimeType": image.mime_type,
+                "data": image.data,
+            }));
+        }
         let result = client.request(
             "session/prompt",
-            json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
+            json!({ "sessionId": id, "prompt": prompt_blocks }),
             Duration::from_secs(300),
         )?;
         client.settle(Duration::from_millis(200));

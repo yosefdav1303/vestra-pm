@@ -34,7 +34,11 @@ export function formatRelative(timestamp: number): string {
 }
 
 export function fileExtension(name: string): string {
-  return name.split(".").pop()?.toLowerCase() ?? "file";
+  const base = name.split(/[\\/]/).pop() ?? name;
+  const dot = base.lastIndexOf(".");
+  return dot > 0 && dot < base.length - 1
+    ? base.slice(dot + 1).toLowerCase()
+    : "file";
 }
 
 export type FileKind = "text" | "sheet" | "image" | "pdf" | "other";

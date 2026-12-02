@@ -183,9 +183,18 @@ export function TodayPage() {
   };
 
   const closeDay = async () => {
-    for (const task of open) await moveTo(task, 1);
-    setClosing(false);
-    navigate("/notes?new=1");
+    try {
+      for (const task of open) await moveTo(task, 1);
+      navigate("/notes?new=1");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t("The day could not be closed."),
+      );
+    } finally {
+      setClosing(false);
+    }
   };
 
   const focusing = (task: Task) =>
@@ -217,6 +226,12 @@ export function TodayPage() {
           type="button"
           className="ib hover-only"
           aria-label={t("Start focus: {0}", task.title)}
+          disabled={focus.running && focus.phase === "focus"}
+          title={
+            focus.running && focus.phase === "focus"
+              ? t("Finish or pause the active focus session first.")
+              : undefined
+          }
           onClick={() => startFocus(task)}
         >
           <Timer />

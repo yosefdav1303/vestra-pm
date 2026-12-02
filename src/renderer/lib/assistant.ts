@@ -1,6 +1,11 @@
 import { t } from "@/renderer/lib/i18n";
 import agentInstructions from "./assistant-agent.md?raw";
-import { type AiChoice, type AiChunkHandler, aiAsk } from "./ipc/ai";
+import {
+  type AiAskImage,
+  type AiChoice,
+  type AiChunkHandler,
+  aiAsk,
+} from "./ipc/ai";
 import type { WebResult } from "./ipc/integrations";
 import type { ProviderSettings, SearchHit } from "./ipc/schemas";
 
@@ -110,6 +115,19 @@ function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
 
 export type ChatTurn = { role: "user" | "assistant"; text: string };
 
+export type ReasoningEffort = "off" | "low" | "medium" | "high";
+
+export type AiImage = {
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+};
+
+function imagePayload(image: AiImage): { mimeType: string; data: string } {
+  const [, data = ""] = image.dataUrl.split(",", 2);
+  return { mimeType: image.mimeType || "image/png", data };
+}
+
 /** Riwayat pendek untuk model: cukup menjawab lanjutan seperti "buat diagramnya". */
 export function buildChatHistory(turns: ChatTurn[]): string {
   const recent = turns.slice(-8).filter((turn) => turn.text.trim());
@@ -140,9 +158,14 @@ export function askConnection(
   web: WebResult[] = [],
   history = "",
   onChunk?: AiChunkHandler,
+  images: AiImage[] = [],
 ): Promise<string> {
   const { system, user } = task ?? chatTask(question, hits, web, history);
-  return aiAsk(choice, system, user, onChunk);
+  const payload: AiAskImage[] = images.flatMap((image) => {
+    const [, data = ""] = image.dataUrl.split(",", 2);
+    return data ? [{ mimeType: image.mimeType, data }] : [];
+  });
+  return aiAsk(choice, system, user, onChunk, payload);
 }
 
 /** Satu permintaan ke model: instruksi, isi, dan batas panjang jawaban. */
@@ -151,6 +174,7 @@ export type AiTask = {
   user: string;
   maxTokens: number;
   jsonResponse?: boolean;
+  images?: AiImage[];
 };
 
 const REASONING_TOKEN_ALLOWANCE = 1024;
@@ -251,6 +275,8 @@ export async function callProvider(
   task?: AiTask,
   web: WebResult[] = [],
   history = "",
+  images: AiImage[] = [],
+  reasoning: ReasoningEffort = "off",
 ): Promise<string> {
   if (!providerReady(provider, apiKey)) {
     throw new Error(t("Set up a provider and API key in Settings first."));
@@ -258,6 +284,7 @@ export async function callProvider(
 
   const { system, user, maxTokens } =
     task ?? chatTask(question, hits, web, history);
+  const taskImages = task?.images ?? images;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -273,7 +300,20 @@ export async function callProvider(
       messages: [
         {
           role: "user",
-          content: user,
+          content:
+            taskImages.length > 0
+              ? [
+                  { type: "text", text: user },
+                  ...taskImages.map((image) => ({
+                    type: "image",
+                    source: {
+                      type: "base64",
+                      media_type: imagePayload(image).mimeType,
+                      data: imagePayload(image).data,
+                    },
+                  })),
+                ]
+              : user,
         },
       ],
     };
@@ -286,6 +326,12 @@ export async function callProvider(
             {
               text: `${system}\n\n${user}`,
             },
+            ...taskImages.map((image) => ({
+              inline_data: {
+                mime_type: imagePayload(image).mimeType,
+                data: imagePayload(image).data,
+              },
+            })),
           ],
         },
       ],
@@ -300,6 +346,10 @@ export async function callProvider(
         {
           role: "user",
           content: user,
+          images:
+            taskImages.length > 0
+              ? taskImages.map((image) => imagePayload(image).data)
+              : undefined,
         },
       ],
     };
@@ -312,24 +362,39 @@ export async function callProvider(
         { role: "system", content: system },
         {
           role: "user",
-          content: user,
+          content:
+            taskImages.length > 0
+              ? [
+                  { type: "text", text: user },
+                  ...taskImages.map((image) => ({
+                    type: "image_url",
+                    image_url: { url: image.dataUrl },
+                  })),
+                ]
+              : user,
         },
       ],
     };
     if (needsLowReasoning(provider)) {
       // Sumo/Laras Router mengaktifkan reasoning DeepSeek secara default.
-      // Tanpa batas rendah, model bisa menghabiskan seluruh output budget
-      // untuk reasoning_content sehingga content final kosong.
+      // Reasoning dihitung sebagai output, jadi cadangan token mengikuti mode
+      // yang dipilih user; mode off mematikan thinking bila upstream mendukung.
+      const allowance =
+        reasoning === "high"
+          ? REASONING_TOKEN_ALLOWANCE * 4
+          : reasoning === "medium"
+            ? REASONING_TOKEN_ALLOWANCE * 2
+            : REASONING_TOKEN_ALLOWANCE;
       if (isReasoningRouter(provider)) {
-        body.max_completion_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
+        body.max_completion_tokens = maxTokens + allowance;
       } else {
-        body.max_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
+        body.max_tokens = maxTokens + allowance;
       }
-      body.reasoning_effort = "low";
-      if (provider.model.toLowerCase().includes("deepseek")) {
-        // DeepSeek menghitung reasoning sebagai output. Assistant Vestra tidak
-        // butuh chain-of-thought panjang, jadi matikan bila upstream mendukung;
-        // reasoning_effort low tetap menjadi cadangan bila field ini diabaikan.
+      body.reasoning_effort = reasoning === "off" ? "low" : reasoning;
+      if (
+        provider.model.toLowerCase().includes("deepseek") &&
+        reasoning === "off"
+      ) {
         body.thinking = { type: "disabled" };
       }
       // Jangan memakai response_format JSON saat reasoning aktif: beberapa

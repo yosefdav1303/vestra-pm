@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Toaster, toast } from "sonner";
 import { useMediaControl, useNowPlaying } from "@/renderer/hooks/use-media";
 import { useCreateNote, useNotes } from "@/renderer/hooks/use-notes";
 import {
@@ -822,15 +823,23 @@ function NotchApp() {
   const taskFromTerm = async () => {
     const title = term.trim();
     if (!title || createTask.isPending) return;
-    await createTask.mutateAsync({
-      title: title.slice(0, 120),
-      description: "",
-      priority: "medium",
-      projectId: null,
-      sprintId: null,
-    });
-    setTerm("");
-    notifyMain();
+    try {
+      await createTask.mutateAsync({
+        title: title.slice(0, 120),
+        description: "",
+        priority: "medium",
+        projectId: null,
+        sprintId: null,
+      });
+      setTerm("");
+      notifyMain();
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t("The task could not be saved."),
+      );
+    }
   };
 
   /** `at` diisi tombol cepat; tanpa itu jam dibaca dari teks ("14:30 …"). */
@@ -1834,7 +1843,7 @@ function NotchApp() {
                         {term.trim()}"
                       </b>
                     </span>
-                    <span className="kbd">Ctrl Enter</span>
+                    <span className="kbd">Ctrl+Enter</span>
                   </button>
                 ) : null}
               </>
@@ -2229,6 +2238,7 @@ export function renderNotch(container: HTMLElement): void {
   root.render(
     <QueryClientProvider client={queryClient}>
       <NotchApp />
+      <Toaster position="top-center" richColors closeButton />
     </QueryClientProvider>,
   );
 }

@@ -55,6 +55,9 @@ describe("format", () => {
 
   it("mengenali jenis file dari ekstensi dan mime", () => {
     expect(fileExtension("Laporan Final.PDF")).toBe("pdf");
+    expect(fileExtension(".gitconfig")).toBe("file");
+    expect(fileExtension("folder\\archive.tar.gz")).toBe("gz");
+    expect(fileExtension("README.")).toBe("file");
     expect(fileKind("catatan.md")).toBe("text");
     expect(fileKind("data.CSV")).toBe("sheet");
     expect(fileKind("foto.PNG")).toBe("image");

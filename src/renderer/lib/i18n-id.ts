@@ -33,8 +33,8 @@ export const ID: Record<string, string> = {
   "Basic blocks": "Blok dasar",
   "Empty to-do": "To-do kosong",
   "Type to fill in…": "Ketik untuk mengisi…",
-  "+ new block — type “/” for the command menu":
-    "+ blok baru — ketik “/” untuk menu perintah",
+  "+ new block. Type “/” for the command menu":
+    "+ blok baru: ketik “/” untuk menu perintah",
   All: "Semua",
   Pages: "Halaman",
   Commands: "Perintah",
@@ -87,15 +87,15 @@ export const ID: Record<string, string> = {
   "Already done": "Sudah selesai",
   "Mark done: {0}": "Tandai selesai: {0}",
   "Start focus: {0}": "Mulai fokus: {0}",
-  "A title is required — the previous title is kept when saving":
-    "Judul wajib diisi — judul lama dipertahankan saat menyimpan",
+  "A title is required: the previous title is kept when saving":
+    "Judul wajib diisi: judul lama dipertahankan saat menyimpan",
   "Context, scenarios, recovery path…": "Konteks, skenario, jalur pemulihan…",
   "not set": "belum ditentukan",
   "5 hours": "5 jam",
   "saving…": "menyimpan…",
   "autosave on": "autosave aktif",
   "Reopen: {0}": "Buka lagi: {0}",
-  "Task is blocked — unblock it first": "Task blocked — buka blokirnya dulu",
+  "Task is blocked. Unblock it first": "Task blocked: buka blokirnya dulu",
   days: "hari",
   'Note "{0}" created': 'Note "{0}" dibuat',
   'Note "{0}" updated': 'Note "{0}" diperbarui',
@@ -362,12 +362,12 @@ export const ID: Record<string, string> = {
   "No active tasks left to place.": "Tidak ada task aktif yang belum ditaruh.",
   "Connectors between canvas items": "Konektor antar item canvas",
   "Pen stroke": "Goresan pen",
-  "Task not found — it may have been deleted.":
-    "Task tidak ditemukan — mungkin sudah dihapus.",
+  "Task not found. It may have been deleted.":
+    "Task tidak ditemukan: mungkin sudah dihapus.",
   "Write here…": "Tulis di sini…",
-  "Empty frame — double-click to write":
-    "Frame kosong — klik dua kali untuk menulis",
-  "Empty sticky — double-click": "Sticky kosong — klik dua kali",
+  "Empty frame. Double-click to write":
+    "Frame kosong: klik dua kali untuk menulis",
+  "Empty sticky. Double-click": "Sticky kosong: klik dua kali",
   "The canvas is empty": "Canvas masih kosong",
   "Add a sticky, frame, or task card from the left toolbar. Connect them with the link tool.":
     "Tambah sticky, frame, atau task card dari toolbar kiri. Hubungkan dengan tool link.",
@@ -520,13 +520,25 @@ export const ID: Record<string, string> = {
   "Reminder saved": "Pengingat disimpan",
   "Start 25m focus": "Mulai fokus 25m",
   "Customize widgets": "Atur widget",
-  "Quick capture — type a task, note, or reminder, then Enter":
-    "Tangkap cepat — ketik task, note, atau pengingat lalu Enter",
+  "Quick capture: type a task, note, or reminder, then Enter":
+    "Tangkap cepat: ketik task, note, atau pengingat lalu Enter",
   "Open Today": "Buka Today",
   "Overdue ·": "Terlambat ·",
   "Due today ·": "Jatuh tempo hari ini ·",
   "Up next ·": "Berikutnya ·",
   "Loading tasks…": "Memuat task…",
+  "The answer could not be copied.": "Jawaban tidak bisa disalin.",
+  "Read the local file {0} and include it in this AI request?":
+    "Baca file lokal {0} dan sertakan dalam permintaan AI ini?",
+  "{0} document attachments require an AI provider to summarize":
+    "{0} lampiran dokumen butuh AI provider untuk diringkas",
+  "{0} image attachments require an AI vision provider":
+    "{0} lampiran gambar butuh AI vision provider",
+  "Reasoning is only configurable for API key providers":
+    "Reasoning hanya bisa diatur untuk provider API key",
+  "Data could not be loaded": "Data tidak bisa dimuat",
+  "Try loading this page again.": "Coba muat halaman ini lagi.",
+  "Loading data…": "Memuat data…",
   "No tasks with a due date yet. Set dates from Tasks or Calendar.":
     "Belum ada task berjatuh tempo. Beri tanggal dari Tasks atau Calendar.",
   "{0} items waiting for triage in Inbox": "{0} item menunggu triage di Inbox",
@@ -626,8 +638,8 @@ export const ID: Record<string, string> = {
   "LRCLIB, only title and artist are sent":
     "LRCLIB, hanya judul dan artis yang dikirim",
   "Show running lyrics in the pill": "Tampilkan lirik berjalan di pil",
-  "Panel tabs — pick the one that opens first":
-    "Tab panel — pilih yang terbuka pertama",
+  "Panel tabs: pick the one that opens first":
+    "Tab panel: pilih yang terbuka pertama",
   "Tab shown when the Notch opens": "Tab saat Notch dibuka",
   "opens first": "dibuka pertama",
   "Keyboard shortcuts active in the main window.":
@@ -707,8 +719,8 @@ export const ID: Record<string, string> = {
   "End {0}": "Selesai {0}",
   "Click to set the sprint dates": "Klik untuk mengatur tanggal sprint",
   "set dates": "atur tanggal",
-  "No dates yet — click the sprint name on the left.":
-    "Belum punya tanggal — klik nama sprint di kiri.",
+  "No dates yet. Click the sprint name on the left.":
+    "Belum punya tanggal: klik nama sprint di kiri.",
   "No sprints or dated tasks to show yet.":
     "Belum ada sprint atau task berjatuh tempo untuk ditampilkan.",
   focus: "fokus",
@@ -1284,8 +1296,8 @@ export const ID: Record<string, string> = {
   "Sign-in URL copied": "URL sign-in tersalin",
   "Paste the failed localhost redirect": "Tempel redirect localhost yang gagal",
   "Complete sign-in": "Selesaikan sign-in",
-  "Redirect delivered — finishing sign-in.":
-    "Redirect terkirim — menyelesaikan sign-in.",
+  "Redirect delivered. Finishing sign-in.":
+    "Redirect terkirim: menyelesaikan sign-in.",
   "The sign-in listener rejected that redirect.":
     "Listener sign-in menolak redirect itu.",
   "Add subtask": "Tambah subtask",
@@ -1406,13 +1418,14 @@ export const ID: Record<string, string> = {
     "Versi muncul setelah halaman ini diedit.",
   "No preview available": "Preview tidak tersedia",
   "Undo last bulk edit": "Undo bulk edit terakhir",
-  "{0} tasks updated — use Undo last bulk edit to revert":
-    "{0} task diperbarui — gunakan Undo bulk edit terakhir untuk revert",
+  "{0} tasks updated. Use Undo last bulk edit to revert":
+    "{0} task diperbarui: gunakan Undo bulk edit terakhir untuk revert",
   "Bulk edit undone for {0} tasks; {1} changed later were kept":
     "Bulk edit dibatalkan untuk {0} task; {1} yang berubah kemudian dipertahankan",
   "Version restored; newer typing was kept":
     "Versi dipulihkan; ketikan yang lebih baru dipertahankan",
   "Canvas exported as {0}": "Canvas diekspor sebagai {0}",
+  "UI component could not be read.": "Komponen UI tidak bisa dibaca.",
   "The canvas export failed.": "Export canvas gagal.",
   "Canvas minimap": "Minimap canvas",
   "Export PNG": "Export PNG",
@@ -1536,4 +1549,50 @@ export const ID: Record<string, string> = {
   "No detailed notes are available for this release.":
     "Belum ada catatan detail untuk rilis ini.",
   "Remove queued capture": "Hapus capture dari antrean",
+  "Reasoning mode": "Mode reasoning",
+  "Reasoning off": "Reasoning mati",
+  "Reasoning low": "Reasoning rendah",
+  "Reasoning medium": "Reasoning sedang",
+  "Reasoning high": "Reasoning tinggi",
+  "Attach image or document": "Lampirkan gambar atau dokumen",
+  "Remove attachment": "Hapus lampiran",
+  "Pasted image": "Gambar tempel",
+  "Please read the attached file.": "Tolong baca file terlampir.",
+  "Open document": "Buka dokumen",
+  "Design the UI/UX mockup": "Desain mockup UI/UX",
+  "Create a high-fidelity UI/UX mockup you can edit on Canvas":
+    "Buat mockup UI/UX high-fidelity yang bisa diedit di Canvas",
+  "The model did not return a UI/UX design. Try again or pick another model.":
+    "Model tidak mengembalikan desain UI/UX. Coba lagi atau pilih model lain.",
+  "UI/UX design is ready and opened in Canvas.":
+    "Desain UI/UX sudah jadi dan dibuka di Canvas.",
+  "The design is ready, but it could not be opened in Canvas.":
+    "Desain sudah jadi, tetapi tidak bisa dibuka di Canvas.",
+  "UI/UX design": "Desain UI/UX",
+  "{0} anti-slop skills installed": "{0} skill anti-slop terpasang",
+  "Assistant skills": "Skill AI Assistant",
+  "Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository.":
+    "Pasang paket SKILL.md dari GitHub. Vestra hanya membacanya sebagai instruksi dan tidak pernah menjalankan script dari repository.",
+  "GitHub repository": "Repository GitHub",
+  "Example: owner/repo or a GitHub repository URL.":
+    "Contoh: owner/repo atau URL repository GitHub.",
+  "{0} skills installed": "{0} skill terpasang",
+  "Install skills": "Pasang skill",
+  "Remove skill {0}": "Hapus skill {0}",
+  "Previous week": "Minggu sebelumnya",
+  "Next week": "Minggu berikutnya",
+  "Finish or pause the active focus session first.":
+    "Selesaikan atau jeda sesi fokus aktif dulu.",
+  "The day could not be closed.": "Hari tidak bisa ditutup.",
+  "The task could not be saved.": "Task tidak bisa disimpan.",
+  "{0} task rows could not be imported": "{0} baris task tidak bisa diimpor",
+  "AI provider settings saved": "Setelan AI provider tersimpan",
+  "{0} tasks could not be moved": "{0} task tidak bisa dipindahkan",
+  "{0} tasks moved": "{0} task dipindahkan",
+  "{0} tasks could not be archived": "{0} task tidak bisa diarsipkan",
+  "{0} tasks archived": "{0} task diarsipkan",
+  "Tasks could not be loaded": "Task tidak bisa dimuat",
+  "Check the workspace database, then try again.":
+    "Periksa database workspace, lalu coba lagi.",
+  "You can attach up to 4 files.": "Maksimal 4 file bisa dilampirkan.",
 };

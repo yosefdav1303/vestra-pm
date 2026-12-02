@@ -70,6 +70,7 @@ export const canvasItemSchema = z
       "stroke",
       "shape",
       "text",
+      "component",
     ]),
     x: z.number(),
     y: z.number(),

@@ -193,6 +193,7 @@ export function NotesPage() {
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const draftRef = useRef<Note | null>(null);
+  const creatingDraftRef = useRef(false);
   const dirtyRef = useRef<number | null>(null);
   const versionRef = useRef(0);
   const previousOpenRef = useRef(0);
@@ -252,6 +253,7 @@ export function NotesPage() {
     }
     if (latest) leaveNewRef.current(latest);
     previousOpenRef.current = 0;
+    creatingDraftRef.current = true;
     setDraftSeq((value) => value + 1);
     setDraft({
       ...blankNote(
@@ -267,50 +269,58 @@ export function NotesPage() {
   }, [wantsNew, params, active, setParams]);
 
   useEffect(() => {
-    setDraft((current) => {
-      // Draft baru (id 0) tidak pernah ditimpa efek ini — navigasi React
-      // Router dan refresh query bisa tiba dalam urutan apa pun, jadi pose
-      // "sedang membuat" harus bertahan sampai disimpan atau diganti lewat
-      // aksi eksplisit (klik note lain).
-      if (current && current.id === 0) {
-        // Draft baru tetap dilindungi saat tidak ada note dipilih, dan saat
-        // efek berjalan sesaat dengan note lama yang masih aktif (navigasi
-        // React Router selesai asinkron — refresh query bisa tiba di celah
-        // itu). Navigasi nyata ke note lain tetap menggantikan draft.
-        if (!activeId || activeId === previousOpenRef.current) return current;
-        // Draft baru yang berisi tidak dibuang: simpan jadi note dulu.
-        leaveNewRef.current(current);
-      }
-      if (!activeId) {
-        // Seleksi dikosongkan: flush edit pending lalu tutup.
-        if (current?.id && dirtyRef.current === current.id) {
-          window.clearTimeout(timerRef.current);
-          leaveSaveRef.current(current, versionRef.current);
-        }
-        return null;
-      }
-      // Pindah ke note lain dengan edit yang belum tersimpan: flush dulu —
-      // tanpa ini ketikan di note lama hilang saat seleksi berganti (mis.
-      // quick add note baru yang langsung navigasi ke editor).
-      if (
-        current?.id &&
-        dirtyRef.current === current.id &&
-        current.id !== activeId
-      ) {
+    const current = draftRef.current;
+    // `?new=1` mengantre draft baru dalam render yang sama; state queued itu
+    // belum terlihat di draftRef sampai render berikutnya. Jangan biarkan efek
+    // sinkronisasi lama menimpanya dengan null.
+    if (creatingDraftRef.current) {
+      if (current?.id !== 0) return;
+      creatingDraftRef.current = false;
+    }
+    // Draft baru (id 0) tidak pernah ditimpa efek ini — navigasi React
+    // Router dan refresh query bisa tiba dalam urutan apa pun, jadi pose
+    // "sedang membuat" harus bertahan sampai disimpan atau diganti lewat
+    // aksi eksplisit (klik note lain).
+    if (current && current.id === 0) {
+      // Draft baru tetap dilindungi saat tidak ada note dipilih, dan saat
+      // efek berjalan sesaat dengan note lama yang masih aktif. Navigasi
+      // nyata ke note lain tetap menggantikan draft.
+      if (!activeId || activeId === previousOpenRef.current) return;
+      // Draft baru yang berisi tidak dibuang: simpan jadi note dulu.
+      leaveNewRef.current(current);
+    }
+
+    let next: Note | null;
+    if (!activeId) {
+      // Seleksi dikosongkan: flush edit pending lalu tutup.
+      if (current?.id && dirtyRef.current === current.id) {
         window.clearTimeout(timerRef.current);
-        void persistRef.current(current, versionRef.current);
+        leaveSaveRef.current(current, versionRef.current);
       }
+      next = null;
+    } else if (
+      current?.id &&
+      dirtyRef.current === current.id &&
+      current.id !== activeId
+    ) {
+      // Pindah ke note lain dengan edit yang belum tersimpan: flush dulu —
+      // tanpa ini ketikan di note lama hilang saat seleksi berganti.
+      window.clearTimeout(timerRef.current);
+      leaveSaveRef.current(current, versionRef.current);
+      next = (notes.data ?? []).find((note) => note.id === activeId) ?? null;
+    } else if (dirtyRef.current === activeId && current?.id === activeId) {
       // Jangan timpa ketikan yang belum tersimpan saat daftar note me-refresh.
-      if (dirtyRef.current === activeId && current?.id === activeId)
-        return current;
+      return;
+    } else {
       // Pindah note lewat sidebar/palette tidak melewati `select`: simpan
       // dulu ketikan note sebelumnya sebelum draft diganti.
       if (current?.id && dirtyRef.current === current.id) {
         window.clearTimeout(timerRef.current);
         leaveSaveRef.current(current, versionRef.current);
       }
-      return (notes.data ?? []).find((note) => note.id === activeId) ?? null;
-    });
+      next = (notes.data ?? []).find((note) => note.id === activeId) ?? null;
+    }
+    setDraft(next);
   }, [activeId, notes.data]);
 
   const persist = useCallback(
@@ -704,7 +714,12 @@ export function NotesPage() {
       toast.error(t("The note could not be saved, so it was not archived"));
       return;
     }
-    archiveNote.mutate(draft.id);
+    archiveNote.mutate(draft.id, {
+      onSuccess: () => {
+        setParams({});
+        setDraft(null);
+      },
+    });
   };
 
   const trashCurrent = async () => {
@@ -871,6 +886,24 @@ export function NotesPage() {
 
   return (
     <div className={showSide ? "notes" : "notes no-side"}>
+      {notes.isError ? (
+        <div className="card pad" style={{ margin: 12 }}>
+          <b>{t("Data could not be loaded")}</b>
+          <p className="note">{t("Try loading this page again.")}</p>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => notes.refetch()}
+          >
+            {t("Try again")}
+          </button>
+        </div>
+      ) : null}
+      {notes.isLoading ? (
+        <div className="card pad mut" style={{ margin: 12 }}>
+          {t("Loading data…")}
+        </div>
+      ) : null}
       <Crumbs
         items={[
           ...breadcrumb.map((note) => ({

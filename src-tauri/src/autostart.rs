@@ -91,8 +91,8 @@ pub fn enable_once<R: Runtime>(app: &AppHandle<R>) {
     if marker.exists() {
         return;
     }
-    if std::fs::create_dir_all(&folder).is_ok() && std::fs::write(&marker, b"1").is_ok() {
-        let _ = platform::set(true);
+    if platform::set(true).is_ok() && std::fs::create_dir_all(&folder).is_ok() {
+        let _ = std::fs::write(&marker, b"1");
     }
 }
 

@@ -20,3 +20,19 @@ export function exportImage(
     bytes: Array.from(bytes),
   });
 }
+
+/** Membaca isi teks DOCX untuk lampiran Assistant. */
+export function extractDocxText(bytes: Uint8Array): Promise<string> {
+  return call<string>("extract_docx_text", { bytes: Array.from(bytes) });
+}
+
+export type LocalDocumentText = { name: string; text: string };
+
+/** Membaca dokumen PDF/DOCX/path lokal menjadi teks konteks Assistant. */
+export function readLocalDocument(path: string): Promise<LocalDocumentText> {
+  return call<LocalDocumentText>("read_local_document", { path });
+}
+
+export function extractPdfText(bytes: Uint8Array): Promise<string> {
+  return call<string>("extract_pdf_text", { bytes: Array.from(bytes) });
+}

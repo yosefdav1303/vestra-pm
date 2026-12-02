@@ -27,7 +27,7 @@ fn read_windows_status() -> SystemStatus {
     let ok = unsafe { GetSystemPowerStatus(&mut raw) }.is_ok();
 
     let on_ac = ok && raw.ACLineStatus == 1;
-    let charging = ok && (raw.BatteryFlag & 0x08) != 0 || (raw.BatteryFlag & 0x80) != 0;
+    let charging = ok && (raw.BatteryFlag & 0x08) != 0 && (raw.BatteryFlag & 0x80) == 0;
     let battery_percent = if ok && raw.BatteryLifePercent != 255 {
         Some(raw.BatteryLifePercent)
     } else {
@@ -76,8 +76,13 @@ fn read_windows_status() -> SystemStatus {
 }
 
 #[tauri::command]
-pub fn system_status() -> Result<SystemStatus, String> {
-    Ok(read_windows_status())
+pub async fn system_status() -> Result<SystemStatus, String> {
+    // WinRT `operation.get()` menunggu apartment Windows. Command Tauri sync
+    // berjalan di thread runtime utama; memindahkannya ke worker mencegah
+    // seluruh backend ikut membeku saat Windows lambat menjawab.
+    tauri::async_runtime::spawn_blocking(read_windows_status)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /* ------------------------------------------------- volume dan kecerahan */

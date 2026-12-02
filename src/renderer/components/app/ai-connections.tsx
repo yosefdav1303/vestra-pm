@@ -15,9 +15,9 @@ import {
   aiDeliverAuthRedirect,
   aiFinishSignIn,
   aiInstall,
-  aiSignInPrompt,
   aiLogin,
   aiSaveKey,
+  aiSignInPrompt,
   aiStatus,
   aiStatusKey,
   choiceUsable,
@@ -143,7 +143,7 @@ function Card({
     try {
       const statusCode = await aiDeliverAuthRedirect(redirectUrl.trim());
       if (statusCode < 400) {
-        toast.success(t("Redirect delivered — finishing sign-in."));
+        toast.success(t("Redirect delivered. Finishing sign-in."));
       } else {
         toast.error(t("The sign-in listener rejected that redirect."));
       }
@@ -297,7 +297,9 @@ function Card({
                   </button>
                 </div>
                 <span className="mut" style={{ fontSize: 10.5 }}>
-                  {t("If the browser cannot load localhost, copy the full address bar URL here.")}
+                  {t(
+                    "If the browser cannot load localhost, copy the full address bar URL here.",
+                  )}
                 </span>
               </div>
             ) : null}

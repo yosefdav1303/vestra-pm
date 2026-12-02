@@ -198,11 +198,17 @@ function addToTally(provider: AiProvider, tokens: number | null) {
 
 export type AiChunkHandler = (text: string) => void;
 
+export type AiAskImage = {
+  mimeType: string;
+  data: string;
+};
+
 export async function aiAsk(
   choice: AiChoice,
   system: string,
   prompt: string,
   onChunk?: AiChunkHandler,
+  images: AiAskImage[] = [],
 ): Promise<string> {
   const started = Date.now();
   const streamId = `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -222,6 +228,7 @@ export async function aiAsk(
       system,
       prompt,
       streamId,
+      images,
     });
   } finally {
     unlisten?.();

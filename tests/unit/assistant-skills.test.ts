@@ -15,7 +15,7 @@ describe("assistant skills", () => {
   });
 
   it("matches English and Indonesian names", () => {
-    expect(matchSkills("").length).toBe(4);
+    expect(matchSkills("").length).toBe(5);
     expect(matchSkills("dok").map((skill) => skill.id)).toEqual(["document"]);
     expect(matchSkills("ring").map((skill) => skill.id)).toEqual(["summarize"]);
     expect(matchSkills("zzz")).toEqual([]);
@@ -28,6 +28,17 @@ describe("assistant skills", () => {
     });
     expect(detectSkill("/ringkas")).toEqual({ skill: "summarize", rest: "" });
     expect(detectSkill("/unknown text")).toBeNull();
+    expect(
+      detectSkill("/wcag-2 audit", [
+        {
+          id: "wcag-2",
+          names: ["wcag-2"],
+          title: "wcag-2",
+          hint: "",
+          example: "",
+        },
+      ]),
+    ).toEqual({ skill: "wcag-2", rest: "audit" });
   });
 
   it("treats a plain request for a document as the document skill", () => {
@@ -54,6 +65,74 @@ describe("assistant skills", () => {
       title: "permintaan",
       body: "Tanpa judul",
     });
+  });
+});
+
+describe("design skill", () => {
+  it("detects UI/UX design requests and parses canvas elements", async () => {
+    const { detectSkill, skillTask } = await import(
+      "@/renderer/lib/assistant-skills"
+    );
+    const { parseUiDesign } = await import("@/renderer/lib/ui-design");
+    expect(detectSkill("buatkan desain UI dashboard penjualan")?.skill).toBe(
+      "design",
+    );
+    expect(detectSkill("/design landing page")?.skill).toBe("design");
+    expect(skillTask("design", "x", []).system).toContain("production-quality");
+    const design = parseUiDesign(
+      '{"title":"Dashboard","viewport":"desktop","elements":[{"kind":"frame","x":0,"y":0,"w":1440,"h":900,"label":"Dashboard"},{"kind":"button","x":40,"y":80,"w":140,"h":44,"label":"Create report","color":"blue"}]}',
+      "fallback",
+    );
+    expect(design?.title).toBe("Dashboard");
+    expect(design?.elements).toHaveLength(2);
+    expect(design?.elements[1].kind).toBe("button");
+    expect(design?.elements[0].kind).toBe("frame");
+  });
+
+  it("expands content components enough for their rows", async () => {
+    const { parseUiDesign } = await import("@/renderer/lib/ui-design");
+    const design = parseUiDesign(
+      '{"title":"Mobile","viewport":"mobile","elements":[{"kind":"phone","x":0,"y":0,"w":390,"h":844,"label":"POS"},{"kind":"list","x":20,"y":700,"w":350,"h":106,"label":"Transactions","items":["one","two","three"]}]}',
+      "fallback",
+    );
+    const list = design?.elements.find((item) => item.kind === "list");
+    expect(list?.h).toBeGreaterThanOrEqual(136);
+  });
+
+  it("separates structural components that overlap", async () => {
+    const { parseUiDesign } = await import("@/renderer/lib/ui-design");
+    const design = parseUiDesign(
+      '{"title":"Dashboard","elements":[{"kind":"browser","x":0,"y":0,"w":1440,"h":900,"label":"Dashboard"},{"kind":"input","x":80,"y":100,"w":300,"h":64,"label":"Search"},{"kind":"metric","x":80,"y":132,"w":220,"h":90,"label":"Revenue"}]}',
+      "fallback",
+    );
+    const input = design?.elements.find((item) => item.kind === "input");
+    const metric = design?.elements.find((item) => item.kind === "metric");
+    expect(input && metric && metric.y >= input.y + input.h).toBe(true);
+  });
+});
+
+describe("custom skills", () => {
+  it("detects and prompts user-installed skills", async () => {
+    const { detectSkill, skillTask } = await import(
+      "@/renderer/lib/assistant-skills"
+    );
+    const skills = [
+      {
+        id: "antislop",
+        names: ["antislop"],
+        title: "antislop",
+        hint: "filter",
+        example: "review UI",
+        prompt: "Avoid generic design patterns.",
+      },
+    ];
+    expect(detectSkill("/antislop audit dashboard", skills)).toEqual({
+      skill: "antislop",
+      rest: "audit dashboard",
+    });
+    const task = skillTask("antislop", "audit", [], "", skills);
+    expect(task.system).toContain("Avoid generic design patterns");
+    expect(task.system).toContain("never execute code");
   });
 });
 

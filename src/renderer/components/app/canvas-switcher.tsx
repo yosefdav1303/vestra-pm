@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   useCanvases,
   useCreateCanvas,
@@ -27,6 +27,7 @@ export function CanvasSwitcher({
     name: string;
   } | null>(null);
   const [confirmId, setConfirmId] = useState<number | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const list = canvases.data ?? [];
   const active = list.find((canvas) => canvas.id === activeId);
@@ -45,8 +46,15 @@ export function CanvasSwitcher({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
+    const onPointer = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onPointer);
+    };
   }, [open]);
 
   const submitDraft = () => {
@@ -68,6 +76,7 @@ export function CanvasSwitcher({
 
   return (
     <div
+      ref={rootRef}
       className="cv-switch"
       onPointerDown={(event) => event.stopPropagation()}
     >

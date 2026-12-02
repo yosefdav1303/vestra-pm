@@ -839,6 +839,8 @@ textarea.np-area {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .eq i,
+  .np-row.ring,
   .np-level,
   .np-level-ic,
   .np .np-wx-ic svg {
