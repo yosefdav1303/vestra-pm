@@ -6,7 +6,7 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Crumbs } from "@/renderer/components/app/topbar";
@@ -57,6 +57,7 @@ export function CapturePage() {
   const [text, setText] = useState(() => localStorage.getItem(DRAFT_KEY) ?? "");
   const [queue, setQueue] = useState<QueuedCapture[]>(readQueue);
   const [busy, setBusy] = useState(false);
+  const syncingQueue = useRef(false);
 
   useEffect(() => {
     localStorage.setItem(DRAFT_KEY, text);
@@ -171,7 +172,7 @@ export function CapturePage() {
       setQueue(next);
     };
     try {
-      await saveOne(mode, source);
+      await saveOne(mode, source, parsedCapture);
       clearQueued();
       setText((current) => (current.trim() === source ? "" : current));
       toast.success(t("Capture saved"));
@@ -186,6 +187,10 @@ export function CapturePage() {
   };
 
   const removeQueued = (id: number) => {
+    // Saat sync sedang menyalin/memproses batch, penghapusan tidak bisa
+    // membatalkan request yang sudah berjalan. Kunci aksi ini sampai sync
+    // selesai; item tetap bisa dihapus begitu queue idle lagi.
+    if (syncingQueue.current) return;
     const next = readQueue().filter((item) => item.id !== id);
     writeQueue(next);
     setQueue(next);
@@ -195,6 +200,7 @@ export function CapturePage() {
     const currentQueue = readQueue();
     setQueue(currentQueue);
     if (currentQueue.length === 0 || busy) return;
+    syncingQueue.current = true;
     setBusy(true);
     const failed: QueuedCapture[] = [];
     for (const item of [...currentQueue].reverse()) {
@@ -212,6 +218,7 @@ export function CapturePage() {
     ];
     setQueue(next);
     writeQueue(next);
+    syncingQueue.current = false;
     setBusy(false);
     if (failed.length === 0) toast.success(t("Capture queue synced"));
     else toast.error(t("Some captures are still queued."));
@@ -370,6 +377,7 @@ export function CapturePage() {
                   className="ib"
                   aria-label={t("Remove queued capture")}
                   title={t("Remove queued capture")}
+                  disabled={busy}
                   onClick={() => removeQueued(item.id)}
                 >
                   <Trash2 />
