@@ -1031,7 +1031,13 @@ impl Client {
 /// antar-prompt, sementara setiap jawaban tetap memakai sesi ACP baru supaya
 /// riwayat yang Vestra susun sendiri tidak dobel di memori agen. Ini memotong
 /// biaya spawn+initialize yang sebelumnya terjadi pada setiap pesan.
-static ASK_CLIENTS: LazyLock<Mutex<HashMap<String, (Client, PathBuf)>>> =
+struct PooledAskClient {
+    client: Client,
+    cwd: PathBuf,
+    broken: bool,
+}
+
+static ASK_CLIENTS: LazyLock<Mutex<HashMap<String, Arc<Mutex<PooledAskClient>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Buang agent pooled saat login/instalasi berubah. Drop dilakukan di luar
@@ -1220,21 +1226,40 @@ pub fn ask_stream(
     on_chunk: Option<Box<dyn Fn(&str) + Send>>,
 ) -> Result<AiAnswer, String> {
     let key = format!("{}:{}", root.display(), provider);
-    let mut pool = ASK_CLIENTS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !pool.contains_key(&key) {
-        pool.insert(key.clone(), open_persistent(root, provider)?);
-    }
-    let Some((client, cwd)) = pool.get_mut(&key) else {
+    let pooled = {
+        let mut pool = ASK_CLIENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !pool.contains_key(&key) {
+            let (client, cwd) = open_persistent(root, provider)?;
+            pool.insert(
+                key.clone(),
+                Arc::new(Mutex::new(PooledAskClient {
+                    client,
+                    cwd,
+                    broken: false,
+                })),
+            );
+        }
+        pool.get(&key).cloned()
+    };
+    let Some(pooled) = pooled else {
         return Err("The AI agent could not be started".to_string());
     };
+    let mut pooled = pooled
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if pooled.broken {
+        return Err("The AI agent needs to be restarted".to_string());
+    }
+    let cwd = pooled.cwd.clone();
+    let client = &mut pooled.client;
     client.stream = on_chunk;
     let result = (|| {
         if client.no_subscription() {
             return Err(SIGN_IN_FIRST.to_string());
         }
-        let session = client.new_session(cwd)?;
+        let session = client.new_session(&cwd)?;
         let id = session["sessionId"]
             .as_str()
             .ok_or("The AI agent did not open a session")?
@@ -1307,7 +1332,12 @@ pub fn ask_stream(
     // yang sedang berjalan tidak diulang otomatis karena bisa menagih dua
     // kali atau menimbulkan efek samping ganda.
     if result.is_err() {
-        pool.remove(&key);
+        pooled.broken = true;
+        drop(pooled);
+        ASK_CLIENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&key);
     }
     result
 }
