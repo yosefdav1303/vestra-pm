@@ -46,7 +46,7 @@ export function Cb({
       }
       title={
         task.status === "blocked"
-          ? t("Task is blocked — unblock it first")
+          ? t("Task is blocked. Unblock it first")
           : undefined
       }
       disabled={!onToggle || task.status === "blocked"}

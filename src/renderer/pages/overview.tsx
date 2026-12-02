@@ -360,7 +360,7 @@ export function OverviewPage() {
           }}
           aria-label={t("Quick capture")}
           placeholder={t(
-            "Quick capture — type a task, note, or reminder, then Enter",
+            "Quick capture: type a task, note, or reminder, then Enter",
           )}
         />
         <span className="sp row">

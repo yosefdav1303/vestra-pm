@@ -364,7 +364,7 @@ export function TasksPage() {
       setLastBulkUndo(undoSnapshots);
       toast.success(
         t(
-          "{0} tasks updated — use Undo last bulk edit to revert",
+          "{0} tasks updated. Use Undo last bulk edit to revert",
           preview.tasks.length,
         ),
       );

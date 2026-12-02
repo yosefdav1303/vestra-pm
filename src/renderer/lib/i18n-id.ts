@@ -33,8 +33,8 @@ export const ID: Record<string, string> = {
   "Basic blocks": "Blok dasar",
   "Empty to-do": "To-do kosong",
   "Type to fill in…": "Ketik untuk mengisi…",
-  "+ new block — type “/” for the command menu":
-    "+ blok baru — ketik “/” untuk menu perintah",
+  "+ new block. Type “/” for the command menu":
+    "+ blok baru: ketik “/” untuk menu perintah",
   All: "Semua",
   Pages: "Halaman",
   Commands: "Perintah",
@@ -87,15 +87,15 @@ export const ID: Record<string, string> = {
   "Already done": "Sudah selesai",
   "Mark done: {0}": "Tandai selesai: {0}",
   "Start focus: {0}": "Mulai fokus: {0}",
-  "A title is required — the previous title is kept when saving":
-    "Judul wajib diisi — judul lama dipertahankan saat menyimpan",
+  "A title is required: the previous title is kept when saving":
+    "Judul wajib diisi: judul lama dipertahankan saat menyimpan",
   "Context, scenarios, recovery path…": "Konteks, skenario, jalur pemulihan…",
   "not set": "belum ditentukan",
   "5 hours": "5 jam",
   "saving…": "menyimpan…",
   "autosave on": "autosave aktif",
   "Reopen: {0}": "Buka lagi: {0}",
-  "Task is blocked — unblock it first": "Task blocked — buka blokirnya dulu",
+  "Task is blocked. Unblock it first": "Task blocked: buka blokirnya dulu",
   days: "hari",
   'Note "{0}" created': 'Note "{0}" dibuat',
   'Note "{0}" updated': 'Note "{0}" diperbarui',
@@ -362,12 +362,12 @@ export const ID: Record<string, string> = {
   "No active tasks left to place.": "Tidak ada task aktif yang belum ditaruh.",
   "Connectors between canvas items": "Konektor antar item canvas",
   "Pen stroke": "Goresan pen",
-  "Task not found — it may have been deleted.":
-    "Task tidak ditemukan — mungkin sudah dihapus.",
+  "Task not found. It may have been deleted.":
+    "Task tidak ditemukan: mungkin sudah dihapus.",
   "Write here…": "Tulis di sini…",
-  "Empty frame — double-click to write":
-    "Frame kosong — klik dua kali untuk menulis",
-  "Empty sticky — double-click": "Sticky kosong — klik dua kali",
+  "Empty frame. Double-click to write":
+    "Frame kosong: klik dua kali untuk menulis",
+  "Empty sticky. Double-click": "Sticky kosong: klik dua kali",
   "The canvas is empty": "Canvas masih kosong",
   "Add a sticky, frame, or task card from the left toolbar. Connect them with the link tool.":
     "Tambah sticky, frame, atau task card dari toolbar kiri. Hubungkan dengan tool link.",
@@ -520,8 +520,8 @@ export const ID: Record<string, string> = {
   "Reminder saved": "Pengingat disimpan",
   "Start 25m focus": "Mulai fokus 25m",
   "Customize widgets": "Atur widget",
-  "Quick capture — type a task, note, or reminder, then Enter":
-    "Tangkap cepat — ketik task, note, atau pengingat lalu Enter",
+  "Quick capture: type a task, note, or reminder, then Enter":
+    "Tangkap cepat: ketik task, note, atau pengingat lalu Enter",
   "Open Today": "Buka Today",
   "Overdue ·": "Terlambat ·",
   "Due today ·": "Jatuh tempo hari ini ·",
@@ -626,8 +626,8 @@ export const ID: Record<string, string> = {
   "LRCLIB, only title and artist are sent":
     "LRCLIB, hanya judul dan artis yang dikirim",
   "Show running lyrics in the pill": "Tampilkan lirik berjalan di pil",
-  "Panel tabs — pick the one that opens first":
-    "Tab panel — pilih yang terbuka pertama",
+  "Panel tabs: pick the one that opens first":
+    "Tab panel: pilih yang terbuka pertama",
   "Tab shown when the Notch opens": "Tab saat Notch dibuka",
   "opens first": "dibuka pertama",
   "Keyboard shortcuts active in the main window.":
@@ -707,8 +707,8 @@ export const ID: Record<string, string> = {
   "End {0}": "Selesai {0}",
   "Click to set the sprint dates": "Klik untuk mengatur tanggal sprint",
   "set dates": "atur tanggal",
-  "No dates yet — click the sprint name on the left.":
-    "Belum punya tanggal — klik nama sprint di kiri.",
+  "No dates yet. Click the sprint name on the left.":
+    "Belum punya tanggal: klik nama sprint di kiri.",
   "No sprints or dated tasks to show yet.":
     "Belum ada sprint atau task berjatuh tempo untuk ditampilkan.",
   focus: "fokus",
@@ -1284,8 +1284,8 @@ export const ID: Record<string, string> = {
   "Sign-in URL copied": "URL sign-in tersalin",
   "Paste the failed localhost redirect": "Tempel redirect localhost yang gagal",
   "Complete sign-in": "Selesaikan sign-in",
-  "Redirect delivered — finishing sign-in.":
-    "Redirect terkirim — menyelesaikan sign-in.",
+  "Redirect delivered. Finishing sign-in.":
+    "Redirect terkirim: menyelesaikan sign-in.",
   "The sign-in listener rejected that redirect.":
     "Listener sign-in menolak redirect itu.",
   "Add subtask": "Tambah subtask",
@@ -1406,8 +1406,8 @@ export const ID: Record<string, string> = {
     "Versi muncul setelah halaman ini diedit.",
   "No preview available": "Preview tidak tersedia",
   "Undo last bulk edit": "Undo bulk edit terakhir",
-  "{0} tasks updated — use Undo last bulk edit to revert":
-    "{0} task diperbarui — gunakan Undo bulk edit terakhir untuk revert",
+  "{0} tasks updated. Use Undo last bulk edit to revert":
+    "{0} task diperbarui: gunakan Undo bulk edit terakhir untuk revert",
   "Bulk edit undone for {0} tasks; {1} changed later were kept":
     "Bulk edit dibatalkan untuk {0} task; {1} yang berubah kemudian dipertahankan",
   "Version restored; newer typing was kept":

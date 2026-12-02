@@ -839,7 +839,7 @@ export function SettingsPage() {
                 </span>
               </SetRow>
               <div className="eyebrow" style={{ margin: "18px 0 8px" }}>
-                {t("Panel tabs — pick the one that opens first")}
+                {t("Panel tabs: pick the one that opens first")}
               </div>
               <div
                 className="col"

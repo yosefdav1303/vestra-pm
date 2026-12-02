@@ -625,7 +625,7 @@ export function TimelinePage() {
                     (row.sprint.startsAt === null ||
                       row.sprint.endsAt === null) ? (
                     <span className="note tl-hint">
-                      {t("No dates yet — click the sprint name on the left.")}
+                      {t("No dates yet. Click the sprint name on the left.")}
                     </span>
                   ) : null}
                 </div>

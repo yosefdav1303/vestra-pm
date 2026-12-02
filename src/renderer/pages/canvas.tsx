@@ -2348,7 +2348,7 @@ export function CanvasPage() {
                     </>
                   ) : (
                     <p className="text-[11.5px] italic text-muted-foreground">
-                      {t("Task not found — it may have been deleted.")}
+                      {t("Task not found. It may have been deleted.")}
                     </p>
                   )
                 ) : isEditing ? (
@@ -2408,8 +2408,8 @@ export function CanvasPage() {
                   >
                     {item.text ||
                       (item.kind === "frame"
-                        ? t("Empty frame — double-click to write")
-                        : t("Empty sticky — double-click"))}
+                        ? t("Empty frame. Double-click to write")
+                        : t("Empty sticky. Double-click"))}
                   </p>
                 )}
                 {isSelected &&

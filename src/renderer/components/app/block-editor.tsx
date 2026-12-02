@@ -1643,7 +1643,7 @@ export function BlockEditor({
           className="flex h-6 w-full cursor-text items-center gap-1 text-left text-[11px] text-muted-foreground/0 transition-colors hover:text-muted-foreground/70"
         >
           <Link2 className="size-3" />{" "}
-          {t("+ new block — type “/” for the command menu")}
+          {t("+ new block. Type “/” for the command menu")}
         </button>
       ) : null}
     </div>
