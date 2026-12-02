@@ -108,7 +108,7 @@ export function detectSkill(
     return { skill: "document", rest: text.trim() };
   if (DIAGRAM_REQUEST.test(text))
     return { skill: "diagram", rest: text.trim() };
-  return DESIGN_REQUEST.test(text)
+  return DESIGN_STRONG.test(text) || DESIGN_CREATE.test(text)
     ? { skill: "design", rest: text.trim() }
     : null;
 }
