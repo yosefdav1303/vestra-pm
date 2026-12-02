@@ -39,6 +39,11 @@
   --soft: var(--sec);
   --mut2: var(--dim);
   --display: "Manrope Variable", "DM Sans Variable", system-ui, sans-serif;
+  --foreground: var(--fg);
+  --border: var(--bd);
+  --muted: var(--sec);
+  --card2: var(--card);
+  --ring: var(--blue);
   --shadow: oklch(0 0 0 / 60%);
   color-scheme: dark;
 }
@@ -54,7 +59,7 @@ html[data-theme="light"] {
   --primary-fg: oklch(0.985 0 0);
   --sec: oklch(0.93 0 0);
   --mut: oklch(0.46 0 0);
-  --dim: oklch(0.6 0 0);
+  --dim: oklch(0.5 0 0);
   --bd: oklch(0 0 0 / 10%);
   --bd2: oklch(0 0 0 / 17%);
   --hover: oklch(0 0 0 / 5%);
@@ -2978,8 +2983,9 @@ html .stage {
     overflow: hidden;
     cursor: crosshair;
     background:
-      radial-gradient(oklch(1 0 0 / 8%) 1px, transparent 1px) 0 0 / 12px 12px,
-      oklch(var(--card) / 94%);
+      radial-gradient(oklch(var(--tint) / 8%) 1px, transparent 1px) 0 0 / 12px
+        12px,
+      var(--pop);
   }
   .cv-mini-item {
     position: absolute;
@@ -3012,7 +3018,7 @@ html .stage {
   }
   .cv-mini-view {
     position: absolute;
-    border: 1.5px solid var(--accent);
+    border: 1.5px solid var(--fg);
     border-radius: 4px;
     background: oklch(var(--tint) / 8%);
     pointer-events: none;
