@@ -1715,7 +1715,7 @@ export function SettingsPage() {
                   }}
                 />
               </SetRow>
-              {update?.available ? (
+              {update?.notes.trim() ? (
                 <>
                   <div className="eyebrow" style={{ margin: "16px 0 6px" }}>
                     {t("What's new in this version")}
