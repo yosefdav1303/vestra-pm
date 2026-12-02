@@ -80,24 +80,35 @@ export function nextReminderAt(
   }
 
   const candidate = new Date(anchor);
-  if (recurrence === "weekly") {
-    candidate.setDate(
-      anchor.getDate() + Math.max(0, Math.floor(dayDiff / 7)) * 7,
+  const resetClock = () =>
+    candidate.setHours(
+      anchor.getHours(),
+      anchor.getMinutes(),
+      anchor.getSeconds(),
+      anchor.getMilliseconds(),
     );
-    while (candidate.getTime() <= from)
-      candidate.setDate(candidate.getDate() + 7);
+  const addDays = (days: number) => {
+    candidate.setDate(candidate.getDate() + days);
+    // Jam asal dipasang ulang pada setiap tanggal. Saat spring-forward membuat
+    // jam itu tidak ada, browser boleh menggeser occurrence hari itu, tetapi
+    // hari berikutnya kembali ke jam seri semula.
+    resetClock();
+  };
+  if (recurrence === "weekly") {
+    addDays(Math.max(0, Math.floor(dayDiff / 7)) * 7);
+    while (candidate.getTime() <= from) addDays(7);
     return candidate.getTime();
   }
 
   // setDate bergerak per hari kalender lokal, bukan per 24 jam absolut. Ini
   // menjaga jam dinding tetap saat DST berubah dan hari lokal berdurasi 23/25 jam.
-  candidate.setDate(anchor.getDate() + Math.max(0, dayDiff));
+  addDays(Math.max(0, dayDiff));
   while (
     candidate.getTime() <= from ||
     (recurrence === "weekdays" &&
       (candidate.getDay() === 0 || candidate.getDay() === 6))
   )
-    candidate.setDate(candidate.getDate() + 1);
+    addDays(1);
   return candidate.getTime();
 }
 
