@@ -1087,13 +1087,20 @@ export function AssistantPage() {
       const refreshed = await tasks.refetch();
       const latest = refreshed.data?.find((task) => task.id === action.taskId);
       if (!latest) throw new Error(t("The schedule request is incomplete."));
-      const current = taskSnapshotOf(latest);
-      delete current.recurrenceAnchor;
+      const checkpoint = taskSnapshotOf(latest);
+      const scheduleInput = { ...checkpoint };
+      // Biarkan backend menghitung anchor recurrence untuk due date baru;
+      // checkpoint lengkap tetap disimpan terpisah untuk undo.
+      delete scheduleInput.recurrenceAnchor;
       await updateTask.mutateAsync({
         id: action.taskId,
-        input: { ...current, dueDate: action.nextDueDate },
+        input: { ...scheduleInput, dueDate: action.nextDueDate },
       });
-      updateAction(ownerChatId, message.id, { ...action, state: "applied" });
+      updateAction(ownerChatId, message.id, {
+        ...action,
+        state: "applied",
+        taskSnapshot: checkpoint,
+      });
     } else {
       const created = await createTask.mutateAsync({
         title: action.title,
