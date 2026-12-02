@@ -56,7 +56,7 @@ export function parseQuickAddTask(
   // menjaga konteks seperti "version" tetap akurat dan memungkinkan kandidat
   // eksplisit ("at 3pm") menang atas angka ambigu di alamat/nomor versi.
   const timePattern =
-    /\b(?:(at|jam)\s+)?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*(am|pm|pagi|sore|malam)?\b/gi;
+    /\b(?:(at|jam)\s+)?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?:\s*(am|pm|pagi|sore|malam))?\b/gi;
   let timeMatch: RegExpExecArray | null = null;
   let timeScore = -1;
   for (const match of title.matchAll(timePattern)) {
@@ -71,19 +71,18 @@ export function parseQuickAddTask(
     const contextBefore = title
       .slice(Math.max(0, match.index - 24), match.index)
       .toLowerCase();
-    const versionContext =
-      /\b(version|versi|v|timestamp|time stamp|chapter)\s*$/.test(
-        contextBefore,
-      );
+    const versionContext = /\b(version|versi|v|timestamp|time stamp)\s*$/.test(
+      contextBefore,
+    );
     const following = title.slice(match.index + match[0].length);
     const streetContext =
-      /^\s+(?:[\w'.-]+\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|drive|dr)\b/i.test(
+      /^\s+(?:[A-Za-z0-9][\w'.-]*\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|drive|dr)\b/i.test(
         following,
       );
     if (
       afterVersionDot ||
       beforeVersionDot ||
-      versionContext ||
+      (versionContext && !prefix) ||
       (prefix && !minuteText && !markerText && streetContext) ||
       !(minuteText || prefix || markerText)
     )
@@ -93,7 +92,7 @@ export function parseQuickAddTask(
     const score =
       (markerText ? 100 : 0) +
       (match[0].includes(":") ? 60 : 0) +
-      (prefix ? 90 : 0) +
+      (prefix ? 40 : 0) +
       (minuteText ? 20 : 0);
     if (score > timeScore) {
       timeMatch = match;

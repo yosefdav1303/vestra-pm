@@ -124,6 +124,35 @@ describe("parseQuickAddTask", () => {
     expect(parsed.title).toBe("Review footage from timestamp 1:30");
     expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
   });
+
+  it("keeps clock times over house numbers in street addresses", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Meet tomorrow 14:30 at 5 Main Street",
+      now,
+    );
+    expect(parsed.title).toBe("Meet at 5 Main Street");
+    const due = new Date((parsed.dueDate ?? 0) * 1000);
+    expect(due.getHours()).toBe(14);
+    expect(due.getMinutes()).toBe(30);
+  });
+
+  it("accepts explicit times after chapter wording", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Read the next chapter at 9 tomorrow",
+      now,
+    );
+    expect(parsed.title).toBe("Read the next chapter");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
+  });
+
+  it("does not treat dash-separated locations as street addresses", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Meet tomorrow at 9 - Main Street", now);
+    expect(parsed.title).toBe("Meet - Main Street");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();
