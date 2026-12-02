@@ -134,6 +134,8 @@ type Message = {
   /** Perubahan workspace yang harus disetujui user sebelum dieksekusi. */
   action?: WorkspaceAction;
   attachments?: AssistantAttachment[];
+  /** Lampiran yang sedang dibuka sebagai dokumen di panel kanan. */
+  docAttachmentId?: string;
 };
 type Chat = {
   id: number;
@@ -715,7 +717,7 @@ export function AssistantPage() {
         const item = file.type.startsWith("image/")
           ? await imageAttachment(file)
           : await documentAttachment(file);
-        setAttachments((current) => [...current, item].slice(0, 6));
+        setAttachments((current) => [...current, item].slice(0, 4));
       } catch (error) {
         toast.error(error instanceof Error ? error.message : String(error));
       }
@@ -814,10 +816,14 @@ export function AssistantPage() {
     navigate("/canvas");
   };
 
-  const ask = async (value: string, baseMessages?: Message[]) => {
+  const ask = async (
+    value: string,
+    baseMessages?: Message[],
+    reuseAttachments?: AssistantAttachment[],
+  ) => {
     const trimmed = value.trim();
-    if ((!trimmed && attachments.length === 0) || busy) return;
-    const sentAttachments = attachments;
+    const sentAttachments = reuseAttachments ?? attachments;
+    if ((!trimmed && sentAttachments.length === 0) || busy) return;
     const sentText = trimmed || t("Please read the attached file.");
 
     const history = buildChatHistory(
@@ -832,7 +838,7 @@ export function AssistantPage() {
     );
     setSeed("");
     setQuestion("");
-    setAttachments([]);
+    if (!reuseAttachments) setAttachments([]);
     setMessages((current) => [
       ...current,
       {
@@ -1327,7 +1333,7 @@ export function AssistantPage() {
     }
     const next = list.slice(0, index - 1);
     setMessages(next);
-    void ask(prompt.text, next);
+    void ask(prompt.text, next, prompt.attachments ?? []);
   };
   const answerText = (message: Message) => {
     if (!message.webSources?.length) return message.text;
@@ -1548,6 +1554,7 @@ export function AssistantPage() {
                 title,
                 body: attachment.text ?? "",
               },
+              docAttachmentId: attachment.id,
             }
           : item,
       ),
@@ -1564,7 +1571,17 @@ export function AssistantPage() {
   const changeDoc = (doc: GeneratedDocument) =>
     setMessages((current) =>
       current.map((message) =>
-        message.id === openDoc ? { ...message, doc } : message,
+        message.id === openDoc
+          ? {
+              ...message,
+              doc,
+              attachments: message.attachments?.map((attachment) =>
+                attachment.id === message.docAttachmentId
+                  ? { ...attachment, text: doc.body }
+                  : attachment,
+              ),
+            }
+          : message,
       ),
     );
   const query = slashQuery(question);
