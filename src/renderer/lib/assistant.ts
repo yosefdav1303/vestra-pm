@@ -30,6 +30,29 @@ function providerEndpoint(provider: ProviderSettings, apiKey: string): string {
   return `${base}/chat/completions`;
 }
 
+function openAiText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((item) => {
+      if (typeof item !== "object" || item === null) return "";
+      const part = item as { text?: unknown; content?: unknown };
+      if (typeof part.text === "string") return part.text;
+      if (typeof part.content === "string") return part.content;
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+function openAiFinishReason(data: unknown): string {
+  if (typeof data !== "object" || data === null) return "";
+  const choices = (data as { choices?: Array<{ finish_reason?: unknown }> })
+    .choices;
+  const reason = choices?.[0]?.finish_reason;
+  return typeof reason === "string" ? reason : "";
+}
+
 function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
   if (typeof data !== "object" || data === null) return "";
   const record = data as Record<string, unknown>;
@@ -56,9 +79,9 @@ function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
   }
 
   const choices = record.choices as
-    | Array<{ message?: { content?: string } }>
+    | Array<{ message?: { content?: unknown } }>
     | undefined;
-  return choices?.[0]?.message?.content ?? "";
+  return openAiText(choices?.[0]?.message?.content);
 }
 
 export type ChatTurn = { role: "user" | "assistant"; text: string };
@@ -99,7 +122,30 @@ export function askConnection(
 }
 
 /** Satu permintaan ke model: instruksi, isi, dan batas panjang jawaban. */
-export type AiTask = { system: string; user: string; maxTokens: number };
+export type AiTask = {
+  system: string;
+  user: string;
+  maxTokens: number;
+  jsonResponse?: boolean;
+};
+
+const REASONING_TOKEN_ALLOWANCE = 1024;
+
+function isReasoningRouter(provider: ProviderSettings): boolean {
+  const host = provider.url.toLowerCase();
+  return (
+    host.includes("brandkamu") ||
+    host.includes("sumorouter") ||
+    host.includes("larasrouter")
+  );
+}
+
+function useLowReasoning(provider: ProviderSettings): boolean {
+  return (
+    provider.model.toLowerCase().includes("deepseek") ||
+    isReasoningRouter(provider)
+  );
+}
 
 function chatTask(
   question: string,
@@ -246,6 +292,20 @@ export async function callProvider(
         },
       ],
     };
+    if (useLowReasoning(provider)) {
+      // Sumo/Laras Router mengaktifkan reasoning DeepSeek secara default.
+      // Tanpa batas rendah, model bisa menghabiskan seluruh output budget
+      // untuk reasoning_content sehingga content final kosong.
+      if (isReasoningRouter(provider)) {
+        body.max_completion_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
+      } else {
+        body.max_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
+      }
+      body.reasoning_effort = "low";
+      if (task?.jsonResponse) {
+        body.response_format = { type: "json_object" };
+      }
+    }
   }
 
   const response = await fetch(providerEndpoint(provider, apiKey), {
@@ -266,6 +326,11 @@ export async function callProvider(
 
   const answer = providerText(data, provider.kind);
   if (!answer) throw new Error(t("Provider returned no text."));
+  if (provider.kind === "openai" && openAiFinishReason(data) === "length") {
+    throw new Error(
+      t("Provider reached the output limit before finishing the answer."),
+    );
+  }
   return answer;
 }
 
