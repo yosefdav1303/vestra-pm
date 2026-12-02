@@ -674,13 +674,22 @@ export function CanvasPage() {
         update.before.w === update.after.w &&
         update.before.h === update.after.h &&
         update.before.color === update.after.color;
-      if (!firstText)
+      if (firstText) {
+        // Teks pertama tetap satu langkah dengan pembuatan item. Snapshot create
+        // ikut membawa teks itu agar redo tidak memulihkan item kosong.
+        undoRef.current = undoRef.current.map((entry, index) =>
+          index === undoRef.current.length - 1 && entry.type === "create"
+            ? { ...entry, item: { ...entry.item, text: update.after.text } }
+            : entry,
+        );
+      } else {
         pushUndo({
           type: "update",
           id: update.id,
           before: update.before,
           after: update.after,
         });
+      }
     } else {
       pushUndo({ type: "batch", updates });
     }
