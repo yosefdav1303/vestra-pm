@@ -259,6 +259,16 @@ describe("parseQuickAddTask", () => {
     expect(parsed.title).toBe("Test version 2.15 AM/PM formatting");
     expect(parsed.dueDate).toBeNull();
   });
+
+  it("does not mistake video call deadlines for playback offsets", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Join tomorrow at 9 am in the video call",
+      now,
+    );
+    expect(parsed.title).toBe("Join in the video call");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();

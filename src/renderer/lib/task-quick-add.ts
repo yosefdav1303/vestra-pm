@@ -85,7 +85,7 @@ export function parseQuickAddTask(
         following,
       );
     const playbackOffsetContext =
-      /^\s+(?:in|within)\s+(?:the\s+)?(?:recording|video|audio|playback|footage)\b/i.test(
+      /^\s+(?:in|within)\s+(?:the\s+)?(?:recording|playback|footage)\b/i.test(
         following,
       );
     const amPmLiteral = /^\s*\/\s*(?:pm|am)\b/i.test(following);
