@@ -723,11 +723,15 @@ export function CanvasPage() {
           centerY <= frame.y + heightOf(frame)
         );
       });
-    // Item yang sudah digroup dalam frame dibiarkan bersama frame-nya;
-    // memindahkannya keluar akan merusak grouping saat frame di-drag.
-    const movable = nodes.filter(
-      (item) => item.kind !== "frame" && !insideFrame(item),
-    );
+    // Layout campuran frame + kartu bebas belum aman: kartu bebas bisa
+    // menumpuk frame dan link yang melewati grup kehilangan konteksnya.
+    // Jangan ubah apa pun sampai layout grup sebagai satu unit tersedia.
+    const freeNodes = nodes.filter((item) => item.kind !== "frame");
+    if (freeNodes.some(insideFrame)) {
+      toast.message(t("Auto layout is not available for framed groups yet"));
+      return;
+    }
+    const movable = freeNodes;
     if (movable.length < 2) return;
     const known = new Set(movable.map((item) => item.id));
     const edges = connectors

@@ -1014,6 +1014,8 @@ export const ID: Record<string, string> = {
   Undo: "Urungkan",
   "Auto layout": "Rapikan otomatis",
   "Canvas layout tidied": "Layout canvas sudah dirapikan",
+  "Auto layout is not available for framed groups yet":
+    "Auto layout belum tersedia untuk grup dalam frame",
   page: "halaman",
   "Hide page panel": "Sembunyikan panel halaman",
   "Show page panel": "Tampilkan panel halaman",
