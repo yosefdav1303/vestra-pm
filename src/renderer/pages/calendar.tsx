@@ -37,6 +37,41 @@ type Entry =
   | { kind: "task"; key: string; tone: string; label: string; task: Task }
   | { kind: "sprint"; key: string; tone: string; label: string };
 
+function utcDay(date: Date): number {
+  return Math.floor(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) /
+      DAY_SECS /
+      1000,
+  );
+}
+
+function recurrenceOnDay(
+  recurrence: Task["recurrence"],
+  anchorUnix: number,
+  key: string,
+): boolean {
+  const target = new Date(`${key}T12:00:00`);
+  const anchor = new Date(anchorUnix * 1000);
+  const anchorDay = utcDay(anchor);
+  const targetDay = utcDay(target);
+  if (targetDay < anchorDay) return false;
+  if (recurrence === "daily") return true;
+  if (recurrence === "weekdays") {
+    const day = target.getDay();
+    return day >= 1 && day <= 5;
+  }
+  if (recurrence === "weekly") return (targetDay - anchorDay) % 7 === 0;
+  if (recurrence === "monthly") {
+    const last = new Date(
+      target.getFullYear(),
+      target.getMonth() + 1,
+      0,
+    ).getDate();
+    return target.getDate() === Math.min(anchor.getDate(), last);
+  }
+  return false;
+}
+
 const WEEKDAYS = [
   t("Mon"),
   t("Tue"),
@@ -106,16 +141,29 @@ export function CalendarPage() {
   );
 
   const byDay = useMemo(() => {
-    const map = new Map<string, Task[]>();
+    const map = new Map<string, Map<number, Task>>();
+    const put = (key: string, task: Task) => {
+      const list = map.get(key) ?? new Map<number, Task>();
+      list.set(task.id, task);
+      map.set(key, list);
+    };
     for (const task of live) {
       if (task.dueDate === null) continue;
-      const key = dayKey(task.dueDate);
-      const list = map.get(key);
-      if (list) list.push(task);
-      else map.set(key, [task]);
+      if (!task.recurrence) {
+        put(dayKey(task.dueDate), task);
+        continue;
+      }
+      // Recurrence diproyeksikan ke seluruh sel bulan yang tampil, sehingga
+      // occurrence berikutnya terlihat sebelum instance baru dibuat backend.
+      for (const cell of cells) {
+        if (recurrenceOnDay(task.recurrence, task.dueDate, cell.key))
+          put(cell.key, task);
+      }
     }
-    return map;
-  }, [live]);
+    return new Map(
+      [...map.entries()].map(([key, value]) => [key, [...value.values()]]),
+    );
+  }, [cells, live]);
 
   const sprintMarks = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -189,7 +237,7 @@ export function CalendarPage() {
                 : task.priority === "urgent" || task.priority === "high"
                   ? "a"
                   : "b",
-            label: task.title,
+            label: task.recurrence ? `↻ ${task.title}` : task.title,
             task,
           }),
         )

@@ -1425,4 +1425,49 @@ export const ID: Record<string, string> = {
   "Velocity, blocked aging, cycle time, and workload for this sprint.":
     "Velocity, umur blocked, cycle time, dan workload untuk sprint ini.",
   "Sprint intelligence": "Intelijen sprint",
+  "Undo archives the created task; it can be restored from Archive.":
+    "Undo mengarsipkan task yang dibuat; task bisa direstore dari Archive.",
+  Accept: "Setujui",
+  Dismissed: "Diabaikan",
+  Undone: "Di-undo",
+  Applied: "Diterapkan",
+  "Approval required": "Approval diperlukan",
+  "Assistant action undone": "Aksi Assistant di-undo",
+  "Task created": "Task dibuat",
+  "Created by Assistant after approval.":
+    "Dibuat oleh Assistant setelah approval.",
+  "Create task in workspace": "Membuat task di workspace",
+  "Create undo checkpoint": "Membuat checkpoint undo",
+  "Approval received": "Approval diterima",
+  "I can create this task after your approval. Nothing has been written yet.":
+    "Saya bisa membuat task ini setelah approval kamu. Belum ada data yang ditulis.",
+  "Wait for approval before writing data":
+    "Menunggu approval sebelum menulis data",
+  "Parse task details": "Mem-parse detail task",
+  "Understand the workspace change request":
+    "Memahami permintaan perubahan workspace",
+  "Add a date or time for the reminder.":
+    "Tambahkan tanggal atau jam untuk pengingat.",
+  "Queue is empty. Failed captures are stored here before retry.":
+    "Antrean kosong. Capture yang gagal disimpan di sini sebelum retry.",
+  "Sync queue": "Sinkron antrean",
+  "Offline queue": "Antrean offline",
+  "No tasks due today.": "Tidak ada task jatuh tempo hari ini.",
+  "Open today": "Buka today",
+  "Today glance": "Sekilas hari ini",
+  "Some captures are still queued.": "Sebagian capture masih antre.",
+  "Capture queue synced": "Antrean capture tersinkron",
+  "Capture queued for retry.": "Capture diantrekan untuk retry.",
+  "Capture saved": "Capture tersimpan",
+  "Ctrl+Enter saves instantly": "Ctrl+Enter menyimpan langsung",
+  "Save capture": "Simpan capture",
+  "Parse preview": "Preview parse",
+  "Tomorrow 09:00 follow up invoice, high priority, repeat weekly…":
+    "Besok 09:00 follow up invoice, prioritas tinggi, repeat weekly…",
+  Note: "Note",
+  "Capture type": "Tipe capture",
+  "Local draft safe": "Draft lokal aman",
+  "{0} queued": "{0} antre",
+  "Capture first; Vestra parses dates, priority, and recurrence before saving.":
+    "Capture dulu; Vestra mem-parse tanggal, prioritas, dan recurrence sebelum menyimpan.",
 };

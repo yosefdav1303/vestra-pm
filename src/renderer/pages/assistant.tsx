@@ -28,6 +28,12 @@ import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
 import {
+  useArchiveTask,
+  useCreateTask,
+  useSetTaskRecurrence,
+  useUpdateTask,
+} from "@/renderer/hooks/use-tasks";
+import {
   askConnection,
   buildChatHistory,
   buildContext,
@@ -76,6 +82,10 @@ import {
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
+import {
+  parseQuickAddTask,
+  type QuickAddTask,
+} from "@/renderer/lib/task-quick-add";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -90,6 +100,8 @@ type Message = {
   diagram?: Diagram;
   /** Model, token, dan lama jawab, bila penyedia melaporkannya. */
   meta?: AiAnswerMeta;
+  /** Perubahan workspace yang harus disetujui user sebelum dieksekusi. */
+  action?: WorkspaceAction;
 };
 type Chat = {
   id: number;
@@ -100,6 +112,15 @@ type Chat = {
 };
 type ScopeKey = "work" | "note" | "file";
 type PlanStep = { label: string; state: "pending" | "active" | "done" };
+type WorkspaceAction = {
+  kind: "create_task";
+  title: string;
+  priority: string;
+  dueDate: number | null;
+  recurrence: QuickAddTask["recurrence"];
+  state: "pending" | "applied" | "dismissed" | "undone";
+  taskId?: number;
+};
 
 const CHATS_KEY = "vestra-assistant-chats";
 const ARCHIVE_KEY = "vestra-assistant-archived-chats";
@@ -142,6 +163,14 @@ const suggestions = [
   t("Summarize the latest research note"),
   t("Which files relate to this sprint?"),
 ];
+
+function operatorTaskInput(input: string): string | null {
+  const match = input.match(
+    /^(?:\/task\s+|(?:buat|buatkan|tambah|tambahkan|create|add)\s+(?:task|tugas)\s+)(.+)$/i,
+  );
+  const value = match?.[1]?.trim() ?? "";
+  return value.length > 0 ? value : null;
+}
 
 const CHATS_EVENT = "vestra-chats";
 
@@ -286,11 +315,14 @@ export function AssistantPage() {
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
   const createNote = useCreateNote();
+  const createTask = useCreateTask();
+  const updateTask = useUpdateTask();
+  const setTaskRecurrence = useSetTaskRecurrence();
+  const archiveTask = useArchiveTask();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [chats, setChats] = useState<Chat[]>(readChats);
-  const [archivedChats, setArchivedChats] =
-    useState<Chat[]>(readArchivedChats);
+  const [archivedChats, setArchivedChats] = useState<Chat[]>(readArchivedChats);
   const [chatId, setChatId] = useState<number>(() => savedActiveChat().id);
   const [messages, setMessages] = useState<Message[]>(
     () => savedActiveChat().messages,
@@ -312,7 +344,9 @@ export function AssistantPage() {
       if (!live) return;
       setChats(snapshot.chats);
       setArchivedChats(snapshot.archived);
-      const active = snapshot.chats.find((chat) => chat.id === snapshot.activeId);
+      const active = snapshot.chats.find(
+        (chat) => chat.id === snapshot.activeId,
+      );
       if (active) {
         setChatId(active.id);
         setMessages(active.messages);
@@ -497,6 +531,37 @@ export function AssistantPage() {
     };
 
     try {
+      const operatorInput = operatorTaskInput(trimmed);
+      if (operatorInput) {
+        setPlan([
+          {
+            label: t("Understand the workspace change request"),
+            state: "done",
+          },
+          { label: t("Parse task details"), state: "done" },
+          {
+            label: t("Wait for approval before writing data"),
+            state: "active",
+          },
+        ]);
+        const parsed = parseQuickAddTask(operatorInput);
+        deliver({
+          role: "assistant",
+          text: t(
+            "I can create this task after your approval. Nothing has been written yet.",
+          ),
+          action: {
+            kind: "create_task",
+            title: parsed.title || operatorInput,
+            priority: parsed.priority,
+            dueDate: parsed.dueDate,
+            recurrence: parsed.recurrence,
+            state: "pending",
+          },
+        });
+        return;
+      }
+
       const detected = detectSkill(trimmed);
       const skill = detected
         ? SKILLS.find((item) => item.id === detected.skill)
@@ -537,7 +602,12 @@ export function AssistantPage() {
         setPlan(
           labels.map((label, index) => ({
             label,
-            state: done || index < active ? "done" : index === active ? "active" : "pending",
+            state:
+              done || index < active
+                ? "done"
+                : index === active
+                  ? "active"
+                  : "pending",
           })),
         );
       paintPlan(1);
@@ -722,6 +792,78 @@ export function AssistantPage() {
       parentId: null,
     });
     navigate(`/notes?note=${created.id}`);
+  };
+
+  const updateAction = (messageId: number, action: WorkspaceAction) =>
+    setMessages((current) =>
+      current.map((item) =>
+        item.id === messageId ? { ...item, action } : item,
+      ),
+    );
+
+  const applyAction = async (message: Message) => {
+    const action = message.action;
+    if (action?.state !== "pending") return;
+    setPlan([
+      { label: t("Approval received"), state: "done" },
+      { label: t("Create undo checkpoint"), state: "done" },
+      { label: t("Create task in workspace"), state: "active" },
+    ]);
+    const created = await createTask.mutateAsync({
+      title: action.title,
+      description: t("Created by Assistant after approval."),
+      priority: action.priority,
+      projectId: null,
+      sprintId: null,
+    });
+    if (action.dueDate !== null) {
+      await updateTask.mutateAsync({
+        id: created.id,
+        input: {
+          title: created.title,
+          description: created.description,
+          priority: created.priority,
+          owner: created.owner,
+          estimate: created.estimate,
+          requirement: created.requirement,
+          projectId: created.projectId,
+          sprintId: created.sprintId,
+          dueDate: action.dueDate,
+          startDate: null,
+        },
+      });
+    }
+    if (action.recurrence) {
+      await setTaskRecurrence.mutateAsync({
+        id: created.id,
+        recurrence: action.recurrence,
+      });
+    }
+    updateAction(message.id, {
+      ...action,
+      state: "applied",
+      taskId: created.id,
+    });
+    setPlan([
+      { label: t("Approval received"), state: "done" },
+      { label: t("Create undo checkpoint"), state: "done" },
+      { label: t("Create task in workspace"), state: "done" },
+    ]);
+    toast.success(t("Task created"));
+  };
+
+  const dismissAction = (message: Message) => {
+    const action = message.action;
+    if (action?.state !== "pending") return;
+    updateAction(message.id, { ...action, state: "dismissed" });
+  };
+
+  const undoAction = async (message: Message) => {
+    const action = message.action;
+    if (action?.state !== "applied" || !action.taskId) return;
+    await archiveTask.mutateAsync(action.taskId);
+    updateAction(message.id, { ...action, state: "undone" });
+    toast.success(t("Assistant action undone"));
   };
 
   const today = dayStart();
@@ -919,6 +1061,90 @@ export function AssistantPage() {
                     ) : (
                       <AssistantMarkdown text={message.text} />
                     )}
+                    {message.action ? (
+                      <div className="asst-action">
+                        <div className="row" style={{ alignItems: "center" }}>
+                          <span
+                            className={cn(
+                              "chip sq",
+                              message.action.state === "pending" ? "a" : "g",
+                            )}
+                          >
+                            {message.action.state === "pending"
+                              ? t("Approval required")
+                              : message.action.state === "applied"
+                                ? t("Applied")
+                                : message.action.state === "undone"
+                                  ? t("Undone")
+                                  : t("Dismissed")}
+                          </span>
+                          <b>{t("Create task")}</b>
+                        </div>
+                        <div className="asst-action-title">
+                          {message.action.title}
+                        </div>
+                        <div
+                          className="row"
+                          style={{ flexWrap: "wrap", gap: 5 }}
+                        >
+                          <span className="chip sq">
+                            {message.action.priority}
+                          </span>
+                          {message.action.dueDate !== null ? (
+                            <span className="chip sq a">
+                              {new Date(
+                                message.action.dueDate * 1000,
+                              ).toLocaleString()}
+                            </span>
+                          ) : null}
+                          {message.action.recurrence ? (
+                            <span className="chip sq g">
+                              {t("Repeats {0}", message.action.recurrence)}
+                            </span>
+                          ) : null}
+                        </div>
+                        {message.action.state === "pending" ? (
+                          <div className="row">
+                            <button
+                              type="button"
+                              className="btn sm p"
+                              disabled={
+                                createTask.isPending ||
+                                updateTask.isPending ||
+                                setTaskRecurrence.isPending
+                              }
+                              onClick={() => void applyAction(message)}
+                            >
+                              <Check />
+                              {t("Accept")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn sm"
+                              onClick={() => dismissAction(message)}
+                            >
+                              {t("Dismiss")}
+                            </button>
+                          </div>
+                        ) : message.action.state === "applied" ? (
+                          <div className="row">
+                            <button
+                              type="button"
+                              className="btn sm"
+                              disabled={archiveTask.isPending}
+                              onClick={() => void undoAction(message)}
+                            >
+                              {t("Undo")}
+                            </button>
+                            <span className="note">
+                              {t(
+                                "Undo archives the created task; it can be restored from Archive.",
+                              )}
+                            </span>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     {message.webSources?.length ? (
                       <div className="row asst-links">
                         {message.webSources.map((result, index) => (
@@ -1159,7 +1385,9 @@ export function AssistantPage() {
         <div className="col" style={{ gap: 7, margin: "10px 0 18px" }}>
           {plan.length === 0 ? (
             <p className="note">
-              {t("Ask something and the assistant's working plan appears here.")}
+              {t(
+                "Ask something and the assistant's working plan appears here.",
+              )}
             </p>
           ) : (
             plan.map((step) => (
