@@ -443,6 +443,7 @@ export const ID: Record<string, string> = {
   "Reminder saved, also shown in the Notch":
     "Pengingat disimpan, tampil juga di Notch",
   Tomorrow: "Besok",
+  Upcoming: "Mendatang",
   "Select all": "Tandai semua",
   Activity: "Aktivitas",
   "Loading inbox…": "Memuat inbox…",

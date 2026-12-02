@@ -320,6 +320,12 @@ export function TodayPage() {
         (item.at >= start * 1000 && item.at < (start + DAY_SECS) * 1000),
     )
     .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  const upcomingReminders = reminders
+    .filter(
+      (item) => item.at !== undefined && item.at >= (start + DAY_SECS) * 1000,
+    )
+    .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity))
+    .slice(0, 8);
   const addReminder = (event: FormEvent) => {
     event.preventDefault();
     const text = reminderText.trim();
@@ -597,6 +603,38 @@ export function TodayPage() {
               <Bell className="mut" />
               {item.at !== undefined ? (
                 <b className="cal-rem-time">{hhmm(item.at / 1000)}</b>
+              ) : null}
+              <span className="trunc grow">{item.text}</span>
+              <button
+                type="button"
+                className="ib"
+                aria-label={t("Delete reminder {0}", item.text)}
+                onClick={() =>
+                  saveReminders((list) =>
+                    list.filter((entry) => entry.id !== item.id),
+                  )
+                }
+              >
+                <Trash2 />
+              </button>
+            </div>
+          ))}
+          {upcomingReminders.length > 0 ? (
+            <div className="eyebrow" style={{ marginTop: 6 }}>
+              {t("Upcoming")}
+            </div>
+          ) : null}
+          {upcomingReminders.map((item) => (
+            <div key={item.id} className="card row cal-item">
+              <Bell className="mut" />
+              {item.at !== undefined ? (
+                <b className="cal-rem-time">
+                  {new Date(item.at).toLocaleDateString(dateLocale(), {
+                    day: "numeric",
+                    month: "short",
+                  })}{" "}
+                  {hhmm(item.at / 1000)}
+                </b>
               ) : null}
               <span className="trunc grow">{item.text}</span>
               <button
