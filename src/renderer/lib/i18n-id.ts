@@ -1497,4 +1497,6 @@ export const ID: Record<string, string> = {
   "Schedule task": "Jadwalkan task",
   "Undo restores the prior workspace state where possible.":
     "Undo mengembalikan kondisi workspace sebelumnya sebisa mungkin.",
+  "I could not find one unambiguous active parent task matching {0}. Use a more specific name or #ID.":
+    "Aku tidak menemukan satu task induk aktif yang tidak ambigu untuk {0}. Gunakan nama lebih spesifik atau #ID.",
 };

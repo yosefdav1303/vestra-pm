@@ -223,17 +223,28 @@ function taskSnapshotOf(task: Task): UpdateTaskInput {
 function findWorkspaceTask(
   tasks: Task[] | undefined,
   fragment: string,
+  allowSubtasks = true,
 ): Task | null {
   const needle = fragment.trim().toLowerCase();
   if (!needle || !tasks) return null;
   const candidates = tasks.filter(
-    (task) => task.status !== "cancelled" && task.status !== "done",
+    (task) =>
+      task.status !== "cancelled" &&
+      task.status !== "done" &&
+      (allowSubtasks || task.parentId === null),
   );
-  return (
-    candidates.find((task) => task.title.toLowerCase() === needle) ??
-    candidates.find((task) => task.title.toLowerCase().includes(needle)) ??
-    null
+  const numeric = needle.match(/^#?(\d+)$/);
+  if (numeric)
+    return candidates.find((task) => task.id === Number(numeric[1])) ?? null;
+  const exact = candidates.filter(
+    (task) => task.title.toLowerCase() === needle,
   );
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const partial = candidates.filter((task) =>
+    task.title.toLowerCase().includes(needle),
+  );
+  return partial.length === 1 ? partial[0] : null;
 }
 
 const CHATS_EVENT = "vestra-chats";
@@ -599,7 +610,11 @@ export function AssistantPage() {
     try {
       const splitRequest = operatorSplitInput(trimmed);
       if (splitRequest) {
-        const parent = findWorkspaceTask(tasks.data, splitRequest.parent);
+        const parent = findWorkspaceTask(
+          tasks.data,
+          splitRequest.parent,
+          false,
+        );
         if (!parent) {
           deliver({
             role: "assistant",
@@ -1019,9 +1034,12 @@ export function AssistantPage() {
     } else if (action.kind === "schedule_task") {
       if (!action.taskId || !action.taskSnapshot || action.nextDueDate == null)
         throw new Error(t("The schedule request is incomplete."));
+      const refreshed = await tasks.refetch();
+      const latest = refreshed.data?.find((task) => task.id === action.taskId);
+      if (!latest) throw new Error(t("The schedule request is incomplete."));
       await updateTask.mutateAsync({
         id: action.taskId,
-        input: { ...action.taskSnapshot, dueDate: action.nextDueDate },
+        input: { ...taskSnapshotOf(latest), dueDate: action.nextDueDate },
       });
       updateAction(ownerChatId, message.id, { ...action, state: "applied" });
     } else {
@@ -1087,9 +1105,16 @@ export function AssistantPage() {
         await archiveTask.mutateAsync(childId);
     } else if (action.kind === "schedule_task") {
       if (!action.taskId || !action.taskSnapshot) return;
+      const refreshed = await tasks.refetch();
+      const latest = refreshed.data?.find((task) => task.id === action.taskId);
+      if (!latest) return;
       await updateTask.mutateAsync({
         id: action.taskId,
-        input: action.taskSnapshot,
+        input: {
+          ...taskSnapshotOf(latest),
+          dueDate: action.taskSnapshot.dueDate,
+          startDate: action.taskSnapshot.startDate,
+        },
       });
     } else {
       if (!action.taskId) return;
