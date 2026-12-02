@@ -84,12 +84,19 @@ export function parseQuickAddTask(
       /^\s+(?:[A-Za-z0-9][\w'.-]*\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|drive|dr)\b/i.test(
         following,
       );
+    const playbackOffsetContext =
+      /^\s+(?:in|within)\s+(?:the\s+)?(?:recording|video|audio|playback|footage)\b/i.test(
+        following,
+      );
+    const amPmLiteral = /^\s*\/\s*(?:pm|am)\b/i.test(following);
     if (
       afterVersionDot ||
       beforeVersionDot ||
       (versionContext && match[0].includes(".") && !markerText) ||
       timestampContext ||
       currencyAmount ||
+      playbackOffsetContext ||
+      amPmLiteral ||
       (sectionContext && minuteText && !markerText && !prefix) ||
       (prefix && !minuteText && !markerText && streetContext) ||
       !(minuteText || prefix || markerText) ||

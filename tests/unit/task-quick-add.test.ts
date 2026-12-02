@@ -243,6 +243,22 @@ describe("parseQuickAddTask", () => {
     expect(due.getHours()).toBe(15);
     expect(due.getMinutes()).toBe(30);
   });
+
+  it("does not treat playback offsets as deadlines", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Review episode at 12:30 in the recording tomorrow at 9",
+      now,
+    );
+    expect(parsed.title).toBe("Review episode at 12:30 in the recording");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
+  });
+
+  it("does not treat AM/PM terminology as a time marker", () => {
+    const parsed = parseQuickAddTask("Test version 2.15 AM/PM formatting");
+    expect(parsed.title).toBe("Test version 2.15 AM/PM formatting");
+    expect(parsed.dueDate).toBeNull();
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();
