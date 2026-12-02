@@ -5093,8 +5093,8 @@ html.win-frameless.win-max #root {
   .ui-nav-links {
     display: flex;
     min-width: 0;
-    margin-left: auto;
-    margin-right: 46px;
+    flex: 1;
+    justify-content: center;
     gap: 12px;
     color: #666b75;
     font-size: 11.5px;
