@@ -45,6 +45,14 @@ function openAiText(content: unknown): string {
     .join("\n");
 }
 
+function openAiFinishReason(data: unknown): string {
+  if (typeof data !== "object" || data === null) return "";
+  const choices = (data as { choices?: Array<{ finish_reason?: unknown }> })
+    .choices;
+  const reason = choices?.[0]?.finish_reason;
+  return typeof reason === "string" ? reason : "";
+}
+
 function providerText(data: unknown, kind: ProviderSettings["kind"]): string {
   if (typeof data !== "object" || data === null) return "";
   const record = data as Record<string, unknown>;
@@ -121,14 +129,21 @@ export type AiTask = {
   jsonResponse?: boolean;
 };
 
-function useLowReasoning(provider: ProviderSettings): boolean {
-  const model = provider.model.toLowerCase();
+const REASONING_TOKEN_ALLOWANCE = 1024;
+
+function isReasoningRouter(provider: ProviderSettings): boolean {
   const host = provider.url.toLowerCase();
   return (
-    model.includes("deepseek") ||
     host.includes("brandkamu") ||
     host.includes("sumorouter") ||
     host.includes("larasrouter")
+  );
+}
+
+function useLowReasoning(provider: ProviderSettings): boolean {
+  return (
+    provider.model.toLowerCase().includes("deepseek") ||
+    isReasoningRouter(provider)
   );
 }
 
@@ -281,7 +296,11 @@ export async function callProvider(
       // Sumo/Laras Router mengaktifkan reasoning DeepSeek secara default.
       // Tanpa batas rendah, model bisa menghabiskan seluruh output budget
       // untuk reasoning_content sehingga content final kosong.
-      body.max_completion_tokens = maxTokens;
+      if (isReasoningRouter(provider)) {
+        body.max_completion_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
+      } else {
+        body.max_tokens = maxTokens + REASONING_TOKEN_ALLOWANCE;
+      }
       body.reasoning_effort = "low";
       if (task?.jsonResponse) {
         body.response_format = { type: "json_object" };
@@ -307,6 +326,11 @@ export async function callProvider(
 
   const answer = providerText(data, provider.kind);
   if (!answer) throw new Error(t("Provider returned no text."));
+  if (provider.kind === "openai" && openAiFinishReason(data) === "length") {
+    throw new Error(
+      t("Provider reached the output limit before finishing the answer."),
+    );
+  }
   return answer;
 }
 

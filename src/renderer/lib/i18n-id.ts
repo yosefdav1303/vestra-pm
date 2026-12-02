@@ -735,6 +735,8 @@ export const ID: Record<string, string> = {
     "Konfigurasikan provider dan API key di Settings dulu.",
   "Provider returned HTTP {0}": "Provider mengembalikan HTTP {0}",
   "Provider returned no text.": "Provider tidak mengembalikan teks.",
+  "Provider reached the output limit before finishing the answer.":
+    "Provider mencapai batas output sebelum menyelesaikan jawaban.",
   "{0} exceeds the 50 MB limit and was not imported.":
     "{0} melebihi batas 50 MB dan tidak diimpor.",
   "Focus {0}": "Fokus {0}",

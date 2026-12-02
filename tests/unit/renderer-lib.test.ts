@@ -177,6 +177,18 @@ describe("assistant grounding", () => {
       [],
       { system: "system", user: "user", maxTokens: 3200, jsonResponse: true },
     );
+    await callProvider(
+      {
+        kind: "openai",
+        name: "DeepSeek",
+        model: "deepseek-flash",
+        url: "https://api.deepseek.com/v1",
+      },
+      "key",
+      "buat diagram",
+      [],
+      { system: "system", user: "user", maxTokens: 3200, jsonResponse: true },
+    );
     vi.unstubAllGlobals();
 
     expect(answer).toBe('{"title":"RTGS"}');
@@ -185,9 +197,18 @@ describe("assistant grounding", () => {
     >;
     const init = calls[0][1];
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-    expect(body.max_completion_tokens).toBe(3200);
+    expect(body.max_completion_tokens).toBe(4224);
+    expect(body.max_tokens).toBeUndefined();
     expect(body.reasoning_effort).toBe("low");
     expect(body.response_format).toEqual({ type: "json_object" });
+
+    const nativeBody = JSON.parse(String(calls[1][1].body)) as Record<
+      string,
+      unknown
+    >;
+    expect(nativeBody.max_tokens).toBe(4224);
+    expect(nativeBody.max_completion_tokens).toBeUndefined();
+    expect(nativeBody.reasoning_effort).toBe("low");
   });
 });
 
