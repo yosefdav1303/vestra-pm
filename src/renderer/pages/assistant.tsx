@@ -391,7 +391,8 @@ function withLocalAttachmentNotice(
   return [parts.join(". "), answer].filter(Boolean).join("\n\n");
 }
 
-function localFilePath(text: string) {
+function localFilePath(input: string) {
+  const text = input.trim().replace(/^\/[a-z0-9-]+\s+/i, "");
   const ext = "pdf|docx|txt|md|markdown|csv|json|log|xml|html|htm";
   const match =
     text.match(new RegExp(`(file://[^\\n]+?\\.(?:${ext}))(?:\\s|$)`, "i")) ??
