@@ -144,6 +144,10 @@ export function CapturePage() {
   const save = async () => {
     const source = text.trim();
     if (!source || busy) return;
+    // Draft teks yang sedang dikirim tidak boleh muncul lagi kalau user
+    // berpindah halaman sebelum save selesai. Input baru selama save tetap
+    // ditulis ulang ke draft oleh effect di bawah.
+    localStorage.removeItem(DRAFT_KEY);
     setBusy(true);
     try {
       await saveOne(mode, source);
