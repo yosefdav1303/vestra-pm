@@ -114,6 +114,16 @@ describe("parseQuickAddTask", () => {
     expect(parsed.title).toBe("Send report");
     expect(parsed.dueDate).not.toBeNull();
   });
+
+  it("does not treat recording timestamps as deadlines", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Review footage from timestamp 1:30 tomorrow at 9",
+      now,
+    );
+    expect(parsed.title).toBe("Review footage from timestamp 1:30");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();

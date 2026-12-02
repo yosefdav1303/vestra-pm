@@ -71,11 +71,20 @@ export function parseQuickAddTask(
     const contextBefore = title
       .slice(Math.max(0, match.index - 24), match.index)
       .toLowerCase();
-    const versionContext = /\b(version|versi|v)\s*$/.test(contextBefore);
+    const versionContext =
+      /\b(version|versi|v|timestamp|time stamp|chapter)\s*$/.test(
+        contextBefore,
+      );
+    const following = title.slice(match.index + match[0].length);
+    const streetContext =
+      /^\s+(?:[\w'.-]+\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|drive|dr)\b/i.test(
+        following,
+      );
     if (
       afterVersionDot ||
       beforeVersionDot ||
       versionContext ||
+      (prefix && !minuteText && !markerText && streetContext) ||
       !(minuteText || prefix || markerText)
     )
       continue;
@@ -84,7 +93,7 @@ export function parseQuickAddTask(
     const score =
       (markerText ? 100 : 0) +
       (match[0].includes(":") ? 60 : 0) +
-      (prefix ? 30 : 0) +
+      (prefix ? 90 : 0) +
       (minuteText ? 20 : 0);
     if (score > timeScore) {
       timeMatch = match;
