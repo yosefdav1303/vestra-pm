@@ -114,6 +114,7 @@ export function parseQuickAddTask(
   const timePattern =
     /\b(?:(at|jam)\s+)?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*(am|pm|pagi|sore|malam)?\b/gi;
   let timeMatch: RegExpExecArray | null = null;
+  let timeScore = -1;
   for (const match of title.matchAll(timePattern)) {
     const [, prefix, , minuteText, markerText] = match;
     const before = match.index > 0 ? title[match.index - 1] : "";
@@ -127,13 +128,30 @@ export function parseQuickAddTask(
       /^\d/.test(title.slice(match.index + match[0].length + 1));
     const beforeVersionDot =
       before === "." && /\d/.test(title[match.index - 2] ?? "");
+    const contextBefore = title
+      .slice(Math.max(0, match.index - 24), match.index)
+      .toLowerCase();
+    const versionContext = /\b(version|versi|v)\s*$/.test(contextBefore);
     if (
-      !afterVersionDot &&
-      !beforeVersionDot &&
-      (minuteText || prefix || markerText)
-    ) {
+      afterVersionDot ||
+      beforeVersionDot ||
+      versionContext ||
+      !(minuteText || prefix || markerText)
+    )
+      continue;
+
+    // Jangan berhenti di kandidat pertama: "2.15" dalam nomor versi bisa
+    // tampak seperti jam, sedangkan "at 3pm" kemudian adalah waktu yang
+    // jauh lebih eksplisit. Prefix at/jam dan marker pm/am memberi skor
+    // terbesar; angka dotted tanpa konteks tetap kandidat, tetapi lemah.
+    const score =
+      (prefix ? 100 : 0) +
+      (markerText ? 50 : 0) +
+      (match[0].includes(":") ? 30 : 0) +
+      (minuteText ? 10 : 0);
+    if (score > timeScore) {
       timeMatch = match;
-      break;
+      timeScore = score;
     }
   }
   if (timeMatch) {
@@ -160,16 +178,19 @@ export function parseQuickAddTask(
       // Hapus tepat occurrence yang dipilih. String.replace biasa menghapus
       // kemunculan pertama, sehingga "2.15" di akhir bisa salah memotong
       // versi "2.15.0" di awal kalimat.
-      title = `${title.slice(0, timeMatch.index)} ${title.slice(
-        timeMatch.index + timeMatch[0].length,
-      )}`
+      let removeEnd = timeMatch.index + timeMatch[0].length;
+      // Titik yang langsung menempel setelah jam adalah punctuation kalimat,
+      // jadi ikut dibuang bersama teks waktu.
+      if (title[removeEnd] === "." && !/\d/.test(title[removeEnd + 1] ?? ""))
+        removeEnd += 1;
+      title = `${title.slice(0, timeMatch.index)} ${title.slice(removeEnd)}`
         .replace(/\s+/g, " ")
         .trim();
     }
   }
 
   return {
-    title: title.replace(/^[\s:;,.-]+|[\s:;,.-]+$/g, ""),
+    title: title.replace(/^[\s:;-]+|[\s:;-]+$/g, ""),
     dueDate,
     priority,
     recurrence,

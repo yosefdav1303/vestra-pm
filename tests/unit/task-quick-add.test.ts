@@ -69,6 +69,27 @@ describe("parseQuickAddTask", () => {
     expect(due.getHours()).toBe(2);
     expect(due.getMinutes()).toBe(15);
   });
+
+  it("prefers an explicit later time over a dotted version number", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Deploy version 2.15. tomorrow at 3pm",
+      now,
+    );
+    expect(parsed.title).toBe("Deploy version 2.15.");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(15);
+  });
+
+  it("does not parse a dotted number next to version wording as a time", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Deploy version 2.15. tomorrow", now);
+    expect(parsed.title).toBe("Deploy version 2.15.");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(12);
+  });
+  it("preserves leading periods in plain technical titles", () => {
+    expect(parseQuickAddTask(".NET upgrade").title).toBe(".NET upgrade");
+    expect(parseQuickAddTask(".env").title).toBe(".env");
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();
