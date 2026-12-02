@@ -2076,6 +2076,7 @@ export function AssistantPage() {
                   return;
                 }
                 if (!isDesktop()) return;
+                if (event.clipboardData.getData("text/plain")) return;
                 void readClipboardImage().then((bytes) => {
                   if (!bytes?.length) return;
                   event.preventDefault();
