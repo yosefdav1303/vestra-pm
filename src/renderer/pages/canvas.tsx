@@ -2086,174 +2086,218 @@ export function CanvasPage() {
             ),
           )}
 
-          {nodes.map((item) => {
-            const pos = posOf(item);
-            const size = sizeOffsets[item.id] ?? { w: item.w, h: item.h };
-            const isSelected = selectedId === item.id;
-            const isLinkSource = linkFromId === item.id;
-            const isEditing = editingId === item.id;
-            const linkedTask =
-              item.kind === "task"
-                ? taskById.get(Number(item.text))
-                : undefined;
-            return (
-              // biome-ignore lint/a11y/noStaticElementInteractions: drag item canvas berbasis pointer events, pola yang sama dengan scrum.tsx
-              <div
-                key={item.id}
-                data-canvas-item={item.id}
-                className={cn(
-                  "absolute flex flex-col",
-                  item.kind === "stroke" && "pointer-events-none",
-                  item.kind === "sticky" &&
-                    cn("cv-sticky", hueOf(item.color), modelOf(item)),
-                  item.kind === "frame" &&
-                    cn("card pad cv-frame", hueOf(item.color), modelOf(item)),
-                  item.kind === "text" && "cv-text",
-                  item.kind === "task" && "card cv-task",
-                  isSelected && "cv-sel",
-                  isLinkSource && "ring-2 ring-amber-300",
-                  tool === "select" &&
-                    !isEditing &&
-                    "cursor-grab active:cursor-grabbing",
-                )}
-                style={{
-                  left: pos.x,
-                  top: pos.y,
-                  width: size.w,
-                  // Tinggi hasil resize jadi batas bawah; isi yang lebih
-                  // panjang tetap menambah tinggi, tidak terpotong.
-                  minHeight: Math.max(
-                    size.h,
-                    item.kind === "frame"
-                      ? 110
-                      : item.kind === "task" ||
-                          item.kind === "text" ||
-                          item.kind === "shape" ||
-                          item.kind === "component"
-                        ? 0
-                        : 84,
-                  ),
-                  // Teks membesar mengikuti lebarnya (260 = lebar awal).
-                  fontSize:
-                    item.kind === "text"
-                      ? Math.round(22 * (size.w / 260))
-                      : undefined,
-                  color:
-                    item.kind === "text"
-                      ? hueOf(item.color) === "zinc"
-                        ? "var(--fg)"
-                        : (STROKE_HEX[hueOf(item.color)] ?? "var(--fg)")
-                      : undefined,
-                  height:
-                    item.kind === "stroke"
-                      ? item.h
-                      : item.kind === "shape" || item.kind === "component"
-                        ? size.h
+          {[...nodes]
+            .sort((a, b) => {
+              const shell = (item: CanvasItem) => {
+                const payload =
+                  item.kind === "component"
+                    ? parseCanvasUi(item.text ?? "")
+                    : null;
+                return payload && ["browser", "phone"].includes(payload.kind)
+                  ? 0
+                  : 1;
+              };
+              return shell(a) - shell(b);
+            })
+            .map((item) => {
+              const pos = posOf(item);
+              const size = sizeOffsets[item.id] ?? { w: item.w, h: item.h };
+              const isSelected = selectedId === item.id;
+              const isLinkSource = linkFromId === item.id;
+              const isEditing = editingId === item.id;
+              const linkedTask =
+                item.kind === "task"
+                  ? taskById.get(Number(item.text))
+                  : undefined;
+              return (
+                // biome-ignore lint/a11y/noStaticElementInteractions: drag item canvas berbasis pointer events, pola yang sama dengan scrum.tsx
+                <div
+                  key={item.id}
+                  data-canvas-item={item.id}
+                  className={cn(
+                    "absolute flex flex-col",
+                    item.kind === "stroke" && "pointer-events-none",
+                    item.kind === "sticky" &&
+                      cn("cv-sticky", hueOf(item.color), modelOf(item)),
+                    item.kind === "frame" &&
+                      cn("card pad cv-frame", hueOf(item.color), modelOf(item)),
+                    item.kind === "text" && "cv-text",
+                    item.kind === "task" && "card cv-task",
+                    isSelected && "cv-sel",
+                    isLinkSource && "ring-2 ring-amber-300",
+                    tool === "select" &&
+                      !isEditing &&
+                      "cursor-grab active:cursor-grabbing",
+                  )}
+                  style={{
+                    left: pos.x,
+                    top: pos.y,
+                    width: size.w,
+                    // Tinggi hasil resize jadi batas bawah; isi yang lebih
+                    // panjang tetap menambah tinggi, tidak terpotong.
+                    minHeight: Math.max(
+                      size.h,
+                      item.kind === "frame"
+                        ? 110
+                        : item.kind === "task" ||
+                            item.kind === "text" ||
+                            item.kind === "shape" ||
+                            item.kind === "component"
+                          ? 0
+                          : 84,
+                    ),
+                    // Teks membesar mengikuti lebarnya (260 = lebar awal).
+                    fontSize:
+                      item.kind === "text"
+                        ? Math.round(22 * (size.w / 260))
                         : undefined,
-                }}
-                onPointerDown={(event) => onItemPointerDown(event, item)}
-                onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onDoubleClick={(event) => {
-                  event.stopPropagation();
-                  // Klik dua kali di dalam editor memilih kata, bukan mulai ulang.
-                  if (isEditing) return;
-                  startEditing(item);
-                }}
-              >
-                {item.kind === "stroke" ? (
-                  (() => {
-                    let points: Array<[number, number]> = [];
-                    try {
-                      points = JSON.parse(item.text);
-                    } catch {
-                      points = [];
-                    }
-                    const hex =
-                      STROKE_HEX[hueOf(item.color)] ?? STROKE_HEX.amber;
-                    return (
-                      <svg
-                        className="h-full w-full overflow-visible"
-                        role="img"
-                        aria-label={t("Pen stroke")}
-                      >
-                        <polyline
-                          points={points.map((pt) => pt.join(",")).join(" ")}
-                          fill="none"
-                          stroke="transparent"
-                          strokeWidth="14"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          style={{ pointerEvents: "visibleStroke" }}
-                        />
-                        <polyline
-                          points={points.map((pt) => pt.join(",")).join(" ")}
-                          fill="none"
-                          stroke={hex}
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          style={{ pointerEvents: "none" }}
-                        />
-                      </svg>
-                    );
-                  })()
-                ) : item.kind === "shape" ? (
-                  (() => {
-                    const hex =
-                      STROKE_HEX[hueOf(item.color)] ?? STROKE_HEX.amber;
-                    const common = {
-                      fill: `${hex}22`,
-                      stroke: hex,
-                      strokeWidth: 2,
-                    } as const;
-                    const kind = shapeKind(item);
-                    const label = shapeLabel(item);
-                    return (
-                      <>
+                    color:
+                      item.kind === "text"
+                        ? hueOf(item.color) === "zinc"
+                          ? "var(--fg)"
+                          : (STROKE_HEX[hueOf(item.color)] ?? "var(--fg)")
+                        : undefined,
+                    height:
+                      item.kind === "stroke"
+                        ? item.h
+                        : item.kind === "shape" || item.kind === "component"
+                          ? size.h
+                          : undefined,
+                  }}
+                  onPointerDown={(event) => onItemPointerDown(event, item)}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={onPointerUp}
+                  onDoubleClick={(event) => {
+                    event.stopPropagation();
+                    // Klik dua kali di dalam editor memilih kata, bukan mulai ulang.
+                    if (isEditing) return;
+                    startEditing(item);
+                  }}
+                >
+                  {item.kind === "stroke" ? (
+                    (() => {
+                      let points: Array<[number, number]> = [];
+                      try {
+                        points = JSON.parse(item.text);
+                      } catch {
+                        points = [];
+                      }
+                      const hex =
+                        STROKE_HEX[hueOf(item.color)] ?? STROKE_HEX.amber;
+                      return (
                         <svg
                           className="h-full w-full overflow-visible"
                           role="img"
-                          aria-label={`Shape ${kind}`}
+                          aria-label={t("Pen stroke")}
                         >
-                          {kind === "ellipse" ? (
-                            <ellipse
-                              cx={size.w / 2}
-                              cy={size.h / 2}
-                              rx={size.w / 2 - 2}
-                              ry={size.h / 2 - 2}
-                              {...common}
-                            />
-                          ) : kind === "diamond" ? (
-                            <polygon
-                              points={`${size.w / 2},2 ${size.w - 2},${size.h / 2} ${size.w / 2},${size.h - 2} 2,${size.h / 2}`}
-                              {...common}
-                            />
-                          ) : kind === "arrow" ? (
-                            <g {...common} strokeLinecap="round">
-                              <line
-                                x1="4"
-                                y1={size.h / 2}
-                                x2={size.w - 26}
-                                y2={size.h / 2}
-                              />
-                              <polyline
-                                points={`${size.w - 34},${size.h / 2 - 12} ${size.w - 4},${size.h / 2} ${size.w - 34},${size.h / 2 + 12}`}
-                                fill="none"
-                              />
-                            </g>
-                          ) : (
-                            <rect
-                              x="2"
-                              y="2"
-                              width={size.w - 4}
-                              height={size.h - 4}
-                              rx="8"
-                              {...common}
-                            />
-                          )}
+                          <polyline
+                            points={points.map((pt) => pt.join(",")).join(" ")}
+                            fill="none"
+                            stroke="transparent"
+                            strokeWidth="14"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            style={{ pointerEvents: "visibleStroke" }}
+                          />
+                          <polyline
+                            points={points.map((pt) => pt.join(",")).join(" ")}
+                            fill="none"
+                            stroke={hex}
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            style={{ pointerEvents: "none" }}
+                          />
                         </svg>
-                        {isEditing ? (
+                      );
+                    })()
+                  ) : item.kind === "shape" ? (
+                    (() => {
+                      const hex =
+                        STROKE_HEX[hueOf(item.color)] ?? STROKE_HEX.amber;
+                      const common = {
+                        fill: `${hex}22`,
+                        stroke: hex,
+                        strokeWidth: 2,
+                      } as const;
+                      const kind = shapeKind(item);
+                      const label = shapeLabel(item);
+                      return (
+                        <>
+                          <svg
+                            className="h-full w-full overflow-visible"
+                            role="img"
+                            aria-label={`Shape ${kind}`}
+                          >
+                            {kind === "ellipse" ? (
+                              <ellipse
+                                cx={size.w / 2}
+                                cy={size.h / 2}
+                                rx={size.w / 2 - 2}
+                                ry={size.h / 2 - 2}
+                                {...common}
+                              />
+                            ) : kind === "diamond" ? (
+                              <polygon
+                                points={`${size.w / 2},2 ${size.w - 2},${size.h / 2} ${size.w / 2},${size.h - 2} 2,${size.h / 2}`}
+                                {...common}
+                              />
+                            ) : kind === "arrow" ? (
+                              <g {...common} strokeLinecap="round">
+                                <line
+                                  x1="4"
+                                  y1={size.h / 2}
+                                  x2={size.w - 26}
+                                  y2={size.h / 2}
+                                />
+                                <polyline
+                                  points={`${size.w - 34},${size.h / 2 - 12} ${size.w - 4},${size.h / 2} ${size.w - 34},${size.h / 2 + 12}`}
+                                  fill="none"
+                                />
+                              </g>
+                            ) : (
+                              <rect
+                                x="2"
+                                y="2"
+                                width={size.w - 4}
+                                height={size.h - 4}
+                                rx="8"
+                                {...common}
+                              />
+                            )}
+                          </svg>
+                          {isEditing ? (
+                            <textarea
+                              // biome-ignore lint/a11y/noAutofocus: editor inline canvas memang harus langsung fokus
+                              autoFocus
+                              value={editText}
+                              onChange={(event) => {
+                                setEditText(event.target.value);
+                                if (editingRef.current)
+                                  editingRef.current.text = event.target.value;
+                              }}
+                              onBlur={commitEditing}
+                              onKeyDown={(event) => {
+                                if (event.key === "Escape") {
+                                  event.stopPropagation();
+                                  commitEditing();
+                                }
+                              }}
+                              onPointerDown={(event) => event.stopPropagation()}
+                              placeholder={t("Write here…")}
+                              className="cv-shape-label in"
+                            />
+                          ) : label ? (
+                            <p className="cv-shape-label">{label}</p>
+                          ) : null}
+                        </>
+                      );
+                    })()
+                  ) : item.kind === "component" ? (
+                    (() => {
+                      const payload = parseCanvasUi(item.text);
+                      return payload ? (
+                        isEditing ? (
                           <textarea
                             // biome-ignore lint/a11y/noAutofocus: editor inline canvas memang harus langsung fokus
                             autoFocus
@@ -2272,180 +2316,151 @@ export function CanvasPage() {
                             }}
                             onPointerDown={(event) => event.stopPropagation()}
                             placeholder={t("Write here…")}
-                            className="cv-shape-label in"
+                            className="cv-text-in"
                           />
-                        ) : label ? (
-                          <p className="cv-shape-label">{label}</p>
-                        ) : null}
-                      </>
-                    );
-                  })()
-                ) : item.kind === "component" ? (
-                  (() => {
-                    const payload = parseCanvasUi(item.text);
-                    return payload ? (
-                      isEditing ? (
-                        <textarea
-                          // biome-ignore lint/a11y/noAutofocus: editor inline canvas memang harus langsung fokus
-                          autoFocus
-                          value={editText}
-                          onChange={(event) => {
-                            setEditText(event.target.value);
-                            if (editingRef.current)
-                              editingRef.current.text = event.target.value;
-                          }}
-                          onBlur={commitEditing}
-                          onKeyDown={(event) => {
-                            if (event.key === "Escape") {
-                              event.stopPropagation();
-                              commitEditing();
-                            }
-                          }}
-                          onPointerDown={(event) => event.stopPropagation()}
-                          placeholder={t("Write here…")}
-                          className="cv-text-in"
-                        />
+                        ) : (
+                          <CanvasUiComponent payload={payload} />
+                        )
                       ) : (
-                        <CanvasUiComponent payload={payload} />
-                      )
+                        <p className="text-[11.5px] italic text-muted-foreground">
+                          {t("UI component could not be read.")}
+                        </p>
+                      );
+                    })()
+                  ) : item.kind === "task" ? (
+                    linkedTask ? (
+                      <>
+                        <div className="row">
+                          <span
+                            className={cn(
+                              "cb",
+                              linkedTask.status === "done" && "done",
+                            )}
+                          />
+                          <span className="id dim" style={{ fontSize: 10.5 }}>
+                            {taskCode(linkedTask)}
+                          </span>
+                          <span
+                            className={cn(
+                              "chip sp",
+                              PRIORITY_CHIP[linkedTask.priority],
+                            )}
+                          >
+                            {linkedTask.priority}
+                          </span>
+                        </div>
+                        <p
+                          style={{
+                            fontWeight: 600,
+                            fontSize: 12.5,
+                            marginTop: 6,
+                          }}
+                        >
+                          {linkedTask.title}
+                        </p>
+                      </>
                     ) : (
                       <p className="text-[11.5px] italic text-muted-foreground">
-                        {t("UI component could not be read.")}
+                        {t("Task not found. It may have been deleted.")}
                       </p>
-                    );
-                  })()
-                ) : item.kind === "task" ? (
-                  linkedTask ? (
+                    )
+                  ) : isEditing ? (
+                    <textarea
+                      // biome-ignore lint/a11y/noAutofocus: editor inline canvas memang harus langsung fokus
+                      autoFocus
+                      value={editText}
+                      onChange={(event) => {
+                        setEditText(event.target.value);
+                        if (editingRef.current)
+                          editingRef.current.text = event.target.value;
+                      }}
+                      onBlur={commitEditing}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.stopPropagation();
+                          commitEditing();
+                        }
+                      }}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      placeholder={t("Write here…")}
+                      className={cn(
+                        "w-full flex-1 resize-none outline-none",
+                        item.kind === "text"
+                          ? "cv-text-in"
+                          : "min-h-[60px] rounded-md border border-border/60 bg-background/70 p-2 text-[12px] leading-relaxed text-foreground placeholder:text-muted-foreground/60",
+                      )}
+                      rows={
+                        item.kind === "text"
+                          ? Math.max(1, editText.split("\n").length)
+                          : undefined
+                      }
+                    />
+                  ) : item.kind === "text" ? (
+                    <p className="cv-text-out">{item.text}</p>
+                  ) : item.kind === "frame" && item.text ? (
                     <>
-                      <div className="row">
-                        <span
-                          className={cn(
-                            "cb",
-                            linkedTask.status === "done" && "done",
-                          )}
-                        />
-                        <span className="id dim" style={{ fontSize: 10.5 }}>
-                          {taskCode(linkedTask)}
-                        </span>
-                        <span
-                          className={cn(
-                            "chip sp",
-                            PRIORITY_CHIP[linkedTask.priority],
-                          )}
-                        >
-                          {linkedTask.priority}
-                        </span>
-                      </div>
-                      <p
-                        style={{
-                          fontWeight: 600,
-                          fontSize: 12.5,
-                          marginTop: 6,
-                        }}
-                      >
-                        {linkedTask.title}
+                      <p className="mb-1 text-[13px] font-bold text-foreground">
+                        {item.text.split("\n")[0]}
                       </p>
+                      {item.text.includes("\n") ? (
+                        <p className="whitespace-pre-wrap text-[11.5px] leading-relaxed text-muted-foreground">
+                          {item.text.split("\n").slice(1).join("\n")}
+                        </p>
+                      ) : null}
                     </>
                   ) : (
-                    <p className="text-[11.5px] italic text-muted-foreground">
-                      {t("Task not found. It may have been deleted.")}
+                    <p
+                      className={cn(
+                        "whitespace-pre-wrap text-[12px] leading-relaxed",
+                        item.text ? "text-foreground/90" : "",
+                        !item.text &&
+                          item.kind !== "sticky" &&
+                          "italic text-muted-foreground",
+                        !item.text && item.kind === "sticky" && "opacity-50",
+                      )}
+                    >
+                      {item.text ||
+                        (item.kind === "frame"
+                          ? t("Empty frame. Double-click to write")
+                          : t("Empty sticky. Double-click"))}
                     </p>
-                  )
-                ) : isEditing ? (
-                  <textarea
-                    // biome-ignore lint/a11y/noAutofocus: editor inline canvas memang harus langsung fokus
-                    autoFocus
-                    value={editText}
-                    onChange={(event) => {
-                      setEditText(event.target.value);
-                      if (editingRef.current)
-                        editingRef.current.text = event.target.value;
-                    }}
-                    onBlur={commitEditing}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        event.stopPropagation();
-                        commitEditing();
+                  )}
+                  {isSelected &&
+                  tool === "select" &&
+                  !isEditing &&
+                  LINKABLE.has(item.kind)
+                    ? (["t", "r", "b", "l"] as const).map((side) => (
+                        // biome-ignore lint/a11y/noStaticElementInteractions: titik sambung berbasis pointer events, sama seperti pegangan resize
+                        <span
+                          key={side}
+                          className={cn("cv-port", side)}
+                          title={t("Drag to another item to connect")}
+                          onPointerDown={(event) =>
+                            onPortPointerDown(event, item)
+                          }
+                          onDoubleClick={(event) => event.stopPropagation()}
+                        />
+                      ))
+                    : null}
+                  {isSelected &&
+                  tool === "select" &&
+                  !isEditing &&
+                  item.kind !== "stroke" ? (
+                    // biome-ignore lint/a11y/noStaticElementInteractions: pegangan resize berbasis pointer events, sama seperti drag item
+                    <span
+                      className="cv-resize"
+                      title={t("Drag to resize")}
+                      onPointerDown={(event) =>
+                        onResizePointerDown(event, item)
                       }
-                    }}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    placeholder={t("Write here…")}
-                    className={cn(
-                      "w-full flex-1 resize-none outline-none",
-                      item.kind === "text"
-                        ? "cv-text-in"
-                        : "min-h-[60px] rounded-md border border-border/60 bg-background/70 p-2 text-[12px] leading-relaxed text-foreground placeholder:text-muted-foreground/60",
-                    )}
-                    rows={
-                      item.kind === "text"
-                        ? Math.max(1, editText.split("\n").length)
-                        : undefined
-                    }
-                  />
-                ) : item.kind === "text" ? (
-                  <p className="cv-text-out">{item.text}</p>
-                ) : item.kind === "frame" && item.text ? (
-                  <>
-                    <p className="mb-1 text-[13px] font-bold text-foreground">
-                      {item.text.split("\n")[0]}
-                    </p>
-                    {item.text.includes("\n") ? (
-                      <p className="whitespace-pre-wrap text-[11.5px] leading-relaxed text-muted-foreground">
-                        {item.text.split("\n").slice(1).join("\n")}
-                      </p>
-                    ) : null}
-                  </>
-                ) : (
-                  <p
-                    className={cn(
-                      "whitespace-pre-wrap text-[12px] leading-relaxed",
-                      item.text ? "text-foreground/90" : "",
-                      !item.text &&
-                        item.kind !== "sticky" &&
-                        "italic text-muted-foreground",
-                      !item.text && item.kind === "sticky" && "opacity-50",
-                    )}
-                  >
-                    {item.text ||
-                      (item.kind === "frame"
-                        ? t("Empty frame. Double-click to write")
-                        : t("Empty sticky. Double-click"))}
-                  </p>
-                )}
-                {isSelected &&
-                tool === "select" &&
-                !isEditing &&
-                LINKABLE.has(item.kind)
-                  ? (["t", "r", "b", "l"] as const).map((side) => (
-                      // biome-ignore lint/a11y/noStaticElementInteractions: titik sambung berbasis pointer events, sama seperti pegangan resize
-                      <span
-                        key={side}
-                        className={cn("cv-port", side)}
-                        title={t("Drag to another item to connect")}
-                        onPointerDown={(event) =>
-                          onPortPointerDown(event, item)
-                        }
-                        onDoubleClick={(event) => event.stopPropagation()}
-                      />
-                    ))
-                  : null}
-                {isSelected &&
-                tool === "select" &&
-                !isEditing &&
-                item.kind !== "stroke" ? (
-                  // biome-ignore lint/a11y/noStaticElementInteractions: pegangan resize berbasis pointer events, sama seperti drag item
-                  <span
-                    className="cv-resize"
-                    title={t("Drag to resize")}
-                    onPointerDown={(event) => onResizePointerDown(event, item)}
-                    onPointerMove={onPointerMove}
-                    onPointerUp={onPointerUp}
-                    onDoubleClick={(event) => event.stopPropagation()}
-                  />
-                ) : null}
-              </div>
-            );
-          })}
+                      onPointerMove={onPointerMove}
+                      onPointerUp={onPointerUp}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                    />
+                  ) : null}
+                </div>
+              );
+            })}
         </div>
 
         {nodes.length === 0 && !itemsQuery.isLoading ? (
