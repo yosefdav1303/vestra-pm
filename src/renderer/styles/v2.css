@@ -4968,6 +4968,11 @@ html.win-frameless.win-max #root {
   gap: 12px;
 }
 
+.capture-recent {
+  grid-column: 1 / -1;
+  order: -1;
+}
+
 .capture-task {
   display: flex;
   align-items: center;

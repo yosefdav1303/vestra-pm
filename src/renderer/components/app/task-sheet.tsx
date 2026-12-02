@@ -23,7 +23,6 @@ import {
   useAddTaskComment,
   useCreateSubtask,
   useSetTaskCustomFields,
-  useSetTaskDependencies,
   useSetTaskRecurrence,
   useSetTaskStatus,
   useTaskComments,
@@ -159,7 +158,6 @@ export function TaskSheet({
   const comments = useTaskComments(task.id);
   const addComment = useAddTaskComment();
   const setRecurrence = useSetTaskRecurrence();
-  const setDependencies = useSetTaskDependencies();
   const setCustomFields = useSetTaskCustomFields();
 
   const [draft, setDraft] = useState<Draft>(() => draftFromTask(task));
@@ -327,21 +325,6 @@ export function TaskSheet({
   const parentTask = (tasks.data ?? []).find(
     (item) => item.id === task.parentId,
   );
-  const dependencyTasks = task.dependsOn
-    .map((id) => (tasks.data ?? []).find((item) => item.id === id))
-    .filter((item): item is Task => Boolean(item));
-  const openDependencies = dependencyTasks.filter(
-    (item) => item.status !== "done" && item.status !== "cancelled",
-  );
-  const dependencyOptions = (tasks.data ?? [])
-    .filter(
-      (item) =>
-        item.id !== task.id &&
-        item.parentId !== task.id &&
-        item.status !== "cancelled",
-    )
-    .slice(0, 80);
-
   const submitSubtask = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -441,62 +424,6 @@ export function TaskSheet({
                 <b className="text-foreground">{parentTask.title}</b>
               </div>
             ) : null}
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <span className={fieldLabel}>{t("Repeat")}</span>
-                <Select
-                  value={task.recurrence || "none"}
-                  onValueChange={(value) =>
-                    setRecurrence.mutate({
-                      id: task.id,
-                      recurrence: value === "none" ? "" : value,
-                    })
-                  }
-                >
-                  <SelectTrigger className="h-8 text-[11px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">{t("Does not repeat")}</SelectItem>
-                    <SelectItem value="daily">{t("Daily")}</SelectItem>
-                    <SelectItem value="weekdays">{t("Weekdays")}</SelectItem>
-                    <SelectItem value="weekly">{t("Weekly")}</SelectItem>
-                    <SelectItem value="monthly">{t("Monthly")}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <span className={fieldLabel}>{t("Blocked by")}</span>
-                <select
-                  multiple
-                  value={task.dependsOn.map(String)}
-                  onChange={(event) =>
-                    setDependencies.mutate({
-                      id: task.id,
-                      dependsOn: Array.from(event.target.selectedOptions).map(
-                        (option) => Number(option.value),
-                      ),
-                    })
-                  }
-                  className="min-h-[64px] w-full rounded-md border border-input bg-transparent px-2 py-1 text-[10.5px]"
-                >
-                  {dependencyOptions.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      #{item.id} {item.title}
-                    </option>
-                  ))}
-                </select>
-                {openDependencies.length > 0 ? (
-                  <p className="mt-1 text-[9.5px] font-semibold text-amber-300">
-                    {t(
-                      "Waiting on {0}",
-                      openDependencies.map((item) => `#${item.id}`).join(", "),
-                    )}
-                  </p>
-                ) : null}
-              </div>
-            </div>
 
             <div className="rounded-lg border border-border/60 p-2.5">
               <div className="mb-2 flex items-center justify-between">
@@ -662,6 +589,34 @@ export function TaskSheet({
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+              <div>
+                <span className={fieldLabel}>{t("Repeat")}</span>
+                <Select
+                  value={task.recurrence || "none"}
+                  onValueChange={(value) =>
+                    setRecurrence.mutate({
+                      id: task.id,
+                      recurrence: value === "none" ? "" : value,
+                    })
+                  }
+                >
+                  <SelectTrigger className="h-8 text-[11px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">{t("Does not repeat")}</SelectItem>
+                    <SelectItem value="daily">{t("Daily")}</SelectItem>
+                    <SelectItem value="weekdays">{t("Weekdays")}</SelectItem>
+                    <SelectItem value="weekly">{t("Weekly")}</SelectItem>
+                    <SelectItem value="monthly">{t("Monthly")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="mt-1 text-[9.5px] text-muted-foreground">
+                  {t(
+                    "Creates the next task when this one is done; set Due date for the schedule.",
+                  )}
+                </p>
               </div>
               <div>
                 <span className={fieldLabel}>Start date</span>
@@ -886,6 +841,16 @@ export function TaskSheet({
                 rows={2}
                 placeholder={t("Write a progress comment…")}
                 className="resize-none text-[11px]"
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
               />
               <div className="mt-1.5 flex justify-end">
                 <Button

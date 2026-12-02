@@ -23,6 +23,7 @@ import { cn } from "@/renderer/lib/utils";
 import { taskCode } from "./tasks";
 
 type CaptureMode = "task" | "note" | "reminder";
+type CaptureTarget = "tasks" | "notes" | "today";
 type QueuedCapture = {
   id: number;
   mode: CaptureMode;
@@ -31,9 +32,21 @@ type QueuedCapture = {
   /** Hasil parse saat capture dibuat, supaya "tomorrow" tidak bergeser saat retry. */
   parsedTask?: QuickAddTask;
 };
+type CaptureSaveResult = {
+  objectId: number;
+  target: CaptureTarget;
+  title: string;
+  detail: string;
+};
+type SavedCapture = CaptureSaveResult & {
+  id: string;
+  mode: CaptureMode;
+  at: number;
+};
 
 const DRAFT_KEY = "vestra-capture-draft";
 const QUEUE_KEY = "vestra-capture-queue";
+const RECENT_KEY = "vestra-capture-recent";
 
 function readQueue(): QueuedCapture[] {
   try {
@@ -48,6 +61,31 @@ function writeQueue(items: QueuedCapture[]) {
   localStorage.setItem(QUEUE_KEY, JSON.stringify(items));
 }
 
+function readRecent(): SavedCapture[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRecent(items: SavedCapture[]) {
+  localStorage.setItem(RECENT_KEY, JSON.stringify(items.slice(0, 6)));
+}
+
+function targetLabel(target: CaptureTarget): string {
+  if (target === "tasks") return "Tasks";
+  if (target === "notes") return "Notes";
+  return "Today";
+}
+
+function targetPath(item: SavedCapture): string {
+  if (item.target === "tasks") return `/tasks?task=${item.objectId}`;
+  if (item.target === "notes") return `/notes?note=${item.objectId}`;
+  return "/today";
+}
+
 export function CapturePage() {
   const navigate = useNavigate();
   const tasks = useTasks();
@@ -56,6 +94,7 @@ export function CapturePage() {
   const [mode, setMode] = useState<CaptureMode>("task");
   const [text, setText] = useState(() => localStorage.getItem(DRAFT_KEY) ?? "");
   const [queue, setQueue] = useState<QueuedCapture[]>(readQueue);
+  const [recent, setRecent] = useState<SavedCapture[]>(readRecent);
   const [busy, setBusy] = useState(false);
   const syncingQueue = useRef(false);
 
@@ -86,45 +125,75 @@ export function CapturePage() {
       .slice(0, 5);
   }, [tasks.data]);
 
+  const rememberSaved = (
+    captureMode: CaptureMode,
+    result: CaptureSaveResult,
+  ) => {
+    const item: SavedCapture = {
+      id: `${Date.now()}-${captureMode}-${result.objectId}`,
+      mode: captureMode,
+      at: Date.now(),
+      ...result,
+    };
+    const next = [item, ...readRecent()].slice(0, 6);
+    writeRecent(next);
+    setRecent(next);
+  };
+
   const saveTask = async (
     source: string,
     parsedTask = parseQuickAddTask(source),
-  ) => {
+  ): Promise<CaptureSaveResult> => {
     // Satu command backend atomik: task, tanggal, dan recurrence ditulis dalam
     // satu insert. Kalau aplikasi/interaksi terputus, retry outbox tidak
     // membuat duplikat dari task yang sudah sempat ter-insert sebagian.
-    await createCaptureTask.mutateAsync({
+    const task = await createCaptureTask.mutateAsync({
       title: parsedTask.title || source.trim(),
       priority: parsedTask.priority,
       dueDate: parsedTask.dueDate,
       recurrence: parsedTask.recurrence,
     });
+    return {
+      objectId: task.id,
+      target: "tasks",
+      title: task.title,
+      detail: task.dueDate
+        ? new Date(task.dueDate * 1000).toLocaleString(dateLocale())
+        : t("No due date"),
+    };
   };
 
   const saveOne = async (
     captureMode: CaptureMode,
     source: string,
     parsedTask = parseQuickAddTask(source),
-  ) => {
+  ): Promise<CaptureSaveResult> => {
     if (captureMode === "note") {
       const lines = source.trim().split("\n");
-      await createNote.mutateAsync({
+      const note = await createNote.mutateAsync({
         title: lines[0]?.slice(0, 80) || t("Quick capture"),
         folder: "Inbox",
         tags: "capture",
         body: source.trim(),
         parentId: null,
       });
-      return;
+      return {
+        objectId: note.id,
+        target: "notes",
+        title: note.title,
+        detail: t("Saved in Notes · Inbox"),
+      };
     }
     if (captureMode === "reminder") {
       const parsedReminder = parsedTask;
       if (parsedReminder.dueDate === null)
         throw new Error(t("Add a date or time for the reminder."));
+      const reminderId = Date.now();
+      const reminderText = parsedReminder.title || source.trim();
       const next = [
         {
-          id: Date.now(),
-          text: parsedReminder.title || source.trim(),
+          id: reminderId,
+          text: reminderText,
           at: parsedReminder.dueDate * 1000,
           ...(parsedReminder.recurrence
             ? { recurrence: parsedReminder.recurrence }
@@ -133,9 +202,16 @@ export function CapturePage() {
         ...loadReminders(),
       ];
       localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
-      return;
+      return {
+        objectId: reminderId,
+        target: "today",
+        title: reminderText,
+        detail: new Date(parsedReminder.dueDate * 1000).toLocaleString(
+          dateLocale(),
+        ),
+      };
     }
-    await saveTask(source, parsedTask);
+    return saveTask(source, parsedTask);
   };
 
   const save = async () => {
@@ -172,10 +248,11 @@ export function CapturePage() {
       setQueue(next);
     };
     try {
-      await saveOne(mode, source, parsedCapture);
+      const saved = await saveOne(mode, source, parsedCapture);
+      rememberSaved(mode, saved);
       clearQueued();
       setText((current) => (current.trim() === source ? "" : current));
-      toast.success(t("Capture saved"));
+      toast.success(t("Capture saved to {0}", targetLabel(saved.target)));
     } catch (error) {
       setText((current) => (current.trim() === source ? "" : current));
       toast.error(
@@ -205,7 +282,8 @@ export function CapturePage() {
     const failed: QueuedCapture[] = [];
     for (const item of [...currentQueue].reverse()) {
       try {
-        await saveOne(item.mode, item.text, item.parsedTask);
+        const saved = await saveOne(item.mode, item.text, item.parsedTask);
+        rememberSaved(item.mode, saved);
       } catch {
         failed.unshift(item);
       }
@@ -233,7 +311,7 @@ export function CapturePage() {
           <h1 className="h1 display">{t("Quick capture")}</h1>
           <p className="mut">
             {t(
-              "Capture first; Vestra parses dates, priority, and recurrence before saving.",
+              "Capture first: Task goes to Tasks, Note goes to Notes · Inbox, and Reminder goes to Today and the Notch.",
             )}
           </p>
         </div>
@@ -318,7 +396,15 @@ export function CapturePage() {
             <SendHorizonal />
             {busy ? t("Saving…") : t("Save capture")}
           </button>
-          <span className="note">{t("Ctrl+Enter saves instantly")}</span>
+          <span className="note">
+            {mode === "task"
+              ? t("Will be saved to Tasks")
+              : mode === "note"
+                ? t("Will be saved to Notes · Inbox")
+                : t("Will be saved to Today and the Notch")}
+            {" · "}
+            {t("Ctrl+Enter saves instantly")}
+          </span>
         </div>
       </section>
 
@@ -344,6 +430,34 @@ export function CapturePage() {
                 <span className={cn("chip sq", PRIORITY_CHIP[task.priority])}>
                   {task.priority}
                 </span>
+              </div>
+            ))
+          )}
+        </section>
+        <section className="card pad capture-recent">
+          <div className="row" style={{ marginBottom: 8 }}>
+            <h2 className="h2">{t("Recently captured")}</h2>
+          </div>
+          {recent.length === 0 ? (
+            <p className="mut">
+              {t("Saved captures appear here with their destination.")}
+            </p>
+          ) : (
+            recent.map((item) => (
+              <div key={item.id} className="capture-task">
+                <span className="chip sq">{item.mode}</span>
+                <span className="trunc grow">
+                  {item.title}
+                  <span className="dim"> · {item.detail}</span>
+                </span>
+                <span className="chip sq g">{targetLabel(item.target)}</span>
+                <button
+                  type="button"
+                  className="btn sm sp"
+                  onClick={() => navigate(targetPath(item))}
+                >
+                  {t("Open")}
+                </button>
               </div>
             ))
           )}

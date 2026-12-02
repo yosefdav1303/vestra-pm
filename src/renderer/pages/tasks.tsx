@@ -22,7 +22,8 @@ import {
   User,
   Zap,
 } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
@@ -170,6 +171,7 @@ export function TasksPage() {
   const createTask = useCreateTask();
   const queryClient = useQueryClient();
 
+  const [params, setParams] = useSearchParams();
   const [view, setView] = useState<View>("table");
   const [filter, setFilter] = useState<StatusFilter>("open");
   const [sort, setSort] = useState<SortKey>("due");
@@ -447,6 +449,19 @@ export function TasksPage() {
   };
 
   const openTask = (tasks.data ?? []).find((task) => task.id === openId);
+
+  useEffect(() => {
+    const linked = Number(params.get("task") ?? 0);
+    if (linked) setOpenId(linked);
+  }, [params]);
+
+  const closeTask = () => {
+    setOpenId(null);
+    if (!params.get("task")) return;
+    const next = new URLSearchParams(params);
+    next.delete("task");
+    setParams(next, { replace: true });
+  };
 
   return (
     <div className="col" style={{ height: "100%" }}>
@@ -997,9 +1012,7 @@ export function TasksPage() {
         </span>
       </div>
 
-      {openTask ? (
-        <TaskSheet task={openTask} onClose={() => setOpenId(null)} />
-      ) : null}
+      {openTask ? <TaskSheet task={openTask} onClose={closeTask} /> : null}
     </div>
   );
 }
