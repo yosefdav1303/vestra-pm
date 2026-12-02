@@ -87,10 +87,10 @@ export function parseQuickAddTask(
     if (
       afterVersionDot ||
       beforeVersionDot ||
-      (versionContext && match[0].includes(".")) ||
+      (versionContext && match[0].includes(".") && !markerText) ||
       timestampContext ||
       currencyAmount ||
-      (sectionContext && minuteText && !markerText) ||
+      (sectionContext && minuteText && !markerText && !prefix) ||
       (prefix && !minuteText && !markerText && streetContext) ||
       !(minuteText || prefix || markerText) ||
       (minuteText &&

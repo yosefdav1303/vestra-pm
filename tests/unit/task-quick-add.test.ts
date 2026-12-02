@@ -219,6 +219,30 @@ describe("parseQuickAddTask", () => {
     expect(parsed.title).toBe("Keep version at 2.15");
     expect(parsed.dueDate).toBeNull();
   });
+
+  it("accepts explicit colon deadlines after chapter wording", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Read the next chapter at 14:30 tomorrow",
+      now,
+    );
+    expect(parsed.title).toBe("Read the next chapter");
+    const due = new Date((parsed.dueDate ?? 0) * 1000);
+    expect(due.getHours()).toBe(14);
+    expect(due.getMinutes()).toBe(30);
+  });
+
+  it("accepts marked dotted deadlines after version wording", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask(
+      "Deploy the new version at 3.30pm tomorrow",
+      now,
+    );
+    expect(parsed.title).toBe("Deploy the new version");
+    const due = new Date((parsed.dueDate ?? 0) * 1000);
+    expect(due.getHours()).toBe(15);
+    expect(due.getMinutes()).toBe(30);
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();
