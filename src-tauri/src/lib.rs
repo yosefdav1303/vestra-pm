@@ -1380,7 +1380,11 @@ fn move_file_asset<R: Runtime>(
     // filesystem case-sensitive `a.txt` dan `A.txt` bisa dua file berbeda;
     // hanya lanjutkan rename case-only bila target benar-benar resolve ke
     // file sumber (kasus NTFS/Windows).
+    let target_is_symlink = fs::symlink_metadata(&target)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false);
     let same_file_case_variant = target.exists()
+        && !target_is_symlink
         && fs::canonicalize(&source).ok().is_some_and(|source_file| {
             fs::canonicalize(&target).ok() == Some(source_file)
         });
