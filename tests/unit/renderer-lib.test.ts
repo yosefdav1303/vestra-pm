@@ -155,7 +155,7 @@ describe("assistant grounding", () => {
             choices: [
               {
                 message: {
-                  content: [{ type: "text", text: "{\"title\":\"RTGS\"}" }],
+                  content: [{ type: "text", text: '{"title":"RTGS"}' }],
                 },
               },
             ],
@@ -220,7 +220,8 @@ describe("assistant grounding", () => {
               {
                 message: {
                   content: "",
-                  reasoning_content: "{\"title\":\"RTGS\",\"nodes\":[]}",
+                  reasoning_content:
+                    '{"title":"RTGS","nodes":[{"id":"a","label":"Mulai"}]}',
                 },
                 finish_reason: "stop",
               },
@@ -245,7 +246,46 @@ describe("assistant grounding", () => {
     );
     vi.unstubAllGlobals();
 
-    expect(answer).toBe('{"title":"RTGS","nodes":[]}');
+    expect(answer).toBe(
+      '{"title":"RTGS","nodes":[{"id":"a","label":"Mulai"}]}',
+    );
+  });
+  it("menolak JSON reasoning yang bukan diagram", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: "",
+                    reasoning_content: '{"answer":"bukan diagram"}',
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+
+    await expect(
+      callProvider(
+        {
+          kind: "openai",
+          name: "Sumo Router",
+          model: "deepseek-v4.1-flashnight",
+          url: "https://ai.brandkamu.id/v1",
+        },
+        "key",
+        "buat diagram",
+        [],
+        { system: "system", user: "user", maxTokens: 3200, jsonResponse: true },
+      ),
+    ).rejects.toThrow("Provider returned no text");
+    vi.unstubAllGlobals();
   });
 });
 

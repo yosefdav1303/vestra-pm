@@ -66,9 +66,12 @@ function exactJsonObject(text: string): string {
   if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return "";
   try {
     const parsed: unknown = JSON.parse(trimmed);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? trimmed
-      : "";
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      return "";
+    // Fallback reasoning hanya dipakai untuk output diagram. JSON valid yang
+    // bukan diagram tidak boleh bocor mentah ke percakapan.
+    const nodes = (parsed as { nodes?: unknown }).nodes;
+    return Array.isArray(nodes) && nodes.length > 0 ? trimmed : "";
   } catch {
     return "";
   }
@@ -161,7 +164,7 @@ function isReasoningRouter(provider: ProviderSettings): boolean {
   );
 }
 
-function useLowReasoning(provider: ProviderSettings): boolean {
+function needsLowReasoning(provider: ProviderSettings): boolean {
   return (
     provider.model.toLowerCase().includes("deepseek") ||
     isReasoningRouter(provider)
@@ -313,7 +316,7 @@ export async function callProvider(
         },
       ],
     };
-    if (useLowReasoning(provider)) {
+    if (needsLowReasoning(provider)) {
       // Sumo/Laras Router mengaktifkan reasoning DeepSeek secara default.
       // Tanpa batas rendah, model bisa menghabiskan seluruh output budget
       // untuk reasoning_content sehingga content final kosong.
