@@ -132,6 +132,9 @@ export function CapturePage() {
           id: Date.now(),
           text: parsedReminder.title || source.trim(),
           at: parsedReminder.dueDate * 1000,
+          ...(parsedReminder.recurrence
+            ? { recurrence: parsedReminder.recurrence }
+            : {}),
         },
         ...loadReminders(),
       ];

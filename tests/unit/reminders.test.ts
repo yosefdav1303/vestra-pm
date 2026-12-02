@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDue, parseReminder } from "@/renderer/lib/reminders";
+import { isDue, nextReminderAt, parseReminder } from "@/renderer/lib/reminders";
 
 describe("reminders", () => {
   const now = new Date(2026, 10, 30, 10, 0).getTime();
@@ -15,6 +15,15 @@ describe("reminders", () => {
     const reminder = parseReminder("stand-up 09.15", now);
     expect(reminder.text).toBe("stand-up");
     expect(new Date(reminder.at ?? 0).getDate()).toBe(1);
+  });
+
+  it("parses Indonesian recurrence and rolls the next occurrence", () => {
+    const reminder = parseReminder("09.15 stand-up tiap hari", now);
+    expect(reminder.text).toBe("stand-up");
+    expect(reminder.recurrence).toBe("daily");
+    const next = nextReminderAt(reminder.at ?? 0, "daily", now);
+    expect(new Date(next).getDate()).toBe(2);
+    expect(new Date(next).getHours()).toBe(9);
   });
 
   it("keeps reminders without a time untimed", () => {

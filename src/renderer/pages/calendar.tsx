@@ -24,6 +24,8 @@ import type { Task } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayKey, dayStart, monthGrid } from "@/renderer/lib/planning";
 import {
   loadReminders,
+  nextReminderAt,
+  parseReminderRecurrence,
   REMINDERS_KEY,
   type Reminder,
   reminderAt,
@@ -267,10 +269,25 @@ export function CalendarPage() {
   );
   const gridCells = view === "week" ? weekCells : monthCells;
   const remindersByDay = new Map<string, Reminder[]>();
+  const putReminder = (key: string, reminder: Reminder) => {
+    const list = remindersByDay.get(key) ?? [];
+    if (!list.some((item) => item.id === reminder.id)) list.push(reminder);
+    remindersByDay.set(key, list);
+  };
   for (const reminder of reminders) {
     if (reminder.at === undefined) continue;
-    const key = dayKey(Math.floor(reminder.at / 1000));
-    remindersByDay.set(key, [...(remindersByDay.get(key) ?? []), reminder]);
+    putReminder(dayKey(Math.floor(reminder.at / 1000)), reminder);
+    if (!reminder.recurrence || cells.length === 0) continue;
+    const end = cells[cells.length - 1].unix + DAY_SECS;
+    let occurrence = reminder.at / 1000;
+    // Proyeksikan hanya sampai akhir grid bulan yang sedang tampil.
+    for (let guard = 0; guard < 500; guard += 1) {
+      occurrence =
+        nextReminderAt(reminder.at, reminder.recurrence, occurrence * 1000) /
+        1000;
+      if (occurrence > end) break;
+      putReminder(dayKey(Math.floor(occurrence)), reminder);
+    }
   }
   const dayReminders = (remindersByDay.get(selected) ?? []).sort(
     (a, b) => (a.at ?? 0) - (b.at ?? 0),
@@ -308,7 +325,20 @@ export function CalendarPage() {
         toast.error(t("Choose a time for the reminder."));
         return;
       }
-      if (saveReminders((list) => [{ id: Date.now(), text, at }, ...list])) {
+      const recurring = parseReminderRecurrence(text);
+      if (
+        saveReminders((list) => [
+          {
+            id: Date.now(),
+            text: recurring.text || text,
+            at,
+            ...(recurring.recurrence
+              ? { recurrence: recurring.recurrence }
+              : {}),
+          },
+          ...list,
+        ])
+      ) {
         setAdd({ ...add, text: "" });
         toast.success(t("Reminder set for {0}", clock(at)));
       }

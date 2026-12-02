@@ -4985,3 +4985,23 @@ html.win-frameless.win-max #root {
     max-width: none;
   }
 }
+
+.cv-guide {
+  position: absolute;
+  pointer-events: none;
+  background: oklch(0.72 0.17 340 / 85%);
+  box-shadow: 0 0 8px oklch(0.72 0.17 340 / 35%);
+  z-index: 4;
+}
+
+.cv-guide-x {
+  top: -10000px;
+  width: 1px;
+  height: 20000px;
+}
+
+.cv-guide-y {
+  left: -10000px;
+  width: 20000px;
+  height: 1px;
+}

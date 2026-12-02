@@ -81,6 +81,7 @@ import {
 } from "@/renderer/lib/planning";
 import {
   isDue,
+  nextReminderAt,
   parseReminder,
   type Reminder,
   SNOOZE_MS,
@@ -878,24 +879,27 @@ function NotchApp() {
     );
     const dayReminders = reminders.filter(
       (reminder) =>
-        reminder.at !== undefined &&
-        dayStart(new Date(reminder.at)) === start,
+        reminder.at !== undefined && dayStart(new Date(reminder.at)) === start,
     );
     return { start, date, tasks: dayTasks, reminders: dayReminders };
   });
   const pickedDay = week.find((day) => day.start === agendaDay);
   const agendaDays = pickedDay ? [pickedDay] : week;
   const agenda = [
-    ...agendaDays.flatMap((day) => day.tasks).map((task) => ({
-      kind: "task" as const,
-      task,
-      at: (task.dueDate ?? 0) * 1000,
-    })),
-    ...agendaDays.flatMap((day) => day.reminders).map((reminder) => ({
-      kind: "reminder" as const,
-      reminder,
-      at: reminder.at ?? 0,
-    })),
+    ...agendaDays
+      .flatMap((day) => day.tasks)
+      .map((task) => ({
+        kind: "task" as const,
+        task,
+        at: (task.dueDate ?? 0) * 1000,
+      })),
+    ...agendaDays
+      .flatMap((day) => day.reminders)
+      .map((reminder) => ({
+        kind: "reminder" as const,
+        reminder,
+        at: reminder.at ?? 0,
+      })),
   ]
     .sort((a, b) => a.at - b.at)
     .slice(0, 4);
@@ -1918,6 +1922,7 @@ function NotchApp() {
                               )}
                               {" · "}
                               {untilText(reminder.at, Date.now())}
+                              {reminder.recurrence ? " · ↻" : ""}
                             </span>
                           ) : null}
                         </span>
@@ -1947,9 +1952,22 @@ function NotchApp() {
                           aria-label={t("Done: {0}", reminder.text)}
                           onClick={() =>
                             saveReminders(
-                              reminders.filter(
-                                (item) => item.id !== reminder.id,
-                              ),
+                              reminder.recurrence && reminder.at
+                                ? reminders.map((item) =>
+                                    item.id === reminder.id
+                                      ? {
+                                          ...item,
+                                          at: nextReminderAt(
+                                            item.at ?? Date.now(),
+                                            item.recurrence,
+                                            Date.now(),
+                                          ),
+                                        }
+                                      : item,
+                                  )
+                                : reminders.filter(
+                                    (item) => item.id !== reminder.id,
+                                  ),
                             )
                           }
                         >

@@ -132,6 +132,62 @@ function snapValue(value: number, bypass: boolean) {
   return bypass ? value : Math.round(value / SNAP_GRID) * SNAP_GRID;
 }
 
+function smartSnapPosition(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  itemId: number,
+  items: CanvasItem[],
+  bypass: boolean,
+) {
+  const grid = {
+    x: snapValue(x, bypass),
+    y: snapValue(y, bypass),
+  };
+  if (bypass) return grid;
+  const threshold = 6;
+  let bestX: { delta: number; value: number } | null = null;
+  let bestY: { delta: number; value: number } | null = null;
+  for (const other of items) {
+    if (
+      other.id === itemId ||
+      other.kind === "connector" ||
+      other.kind === "stroke"
+    )
+      continue;
+    const otherH =
+      other.h ||
+      (other.kind === "text" ? 36 : other.kind === "frame" ? 110 : 84);
+    const xs = [other.x, other.x + other.w / 2, other.x + other.w];
+    const ys = [other.y, other.y + otherH / 2, other.y + otherH];
+    const ownXs = [grid.x, grid.x + w / 2, grid.x + w];
+    const ownYs = [grid.y, grid.y + h / 2, grid.y + h];
+    for (let ownIndex = 0; ownIndex < ownXs.length; ownIndex += 1) {
+      for (const target of xs) {
+        const delta = target - ownXs[ownIndex];
+        if (
+          Math.abs(delta) <= threshold &&
+          (!bestX || Math.abs(delta) < Math.abs(bestX.delta))
+        )
+          bestX = { delta, value: target };
+      }
+      for (const target of ys) {
+        const delta = target - ownYs[ownIndex];
+        if (
+          Math.abs(delta) <= threshold &&
+          (!bestY || Math.abs(delta) < Math.abs(bestY.delta))
+        )
+          bestY = { delta, value: target };
+      }
+    }
+  }
+  return {
+    x: Math.round(grid.x + (bestX?.delta ?? 0)),
+    y: Math.round(grid.y + (bestY?.delta ?? 0)),
+  };
+}
+
 const ACTIVE_CANVAS_KEY = "vestra.canvas.active";
 
 const MIN_SIZE: Record<string, { w: number; h: number }> = {
@@ -739,12 +795,23 @@ export function CanvasPage() {
         },
       }));
     } else if (drag.itemId != null) {
+      const item = drag.item;
+      const width = item?.w ?? 100;
+      const height =
+        (item ? sizeOffsets[item.id]?.h : 0) ||
+        item?.h ||
+        (item?.kind === "text" ? 36 : item?.kind === "frame" ? 110 : 84);
       setDragOffsets((current) => ({
         ...current,
-        [drag.itemId as number]: {
-          x: snapValue(drag.originX + dx / camera.zoom, event.altKey),
-          y: snapValue(drag.originY + dy / camera.zoom, event.altKey),
-        },
+        [drag.itemId as number]: smartSnapPosition(
+          drag.originX + dx / camera.zoom,
+          drag.originY + dy / camera.zoom,
+          width,
+          height,
+          drag.itemId as number,
+          itemsRef.current,
+          event.altKey,
+        ),
       }));
     }
   };
@@ -1161,6 +1228,50 @@ export function CanvasPage() {
     );
   };
 
+  const alignmentGuides = useMemo(() => {
+    const entries = Object.entries(dragOffsets);
+    if (entries.length !== 1) return [];
+    const [idText, pos] = entries[0];
+    const id = Number(idText);
+    const item = nodes.find((entry) => entry.id === id);
+    if (!item) return [];
+    const width = sizeOffsets[id]?.w ?? item.w;
+    const height =
+      sizeOffsets[id]?.h ??
+      item.h ??
+      (item.kind === "text" ? 36 : item.kind === "frame" ? 110 : 84);
+    const ownX = [pos.x, pos.x + width / 2, pos.x + width];
+    const ownY = [pos.y, pos.y + height / 2, pos.y + height];
+    const vertical = new Set<number>();
+    const horizontal = new Set<number>();
+    for (const other of nodes) {
+      if (other.id === id || other.kind === "stroke") continue;
+      const otherH =
+        other.h ||
+        (other.kind === "text" ? 36 : other.kind === "frame" ? 110 : 84);
+      for (const target of [
+        other.x,
+        other.x + other.w / 2,
+        other.x + other.w,
+      ]) {
+        if (ownX.some((value) => Math.abs(value - target) < 0.5))
+          vertical.add(target);
+      }
+      for (const target of [other.y, other.y + otherH / 2, other.y + otherH]) {
+        if (ownY.some((value) => Math.abs(value - target) < 0.5))
+          horizontal.add(target);
+      }
+    }
+    return [
+      ...[...vertical]
+        .slice(0, 2)
+        .map((value) => ({ axis: "x" as const, value })),
+      ...[...horizontal]
+        .slice(0, 2)
+        .map((value) => ({ axis: "y" as const, value })),
+    ];
+  }, [dragOffsets, nodes, sizeOffsets]);
+
   const minimap = useMemo(() => {
     if (nodes.length === 0) return null;
     let minX = Number.POSITIVE_INFINITY;
@@ -1539,6 +1650,22 @@ export function CanvasPage() {
               />
             ) : null}
           </svg>
+
+          {alignmentGuides.map((guide) =>
+            guide.axis === "x" ? (
+              <div
+                key={`x-${guide.value}`}
+                className="cv-guide cv-guide-x"
+                style={{ left: guide.value }}
+              />
+            ) : (
+              <div
+                key={`y-${guide.value}`}
+                className="cv-guide cv-guide-y"
+                style={{ top: guide.value }}
+              />
+            ),
+          )}
 
           {nodes.map((item) => {
             const pos = posOf(item);
