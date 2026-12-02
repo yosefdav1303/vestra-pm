@@ -83,7 +83,7 @@ const DOCUMENT_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|tulis(kan)?|susun(kan)?|write|draft|create|make|generate|prepare)\b[^.?!\n]{0,60}\b(dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|rencana|plan)\b/i;
 
 const DESIGN_REQUEST =
-  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|desain(kan)?|design|create|make|generate)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|dashboard|screen|layar|mobile app|web app)\b/i;
+  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|desain(kan)?|design|create|make|generate)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|screen|layar)\b/i;
 
 const DIAGRAM_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram(nya)?|flow ?chart|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
@@ -219,8 +219,10 @@ export function readCustomSkills(): Skill[] {
 }
 
 export function writeCustomSkills(skills: Skill[]) {
-  localStorage.setItem(CUSTOM_SKILLS_KEY, JSON.stringify(skills.slice(0, 60)));
+  const written = skills.slice(0, 60);
+  localStorage.setItem(CUSTOM_SKILLS_KEY, JSON.stringify(written));
   window.dispatchEvent(new Event(ASSISTANT_SKILLS_EVENT));
+  return written;
 }
 
 export function allAssistantSkills(): Skill[] {
@@ -306,6 +308,7 @@ function uniqueSkillName(
   const owner = slugify(slug.split("/")[0] ?? "github") || "github";
   const taken = (candidate: string) =>
     used.has(candidate) ||
+    ["task", "split", "schedule"].includes(candidate) ||
     SKILLS.some(
       (skill) => skill.id === candidate || skill.names.includes(candidate),
     ) ||
@@ -363,8 +366,10 @@ export async function installGithubSkills(input: string): Promise<Skill[]> {
     ),
     ...installed,
   ];
-  writeCustomSkills(merged);
-  return installed;
+  const written = writeCustomSkills(merged);
+  return installed.filter((item) =>
+    written.some((next) => next.id === item.id),
+  );
 }
 
 export function removeCustomSkill(id: string) {
