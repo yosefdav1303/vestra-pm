@@ -712,12 +712,20 @@ export function AssistantPage() {
   };
 
   const addAttachmentFiles = async (files: File[]) => {
-    for (const file of files.slice(0, 4)) {
+    let staged = attachments.length;
+    for (const file of files) {
+      if (staged >= 4) {
+        toast.error(t("You can attach up to 4 files."));
+        break;
+      }
       try {
         const item = file.type.startsWith("image/")
           ? await imageAttachment(file)
           : await documentAttachment(file);
-        setAttachments((current) => [...current, item].slice(0, 4));
+        setAttachments((current) =>
+          current.length >= 4 ? current : [...current, item],
+        );
+        staged += 1;
       } catch (error) {
         toast.error(error instanceof Error ? error.message : String(error));
       }
@@ -1543,7 +1551,7 @@ export function AssistantPage() {
     message: Message,
     attachment: AssistantAttachment,
   ) => {
-    if (!attachment.text) return;
+    if (attachment.text === undefined) return;
     const title = attachment.name.replace(/\.[^.]+$/, "") || t("Document");
     setMessages((current) =>
       current.map((item) =>

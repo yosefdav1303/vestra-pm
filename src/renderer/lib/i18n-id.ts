@@ -1564,4 +1564,5 @@ export const ID: Record<string, string> = {
   "{0} skills installed": "{0} skill terpasang",
   "Install skills": "Pasang skill",
   "Remove skill {0}": "Hapus skill {0}",
+  "You can attach up to 4 files.": "Maksimal 4 file bisa dilampirkan.",
 };
