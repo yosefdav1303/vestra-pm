@@ -128,9 +128,10 @@ pub struct Task {
     pub depends_on: String,
     pub custom_fields: String,
     pub recurring_parent_id: Option<i64>,
+    pub recurrence_anchor: Option<i64>,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor";
 
 fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -154,6 +155,7 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         depends_on: row.get(17)?,
         custom_fields: row.get(18)?,
         recurring_parent_id: row.get(19)?,
+        recurrence_anchor: row.get(20)?,
     })
 }
 
@@ -3273,6 +3275,7 @@ fn update_task<R: Runtime>(
     sprint_id: Option<i64>,
     due_date: Option<i64>,
     start_date: Option<i64>,
+    recurrence_anchor: Option<i64>,
 ) -> Result<Task, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
@@ -3293,7 +3296,7 @@ fn update_task<R: Runtime>(
     let due_date_changed = previous.due_date != due_date;
     let changed = connection
         .execute(
-            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10, start_date = ?12, recurrence_anchor = CASE WHEN recurrence != '' AND ?13 THEN ?9 ELSE recurrence_anchor END WHERE id = ?11",
+            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, owner = ?4, estimate = ?5, requirement = ?6, project_id = ?7, sprint_id = ?8, due_date = ?9, updated_at = ?10, start_date = ?12, recurrence_anchor = CASE WHEN recurrence != '' THEN COALESCE(?14, CASE WHEN ?13 THEN ?9 ELSE recurrence_anchor END) ELSE recurrence_anchor END WHERE id = ?11",
             params![
                 title,
                 // Field teks bebas tidak di-trim: autosave menyimpan di tengah
@@ -3309,7 +3312,8 @@ fn update_task<R: Runtime>(
                 now_unix(),
                 task_id,
                 start_date,
-                due_date_changed
+                due_date_changed,
+                recurrence_anchor
             ],
         )
         .map_err(|error| error.to_string())?;

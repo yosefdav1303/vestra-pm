@@ -64,6 +64,7 @@ export type UpdateTaskInput = {
   sprintId: number | null;
   dueDate: number | null;
   startDate: number | null;
+  recurrenceAnchor?: number | null;
 };
 
 export function updateTask(id: number, input: UpdateTaskInput): Promise<Task> {

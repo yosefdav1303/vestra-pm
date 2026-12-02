@@ -217,6 +217,7 @@ function taskSnapshotOf(task: Task): UpdateTaskInput {
     sprintId: task.sprintId,
     dueDate: task.dueDate,
     startDate: task.startDate,
+    recurrenceAnchor: task.recurrenceAnchor,
   };
 }
 
@@ -1114,6 +1115,7 @@ export function AssistantPage() {
           ...taskSnapshotOf(latest),
           dueDate: action.taskSnapshot.dueDate,
           startDate: action.taskSnapshot.startDate,
+          recurrenceAnchor: action.taskSnapshot.recurrenceAnchor,
         },
       });
     } else {
