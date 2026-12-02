@@ -12,7 +12,6 @@ import {
   Sun,
   Table2,
   Timer,
-  Zap,
 } from "lucide-react";
 
 export type NavItem = {
@@ -26,7 +25,6 @@ export const navItems: NavItem[] = [
   { to: "/overview", label: "Home", icon: House, group: "main" },
   { to: "/notes", label: "Notes", icon: FileText, group: "main" },
   { to: "/today", label: "Today", icon: Sun, group: "main" },
-  { to: "/capture", label: "Capture", icon: Zap, group: "main" },
   { to: "/assistant", label: "Assistant", icon: Sparkles, group: "main" },
   { to: "/projects", label: "Projects", icon: Briefcase, group: "work" },
   { to: "/tasks", label: "Tasks", icon: Table2, group: "work" },
