@@ -1,5 +1,6 @@
+import { listen } from "@tauri-apps/api/event";
 import { z } from "zod";
-import { call, callParsed } from "./client";
+import { call, callParsed, isDesktop } from "./client";
 
 export const AI_PROVIDERS = ["chatgpt", "claude", "antigravity"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
@@ -195,17 +196,36 @@ function addToTally(provider: AiProvider, tokens: number | null) {
   window.dispatchEvent(new Event(AI_TALLY_EVENT));
 }
 
+export type AiChunkHandler = (text: string) => void;
+
 export async function aiAsk(
   choice: AiChoice,
   system: string,
   prompt: string,
+  onChunk?: AiChunkHandler,
 ): Promise<string> {
   const started = Date.now();
-  const answer = await callParsed(
-    "ai_ask",
-    (value) => answerSchema.parse(value),
-    { ...choice, system, prompt },
-  );
+  const streamId = `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const unlisten =
+    onChunk && isDesktop()
+      ? await listen<{ id: string; text: string }>(
+          "vestra-ai-chunk",
+          (event) => {
+            if (event.payload.id === streamId) onChunk(event.payload.text);
+          },
+        )
+      : null;
+  let answer: z.infer<typeof answerSchema>;
+  try {
+    answer = await callParsed("ai_ask", (value) => answerSchema.parse(value), {
+      ...choice,
+      system,
+      prompt,
+      streamId,
+    });
+  } finally {
+    unlisten?.();
+  }
   lastMeta = {
     provider: choice.provider,
     model: choice.model,

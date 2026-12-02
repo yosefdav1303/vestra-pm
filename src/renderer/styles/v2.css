@@ -4032,6 +4032,11 @@ html.win-frameless.win-max #root {
     align-items: center;
     font-size: 12px;
   }
+  .ai-meter-label {
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
+
   .ai-meter .num,
   .ai-tally .num {
     text-align: right;

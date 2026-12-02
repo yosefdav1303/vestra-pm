@@ -32,10 +32,34 @@ function resetText(at: number | null) {
 
 /** Batas langganan dibaca ulang paling cepat tiap lima menit. */
 export function useAiUsage(provider: AiProvider | null, enabled: boolean) {
+  const id = provider ?? "chatgpt";
+  const cacheKey = `vestra-ai-usage-${id}`;
+  const cached = (() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(cacheKey) ?? "null");
+      if (!stored || typeof stored !== "object") return undefined;
+      // Format baru menyimpan waktu snapshot; format lama dianggap sangat
+      // basi supaya mount langsung revalidate di background.
+      if ("value" in stored && typeof stored.at === "number") {
+        return { data: stored.value as AiUsage, at: stored.at as number };
+      }
+      return { data: stored as AiUsage, at: 0 };
+    } catch {
+      return undefined;
+    }
+  })();
   return useQuery({
-    queryKey: aiUsageKey(provider ?? "chatgpt"),
-    queryFn: () => aiUsage(provider ?? "chatgpt"),
+    queryKey: aiUsageKey(id),
+    queryFn: async () => {
+      const value = await aiUsage(id);
+      // Snapshot terakhir langsung tampil saat Settings dibuka; React Query
+      // tetap refresh di background karena provider agent bisa lambat.
+      localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), value }));
+      return value;
+    },
     enabled: enabled && provider !== null,
+    initialData: cached?.data,
+    initialDataUpdatedAt: cached?.at,
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -53,7 +77,7 @@ function UsageMeters({ usage }: { usage: AiUsage }) {
       {usage.windows.map((window, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: daftar tetap, nama bisa kembar
         <div key={`${index}-${window.label}`} className="ai-meter">
-          <span className="trunc" title={usageLabel(t, window.label)}>
+          <span className="ai-meter-label" title={usageLabel(t, window.label)}>
             {usageLabel(t, window.label)}
           </span>
           <span

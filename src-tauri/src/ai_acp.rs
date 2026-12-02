@@ -124,7 +124,7 @@ pub fn has_node() -> bool {
     on_path("node").is_some() && on_path("npm").is_some()
 }
 
-pub(crate) fn quiet(command: &mut Command) {
+fn quiet_env(command: &mut Command) {
     // Agen npm adalah skrip yang memanggil `node`; ia harus menemukannya
     // walau Node.js dipasang setelah Vestra dibuka.
     command.env("PATH", search_path());
@@ -133,9 +133,13 @@ pub(crate) fn quiet(command: &mut Command) {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    // Anak proses ikut mati bila Vestra dimatikan paksa. Setiap anak hanya
-    // dipakai di dalam panggilan yang membuatnya, jadi thread pembuatnya
-    // hidup selama anak itu dibutuhkan.
+}
+
+/// Proses sekali jalan ikut mati bila worker pembuatnya berakhir. Ini tidak
+/// dipakai untuk agent pooled: di Linux PDEATHSIG mengikat anak ke thread,
+/// bukan proses Vestra, sehingga pool akan terbunuh saat worker idle retire.
+pub(crate) fn quiet(command: &mut Command) {
+    quiet_env(command);
     #[cfg(target_os = "linux")]
     unsafe {
         use std::os::unix::process::CommandExt;
@@ -144,6 +148,10 @@ pub(crate) fn quiet(command: &mut Command) {
             Ok(())
         });
     }
+}
+
+fn quiet_persistent(command: &mut Command) {
+    quiet_env(command);
 }
 
 /// Windows: satu Job untuk semua anak proses, ditutup (dan anak-anaknya
@@ -447,6 +455,7 @@ pub fn installing(provider: &str) -> bool {
 }
 
 pub async fn install(root: PathBuf, provider: String) -> Result<(), String> {
+    drop_ask_clients(&provider);
     let _guard = Installing::begin(&provider).ok_or("Already installing")?;
     let home = root.join(&provider);
     match provider.as_str() {
@@ -741,6 +750,13 @@ pub(crate) struct Client {
     size: Option<u64>,
     /// Perintah "/" yang diumumkan agen.
     pub(crate) commands: Vec<String>,
+    /// Potongan jawaban untuk streaming ke renderer selama prompt berjalan.
+    stream: Option<Box<dyn Fn(&str) + Send>>,
+    /// Sesi prompt yang sedang aktif; notifikasi sesi lama di pool diabaikan.
+    active_session: Option<String>,
+    /// Agent mengiklankan `session/close`, sehingga sesi sekali pakai bisa
+    /// dibersihkan tanpa menunggu proses agent berakhir.
+    close_capable: bool,
 }
 
 impl Drop for Client {
@@ -751,7 +767,12 @@ impl Drop for Client {
 }
 
 impl Client {
-    pub(crate) fn start(agent: &Agent, cwd: &Path, provider: &str) -> Result<Self, String> {
+    fn start_lifetime(
+        agent: &Agent,
+        cwd: &Path,
+        provider: &str,
+        persistent: bool,
+    ) -> Result<Self, String> {
         let mut command = Command::new(&agent.program);
         command
             .args(&agent.args)
@@ -762,7 +783,11 @@ impl Client {
         for name in API_KEY_ENV {
             command.env_remove(name);
         }
-        quiet(&mut command);
+        if persistent {
+            quiet_persistent(&mut command);
+        } else {
+            quiet(&mut command);
+        }
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         adopt(&child);
         let stdin = child.stdin.take().ok_or("Agent has no input")?;
@@ -804,7 +829,18 @@ impl Client {
             used: None,
             size: None,
             commands: Vec::new(),
+            stream: None,
+            active_session: None,
+            close_capable: false,
         })
+    }
+
+    pub(crate) fn start(agent: &Agent, cwd: &Path, provider: &str) -> Result<Self, String> {
+        Self::start_lifetime(agent, cwd, provider, false)
+    }
+
+    fn start_persistent(agent: &Agent, cwd: &Path, provider: &str) -> Result<Self, String> {
+        Self::start_lifetime(agent, cwd, provider, true)
     }
 
     pub(crate) fn no_subscription(&self) -> bool {
@@ -828,11 +864,22 @@ impl Client {
                 self.signed_out = message["params"]["state"] == "unauthenticated";
             }
             Some("session/update") => {
+                if let Some(active) = self.active_session.as_deref() {
+                    let same = message["params"]["sessionId"]
+                        .as_str()
+                        .map_or(true, |id| id == active);
+                    if !same {
+                        return;
+                    }
+                }
                 let update = &message["params"]["update"];
                 match update["sessionUpdate"].as_str() {
                     Some("agent_message_chunk") => {
                         if let Some(text) = update["content"]["text"].as_str() {
                             self.answer.push_str(text);
+                            if let Some(stream) = self.stream.as_ref() {
+                                stream(text);
+                            }
                         }
                     }
                     Some("usage_update") => {
@@ -946,7 +993,7 @@ impl Client {
     }
 
     fn initialize(&mut self) -> Result<Value, String> {
-        self.request(
+        let result = self.request(
             "initialize",
             json!({
                 "protocolVersion": 1,
@@ -958,7 +1005,9 @@ impl Client {
                 },
             }),
             Duration::from_secs(60),
-        )
+        )?;
+        self.close_capable = !result["agentCapabilities"]["sessionCapabilities"]["close"].is_null();
+        Ok(result)
     }
 
     pub(crate) fn new_session(&mut self, cwd: &Path) -> Result<Value, String> {
@@ -978,6 +1027,39 @@ impl Client {
     }
 }
 
+/// Agen Assistant dipakai ulang seperti Troupe: proses penyedia tetap hidup
+/// antar-prompt, sementara setiap jawaban tetap memakai sesi ACP baru supaya
+/// riwayat yang Vestra susun sendiri tidak dobel di memori agen. Ini memotong
+/// biaya spawn+initialize yang sebelumnya terjadi pada setiap pesan.
+struct PooledAskClient {
+    client: Client,
+    cwd: PathBuf,
+    broken: bool,
+}
+
+static ASK_CLIENTS: LazyLock<Mutex<HashMap<String, Arc<Mutex<PooledAskClient>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Buang agent pooled saat login/instalasi berubah. Drop dilakukan di luar
+/// lock supaya proses yang lambat berhenti tidak menghalangi prompt lain.
+fn drop_ask_clients(provider: &str) {
+    let suffix = format!(":{provider}");
+    let dropped = {
+        let mut pool = ASK_CLIENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let keys: Vec<String> = pool
+            .keys()
+            .filter(|key| key.ends_with(&suffix))
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| pool.remove(&key))
+            .collect::<Vec<_>>()
+    };
+    drop(dropped);
+}
+
 /// Folder kosong: agen tidak punya file pengguna untuk dibaca atau diubah.
 fn scratch(root: &Path) -> Result<PathBuf, String> {
     let dir = root.join("scratch");
@@ -985,13 +1067,29 @@ fn scratch(root: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub(crate) fn open(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
+fn open_lifetime(
+    root: &Path,
+    provider: &str,
+    persistent: bool,
+) -> Result<(Client, PathBuf), String> {
     let agent = agent(root, provider).ok_or("Install this provider first")?;
     let cwd = scratch(root)?;
-    let mut client = Client::start(&agent, &cwd, provider)?;
+    let mut client = if persistent {
+        Client::start_persistent(&agent, &cwd, provider)?
+    } else {
+        Client::start(&agent, &cwd, provider)?
+    };
     client.initialize()?;
     client.settle(Duration::from_millis(400));
     Ok((client, cwd))
+}
+
+pub(crate) fn open(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
+    open_lifetime(root, provider, false)
+}
+
+fn open_persistent(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
+    open_lifetime(root, provider, true)
 }
 
 pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
@@ -1015,6 +1113,7 @@ pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
 
 /// Membuka halaman login penyedia di browser dan menunggu sampai selesai.
 pub fn login(root: &Path, provider: &str) -> Result<(), String> {
+    drop_ask_clients(provider);
     // Klik Sign in lagi mengganti login yang masih menunggu.
     sign_in_update(provider, |state| {
         state.waiting = false;
@@ -1116,62 +1215,131 @@ pub(crate) fn prompt_tokens(result: &Value) -> Option<u64> {
 }
 
 pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiAnswer, String> {
-    let (mut client, cwd) = open(root, provider)?;
-    if client.no_subscription() {
-        return Err(SIGN_IN_FIRST.to_string());
-    }
-    let session = client.new_session(&cwd)?;
-    let id = session["sessionId"]
-        .as_str()
-        .ok_or("The AI agent did not open a session")?
-        .to_string();
-    let (models, current, switch) = session_models(&session);
-    // Mode paling ketat yang ditawarkan agen (Codex: hanya-baca, Claude:
-    // tanya dulu); setiap izin yang diminta lalu ditolak.
-    if let Some(mode) = strict_mode(&session) {
-        client.request(
-            "session/set_mode",
-            json!({ "sessionId": id, "modeId": mode }),
-            Duration::from_secs(30),
-        )?;
-    }
-    if !model.is_empty() && model != current && models.iter().any(|item| item.id == model) {
-        let wait = Duration::from_secs(30);
-        match switch {
-            ModelSwitch::SetModel => {
-                client.request(
-                    "session/set_model",
-                    json!({ "sessionId": id, "modelId": model }),
-                    wait,
-                )?;
-            }
-            ModelSwitch::ConfigOption(option) => {
-                client.request(
-                    "session/set_config_option",
-                    json!({ "sessionId": id, "configId": option, "value": model }),
-                    wait,
-                )?;
-            }
-            ModelSwitch::None => {}
+    ask_stream(root, provider, model, prompt, None)
+}
+
+pub fn ask_stream(
+    root: &Path,
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    on_chunk: Option<Box<dyn Fn(&str) + Send>>,
+) -> Result<AiAnswer, String> {
+    let key = format!("{}:{}", root.display(), provider);
+    let pooled = {
+        let mut pool = ASK_CLIENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !pool.contains_key(&key) {
+            let (client, cwd) = open_persistent(root, provider)?;
+            pool.insert(
+                key.clone(),
+                Arc::new(Mutex::new(PooledAskClient {
+                    client,
+                    cwd,
+                    broken: false,
+                })),
+            );
         }
+        pool.get(&key).cloned()
+    };
+    let Some(pooled) = pooled else {
+        return Err("The AI agent could not be started".to_string());
+    };
+    let mut pooled = pooled
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if pooled.broken {
+        return Err("The AI agent needs to be restarted".to_string());
     }
-    client.answer.clear();
-    let result = client.request(
-        "session/prompt",
-        json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
-        Duration::from_secs(300),
-    )?;
-    client.settle(Duration::from_millis(200));
-    let answer = client.answer.trim().to_string();
-    if answer.is_empty() {
-        return Err("The AI agent returned no answer".to_string());
+    let cwd = pooled.cwd.clone();
+    let client = &mut pooled.client;
+    client.stream = on_chunk;
+    let result = (|| {
+        if client.no_subscription() {
+            return Err(SIGN_IN_FIRST.to_string());
+        }
+        let session = client.new_session(&cwd)?;
+        let id = session["sessionId"]
+            .as_str()
+            .ok_or("The AI agent did not open a session")?
+            .to_string();
+        client.active_session = Some(id.clone());
+        let (models, current, switch) = session_models(&session);
+        // Mode paling ketat yang ditawarkan agen (Codex: hanya-baca, Claude:
+        // tanya dulu); setiap izin yang diminta lalu ditolak.
+        if let Some(mode) = strict_mode(&session) {
+            client.request(
+                "session/set_mode",
+                json!({ "sessionId": id, "modeId": mode }),
+                Duration::from_secs(30),
+            )?;
+        }
+        if !model.is_empty() && model != current && models.iter().any(|item| item.id == model) {
+            let wait = Duration::from_secs(30);
+            match switch {
+                ModelSwitch::SetModel => {
+                    client.request(
+                        "session/set_model",
+                        json!({ "sessionId": id, "modelId": model }),
+                        wait,
+                    )?;
+                }
+                ModelSwitch::ConfigOption(option) => {
+                    client.request(
+                        "session/set_config_option",
+                        json!({ "sessionId": id, "configId": option, "value": model }),
+                        wait,
+                    )?;
+                }
+                ModelSwitch::None => {}
+            }
+        }
+        client.answer.clear();
+        client.used = None;
+        client.size = None;
+        let result = client.request(
+            "session/prompt",
+            json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
+            Duration::from_secs(300),
+        )?;
+        client.settle(Duration::from_millis(200));
+        let answer = client.answer.trim().to_string();
+        if answer.is_empty() {
+            return Err("The AI agent returned no answer".to_string());
+        }
+        let output = AiAnswer {
+            text: answer,
+            tokens: prompt_tokens(&result),
+            used: client.used,
+            size: client.size,
+        };
+        // Sesi Vestra sekali pakai: riwayat dikirim eksplisit pada prompt
+        // berikutnya, jadi sesi ACP ini tidak perlu disimpan agent.
+        if client.close_capable {
+            let _ = client.request(
+                "session/close",
+                json!({ "sessionId": id }),
+                Duration::from_secs(5),
+            );
+        }
+        Ok(output)
+    })();
+    client.stream = None;
+    client.active_session = None;
+    // Kesalahan protokol bisa berarti proses agen mati atau login berubah.
+    // Buang dari pool supaya prompt berikutnya memulai ulang bersih; prompt
+    // yang sedang berjalan tidak diulang otomatis karena bisa menagih dua
+    // kali atau menimbulkan efek samping ganda.
+    if result.is_err() {
+        pooled.broken = true;
+        drop(pooled);
+        ASK_CLIENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&key);
     }
-    Ok(AiAnswer {
-        text: answer,
-        tokens: prompt_tokens(&result),
-        used: client.used,
-        size: client.size,
-    })
+    result
 }
 
 #[cfg(test)]
