@@ -1323,11 +1323,13 @@ export function CanvasPage() {
 
   // Tinggi render aktual item (fallback estimasi per kind bila belum ter-render).
   const heightOf = (item: CanvasItem) => {
+    // Stroke/shape punya geometri eksplisit. Wrapper DOM menambah area handle
+    // di bawah tinta, sehingga tidak boleh dipakai untuk hit-test grouping.
+    if (item.kind === "stroke" || item.kind === "shape") return item.h;
     const el = viewportRef.current?.querySelector<HTMLElement>(
       `[data-canvas-item="${item.id}"]`,
     );
     if (el) return el.offsetHeight;
-    if (item.kind === "stroke" || item.kind === "shape") return item.h;
     if (item.kind === "text") return 36;
     return item.kind === "frame" ? 110 : item.kind === "task" ? 90 : 84;
   };
