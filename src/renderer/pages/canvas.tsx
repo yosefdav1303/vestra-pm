@@ -1751,14 +1751,21 @@ export function CanvasPage() {
                   style={{ background: STROKE_HEX[color] }}
                   onClick={() => {
                     setInk(color);
-                    if (selectedItem && COLORABLE.has(selectedItem.kind))
-                      commitItem(selectedItem, {
+                    if (selectedItem && COLORABLE.has(selectedItem.kind)) {
+                      const patch: Partial<ItemState> = {
                         color: withModel(
                           selectedItem.kind,
                           color,
                           modelOf(selectedItem),
                         ),
-                      });
+                      };
+                      if (selectedItem.kind === "component") {
+                        const payload = parseCanvasUi(selectedItem.text);
+                        if (payload)
+                          patch.text = JSON.stringify({ ...payload, color });
+                      }
+                      commitItem(selectedItem, patch);
+                    }
                   }}
                 />
               ))
