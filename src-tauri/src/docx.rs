@@ -355,11 +355,16 @@ fn docx_text(bytes: Vec<u8>) -> Result<String, String> {
     let cursor = Cursor::new(bytes);
     let mut archive = zip::ZipArchive::new(cursor).map_err(|error| error.to_string())?;
     let mut xml = String::new();
+    // Batas output dekompresi: ZIP kecil tetap bisa berisi XML bom.
     archive
         .by_name("word/document.xml")
         .map_err(|_| "The DOCX document content was not found".to_string())?
+        .take(8 * 1024 * 1024 + 1)
         .read_to_string(&mut xml)
         .map_err(|error| error.to_string())?;
+    if xml.len() > 8 * 1024 * 1024 {
+        return Err("The DOCX document content is too large".into());
+    }
     let xml = xml
         .replace("</w:p>", "\n")
         .replace("<w:br/>", "\n")

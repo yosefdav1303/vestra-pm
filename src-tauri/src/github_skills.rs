@@ -80,11 +80,21 @@ async fn download_zip(
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
     }
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_ZIP_BYTES {
+    if response
+        .content_length()
+        .is_some_and(|length| length as usize > MAX_ZIP_BYTES)
+    {
         return Err("The repository is too large".into());
     }
-    Ok(bytes.to_vec())
+    let mut response = response;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        if bytes.len() + chunk.len() > MAX_ZIP_BYTES {
+            return Err("The repository is too large".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 fn is_skill_path(path: &str) -> bool {
