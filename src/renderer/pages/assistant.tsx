@@ -234,14 +234,14 @@ function findWorkspaceTask(
       task.status !== "done" &&
       (allowSubtasks || task.parentId === null),
   );
+  const numeric = needle.match(/^#(\d+)$/);
+  if (numeric)
+    return candidates.find((task) => task.id === Number(numeric[1])) ?? null;
   const exact = candidates.filter(
     (task) => task.title.toLowerCase() === needle,
   );
   if (exact.length === 1) return exact[0];
   if (exact.length > 1) return null;
-  const numeric = needle.match(/^#(\d+)$/);
-  if (numeric)
-    return candidates.find((task) => task.id === Number(numeric[1])) ?? null;
   const partial = candidates.filter((task) =>
     task.title.toLowerCase().includes(needle),
   );
