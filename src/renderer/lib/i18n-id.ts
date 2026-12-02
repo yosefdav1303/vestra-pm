@@ -1478,4 +1478,23 @@ export const ID: Record<string, string> = {
   "Possible time conflict": "Kemungkinan bentrok waktu",
   "Open the first occurrence to delete the reminder series":
     "Buka occurrence pertama untuk menghapus seri reminder",
+  "I could not find an active task matching {0}.":
+    "Aku tidak menemukan task aktif yang cocok dengan {0}.",
+  "I can split this task after your approval. Nothing has been written yet.":
+    "Aku bisa memecah task ini setelah kamu setujui. Belum ada data yang ditulis.",
+  "I need an active task name and a clear date or time to schedule it.":
+    "Aku butuh nama task aktif dan tanggal atau jam yang jelas untuk menjadwalkannya.",
+  "I can schedule this task after your approval. Nothing has been written yet.":
+    "Aku bisa menjadwalkan task ini setelah kamu setujui. Belum ada data yang ditulis.",
+  "Create subtasks in workspace": "Buat subtask di workspace",
+  "Update the task schedule": "Perbarui jadwal task",
+  "The split request is incomplete.": "Permintaan split belum lengkap.",
+  "The schedule request is incomplete.": "Permintaan jadwal belum lengkap.",
+  "Workspace change applied": "Perubahan workspace diterapkan",
+  "Find the parent task": "Temukan task induk",
+  "Parse the schedule": "Baca jadwal",
+  "Split task": "Pecah task",
+  "Schedule task": "Jadwalkan task",
+  "Undo restores the prior workspace state where possible.":
+    "Undo mengembalikan kondisi workspace sebelumnya sebisa mungkin.",
 };

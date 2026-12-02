@@ -29,8 +29,10 @@ import { useCreateNote } from "@/renderer/hooks/use-notes";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
 import {
   useArchiveTask,
+  useCreateSubtask,
   useCreateTask,
   useSetTaskRecurrence,
+  useTasks,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
 import {
@@ -79,8 +81,9 @@ import {
   type WebResult,
   webSearch,
 } from "@/renderer/lib/ipc/integrations";
-import type { SearchHit } from "@/renderer/lib/ipc/schemas";
+import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
+import type { UpdateTaskInput } from "@/renderer/lib/ipc/tasks";
 import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
 import {
   parseQuickAddTask,
@@ -113,13 +116,19 @@ type Chat = {
 type ScopeKey = "work" | "note" | "file";
 type PlanStep = { label: string; state: "pending" | "active" | "done" };
 type WorkspaceAction = {
-  kind: "create_task";
+  kind: "create_task" | "split_task" | "schedule_task";
   title: string;
   priority: string;
   dueDate: number | null;
   recurrence: QuickAddTask["recurrence"];
   state: "pending" | "applied" | "dismissed" | "undone";
   taskId?: number;
+  parentId?: number;
+  parentTitle?: string;
+  subtasks?: string[];
+  childIds?: number[];
+  nextDueDate?: number | null;
+  taskSnapshot?: UpdateTaskInput;
 };
 
 const CHATS_KEY = "vestra-assistant-chats";
@@ -170,6 +179,61 @@ function operatorTaskInput(input: string): string | null {
   );
   const value = match?.[1]?.trim() ?? "";
   return value.length > 0 ? value : null;
+}
+
+function operatorSplitInput(
+  input: string,
+): { parent: string; subtasks: string[] } | null {
+  const match = input.match(
+    /^(?:pecah|split)\s+(?:task|tugas)\s+(.+?)\s+(?:menjadi|into)\s+(.+)$/i,
+  );
+  if (!match) return null;
+  const subtasks = match[2]
+    .split(/,|;|\s+(?:dan|and)\s+/i)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  if (!match[1].trim() || subtasks.length < 2) return null;
+  return { parent: match[1].trim(), subtasks };
+}
+
+function operatorScheduleInput(input: string): string | null {
+  const match = input.match(
+    /^(?:jadwalkan|schedule)\s+(?:task|tugas)?\s*(.+)$/i,
+  );
+  const value = match?.[1]?.trim() ?? "";
+  return value.length > 0 ? value : null;
+}
+
+function taskSnapshotOf(task: Task): UpdateTaskInput {
+  return {
+    title: task.title,
+    description: task.description,
+    priority: task.priority,
+    owner: task.owner,
+    estimate: task.estimate,
+    requirement: task.requirement,
+    projectId: task.projectId,
+    sprintId: task.sprintId,
+    dueDate: task.dueDate,
+    startDate: task.startDate,
+  };
+}
+
+function findWorkspaceTask(
+  tasks: Task[] | undefined,
+  fragment: string,
+): Task | null {
+  const needle = fragment.trim().toLowerCase();
+  if (!needle || !tasks) return null;
+  const candidates = tasks.filter(
+    (task) => task.status !== "cancelled" && task.status !== "done",
+  );
+  return (
+    candidates.find((task) => task.title.toLowerCase() === needle) ??
+    candidates.find((task) => task.title.toLowerCase().includes(needle)) ??
+    null
+  );
 }
 
 const CHATS_EVENT = "vestra-chats";
@@ -314,8 +378,10 @@ export function AssistantPage() {
   const setSeed = useUiStore((state) => state.setAssistantSeed);
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
+  const tasks = useTasks();
   const createNote = useCreateNote();
   const createTask = useCreateTask();
+  const createSubtask = useCreateSubtask();
   const updateTask = useUpdateTask();
   const setTaskRecurrence = useSetTaskRecurrence();
   const archiveTask = useArchiveTask();
@@ -531,6 +597,97 @@ export function AssistantPage() {
     };
 
     try {
+      const splitRequest = operatorSplitInput(trimmed);
+      if (splitRequest) {
+        const parent = findWorkspaceTask(tasks.data, splitRequest.parent);
+        if (!parent) {
+          deliver({
+            role: "assistant",
+            text: t(
+              "I could not find an active task matching {0}.",
+              splitRequest.parent,
+            ),
+          });
+          return;
+        }
+        setPlan([
+          {
+            label: t("Understand the workspace change request"),
+            state: "done",
+          },
+          { label: t("Find the parent task"), state: "done" },
+          {
+            label: t("Wait for approval before writing data"),
+            state: "active",
+          },
+        ]);
+        deliver({
+          role: "assistant",
+          text: t(
+            "I can split this task after your approval. Nothing has been written yet.",
+          ),
+          action: {
+            kind: "split_task",
+            title: parent.title,
+            priority: parent.priority,
+            dueDate: parent.dueDate,
+            recurrence: "",
+            state: "pending",
+            parentId: parent.id,
+            parentTitle: parent.title,
+            subtasks: splitRequest.subtasks,
+          },
+        });
+        return;
+      }
+
+      const scheduleInput = operatorScheduleInput(trimmed);
+      if (scheduleInput) {
+        const parsed = parseQuickAddTask(scheduleInput);
+        const target = findWorkspaceTask(
+          tasks.data,
+          parsed.title || scheduleInput,
+        );
+        if (!target || parsed.dueDate === null) {
+          deliver({
+            role: "assistant",
+            text: t(
+              "I need an active task name and a clear date or time to schedule it.",
+            ),
+          });
+          return;
+        }
+        setPlan([
+          {
+            label: t("Understand the workspace change request"),
+            state: "done",
+          },
+          { label: t("Parse the schedule"), state: "done" },
+          {
+            label: t("Wait for approval before writing data"),
+            state: "active",
+          },
+        ]);
+        deliver({
+          role: "assistant",
+          text: t(
+            "I can schedule this task after your approval. Nothing has been written yet.",
+          ),
+          action: {
+            kind: "schedule_task",
+            title: target.title,
+            priority: target.priority,
+            dueDate: parsed.dueDate,
+            recurrence: "",
+            state: "pending",
+            taskId: target.id,
+            nextDueDate: parsed.dueDate,
+            taskSnapshot: taskSnapshotOf(target),
+          },
+        });
+        return;
+      }
+
       const operatorInput = operatorTaskInput(trimmed);
       if (operatorInput) {
         setPlan([
@@ -831,52 +988,85 @@ export function AssistantPage() {
     const action = message.action;
     if (action?.state !== "pending") return;
     const ownerChatId = chatIdRef.current;
+    const writeLabel =
+      action.kind === "split_task"
+        ? t("Create subtasks in workspace")
+        : action.kind === "schedule_task"
+          ? t("Update the task schedule")
+          : t("Create task in workspace");
     setPlan([
       { label: t("Approval received"), state: "done" },
       { label: t("Create undo checkpoint"), state: "done" },
-      { label: t("Create task in workspace"), state: "active" },
+      { label: writeLabel, state: "active" },
     ]);
-    const created = await createTask.mutateAsync({
-      title: action.title,
-      description: t("Created by Assistant after approval."),
-      priority: action.priority,
-      projectId: null,
-      sprintId: null,
-    });
-    if (action.dueDate !== null) {
+
+    if (action.kind === "split_task") {
+      if (!action.parentId || !action.subtasks?.length)
+        throw new Error(t("The split request is incomplete."));
+      const childIds: number[] = [];
+      for (const title of action.subtasks) {
+        const child = await createSubtask.mutateAsync({
+          parentId: action.parentId,
+          title,
+        });
+        childIds.push(child.id);
+      }
+      updateAction(ownerChatId, message.id, {
+        ...action,
+        state: "applied",
+        childIds,
+      });
+    } else if (action.kind === "schedule_task") {
+      if (!action.taskId || !action.taskSnapshot || action.nextDueDate == null)
+        throw new Error(t("The schedule request is incomplete."));
       await updateTask.mutateAsync({
-        id: created.id,
-        input: {
-          title: created.title,
-          description: created.description,
-          priority: created.priority,
-          owner: created.owner,
-          estimate: created.estimate,
-          requirement: created.requirement,
-          projectId: created.projectId,
-          sprintId: created.sprintId,
-          dueDate: action.dueDate,
-          startDate: null,
-        },
+        id: action.taskId,
+        input: { ...action.taskSnapshot, dueDate: action.nextDueDate },
+      });
+      updateAction(ownerChatId, message.id, { ...action, state: "applied" });
+    } else {
+      const created = await createTask.mutateAsync({
+        title: action.title,
+        description: t("Created by Assistant after approval."),
+        priority: action.priority,
+        projectId: null,
+        sprintId: null,
+      });
+      if (action.dueDate !== null) {
+        await updateTask.mutateAsync({
+          id: created.id,
+          input: {
+            title: created.title,
+            description: created.description,
+            priority: created.priority,
+            owner: created.owner,
+            estimate: created.estimate,
+            requirement: created.requirement,
+            projectId: created.projectId,
+            sprintId: created.sprintId,
+            dueDate: action.dueDate,
+            startDate: null,
+          },
+        });
+      }
+      if (action.recurrence) {
+        await setTaskRecurrence.mutateAsync({
+          id: created.id,
+          recurrence: action.recurrence,
+        });
+      }
+      updateAction(ownerChatId, message.id, {
+        ...action,
+        state: "applied",
+        taskId: created.id,
       });
     }
-    if (action.recurrence) {
-      await setTaskRecurrence.mutateAsync({
-        id: created.id,
-        recurrence: action.recurrence,
-      });
-    }
-    updateAction(ownerChatId, message.id, {
-      ...action,
-      state: "applied",
-      taskId: created.id,
-    });
     setPlan([
       { label: t("Approval received"), state: "done" },
       { label: t("Create undo checkpoint"), state: "done" },
-      { label: t("Create task in workspace"), state: "done" },
+      { label: writeLabel, state: "done" },
     ]);
-    toast.success(t("Task created"));
+    toast.success(t("Workspace change applied"));
   };
 
   const dismissAction = (message: Message) => {
@@ -890,9 +1080,21 @@ export function AssistantPage() {
 
   const undoAction = async (message: Message) => {
     const action = message.action;
-    if (action?.state !== "applied" || !action.taskId) return;
+    if (action?.state !== "applied") return;
     const ownerChatId = chatIdRef.current;
-    await archiveTask.mutateAsync(action.taskId);
+    if (action.kind === "split_task") {
+      for (const childId of action.childIds ?? [])
+        await archiveTask.mutateAsync(childId);
+    } else if (action.kind === "schedule_task") {
+      if (!action.taskId || !action.taskSnapshot) return;
+      await updateTask.mutateAsync({
+        id: action.taskId,
+        input: action.taskSnapshot,
+      });
+    } else {
+      if (!action.taskId) return;
+      await archiveTask.mutateAsync(action.taskId);
+    }
     updateAction(ownerChatId, message.id, { ...action, state: "undone" });
     toast.success(t("Assistant action undone"));
   };
@@ -1109,11 +1311,23 @@ export function AssistantPage() {
                                   ? t("Undone")
                                   : t("Dismissed")}
                           </span>
-                          <b>{t("Create task")}</b>
+                          <b>
+                            {message.action.kind === "split_task"
+                              ? t("Split task")
+                              : message.action.kind === "schedule_task"
+                                ? t("Schedule task")
+                                : t("Create task")}
+                          </b>
                         </div>
                         <div className="asst-action-title">
                           {message.action.title}
                         </div>
+                        {message.action.kind === "split_task" ? (
+                          <div className="note">
+                            {t("Subtasks")}:{" "}
+                            {message.action.subtasks?.join(" · ")}
+                          </div>
+                        ) : null}
                         <div
                           className="row"
                           style={{ flexWrap: "wrap", gap: 5 }}
@@ -1141,6 +1355,7 @@ export function AssistantPage() {
                               className="btn sm p"
                               disabled={
                                 createTask.isPending ||
+                                createSubtask.isPending ||
                                 updateTask.isPending ||
                                 setTaskRecurrence.isPending
                               }
@@ -1162,14 +1377,16 @@ export function AssistantPage() {
                             <button
                               type="button"
                               className="btn sm"
-                              disabled={archiveTask.isPending}
+                              disabled={
+                                archiveTask.isPending || updateTask.isPending
+                              }
                               onClick={() => void undoAction(message)}
                             >
                               {t("Undo")}
                             </button>
                             <span className="note">
                               {t(
-                                "Undo archives the created task; it can be restored from Archive.",
+                                "Undo restores the prior workspace state where possible.",
                               )}
                             </span>
                           </div>
