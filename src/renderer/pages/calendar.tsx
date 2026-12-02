@@ -91,6 +91,11 @@ const WEEKDAYS = [
   t("Sun"),
 ];
 
+type CalendarReminder = Reminder & {
+  projected?: boolean;
+  occurrenceAt?: number;
+};
+
 export function CalendarPage() {
   const tasks = useTasks();
   const sprints = useSprints();
@@ -268,10 +273,19 @@ export function CalendarPage() {
     Math.floor(selectedIndex / 7) * 7 + 7,
   );
   const gridCells = view === "week" ? weekCells : monthCells;
-  const remindersByDay = new Map<string, Reminder[]>();
-  const putReminder = (key: string, reminder: Reminder) => {
+  const remindersByDay = new Map<string, CalendarReminder[]>();
+  const putReminder = (
+    key: string,
+    reminder: Reminder,
+    occurrenceAt = reminder.at,
+  ) => {
     const list = remindersByDay.get(key) ?? [];
-    if (!list.some((item) => item.id === reminder.id)) list.push(reminder);
+    if (list.some((item) => item.id === reminder.id)) return;
+    list.push({
+      ...reminder,
+      projected: occurrenceAt !== reminder.at,
+      occurrenceAt,
+    });
     remindersByDay.set(key, list);
   };
   for (const reminder of reminders) {
@@ -286,11 +300,11 @@ export function CalendarPage() {
         nextReminderAt(reminder.at, reminder.recurrence, occurrence * 1000) /
         1000;
       if (occurrence > end) break;
-      putReminder(dayKey(Math.floor(occurrence)), reminder);
+      putReminder(dayKey(Math.floor(occurrence)), reminder, occurrence * 1000);
     }
   }
   const dayReminders = (remindersByDay.get(selected) ?? []).sort(
-    (a, b) => (a.at ?? 0) - (b.at ?? 0),
+    (a, b) => (a.occurrenceAt ?? 0) - (b.occurrenceAt ?? 0),
   );
   const clock = (at: number) =>
     new Date(at).toLocaleTimeString(dateLocale(), {
@@ -340,12 +354,12 @@ export function CalendarPage() {
     }
     const orderedReminders = (remindersByDay.get(selected) ?? [])
       .filter((item) => item.at !== undefined)
-      .sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+      .sort((a, b) => (a.occurrenceAt ?? 0) - (b.occurrenceAt ?? 0));
     for (let index = 1; index < orderedReminders.length; index += 1) {
       if (
         Math.abs(
-          (orderedReminders[index].at ?? 0) -
-            (orderedReminders[index - 1].at ?? 0),
+          (orderedReminders[index].occurrenceAt ?? 0) -
+            (orderedReminders[index - 1].occurrenceAt ?? 0),
         ) <
         30 * 60_000
       )
@@ -726,12 +740,28 @@ export function CalendarPage() {
             {dayReminders.map((reminder) => (
               <div key={reminder.id} className="card row cal-item">
                 <Bell className="mut" />
-                <b className="cal-rem-time">{clock(reminder.at ?? 0)}</b>
+                <b className="cal-rem-time">
+                  {clock(reminder.occurrenceAt ?? reminder.at ?? 0)}
+                </b>
                 <span className="trunc grow">{reminder.text}</span>
                 <button
                   type="button"
                   className="ib"
-                  aria-label={t("Delete reminder {0}", reminder.text)}
+                  aria-label={
+                    reminder.projected
+                      ? t(
+                          "Open the first occurrence to delete the reminder series",
+                        )
+                      : t("Delete reminder {0}", reminder.text)
+                  }
+                  title={
+                    reminder.projected
+                      ? t(
+                          "Open the first occurrence to delete the reminder series",
+                        )
+                      : undefined
+                  }
+                  disabled={reminder.projected}
                   onClick={() =>
                     saveReminders((list) =>
                       list.filter((item) => item.id !== reminder.id),

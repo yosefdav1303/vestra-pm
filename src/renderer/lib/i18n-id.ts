@@ -1476,4 +1476,6 @@ export const ID: Record<string, string> = {
   Redo: "Ulangi",
   "Redo (Ctrl+Shift+Z)": "Ulangi (Ctrl+Shift+Z)",
   "Possible time conflict": "Kemungkinan bentrok waktu",
+  "Open the first occurrence to delete the reminder series":
+    "Buka occurrence pertama untuk menghapus seri reminder",
 };
