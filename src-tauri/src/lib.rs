@@ -3362,7 +3362,7 @@ fn create_capture_task<R: Runtime>(
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
-            "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'todo', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE ?4 END, 1, ?5, ?5, ?4)",
+            "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'todo', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4)",
             params![title, priority, recurrence, due_date, updated_at],
         )
         .map_err(|error| error.to_string())?;

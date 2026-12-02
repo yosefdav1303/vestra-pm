@@ -1702,3 +1702,14 @@ fn project_note_bisa_diubah_dari_editor() {
     );
     assert!(error.to_string().contains("Project not found"));
 }
+
+#[test]
+fn capture_recurring_tanpa_tanggal_memakai_waktu_dibuat_sebagai_anchor() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_capture_task",
+        json!({ "title": "Monthly tanpa tanggal", "priority": "medium", "dueDate": null, "recurrence": "monthly" }),
+    );
+    assert_eq!(task["due_date"], Value::Null);
+    assert!(task["recurrence_anchor"].is_i64());
+}
