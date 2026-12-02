@@ -1484,6 +1484,12 @@ export const ID: Record<string, string> = {
   "Capture saved to {0}": "Capture tersimpan ke {0}",
   "No due date": "Tanpa tanggal jatuh tempo",
   "Saved in Notes · Inbox": "Tersimpan di Notes · Inbox",
+  "Unsaved draft": "Draft yang belum tersimpan",
+  "unknown time": "waktu tidak diketahui",
+  "Queued {0} at {1}": "{0} dalam antrean pada {1}",
+  "Recovered Capture items": "Item Capture yang dipulihkan",
+  "The Capture menu was removed. These unsaved items were recovered automatically.":
+    "Menu Capture dihapus. Item yang belum tersimpan ini dipulihkan otomatis.",
   "Future recurrence preview": "Preview recurrence mendatang",
   "This answer cannot be regenerated because it has workspace approvals.":
     "Jawaban ini tidak bisa diregenerate karena punya approval workspace.",
