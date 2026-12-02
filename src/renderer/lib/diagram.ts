@@ -28,8 +28,10 @@ export type DiagramNode = {
   y: number;
 };
 export type DiagramEdge = { from: string; to: string; label: string };
+export type DiagramLayout = "flow" | "radial" | "organic" | "grid";
 export type Diagram = {
   title: string;
+  layout?: DiagramLayout;
   nodes: DiagramNode[];
   edges: DiagramEdge[];
 };
@@ -41,6 +43,15 @@ const GAP_Y = 56;
 const MAX_NODES = 40;
 
 const text = z.union([z.string(), z.number()]).transform(String);
+const coordinate = z
+  .union([
+    z.number().finite(),
+    z
+      .string()
+      .regex(/^-?\d+(?:\.\d+)?$/)
+      .transform(Number),
+  ])
+  .optional();
 const answerSchema = z.object({
   title: text.optional(),
   nodes: z
@@ -50,6 +61,8 @@ const answerSchema = z.object({
         label: text.optional(),
         shape: z.string().optional(),
         color: z.string().optional(),
+        x: coordinate,
+        y: coordinate,
       }),
     )
     .min(1),
@@ -62,6 +75,7 @@ const answerSchema = z.object({
       }),
     )
     .optional(),
+  layout: z.string().optional(),
 });
 
 /**
@@ -72,6 +86,7 @@ const answerSchema = z.object({
 export function layoutDiagram(
   nodes: DiagramNode[],
   edges: DiagramEdge[],
+  layout: DiagramLayout = "flow",
 ): DiagramNode[] {
   const known = new Set(nodes.map((node) => node.id));
   const next = new Map<string, string[]>();
@@ -137,6 +152,74 @@ export function layoutDiagram(
       });
     });
   });
+  if (layout === "grid") {
+    const columns = Math.ceil(Math.sqrt(nodes.length));
+    return nodes.map((node, index) => ({
+      ...node,
+      x: (index % columns) * (NODE_W + GAP_X),
+      y: Math.floor(index / columns) * (NODE_H + GAP_Y),
+    }));
+  }
+  if (layout === "organic") {
+    // Komposisi bebas tetapi tetap stabil: tiap lapis digeser bergantian dan
+    // simpul tidak lagi berada pada grid yang kaku seperti template flowchart.
+    return placed.map((node, index) => {
+      const row = Math.round(node.y / (NODE_H + GAP_Y));
+      return {
+        ...node,
+        x: node.x + (row % 2 === 0 ? -1 : 1) * ((index % 3) * 18 + 14),
+        y: node.y + ((index * 23) % 34) - 17,
+      };
+    });
+  }
+  return placed;
+}
+
+/** Susunan radial untuk mind map/peta konsep: pusat, lalu cincin kedalaman. */
+function layoutRadial(
+  nodes: DiagramNode[],
+  edges: DiagramEdge[],
+): DiagramNode[] {
+  if (nodes.length === 0) return [];
+  const center = nodes[0];
+  const depth = new Map<string, number>([[center.id, 0]]);
+  let changed = true;
+  for (let pass = 0; pass < nodes.length && changed; pass += 1) {
+    changed = false;
+    for (const edge of edges) {
+      const from = depth.get(edge.from);
+      const to = depth.get(edge.to);
+      if (from !== undefined && (to === undefined || to > from + 1)) {
+        depth.set(edge.to, from + 1);
+        changed = true;
+      }
+    }
+  }
+  const rings = new Map<number, DiagramNode[]>();
+  for (const node of nodes.slice(1)) {
+    const ring = Math.min(depth.get(node.id) ?? 1, 3);
+    rings.set(ring, [...(rings.get(ring) ?? []), node]);
+  }
+  const cx = 430;
+  const cy = 260;
+  const placed: DiagramNode[] = [
+    { ...center, x: cx - NODE_W / 2, y: cy - NODE_H / 2 },
+  ];
+  for (const [ring, ringNodes] of [...rings.entries()].sort(
+    (a, b) => a[0] - b[0],
+  )) {
+    const radiusX = 230 + ring * 95;
+    const radiusY = 105 + ring * 62;
+    ringNodes.forEach((node, index) => {
+      const angle =
+        (Math.PI * 2 * index) / ringNodes.length - Math.PI / 2 + ring * 0.37;
+      placed.push({
+        ...node,
+        x: Math.round(cx + Math.cos(angle) * radiusX - NODE_W / 2),
+        y: Math.round(cy + Math.sin(angle) * radiusY - NODE_H / 2),
+      });
+    });
+  }
   return placed;
 }
 
@@ -176,9 +259,30 @@ export function parseDiagram(answer: string, fallback: string): Diagram | null {
       to: edge.to,
       label: (edge.label ?? "").trim().slice(0, 40),
     }));
+  const layouts: DiagramLayout[] = ["flow", "radial", "organic", "grid"];
+  const layout = layouts.find((item) => item === parsed.data.layout) ?? "flow";
+  // Model boleh memilih koordinat sendiri untuk komposisi canvas yang lebih
+  // kreatif. Koordinat hanya dipakai bila lengkap untuk semua simpul; kalau
+  // setengah-setengah, Vestra jatuh ke layout topologi supaya tidak bertumpuk.
+  const rawPositions = new Map<string, { x: number; y: number }>();
+  for (const raw of parsed.data.nodes) {
+    if (
+      !rawPositions.has(raw.id) &&
+      typeof raw.x === "number" &&
+      typeof raw.y === "number"
+    )
+      rawPositions.set(raw.id, { x: Math.round(raw.x), y: Math.round(raw.y) });
+  }
+  const explicit =
+    nodes.length > 0 && nodes.every((node) => rawPositions.has(node.id))
+      ? nodes.map((node) => ({ ...node, ...rawPositions.get(node.id) }))
+      : layout === "radial"
+        ? layoutRadial(nodes, edges)
+        : layoutDiagram(nodes, edges, layout);
   return {
     title: (parsed.data.title ?? fallback).trim().slice(0, 80),
-    nodes: layoutDiagram(nodes, edges),
+    layout,
+    nodes: explicit,
     edges,
   };
 }
