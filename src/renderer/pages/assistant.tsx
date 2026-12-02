@@ -60,6 +60,8 @@ import {
 import {
   type Diagram,
   diagramText,
+  NODE_H,
+  NODE_W,
   parseDiagram,
 } from "@/renderer/lib/diagram";
 import { t } from "@/renderer/lib/i18n";
@@ -75,6 +77,7 @@ import {
   takeAnswerMeta,
   writeAiChoice,
 } from "@/renderer/lib/ipc/ai";
+import { createCanvas, createCanvasItem } from "@/renderer/lib/ipc/canvas";
 import { call, isDesktop } from "@/renderer/lib/ipc/client";
 import {
   openExternal,
@@ -85,6 +88,7 @@ import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import type { UpdateTaskInput } from "@/renderer/lib/ipc/tasks";
 import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
+import { queryKeys } from "@/renderer/lib/query/keys";
 import {
   parseQuickAddTask,
   type QuickAddTask,
@@ -559,6 +563,58 @@ export function AssistantPage() {
       .slice(0, 6);
   };
 
+  const scrollChatBottom = (behavior: ScrollBehavior = "smooth") => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        scroller.current?.scrollTo({
+          top: scroller.current.scrollHeight,
+          behavior,
+        });
+      });
+    });
+  };
+
+  const openDiagramInCanvas = async (diagram: Diagram) => {
+    const canvas = await createCanvas(diagram.title || t("Diagram"));
+    const ids = new Map<string, number>();
+    for (const item of diagram.nodes) {
+      const shape = await createCanvasItem({
+        kind: "shape",
+        x: item.x,
+        y: item.y,
+        w: NODE_W,
+        h: NODE_H,
+        text: [item.shape === "rounded" ? "rect" : item.shape, item.label]
+          .filter(Boolean)
+          .join("\n"),
+        color: item.color,
+        canvasId: canvas.id,
+      });
+      ids.set(item.id, shape.id);
+    }
+    for (const edge of diagram.edges) {
+      const fromId = ids.get(edge.from);
+      const toId = ids.get(edge.to);
+      if (fromId === undefined || toId === undefined || fromId === toId)
+        continue;
+      await createCanvasItem({
+        kind: "connector",
+        x: 0,
+        y: 0,
+        w: 0,
+        h: 0,
+        text: `→${edge.label}`,
+        color: "amber",
+        fromId,
+        toId,
+        canvasId: canvas.id,
+      });
+    }
+    localStorage.setItem("vestra.canvas.active", String(canvas.id));
+    await queryClient.refetchQueries({ queryKey: queryKeys.canvas });
+    navigate("/canvas");
+  };
+
   const ask = async (value: string, baseMessages?: Message[]) => {
     const trimmed = value.trim();
     if (!trimmed || busy) return;
@@ -579,6 +635,7 @@ export function AssistantPage() {
       ...current,
       { id: nextMessageId.current++, role: "user", text: trimmed },
     ]);
+    scrollChatBottom("auto");
     setBusy(true);
     // Jawaban milik percakapan tempat pertanyaannya dikirim, walau pengguna
     // sudah pindah ke percakapan lain sebelum jawabannya datang.
@@ -897,6 +954,13 @@ export function AssistantPage() {
           queryKey: aiUsageKey(choice.provider),
         });
       if (id !== null && (doc || diagram)) setOpenDoc(id);
+      if (id !== null && diagram) {
+        void openDiagramInCanvas(diagram).catch(() => {
+          toast.error(
+            t("The diagram is ready, but it could not be opened in Canvas."),
+          );
+        });
+      }
     } catch (error) {
       deliver({
         role: "assistant",
