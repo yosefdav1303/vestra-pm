@@ -124,7 +124,7 @@ pub fn has_node() -> bool {
     on_path("node").is_some() && on_path("npm").is_some()
 }
 
-pub(crate) fn quiet(command: &mut Command) {
+fn quiet_env(command: &mut Command) {
     // Agen npm adalah skrip yang memanggil `node`; ia harus menemukannya
     // walau Node.js dipasang setelah Vestra dibuka.
     command.env("PATH", search_path());
@@ -133,6 +133,25 @@ pub(crate) fn quiet(command: &mut Command) {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+}
+
+/// Proses sekali jalan ikut mati bila worker pembuatnya berakhir. Ini tidak
+/// dipakai untuk agent pooled: di Linux PDEATHSIG mengikat anak ke thread,
+/// bukan proses Vestra, sehingga pool akan terbunuh saat worker idle retire.
+pub(crate) fn quiet(command: &mut Command) {
+    quiet_env(command);
+    #[cfg(target_os = "linux")]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+}
+
+fn quiet_persistent(command: &mut Command) {
+    quiet_env(command);
 }
 
 /// Windows: satu Job untuk semua anak proses, ditutup (dan anak-anaknya
@@ -740,7 +759,12 @@ impl Drop for Client {
 }
 
 impl Client {
-    pub(crate) fn start(agent: &Agent, cwd: &Path, provider: &str) -> Result<Self, String> {
+    fn start_lifetime(
+        agent: &Agent,
+        cwd: &Path,
+        provider: &str,
+        persistent: bool,
+    ) -> Result<Self, String> {
         let mut command = Command::new(&agent.program);
         command
             .args(&agent.args)
@@ -751,7 +775,11 @@ impl Client {
         for name in API_KEY_ENV {
             command.env_remove(name);
         }
-        quiet(&mut command);
+        if persistent {
+            quiet_persistent(&mut command);
+        } else {
+            quiet(&mut command);
+        }
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         adopt(&child);
         let stdin = child.stdin.take().ok_or("Agent has no input")?;
@@ -794,6 +822,14 @@ impl Client {
             size: None,
             commands: Vec::new(),
         })
+    }
+
+    pub(crate) fn start(agent: &Agent, cwd: &Path, provider: &str) -> Result<Self, String> {
+        Self::start_lifetime(agent, cwd, provider, false)
+    }
+
+    fn start_persistent(agent: &Agent, cwd: &Path, provider: &str) -> Result<Self, String> {
+        Self::start_lifetime(agent, cwd, provider, true)
     }
 
     pub(crate) fn no_subscription(&self) -> bool {
@@ -981,13 +1017,29 @@ fn scratch(root: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub(crate) fn open(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
+fn open_lifetime(
+    root: &Path,
+    provider: &str,
+    persistent: bool,
+) -> Result<(Client, PathBuf), String> {
     let agent = agent(root, provider).ok_or("Install this provider first")?;
     let cwd = scratch(root)?;
-    let mut client = Client::start(&agent, &cwd, provider)?;
+    let mut client = if persistent {
+        Client::start_persistent(&agent, &cwd, provider)?
+    } else {
+        Client::start(&agent, &cwd, provider)?
+    };
     client.initialize()?;
     client.settle(Duration::from_millis(400));
     Ok((client, cwd))
+}
+
+pub(crate) fn open(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
+    open_lifetime(root, provider, false)
+}
+
+fn open_persistent(root: &Path, provider: &str) -> Result<(Client, PathBuf), String> {
+    open_lifetime(root, provider, true)
 }
 
 pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
@@ -1117,7 +1169,7 @@ pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiA
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if !pool.contains_key(&key) {
-        pool.insert(key.clone(), open(root, provider)?);
+        pool.insert(key.clone(), open_persistent(root, provider)?);
     }
     let Some((client, cwd)) = pool.get_mut(&key) else {
         return Err("The AI agent could not be started".to_string());
