@@ -87,7 +87,7 @@ const DESIGN_STRONG =
 const DESIGN_CREATE =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual)\b/i;
 const DESIGN_SCREEN_CREATE =
-  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(screen|layar|dashboard|mobile app|web app)\b/i;
+  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(screen|layar)\b/i;
 
 const DIAGRAM_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram(nya)?|flow ?chart|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
