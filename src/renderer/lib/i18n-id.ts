@@ -1499,4 +1499,12 @@ export const ID: Record<string, string> = {
     "Undo mengembalikan kondisi workspace sebelumnya sebisa mungkin.",
   "I could not find one unambiguous active parent task matching {0}. Use a more specific name or #ID.":
     "Aku tidak menemukan satu task induk aktif yang tidak ambigu untuk {0}. Gunakan nama lebih spesifik atau #ID.",
+  Comments: "Komentar",
+  "No comments yet. Write progress, blockers, or decisions here.":
+    "Belum ada komentar. Tulis progres, blocker, atau keputusan di sini.",
+  "Write a progress comment…": "Tulis komentar progres…",
+  Post: "Kirim",
+  "What's new in this version": "Yang baru di versi ini",
+  "No detailed notes are available for this release.":
+    "Belum ada catatan detail untuk rilis ini.",
 };

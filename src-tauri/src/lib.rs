@@ -24,7 +24,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -171,6 +171,39 @@ fn get_task(connection: &rusqlite::Connection, task_id: i64) -> Result<Task, Str
     connection
         .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskComment {
+    pub id: i64,
+    pub task_id: i64,
+    pub body: String,
+    pub kind: String,
+    pub created_at: i64,
+}
+
+fn map_task_comment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskComment> {
+    Ok(TaskComment {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        body: row.get(2)?,
+        kind: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+fn add_task_activity(
+    connection: &Connection,
+    task_id: i64,
+    body: impl AsRef<str>,
+) -> Result<(), String> {
+    connection
+        .execute(
+            "INSERT INTO task_comments(task_id, body, kind, created_at) VALUES (?1, ?2, 'activity', ?3)",
+            params![task_id, body.as_ref(), now_unix()],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -765,6 +798,21 @@ fn open_database(path: &Path) -> Result<Connection, String> {
             // meskipun occurrence sebelumnya ter-clamp ke 28/30.
             transaction
                 .execute_batch("ALTER TABLE tasks ADD COLUMN recurrence_anchor INTEGER;")
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 16 {
+            // Aktivitas task hanya menambah catatan; task existing tidak berubah.
+            transaction
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS task_comments (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                         body TEXT NOT NULL,
+                         kind TEXT NOT NULL DEFAULT 'comment',
+                         created_at INTEGER NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments(task_id, created_at);",
+                )
                 .map_err(|error| error.to_string())?;
         }
         transaction
@@ -3258,6 +3306,7 @@ fn create_task<R: Runtime>(
         )
         .map_err(|error| error.to_string())?;
     let id = connection.last_insert_rowid();
+    add_task_activity(&connection, id, "Task created")?;
     get_task(&connection, id)
 }
 
@@ -3577,7 +3626,59 @@ fn create_subtask<R: Runtime>(
             params![title, parent.priority, parent.project_id, parent.sprint_id, parent_id, timestamp],
         )
         .map_err(|error| error.to_string())?;
+    add_task_activity(&connection, parent_id, format!("Subtask added: {title}"))?;
     get_task(&connection, connection.last_insert_rowid())
+}
+
+#[tauri::command]
+fn list_task_comments<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+) -> Result<Vec<TaskComment>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    get_task(&connection, task_id)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT id, task_id, body, kind, created_at FROM task_comments WHERE task_id = ?1 ORDER BY created_at, id",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(params![task_id], map_task_comment_row)
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn add_task_comment<R: Runtime>(
+    app: AppHandle<R>,
+    task_id: i64,
+    body: String,
+) -> Result<TaskComment, String> {
+    let body = body.trim().to_string();
+    if body.is_empty() {
+        return Err("A comment needs text".to_string());
+    }
+    if body.chars().count() > 4000 {
+        return Err("A comment is limited to 4000 characters".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    get_task(&connection, task_id)?;
+    let timestamp = now_unix();
+    connection
+        .execute(
+            "INSERT INTO task_comments(task_id, body, kind, created_at) VALUES (?1, ?2, 'comment', ?3)",
+            params![task_id, body, timestamp],
+        )
+        .map_err(|error| error.to_string())?;
+    let id = connection.last_insert_rowid();
+    connection
+        .query_row(
+            "SELECT id, task_id, body, kind, created_at FROM task_comments WHERE id = ?1",
+            params![id],
+            map_task_comment_row,
+        )
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -3726,6 +3827,11 @@ fn set_task_status<R: Runtime>(
             params![next_status, updated_at, completed_at, task_id],
         )
         .map_err(|error| error.to_string())?;
+    add_task_activity(
+        &connection,
+        task_id,
+        format!("Status changed from {current_status} to {next_status}"),
+    )?;
     if next_status == "done" {
         spawn_recurring_task(&connection, task_id)?;
     }
@@ -4461,6 +4567,8 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         list_tasks,
         create_task,
         create_subtask,
+        list_task_comments,
+        add_task_comment,
         set_task_recurrence,
         set_task_dependencies,
         set_task_custom_fields,

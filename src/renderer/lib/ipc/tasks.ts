@@ -1,5 +1,13 @@
 import { callParsed } from "./client";
-import { type Task, type TaskStatus, taskSchema, tasksSchema } from "./schemas";
+import {
+  type Task,
+  type TaskComment,
+  type TaskStatus,
+  taskCommentSchema,
+  taskCommentsSchema,
+  taskSchema,
+  tasksSchema,
+} from "./schemas";
 
 export type TaskInput = {
   title: string;
@@ -97,6 +105,25 @@ export function createSubtask(parentId: number, title: string): Promise<Task> {
     parentId,
     title,
   });
+}
+
+export function listTaskComments(taskId: number): Promise<TaskComment[]> {
+  return callParsed(
+    "list_task_comments",
+    (value) => taskCommentsSchema.parse(value),
+    { taskId },
+  );
+}
+
+export function addTaskComment(
+  taskId: number,
+  body: string,
+): Promise<TaskComment> {
+  return callParsed(
+    "add_task_comment",
+    (value) => taskCommentSchema.parse(value),
+    { taskId, body },
+  );
 }
 
 export function setTaskRecurrence(

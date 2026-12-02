@@ -182,3 +182,21 @@ describe("skema integrasi", () => {
     expect(parsed.duration).toBe(213);
   });
 });
+
+it("release notes markdown diubah menjadi bagian informatif", async () => {
+  const { parseReleaseNotes } = await import("@/renderer/lib/release-notes");
+  expect(
+    parseReleaseNotes(
+      `## Fixes\n- **Notch** no longer freezes\n- Notes copy works across lines\n\n## Enhancements\n1. ClickUp-style task detail\n[Release page](https://example.com)`,
+    ),
+  ).toEqual([
+    {
+      title: "Fixes",
+      items: ["Notch no longer freezes", "Notes copy works across lines"],
+    },
+    {
+      title: "Enhancements",
+      items: ["ClickUp-style task detail", "Release page"],
+    },
+  ]);
+});

@@ -1604,3 +1604,41 @@ fn attachment_lama_tetap_disimpan_saat_path_dipakai_ulang() {
     harness.ok("backup_workspace_now", json!({}));
     assert!(Path::new(&original).exists());
 }
+
+#[test]
+fn komentar_task_manual_dan_aktivitas_status_berurutan() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Track progress", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let comment = harness.ok(
+        "add_task_comment",
+        json!({ "taskId": task["id"], "body": "Sedang mengerjakan API" }),
+    );
+    assert_eq!(comment["kind"], json!("comment"));
+    assert!(comment["created_at"].as_i64().unwrap() > 0);
+
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": task["id"], "nextStatus": "in_progress" }),
+    );
+    let comments = harness.ok("list_task_comments", json!({ "taskId": task["id"] }));
+    let items = comments.as_array().unwrap();
+    assert!(items
+        .iter()
+        .any(|item| item["body"] == json!("Task created")));
+    assert!(items
+        .iter()
+        .any(|item| item["body"] == json!("Sedang mengerjakan API")));
+    assert!(items.iter().any(|item| item["body"]
+        .as_str()
+        .unwrap()
+        .contains("Status changed from todo to in_progress")));
+
+    let error = harness.err(
+        "add_task_comment",
+        json!({ "taskId": task["id"], "body": "   " }),
+    );
+    assert!(error.to_string().contains("needs text"));
+}
