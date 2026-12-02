@@ -4902,6 +4902,12 @@ fn show_notch<R: Runtime>(window: &tauri::WebviewWindow<R>) -> Result<(), String
         .map_err(|error| error.to_string())?;
     resize_notch_window(window, width, height)?;
     window.show().map_err(|error| error.to_string())?;
+    // Windows membuat ulang tombol taskbar saat jendela hidden ditampilkan;
+    // karena itu skip-taskbar harus dipasang lagi setelah show, bukan hanya
+    // sebelumnya.
+    window
+        .set_skip_taskbar(true)
+        .map_err(|error| error.to_string())?;
     // Beberapa window manager menaruh ulang posisi setelah show; paku lagi.
     resize_notch_window(window, width, height)?;
     let _ = window.set_focus();
