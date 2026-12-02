@@ -234,14 +234,14 @@ function findWorkspaceTask(
       task.status !== "done" &&
       (allowSubtasks || task.parentId === null),
   );
-  const numeric = needle.match(/^#?(\d+)$/);
-  if (numeric)
-    return candidates.find((task) => task.id === Number(numeric[1])) ?? null;
   const exact = candidates.filter(
     (task) => task.title.toLowerCase() === needle,
   );
   if (exact.length === 1) return exact[0];
   if (exact.length > 1) return null;
+  const numeric = needle.match(/^#(\d+)$/);
+  if (numeric)
+    return candidates.find((task) => task.id === Number(numeric[1])) ?? null;
   const partial = candidates.filter((task) =>
     task.title.toLowerCase().includes(needle),
   );
@@ -1038,9 +1038,11 @@ export function AssistantPage() {
       const refreshed = await tasks.refetch();
       const latest = refreshed.data?.find((task) => task.id === action.taskId);
       if (!latest) throw new Error(t("The schedule request is incomplete."));
+      const current = taskSnapshotOf(latest);
+      delete current.recurrenceAnchor;
       await updateTask.mutateAsync({
         id: action.taskId,
-        input: { ...taskSnapshotOf(latest), dueDate: action.nextDueDate },
+        input: { ...current, dueDate: action.nextDueDate },
       });
       updateAction(ownerChatId, message.id, { ...action, state: "applied" });
     } else {
