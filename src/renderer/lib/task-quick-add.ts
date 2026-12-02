@@ -71,9 +71,9 @@ export function parseQuickAddTask(
     const contextBefore = title
       .slice(Math.max(0, match.index - 24), match.index)
       .toLowerCase();
-    const versionContext = /\b(version|versi|v|timestamp|time stamp)\s*$/.test(
-      contextBefore,
-    );
+    const versionContext = /\b(version|versi|v)\s*$/.test(contextBefore);
+    const timestampContext = /\b(timestamp|time stamp)\s*$/.test(contextBefore);
+    const chapterContext = /\bchapter\s*$/.test(contextBefore);
     const following = title.slice(match.index + match[0].length);
     const streetContext =
       /^\s+(?:[A-Za-z0-9][\w'.-]*\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|drive|dr)\b/i.test(
@@ -82,14 +82,21 @@ export function parseQuickAddTask(
     if (
       afterVersionDot ||
       beforeVersionDot ||
-      versionContext ||
+      (versionContext && !prefix) ||
+      timestampContext ||
+      (chapterContext && !prefix) ||
       (prefix && !minuteText && !markerText && streetContext) ||
       !(minuteText || prefix || markerText) ||
       (minuteText &&
         match[0].includes(".") &&
         !prefix &&
         !markerText &&
-        !/^\s*[.!?]?\s*$/.test(following))
+        !(
+          /^\s*[.!?]?\s*$/.test(following) ||
+          /^\s+(today|tomorrow|besok|hari ini|lusa|next week|minggu depan)\b/i.test(
+            following,
+          )
+        ))
     )
       continue;
     // Marker pm/am adalah bukti jam paling kuat. Prefix at/jam pada angka

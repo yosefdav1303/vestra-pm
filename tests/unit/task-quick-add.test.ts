@@ -180,6 +180,22 @@ describe("parseQuickAddTask", () => {
     expect(parsed.title).toBe("Review timestamp at 1:30 in the recording");
     expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(9);
   });
+
+  it("parses Indonesian dotted times before dates", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Kirim laporan 14.30 besok", now);
+    expect(parsed.title).toBe("Kirim laporan");
+    const due = new Date((parsed.dueDate ?? 0) * 1000);
+    expect(due.getHours()).toBe(14);
+    expect(due.getMinutes()).toBe(30);
+  });
+
+  it("accepts explicit deadlines after version wording", () => {
+    const now = new Date(2026, 11, 1, 9, 0, 0);
+    const parsed = parseQuickAddTask("Deploy the new version at 3pm", now);
+    expect(parsed.title).toBe("Deploy the new version");
+    expect(new Date((parsed.dueDate ?? 0) * 1000).getHours()).toBe(15);
+  });
   it("keeps plain titles unchanged", () => {
     expect(parseQuickAddTask("Read specs").title).toBe("Read specs");
     expect(parseQuickAddTask("Read specs").dueDate).toBeNull();
