@@ -855,7 +855,7 @@ export function AssistantPage() {
     webIntent = false,
   ): Promise<SearchHit[]> => {
     if (
-      /^(hi|halo|hello|hey|yo|bro|tes|test|ping)(\s+(hi|halo|hello|hey|yo|bro|tes|test|ping))*[!.\s]*$/i.test(
+      /^(hi|halo|hello|hey|yo|bro)(\s+(hi|halo|hello|hey|yo|bro))*[!.\s]*$/i.test(
         value.trim(),
       )
     ) {
