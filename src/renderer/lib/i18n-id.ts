@@ -1597,6 +1597,7 @@ export const ID: Record<string, string> = {
   "You can attach up to 4 files.": "Maksimal 4 file bisa dilampirkan.",
   Provider: "Provider",
   "Queued: {0}": "Antre: {0}",
+  Queued: "Antre",
   Reasoning: "Reasoning",
   "Provider default": "Default provider",
   Scopes: "Scope",
