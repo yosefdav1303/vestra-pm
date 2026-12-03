@@ -2540,6 +2540,18 @@ html .stage {
     grid-template-columns: 220px 1fr 300px;
     height: 100%;
   }
+  .asst.wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .asst.wide .asst-thread {
+    max-width: min(960px, 100%);
+  }
+  .asst.wide .asst-side {
+    display: none;
+  }
+  .asst.wide.with-doc {
+    grid-template-columns: minmax(320px, 1fr) minmax(380px, 1.25fr);
+  }
   .asst-nav {
     border-right: 1px solid var(--bd);
     padding: 14px 10px;

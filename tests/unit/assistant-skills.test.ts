@@ -232,3 +232,97 @@ it("memori project tersimpan lokal dan bisa difilter", async () => {
   expect(memory.memoryForProject(all, 2)).toHaveLength(1);
   expect(memory.memoryContext(all)).toContain("sprint Vestra");
 });
+
+it("konteks assistant dikompresi dengan anchor awal dan budget", async () => {
+  const { buildChatHistory, buildContext, fitTextBudget } = await import(
+    "@/renderer/lib/assistant"
+  );
+  const turns = [
+    { role: "user" as const, text: `Intent awal ${"x".repeat(700)}` },
+    ...Array.from({ length: 10 }, (_, index) => ({
+      role: index % 2 ? ("assistant" as const) : ("user" as const),
+      text: `turn ${index} ${"y".repeat(900)}`,
+    })),
+  ];
+  const history = buildChatHistory(turns);
+  expect(history.length).toBeLessThanOrEqual(4100);
+  expect(history).toContain("Original user intent");
+  expect(history).toContain("compressed");
+
+  const context = buildContext(
+    Array.from({ length: 8 }, (_, index) => ({
+      entityType: "note" as const,
+      id: index,
+      title: `Note ${index}`,
+      snippet: "z".repeat(1500),
+    })),
+  );
+  expect(context.length).toBeLessThanOrEqual(6100);
+  expect(fitTextBudget("abcde", 20)).toBe("abcde");
+});
+
+it("natural design flow diarahkan ke diagram", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(
+    detectSkill("buatkan design flow terkait transaksi rtgs dong")?.skill,
+  ).toBe("diagram");
+});
+
+it("layered graph layout menata vertikal tanpa overlap", async () => {
+  const { layeredGraphLayout } = await import("@/renderer/lib/graph-layout");
+  const nodes = Array.from({ length: 8 }, (_, index) => ({
+    id: `n${index}`,
+    x: index * 5,
+    y: 0,
+    w: 160,
+    h: 64,
+  }));
+  const positions = layeredGraphLayout(
+    nodes,
+    nodes.slice(0, -1).map((node, index) => ({
+      from: node.id,
+      to: nodes[index + 1].id,
+    })),
+  );
+  const rows = [...positions.values()].map((item) => item.y);
+  expect(Math.max(...rows)).toBeGreaterThan(300);
+  expect(positions.get("n0")?.x).toBe(positions.get("n1")?.x);
+  for (const [a, pa] of positions) {
+    for (const [b, pb] of positions) {
+      if (a === b) continue;
+      const overlap =
+        pa.x < pb.x + 160 &&
+        pb.x < pa.x + 160 &&
+        pa.y < pb.y + 64 &&
+        pb.y < pa.y + 64;
+      expect(overlap).toBe(false);
+    }
+  }
+});
+
+it("design flow di awal kalimat tetap ke diagram", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Design flow for a mobile app")?.skill).toBe("diagram");
+});
+
+it("feedback loop tidak membalik layered layout", async () => {
+  const { layeredGraphLayout } = await import("@/renderer/lib/graph-layout");
+  const nodes = ["a", "b", "c"].map((id, index) => ({
+    id,
+    x: 0,
+    y: index,
+    w: 100,
+    h: 40,
+  }));
+  const positions = layeredGraphLayout(nodes, [
+    { from: "a", to: "b" },
+    { from: "b", to: "c" },
+    { from: "c", to: "a" },
+  ]);
+  expect((positions.get("a")?.y ?? 0) < (positions.get("b")?.y ?? 0)).toBe(
+    true,
+  );
+  expect((positions.get("b")?.y ?? 0) < (positions.get("c")?.y ?? 0)).toBe(
+    true,
+  );
+});

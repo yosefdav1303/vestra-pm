@@ -37,6 +37,7 @@ import {
   useUpdateCanvasItem,
 } from "@/renderer/hooks/use-canvas";
 import { useTasks } from "@/renderer/hooks/use-tasks";
+import { layeredGraphLayout } from "@/renderer/lib/graph-layout";
 import { t } from "@/renderer/lib/i18n";
 import type { CanvasItem, Task } from "@/renderer/lib/ipc/schemas";
 import { cn } from "@/renderer/lib/utils";
@@ -762,103 +763,30 @@ export function CanvasPage() {
     }
     const movable = freeNodes;
     if (movable.length < 2) return;
-    const known = new Set(movable.map((item) => item.id));
-    const edges = connectors
-      .filter(
-        (item) =>
-          item.fromId != null &&
-          item.toId != null &&
-          known.has(item.fromId) &&
-          known.has(item.toId) &&
-          item.fromId !== item.toId,
-      )
-      .map((item) => ({
-        from: item.fromId as number,
-        to: item.toId as number,
-      }));
-    const outgoing = new Map<number, number[]>();
-    for (const edge of edges)
-      outgoing.set(edge.from, [...(outgoing.get(edge.from) ?? []), edge.to]);
-
-    // Hanya edge maju yang menentukan layer; edge balik pada cycle tetap
-    // digambar, tetapi tidak membuat perhitungan layer berputar tanpa akhir.
-    const state = new Map<number, "open" | "done">();
-    const forward: Array<{ from: number; to: number }> = [];
-    const visit = (start: number) => {
-      const stack = [{ id: start, at: 0 }];
-      state.set(start, "open");
-      while (stack.length > 0) {
-        const top = stack[stack.length - 1];
-        const to = (outgoing.get(top.id) ?? [])[top.at];
-        if (to === undefined) {
-          state.set(top.id, "done");
-          stack.pop();
-          continue;
-        }
-        top.at += 1;
-        if (state.get(to) === "open") continue;
-        forward.push({ from: top.id, to });
-        if (!state.has(to)) {
-          state.set(to, "open");
-          stack.push({ id: to, at: 0 });
-        }
-      }
-    };
-    for (const item of movable) if (!state.has(item.id)) visit(item.id);
-
-    const depth = new Map(movable.map((item) => [item.id, 0]));
-    for (let pass = 0; pass < movable.length; pass += 1) {
-      let moved = false;
-      for (const edge of forward) {
-        const next = (depth.get(edge.from) ?? 0) + 1;
-        if ((depth.get(edge.to) ?? 0) < next) {
-          depth.set(edge.to, next);
-          moved = true;
-        }
-      }
-      if (!moved) break;
-    }
-
-    const columns = new Map<number, CanvasItem[]>();
-    for (const item of movable) {
-      const at = depth.get(item.id) ?? 0;
-      columns.set(at, [...(columns.get(at) ?? []), item]);
-    }
-    const ordered = [...columns.entries()].sort((a, b) => a[0] - b[0]);
-    const gapX = 84;
-    const gapY = 30;
-    const metrics = ordered.map(([, column]) => {
-      const sorted = [...column].sort((a, b) => a.y - b.y || a.x - b.x);
-      return {
-        column: sorted,
-        width: Math.max(...sorted.map((item) => item.w)),
-        height:
-          sorted.reduce((sum, item) => sum + heightOf(item), 0) +
-          Math.max(0, sorted.length - 1) * gapY,
-      };
+    const positions = layeredGraphLayout(
+      movable.map((item) => ({
+        id: item.id,
+        x: item.x,
+        y: item.y,
+        w: item.w,
+        h: heightOf(item),
+      })),
+      connectors
+        .filter(
+          (item) =>
+            item.fromId != null &&
+            item.toId != null &&
+            item.fromId !== item.toId,
+        )
+        .map((item) => ({
+          from: item.fromId as number,
+          to: item.toId as number,
+        })),
+    );
+    const changes = movable.flatMap((item) => {
+      const position = positions.get(String(item.id));
+      return position ? [{ item, patch: position }] : [];
     });
-    const totalHeight = Math.max(...metrics.map((item) => item.height));
-    const originX = Math.min(...movable.map((item) => item.x));
-    const originY = Math.min(...movable.map((item) => item.y));
-    const changes: Array<{
-      item: CanvasItem;
-      patch: { x: number; y: number };
-    }> = [];
-    let x = originX;
-    for (const metric of metrics) {
-      let y = originY + (totalHeight - metric.height) / 2;
-      for (const item of metric.column) {
-        changes.push({
-          item,
-          patch: {
-            x: Math.round(x + (metric.width - item.w) / 2),
-            y: Math.round(y),
-          },
-        });
-        y += heightOf(item) + gapY;
-      }
-      x += metric.width + gapX;
-    }
     commitMany(changes);
     if (changes.length > 0) toast.success(t("Canvas layout tidied"));
   };

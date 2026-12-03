@@ -1641,4 +1641,10 @@ export const ID: Record<string, string> = {
   "No loose Canvas items need alignment.":
     "Tidak ada item Canvas lepas yang perlu dirapikan.",
   Permissions: "Izin",
+  "Expand chat": "Perlebar chat",
+  "Narrow chat": "Tampilkan panel chat",
+  "Open task": "Buka task",
+  "Delete task": "Hapus task",
+  "Answer reached the provider output limit. Ask “continue” for the rest.":
+    "Jawaban mencapai batas output provider. Minta “lanjutkan” untuk sisa jawaban.",
 };

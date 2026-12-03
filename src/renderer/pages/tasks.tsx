@@ -18,6 +18,7 @@ import {
   Save,
   Settings2,
   Table2,
+  Trash2,
   Type,
   User,
   Zap,
@@ -186,9 +187,30 @@ export function TasksPage() {
   const [quickTitle, setQuickTitle] = useState("");
   const [savedViews, setSavedViews] = useState<SavedView[]>(loadSavedViews);
   const [bulkPreview, setBulkPreview] = useState<BulkPreview | null>(null);
+  const [taskMenu, setTaskMenu] = useState<{
+    id: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const [lastBulkUndo, setLastBulkUndo] = useState<
     BulkPreview["snapshots"] | null
   >(null);
+
+  useEffect(() => {
+    if (!taskMenu) return;
+    const close = () => setTaskMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("blur", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [taskMenu]);
 
   const projectName = useMemo(
     () => new Map((projects.data ?? []).map((item) => [item.id, item.name])),
@@ -478,6 +500,9 @@ export function TasksPage() {
   };
 
   const openTask = (tasks.data ?? []).find((task) => task.id === openId);
+  const menuTask = taskMenu
+    ? (tasks.data ?? []).find((task) => task.id === taskMenu.id)
+    : undefined;
 
   useEffect(() => {
     const linked = Number(params.get("task") ?? 0);
@@ -762,7 +787,24 @@ export function TasksPage() {
                       const on = selected.has(task.id);
                       const allowed = ALLOWED_STATUS[task.status];
                       return (
-                        <tr key={task.id} className={cn(on && "sel")}>
+                        <tr
+                          key={task.id}
+                          className={cn(on && "sel")}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            setTaskMenu({
+                              id: task.id,
+                              x: Math.min(
+                                event.clientX,
+                                window.innerWidth - 210,
+                              ),
+                              y: Math.min(
+                                event.clientY,
+                                window.innerHeight - 150,
+                              ),
+                            });
+                          }}
+                        >
                           <td>
                             <button
                               type="button"
@@ -1058,6 +1100,41 @@ export function TasksPage() {
           {lateCount}
         </span>
       </div>
+
+      {menuTask && taskMenu ? (
+        <div
+          className="pop ctx"
+          role="menu"
+          style={{ left: taskMenu.x, top: taskMenu.y }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="mi"
+            onClick={() => {
+              setOpenId(menuTask.id);
+              setTaskMenu(null);
+            }}
+          >
+            <CircleDot />
+            {t("Open task")}
+          </button>
+          <div className="ctx-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="mi ctx-danger"
+            onClick={() => {
+              if (openId === menuTask.id) setOpenId(null);
+              archive.mutate(menuTask.id);
+              setTaskMenu(null);
+            }}
+          >
+            <Trash2 />
+            {t("Delete task")}
+          </button>
+        </div>
+      ) : null}
 
       {openTask ? <TaskSheet task={openTask} onClose={closeTask} /> : null}
     </div>
