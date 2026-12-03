@@ -1656,4 +1656,6 @@ export const ID: Record<string, string> = {
     "Workbook Excel tidak memiliki sheet yang dapat dibaca.",
   "Excel files larger than 12 MB are not supported.":
     "File Excel lebih dari 12 MB tidak didukung.",
+  "The Excel shared-string table is too large or invalid.":
+    "Tabel shared-string Excel terlalu besar atau tidak valid.",
 };

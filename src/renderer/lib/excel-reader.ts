@@ -11,6 +11,12 @@ const XML_NSA_REL =
 
 const decoder = new TextDecoder();
 
+function elements(root: Document | Element, localName: string): Element[] {
+  return Array.from(root.getElementsByTagName("*")).filter(
+    (item) => item.localName === localName,
+  );
+}
+
 function parseXml(bytes: Uint8Array | undefined, label: string): Document {
   if (!bytes) throw new Error(t("The Excel workbook is missing {0}.", label));
   const document = new DOMParser().parseFromString(
@@ -51,7 +57,7 @@ function columnIndex(reference: string): number {
 }
 
 function textNodes(node: Element): string {
-  return Array.from(node.getElementsByTagName("t"))
+  return elements(node, "t")
     .map((item) => item.textContent ?? "")
     .join("");
 }
@@ -61,14 +67,96 @@ function escapeCell(value: string): string {
   return /[|"]/.test(clean) ? `"${clean.replace(/"/g, '""')}"` : clean;
 }
 
-function cellValue(cell: Element, sharedStrings: string[]): string {
+type ExcelStyle = { format: string };
+
+const BUILTIN_FORMATS: Record<number, string> = {
+  1: "0",
+  2: "0.00",
+  3: "#,##0",
+  4: "#,##0.00",
+  9: "0%",
+  10: "0.00%",
+  14: "yyyy-mm-dd",
+  15: "yyyy-mm-dd",
+  16: "yyyy-mm-dd",
+  17: "yyyy-mm-dd",
+  22: "yyyy-mm-dd hh:mm",
+};
+
+function cleanFormat(format: string): string {
+  return format
+    .split(";")[0]
+    .replace(/"(?:[^"]|"")*"/g, "")
+    .replace(/\[[^\]]*\]/g, "")
+    .trim();
+}
+
+function readStyles(bytes: Uint8Array | undefined): ExcelStyle[] {
+  if (!bytes) return [];
+  const document = parseXml(bytes, "styles.xml");
+  const custom = new Map<number, string>();
+  for (const item of elements(document, "numFmt")) {
+    const id = Number(item.getAttribute("numFmtId"));
+    const format = item.getAttribute("formatCode");
+    if (Number.isFinite(id) && format) custom.set(id, cleanFormat(format));
+  }
+  const xfs = elements(document, "cellXfs")[0];
+  if (!xfs) return [];
+  return Array.from(xfs.children)
+    .filter((item) => item.localName === "xf")
+    .map((xf) => {
+      const id = Number(xf.getAttribute("numFmtId") ?? 0);
+      return { format: custom.get(id) ?? BUILTIN_FORMATS[id] ?? "" };
+    });
+}
+
+function excelDate(value: number): string {
+  // Serial Excel dimulai dari 1900-01-00; 25569 adalah epoch Unix.
+  return new Date(Math.round((value - 25569) * 86_400_000))
+    .toISOString()
+    .slice(0, 10);
+}
+
+function formatNumeric(raw: string, style: ExcelStyle | undefined): string {
+  const value = Number(raw);
+  if (!raw || !Number.isFinite(value) || !style?.format) return raw;
+  const format = style.format;
+  const lower = format.toLowerCase();
+  if (lower.includes("%")) {
+    const decimals = /0\.(0+)%/.exec(lower)?.[1]?.length ?? 0;
+    return `${(value * 100).toFixed(decimals)}%`;
+  }
+  if (/[dy]/.test(lower)) return excelDate(value);
+  if (/^0+$/.test(format)) {
+    return String(Math.trunc(value)).padStart(format.length, "0");
+  }
+  const decimals = /0\.(0+)/.exec(lower)?.[1]?.length;
+  if (decimals !== undefined) return value.toFixed(decimals);
+  return raw;
+}
+
+function cellValue(
+  cell: Element,
+  sharedStrings: string[],
+  styles: ExcelStyle[],
+): string {
   const type = cell.getAttribute("t") ?? "";
-  const raw = cell.getElementsByTagName("v")[0]?.textContent ?? "";
-  if (type === "s") return sharedStrings[Number(raw)] ?? "";
+  const raw = elements(cell, "v")[0]?.textContent ?? "";
+  if (type === "s") {
+    const value = sharedStrings[Number(raw)];
+    if (value === undefined) {
+      throw new Error(
+        t("The Excel shared-string table is too large or invalid."),
+      );
+    }
+    return value;
+  }
   if (type === "inlineStr") return textNodes(cell);
   if (type === "b") return raw === "1" ? "TRUE" : "FALSE";
   // Error cells intentionally keep #DIV/0!, #REF!, #N/A, and friends.
-  return raw;
+  if (type === "e") return raw;
+  const styleIndex = Number(cell.getAttribute("s") ?? -1);
+  return formatNumeric(raw, styles[styleIndex]);
 }
 
 /** Parser XLSX terbatas dan read-only. Tidak memakai SheetJS untuk input tak
@@ -82,7 +170,8 @@ export function extractXlsxText(data: Uint8Array): string {
     (name) =>
       name === "xl/workbook.xml" ||
       name === "xl/_rels/workbook.xml.rels" ||
-      name === "xl/sharedStrings.xml",
+      name === "xl/sharedStrings.xml" ||
+      name === "xl/styles.xml",
   );
   const workbook = parseXml(meta["xl/workbook.xml"], "workbook.xml");
   const relationships = parseXml(
@@ -90,14 +179,12 @@ export function extractXlsxText(data: Uint8Array): string {
     "workbook relationships",
   );
   const targets = new Map<string, string>();
-  for (const relationship of Array.from(
-    relationships.getElementsByTagName("Relationship"),
-  )) {
+  for (const relationship of elements(relationships, "Relationship")) {
     const id = relationship.getAttribute("Id");
     const target = relationship.getAttribute("Target");
     if (id && target) targets.set(id, normalizeTarget(target));
   }
-  const sheets = Array.from(workbook.getElementsByTagName("sheet"))
+  const sheets = elements(workbook, "sheet")
     .map((sheet) => {
       const rel =
         sheet.getAttributeNS(XML_NSA_REL, "id") ?? sheet.getAttribute("r:id");
@@ -116,8 +203,9 @@ export function extractXlsxText(data: Uint8Array): string {
     ? parseXml(meta["xl/sharedStrings.xml"], "shared strings")
     : null;
   const sharedStrings = sharedDocument
-    ? Array.from(sharedDocument.getElementsByTagName("si")).map(textNodes)
+    ? elements(sharedDocument, "si").map(textNodes)
     : [];
+  const styles = readStyles(meta["xl/styles.xml"]);
   const sheetFiles = unzipBounded(data, (name) =>
     sheets.some((sheet) => sheet.path === name),
   );
@@ -129,11 +217,11 @@ export function extractXlsxText(data: Uint8Array): string {
         `${sheet.name} worksheet`,
       );
       const lines: string[] = [];
-      for (const row of Array.from(document.getElementsByTagName("row"))) {
-        const cells = Array.from(row.getElementsByTagName("c"))
+      for (const row of elements(document, "row")) {
+        const cells = elements(row, "c")
           .map((cell) => ({
             column: columnIndex(cell.getAttribute("r") ?? ""),
-            value: escapeCell(cellValue(cell, sharedStrings)),
+            value: escapeCell(cellValue(cell, sharedStrings, styles)),
           }))
           .filter((cell) => cell.column > 0 && cell.column <= MAX_COLUMNS)
           .sort((a, b) => a.column - b.column);

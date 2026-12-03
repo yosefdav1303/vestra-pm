@@ -344,3 +344,39 @@ it("membaca xlsx dengan batas sel yang jelas dan error tetap terlihat", async ()
   expect(text).toContain('"alpha | beta"');
   expect(text).toContain("line one⏎line two");
 });
+
+it("membaca format persen, tanggal, dan ID ber-padding dari xlsx", async () => {
+  const XLSX = await import("xlsx");
+  const { extractXlsxText } = await import("@/renderer/lib/excel-reader");
+  const sheet = XLSX.utils.aoa_to_sheet([[0.25, 45658, 42]]);
+  sheet.A1.z = "0%";
+  sheet.B1.z = "yyyy-mm-dd";
+  sheet.C1.z = "00000";
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "Format");
+  const bytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" });
+  const text = extractXlsxText(new Uint8Array(bytes));
+  expect(text).toContain("25%");
+  expect(text).toContain("2025-01-01");
+  expect(text).toContain("00042");
+});
+
+it("membaca workbook xlsx yang memakai prefix namespace x", async () => {
+  const { strToU8, zipSync } = await import("fflate");
+  const { extractXlsxText } = await import("@/renderer/lib/excel-reader");
+  const relNs =
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const files = {
+    "xl/workbook.xml": strToU8(
+      `<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ${relNs}><x:sheets><x:sheet name="Prefixed" sheetId="1" r:id="rId1"/></x:sheets></x:workbook>`,
+    ),
+    "xl/_rels/workbook.xml.rels": strToU8(
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+    ),
+    "xl/worksheets/sheet1.xml": strToU8(
+      '<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData><x:row r="1"><x:c r="A1" t="inlineStr"><x:is><x:t>valid</x:t></x:is></x:c></x:row></x:sheetData></x:worksheet>',
+    ),
+  };
+  const text = extractXlsxText(zipSync(files));
+  expect(text).toContain("valid");
+});
