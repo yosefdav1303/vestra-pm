@@ -2571,6 +2571,21 @@ html .stage {
   .asst-chat:hover .del {
     display: inline-flex;
   }
+  .asst-chat-tools {
+    display: flex;
+    align-items: center;
+    min-height: 38px;
+    padding: 5px 12px 4px;
+    border-bottom: 1px solid var(--bd);
+  }
+  .asst-chat-tools .ib {
+    color: var(--dim);
+  }
+  .asst-chat-tools .ib:hover,
+  .asst-chat-tools .ib[aria-pressed="true"] {
+    color: var(--fg);
+    background: var(--sec);
+  }
   .asst-scroll {
     flex: 1;
     min-height: 0;

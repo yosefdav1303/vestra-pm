@@ -23,6 +23,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import * as XLSX from "xlsx";
 import { AI_CONNECTIONS_KEY } from "@/renderer/components/app/ai-connections";
 import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
 import { formatTokens } from "@/renderer/components/app/ai-usage";
@@ -414,10 +415,27 @@ async function documentAttachment(file: File): Promise<AssistantAttachment> {
     text = await extractDocxText(new Uint8Array(await file.arrayBuffer()));
   } else if (ext === "pdf") {
     text = await extractPdfText(new Uint8Array(await file.arrayBuffer()));
+  } else if (ext === "xlsx" || ext === "xls") {
+    const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+    text = workbook.SheetNames.slice(0, 5)
+      .map((name) => {
+        const sheet = workbook.Sheets[name];
+        const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+          header: 1,
+          raw: false,
+          defval: "",
+        });
+        const body = rows
+          .slice(0, 200)
+          .map((row) => row.slice(0, 24).join(" | "))
+          .join("\n");
+        return `Sheet: ${name}\n${body}`;
+      })
+      .join("\n\n");
   } else {
     throw new Error(
       t(
-        "Supported documents are PDF, DOCX, Markdown, text, CSV, JSON, HTML, and XML.",
+        "Supported documents are PDF, DOCX, Excel, Markdown, text, CSV, JSON, HTML, and XML.",
       ),
     );
   }
@@ -2034,6 +2052,18 @@ export function AssistantPage() {
       ) : null}
 
       <div className="col" style={{ minWidth: 0, minHeight: 0 }}>
+        <div className="asst-chat-tools">
+          <button
+            type="button"
+            className="ib"
+            aria-label={wideChat ? t("Narrow chat") : t("Expand chat")}
+            title={wideChat ? t("Narrow chat") : t("Expand chat")}
+            aria-pressed={wideChat}
+            onClick={() => setWideChat(!wideChat)}
+          >
+            {wideChat ? <PanelLeftOpen /> : <PanelLeftClose />}
+          </button>
+        </div>
         <div ref={scroller} className="asst-scroll">
           <div className="col asst-thread">
             {messages.length === 0 ? (
@@ -2427,7 +2457,7 @@ export function AssistantPage() {
               type="file"
               multiple
               hidden
-              accept="image/*,.pdf,.docx,.txt,.md,.markdown,.csv,.json,.log,.xml,.html,.htm"
+              accept="image/*,.pdf,.docx,.xlsx,.xls,.txt,.md,.markdown,.csv,.json,.log,.xml,.html,.htm"
               onChange={(event) => {
                 void addAttachmentFiles(Array.from(event.target.files ?? []));
                 event.target.value = "";
@@ -2521,27 +2551,17 @@ export function AssistantPage() {
               <button
                 type="button"
                 className="ib"
-                aria-label={wideChat ? t("Narrow chat") : t("Expand chat")}
-                title={wideChat ? t("Narrow chat") : t("Expand chat")}
-                aria-pressed={wideChat}
-                onClick={() => setWideChat(!wideChat)}
-              >
-                {wideChat ? <PanelLeftOpen /> : <PanelLeftClose />}
-              </button>
-              {SCOPES.filter(([key]) => scope[key]).map(([key, label]) => (
-                <span key={key} className="chip sq">
-                  {label}
-                </span>
-              ))}
-              <button
-                type="button"
-                className="ib"
                 aria-label={t("Attach image or document")}
                 title={t("Attach image or document")}
                 onClick={() => fileInput.current?.click()}
               >
                 <Paperclip />
               </button>
+              {SCOPES.filter(([key]) => scope[key]).map(([key, label]) => (
+                <span key={key} className="chip sq">
+                  {label}
+                </span>
+              ))}
               <select
                 className="asst-reasoning"
                 aria-label={t("Reasoning mode")}

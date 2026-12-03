@@ -1647,4 +1647,6 @@ export const ID: Record<string, string> = {
   "Delete task": "Hapus task",
   "Answer reached the provider output limit. Ask “continue” for the rest.":
     "Jawaban mencapai batas output provider. Minta “lanjutkan” untuk sisa jawaban.",
+  "Supported documents are PDF, DOCX, Excel, Markdown, text, CSV, JSON, HTML, and XML.":
+    "Dokumen yang didukung adalah PDF, DOCX, Excel, Markdown, teks, CSV, JSON, HTML, dan XML.",
 };
