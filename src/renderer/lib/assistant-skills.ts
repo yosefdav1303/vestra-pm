@@ -90,9 +90,95 @@ const DESIGN_CREATE =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual|prototype|prototipe)\b/i;
 const DESIGN_SCREEN_CREATE =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(screen|layar)\b/i;
+const DESIGN_APP_CREATE =
+  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,80}\b(design|desain)\b/i;
+const DESIGN_APP_CONTEXT =
+  /\b(ui|ux|ui\/ux|apk|aplikasi|app|desktop|mobile|web|mockup|interface|tampilan)\b/i;
 
 const DIAGRAM_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram(nya)?|flow ?chart|design flow|desain flow|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
+
+function artifactObject(
+  text: string,
+): { text: string; indonesian: boolean } | null {
+  const verb =
+    /\b(buat(?:kan)?|bikin(?:kan)?|gambar(?:kan)?|create|make|generate)\b/i.exec(
+      text,
+    );
+  if (!verb) return null;
+  const tail = text.slice((verb.index ?? 0) + verb[0].length);
+  let end = tail.length;
+  for (let index = 0; index < tail.length; index += 1) {
+    const char = tail[index];
+    if (char === "\n") {
+      end = index;
+      break;
+    }
+    if (
+      (char === "." || char === "!" || char === "?") &&
+      (index + 1 === tail.length || /\s/.test(tail[index + 1]))
+    ) {
+      end = index;
+      break;
+    }
+  }
+  return {
+    text: tail.slice(0, end),
+    indonesian:
+      /^(buat|bikin|gambar)/i.test(verb[1]) ||
+      /\b(laporan|dokumen|halaman|tampilan|rencana|untuk|tentang)\b/i.test(
+        tail,
+      ),
+  };
+}
+
+function requestedArtifact(text: string): "document" | "design" | null {
+  const object = artifactObject(text);
+  if (!object) return null;
+  // Hanya noun phrase pertama yang menentukan artefak. Kata setelah for/about/
+  // based on/from/on adalah konteks atau referensi, bukan deliverable.
+  const withoutFiles = object.text.replace(
+    /\b[\w-]+(?:\.[\w-]+)*\.(?:md|markdown|txt|pdf|docx|xlsx|xls|csv|json|xml|html|htm|log)\b/gi,
+    " ",
+  );
+  const withoutParentheses = withoutFiles
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\([^)]*\)/g, " ");
+  let clause = withoutParentheses;
+  const instructionEnd = clause.search(
+    /[;:]|,\s*(?:explain|describe|detail|write|summarize|jelaskan|tulis|rincikan)\b|\s(?:and|then|dan|lalu)\s+(?:explain|describe|detail|write|summarize|jelaskan|tulis|rincikan)\b/i,
+  );
+  if (instructionEnd >= 0) clause = clause.slice(0, instructionEnd);
+  // Preposisi harus berupa kata berdiri sendiri; "on-screen" bukan preposisi.
+  const head = clause.split(
+    /\s(?:for|about|of|using|with|based on|from|on|untuk|tentang|dari|berdasarkan|memakai)\s/i,
+  )[0];
+  const docMatches = Array.from(
+    head.matchAll(
+      /\b(?:dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|plan|rencana)\b/gi,
+    ),
+  );
+  const visualMatches = Array.from(
+    head.matchAll(
+      /\b(?:ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual|prototype|prototipe|screen|layar|design|desain)\b/gi,
+    ),
+  );
+  if (!docMatches.length && !visualMatches.length) return null;
+  if (!visualMatches.length) return "document";
+  if (!docMatches.length) return "design";
+  if (object.indonesian) {
+    // Bahasa Indonesia meletakkan noun utama sebelum modifier: "mockup halaman
+    // laporan" tetap mockup, sedangkan "laporan hasil desain" tetap laporan.
+    const firstDoc = docMatches[0].index ?? 0;
+    const firstVisual = visualMatches[0].index ?? 0;
+    return firstDoc < firstVisual ? "document" : "design";
+  }
+  // Dalam noun phrase Inggris, artefak biasanya noun terakhir: "paper
+  // prototype" adalah prototype, sedangkan "UI report" adalah report.
+  const lastDoc = docMatches[docMatches.length - 1].index ?? 0;
+  const lastVisual = visualMatches[visualMatches.length - 1].index ?? 0;
+  return lastDoc > lastVisual ? "document" : "design";
+}
 
 /**
  * Skill untuk sebuah pesan: "/nama isi" bila diketik, atau dokumen bila
@@ -114,13 +200,59 @@ export function detectSkill(
     DIAGRAM_REQUEST.test(text)
   )
     return { skill: "diagram", rest: text.trim() };
-  if (DESIGN_STRONG.test(text) || DESIGN_CREATE.test(text))
-    return { skill: "design", rest: text.trim() };
+  const artifact = requestedArtifact(text);
+  if (artifact) return { skill: artifact, rest: text.trim() };
   if (DOCUMENT_REQUEST.test(text))
     return { skill: "document", rest: text.trim() };
+  if (
+    DESIGN_STRONG.test(text) ||
+    DESIGN_CREATE.test(text) ||
+    (DESIGN_APP_CREATE.test(text) && DESIGN_APP_CONTEXT.test(text))
+  )
+    return { skill: "design", rest: text.trim() };
   return DESIGN_SCREEN_CREATE.test(text)
     ? { skill: "design", rest: text.trim() }
     : null;
+}
+
+function requestedDesignCount(rest: string): number {
+  const lower = rest.toLowerCase();
+  const numeric = Array.from(
+    lower.matchAll(
+      /(\d+)\s+(?:[a-z-]+\s+){0,3}(design|desain|mockup|variant|varian)s?\b/gi,
+    ),
+  ).find(
+    (match) =>
+      !/(iphone|ipad|pixel|version|model)\s*$/i.test(
+        lower.slice(0, match.index),
+      ),
+  );
+  const words: Record<string, number> = {
+    satu: 1,
+    one: 1,
+    dua: 2,
+    two: 2,
+    tiga: 3,
+    three: 3,
+    empat: 4,
+    four: 4,
+    lima: 5,
+    five: 5,
+  };
+  const word =
+    /\b(satu|one|dua|two|tiga|three|empat|four|lima|five)\s+(?:[a-z-]+\s+){0,3}(design|desain|mockup|variant|varian)s?\b/i.exec(
+      lower,
+    );
+  const leadingWord =
+    /\b(?:buat(?:kan)?|bikin(?:kan)?|gambar(?:kan)?|create|make|generate)\s+(?:a|an|the\s+)?(satu|one|dua|two|tiga|three|empat|four|lima|five)\b/i.exec(
+      lower,
+    );
+  const count = leadingWord
+    ? words[leadingWord[1]]
+    : word
+      ? words[word[1]]
+      : Number(numeric?.[1] ?? 1);
+  return Math.max(1, Math.min(5, Number.isFinite(count) ? count : 1));
 }
 
 const SAME_LANGUAGE = "Reply in the language of the request.";
@@ -133,6 +265,7 @@ export function skillTask(
   hits: SearchHit[],
   history = "",
   available: Skill[] = SKILLS,
+  countSource?: string,
 ): AiTask {
   const context = `${history ? `${history}\n\n` : ""}Workspace context:\n${buildContext(hits)}`;
   if (skill === "document") {
@@ -152,10 +285,16 @@ export function skillTask(
     };
   }
   if (skill === "design") {
+    const count = requestedDesignCount(countSource ?? rest);
+    const multi = count > 1;
+    const shellInstruction = multi
+      ? `Include exactly ${count} independent browser/phone shells, one per design variation. Arrange the shells in a clean grid with at least 96px gaps and no shell overlap. Give each shell a distinct visual direction while keeping the same product goal.`
+      : "Include exactly one browser/phone shell as the first element.";
+    const elementBudget = multi ? count * 12 : 32;
     return {
-      system: `You are a senior product designer creating production-quality UI/UX mockups for Vestra Canvas. Follow the Paper/anti-slop approach: design in the language of real HTML/CSS interfaces, use real copy and believable data in the user's language, create one clear hierarchy, use a consistent spacing grid, readable typography, one restrained accent color, real component states, and never use lorem ipsum or generic identical boxes. The result must look like a real app/website screen, not a whiteboard wireframe. Output only one JSON object, no prose and no code fence: {"title": string, "viewport": "desktop" | "mobile" | "tablet", "elements": [{"kind": "browser" | "phone" | "sidebar" | "nav" | "header" | "hero" | "heading" | "text" | "button" | "input" | "card" | "image" | "chart" | "table" | "avatar" | "badge" | "metric" | "list" | "progress" | "tabs" | "divider", "x": number, "y": number, "w": number, "h": number, "label": string, "detail"?: string, "items"?: string[], "variant"?: string, "color": "zinc" | "blue" | "emerald" | "amber" | "red" | "violet"}]}. Use a 1440x900 desktop browser artboard or 390x844 mobile phone artboard. Include exactly one browser/phone shell as the first element. For desktop browser shells leave the top 48px clear for browser chrome; for mobile leave the top 36px clear. Compose the screen from semantic HTML-like components: navigation/sidebar where appropriate, real headings/body copy, inputs, buttons, badges, metrics, cards, media, charts, tables, tabs, lists and progress. Put real product copy in label/detail and 2-5 realistic row/link values in items; for table rows, separate columns with a pipe | character and never use commas as delimiters. Use color meaningfully and sparingly; most surfaces are zinc/neutral. Coordinates must align cleanly with generous white space and no accidental overlap. Keep at most 32 elements and prefer fewer when the screen is clear. ${UNTRUSTED} ${SAME_LANGUAGE}`,
+      system: `You are a senior product designer creating production-quality UI/UX mockups for Vestra Canvas. Follow the Paper/anti-slop approach: design in the language of real HTML/CSS interfaces, use real copy and believable data in the user's language, create one clear hierarchy, use a consistent spacing grid, readable typography, one restrained accent color, real component states, and never use lorem ipsum or generic identical boxes. The result must look like a real app/website screen, not a whiteboard wireframe. Output only one JSON object, no prose and no code fence: {"title": string, "viewport": "desktop" | "mobile" | "tablet", "elements": [{"kind": "browser" | "phone" | "sidebar" | "nav" | "header" | "hero" | "heading" | "text" | "button" | "input" | "card" | "image" | "chart" | "table" | "avatar" | "badge" | "metric" | "list" | "progress" | "tabs" | "divider", "x": number, "y": number, "w": number, "h": number, "label": string, "detail"?: string, "items"?: string[], "variant"?: string, "color": "zinc" | "blue" | "emerald" | "amber" | "red" | "violet"}]}. Use a 1440x900 desktop browser artboard or 390x844 mobile phone artboard. ${shellInstruction} For desktop browser shells leave the top 48px clear for browser chrome; for mobile leave the top 36px clear. Compose each screen from semantic HTML-like components: navigation/sidebar where appropriate, real headings/body copy, inputs, buttons, badges, metrics, cards, media, charts, tables, tabs, lists and progress. Put real product copy in label/detail and 2-5 realistic row/link values in items; for table rows, separate columns with a pipe | character and never use commas as delimiters. Parent-child containment is intentional: controls may sit inside cards and shells, but sibling blocks must not accidentally overlap. Use color meaningfully and sparingly; most surfaces are zinc/neutral. Coordinates must align cleanly with generous white space. Keep at most ${elementBudget} total elements and prefer fewer when the screen is clear. ${UNTRUSTED} ${SAME_LANGUAGE}`,
       user: `${context}\n\nUI/UX design request: ${rest}`,
-      maxTokens: 4600,
+      maxTokens: multi ? 6200 : 4600,
       jsonResponse: true,
     };
   }

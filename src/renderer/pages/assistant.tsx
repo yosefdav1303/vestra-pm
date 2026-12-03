@@ -85,6 +85,7 @@ import {
   NODE_W,
   parseDiagram,
 } from "@/renderer/lib/diagram";
+import { extractXlsxText } from "@/renderer/lib/excel-reader";
 import { layeredGraphLayout } from "@/renderer/lib/graph-layout";
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import {
@@ -209,10 +210,14 @@ function actionPermissions(action: WorkspaceAction): string[] {
 
 function wantsCanvasTidy(value: string): boolean {
   const lower = value.toLowerCase();
+  if (/^\/align(\s+canvas)?\b/.test(lower)) return true;
+  const createsDesign =
+    /buat(kan)?|bikin(kan)?|create|make|generate/.test(lower) &&
+    /desain|design|mockup|wireframe/.test(lower);
   return (
-    /^\/align(\s+canvas)?\b/.test(lower) ||
-    (/rapikan|bereskan|tidy|align|straighten/.test(lower) &&
-      /canvas|kanvas|mockup|desain|design/.test(lower))
+    !createsDesign &&
+    /rapikan|bereskan|tidy|align|straighten/.test(lower) &&
+    /canvas|kanvas|mockup|desain|design/.test(lower)
   );
 }
 
@@ -414,10 +419,12 @@ async function documentAttachment(file: File): Promise<AssistantAttachment> {
     text = await extractDocxText(new Uint8Array(await file.arrayBuffer()));
   } else if (ext === "pdf") {
     text = await extractPdfText(new Uint8Array(await file.arrayBuffer()));
+  } else if (ext === "xlsx") {
+    text = extractXlsxText(new Uint8Array(await file.arrayBuffer()));
   } else {
     throw new Error(
       t(
-        "Supported documents are PDF, DOCX, Markdown, text, CSV, JSON, HTML, and XML.",
+        "Supported documents are PDF, DOCX, Excel (.xlsx), Markdown, text, CSV, JSON, HTML, and XML.",
       ),
     );
   }
@@ -1361,6 +1368,7 @@ export function AssistantPage() {
             hits,
             history,
             availableSkills,
+            detected.rest,
           )
         : undefined;
       const task =
@@ -2034,6 +2042,18 @@ export function AssistantPage() {
       ) : null}
 
       <div className="col" style={{ minWidth: 0, minHeight: 0 }}>
+        <div className="asst-chat-tools">
+          <button
+            type="button"
+            className="ib"
+            aria-label={wideChat ? t("Narrow chat") : t("Expand chat")}
+            title={wideChat ? t("Narrow chat") : t("Expand chat")}
+            aria-pressed={wideChat}
+            onClick={() => setWideChat(!wideChat)}
+          >
+            {wideChat ? <PanelLeftOpen /> : <PanelLeftClose />}
+          </button>
+        </div>
         <div ref={scroller} className="asst-scroll">
           <div className="col asst-thread">
             {messages.length === 0 ? (
@@ -2427,7 +2447,7 @@ export function AssistantPage() {
               type="file"
               multiple
               hidden
-              accept="image/*,.pdf,.docx,.txt,.md,.markdown,.csv,.json,.log,.xml,.html,.htm"
+              accept="image/*,.pdf,.docx,.xlsx,.txt,.md,.markdown,.csv,.json,.log,.xml,.html,.htm"
               onChange={(event) => {
                 void addAttachmentFiles(Array.from(event.target.files ?? []));
                 event.target.value = "";
@@ -2521,27 +2541,17 @@ export function AssistantPage() {
               <button
                 type="button"
                 className="ib"
-                aria-label={wideChat ? t("Narrow chat") : t("Expand chat")}
-                title={wideChat ? t("Narrow chat") : t("Expand chat")}
-                aria-pressed={wideChat}
-                onClick={() => setWideChat(!wideChat)}
-              >
-                {wideChat ? <PanelLeftOpen /> : <PanelLeftClose />}
-              </button>
-              {SCOPES.filter(([key]) => scope[key]).map(([key, label]) => (
-                <span key={key} className="chip sq">
-                  {label}
-                </span>
-              ))}
-              <button
-                type="button"
-                className="ib"
                 aria-label={t("Attach image or document")}
                 title={t("Attach image or document")}
                 onClick={() => fileInput.current?.click()}
               >
                 <Paperclip />
               </button>
+              {SCOPES.filter(([key]) => scope[key]).map(([key, label]) => (
+                <span key={key} className="chip sq">
+                  {label}
+                </span>
+              ))}
               <select
                 className="asst-reasoning"
                 aria-label={t("Reasoning mode")}

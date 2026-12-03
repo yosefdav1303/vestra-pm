@@ -109,6 +109,15 @@ function dimension(value: number | null | undefined, fallback: number): number {
     : fallback;
 }
 
+function coordinateValue(
+  value: number | null | undefined,
+  fallback: number,
+): number {
+  return typeof value === "number" && value >= -2000 && value <= 20000
+    ? Math.round(value)
+    : fallback;
+}
+
 const STRUCTURAL_KINDS = new Set<UiElementKind>([
   "sidebar",
   "nav",
@@ -133,6 +142,45 @@ function intersects(a: UiElement, b: UiElement): boolean {
   );
 }
 
+const CONTAINER_KINDS = new Set<UiElementKind>([
+  "frame",
+  "browser",
+  "phone",
+  "sidebar",
+  "nav",
+  "header",
+  "hero",
+  "card",
+  "image",
+  "chart",
+  "table",
+  "metric",
+  "list",
+  "tabs",
+]);
+
+function overlapArea(a: UiElement, b: UiElement): number {
+  return (
+    Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+    Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+  );
+}
+
+function mostlyInside(inner: UiElement, outer: UiElement): boolean {
+  const innerArea = Math.max(1, inner.w * inner.h);
+  return overlapArea(inner, outer) / innerArea > 0.62;
+}
+
+/** Parent-child composition is intentional in high-fidelity UI: a button,
+ * metric or table row often sits inside a card/browser shell. Only collisions
+ * between sibling blocks count as layout defects. */
+function collision(a: UiElement, b: UiElement): boolean {
+  if (!intersects(a, b)) return false;
+  if (CONTAINER_KINDS.has(a.kind) && mostlyInside(b, a)) return false;
+  if (CONTAINER_KINDS.has(b.kind) && mostlyInside(a, b)) return false;
+  return true;
+}
+
 /** Model sering memberi koordinat komponen yang bertumpuk; turunkan komponen
  * yang lebih bawah agar tetap berada pada grid visual yang bersih. */
 function resolveStructuralOverlaps(elements: UiElement[]) {
@@ -143,7 +191,7 @@ function resolveStructuralOverlaps(elements: UiElement[]) {
     for (let index = 1; index < structural.length; index += 1) {
       const item = structural[index];
       for (const other of structural.slice(0, index)) {
-        if (!intersects(item, other)) continue;
+        if (!collision(item, other)) continue;
         const nextY = other.y + other.h + 16;
         if (item.y < nextY) {
           item.y = nextY;
@@ -187,8 +235,9 @@ function shellKind(kind: UiElementKind): boolean {
 }
 
 function fitShell(elements: UiElement[]) {
-  const shell = elements.find((item) => shellKind(item.kind));
-  if (!shell) return;
+  const shells = elements.filter((item) => shellKind(item.kind));
+  if (shells.length !== 1) return;
+  const shell = shells[0];
   const content = elements.filter((item) => item !== shell);
   const maxX = Math.max(...content.map((item) => item.x + item.w));
   const maxY = Math.max(...content.map((item) => item.y + item.h));
@@ -207,7 +256,7 @@ function overlapCount(elements: UiElement[]): number {
   let count = 0;
   for (let index = 0; index < structural.length; index += 1) {
     for (const other of structural.slice(0, index)) {
-      if (intersects(structural[index], other)) count += 1;
+      if (collision(structural[index], other)) count += 1;
     }
   }
   return count;
@@ -275,8 +324,8 @@ export function parseUiDesign(
         .slice(0, 8);
       return {
         kind,
-        x: dimension(item.x, 0),
-        y: dimension(item.y, 0),
+        x: coordinateValue(item.x, 0),
+        y: coordinateValue(item.y, 0),
         w: dimension(item.w, 120),
         h: Math.max(dimension(item.h, 48), minimumHeight(kind, detail, items)),
         label,
@@ -309,8 +358,8 @@ export function parseUiDesign(
     const maxY = Math.max(...elements.map((item) => item.y + item.h));
     const shellWidth =
       viewport === "mobile" ? 390 : viewport === "tablet" ? 834 : 1440;
-    const shellX = Math.max(0, minX - 24);
-    const shellY = Math.max(0, minY - 24);
+    const shellX = minX - 24;
+    const shellY = minY - 24;
     elements.unshift({
       kind: viewport === "mobile" ? "phone" : "browser",
       x: shellX,

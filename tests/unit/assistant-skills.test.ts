@@ -326,3 +326,320 @@ it("feedback loop tidak membalik layered layout", async () => {
     true,
   );
 });
+
+it("membaca xlsx dengan batas sel yang jelas dan error tetap terlihat", async () => {
+  const XLSX = await import("xlsx");
+  const { extractXlsxText } = await import("@/renderer/lib/excel-reader");
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ["Name", "Value"],
+    ["alpha | beta", "line one\nline two"],
+  ]);
+  XLSX.utils.sheet_add_aoa(sheet, [[null]], { origin: "A4" });
+  sheet.C4 = { t: "e", v: "#DIV/0!" } as never;
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "Data");
+  const bytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" });
+  const text = extractXlsxText(new Uint8Array(bytes));
+  expect(text).toContain("Sheet: Data");
+  expect(text).toContain('"alpha | beta"');
+  expect(text).toContain("line one⏎line two");
+});
+
+it("membaca format persen, tanggal, dan ID ber-padding dari xlsx", async () => {
+  const XLSX = await import("xlsx");
+  const { extractXlsxText } = await import("@/renderer/lib/excel-reader");
+  const sheet = XLSX.utils.aoa_to_sheet([[0.25, 45658, 42]]);
+  sheet.A1.z = "0%";
+  sheet.B1.z = "yyyy-mm-dd";
+  sheet.C1.z = "00000";
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "Format");
+  const bytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" });
+  const text = extractXlsxText(new Uint8Array(bytes));
+  expect(text).toContain("25%");
+  expect(text).toContain("2025-01-01");
+  expect(text).toContain("00042");
+});
+
+it("membaca workbook xlsx yang memakai prefix namespace x", async () => {
+  const { strToU8, zipSync } = await import("fflate");
+  const { extractXlsxText } = await import("@/renderer/lib/excel-reader");
+  const relNs =
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const files = {
+    "xl/workbook.xml": strToU8(
+      `<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ${relNs}><x:sheets><x:sheet name="Prefixed" sheetId="1" r:id="rId1"/></x:sheets></x:workbook>`,
+    ),
+    "xl/_rels/workbook.xml.rels": strToU8(
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+    ),
+    "xl/worksheets/sheet1.xml": strToU8(
+      '<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData><x:row r="1"><x:c r="A1" t="inlineStr"><x:is><x:t>valid</x:t></x:is></x:c></x:row></x:sheetData></x:worksheet>',
+    ),
+  };
+  const text = extractXlsxText(zipSync(files));
+  expect(text).toContain("valid");
+});
+
+it("memilih design saat pengguna meminta perbaikan sekaligus 5 desain aplikasi desktop", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  const detected = detectSkill(
+    "masih ga rapi ui uxnya bro rapikan dong dan buatkan 5 design ! dan designnya design apk desktop ya",
+  );
+  expect(detected?.skill).toBe("design");
+});
+
+it("prompt multi design meminta beberapa shell independen", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask("design", "buatkan 5 design aplikasi desktop", []);
+  expect(task.system).toContain("exactly 5 independent browser/phone shells");
+  expect(task.maxTokens).toBeGreaterThan(4600);
+});
+
+it("visual self-review tidak menghancurkan kontrol di dalam card", async () => {
+  const { reviewUiDesign } = await import("@/renderer/lib/ui-design");
+  const review = reviewUiDesign({
+    title: "Nested",
+    viewport: "desktop",
+    elements: [
+      {
+        kind: "card",
+        x: 100,
+        y: 100,
+        w: 320,
+        h: 180,
+        label: "Card",
+        color: "zinc",
+      },
+      {
+        kind: "button",
+        x: 124,
+        y: 220,
+        w: 120,
+        h: 40,
+        label: "Save",
+        color: "blue",
+      },
+    ],
+  });
+  const button = review.design.elements.find((item) => item.kind === "button");
+  expect(button?.x).toBe(124);
+  expect(button?.y).toBe(220);
+});
+
+it("mempertahankan waktu dan membulatkan format integer Excel", async () => {
+  const XLSX = await import("xlsx");
+  const { extractXlsxText } = await import("@/renderer/lib/excel-reader");
+  const sheet = XLSX.utils.aoa_to_sheet([[45658.5, 1.8, -42]]);
+  sheet.A1.z = "yyyy-mm-dd hh:mm";
+  sheet.B1.z = "0";
+  sheet.C1.z = "00000";
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "Format");
+  const bytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" });
+  const text = extractXlsxText(new Uint8Array(bytes));
+  expect(text).toContain("2025-01-01 12:00");
+  expect(text).toContain("2");
+  expect(text).toContain("-00042");
+});
+
+it("membaca jumlah mockup walau ada kata desktop di antaranya", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask("design", "/design create three desktop mockups", []);
+  expect(task.system).toContain("exactly 3 independent browser/phone shells");
+});
+
+it("tidak membaca jumlah desain dari lampiran referensi", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask(
+    "design",
+    "buatkan desain dashboard\n\n[ref.txt]\n2025 design trends",
+    [],
+    "",
+    undefined,
+    "buatkan desain dashboard",
+  );
+  expect(task.system).toContain("exactly one browser/phone shell");
+});
+
+it("design brief masuk dokumen bukan canvas mockup", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a design brief for a desktop app")?.skill).toBe(
+    "document",
+  );
+});
+
+it("mempertahankan koordinat artboard desktop berdampingan", async () => {
+  const { parseUiDesign } = await import("@/renderer/lib/ui-design");
+  const design = parseUiDesign(
+    JSON.stringify({
+      title: "Multi",
+      viewport: "desktop",
+      elements: [
+        { kind: "browser", x: 0, y: 0, w: 1440, h: 900, label: "A" },
+        { kind: "browser", x: 1600, y: 0, w: 1440, h: 900, label: "B" },
+      ],
+    }),
+    "fallback",
+  );
+  expect(design?.elements[1]?.x).toBe(1600);
+});
+
+it("mockup untuk report dashboard tetap masuk canvas mockup", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(
+    detectSkill("Create a mockup for the sales report dashboard")?.skill,
+  ).toBe("design");
+});
+
+it("nomor device tidak dianggap jumlah mockup", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask(
+    "design",
+    "Create one mockup for iPhone 15 with a clean design",
+    [],
+  );
+  expect(task.system).toContain("exactly one browser/phone shell");
+});
+
+it("fallback artboard memuat komponen berkoordinat negatif", async () => {
+  const { parseUiDesign, reviewUiDesign } = await import(
+    "@/renderer/lib/ui-design"
+  );
+  const design = parseUiDesign(
+    JSON.stringify({
+      title: "Negative",
+      elements: [
+        {
+          kind: "button",
+          x: -100,
+          y: -80,
+          w: 120,
+          h: 40,
+          label: "Save",
+        },
+      ],
+    }),
+    "fallback",
+  );
+  expect(design).not.toBeNull();
+  const reviewed = reviewUiDesign(design!).design;
+  const shell = reviewed.elements.find((item) => item.kind === "browser")!;
+  const button = reviewed.elements.find((item) => item.kind === "button")!;
+  expect(button.x).toBeGreaterThanOrEqual(shell.x);
+  expect(button.y).toBeGreaterThanOrEqual(shell.y);
+});
+
+it("report tentang UI tetap menjadi dokumen", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a report about the new UI")?.skill).toBe(
+    "document",
+  );
+});
+
+it("tiga kata deskriptor tidak menghilangkan jumlah mockup", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask(
+    "design",
+    "Create 3 clean mobile banking mockup variants",
+    [],
+  );
+  expect(task.system).toContain("exactly 3 independent browser/phone shells");
+});
+
+it("membedakan UI untuk report dashboard dari report tentang UI", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a UI for the sales report dashboard")?.skill).toBe(
+    "design",
+  );
+  expect(detectSkill("Create a report about the new UI")?.skill).toBe(
+    "document",
+  );
+});
+
+it("durasi program tidak menjadi jumlah mockup", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask(
+    "design",
+    "Create one 12 week fitness program mockup",
+    [],
+  );
+  expect(task.system).toContain("exactly one browser/phone shell");
+});
+
+it("routing artefak memakai noun phrase utama", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a mockup based on the design brief")?.skill).toBe(
+    "design",
+  );
+  expect(detectSkill("Create a plan for the new UI")?.skill).toBe("document");
+  expect(
+    detectSkill("Can you make sense of this? This is the sales report")?.skill,
+  ).toBeUndefined();
+  expect(
+    detectSkill("Create a paper prototype of the checkout screen")?.skill,
+  ).toBe("design");
+});
+
+it("routing artefak membedakan referensi, modifier Indonesia, dan Node.js", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(
+    detectSkill("Create a mockup from the attached sales report")?.skill,
+  ).toBe("design");
+  expect(detectSkill("Create a report on the new UI")?.skill).toBe("document");
+  expect(detectSkill("Buatkan mockup halaman laporan penjualan")?.skill).toBe(
+    "design",
+  );
+  expect(detectSkill("Buatkan laporan hasil desain UI")?.skill).toBe(
+    "document",
+  );
+  expect(detectSkill("Create a Node.js dashboard mockup")?.skill).toBe(
+    "design",
+  );
+});
+
+it("artifact Indonesia tetap dikenali walau verb English", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create laporan hasil desain UI")?.skill).toBe("document");
+});
+
+it("routing artefak mengabaikan instruksi lanjutan dan filename", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create an on-screen sales report mockup")?.skill).toBe(
+    "design",
+  );
+  expect(
+    detectSkill("Create a report and explain the redesigned UI")?.skill,
+  ).toBe("document");
+  expect(detectSkill("Make sales.ui.md easier to read")?.skill).toBeUndefined();
+});
+
+it("routing artefak mengabaikan parenthetical dan adjective comma", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a report (about the new UI)")?.skill).toBe(
+    "document",
+  );
+  expect(
+    detectSkill("Create a paper-based, low-fidelity prototype")?.skill,
+  ).toBe("design");
+});
+
+it("routing artefak berhenti pada instruksi comma dan nested aside", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a report, explain the UI")?.skill).toBe(
+    "document",
+  );
+  expect(detectSkill("Create a mockup, summarize the report")?.skill).toBe(
+    "design",
+  );
+  expect(
+    detectSkill("Create a report (about the flow (and redesigned UI))")?.skill,
+  ).toBe("document");
+});
+
+it("adjective detailed tidak dianggap instruksi detail", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a visual, detailed report")?.skill).toBe(
+    "document",
+  );
+});

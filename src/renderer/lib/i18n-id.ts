@@ -1647,4 +1647,15 @@ export const ID: Record<string, string> = {
   "Delete task": "Hapus task",
   "Answer reached the provider output limit. Ask “continue” for the rest.":
     "Jawaban mencapai batas output provider. Minta “lanjutkan” untuk sisa jawaban.",
+  "Supported documents are PDF, DOCX, Excel (.xlsx), Markdown, text, CSV, JSON, HTML, and XML.":
+    "Dokumen yang didukung adalah PDF, DOCX, Excel (.xlsx), Markdown, teks, CSV, JSON, HTML, dan XML.",
+  "The Excel workbook is missing {0}.": "Workbook Excel tidak memiliki {0}.",
+  "The Excel workbook could not be parsed.":
+    "Workbook Excel tidak dapat diproses.",
+  "The Excel workbook has no readable sheets.":
+    "Workbook Excel tidak memiliki sheet yang dapat dibaca.",
+  "Excel files larger than 12 MB are not supported.":
+    "File Excel lebih dari 12 MB tidak didukung.",
+  "The Excel shared-string table is too large or invalid.":
+    "Tabel shared-string Excel terlalu besar atau tidak valid.",
 };
