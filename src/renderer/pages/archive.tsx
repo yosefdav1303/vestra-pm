@@ -18,7 +18,13 @@ import {
   useUpdateNote,
 } from "@/renderer/hooks/use-notes";
 import { useProjects } from "@/renderer/hooks/use-projects";
-import { useRestoreTask, useTasks } from "@/renderer/hooks/use-tasks";
+import {
+  useDeleteTask,
+  usePurgeTask,
+  useRestoreTask,
+  useTasks,
+  useTrashedTasks,
+} from "@/renderer/hooks/use-tasks";
 import { formatRelative } from "@/renderer/lib/format";
 import { t } from "@/renderer/lib/i18n";
 import { cn } from "@/renderer/lib/utils";
@@ -41,7 +47,10 @@ export function ArchivePage() {
   const updateNote = useUpdateNote();
   const deleteNote = useDeleteNote();
   const restoreTask = useRestoreTask();
+  const deleteTask = useDeleteTask();
+  const purgeTask = usePurgeTask();
   const trashed = useTrashedNotes();
+  const trashedTasks = useTrashedTasks();
   const restoreNote = useRestoreNote();
   const purgeNote = usePurgeNote();
   const [tab, setTab] = useState<Tab>("archived");
@@ -80,14 +89,29 @@ export function ArchivePage() {
         }),
       ),
   ].sort((a, b) => b.at - a.at);
-  const trash: Row[] = (trashed.data ?? []).map((note) => ({
-    key: `note-${note.id}`,
-    kind: "note",
-    id: note.id,
-    name: note.title,
-    origin: note.folder || "—",
-    at: note.deletedAt ?? note.updatedAt,
-  }));
+  const trash: Row[] = [
+    ...(trashed.data ?? []).map(
+      (note): Row => ({
+        key: `note-${note.id}`,
+        kind: "note",
+        id: note.id,
+        name: note.title,
+        origin: note.folder || "—",
+        at: note.deletedAt ?? note.updatedAt,
+      }),
+    ),
+    ...(trashedTasks.data ?? []).map(
+      (task): Row => ({
+        key: `task-${task.id}`,
+        kind: "task",
+        id: task.id,
+        name: task.title,
+        origin:
+          (task.projectId !== null && projectName.get(task.projectId)) || "—",
+        at: task.deletedAt ?? task.updatedAt,
+      }),
+    ),
+  ].sort((a, b) => b.at - a.at);
 
   const needle = term.trim().toLowerCase();
   const rows = (tab === "archived" ? archived : trash)
@@ -97,7 +121,10 @@ export function ArchivePage() {
 
   // Note arsip dipulihkan ke Inbox dengan isi yang sama persis; task kembali ke Todo.
   const restore = (row: Row) => {
-    if (tab === "trash") return restoreNote.mutate(row.id);
+    if (tab === "trash") {
+      if (row.kind === "task") return restoreTask.mutate(row.id);
+      return restoreNote.mutate(row.id);
+    }
     if (row.kind === "task") return restoreTask.mutate(row.id);
     const note = (notes.data ?? []).find((item) => item.id === row.id);
     if (!note) return;
@@ -115,8 +142,11 @@ export function ArchivePage() {
     );
   };
   const remove = (row: Row) => {
-    if (tab === "trash") purgeNote.mutate(row.id);
-    else if (row.kind === "note") deleteNote.mutate(row.id);
+    if (tab === "trash") {
+      if (row.kind === "task") purgeTask.mutate(row.id);
+      else purgeNote.mutate(row.id);
+    } else if (row.kind === "note") deleteNote.mutate(row.id);
+    else deleteTask.mutate(row.id);
   };
   const switchTab = (next: Tab) => {
     setTab(next);
@@ -130,9 +160,7 @@ export function ArchivePage() {
       else next.add(key);
       return next;
     });
-  const removable = chosen.filter(
-    (row) => tab === "trash" || row.kind === "note",
-  );
+  const removable = chosen;
 
   return (
     <div className="col" style={{ height: "100%", gap: 12 }}>
@@ -142,7 +170,7 @@ export function ArchivePage() {
           Archive
         </h1>
         <span className="mut">
-          {t("Notes in Trash stay there until you delete them permanently")}
+          {t("Items in Trash are deleted permanently after 3 days")}
         </span>
         <span className="sp row">
           <label className="searchpill">
@@ -160,13 +188,16 @@ export function ArchivePage() {
               type="button"
               className="btn red"
               onClick={() => {
-                for (const row of trash) purgeNote.mutate(row.id);
+                for (const row of trash) {
+                  if (row.kind === "task") purgeTask.mutate(row.id);
+                  else purgeNote.mutate(row.id);
+                }
                 setConfirm(null);
               }}
               onBlur={() => setConfirm(null)}
             >
               <Trash2 />
-              {t("Delete permanently")} {trash.length} {t("notes?")}
+              {t("Delete permanently")} {trash.length} {t("items?")}
             </button>
           ) : (
             <button
@@ -302,7 +333,7 @@ export function ArchivePage() {
                               {t("Delete permanently")}
                             </button>
                           )
-                        ) : row.kind === "note" ? (
+                        ) : (
                           <button
                             type="button"
                             className="btn g sm"
@@ -310,7 +341,7 @@ export function ArchivePage() {
                           >
                             {t("Delete")}
                           </button>
-                        ) : null}
+                        )}
                       </span>
                     </td>
                   </tr>

@@ -534,6 +534,58 @@ fn note_yang_dihapus_masuk_sampah_dan_bisa_dipulihkan_utuh() {
         .is_empty());
 }
 
+
+#[test]
+fn task_yang_dihapus_masuk_sampah_dan_retensi_tiga_hari_membersihkannya() {
+    let harness = Harness::new();
+    let task = harness.ok(
+        "create_task",
+        json!({ "title": "Task salah", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let id = task["id"].as_i64().unwrap();
+
+    harness.err("purge_task", json!({ "taskId": id }));
+    harness.ok("delete_task", json!({ "taskId": id }));
+    assert!(harness
+        .ok("list_tasks", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        harness
+            .ok("list_trashed_tasks", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let restored = harness.ok("restore_task", json!({ "taskId": id }));
+    assert_eq!(restored["status"], "todo");
+    assert!(restored["deleted_at"].is_null());
+    harness.ok("delete_task", json!({ "taskId": id }));
+
+    let connection = open_database(&database_path(&harness.root)).expect("database test");
+    connection
+        .execute(
+            "UPDATE tasks SET deleted_at = ?1 WHERE id = ?2",
+            params![now_unix() - 4 * 24 * 60 * 60, id],
+        )
+        .expect("mundurkan tanggal trash");
+    purge_expired_trash(&connection).expect("retensi trash");
+    assert!(harness
+        .ok("list_trashed_tasks", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let focus = harness.ok(
+        "add_focus_session",
+        json!({ "taskId": id, "startedAt": now_unix() + 60, "seconds": 60 }),
+    );
+    assert!(focus["task_id"].is_null());
+}
+
 #[test]
 fn note_bisa_bersarang_difavoritkan_dan_menolak_siklus() {
     let harness = Harness::new();

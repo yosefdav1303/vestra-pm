@@ -9,9 +9,12 @@ import {
   createCaptureTask,
   createSubtask,
   createTask,
+  deleteTask,
   dismissTask,
   listTaskComments,
   listTasks,
+  listTrashedTasks,
+  purgeTask,
   restoreTask,
   restoreTaskState,
   setTaskCustomFields,
@@ -184,7 +187,43 @@ export function useRestoreTask() {
     mutationFn: (id: number) => restoreTask(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      queryClient.invalidateQueries({ queryKey: queryKeys.trashedTasks });
       toast.success(t("Task restored"));
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function useTrashedTasks() {
+  return useQuery({
+    queryKey: queryKeys.trashedTasks,
+    queryFn: listTrashedTasks,
+  });
+}
+
+export function useDeleteTask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: number) => deleteTask(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      queryClient.invalidateQueries({ queryKey: queryKeys.trashedTasks });
+      toast.success(t("Task moved to Trash"));
+    },
+    onError: (error) => toast.error(error.message),
+  });
+}
+
+export function usePurgeTask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: number) => purgeTask(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      queryClient.invalidateQueries({ queryKey: queryKeys.trashedTasks });
+      toast.success(t("Task permanently deleted"));
     },
     onError: (error) => toast.error(error.message),
   });

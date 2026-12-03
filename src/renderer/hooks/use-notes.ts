@@ -98,6 +98,7 @@ export function useDeleteNote() {
     mutationFn: (id: number) => deleteNote(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
+      queryClient.invalidateQueries({ queryKey: queryKeys.trashedNotes });
       toast.success(t("Note moved to Trash"));
     },
     onError: (error) => toast.error(error.message),
@@ -165,6 +166,7 @@ export function useRestoreNote() {
     mutationFn: (id: number) => restoreNote(id),
     onSuccess: (note) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
+      queryClient.invalidateQueries({ queryKey: queryKeys.trashedNotes });
       toast.success(t('Note "{0}" restored', note.title));
     },
     onError: (error) => toast.error(error.message),
@@ -178,6 +180,7 @@ export function usePurgeNote() {
     mutationFn: (id: number) => purgeNote(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.notes });
+      queryClient.invalidateQueries({ queryKey: queryKeys.trashedNotes });
       toast.success(t("Note permanently deleted"));
     },
     onError: (error) => toast.error(error.message),
