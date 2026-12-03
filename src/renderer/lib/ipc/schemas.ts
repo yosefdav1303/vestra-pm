@@ -151,6 +151,7 @@ export const taskSchema = z
     custom_fields: z.string().default("{}"),
     recurring_parent_id: int.nullable().default(null),
     recurrence_anchor: int.nullable().default(null),
+    deleted_at: int.nullable().default(null),
   })
   .transform(
     ({
@@ -166,6 +167,7 @@ export const taskSchema = z
       custom_fields,
       recurring_parent_id,
       recurrence_anchor,
+      deleted_at,
       ...rest
     }) => ({
       startDate: start_date,
@@ -183,6 +185,7 @@ export const taskSchema = z
         .filter((value) => Number.isInteger(value) && value > 0),
       recurringParentId: recurring_parent_id,
       recurrenceAnchor: recurrence_anchor,
+      deletedAt: deleted_at,
       customFields: (() => {
         try {
           const parsed = JSON.parse(custom_fields || "{}") as unknown;

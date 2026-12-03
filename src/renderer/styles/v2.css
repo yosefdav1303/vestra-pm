@@ -4728,6 +4728,7 @@ html.win-frameless.win-max #root {
   .snap-row {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
     padding: 8px;
     border-radius: 10px;
@@ -4740,6 +4741,7 @@ html.win-frameless.win-max #root {
   }
   .snap-row .grow {
     display: flex;
+    flex: 1 1 170px;
     flex-direction: column;
     gap: 2px;
     font-size: 11px;
@@ -4747,6 +4749,8 @@ html.win-frameless.win-max #root {
   .snap-row .dim,
   .snap-row .note {
     font-size: 10px;
+  }
+  .snap-row .note {
     overflow-wrap: anywhere;
   }
   .snap-icon {

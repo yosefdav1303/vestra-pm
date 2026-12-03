@@ -80,7 +80,6 @@ import {
   openWorkspaceFolder,
   restoreWorkspaceBackup,
   restoreWorkspaceSnapshot,
-  setAutoBackupEnabled,
   type WorkspaceSnapshot,
 } from "@/renderer/lib/ipc/workspace";
 import {
@@ -1108,7 +1107,7 @@ export function SettingsPage() {
                   </h1>
                   <p className="mut" style={{ margin: "4px 0 0" }}>
                     {t(
-                      "Automatic local backups, restore points, integrity checks, and portable exports.",
+                      "Manual backups, restore points, integrity checks, and portable exports.",
                     )}
                   </p>
                 </div>
@@ -1144,11 +1143,20 @@ export function SettingsPage() {
                 >
                   {busy === "snapshot" ? t("Creating…") : t("Back up now")}
                 </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() =>
+                    run("open", () => openWorkspaceFolder("Exports"))
+                  }
+                >
+                  {t("Open folder")}
+                </button>
               </div>
 
               <div className="safe-stats">
                 <div className="card pad safe-stat">
-                  <span className="eyebrow">{t("Last automatic backup")}</span>
+                  <span className="eyebrow">{t("Last backup")}</span>
                   <b>
                     {safety?.lastBackupAt
                       ? formatRelative(safety.lastBackupAt)
@@ -1185,50 +1193,6 @@ export function SettingsPage() {
                     <span className="chip sq g">Tasks</span>
                     <span className="chip sq g">Files</span>
                   </span>
-                </div>
-              </div>
-
-              <div className="card pad" style={{ marginTop: 10 }}>
-                <div className="row">
-                  <div className="grow">
-                    <b>{t("Automatic local backup")}</b>
-                    <p className="note" style={{ margin: "3px 0 0" }}>
-                      {t(
-                        "Snapshot every 15 minutes when content changes. Restore never overwrites the active workspace.",
-                      )}
-                    </p>
-                  </div>
-                  <span
-                    className={cn("chip sq", safety?.enabled ? "g" : "amber")}
-                  >
-                    {safety?.enabled ? t("Enabled") : t("Off")}
-                  </span>
-                  <button
-                    type="button"
-                    className={cn("sw", safety?.enabled && "on")}
-                    aria-label={t("Automatic local backup")}
-                    aria-pressed={safety?.enabled}
-                    onClick={() =>
-                      void refreshSafety(
-                        async () =>
-                          setSafety(
-                            await setAutoBackupEnabled(!safety?.enabled),
-                          ),
-                        "toggle-backup",
-                      )
-                    }
-                  >
-                    <i />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn sm"
-                    onClick={() =>
-                      run("open", () => openWorkspaceFolder("Exports"))
-                    }
-                  >
-                    {t("Open folder")}
-                  </button>
                 </div>
               </div>
 

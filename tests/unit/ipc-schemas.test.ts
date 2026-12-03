@@ -107,6 +107,7 @@ describe("taskSchema", () => {
       customFields: {},
       recurringParentId: null,
       recurrenceAnchor: null,
+      deletedAt: null,
     });
   });
 

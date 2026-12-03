@@ -1,4 +1,4 @@
-import { callParsed } from "./client";
+import { call, callParsed } from "./client";
 import {
   type Task,
   type TaskComment,
@@ -19,6 +19,10 @@ export type TaskInput = {
 
 export function listTasks(): Promise<Task[]> {
   return callParsed("list_tasks", (value) => tasksSchema.parse(value));
+}
+
+export function listTrashedTasks(): Promise<Task[]> {
+  return callParsed("list_trashed_tasks", (value) => tasksSchema.parse(value));
 }
 
 export type CaptureTaskInput = {
@@ -113,6 +117,14 @@ export function restoreTask(id: number): Promise<Task> {
   return callParsed("restore_task", (value) => taskSchema.parse(value), {
     taskId: id,
   });
+}
+
+export function deleteTask(id: number): Promise<void> {
+  return call<void>("delete_task", { taskId: id });
+}
+
+export function purgeTask(id: number): Promise<void> {
+  return call<void>("purge_task", { taskId: id });
 }
 
 export function createSubtask(parentId: number, title: string): Promise<Task> {

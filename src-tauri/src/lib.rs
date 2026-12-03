@@ -28,7 +28,7 @@ mod updater;
 #[cfg(test)]
 mod backend_tests;
 
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceStatus {
@@ -133,9 +133,10 @@ pub struct Task {
     pub custom_fields: String,
     pub recurring_parent_id: Option<i64>,
     pub recurrence_anchor: Option<i64>,
+    pub deleted_at: Option<i64>,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, deleted_at";
 
 fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -160,6 +161,7 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         custom_fields: row.get(18)?,
         recurring_parent_id: row.get(19)?,
         recurrence_anchor: row.get(20)?,
+        deleted_at: row.get(21)?,
     })
 }
 
@@ -833,6 +835,12 @@ fn open_database(path: &Path) -> Result<Connection, String> {
                      );
                      CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments(task_id, created_at);",
                 )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 17 {
+            // Trash task bersifat reversible selama retensi; data lama tidak dihapus.
+            transaction
+                .execute_batch("ALTER TABLE tasks ADD COLUMN deleted_at INTEGER;")
                 .map_err(|error| error.to_string())?;
         }
         transaction
@@ -3354,7 +3362,23 @@ fn list_tasks<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Task>, String> {
     let mut statement = connection
         .prepare(&format!(
             "{} ORDER BY updated_at DESC, id DESC",
-            task_select("")
+            task_select("deleted_at IS NULL")
+        ))
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], map_task_row)
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_trashed_tasks<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Task>, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let mut statement = connection
+        .prepare(&format!(
+            "{} ORDER BY deleted_at DESC, id DESC",
+            task_select("deleted_at IS NOT NULL")
         ))
         .map_err(|error| error.to_string())?;
     let rows = statement
@@ -4069,13 +4093,101 @@ fn restore_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
-            "UPDATE tasks SET status = 'todo', needs_triage = 1, dismissed_at = NULL, updated_at = ?1 WHERE id = ?2",
+            "UPDATE tasks SET status = 'todo', needs_triage = 1, dismissed_at = NULL, deleted_at = NULL, updated_at = ?1 WHERE id = ?2",
             params![now_unix(), task_id],
         )
         .map_err(|error| error.to_string())?;
     connection
         .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<(), String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    let changed = connection
+        .execute(
+            "UPDATE tasks SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![now_unix(), task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Task not found".to_string());
+    }
+    Ok(())
+}
+
+fn purge_task_in(connection: &Connection, task_id: i64) -> Result<(), String> {
+    connection
+        .execute(
+            "UPDATE tasks SET parent_id = NULL WHERE parent_id = ?1",
+            params![task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .execute(
+            "UPDATE tasks SET recurring_parent_id = NULL WHERE recurring_parent_id = ?1",
+            params![task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    connection
+        .execute(
+            "DELETE FROM task_comments WHERE task_id = ?1",
+            params![task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    let changed = connection
+        .execute(
+            "DELETE FROM tasks WHERE id = ?1 AND deleted_at IS NOT NULL",
+            params![task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Only tasks in the trash can be deleted permanently".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn purge_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<(), String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    purge_task_in(&connection, task_id)
+}
+
+fn purge_expired_trash(connection: &Connection) -> Result<(), String> {
+    let cutoff = now_unix() - 3 * 24 * 60 * 60;
+    let note_ids = connection
+        .prepare("SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
+        .map_err(|error| error.to_string())?
+        .query_map(params![cutoff], |row| row.get::<_, i64>(0))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    for note_id in note_ids {
+        connection
+            .execute(
+                "UPDATE notes SET parent_id = NULL WHERE parent_id = ?1",
+                params![note_id],
+            )
+            .map_err(|error| error.to_string())?;
+        connection
+            .execute(
+                "DELETE FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL",
+                params![note_id],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    let task_ids = connection
+        .prepare("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
+        .map_err(|error| error.to_string())?
+        .query_map(params![cutoff], |row| row.get::<_, i64>(0))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    for task_id in task_ids {
+        purge_task_in(connection, task_id)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -4732,6 +4844,8 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         set_note_project,
         restore_note,
         purge_note,
+        delete_task,
+        purge_task,
         set_sprint_dates,
         list_focus_sessions,
         add_focus_session,
@@ -4740,6 +4854,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         update_project,
         archive_project,
         list_tasks,
+        list_trashed_tasks,
         create_task,
         create_capture_task,
         create_subtask,
@@ -4920,7 +5035,9 @@ pub fn run() {
             system::watch_levels(app.handle().clone());
             let backup_app = app.handle().clone();
             std::thread::spawn(move || loop {
-                let _ = auto_backup_tick_impl(&backup_app);
+                if let Ok((_, connection)) = open_workspace_database(&backup_app) {
+                    let _ = purge_expired_trash(&connection);
+                }
                 std::thread::sleep(std::time::Duration::from_secs(5 * 60));
             });
             if let Some(window) = app.get_webview_window("main") {
