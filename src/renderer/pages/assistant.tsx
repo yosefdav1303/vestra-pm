@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Check,
   Copy,
+  Eye,
   FilePlus,
   FileText,
   ListChecks,
@@ -15,6 +16,7 @@ import {
   Sparkles,
   SquareCheck,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -29,6 +31,7 @@ import { AssistantMarkdown } from "@/renderer/components/app/assistant-markdown"
 import { encodeCanvasUi } from "@/renderer/components/app/canvas-ui-component";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { useCreateNote } from "@/renderer/hooks/use-notes";
+import { useProjects } from "@/renderer/hooks/use-projects";
 import { useProviderSettings } from "@/renderer/hooks/use-settings";
 import {
   useArchiveTask,
@@ -54,13 +57,19 @@ import {
   wantsWebSearch,
 } from "@/renderer/lib/assistant";
 import {
+  addAssistantMemory,
+  memoryContext,
+  memoryForProject,
+  readAssistantMemory,
+  removeAssistantMemory,
+} from "@/renderer/lib/assistant-memory";
+import {
   ASSISTANT_SKILLS_EVENT,
   allAssistantSkills,
   detectSkill,
   type GeneratedDocument,
   installGithubSkills,
   matchSkills,
-  SKILLS,
   type Skill,
   skillTask,
   slashQuery,
@@ -86,7 +95,12 @@ import {
   takeAnswerMeta,
   writeAiChoice,
 } from "@/renderer/lib/ipc/ai";
-import { createCanvas, createCanvasItem } from "@/renderer/lib/ipc/canvas";
+import {
+  createCanvas,
+  createCanvasItem,
+  listCanvasItems,
+  updateCanvasItem,
+} from "@/renderer/lib/ipc/canvas";
 import { call, isDesktop } from "@/renderer/lib/ipc/client";
 import {
   extractDocxText,
@@ -108,7 +122,11 @@ import {
   parseQuickAddTask,
   type QuickAddTask,
 } from "@/renderer/lib/task-quick-add";
-import { parseUiDesign, type UiDesign } from "@/renderer/lib/ui-design";
+import {
+  parseUiDesign,
+  reviewUiDesign,
+  type UiDesign,
+} from "@/renderer/lib/ui-design";
 import { cn } from "@/renderer/lib/utils";
 import { useUiStore } from "@/renderer/stores/ui-store";
 
@@ -151,7 +169,7 @@ type Chat = {
 type ScopeKey = "work" | "note" | "file";
 type PlanStep = { label: string; state: "pending" | "active" | "done" };
 type WorkspaceAction = {
-  kind: "create_task" | "split_task" | "schedule_task";
+  kind: "create_task" | "split_task" | "schedule_task" | "align_canvas";
   title: string;
   priority: string;
   dueDate: number | null;
@@ -164,7 +182,35 @@ type WorkspaceAction = {
   childIds?: number[];
   nextDueDate?: number | null;
   taskSnapshot?: UpdateTaskInput;
+  canvasId?: number;
+  canvasSnapshot?: Array<{
+    id: number;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    text: string;
+    color: string;
+  }>;
 };
+
+function actionPermissions(action: WorkspaceAction): string[] {
+  if (action.kind === "create_task") return ["read workspace", "create task"];
+  if (action.kind === "split_task")
+    return ["read workspace", "create subtasks"];
+  if (action.kind === "align_canvas")
+    return ["read canvas", "update canvas layout"];
+  return ["read workspace", "update schedule"];
+}
+
+function wantsCanvasTidy(value: string): boolean {
+  const lower = value.toLowerCase();
+  return (
+    /^\/align(\s+canvas)?\b/.test(lower) ||
+    (/rapikan|bereskan|tidy|align|straighten/.test(lower) &&
+      /canvas|kanvas|mockup|desain|design/.test(lower))
+  );
+}
 
 function messageTime(at?: number): string | null {
   if (!at) return null;
@@ -557,6 +603,7 @@ export function AssistantPage() {
   const openQuickAdd = useUiStore((state) => state.openQuickAdd);
 
   const tasks = useTasks();
+  const projects = useProjects();
   const createNote = useCreateNote();
   const createTask = useCreateTask();
   const createSubtask = useCreateSubtask();
@@ -692,6 +739,15 @@ export function AssistantPage() {
 
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
+  const [memoryProject, setMemoryProject] = useState<number | null>(null);
+  const [memories, setMemories] = useState(readAssistantMemory);
+  const [memoryDraft, setMemoryDraft] = useState("");
+  useEffect(() => {
+    const reload = () => setMemories(readAssistantMemory());
+    window.addEventListener("vestra-assistant-memory", reload);
+    return () => window.removeEventListener("vestra-assistant-memory", reload);
+  }, []);
+  const activeMemories = memoryForProject(memories, memoryProject);
   const [reasoning, setReasoningState] = useState<ReasoningEffort>(() => {
     const saved = localStorage.getItem("vestra.assistant.reasoning");
     return saved === "low" || saved === "medium" || saved === "high"
@@ -921,8 +977,12 @@ export function AssistantPage() {
     ]
       .filter(Boolean)
       .join("\n\n");
-    const providerQuestion = attachmentText
-      ? `${sentText}\n\n${attachmentText}`
+    const memoryText = memoryContext(activeMemories);
+    const extraContext = [attachmentText, memoryText]
+      .filter(Boolean)
+      .join("\n\n");
+    const providerQuestion = extraContext
+      ? `${sentText}\n\n${extraContext}`
       : sentText;
     const imageAttachments: AiImage[] = sentAttachments.flatMap((item) =>
       item.kind === "image" && item.dataUrl
@@ -994,6 +1054,39 @@ export function AssistantPage() {
     };
 
     try {
+      if (wantsCanvasTidy(trimmed)) {
+        const activeCanvas = Number(
+          localStorage.getItem("vestra.canvas.active"),
+        );
+        setPlan([
+          { label: t("Understand the Canvas tool request"), state: "done" },
+          { label: t("Prepare guarded layout changes"), state: "done" },
+          {
+            label: t("Wait for approval before writing data"),
+            state: "active",
+          },
+        ]);
+        deliver({
+          role: "assistant",
+          text: t(
+            "I can tidy the active Canvas layout after your approval. Existing positions are checkpointed first, and nothing has been written yet.",
+          ),
+          action: {
+            kind: "align_canvas",
+            title: t("Tidy active Canvas layout"),
+            priority: "medium",
+            dueDate: null,
+            recurrence: "",
+            state: "pending",
+            canvasId:
+              Number.isFinite(activeCanvas) && activeCanvas > 0
+                ? activeCanvas
+                : 1,
+          },
+        });
+        return;
+      }
+
       const splitRequest = operatorSplitInput(trimmed);
       if (splitRequest) {
         const parent = findWorkspaceTask(
@@ -1122,7 +1215,7 @@ export function AssistantPage() {
 
       const detected = detectSkill(sentText, availableSkills);
       const skill = detected
-        ? SKILLS.find((item) => item.id === detected.skill)
+        ? availableSkills.find((item) => item.id === detected.skill)
         : undefined;
       // Skill butuh model; pencarian lokal tidak bisa menulis atau meringkas.
       const refusal = !skill
@@ -1142,6 +1235,20 @@ export function AssistantPage() {
         deliver({ role: "assistant", text: refusal });
         return;
       }
+      const guardedCapabilities = skill?.capabilities ?? [];
+      if (guardedCapabilities.length > 0) {
+        const allowed = window.confirm(
+          t(
+            "The /{0} skill declares capabilities: {1}. Continue with this skill as instructions only, never executable code?",
+            skill?.names[0] ?? "",
+            guardedCapabilities.join(", "),
+          ),
+        );
+        if (!allowed) {
+          deliver({ role: "assistant", text: t("Skill run cancelled.") });
+          return;
+        }
+      }
 
       const subject = detected?.rest ?? sentText;
       const useWebSearch =
@@ -1157,6 +1264,7 @@ export function AssistantPage() {
             : skill?.id === "document"
               ? t("Draft the document")
               : t("Write the answer"),
+        ...(skill?.id === "design" ? [t("Review the visual layout")] : []),
       ];
       const paintPlan = (active: number, done = false) =>
         setPlan(
@@ -1206,8 +1314,15 @@ export function AssistantPage() {
         detected?.skill !== "document"
           ? beginStreamingAnswer()
           : undefined;
-      const answer = choice
-        ? await askConnection(
+      let answer = "";
+      let answerFallback: string | null = null;
+      const customProvider = provider.data;
+      const customReady = Boolean(
+        customProvider && providerReady(customProvider, apiKey),
+      );
+      if (choice) {
+        try {
+          answer = await askConnection(
             choice,
             providerQuestion,
             hits,
@@ -1216,25 +1331,53 @@ export function AssistantPage() {
             history,
             streamAnswer,
             imageAttachments,
-          )
-        : provider.data && ready
-          ? await callProvider(
-              provider.data,
-              apiKey,
-              providerQuestion,
-              hits,
-              task,
-              webSources,
-              history,
-              imageAttachments,
-              reasoning,
-            )
-          : useLocalWeb
-            ? localWebAnswer(trimmed, webSources)
-            : withLocalAttachmentNotice(
-                localAnswer(trimmed, hits),
-                sentAttachments,
-              );
+          );
+        } catch (error) {
+          if (!customReady || !customProvider) throw error;
+          answerFallback = t(
+            "Primary provider failed; answered by fallback provider {0}.",
+            customProvider.name,
+          );
+          answer = await callProvider(
+            customProvider,
+            apiKey,
+            providerQuestion,
+            hits,
+            task,
+            webSources,
+            history,
+            imageAttachments,
+            reasoning,
+          );
+        }
+      } else if (customReady && customProvider) {
+        try {
+          answer = await callProvider(
+            customProvider,
+            apiKey,
+            providerQuestion,
+            hits,
+            task,
+            webSources,
+            history,
+            imageAttachments,
+            reasoning,
+          );
+        } catch (error) {
+          if (!hits.length) throw error;
+          answerFallback = t(
+            "Provider failed; showing a transparent local fallback answer.",
+          );
+          answer = localAnswer(trimmed, hits);
+        }
+      } else {
+        answer = useLocalWeb
+          ? localWebAnswer(trimmed, webSources)
+          : withLocalAttachmentNotice(
+              localAnswer(trimmed, hits),
+              sentAttachments,
+            );
+      }
 
       const doc =
         detected?.skill === "document"
@@ -1244,18 +1387,29 @@ export function AssistantPage() {
         detected?.skill === "diagram"
           ? (parseDiagram(answer, detected.rest) ?? undefined)
           : undefined;
-      const design =
+      const parsedDesign =
         detected?.skill === "design"
           ? (parseUiDesign(answer, detected.rest) ?? undefined)
           : undefined;
-      const text =
+      const designReview = parsedDesign ? reviewUiDesign(parsedDesign) : null;
+      const design = designReview?.design;
+      let text =
         detected?.skill === "diagram" && !diagram
           ? `${t("The model did not return a diagram. Try again or pick another model.")}\n\n${answer}`
           : detected?.skill === "design" && !design
             ? `${t("The model did not return a UI/UX design. Try again or pick another model.")}\n\n${answer}`
             : detected?.skill === "design"
-              ? t("UI/UX design is ready and opened in Canvas.")
+              ? designReview?.repaired
+                ? t(
+                    "UI/UX design is ready after visual self-review repaired {0} layout issues.",
+                    designReview.repaired,
+                  )
+                : t("UI/UX design is ready and passed visual self-review.")
               : answer;
+      if (answerFallback && !diagram && !design && !doc) {
+        // Transparan untuk pengguna, tetapi tidak merusak JSON artefak.
+        text = `${answerFallback}\n\n${text}`;
+      }
       paintPlan(labels.length, true);
       const meta = (choice && takeAnswerMeta()) || undefined;
       const id = deliver({
@@ -1448,7 +1602,9 @@ export function AssistantPage() {
         ? t("Create subtasks in workspace")
         : action.kind === "schedule_task"
           ? t("Update the task schedule")
-          : t("Create task in workspace");
+          : action.kind === "align_canvas"
+            ? t("Update Canvas layout")
+            : t("Create task in workspace");
     setPlan([
       { label: t("Approval received"), state: "done" },
       { label: t("Create undo checkpoint"), state: "done" },
@@ -1490,6 +1646,46 @@ export function AssistantPage() {
         ...action,
         state: "applied",
         taskSnapshot: checkpoint,
+      });
+    } else if (action.kind === "align_canvas") {
+      const canvasId = action.canvasId ?? 1;
+      const items = await listCanvasItems(canvasId);
+      const movable = items
+        .filter((item) => item.kind !== "connector" && item.kind !== "stroke")
+        .sort((a, b) => a.y - b.y || a.x - b.x);
+      const snapshot = movable.map((item) => ({
+        id: item.id,
+        x: item.x,
+        y: item.y,
+        w: item.w,
+        h: item.h,
+        text: item.text,
+        color: item.color,
+      }));
+      let x = 40;
+      let y = 40;
+      let rowHeight = 0;
+      for (const item of movable) {
+        if (x > 40 && x + item.w > 1240) {
+          x = 40;
+          y += rowHeight + 24;
+          rowHeight = 0;
+        }
+        await updateCanvasItem(item.id, {
+          x,
+          y,
+          w: item.w,
+          h: item.h,
+          text: item.text,
+          color: item.color,
+        });
+        x += item.w + 24;
+        rowHeight = Math.max(rowHeight, item.h);
+      }
+      updateAction(ownerChatId, message.id, {
+        ...action,
+        state: "applied",
+        canvasSnapshot: snapshot,
       });
     } else {
       const created = await createTask.mutateAsync({
@@ -1569,6 +1765,17 @@ export function AssistantPage() {
             recurrenceAnchor: action.taskSnapshot.recurrenceAnchor,
           },
         });
+      } else if (action.kind === "align_canvas") {
+        for (const item of action.canvasSnapshot ?? []) {
+          await updateCanvasItem(item.id, {
+            x: item.x,
+            y: item.y,
+            w: item.w,
+            h: item.h,
+            text: item.text,
+            color: item.color,
+          });
+        }
       } else {
         if (!action.taskId) return;
         await archiveTask.mutateAsync(action.taskId);
@@ -1651,6 +1858,20 @@ export function AssistantPage() {
     );
   const query = slashQuery(question);
   const skills = query === null ? [] : matchSkills(query, availableSkills);
+  const pendingDetected = question.trim()
+    ? detectSkill(question, availableSkills)
+    : null;
+  const pendingSkill = pendingDetected
+    ? availableSkills.find((item) => item.id === pendingDetected.skill)
+    : undefined;
+  const providerLabel = choice
+    ? `${AI_INFO[choice.provider].name} · ${choice.model}`
+    : provider.data && providerReady(provider.data, apiKey)
+      ? `${provider.data.name} · ${provider.data.model}`
+      : t("Local mode");
+  const undoableMessages = messages.filter(
+    (message) => message.action?.state === "applied",
+  );
   const skillAt = Math.min(skillIndex, Math.max(0, skills.length - 1));
   const pickSkill = (name: string) => {
     setQuestion(`/${name} `);
@@ -1857,11 +2078,25 @@ export function AssistantPage() {
                               ? t("Split task")
                               : message.action.kind === "schedule_task"
                                 ? t("Schedule task")
-                                : t("Create task")}
+                                : message.action.kind === "align_canvas"
+                                  ? t("Canvas tool")
+                                  : t("Create task")}
                           </b>
                         </div>
                         <div className="asst-action-title">
                           {message.action.title}
+                        </div>
+                        <div
+                          className="row"
+                          style={{ flexWrap: "wrap", gap: 4 }}
+                        >
+                          {actionPermissions(message.action).map(
+                            (permission) => (
+                              <span key={permission} className="chip sq g">
+                                {t(permission)}
+                              </span>
+                            ),
+                          )}
                         </div>
                         {message.action.kind === "split_task" ? (
                           <div className="note">
@@ -2080,6 +2315,18 @@ export function AssistantPage() {
                   >
                     <b>/{skill.names[0]}</b>
                     <span className="note">{t(skill.hint)}</span>
+                    {skill.capabilities?.length ? (
+                      <span
+                        className="row"
+                        style={{ gap: 3, flexWrap: "wrap" }}
+                      >
+                        {skill.capabilities.map((capability) => (
+                          <span key={capability} className="chip sq a">
+                            {capability}
+                          </span>
+                        ))}
+                      </span>
+                    ) : null}
                   </button>
                 ))}
               </div>
@@ -2121,6 +2368,34 @@ export function AssistantPage() {
                 ))}
               </div>
             ) : null}
+            <details className="asst-context">
+              <summary>
+                <Eye />
+                {t("Context sent")}
+              </summary>
+              <div className="asst-context-grid">
+                <span>{t("Provider")}</span>
+                <b>{providerLabel}</b>
+                <span>{t("Reasoning")}</span>
+                <b>{choice ? t("Provider default") : reasoning}</b>
+                <span>{t("Scopes")}</span>
+                <b>
+                  {SCOPES.filter(([key]) => scope[key])
+                    .map(([, label]) => label)
+                    .join(", ") || t("None")}
+                </b>
+                <span>{t("Attachments")}</span>
+                <b>
+                  {attachments.length
+                    ? attachments.map((item) => item.name).join(", ")
+                    : t("None")}
+                </b>
+                <span>{t("Skill")}</span>
+                <b>{pendingSkill ? `/${pendingSkill.names[0]}` : t("None")}</b>
+                <span>{t("Project memory")}</span>
+                <b>{activeMemories.length}</b>
+              </div>
+            </details>
             <textarea
               ref={input}
               value={question}
@@ -2356,6 +2631,83 @@ export function AssistantPage() {
             </button>
           ))}
         </div>
+        <div className="eyebrow" style={{ marginTop: 20 }}>
+          {t("Undo center")}
+        </div>
+        {undoableMessages.length === 0 ? (
+          <p className="note" style={{ marginTop: 8 }}>
+            {t("Applied AI workspace changes appear here.")}
+          </p>
+        ) : (
+          undoableMessages.slice(0, 5).map((message) => (
+            <div key={message.id} className="row" style={{ marginTop: 8 }}>
+              <span className="note trunc grow">{message.action?.title}</span>
+              <button
+                type="button"
+                className="ib"
+                aria-label={t("Undo {0}", message.action?.title ?? "")}
+                onClick={() => void undoAction(message)}
+              >
+                <Undo2 />
+              </button>
+            </div>
+          ))
+        )}
+        <div className="eyebrow" style={{ marginTop: 20 }}>
+          {t("Project memory")}
+        </div>
+        <select
+          className="asst-memory-project"
+          aria-label={t("Memory project")}
+          value={memoryProject ?? ""}
+          onChange={(event) =>
+            setMemoryProject(
+              event.target.value ? Number(event.target.value) : null,
+            )
+          }
+        >
+          <option value="">{t("General memory")}</option>
+          {(projects.data ?? []).map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.name}
+            </option>
+          ))}
+        </select>
+        <form
+          className="row"
+          style={{ marginTop: 8, gap: 5 }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (addAssistantMemory(memoryProject, memoryDraft)) {
+              setMemoryDraft("");
+              toast.success(t("Memory saved"));
+            }
+          }}
+        >
+          <input
+            className="grow"
+            value={memoryDraft}
+            aria-label={t("New memory")}
+            placeholder={t("Remember a project fact…")}
+            onChange={(event) => setMemoryDraft(event.target.value)}
+          />
+          <button type="submit" className="ib" aria-label={t("Save memory")}>
+            <Plus />
+          </button>
+        </form>
+        {activeMemories.slice(0, 5).map((memory) => (
+          <div key={memory.id} className="row" style={{ marginTop: 7 }}>
+            <span className="note trunc grow">{memory.text}</span>
+            <button
+              type="button"
+              className="ib"
+              aria-label={t("Remove memory")}
+              onClick={() => removeAssistantMemory(memory.id)}
+            >
+              <Trash2 />
+            </button>
+          </div>
+        ))}
         <div className="eyebrow" style={{ marginTop: 20 }}>
           {t("Scope")}
         </div>

@@ -20,6 +20,8 @@ export type Skill = {
   /** Instruksi tambahan untuk skill GitHub/custom. Tidak pernah dieksekusi sebagai kode. */
   prompt?: string;
   source?: string;
+  /** Capability deklaratif dari frontmatter skill; prompt tidak pernah dieksekusi. */
+  capabilities?: string[];
 };
 
 // Teks di bawah berupa kunci bahasa Inggris; pemanggil menerjemahkannya saat render.
@@ -191,12 +193,25 @@ function slugify(value: string): string {
     .slice(0, 48);
 }
 
-function frontmatter(text: string): { name?: string; description?: string } {
+function frontmatter(text: string): {
+  name?: string;
+  description?: string;
+  capabilities?: string[];
+} {
   const match = /^---\n([\s\S]*?)\n---/.exec(text);
   if (!match) return {};
   const read = (key: string) =>
     new RegExp(`^${key}:\\s*["']?(.+?)["']?\\s*$`, "m").exec(match[1])?.[1];
-  return { name: read("name"), description: read("description") };
+  const capabilities = (read("capabilities") ?? read("capability") ?? "")
+    .split(/[`,;]/)
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 8);
+  return {
+    name: read("name"),
+    description: read("description"),
+    capabilities,
+  };
 }
 
 function stripFrontmatter(text: string): string {
@@ -364,6 +379,7 @@ export async function installGithubSkills(input: string): Promise<Skill[]> {
       example: "paste the task for this skill",
       prompt,
       source: `${slug}/${file.path}`,
+      capabilities: meta.capabilities,
     });
   }
   if (!installed.length) throw new Error("The skill files could not be read");

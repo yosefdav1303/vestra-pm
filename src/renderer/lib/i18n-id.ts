@@ -1595,4 +1595,48 @@ export const ID: Record<string, string> = {
   "Check the workspace database, then try again.":
     "Periksa database workspace, lalu coba lagi.",
   "You can attach up to 4 files.": "Maksimal 4 file bisa dilampirkan.",
+  "Context sent": "Konteks terkirim",
+  Provider: "Provider",
+  Reasoning: "Reasoning",
+  "Provider default": "Default provider",
+  Scopes: "Scope",
+  Attachments: "Lampiran",
+  Skill: "Skill",
+  "Project memory": "Memori project",
+  "Undo center": "Pusat undo",
+  "Applied AI workspace changes appear here.":
+    "Perubahan workspace oleh AI yang sudah diterapkan muncul di sini.",
+  "Undo {0}": "Undo {0}",
+  "Memory project": "Project memori",
+  "General memory": "Memori umum",
+  "New memory": "Memori baru",
+  "Remember a project fact…": "Ingat fakta project…",
+  "Save memory": "Simpan memori",
+  "Memory saved": "Memori tersimpan",
+  "Remove memory": "Hapus memori",
+  "Primary provider failed; answered by fallback provider {0}.":
+    "Provider utama gagal; dijawab oleh provider cadangan {0}.",
+  "Provider failed; showing a transparent local fallback answer.":
+    "Provider gagal; menampilkan jawaban fallback lokal secara transparan.",
+  "The /{0} skill declares capabilities: {1}. Continue with this skill as instructions only, never executable code?":
+    "Skill /{0} mendeklarasikan capability: {1}. Lanjutkan skill ini sebagai instruksi saja, tidak pernah sebagai kode yang dieksekusi?",
+  "Skill run cancelled.": "Skill dibatalkan.",
+  "Review the visual layout": "Review layout visual",
+  "UI/UX design is ready after visual self-review repaired {0} layout issues.":
+    "Desain UI/UX siap setelah visual self-review memperbaiki {0} masalah layout.",
+  "UI/UX design is ready and passed visual self-review.":
+    "Desain UI/UX siap dan lolos visual self-review.",
+  "Understand the Canvas tool request": "Pahami permintaan tool Canvas",
+  "Prepare guarded layout changes": "Siapkan perubahan layout terproteksi",
+  "Tidy active Canvas layout": "Rapikan layout Canvas aktif",
+  "I can tidy the active Canvas layout after your approval. Existing positions are checkpointed first, and nothing has been written yet.":
+    "Aku bisa merapikan layout Canvas aktif setelah kamu setujui. Posisi lama dibuat checkpoint dulu, dan belum ada data yang ditulis.",
+  "Update Canvas layout": "Perbarui layout Canvas",
+  "Canvas tool": "Tool Canvas",
+  "read workspace": "baca workspace",
+  "create task": "buat task",
+  "create subtasks": "buat subtask",
+  "update schedule": "ubah jadwal",
+  "read canvas": "baca canvas",
+  "update canvas layout": "ubah layout canvas",
 };

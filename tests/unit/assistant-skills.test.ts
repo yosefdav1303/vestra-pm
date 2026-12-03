@@ -175,3 +175,57 @@ describe("diagram skill", () => {
     expect(skillTask("diagram", "x", []).system).toContain('"nodes"');
   });
 });
+
+it("visual self-review memperbaiki overlap dan koordinat negatif", async () => {
+  const { reviewUiDesign } = await import("@/renderer/lib/ui-design");
+  const review = reviewUiDesign({
+    title: "Test",
+    viewport: "desktop",
+    elements: [
+      {
+        kind: "browser",
+        x: 0,
+        y: 0,
+        w: 800,
+        h: 500,
+        label: "App",
+        color: "zinc",
+      },
+      {
+        kind: "card",
+        x: -20,
+        y: 40,
+        w: 240,
+        h: 100,
+        label: "A",
+        color: "zinc",
+      },
+      {
+        kind: "card",
+        x: -10,
+        y: 50,
+        w: 240,
+        h: 100,
+        label: "B",
+        color: "zinc",
+      },
+    ],
+  });
+  expect(review.repaired).toBeGreaterThan(0);
+  expect(
+    Math.min(...review.design.elements.map((item) => item.x)),
+  ).toBeGreaterThanOrEqual(0);
+});
+
+it("memori project tersimpan lokal dan bisa difilter", async () => {
+  const memory = await import("@/renderer/lib/assistant-memory");
+  localStorage.removeItem("vestra.assistant.project-memory");
+  const entry = memory.addAssistantMemory(7, "Gunakan istilah sprint Vestra");
+  memory.addAssistantMemory(null, "User suka bahasa santai");
+  expect(entry).not.toBeNull();
+  const all = memory.readAssistantMemory();
+  expect(all).toHaveLength(2);
+  expect(memory.memoryForProject(all, 7)).toHaveLength(2);
+  expect(memory.memoryForProject(all, 2)).toHaveLength(1);
+  expect(memory.memoryContext(all)).toContain("sprint Vestra");
+});
