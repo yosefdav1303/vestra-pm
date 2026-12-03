@@ -1641,4 +1641,5 @@ export const ID: Record<string, string> = {
   "update canvas layout": "ubah layout canvas",
   "No loose Canvas items need alignment.":
     "Tidak ada item Canvas lepas yang perlu dirapikan.",
+  Permissions: "Izin",
 };

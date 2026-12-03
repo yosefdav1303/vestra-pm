@@ -2103,17 +2103,20 @@ export function AssistantPage() {
                         <div className="asst-action-title">
                           {message.action.title}
                         </div>
-                        <div
-                          className="row"
-                          style={{ flexWrap: "wrap", gap: 4 }}
-                        >
-                          {actionPermissions(message.action).map(
-                            (permission) => (
-                              <span key={permission} className="chip sq g">
-                                {t(permission)}
-                              </span>
-                            ),
-                          )}
+                        <div className="asst-permissions">
+                          <span className="note">{t("Permissions")}</span>
+                          <div
+                            className="row"
+                            style={{ flexWrap: "wrap", gap: 4 }}
+                          >
+                            {actionPermissions(message.action).map(
+                              (permission) => (
+                                <span key={permission} className="chip sq g">
+                                  {t(permission)}
+                                </span>
+                              ),
+                            )}
+                          </div>
                         </div>
                         {message.action.kind === "split_task" ? (
                           <div className="note">
@@ -2142,7 +2145,7 @@ export function AssistantPage() {
                           ) : null}
                         </div>
                         {message.action.state === "pending" ? (
-                          <div className="row">
+                          <div className="asst-action-footer">
                             <button
                               type="button"
                               className="btn sm p"
@@ -2174,7 +2177,7 @@ export function AssistantPage() {
                             </button>
                           </div>
                         ) : message.action.state === "applied" ? (
-                          <div className="row">
+                          <div className="asst-action-footer">
                             <button
                               type="button"
                               className="btn sm"
