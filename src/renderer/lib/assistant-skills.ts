@@ -146,7 +146,7 @@ function requestedArtifact(text: string): "document" | "design" | null {
     .replace(/\([^)]*\)/g, " ");
   let clause = withoutParentheses;
   const instructionEnd = clause.search(
-    /[;:]|,\s*(?:explain|describe|detail|write|summarize|jelaskan|tulis|rincikan)|\s(?:and|then|dan|lalu)\s+(?:explain|describe|detail|write|summarize|jelaskan|tulis|rincikan)/i,
+    /[;:]|,\s*(?:explain|describe|detail|write|summarize|jelaskan|tulis|rincikan)\b|\s(?:and|then|dan|lalu)\s+(?:explain|describe|detail|write|summarize|jelaskan|tulis|rincikan)\b/i,
   );
   if (instructionEnd >= 0) clause = clause.slice(0, instructionEnd);
   // Preposisi harus berupa kata berdiri sendiri; "on-screen" bukan preposisi.

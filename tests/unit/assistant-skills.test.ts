@@ -636,3 +636,10 @@ it("routing artefak berhenti pada instruksi comma dan nested aside", async () =>
     detectSkill("Create a report (about the flow (and redesigned UI))")?.skill,
   ).toBe("document");
 });
+
+it("adjective detailed tidak dianggap instruksi detail", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a visual, detailed report")?.skill).toBe(
+    "document",
+  );
+});
