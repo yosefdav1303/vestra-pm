@@ -467,6 +467,9 @@ export function BlockEditor({
   const [menuFor, setMenuFor] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
   const inputRefs = useRef(new Map<number, HTMLTextAreaElement>());
+  const boundaryColumnRef = useRef<{ index: number; column: number } | null>(
+    null,
+  );
   const dragFrom = useRef<number | null>(null);
 
   // Undo/redo: snapshot serialized value pada tiap commit.
@@ -1469,10 +1472,13 @@ export function BlockEditor({
                       if (!blocks[target]) return;
                       const input = event.currentTarget;
                       const column = input.selectionStart ?? editText.length;
-                      const moveToTarget = () => {
+                      const moveToTarget = (targetColumn = column) => {
                         flushEdit(index);
                         const text = committedRef.current[target]?.text ?? "";
-                        caretTarget.current = Math.min(column, text.length);
+                        caretTarget.current = Math.min(
+                          targetColumn,
+                          text.length,
+                        );
                         setSlashQuery(null);
                         setEditing(target);
                         setEditText(text);
@@ -1487,14 +1493,27 @@ export function BlockEditor({
                         const end = input.selectionEnd ?? start;
                         window.setTimeout(() => {
                           const activeInput = inputRefs.current.get(index);
-                          if (
-                            editingRef.current !== index ||
-                            !activeInput ||
-                            activeInput.selectionStart !== start ||
-                            activeInput.selectionEnd !== end
-                          )
+                          if (editingRef.current !== index || !activeInput)
                             return;
-                          moveToTarget();
+                          const nextStart = activeInput.selectionStart ?? 0;
+                          const nextEnd = activeInput.selectionEnd ?? nextStart;
+                          const unchanged =
+                            nextStart === start && nextEnd === end;
+                          const atBoundary =
+                            event.key === "ArrowUp"
+                              ? nextStart === 0
+                              : nextEnd === activeInput.value.length;
+                          if (!unchanged) {
+                            boundaryColumnRef.current = atBoundary
+                              ? { index, column }
+                              : null;
+                            return;
+                          }
+                          const pending = boundaryColumnRef.current;
+                          boundaryColumnRef.current = null;
+                          moveToTarget(
+                            pending?.index === index ? pending.column : column,
+                          );
                         }, 0);
                         return;
                       }
