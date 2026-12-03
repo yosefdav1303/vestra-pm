@@ -4180,25 +4180,28 @@ fn purge_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<(), String>
 }
 
 fn purge_expired_trash(connection: &Connection) -> Result<(), String> {
+    let cutoff = now_unix() - 3 * 24 * 60 * 60;
+    let note_ids = connection
+        .prepare("SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
+        .map_err(|error| error.to_string())?
+        .query_map(params![cutoff], |row| row.get::<_, i64>(0))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let task_ids = connection
+        .prepare("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
+        .map_err(|error| error.to_string())?
+        .query_map(params![cutoff], |row| row.get::<_, i64>(0))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    if note_ids.is_empty() && task_ids.is_empty() {
+        return Ok(());
+    }
     immediate_write(connection, |connection| {
-        let cutoff = now_unix() - 3 * 24 * 60 * 60;
-        let note_ids = connection
-            .prepare("SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
-            .map_err(|error| error.to_string())?
-            .query_map(params![cutoff], |row| row.get::<_, i64>(0))
-            .map_err(|error| error.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
         for note_id in note_ids {
             purge_note_row(connection, note_id)?;
         }
-        let task_ids = connection
-            .prepare("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
-            .map_err(|error| error.to_string())?
-            .query_map(params![cutoff], |row| row.get::<_, i64>(0))
-            .map_err(|error| error.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
         for task_id in task_ids {
             purge_task_row(connection, task_id)?;
         }
