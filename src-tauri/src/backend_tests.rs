@@ -578,6 +578,12 @@ fn task_yang_dihapus_masuk_sampah_dan_retensi_tiga_hari_membersihkannya() {
         .as_array()
         .unwrap()
         .is_empty());
+
+    let focus = harness.ok(
+        "add_focus_session",
+        json!({ "taskId": id, "startedAt": now_unix() + 60, "seconds": 60 }),
+    );
+    assert!(focus["task_id"].is_null());
 }
 
 #[test]

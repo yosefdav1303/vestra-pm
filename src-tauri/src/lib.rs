@@ -3165,14 +3165,29 @@ fn restore_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, Str
     get_note(&connection, note_id)
 }
 
-/// Hapus permanen. Hanya berlaku untuk note yang sudah ada di Sampah.
-#[tauri::command]
-fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
-    let (_, mut connection) = open_workspace_database(&app)?;
-    let transaction = connection
-        .transaction()
+fn immediate_write<T>(
+    connection: &Connection,
+    work: impl FnOnce(&Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    connection
+        .execute_batch("BEGIN IMMEDIATE")
         .map_err(|error| error.to_string())?;
-    let trashed: bool = transaction
+    match work(connection) {
+        Ok(value) => {
+            connection
+                .execute_batch("COMMIT")
+                .map_err(|error| error.to_string())?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = connection.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
+}
+
+fn purge_note_row(connection: &Connection, note_id: i64) -> Result<(), String> {
+    let trashed: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL)",
             params![note_id],
@@ -3182,23 +3197,26 @@ fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String>
     if !trashed {
         return Err("Only notes in the trash can be deleted permanently".to_string());
     }
-    transaction
+    connection
         .execute(
             "UPDATE notes SET parent_id = NULL WHERE parent_id = ?1",
             params![note_id],
         )
         .map_err(|error| error.to_string())?;
-    let changed = transaction
+    connection
         .execute(
             "DELETE FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL",
             params![note_id],
         )
         .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Only notes in the trash can be deleted permanently".to_string());
-    }
-    transaction.commit().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+/// Hapus permanen. Hanya berlaku untuk note yang sudah ada di Sampah.
+#[tauri::command]
+fn purge_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    immediate_write(&connection, |connection| purge_note_row(connection, note_id))
 }
 
 #[tauri::command]
@@ -4117,7 +4135,17 @@ fn delete_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<(), String
     Ok(())
 }
 
-fn purge_task_in(connection: &Connection, task_id: i64) -> Result<(), String> {
+fn purge_task_row(connection: &Connection, task_id: i64) -> Result<(), String> {
+    let trashed: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1 AND deleted_at IS NOT NULL)",
+            params![task_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if !trashed {
+        return Err("Only tasks in the trash can be deleted permanently".to_string());
+    }
     connection
         .execute(
             "UPDATE tasks SET parent_id = NULL WHERE parent_id = ?1",
@@ -4136,58 +4164,46 @@ fn purge_task_in(connection: &Connection, task_id: i64) -> Result<(), String> {
             params![task_id],
         )
         .map_err(|error| error.to_string())?;
-    let changed = connection
+    connection
         .execute(
             "DELETE FROM tasks WHERE id = ?1 AND deleted_at IS NOT NULL",
             params![task_id],
         )
         .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Only tasks in the trash can be deleted permanently".to_string());
-    }
     Ok(())
 }
 
 #[tauri::command]
 fn purge_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<(), String> {
     let (_, connection) = open_workspace_database(&app)?;
-    purge_task_in(&connection, task_id)
+    immediate_write(&connection, |connection| purge_task_row(connection, task_id))
 }
 
 fn purge_expired_trash(connection: &Connection) -> Result<(), String> {
-    let cutoff = now_unix() - 3 * 24 * 60 * 60;
-    let note_ids = connection
-        .prepare("SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
-        .map_err(|error| error.to_string())?
-        .query_map(params![cutoff], |row| row.get::<_, i64>(0))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
-    for note_id in note_ids {
-        connection
-            .execute(
-                "UPDATE notes SET parent_id = NULL WHERE parent_id = ?1",
-                params![note_id],
-            )
+    immediate_write(connection, |connection| {
+        let cutoff = now_unix() - 3 * 24 * 60 * 60;
+        let note_ids = connection
+            .prepare("SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
+            .map_err(|error| error.to_string())?
+            .query_map(params![cutoff], |row| row.get::<_, i64>(0))
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?;
-        connection
-            .execute(
-                "DELETE FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL",
-                params![note_id],
-            )
+        for note_id in note_ids {
+            purge_note_row(connection, note_id)?;
+        }
+        let task_ids = connection
+            .prepare("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
+            .map_err(|error| error.to_string())?
+            .query_map(params![cutoff], |row| row.get::<_, i64>(0))
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?;
-    }
-    let task_ids = connection
-        .prepare("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
-        .map_err(|error| error.to_string())?
-        .query_map(params![cutoff], |row| row.get::<_, i64>(0))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
-    for task_id in task_ids {
-        purge_task_in(connection, task_id)?;
-    }
-    Ok(())
+        for task_id in task_ids {
+            purge_task_row(connection, task_id)?;
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -4287,6 +4303,17 @@ fn add_focus_session<R: Runtime>(
         return Err("Focus session length is out of range".to_string());
     }
     let (_, connection) = open_workspace_database(&app)?;
+    let task_id = match task_id {
+        Some(id) => connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)",
+                params![id],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(|error| error.to_string())?
+            .then_some(id),
+        None => None,
+    };
     // Jendela utama dan notch sama-sama menjalankan timer; sesi yang sama
     // (started_at identik) hanya dicatat sekali.
     let existing = connection
