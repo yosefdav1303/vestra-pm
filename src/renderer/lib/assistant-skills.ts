@@ -118,14 +118,14 @@ export function detectSkill(
     DIAGRAM_REQUEST.test(text)
   )
     return { skill: "diagram", rest: text.trim() };
+  if (DOCUMENT_REQUEST.test(text))
+    return { skill: "document", rest: text.trim() };
   if (
     DESIGN_STRONG.test(text) ||
     DESIGN_CREATE.test(text) ||
     (DESIGN_APP_CREATE.test(text) && DESIGN_APP_CONTEXT.test(text))
   )
     return { skill: "design", rest: text.trim() };
-  if (DOCUMENT_REQUEST.test(text))
-    return { skill: "document", rest: text.trim() };
   return DESIGN_SCREEN_CREATE.test(text)
     ? { skill: "design", rest: text.trim() }
     : null;
@@ -133,7 +133,10 @@ export function detectSkill(
 
 function requestedDesignCount(rest: string): number {
   const lower = rest.toLowerCase();
-  const numeric = /(\d+)\s*(design|desain|mockup|variant|varian)/i.exec(lower);
+  const numeric =
+    /(\d+)\s+(?:[a-z-]+\s+){0,3}(design|desain|mockup|variant|varian)s?\b/i.exec(
+      lower,
+    );
   const words: Record<string, number> = {
     dua: 2,
     two: 2,
@@ -145,7 +148,7 @@ function requestedDesignCount(rest: string): number {
     five: 5,
   };
   const word =
-    /\b(dua|two|tiga|three|empat|four|lima|five)\s*(design|desain|mockup|variant|varian)\b/i.exec(
+    /\b(dua|two|tiga|three|empat|four|lima|five)\s+(?:[a-z-]+\s+){0,3}(design|desain|mockup|variant|varian)s?\b/i.exec(
       lower,
     );
   const count = Number(numeric?.[1] ?? (word ? words[word[1]] : 1));
@@ -162,6 +165,7 @@ export function skillTask(
   hits: SearchHit[],
   history = "",
   available: Skill[] = SKILLS,
+  countSource?: string,
 ): AiTask {
   const context = `${history ? `${history}\n\n` : ""}Workspace context:\n${buildContext(hits)}`;
   if (skill === "document") {
@@ -181,7 +185,7 @@ export function skillTask(
     };
   }
   if (skill === "design") {
-    const count = requestedDesignCount(rest);
+    const count = requestedDesignCount(countSource ?? rest);
     const multi = count > 1;
     const shellInstruction = multi
       ? `Include exactly ${count} independent browser/phone shells, one per design variation. Arrange the shells in a clean grid with at least 96px gaps and no shell overlap. Give each shell a distinct visual direction while keeping the same product goal.`

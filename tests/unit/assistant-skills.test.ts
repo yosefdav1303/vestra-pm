@@ -442,3 +442,45 @@ it("mempertahankan waktu dan membulatkan format integer Excel", async () => {
   expect(text).toContain("2");
   expect(text).toContain("-00042");
 });
+
+it("membaca jumlah mockup walau ada kata desktop di antaranya", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask("design", "/design create three desktop mockups", []);
+  expect(task.system).toContain("exactly 3 independent browser/phone shells");
+});
+
+it("tidak membaca jumlah desain dari lampiran referensi", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask(
+    "design",
+    "buatkan desain dashboard\n\n[ref.txt]\n2025 design trends",
+    [],
+    "",
+    undefined,
+    "buatkan desain dashboard",
+  );
+  expect(task.system).toContain("exactly one browser/phone shell");
+});
+
+it("design brief masuk dokumen bukan canvas mockup", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a design brief for a desktop app")?.skill).toBe(
+    "document",
+  );
+});
+
+it("mempertahankan koordinat artboard desktop berdampingan", async () => {
+  const { parseUiDesign } = await import("@/renderer/lib/ui-design");
+  const design = parseUiDesign(
+    JSON.stringify({
+      title: "Multi",
+      viewport: "desktop",
+      elements: [
+        { kind: "browser", x: 0, y: 0, w: 1440, h: 900, label: "A" },
+        { kind: "browser", x: 1600, y: 0, w: 1440, h: 900, label: "B" },
+      ],
+    }),
+    "fallback",
+  );
+  expect(design?.elements[1]?.x).toBe(1600);
+});

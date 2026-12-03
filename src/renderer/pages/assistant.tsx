@@ -1368,6 +1368,7 @@ export function AssistantPage() {
             hits,
             history,
             availableSkills,
+            detected.rest,
           )
         : undefined;
       const task =

@@ -109,6 +109,15 @@ function dimension(value: number | null | undefined, fallback: number): number {
     : fallback;
 }
 
+function coordinateValue(
+  value: number | null | undefined,
+  fallback: number,
+): number {
+  return typeof value === "number" && value >= -2000 && value <= 20000
+    ? Math.round(value)
+    : fallback;
+}
+
 const STRUCTURAL_KINDS = new Set<UiElementKind>([
   "sidebar",
   "nav",
@@ -315,8 +324,8 @@ export function parseUiDesign(
         .slice(0, 8);
       return {
         kind,
-        x: dimension(item.x, 0),
-        y: dimension(item.y, 0),
+        x: coordinateValue(item.x, 0),
+        y: coordinateValue(item.y, 0),
         w: dimension(item.w, 120),
         h: Math.max(dimension(item.h, 48), minimumHeight(kind, detail, items)),
         label,
