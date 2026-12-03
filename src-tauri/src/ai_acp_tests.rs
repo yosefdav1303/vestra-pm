@@ -237,3 +237,30 @@ done
     assert!(checked.is_ok());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn maps_reasoning_to_agent_effort_values() {
+    let values = vec!["low".to_string(), "medium".to_string(), "high".to_string()];
+    assert_eq!(reasoning_value("off", &values), Some("low"));
+    assert_eq!(reasoning_value("low", &values), Some("low"));
+    assert_eq!(reasoning_value("medium", &values), Some("medium"));
+    assert_eq!(reasoning_value("high", &values), Some("high"));
+
+    let gemini = vec!["default".to_string(), "high".to_string()];
+    assert_eq!(reasoning_value("off", &gemini), Some("default"));
+    assert_eq!(reasoning_value("high", &gemini), Some("high"));
+    assert_eq!(reasoning_value("medium", &gemini), Some("default"));
+}
+
+#[test]
+fn finds_thought_level_config_options() {
+    let session = json!({ "configOptions": [
+        { "id": "model", "category": "model", "options": [] },
+        { "id": "thinking", "category": "thought_level", "options": [
+            { "value": "low" }, { "value": "high" }
+        ] },
+    ] });
+    let (id, values) = thought_option(&session).unwrap();
+    assert_eq!(id, "thinking");
+    assert_eq!(values, vec!["low".to_string(), "high".to_string()]);
+}

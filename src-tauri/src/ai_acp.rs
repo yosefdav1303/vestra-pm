@@ -448,7 +448,6 @@ impl Drop for Installing {
     }
 }
 
-
 struct InstallFileLock(PathBuf);
 
 impl Drop for InstallFileLock {
@@ -1082,6 +1081,7 @@ impl Client {
 struct PreparedSession {
     id: String,
     model: String,
+    reasoning: String,
 }
 
 struct PooledAskClient {
@@ -1311,10 +1311,75 @@ fn close_session(client: &mut Client, id: &str) {
     }
 }
 
+fn config_values(option: &Value) -> Vec<String> {
+    option["options"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item["value"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Opsi effort/thinking yang diiklankan agen, mengikuti kategori ACP Troupe.
+fn thought_option(session: &Value) -> Option<(String, Vec<String>)> {
+    session["configOptions"]
+        .as_array()?
+        .iter()
+        .find_map(|option| {
+            let id = option["id"].as_str()?;
+            let thought = option["category"].as_str() == Some("thought_level")
+                || matches!(id, "effort" | "thinking" | "thought_level");
+            thought.then(|| (id.to_string(), config_values(option)))
+        })
+}
+
+fn reasoning_value<'a>(reasoning: &str, values: &'a [String]) -> Option<&'a str> {
+    let preferences: &[&str] = match reasoning {
+        "high" => &["high", "xhigh", "max", "medium", "default"],
+        "medium" => &["medium", "default", "low"],
+        "low" => &["low", "minimal", "min", "default", "off"],
+        _ => &["off", "none", "minimal", "min", "low", "default"],
+    };
+    preferences.iter().find_map(|wanted| {
+        values
+            .iter()
+            .find(|value| value.eq_ignore_ascii_case(wanted))
+            .map(String::as_str)
+    })
+}
+
+fn set_reasoning(
+    client: &mut Client,
+    session: &Value,
+    id: &str,
+    reasoning: &str,
+) -> Result<(), String> {
+    let Some((config, values)) = thought_option(session) else {
+        return Ok(());
+    };
+    let Some(value) = reasoning_value(reasoning, &values) else {
+        return Ok(());
+    };
+    client.request(
+        "session/set_config_option",
+        json!({ "sessionId": id, "configId": config, "value": value }),
+        Duration::from_secs(30),
+    )?;
+    Ok(())
+}
+
 /// Siapkan sesi sekali pakai lengkap dengan mode aman dan model pilihan.
 /// Dengan menyimpan satu sesi hangat seperti warm pool Troupe, prompt berikutnya
 /// tidak menunggu session/new + konfigurasi di jalur klik pengguna.
-fn prepare_session(client: &mut Client, cwd: &Path, model: &str) -> Result<PreparedSession, String> {
+fn prepare_session(
+    client: &mut Client,
+    cwd: &Path,
+    model: &str,
+    reasoning: &str,
+) -> Result<PreparedSession, String> {
     let session = client.new_session(cwd)?;
     let id = session["sessionId"]
         .as_str()
@@ -1348,16 +1413,18 @@ fn prepare_session(client: &mut Client, cwd: &Path, model: &str) -> Result<Prepa
             ModelSwitch::None => {}
         }
     }
+    set_reasoning(client, &session, &id, reasoning)?;
     Ok(PreparedSession {
         id,
         model: model.to_string(),
+        reasoning: reasoning.to_string(),
     })
 }
 
 /// Hangatkan proses dan satu sesi ACP saat pengguna memilih/membuka provider.
 /// Dipanggil fire-and-forget dari renderer; kegagalan cukup dikembalikan agar
 /// prompt nyata tetap bisa menyiapkan sesi sendiri.
-pub fn prewarm(root: &Path, provider: &str, model: &str) -> Result<(), String> {
+pub fn prewarm(root: &Path, provider: &str, model: &str, reasoning: &str) -> Result<(), String> {
     let (key, pooled) = pooled_ask_client(root, provider)?;
     let mut pooled = pooled
         .lock()
@@ -1368,7 +1435,7 @@ pub fn prewarm(root: &Path, provider: &str, model: &str) -> Result<(), String> {
     if pooled
         .prepared
         .as_ref()
-        .is_some_and(|session| session.model == model)
+        .is_some_and(|session| session.model == model && session.reasoning == reasoning)
     {
         return Ok(());
     }
@@ -1376,7 +1443,7 @@ pub fn prewarm(root: &Path, provider: &str, model: &str) -> Result<(), String> {
         close_session(&mut pooled.client, &old.id);
     }
     let cwd = pooled.cwd.clone();
-    match prepare_session(&mut pooled.client, &cwd, model) {
+    match prepare_session(&mut pooled.client, &cwd, model, reasoning) {
         Ok(session) => {
             pooled.prepared = Some(session);
             Ok(())
@@ -1394,13 +1461,14 @@ pub fn prewarm(root: &Path, provider: &str, model: &str) -> Result<(), String> {
 }
 
 pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiAnswer, String> {
-    ask_stream(root, provider, model, prompt, &[], None)
+    ask_stream(root, provider, model, "off", prompt, &[], None)
 }
 
 pub fn ask_stream(
     root: &Path,
     provider: &str,
     model: &str,
+    reasoning: &str,
     prompt: &str,
     images: &[AiImageInput],
     on_chunk: Option<Box<dyn Fn(&str) + Send>>,
@@ -1414,7 +1482,7 @@ pub fn ask_stream(
     }
     let cwd = pooled.cwd.clone();
     let prepared_session = match pooled.prepared.take() {
-        Some(session) if session.model == model => Some(session),
+        Some(session) if session.model == model && session.reasoning == reasoning => Some(session),
         Some(session) => {
             close_session(&mut pooled.client, &session.id);
             None
@@ -1429,7 +1497,7 @@ pub fn ask_stream(
         }
         let id = match prepared_session {
             Some(session) => session.id,
-            None => prepare_session(client, &cwd, model)?.id,
+            None => prepare_session(client, &cwd, model, reasoning)?.id,
         };
         client.active_session = Some(id.clone());
         client.answer.clear();

@@ -847,8 +847,8 @@ export function AssistantPage() {
 
   useEffect(() => {
     if (choice?.via !== "subscription") return;
-    void aiPrewarm(choice).catch(() => {});
-  }, [choice]);
+    void aiPrewarm(choice, reasoning).catch(() => {});
+  }, [choice, reasoning]);
 
   const collectHits = async (
     value: string,
@@ -1412,6 +1412,7 @@ export function AssistantPage() {
                 history,
                 streamAnswer,
                 imageAttachments,
+                reasoning,
               ),
             () => {
               streamingText = "";
@@ -1541,7 +1542,7 @@ export function AssistantPage() {
       });
     } finally {
       if (choice?.via === "subscription") {
-        void aiPrewarm(choice).catch(() => {});
+        void aiPrewarm(choice, reasoning).catch(() => {});
       }
       setBusy(false);
       requestAnimationFrame(() => {
@@ -2562,12 +2563,6 @@ export function AssistantPage() {
                 className="asst-reasoning"
                 aria-label={t("Reasoning mode")}
                 value={reasoning}
-                disabled={Boolean(choice)}
-                title={
-                  choice
-                    ? t("Reasoning is only configurable for API key providers")
-                    : undefined
-                }
                 onChange={(event) =>
                   setReasoning(event.target.value as ReasoningEffort)
                 }

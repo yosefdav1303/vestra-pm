@@ -321,12 +321,20 @@ pub async fn ai_prewarm<R: Runtime>(
     app: AppHandle<R>,
     provider: String,
     model: String,
+    reasoning: Option<String>,
 ) -> Result<(), String> {
     known(&provider)?;
     let root = ai_root(&app)?;
-    tauri::async_runtime::spawn_blocking(move || ai_acp::prewarm(&root, &provider, &model))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        ai_acp::prewarm(
+            &root,
+            &provider,
+            &model,
+            reasoning.as_deref().unwrap_or("off"),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Batas langganan penyedia (persen terpakai dan waktu reset), dibaca dari
@@ -350,6 +358,7 @@ pub async fn ai_ask<R: Runtime>(
     prompt: String,
     stream_id: Option<String>,
     images: Option<Vec<AiImageInput>>,
+    reasoning: Option<String>,
 ) -> Result<AiAnswer, String> {
     known(&provider)?;
     // Gemini menampilkan nama model sebagai "models/<nama>".
@@ -373,7 +382,15 @@ pub async fn ai_ask<R: Runtime>(
                     );
                 }) as Box<dyn Fn(&str) + Send>
             });
-            ai_acp::ask_stream(&root, &provider, &model, &full, &images.unwrap_or_default(), stream)
+            ai_acp::ask_stream(
+                &root,
+                &provider,
+                &model,
+                reasoning.as_deref().unwrap_or("off"),
+                &full,
+                &images.unwrap_or_default(),
+                stream,
+            )
         })
         .await
         .map_err(|error| error.to_string())?;
@@ -381,7 +398,14 @@ pub async fn ai_ask<R: Runtime>(
     if model.is_empty() {
         return Err("Choose a model first".to_string());
     }
-    run_api(&provider, &model, &system, &prompt, &images.unwrap_or_default()).await
+    run_api(
+        &provider,
+        &model,
+        &system,
+        &prompt,
+        &images.unwrap_or_default(),
+    )
+    .await
 }
 
 #[cfg(test)]

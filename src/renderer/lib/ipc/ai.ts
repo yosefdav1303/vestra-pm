@@ -209,6 +209,7 @@ export async function aiAsk(
   prompt: string,
   onChunk?: AiChunkHandler,
   images: AiAskImage[] = [],
+  reasoning = "off",
 ): Promise<string> {
   const started = Date.now();
   const streamId = `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -229,6 +230,7 @@ export async function aiAsk(
       prompt,
       streamId,
       images,
+      reasoning,
     });
   } finally {
     unlisten?.();
@@ -246,10 +248,11 @@ export async function aiAsk(
 }
 
 /** Warm pool ala Troupe: proses + satu sesi ACP disiapkan sebelum user kirim. */
-export function aiPrewarm(choice: AiChoice): Promise<void> {
+export function aiPrewarm(choice: AiChoice, reasoning = "off"): Promise<void> {
   return call<void>("ai_prewarm", {
     provider: choice.provider,
     model: choice.model,
+    reasoning,
   });
 }
 
