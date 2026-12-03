@@ -66,44 +66,6 @@ interface BlockEditorProps {
   onOpenUrl?: (url: string) => void;
 }
 
-function caretVisualRows(textarea: HTMLTextAreaElement): {
-  row: number;
-  rows: number;
-} {
-  const computed = window.getComputedStyle(textarea);
-  const lineHeight = Number.parseFloat(computed.lineHeight) || 28;
-  const mirror = document.createElement("div");
-  mirror.style.position = "absolute";
-  mirror.style.visibility = "hidden";
-  mirror.style.pointerEvents = "none";
-  mirror.style.left = "-9999px";
-  mirror.style.top = "0";
-  mirror.style.width = `${textarea.clientWidth}px`;
-  mirror.style.boxSizing = computed.boxSizing;
-  mirror.style.padding = computed.padding;
-  mirror.style.border = computed.border;
-  mirror.style.fontFamily = computed.fontFamily;
-  mirror.style.fontSize = computed.fontSize;
-  mirror.style.fontStyle = computed.fontStyle;
-  mirror.style.fontWeight = computed.fontWeight;
-  mirror.style.lineHeight = computed.lineHeight;
-  mirror.style.letterSpacing = computed.letterSpacing;
-  mirror.style.tabSize = computed.tabSize;
-  mirror.style.whiteSpace = "pre-wrap";
-  mirror.style.overflowWrap = "anywhere";
-  const caret = textarea.selectionStart ?? 0;
-  mirror.textContent = textarea.value.slice(0, caret);
-  const markerNode = document.createElement("span");
-  markerNode.textContent = "\u200b";
-  mirror.appendChild(markerNode);
-  mirror.appendChild(document.createTextNode(textarea.value.slice(caret)));
-  document.body.appendChild(mirror);
-  const row = Math.max(0, Math.floor(markerNode.offsetTop / lineHeight));
-  mirror.remove();
-  const rows = Math.max(1, Math.round(textarea.scrollHeight / lineHeight));
-  return { row: Math.min(row, rows - 1), rows };
-}
-
 const textSize: Record<BlockType, string> = {
   h1: "be-h1",
   h2: "be-h2",
@@ -1505,23 +1467,39 @@ export function BlockEditor({
                       )
                         target += step;
                       if (!blocks[target]) return;
-                      const visual = caretVisualRows(event.currentTarget);
-                      if (
-                        (event.key === "ArrowUp" && visual.row > 0) ||
-                        (event.key === "ArrowDown" &&
-                          visual.row < visual.rows - 1)
-                      ) {
+                      const input = event.currentTarget;
+                      const column = input.selectionStart ?? editText.length;
+                      const moveToTarget = () => {
+                        flushEdit(index);
+                        const text = committedRef.current[target]?.text ?? "";
+                        caretTarget.current = Math.min(column, text.length);
+                        setSlashQuery(null);
+                        setEditing(target);
+                        setEditText(text);
+                      };
+                      const lineHeight =
+                        Number.parseFloat(
+                          window.getComputedStyle(input).lineHeight,
+                        ) || 28;
+                      const wrapped = input.scrollHeight > lineHeight * 1.5;
+                      if (wrapped) {
+                        const start = input.selectionStart ?? 0;
+                        const end = input.selectionEnd ?? start;
+                        window.setTimeout(() => {
+                          const activeInput = inputRefs.current.get(index);
+                          if (
+                            editingRef.current !== index ||
+                            !activeInput ||
+                            activeInput.selectionStart !== start ||
+                            activeInput.selectionEnd !== end
+                          )
+                            return;
+                          moveToTarget();
+                        }, 0);
                         return;
                       }
                       event.preventDefault();
-                      const column =
-                        event.currentTarget.selectionStart ?? editText.length;
-                      flushEdit(index);
-                      const text = committedRef.current[target]?.text ?? "";
-                      caretTarget.current = Math.min(column, text.length);
-                      setSlashQuery(null);
-                      setEditing(target);
-                      setEditText(text);
+                      moveToTarget();
                       return;
                     }
                     if (event.key === "Tab" && isListType(block.type)) {
