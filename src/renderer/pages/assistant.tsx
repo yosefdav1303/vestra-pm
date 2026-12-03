@@ -162,6 +162,10 @@ type Message = {
   attachments?: AssistantAttachment[];
   /** Lampiran yang sedang dibuka sebagai dokumen di panel kanan. */
   docAttachmentId?: string;
+  /** Prompt user yang menghasilkan jawaban ini. */
+  promptId?: number;
+  /** Prompt yang dikirim saat jawaban lain masih berjalan. */
+  queued?: boolean;
   /** Epoch ms saat pesan dibuat; chat lama mungkin belum memilikinya. */
   at?: number;
 };
@@ -171,6 +175,12 @@ type Chat = {
   at: number;
   messages: Message[];
   archivedAt?: number;
+};
+type QueuedPrompt = {
+  chat: number;
+  messageId: number;
+  text: string;
+  attachments: AssistantAttachment[];
 };
 type ScopeKey = "work" | "note" | "file";
 type PlanStep = { label: string; state: "pending" | "active" | "done" };
@@ -823,6 +833,9 @@ export function AssistantPage() {
     file: true,
   });
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
+  const queuedRef = useRef<QueuedPrompt[]>([]);
   const [streamPreview, setStreamPreview] = useState<{
     chat: number;
     text: string;
@@ -1001,18 +1014,81 @@ export function AssistantPage() {
     navigate("/canvas");
   };
 
+  const patchStoredChat = (
+    id: number,
+    patch: (chat: Chat) => Chat,
+  ): boolean => {
+    const active = readChats();
+    if (active.some((chat) => chat.id === id)) {
+      const next = active.map((chat) => (chat.id === id ? patch(chat) : chat));
+      writeChats(next);
+      setChats(next);
+      return true;
+    }
+    const archived = readArchivedChats();
+    if (archived.some((chat) => chat.id === id)) {
+      const next = archived.map((chat) =>
+        chat.id === id ? patch(chat) : chat,
+      );
+      writeArchivedChats(next);
+      setArchivedChats(next);
+      return true;
+    }
+    return false;
+  };
+
   const ask = async (
     value: string,
     baseMessages?: Message[],
     reuseAttachments?: AssistantAttachment[],
+    queued?: QueuedPrompt,
   ) => {
     const trimmed = value.trim();
-    const sentAttachments = reuseAttachments ?? attachments;
-    if ((!trimmed && sentAttachments.length === 0) || busy) return;
+    const sentAttachments = (reuseAttachments ?? attachments).map((item) => ({
+      ...item,
+    }));
+    if (!trimmed && sentAttachments.length === 0) return;
     const sentText = trimmed || t("Please read the attached file.");
+    if (busyRef.current && !queued) {
+      const messageId = nextMessageId.current++;
+      const item = {
+        chat: chatIdRef.current,
+        messageId,
+        text: sentText,
+        attachments: sentAttachments,
+      };
+      queuedRef.current.push(item);
+      setQueuedPrompts([...queuedRef.current]);
+      setMessages((current) => [
+        ...current,
+        {
+          id: messageId,
+          role: "user",
+          text: sentText,
+          attachments: sentAttachments,
+          queued: true,
+          at: Date.now(),
+        },
+      ]);
+      setQuestion("");
+      if (!reuseAttachments) setAttachments([]);
+      scrollChatBottom("auto");
+      return;
+    }
 
+    const targetChat = queued?.chat ?? chatIdRef.current;
+    const storedMessages =
+      targetChat === chatIdRef.current
+        ? messagesRef.current
+        : ((
+            readChats().find((chat) => chat.id === targetChat) ??
+            readArchivedChats().find((chat) => chat.id === targetChat)
+          )?.messages ?? []);
+    const historyMessages = (baseMessages ?? storedMessages).filter(
+      (message) => message.id !== queued?.messageId && !message.queued,
+    );
     const history = buildChatHistory(
-      (baseMessages ?? messagesRef.current).map((message) => ({
+      historyMessages.map((message) => ({
         role: message.role,
         text: message.diagram
           ? diagramText(message.diagram)
@@ -1021,24 +1097,42 @@ export function AssistantPage() {
             : message.text,
       })),
     );
-    setSeed("");
-    setQuestion("");
-    if (!reuseAttachments) setAttachments([]);
-    setMessages((current) => [
-      ...current,
-      {
-        id: nextMessageId.current++,
-        role: "user",
-        text: sentText,
-        attachments: sentAttachments,
-        at: Date.now(),
-      },
-    ]);
+    let promptMessageId = queued?.messageId;
+    if (!queued) {
+      const messageId = nextMessageId.current++;
+      promptMessageId = messageId;
+      setSeed("");
+      setQuestion("");
+      if (!reuseAttachments) setAttachments([]);
+      setMessages((current) => [
+        ...current,
+        {
+          id: messageId,
+          role: "user",
+          text: sentText,
+          attachments: sentAttachments,
+          at: Date.now(),
+        },
+      ]);
+    } else {
+      const clearQueued = (items: Message[]) =>
+        items.map((message) =>
+          message.id === queued.messageId
+            ? { ...message, queued: undefined }
+            : message,
+        );
+      if (targetChat === chatIdRef.current) setMessages(clearQueued);
+      patchStoredChat(targetChat, (chat) => ({
+        ...chat,
+        messages: clearQueued(chat.messages),
+      }));
+    }
     scrollChatBottom("auto");
+    busyRef.current = true;
     setBusy(true);
     // Jawaban milik percakapan tempat pertanyaannya dikirim, walau pengguna
     // sudah pindah ke percakapan lain sebelum jawabannya datang.
-    const origin = chatIdRef.current;
+    const origin = targetChat;
     let localDocumentText = "";
     const mentionedPath = localFilePath(sentText);
     if (mentionedPath) {
@@ -1078,6 +1172,7 @@ export function AssistantPage() {
     let streamingText = "";
     let streamingFlush: number | null = null;
     const deliver = (reply: Omit<Message, "id">): number | null => {
+      const response = { ...reply, promptId: promptMessageId };
       if (streamingFlush !== null) {
         window.clearTimeout(streamingFlush);
         streamingFlush = null;
@@ -1088,29 +1183,23 @@ export function AssistantPage() {
         const id = nextMessageId.current++;
         setMessages((current) => [
           ...current,
-          { ...reply, id, at: reply.at ?? Date.now() },
+          { ...response, id, at: reply.at ?? Date.now() },
         ]);
         return id;
       }
       // Baca dari penyimpanan, bukan dari state: halaman ini bisa sudah
       // ditutup, dan state lamanya tidak boleh menimpa riwayat yang lebih baru.
-      const next = readChats().map((chat) =>
-        chat.id === origin
-          ? {
-              ...chat,
-              messages: [
-                ...chat.messages,
-                {
-                  ...reply,
-                  id: Math.max(0, ...chat.messages.map((m) => m.id)) + 1,
-                  at: reply.at ?? Date.now(),
-                },
-              ],
-            }
-          : chat,
-      );
-      writeChats(next);
-      setChats(next);
+      patchStoredChat(origin, (chat) => ({
+        ...chat,
+        messages: [
+          ...chat.messages,
+          {
+            ...response,
+            id: Math.max(0, ...chat.messages.map((m) => m.id)) + 1,
+            at: reply.at ?? Date.now(),
+          },
+        ],
+      }));
       // Halaman Assistant yang dibuka ulang memuat riwayat terbaru.
       window.dispatchEvent(new Event(CHATS_EVENT));
       return null;
@@ -1552,7 +1641,15 @@ export function AssistantPage() {
       if (choice?.via === "subscription") {
         void aiPrewarm(choice, reasoning).catch(() => {});
       }
+      busyRef.current = false;
       setBusy(false);
+      const queued = queuedRef.current.shift();
+      setQueuedPrompts([...queuedRef.current]);
+      if (queued) {
+        window.setTimeout(() => {
+          void ask(queued.text, undefined, queued.attachments, queued);
+        }, 0);
+      }
       requestAnimationFrame(() => {
         scroller.current?.scrollTo({
           top: scroller.current.scrollHeight,
@@ -1615,10 +1712,17 @@ export function AssistantPage() {
     if (id === chatId) newChat();
   };
   const restoreChat = (chat: Chat) => {
-    const restored = { ...chat };
+    // Ambil copy terbaru dari storage: jawaban queued bisa tiba setelah halaman
+    // dibuka ulang, sementara state komponen lama tidak lagi menerima update.
+    const latest =
+      readArchivedChats().find((item) => item.id === chat.id) ?? chat;
+    const restored = { ...latest };
     delete restored.archivedAt;
-    const active = [restored, ...chats.filter((item) => item.id !== chat.id)];
-    const archived = archivedChats.filter((item) => item.id !== chat.id);
+    const active = [
+      restored,
+      ...readChats().filter((item) => item.id !== chat.id),
+    ];
+    const archived = readArchivedChats().filter((item) => item.id !== chat.id);
     writeChats(active);
     writeArchivedChats(archived);
     setChats(active);
@@ -1629,7 +1733,18 @@ export function AssistantPage() {
   const retry = (message: Message) => {
     const list = messagesRef.current;
     const index = list.findIndex((item) => item.id === message.id);
-    const prompt = list[index - 1];
+    let promptIndex = message.promptId
+      ? list.findIndex((item) => item.id === message.promptId)
+      : -1;
+    if (promptIndex < 0) {
+      for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+        if (list[cursor].role === "user") {
+          promptIndex = cursor;
+          break;
+        }
+      }
+    }
+    const prompt = list[promptIndex];
     if (prompt?.role !== "user") return;
     if (
       list
@@ -1647,7 +1762,7 @@ export function AssistantPage() {
       );
       return;
     }
-    const next = list.slice(0, index - 1);
+    const next = list.slice(0, promptIndex);
     setMessages(next);
     void ask(prompt.text, next, prompt.attachments ?? []);
   };
@@ -2126,6 +2241,9 @@ export function AssistantPage() {
                     </span>
                   ) : null}
                   {message.text}
+                  {message.queued ? (
+                    <span className="asst-time">{t("Queued")}</span>
+                  ) : null}
                   {messageTime(message.at) ? (
                     <span className="asst-time">{messageTime(message.at)}</span>
                   ) : null}
@@ -2492,6 +2610,15 @@ export function AssistantPage() {
                     >
                       <X />
                     </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {queuedPrompts.length > 0 ? (
+              <div className="asst-atts composer" aria-live="polite">
+                {queuedPrompts.map((item, index) => (
+                  <span key={`${item.text}-${index}`} className="asst-att">
+                    <span className="trunc">{t("Queued: {0}", item.text)}</span>
                   </span>
                 ))}
               </div>
