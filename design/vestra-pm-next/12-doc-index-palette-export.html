@@ -1,0 +1,63 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base-next.css"><title>FTS5 Document Indexing, Command Palette &amp; Stakeholder Export</title>
+<style>
+.workspace{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 326px;gap:12px;position:relative}
+.files-bg{padding:13px;display:flex;flex-direction:column;gap:9px}
+.frow{display:grid;grid-template-columns:34px minmax(0,1fr) 140px 92px;gap:10px;align-items:center;padding:10px;border-radius:10px;background:var(--soft);border:1px solid var(--line);opacity:.65}
+.ficon{width:34px;height:34px;border-radius:9px;background:oklch(.7 .14 230 / 15%);color:var(--accent);display:grid;place-items:center;font-size:10px;font-weight:900}
+.palette{position:absolute;left:24px;right:352px;top:98px;border-radius:16px;background:oklch(.125 0 0 / 98%);border:1px solid var(--line2);box-shadow:0 30px 90px oklch(0 0 0 / 72%);overflow:hidden;z-index:5}
+.pal-in{height:46px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line);font-size:13px}
+.pal-sec{padding:8px 12px 4px;font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.09em;color:var(--dim2)}
+.pal-row{margin:2px 8px;padding:8px 10px;border-radius:9px;display:flex;align-items:center;gap:10px;font-size:11px}
+.pal-row.active{background:oklch(.7 .14 230 / 14%);border:1px solid oklch(.7 .14 230 / 28%)}
+.pal-foot{height:34px;border-top:1px solid var(--line);background:oklch(.105 0 0);display:flex;align-items:center;gap:12px;padding:0 14px;font-size:10px;color:var(--mut2)}
+.side{padding:13px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.opt{display:flex;align-items:center;justify-content:space-between;padding:8px 9px;border-radius:9px;background:var(--soft);font-size:10.5px}
+.chk{width:16px;height:16px;border-radius:5px;background:var(--good);color:oklch(.12 0 0);display:grid;place-items:center;font-size:10px;font-weight:900}
+.briefprev{border:1px solid var(--line);border-radius:11px;background:oklch(.14 0 0);padding:11px;font-size:10.5px;line-height:1.58;color:var(--mut2)}
+</style></head><body>
+<div class="shell">
+  <aside class="sidebar"><div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div><div class="nav-group"><div class="nav-label">Workspace</div><div class="nav-item"><span>▦</span> Overview</div><div class="nav-item"><span>▤</span> Notes</div><div class="nav-item"><span>☑</span> Tasks</div><div class="nav-item"><span>◫</span> Board</div><div class="nav-item"><span>◩</span> Projects</div><div class="nav-item"><span>◷</span> Calendar</div><div class="nav-item"><span>◇</span> Canvas</div><div class="nav-item"><span>✦</span> Assistant</div></div><div class="nav-group"><div class="nav-label">Library</div><div class="nav-item active"><span>▣</span> Files <span class="nav-dot"></span></div><div class="nav-item"><span>⌘</span> Templates</div><div class="nav-item"><span>◔</span> Focus</div><div class="nav-item"><span>▽</span> Archive</div></div><div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div></aside>
+  <main class="main">
+    <div class="topbar"><span>Files</span><span>›</span><span style="color:var(--txt)">Indexed knowledge base</span><div class="win"><span></span><span></span><span></span></div></div>
+    <div class="screen-title">
+      <div class="title-wrap">
+        <p class="eyebrow">Cross-role high-leverage</p>
+        <h1 class="h1 display">Full-text docs, Ctrl+K &amp; brief export</h1>
+        <div class="subtitle">Index PDF, DOCX, and XLSX content locally in SQLite FTS5, jump anywhere with Ctrl+K, and export stakeholder briefs.</div>
+      </div>
+      <div class="actions"><span class="kbd2">Ctrl</span><span class="kbd2">K</span><button class="btn2 blue">Re-index files</button><button class="btn2 primary">+ Import docs</button></div>
+    </div>
+    <div class="workspace">
+      <section class="panel files-bg">
+        <div style="display:flex;align-items:center;gap:8px"><h3 class="panel-title">Workspace files (FTS5 indexed)</h3><span class="chip2 green">3/3 searchable</span><span class="small" style="margin-left:auto">Indexed locally on import</span></div>
+        <div class="frow" style="opacity:.92"><div class="ficon">PDF</div><div><b>BRD_v2.pdf</b><div class="small">Files/Specs · 42 pages extracted</div></div><span class="chip2 green">FTS5 indexed</span><span class="small">2.4 MB</span></div>
+        <div class="frow"><div class="ficon" style="color:var(--good);background:oklch(.75 .16 155 / 14%)">DOCX</div><div><b>Client_Contract_2026.docx</b><div class="small">Files/Contracts · 18 sections extracted</div></div><span class="chip2 green">FTS5 indexed</span><span class="small">480 KB</span></div>
+        <div class="frow"><div class="ficon" style="color:var(--accent2);background:oklch(.79 .16 84 / 14%)">XLSX</div><div><b>Sprint14_Capacity.xlsx</b><div class="small">Files/Planning · 3 sheets extracted</div></div><span class="chip2 green">FTS5 indexed</span><span class="small">190 KB</span></div>
+      </section>
+      <div class="palette">
+        <div class="pal-in"><span style="color:var(--accent);font-weight:900">⌘</span><span style="font-weight:700">oauth timeout</span><span style="width:2px;height:17px;background:var(--accent)"></span><span class="chip2 blue new" style="margin-left:auto">FTS5 + Workspace</span></div>
+        <div class="pal-sec">Document content matches (inside files)</div>
+        <div class="pal-row active"><span class="chip2 blue">PDF p.14</span><div style="flex:1"><b>BRD_v2.pdf · Section 4.2 Auth Recovery</b><div class="small">"...if <span style="color:var(--txt);font-weight:700">oauth timeout</span> exceeds 60s, present manual callback fallback..."</div></div><span class="kbd2">Enter</span></div>
+        <div class="pal-row"><span class="chip2 green">DOCX §6</span><div style="flex:1"><b>Client_Contract_2026.docx · SLA Terms</b><div class="small">"...SSO and <span style="color:var(--txt)">oauth timeout</span> errors require audit logging..."</div></div><span class="small">Open preview</span></div>
+        <div class="pal-sec">Requirements, tasks &amp; notes</div>
+        <div class="pal-row"><span class="chip2 amber">REQ-02</span><div style="flex:1"><b>VEST-48 · OAuth PKCE loopback + cancel action</b><div class="small">Project: Core Banking Portal · In UAT</div></div><span class="small">Task sheet</span></div>
+        <div class="pal-row"><span class="chip2">Note</span><div style="flex:1"><b>OAuth PKCE loopback troubleshooting</b><div class="small">5 backlinks · Updated 2h ago</div></div><span class="small">Jump to note</span></div>
+        <div class="pal-sec">Role actions</div>
+        <div class="pal-row"><span class="chip2 blue">PM</span><div style="flex:1"><b>Sort Sprint 14 backlog by RICE score</b></div><span class="small">Scrum</span></div>
+        <div class="pal-row"><span class="chip2 green">Focus</span><div style="flex:1"><b>Start 25m focus session on VEST-48 (sync Notch)</b></div><span class="small">Timer</span></div>
+        <div class="pal-foot"><span><span class="kbd2">↑↓</span> Navigate</span><span><span class="kbd2">Enter</span> Open</span><span><span class="kbd2">Tab</span> Filter role</span><span style="margin-left:auto">Local index · 0 bytes sent to cloud</span></div>
+      </div>
+      <aside class="panel side scrollfake">
+        <div><h3 class="panel-title">Stakeholder brief export</h3><div class="panel-sub">Share clean progress reports with clients who do not install Vestra.</div></div>
+        <div class="opt"><span>Scope: Sprint 14 + REQ-01..05</span><span class="chip2 blue">Selected</span></div>
+        <div class="opt"><span>Include approved Decision log</span><span class="chk">✓</span></div>
+        <div class="opt"><span>Include UAT pass/fail summary</span><span class="chk">✓</span></div>
+        <div class="opt"><span>Redact internal dev blockers</span><span class="chk">✓</span></div>
+        <div class="briefprev"><b style="color:var(--txt);font-size:11px">Executive Brief · Core Banking Portal</b><br>• Progress: 85.7% requirement coverage<br>• UAT passed: REQ-01, REQ-04 (2/3 on REQ-02)<br>• Key decision: DEC-14 loopback PKCE approved<br>• Next gate: Friday release sign-off</div>
+        <div class="callout">Exports self-contained HTML or DOCX with embedded UAT &amp; decision tables ready for external email or review.</div>
+        <div class="grid2" style="margin-top:auto"><button class="btn2 blue">Export HTML</button><button class="btn2 green">Export DOCX</button></div>
+        <button class="btn2" style="width:100%;justify-content:center">Copy clean Markdown brief</button>
+      </aside>
+    </div>
+  </main>
+</div></body></html>
