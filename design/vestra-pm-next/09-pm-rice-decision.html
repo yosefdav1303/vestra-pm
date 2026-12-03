@@ -1,0 +1,87 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base-next.css"><title>PM Backlog RICE &amp; Decision Log</title>
+<style>
+.ptabs{display:flex;gap:4px;padding:3px;border-radius:10px;background:oklch(.12 0 0);border:1px solid var(--line);width:fit-content}
+.ptab{height:26px;padding:0 10px;border-radius:7px;display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;color:var(--mut2)}
+.ptab.on{background:var(--soft2);color:var(--txt)}
+.workspace{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 332px;gap:12px}
+.leftcol{min-width:0;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.capbar{padding:11px 14px;display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}
+.capmeter{height:8px;border-radius:99px;background:var(--soft2);overflow:hidden;margin-top:7px}
+.capfill{height:100%;width:84%;background:linear-gradient(90deg,var(--good) 0%,var(--accent2) 82%,var(--bad) 100%);border-radius:99px}
+.rice-wrap{flex:1;min-height:0;padding:12px;display:flex;flex-direction:column;overflow:hidden}
+.rhead,.rrow{display:grid;grid-template-columns:72px minmax(0,1.8fr) 54px 54px 62px 54px 72px 86px;gap:8px;align-items:center}
+.rhead{padding:6px 8px;border-bottom:1px solid var(--line);font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--dim2)}
+.rrow{padding:9px 8px;border-radius:9px;border:1px solid transparent;font-size:11px;margin-top:3px}
+.rrow:hover{background:var(--soft)}
+.rrow.sel{background:oklch(.7 .14 230 / 8%);border-color:oklch(.7 .14 230 / 26%)}
+.score{font-family:"Manrope Variable";font-size:13px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 8px;border-radius:7px}
+.score.top{background:oklch(.75 .16 155 / 16%);color:var(--good)}
+.score.mid{background:oklch(.7 .14 230 / 15%);color:var(--accent)}
+.score.low{background:var(--soft2);color:var(--mut2)}
+.num{font-variant-numeric:tabular-nums;color:var(--mut2);font-size:10.5px}
+.side{padding:13px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.dec-item{border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:9px;margin-top:6px}
+.dec-item.active{border-color:oklch(.75 .16 155 / 35%);background:oklch(.75 .16 155 / 7%)}
+.kv{display:grid;grid-template-columns:78px 1fr;gap:6px;font-size:10.5px;align-items:start;margin-top:5px}
+.kv span:first-child{color:var(--mut2)}
+</style></head><body>
+<div class="shell">
+  <aside class="sidebar"><div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div><div class="nav-group"><div class="nav-label">Workspace</div><div class="nav-item"><span>▦</span> Overview</div><div class="nav-item"><span>▤</span> Notes</div><div class="nav-item"><span>☑</span> Tasks</div><div class="nav-item"><span>◫</span> Board</div><div class="nav-item active"><span>◩</span> Projects <span class="nav-dot"></span></div><div class="nav-item"><span>◷</span> Calendar</div><div class="nav-item"><span>◇</span> Canvas</div><div class="nav-item"><span>✦</span> Assistant</div></div><div class="nav-group"><div class="nav-label">Library</div><div class="nav-item"><span>▣</span> Files</div><div class="nav-item"><span>⌘</span> Templates</div><div class="nav-item"><span>◔</span> Focus</div><div class="nav-item"><span>▽</span> Archive</div></div><div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div></aside>
+  <main class="main">
+    <div class="topbar"><span>Projects</span><span>›</span><span>Vestra Desktop v0.7</span><span>›</span><span style="color:var(--txt)">Backlog &amp; RICE</span><div class="win"><span></span><span></span><span></span></div></div>
+    <div class="screen-title">
+      <div class="title-wrap">
+        <p class="eyebrow">Product manager workflow</p>
+        <h1 class="h1 display">Prioritization, capacity &amp; decision log</h1>
+        <div class="subtitle">Score backlog items in custom fields, check sprint load against median velocity, and log product decisions.</div>
+      </div>
+      <div class="actions"><button class="btn2">Export CSV</button><button class="btn2 blue">Draft release notes</button><button class="btn2 primary">+ Log decision</button></div>
+    </div>
+    <div class="ptabs"><span class="ptab">Overview</span><span class="ptab">Tasks</span><span class="ptab on">Backlog &amp; RICE</span><span class="ptab">Traceability</span><span class="ptab">Decisions (6)</span><span class="ptab">Files</span><span class="ptab">Timeline</span></div>
+    <div class="workspace">
+      <div class="leftcol">
+        <section class="panel capbar">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px"><h3 class="panel-title">Sprint 14 capacity</h3><span class="chip2 amber">28 / 24 pts committed</span><span class="chip2 blue new">3-sprint median: 24 pts</span></div>
+            <div class="capmeter"><div class="capfill"></div></div>
+            <div class="small" style="margin-top:6px;color:var(--accent2)">+4 pts over median velocity. Move 1 low-RICE item to Sprint 15 to protect release gate.</div>
+          </div>
+          <div style="display:flex;gap:6px"><button class="btn2">Rebalance sprint</button></div>
+        </section>
+        <section class="panel rice-wrap scrollfake">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><h3 class="panel-title">RICE prioritization matrix</h3><span class="chip2 blue">Sorted by RICE score</span><span class="small" style="margin-left:auto">Stored in tasks.custom_fields</span></div>
+          <div class="rhead"><span>Code</span><span>Backlog item</span><span>Reach</span><span>Impact</span><span>Conf.</span><span>Effort</span><span>RICE</span><span>Target</span></div>
+          <div class="rrow sel"><span class="chip2 blue">VEST-48</span><div><div style="font-weight:750">OAuth PKCE loopback + cancel action</div><div class="small" style="margin-top:2px">REQ-02 · Owner: Yosef · Blocks onboarding</div></div><span class="num">850</span><span class="num">3.0×</span><span class="num">90%</span><span class="num">2d</span><span class="score top">114.8</span><span class="chip2 green">Sprint 14</span></div>
+          <div class="rrow"><span class="chip2 blue">VEST-51</span><div><div style="font-weight:750">Full-text PDF &amp; DOCX indexing (FTS5)</div><div class="small" style="margin-top:2px">REQ-01 · Owner: Raka · High user demand</div></div><span class="num">920</span><span class="num">2.5×</span><span class="num">85%</span><span class="num">3d</span><span class="score top">65.2</span><span class="chip2 green">Sprint 14</span></div>
+          <div class="rrow"><span class="chip2">VEST-54</span><div><div style="font-weight:750">Requirements Traceability Matrix tab</div><div class="small" style="margin-top:2px">REQ-03 · Core BA differentiator</div></div><span class="num">420</span><span class="num">2.5×</span><span class="num">80%</span><span class="num">2d</span><span class="score mid">42.0</span><span class="chip2 blue">Sprint 14</span></div>
+          <div class="rrow"><span class="chip2">VEST-57</span><div><div style="font-weight:750">Stakeholder Brief HTML / DOCX export</div><div class="small" style="margin-top:2px">REQ-06 · Needed for client review</div></div><span class="num">360</span><span class="num">2.0×</span><span class="num">85%</span><span class="num">2d</span><span class="score mid">30.6</span><span class="chip2 amber">Candidate</span></div>
+          <div class="rrow"><span class="chip2">VEST-62</span><div><div style="font-weight:750">Focus timesheet CSV with billable tag</div><div class="small" style="margin-top:2px">Freelancer preset · Low risk</div></div><span class="num">240</span><span class="num">1.5×</span><span class="num">95%</span><span class="num">2d</span><span class="score mid">17.1</span><span class="chip2">Sprint 15</span></div>
+          <div class="rrow"><span class="chip2">VEST-66</span><div><div style="font-weight:750">Custom theme accent picker</div><div class="small" style="margin-top:2px">Polish · No blocker dependency</div></div><span class="num">180</span><span class="num">0.5×</span><span class="num">80%</span><span class="num">1d</span><span class="score low">7.2</span><span class="chip2">Backlog</span></div>
+        </section>
+      </div>
+      <aside class="panel side scrollfake">
+        <div style="display:flex;align-items:center;gap:6px"><h3 class="panel-title">Decision log</h3><span class="chip2 green" style="margin-left:auto">Approved</span></div>
+        <div class="dec-item active">
+          <div style="display:flex;align-items:center;gap:6px"><span class="chip2 green">DEC-14</span><b style="font-size:11px">Use loopback PKCE over custom URI</b></div>
+          <div class="kv"><span>Decided</span><span>02 Dec 2026 · Yosef</span></div>
+          <div class="kv"><span>Reason</span><span>Windows SmartScreen &amp; corporate proxies drop custom URI schemes silently.</span></div>
+          <div class="kv"><span>Rejected</span><span>Manual copy-paste token as primary flow (kept as fallback).</span></div>
+          <div class="kv"><span>Links</span><span><span class="chip2 blue">REQ-02</span> <span class="chip2">VEST-48</span></span></div>
+        </div>
+        <div class="dec-item">
+          <div style="display:flex;align-items:center;gap:6px"><span class="chip2 blue">DEC-13</span><b style="font-size:11px">Keep RTM fields inside tasks table</b></div>
+          <div class="small" style="margin-top:4px">Avoids schema fork; uses existing requirement &amp; source_note_id columns.</div>
+        </div>
+        <div class="divider"></div>
+        <div>
+          <h3 class="panel-title">Sprint 14 release preview</h3>
+          <div class="panel-sub">Generated from 9 completed tasks + 2 approved decisions.</div>
+          <div class="dec-item" style="font-size:10px;line-height:1.5;color:var(--mut2)">
+            <b style="color:var(--txt)">v0.7.0 draft highlights</b><br>• Loopback OAuth with cancel &amp; retry support<br>• FTS5 local indexing for PDF, DOCX, XLSX<br>• Traceability matrix &amp; Gherkin AC checklist
+          </div>
+          <button class="btn2 blue" style="width:100%;justify-content:center;margin-top:8px">Open release brief in Notes</button>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div></body></html>

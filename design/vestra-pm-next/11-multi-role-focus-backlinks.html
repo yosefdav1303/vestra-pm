@@ -1,0 +1,59 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base-next.css"><title>Multi-Role Presets, Backlinks &amp; Focus Timesheet</title>
+<style>
+.presets{display:inline-flex;gap:4px;padding:3px;border-radius:10px;background:oklch(.12 0 0);border:1px solid var(--line)}
+.preset{height:26px;padding:0 10px;border-radius:7px;display:inline-flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;color:var(--mut2)}
+.preset.on{background:oklch(.7 .14 230 / 16%);color:var(--accent);border:1px solid oklch(.7 .14 230 / 32%)}
+.workspace{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr);gap:12px}
+.note-card{padding:14px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.wiki{background:oklch(.7 .14 230 / 14%);color:var(--accent);border:1px solid oklch(.7 .14 230 / 28%);padding:1px 6px;border-radius:6px;font-weight:700;font-size:11px}
+.reqtag{background:oklch(.79 .16 84 / 15%);color:var(--accent2);border:1px solid oklch(.79 .16 84 / 28%);padding:1px 6px;border-radius:6px;font-weight:700;font-size:11px}
+.backbox{border-top:1px solid var(--line);padding-top:10px;margin-top:auto}
+.blink{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:8px;border-radius:9px;background:var(--soft);margin-top:6px;font-size:10.5px}
+.rightcol{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:hidden}
+.ts-row{display:grid;grid-template-columns:minmax(0,1fr) 74px 72px;gap:8px;align-items:center;padding:8px;border-radius:9px;background:var(--soft);margin-top:6px;font-size:10.5px}
+.standup{border:1px solid oklch(.75 .16 155 / 28%);background:oklch(.75 .16 155 / 6%);border-radius:11px;padding:10px;font-size:10.5px;line-height:1.55}
+</style></head><body>
+<div class="shell">
+  <aside class="sidebar"><div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div><div class="nav-group"><div class="nav-label">Workspace</div><div class="nav-item"><span>▦</span> Overview</div><div class="nav-item active"><span>▤</span> Notes <span class="nav-dot"></span></div><div class="nav-item"><span>☑</span> Tasks</div><div class="nav-item"><span>◫</span> Board</div><div class="nav-item"><span>◩</span> Projects</div><div class="nav-item"><span>◷</span> Calendar</div><div class="nav-item"><span>◇</span> Canvas</div><div class="nav-item"><span>✦</span> Assistant</div></div><div class="nav-group"><div class="nav-label">Library</div><div class="nav-item"><span>▣</span> Files</div><div class="nav-item"><span>⌘</span> Templates</div><div class="nav-item"><span>◔</span> Focus</div><div class="nav-item"><span>▽</span> Archive</div></div><div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div></aside>
+  <main class="main">
+    <div class="topbar"><span>Workspace preset</span><span>›</span><span style="color:var(--txt)">Developer &amp; Freelancer</span><div class="win"><span></span><span></span><span></span></div></div>
+    <div class="screen-title">
+      <div class="title-wrap">
+        <p class="eyebrow">Built for every role</p>
+        <h1 class="h1 display">Role presets, [[backlinks]] &amp; timesheet</h1>
+        <div class="subtitle">Switch vocabulary without losing data: connected wiki links, focus session billing, and 1-click daily standup.</div>
+      </div>
+      <div class="actions"><div class="presets"><span class="preset">PM / BA</span><span class="preset on">Developer</span><span class="preset">Freelancer</span><span class="preset">Research</span></div></div>
+    </div>
+    <div class="workspace">
+      <section class="panel note-card scrollfake">
+        <div style="display:flex;align-items:center;gap:7px"><span class="chip2 blue">Engineering note</span><span class="chip2 green">Autosaved</span><span class="small" style="margin-left:auto">Type [[ for note links, @REQ for trace links</span></div>
+        <div class="display" style="font-size:21px;font-weight:800">OAuth PKCE loopback troubleshooting</div>
+        <div style="font-size:12px;line-height:1.65;color:var(--txt)">
+          During local validation for <span class="reqtag">@REQ-02</span> and <span class="wiki">[[Launch retrospective]]</span>, Windows Defender SmartScreen delayed loopback port binding by 400ms.<br><br>
+          Decision logged in <span class="wiki">[[DEC-14 PKCE architecture]]</span>: pre-bind <code style="background:var(--soft2);padding:1px 5px;border-radius:4px">127.0.0.1:0</code> before launching the OS browser, and wire cancellation back to <span class="wiki">[[Sprint 14 checklist]]</span>.<br><br>
+          See benchmark log attached in <span class="chip2">auth-trace-02dec.log</span>.
+        </div>
+        <div class="backbox">
+          <div style="display:flex;align-items:center;gap:7px"><h3 class="panel-title">Referenced by (Backlinks)</h3><span class="chip2 blue new">5 incoming links</span></div>
+          <div class="blink"><span class="chip2 blue">Note</span><div><b>DEC-14 PKCE architecture</b><div class="small">"...verified in [[OAuth PKCE loopback troubleshooting]]..."</div></div><span class="small">2h ago</span></div>
+          <div class="blink"><span class="chip2 green">Task</span><div><b>VEST-48 · OAuth PKCE loopback + cancel</b><div class="small">Sprint 14 · Linked source specification</div></div><span class="small">In progress</span></div>
+          <div class="blink"><span class="chip2 amber">File</span><div><b>BRD_v2.pdf (page 9)</b><div class="small">Cross-referenced with @REQ-02 sign-off rules</div></div><span class="small">Indexed</span></div>
+        </div>
+      </section>
+      <div class="rightcol">
+        <section class="panel pad scrollfake">
+          <div style="display:flex;align-items:center;gap:8px"><div><h3 class="panel-title">Focus timesheet</h3><div class="panel-sub">Aggregated from focus_sessions table · This week</div></div><span class="chip2 green" style="margin-left:auto">14h 40m total</span></div>
+          <div class="ts-row"><div><b>Client Alpha · Portal API audit</b><div class="small">10 sessions · 01-03 Dec</div></div><span class="chip2 green">Billable</span><b style="text-align:right">8h 20m</b></div>
+          <div class="ts-row"><div><b>Vestra Core · WAL pragma &amp; PKCE</b><div class="small">7 sessions · 02-03 Dec</div></div><span class="chip2">Internal</span><b style="text-align:right">4h 50m</b></div>
+          <div class="ts-row"><div><b>Research · FTS5 PDF chunking</b><div class="small">3 sessions · 01 Dec</div></div><span class="chip2">Study</span><b style="text-align:right">1h 30m</b></div>
+          <div style="display:flex;gap:7px;margin-top:10px"><button class="btn2 blue">Export CSV timesheet</button><button class="btn2">Filter billable</button></div>
+        </section>
+        <section class="panel pad scrollfake" style="flex:1;min-height:0">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><div><h3 class="panel-title">Daily standup &amp; weekly summary</h3><div class="panel-sub">Auto-compiled from completed tasks, blockers, and focus logs.</div></div><button class="btn2 green" style="margin-left:auto">Copy Markdown</button></div>
+          <div class="standup"><b style="color:var(--good)">Done yesterday:</b><br>• Closed VEST-41 (Offline ledger sync) and verified REQ-01.<br>• Logged 3h 15m across Client Alpha &amp; Vestra Core.<br><br><b style="color:var(--accent)">Today focus:</b><br>• Complete VEST-48 loopback cancel handler (2h estimate).<br><br><b style="color:var(--accent2)">Blockers:</b><br>• Waiting proxy UAT scenario #3 on REQ-02.</div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div></body></html>

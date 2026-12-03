@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="base-next.css"><title>BA Requirements Traceability Matrix &amp; UAT</title>
+<style>
+.ptabs{display:flex;gap:4px;padding:3px;border-radius:10px;background:oklch(.12 0 0);border:1px solid var(--line);width:fit-content}
+.ptab{height:26px;padding:0 10px;border-radius:7px;display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;color:var(--mut2)}
+.ptab.on{background:var(--soft2);color:var(--txt)}
+.workspace{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px}
+.rtm-panel{padding:12px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fchip{height:26px;padding:0 9px;border-radius:8px;border:1px solid var(--line);background:var(--soft);font-size:10.5px;font-weight:700;color:var(--mut2);display:inline-flex;align-items:center;gap:5px}
+.fchip.on{background:oklch(.7 .14 230 / 14%);border-color:oklch(.7 .14 230 / 35%);color:var(--accent)}
+.rtm-head,.rtm-row{display:grid;grid-template-columns:76px minmax(0,1.25fr) 136px 128px 94px 98px;gap:8px;align-items:center}
+.rtm-head{padding:7px 8px;border-bottom:1px solid var(--line);font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--dim2)}
+.rtm-row{padding:10px 8px;border-radius:10px;border:1px solid transparent;font-size:11px;margin-top:3px}
+.rtm-row:hover{background:var(--soft)}
+.rtm-row.sel{background:oklch(.7 .14 230 / 8%);border-color:oklch(.7 .14 230 / 28%)}
+.rtm-row.gap{border-color:oklch(.704 .191 22 / 26%);background:oklch(.704 .191 22 / 6%)}
+.pbar{height:5px;border-radius:99px;background:var(--soft2);overflow:hidden;margin-top:4px}
+.pbar i{display:block;height:100%;background:var(--good);border-radius:99px}
+.side{padding:13px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.ac-card{border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:9px;margin-top:6px;font-size:10.5px;line-height:1.45}
+.ac-card b{color:var(--accent)}
+.ac-badge{float:right;font-size:9px;font-weight:800}
+</style></head><body>
+<div class="shell">
+  <aside class="sidebar"><div class="brand"><div class="brand-mark">V</div><div><div style="font-size:12.5px;font-weight:800" class="display">Vestra</div><div style="font-size:9px" class="muted">Productivity</div></div></div><div class="nav-group"><div class="nav-label">Workspace</div><div class="nav-item"><span>▦</span> Overview</div><div class="nav-item"><span>▤</span> Notes</div><div class="nav-item"><span>☑</span> Tasks</div><div class="nav-item"><span>◫</span> Board</div><div class="nav-item active"><span>◩</span> Projects <span class="nav-dot"></span></div><div class="nav-item"><span>◷</span> Calendar</div><div class="nav-item"><span>◇</span> Canvas</div><div class="nav-item"><span>✦</span> Assistant</div></div><div class="nav-group"><div class="nav-label">Library</div><div class="nav-item"><span>▣</span> Files</div><div class="nav-item"><span>⌘</span> Templates</div><div class="nav-item"><span>◔</span> Focus</div><div class="nav-item"><span>▽</span> Archive</div></div><div class="nav-group"><div class="nav-label">System</div><div class="nav-item"><span>⚙</span> Settings</div></div></aside>
+  <main class="main">
+    <div class="topbar"><span>Projects</span><span>›</span><span>Core Banking Portal</span><span>›</span><span style="color:var(--txt)">Traceability &amp; UAT</span><div class="win"><span></span><span></span><span></span></div></div>
+    <div class="screen-title">
+      <div class="title-wrap">
+        <p class="eyebrow">Business analyst workflow</p>
+        <h1 class="h1 display">Requirements traceability matrix</h1>
+        <div class="subtitle">Connect BRD sources, user stories, Gherkin acceptance criteria, and UAT sign-off without leaving the project.</div>
+      </div>
+      <div class="actions"><button class="btn2">Extract REQs from BRD</button><button class="btn2 blue">Sync flow to Canvas</button><button class="btn2 primary">Export UAT report</button></div>
+    </div>
+    <div class="ptabs"><span class="ptab">Overview</span><span class="ptab">Tasks</span><span class="ptab">Backlog &amp; RICE</span><span class="ptab on">Traceability</span><span class="ptab">Decisions</span><span class="ptab">Files</span><span class="ptab">Timeline</span></div>
+    <div class="workspace">
+      <section class="panel rtm-panel scrollfake">
+        <div class="filters"><span class="fchip on">All requirements · 14</span><span class="fchip">Verified · 8</span><span class="fchip">In UAT · 4</span><span class="fchip" style="color:var(--bad)">Gap detected · 2</span><span class="small" style="margin-left:auto">Coverage: 85.7% linked to tasks</span></div>
+        <div>
+          <div class="rtm-head"><span>Req ID</span><span>Requirement &amp; source</span><span>Linked story / task</span><span>Gherkin AC</span><span>Canvas flow</span><span>Sign-off</span></div>
+          <div class="rtm-row"><span class="chip2 green">REQ-01</span><div><div style="font-weight:750">Offline ledger sync queue</div><div class="small">Source: BRD_v2.pdf · page 4</div></div><div><span class="chip2">VEST-41</span><div class="small">Sprint 13 · Done</div></div><div><span class="small">4 / 4 passed</span><div class="pbar"><i style="width:100%"></i></div></div><span class="chip2 blue">Flow #2</span><span class="chip2 green">Verified</span></div>
+          <div class="rtm-row sel"><span class="chip2 blue">REQ-02</span><div><div style="font-weight:750">OAuth PKCE timeout &amp; cancel flow</div><div class="small">Source: Meeting 02 Dec · section 3</div></div><div><span class="chip2 blue">VEST-48</span><div class="small">Sprint 14 · In progress</div></div><div><span class="small">2 / 3 passed</span><div class="pbar"><i style="width:66%;background:var(--accent2)"></i></div></div><span class="chip2 blue">Flow #4</span><span class="chip2 amber">In UAT</span></div>
+          <div class="rtm-row gap"><span class="chip2 red">REQ-03</span><div><div style="font-weight:750">Audit trail export in CSV &amp; DOCX</div><div class="small">Source: BRD_v2.pdf · page 11</div></div><div><span class="chip2 red">Unassigned</span><div class="small">No task linked yet</div></div><div><span class="small">0 / 2 defined</span><div class="pbar"><i style="width:0%"></i></div></div><span class="chip2">None</span><span class="chip2 red">Gap</span></div>
+          <div class="rtm-row"><span class="chip2 green">REQ-04</span><div><div style="font-weight:750">Role-based UAT approval check</div><div class="small">Source: Risk register note</div></div><div><span class="chip2">VEST-52</span><div class="small">Sprint 14 · Done</div></div><div><span class="small">3 / 3 passed</span><div class="pbar"><i style="width:100%"></i></div></div><span class="chip2 blue">Flow #4</span><span class="chip2 green">Verified</span></div>
+          <div class="rtm-row"><span class="chip2">REQ-05</span><div><div style="font-weight:750">Currency rounding edge cases</div><div class="small">Source: BRD_v2.pdf · page 14</div></div><div><span class="chip2">VEST-55</span><div class="small">Sprint 14 · Review</div></div><div><span class="small">1 / 3 passed</span><div class="pbar"><i style="width:33%;background:var(--accent2)"></i></div></div><span class="chip2">Draft</span><span class="chip2 amber">In UAT</span></div>
+        </div>
+        <div class="callout warnbox">Gap alert: REQ-03 and REQ-09 appear in BRD_v2.pdf without linked tasks. Click a gap row to create a User Story with prefilled Gherkin criteria.</div>
+      </section>
+      <aside class="panel side scrollfake">
+        <div>
+          <div style="display:flex;align-items:center;gap:6px"><span class="chip2 blue">REQ-02</span><span class="chip2 amber">In UAT</span><span class="small" style="margin-left:auto">DEC-14</span></div>
+          <div class="display" style="font-size:16px;font-weight:800;margin-top:7px">OAuth PKCE timeout &amp; cancel flow</div>
+          <div class="small" style="margin-top:3px">Source quote: "Users must recover cleanly if browser sign-in is cancelled or exceeds 60s."</div>
+        </div>
+        <div class="divider"></div>
+        <div>
+          <h3 class="panel-title">Acceptance criteria (Gherkin)</h3>
+          <div class="ac-card"><span class="chip2 green ac-badge">Pass</span><b>Given</b> browser loopback starts<br><b>When</b> user cancels sign-in<br><b>Then</b> UI resets in &lt; 500ms without lock.</div>
+          <div class="ac-card"><span class="chip2 green ac-badge">Pass</span><b>Given</b> 60s timeout expires<br><b>Then</b> manual redirect paste fallback opens.</div>
+          <div class="ac-card" style="border-color:oklch(.79 .16 84 / 35%)"><span class="chip2 amber ac-badge">Pending</span><b>Given</b> corporate proxy blocks localhost<br><b>Then</b> show diagnostic error with retry action.</div>
+        </div>
+        <div class="divider"></div>
+        <div><h3 class="panel-title">BA templates &amp; Canvas bridge</h3><div class="grid2" style="margin-top:8px"><button class="btn2 blue">BPMN to Canvas</button><button class="btn2">Open Gherkin edit</button></div></div>
+      </aside>
+    </div>
+  </main>
+</div></body></html>

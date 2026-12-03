@@ -14,6 +14,10 @@ const sizes = {
   '05-ai-operator':[1440,940],
   '06-mobile-companion':[1280,940],
   '07-canvas-polish':[1440,940],
+  '09-pm-rice-decision':[1440,940],
+  '10-ba-traceability-uat':[1440,940],
+  '11-multi-role-focus-backlinks':[1440,940],
+  '12-doc-index-palette-export':[1440,940],
 };
 const browser = await chromium.launch({
   executablePath:'/opt/.devin/chrome/chrome/linux-156.0.8078.47/chrome-linux64/chrome',
