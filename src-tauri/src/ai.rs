@@ -315,6 +315,20 @@ fn api_tokens(provider: &str, data: &serde_json::Value) -> Option<u64> {
     }
 }
 
+/// Hangatkan proses dan sesi ACP provider langganan di background.
+#[tauri::command]
+pub async fn ai_prewarm<R: Runtime>(
+    app: AppHandle<R>,
+    provider: String,
+    model: String,
+) -> Result<(), String> {
+    known(&provider)?;
+    let root = ai_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || ai_acp::prewarm(&root, &provider, &model))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 /// Batas langganan penyedia (persen terpakai dan waktu reset), dibaca dari
 /// program resminya.
 #[tauri::command]

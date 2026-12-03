@@ -245,6 +245,14 @@ export async function aiAsk(
   return answer.text;
 }
 
+/** Warm pool ala Troupe: proses + satu sesi ACP disiapkan sebelum user kirim. */
+export function aiPrewarm(choice: AiChoice): Promise<void> {
+  return call<void>("ai_prewarm", {
+    provider: choice.provider,
+    model: choice.model,
+  });
+}
+
 const usageSchema = z
   .object({
     status: z.enum(["ok", "signed_out", "unavailable", "error"]),
