@@ -1639,4 +1639,6 @@ export const ID: Record<string, string> = {
   "update schedule": "ubah jadwal",
   "read canvas": "baca canvas",
   "update canvas layout": "ubah layout canvas",
+  "No loose Canvas items need alignment.":
+    "Tidak ada item Canvas lepas yang perlu dirapikan.",
 };

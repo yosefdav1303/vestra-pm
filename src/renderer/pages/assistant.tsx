@@ -41,6 +41,7 @@ import {
   useTasks,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
+import { useWorkspace } from "@/renderer/hooks/use-workspace";
 import {
   type AiImage,
   askConnection,
@@ -57,6 +58,7 @@ import {
   wantsWebSearch,
 } from "@/renderer/lib/assistant";
 import {
+  type AssistantMemory,
   addAssistantMemory,
   memoryContext,
   memoryForProject,
@@ -604,6 +606,8 @@ export function AssistantPage() {
 
   const tasks = useTasks();
   const projects = useProjects();
+  const workspace = useWorkspace();
+  const workspaceRoot = workspace.data?.root ?? null;
   const createNote = useCreateNote();
   const createTask = useCreateTask();
   const createSubtask = useCreateSubtask();
@@ -740,13 +744,16 @@ export function AssistantPage() {
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
   const [memoryProject, setMemoryProject] = useState<number | null>(null);
-  const [memories, setMemories] = useState(readAssistantMemory);
+  const [memories, setMemories] = useState<AssistantMemory[]>([]);
   const [memoryDraft, setMemoryDraft] = useState("");
   useEffect(() => {
-    const reload = () => setMemories(readAssistantMemory());
+    const reload = () => {
+      if (workspaceRoot) setMemories(readAssistantMemory(workspaceRoot));
+    };
+    reload();
     window.addEventListener("vestra-assistant-memory", reload);
     return () => window.removeEventListener("vestra-assistant-memory", reload);
-  }, []);
+  }, [workspaceRoot]);
   const activeMemories = memoryForProject(memories, memoryProject);
   const [reasoning, setReasoningState] = useState<ReasoningEffort>(() => {
     const saved = localStorage.getItem("vestra.assistant.reasoning");
@@ -1651,8 +1658,16 @@ export function AssistantPage() {
       const canvasId = action.canvasId ?? 1;
       const items = await listCanvasItems(canvasId);
       const movable = items
-        .filter((item) => item.kind !== "connector" && item.kind !== "stroke")
+        .filter(
+          (item) =>
+            item.kind === "sticky" ||
+            item.kind === "text" ||
+            item.kind === "shape",
+        )
         .sort((a, b) => a.y - b.y || a.x - b.x);
+      if (!movable.length) {
+        throw new Error(t("No loose Canvas items need alignment."));
+      }
       const snapshot = movable.map((item) => ({
         id: item.id,
         x: item.x,
@@ -1766,14 +1781,17 @@ export function AssistantPage() {
           },
         });
       } else if (action.kind === "align_canvas") {
+        const currentItems = await listCanvasItems(action.canvasId ?? 1);
         for (const item of action.canvasSnapshot ?? []) {
+          const current = currentItems.find((entry) => entry.id === item.id);
+          if (!current) continue;
           await updateCanvasItem(item.id, {
             x: item.x,
             y: item.y,
-            w: item.w,
-            h: item.h,
-            text: item.text,
-            color: item.color,
+            w: current.w,
+            h: current.h,
+            text: current.text,
+            color: current.color,
           });
         }
       } else {
@@ -2678,7 +2696,13 @@ export function AssistantPage() {
           style={{ marginTop: 8, gap: 5 }}
           onSubmit={(event) => {
             event.preventDefault();
-            if (addAssistantMemory(memoryProject, memoryDraft)) {
+            if (
+              addAssistantMemory(
+                memoryProject,
+                memoryDraft,
+                workspaceRoot ?? "",
+              )
+            ) {
               setMemoryDraft("");
               toast.success(t("Memory saved"));
             }
@@ -2702,7 +2726,9 @@ export function AssistantPage() {
               type="button"
               className="ib"
               aria-label={t("Remove memory")}
-              onClick={() => removeAssistantMemory(memory.id)}
+              onClick={() =>
+                removeAssistantMemory(memory.id, workspaceRoot ?? "")
+              }
             >
               <Trash2 />
             </button>

@@ -220,10 +220,14 @@ it("visual self-review memperbaiki overlap dan koordinat negatif", async () => {
 it("memori project tersimpan lokal dan bisa difilter", async () => {
   const memory = await import("@/renderer/lib/assistant-memory");
   localStorage.removeItem("vestra.assistant.project-memory");
-  const entry = memory.addAssistantMemory(7, "Gunakan istilah sprint Vestra");
-  memory.addAssistantMemory(null, "User suka bahasa santai");
+  const entry = memory.addAssistantMemory(
+    7,
+    "Gunakan istilah sprint Vestra",
+    "ws-a",
+  );
+  memory.addAssistantMemory(null, "User suka bahasa santai", "ws-a");
   expect(entry).not.toBeNull();
-  const all = memory.readAssistantMemory();
+  const all = memory.readAssistantMemory("ws-a");
   expect(all).toHaveLength(2);
   expect(memory.memoryForProject(all, 7)).toHaveLength(2);
   expect(memory.memoryForProject(all, 2)).toHaveLength(1);

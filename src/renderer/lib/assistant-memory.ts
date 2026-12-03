@@ -6,12 +6,13 @@ export type AssistantMemory = {
 };
 
 const KEY = "vestra.assistant.project-memory";
+const keyFor = (workspace: string) => `${KEY}:${workspace}`;
 const MAX_ITEMS = 80;
 const MAX_TEXT = 500;
 
-export function readAssistantMemory(): AssistantMemory[] {
+export function readAssistantMemory(workspace: string): AssistantMemory[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(keyFor(workspace));
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
     return parsed.flatMap((item) => {
@@ -32,12 +33,22 @@ export function readAssistantMemory(): AssistantMemory[] {
   }
 }
 
-export function writeAssistantMemory(items: AssistantMemory[]) {
-  localStorage.setItem(KEY, JSON.stringify(items.slice(0, MAX_ITEMS)));
+export function writeAssistantMemory(
+  items: AssistantMemory[],
+  workspace: string,
+) {
+  localStorage.setItem(
+    keyFor(workspace),
+    JSON.stringify(items.slice(0, MAX_ITEMS)),
+  );
   window.dispatchEvent(new Event("vestra-assistant-memory"));
 }
 
-export function addAssistantMemory(projectId: number | null, text: string) {
+export function addAssistantMemory(
+  projectId: number | null,
+  text: string,
+  workspace: string,
+) {
   const value = text.trim().slice(0, MAX_TEXT);
   if (!value) return null;
   const entry: AssistantMemory = {
@@ -46,12 +57,15 @@ export function addAssistantMemory(projectId: number | null, text: string) {
     text: value,
     at: Date.now(),
   };
-  writeAssistantMemory([entry, ...readAssistantMemory()]);
+  writeAssistantMemory([entry, ...readAssistantMemory(workspace)], workspace);
   return entry;
 }
 
-export function removeAssistantMemory(id: string) {
-  writeAssistantMemory(readAssistantMemory().filter((item) => item.id !== id));
+export function removeAssistantMemory(id: string, workspace: string) {
+  writeAssistantMemory(
+    readAssistantMemory(workspace).filter((item) => item.id !== id),
+    workspace,
+  );
 }
 
 export function memoryForProject(
