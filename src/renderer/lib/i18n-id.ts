@@ -1596,6 +1596,7 @@ export const ID: Record<string, string> = {
     "Periksa database workspace, lalu coba lagi.",
   "You can attach up to 4 files.": "Maksimal 4 file bisa dilampirkan.",
   Provider: "Provider",
+  "Queued: {0}": "Antre: {0}",
   Reasoning: "Reasoning",
   "Provider default": "Default provider",
   Scopes: "Scope",

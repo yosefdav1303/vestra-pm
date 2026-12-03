@@ -823,6 +823,13 @@ export function AssistantPage() {
     file: true,
   });
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [queuedPrompts, setQueuedPrompts] = useState<
+    Array<{ text: string; attachments: AssistantAttachment[] }>
+  >([]);
+  const queuedRef = useRef<
+    Array<{ text: string; attachments: AssistantAttachment[] }>
+  >([]);
   const [streamPreview, setStreamPreview] = useState<{
     chat: number;
     text: string;
@@ -1007,9 +1014,18 @@ export function AssistantPage() {
     reuseAttachments?: AssistantAttachment[],
   ) => {
     const trimmed = value.trim();
-    const sentAttachments = reuseAttachments ?? attachments;
-    if ((!trimmed && sentAttachments.length === 0) || busy) return;
+    const sentAttachments = (reuseAttachments ?? attachments).map((item) => ({
+      ...item,
+    }));
+    if (!trimmed && sentAttachments.length === 0) return;
     const sentText = trimmed || t("Please read the attached file.");
+    if (busyRef.current) {
+      queuedRef.current.push({ text: sentText, attachments: sentAttachments });
+      setQueuedPrompts([...queuedRef.current]);
+      setQuestion("");
+      if (!reuseAttachments) setAttachments([]);
+      return;
+    }
 
     const history = buildChatHistory(
       (baseMessages ?? messagesRef.current).map((message) => ({
@@ -1035,6 +1051,7 @@ export function AssistantPage() {
       },
     ]);
     scrollChatBottom("auto");
+    busyRef.current = true;
     setBusy(true);
     // Jawaban milik percakapan tempat pertanyaannya dikirim, walau pengguna
     // sudah pindah ke percakapan lain sebelum jawabannya datang.
@@ -1552,7 +1569,15 @@ export function AssistantPage() {
       if (choice?.via === "subscription") {
         void aiPrewarm(choice, reasoning).catch(() => {});
       }
+      busyRef.current = false;
       setBusy(false);
+      const queued = queuedRef.current.shift();
+      setQueuedPrompts([...queuedRef.current]);
+      if (queued) {
+        window.setTimeout(() => {
+          void ask(queued.text, undefined, queued.attachments);
+        }, 0);
+      }
       requestAnimationFrame(() => {
         scroller.current?.scrollTo({
           top: scroller.current.scrollHeight,
@@ -2492,6 +2517,15 @@ export function AssistantPage() {
                     >
                       <X />
                     </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {queuedPrompts.length > 0 ? (
+              <div className="asst-atts composer" aria-live="polite">
+                {queuedPrompts.map((item, index) => (
+                  <span key={`${item.text}-${index}`} className="asst-att">
+                    <span className="trunc">{t("Queued: {0}", item.text)}</span>
                   </span>
                 ))}
               </div>
