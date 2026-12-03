@@ -110,14 +110,33 @@ function readStyles(bytes: Uint8Array | undefined): ExcelStyle[] {
     });
 }
 
-function excelDate(value: number): string {
-  // Serial Excel dimulai dari 1900-01-00; 25569 adalah epoch Unix.
-  return new Date(Math.round((value - 25569) * 86_400_000))
-    .toISOString()
-    .slice(0, 10);
+function excelDate(
+  value: number,
+  date1904: boolean,
+  withTime: boolean,
+): string {
+  // Workbook 1904 berjarak 1.462 hari dari sistem default 1900. Pada sistem
+  // 1900, serial >= 60 dikoreksi satu hari karena bug tanggal 29 Februari 1900
+  // yang sengaja dipertahankan Excel untuk kompatibilitas.
+  const shifted = date1904 ? value + 1462 : value;
+  const whole = Math.floor(shifted);
+  const serial = whole >= 60 ? whole - 1 : whole;
+  const utc =
+    Date.UTC(1899, 11, 31) +
+    serial * 86_400_000 +
+    Math.round((shifted - whole) * 86_400_000);
+  const date = new Date(utc);
+  const day = date.toISOString().slice(0, 10);
+  if (!withTime) return day;
+  const time = date.toISOString().slice(11, 16);
+  return time === "00:00" ? day : `${day} ${time}`;
 }
 
-function formatNumeric(raw: string, style: ExcelStyle | undefined): string {
+function formatNumeric(
+  raw: string,
+  style: ExcelStyle | undefined,
+  date1904: boolean,
+): string {
   const value = Number(raw);
   if (!raw || !Number.isFinite(value) || !style?.format) return raw;
   const format = style.format;
@@ -126,9 +145,16 @@ function formatNumeric(raw: string, style: ExcelStyle | undefined): string {
     const decimals = /0\.(0+)%/.exec(lower)?.[1]?.length ?? 0;
     return `${(value * 100).toFixed(decimals)}%`;
   }
-  if (/[dy]/.test(lower)) return excelDate(value);
-  if (/^0+$/.test(format)) {
-    return String(Math.trunc(value)).padStart(format.length, "0");
+  if (/[dy]/.test(lower)) {
+    return excelDate(value, date1904, /h/.test(lower));
+  }
+  if (/^-?0+$/.test(format)) {
+    const negative = value < 0;
+    const digits = String(Math.round(Math.abs(value))).padStart(
+      format.replace("-", "").length,
+      "0",
+    );
+    return negative ? `-${digits}` : digits;
   }
   const decimals = /0\.(0+)/.exec(lower)?.[1]?.length;
   if (decimals !== undefined) return value.toFixed(decimals);
@@ -139,6 +165,7 @@ function cellValue(
   cell: Element,
   sharedStrings: string[],
   styles: ExcelStyle[],
+  date1904: boolean,
 ): string {
   const type = cell.getAttribute("t") ?? "";
   const raw = elements(cell, "v")[0]?.textContent ?? "";
@@ -156,7 +183,7 @@ function cellValue(
   // Error cells intentionally keep #DIV/0!, #REF!, #N/A, and friends.
   if (type === "e") return raw;
   const styleIndex = Number(cell.getAttribute("s") ?? -1);
-  return formatNumeric(raw, styles[styleIndex]);
+  return formatNumeric(raw, styles[styleIndex], date1904);
 }
 
 /** Parser XLSX terbatas dan read-only. Tidak memakai SheetJS untuk input tak
@@ -174,6 +201,10 @@ export function extractXlsxText(data: Uint8Array): string {
       name === "xl/styles.xml",
   );
   const workbook = parseXml(meta["xl/workbook.xml"], "workbook.xml");
+  const workbookPr = elements(workbook, "workbookPr")[0];
+  const date1904 = /^(1|true)$/i.test(
+    workbookPr?.getAttribute("date1904") ?? "",
+  );
   const relationships = parseXml(
     meta["xl/_rels/workbook.xml.rels"],
     "workbook relationships",
@@ -221,7 +252,7 @@ export function extractXlsxText(data: Uint8Array): string {
         const cells = elements(row, "c")
           .map((cell) => ({
             column: columnIndex(cell.getAttribute("r") ?? ""),
-            value: escapeCell(cellValue(cell, sharedStrings, styles)),
+            value: escapeCell(cellValue(cell, sharedStrings, styles, date1904)),
           }))
           .filter((cell) => cell.column > 0 && cell.column <= MAX_COLUMNS)
           .sort((a, b) => a.column - b.column);
