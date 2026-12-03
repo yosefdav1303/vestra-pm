@@ -299,3 +299,30 @@ it("layered graph layout menata vertikal tanpa overlap", async () => {
     }
   }
 });
+
+it("design flow di awal kalimat tetap ke diagram", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Design flow for a mobile app")?.skill).toBe("diagram");
+});
+
+it("feedback loop tidak membalik layered layout", async () => {
+  const { layeredGraphLayout } = await import("@/renderer/lib/graph-layout");
+  const nodes = ["a", "b", "c"].map((id, index) => ({
+    id,
+    x: 0,
+    y: index,
+    w: 100,
+    h: 40,
+  }));
+  const positions = layeredGraphLayout(nodes, [
+    { from: "a", to: "b" },
+    { from: "b", to: "c" },
+    { from: "c", to: "a" },
+  ]);
+  expect((positions.get("a")?.y ?? 0) < (positions.get("b")?.y ?? 0)).toBe(
+    true,
+  );
+  expect((positions.get("b")?.y ?? 0) < (positions.get("c")?.y ?? 0)).toBe(
+    true,
+  );
+});

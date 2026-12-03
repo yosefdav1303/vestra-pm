@@ -159,7 +159,8 @@ export function buildChatHistory(turns: ChatTurn[]): string {
   }
   rows.push(
     ...recent.map((turn) => {
-      const text = turn.text.replace(/\s+/g, " ").trim().slice(0, 900);
+      const collapsed = turn.text.replace(/\s+/g, " ").trim();
+      const text = fitTextBudget(collapsed, 900);
       return `${turn.role === "user" ? "User" : "Assistant"}: ${text}`;
     }),
   );
@@ -205,6 +206,8 @@ export type AiTask = {
   user: string;
   maxTokens: number;
   jsonResponse?: boolean;
+  /** false untuk artefak seperti dokumen: jangan menempelkan notice chat ke hasil. */
+  outputLimitNotice?: boolean;
   images?: AiImage[];
 };
 
@@ -470,7 +473,9 @@ export async function callProvider(
   }
   if (!answer) throw new Error(t("Provider returned no text."));
   if (provider.kind === "openai" && openAiFinishReason(data) === "length") {
-    if (!task?.jsonResponse) {
+    const canUseChatNotice =
+      !task?.jsonResponse && task?.outputLimitNotice !== false;
+    if (canUseChatNotice) {
       const messages = Array.isArray(body.messages) ? body.messages : [];
       const continuation = {
         ...body,
@@ -495,6 +500,11 @@ export async function callProvider(
         if (more) answer = `${answer}${more}`;
         if (openAiFinishReason(continuedData) !== "length") return answer;
       }
+    }
+    if (!canUseChatNotice) {
+      throw new Error(
+        t("Provider reached the output limit before finishing the answer."),
+      );
     }
     return `${answer}\n\n${t("Answer reached the provider output limit. Ask “continue” for the rest.")}`;
   }

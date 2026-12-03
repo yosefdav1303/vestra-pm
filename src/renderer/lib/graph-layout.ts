@@ -76,9 +76,12 @@ export function layeredGraphLayout(
   }
 
   const depth = new Map(order.map((id) => [id, 0]));
+  const orderIndex = new Map(order.map((id, index) => [id, index]));
   for (const id of order) {
     for (const to of outgoing.get(id) ?? []) {
-      if (!order.includes(to)) continue;
+      // Back edge pada feedback loop tidak boleh menarik node yang sudah
+      // diproses ke bawah successor-nya; edge itu tetap digambar sebagai loop.
+      if ((orderIndex.get(to) ?? -1) <= (orderIndex.get(id) ?? -1)) continue;
       depth.set(to, Math.max(depth.get(to) ?? 0, (depth.get(id) ?? 0) + 1));
     }
   }

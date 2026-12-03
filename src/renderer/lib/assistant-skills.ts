@@ -108,7 +108,10 @@ export function detectSkill(
     const skill = available.find((item) => item.names.includes(name));
     return skill ? { skill: skill.id, rest: (slash[2] ?? "").trim() } : null;
   }
-  if (DIAGRAM_REQUEST.test(text))
+  if (
+    /^(design|desain)\s+flow\b/i.test(text.trim()) ||
+    DIAGRAM_REQUEST.test(text)
+  )
     return { skill: "diagram", rest: text.trim() };
   if (DESIGN_STRONG.test(text) || DESIGN_CREATE.test(text))
     return { skill: "design", rest: text.trim() };
@@ -136,6 +139,7 @@ export function skillTask(
       system: `You write documents for Vestra. Output only the document in Markdown: the first line is "# " followed by the title, then the content with "##" headings, paragraphs, lists and tables where they help. No preface and no closing remarks. Use the workspace context only where it is relevant, and do not invent facts, figures or sources; write "[to be filled in]" where information is missing. ${UNTRUSTED} ${SAME_LANGUAGE}`,
       user: `${context}\n\nDocument request: ${rest}`,
       maxTokens: 4000,
+      outputLimitNotice: false,
     };
   }
   if (skill === "diagram") {
