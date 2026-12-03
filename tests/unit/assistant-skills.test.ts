@@ -380,3 +380,65 @@ it("membaca workbook xlsx yang memakai prefix namespace x", async () => {
   const text = extractXlsxText(zipSync(files));
   expect(text).toContain("valid");
 });
+
+it("memilih design saat pengguna meminta perbaikan sekaligus 5 desain aplikasi desktop", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  const detected = detectSkill(
+    "masih ga rapi ui uxnya bro rapikan dong dan buatkan 5 design ! dan designnya design apk desktop ya",
+  );
+  expect(detected?.skill).toBe("design");
+});
+
+it("prompt multi design meminta beberapa shell independen", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask("design", "buatkan 5 design aplikasi desktop", []);
+  expect(task.system).toContain("exactly 5 independent browser/phone shells");
+  expect(task.maxTokens).toBeGreaterThan(4600);
+});
+
+it("visual self-review tidak menghancurkan kontrol di dalam card", async () => {
+  const { reviewUiDesign } = await import("@/renderer/lib/ui-design");
+  const review = reviewUiDesign({
+    title: "Nested",
+    viewport: "desktop",
+    elements: [
+      {
+        kind: "card",
+        x: 100,
+        y: 100,
+        w: 320,
+        h: 180,
+        label: "Card",
+        color: "zinc",
+      },
+      {
+        kind: "button",
+        x: 124,
+        y: 220,
+        w: 120,
+        h: 40,
+        label: "Save",
+        color: "blue",
+      },
+    ],
+  });
+  const button = review.design.elements.find((item) => item.kind === "button");
+  expect(button?.x).toBe(124);
+  expect(button?.y).toBe(220);
+});
+
+it("mempertahankan waktu dan membulatkan format integer Excel", async () => {
+  const XLSX = await import("xlsx");
+  const { extractXlsxText } = await import("@/renderer/lib/excel-reader");
+  const sheet = XLSX.utils.aoa_to_sheet([[45658.5, 1.8, -42]]);
+  sheet.A1.z = "yyyy-mm-dd hh:mm";
+  sheet.B1.z = "0";
+  sheet.C1.z = "00000";
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "Format");
+  const bytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" });
+  const text = extractXlsxText(new Uint8Array(bytes));
+  expect(text).toContain("2025-01-01 12:00");
+  expect(text).toContain("2");
+  expect(text).toContain("-00042");
+});

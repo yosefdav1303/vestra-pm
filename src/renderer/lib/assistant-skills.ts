@@ -90,6 +90,10 @@ const DESIGN_CREATE =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual|prototype|prototipe)\b/i;
 const DESIGN_SCREEN_CREATE =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,70}\b(screen|layar)\b/i;
+const DESIGN_APP_CREATE =
+  /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|create|make|generate)\b[^.?!\n]{0,80}\b(design|desain)\b/i;
+const DESIGN_APP_CONTEXT =
+  /\b(ui|ux|ui\/ux|apk|aplikasi|app|desktop|mobile|web|mockup|interface|tampilan)\b/i;
 
 const DIAGRAM_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram(nya)?|flow ?chart|design flow|desain flow|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
@@ -114,13 +118,38 @@ export function detectSkill(
     DIAGRAM_REQUEST.test(text)
   )
     return { skill: "diagram", rest: text.trim() };
-  if (DESIGN_STRONG.test(text) || DESIGN_CREATE.test(text))
+  if (
+    DESIGN_STRONG.test(text) ||
+    DESIGN_CREATE.test(text) ||
+    (DESIGN_APP_CREATE.test(text) && DESIGN_APP_CONTEXT.test(text))
+  )
     return { skill: "design", rest: text.trim() };
   if (DOCUMENT_REQUEST.test(text))
     return { skill: "document", rest: text.trim() };
   return DESIGN_SCREEN_CREATE.test(text)
     ? { skill: "design", rest: text.trim() }
     : null;
+}
+
+function requestedDesignCount(rest: string): number {
+  const lower = rest.toLowerCase();
+  const numeric = /(\d+)\s*(design|desain|mockup|variant|varian)/i.exec(lower);
+  const words: Record<string, number> = {
+    dua: 2,
+    two: 2,
+    tiga: 3,
+    three: 3,
+    empat: 4,
+    four: 4,
+    lima: 5,
+    five: 5,
+  };
+  const word =
+    /\b(dua|two|tiga|three|empat|four|lima|five)\s*(design|desain|mockup|variant|varian)\b/i.exec(
+      lower,
+    );
+  const count = Number(numeric?.[1] ?? (word ? words[word[1]] : 1));
+  return Math.max(1, Math.min(5, Number.isFinite(count) ? count : 1));
 }
 
 const SAME_LANGUAGE = "Reply in the language of the request.";
@@ -152,10 +181,16 @@ export function skillTask(
     };
   }
   if (skill === "design") {
+    const count = requestedDesignCount(rest);
+    const multi = count > 1;
+    const shellInstruction = multi
+      ? `Include exactly ${count} independent browser/phone shells, one per design variation. Arrange the shells in a clean grid with at least 96px gaps and no shell overlap. Give each shell a distinct visual direction while keeping the same product goal.`
+      : "Include exactly one browser/phone shell as the first element.";
+    const elementBudget = multi ? count * 12 : 32;
     return {
-      system: `You are a senior product designer creating production-quality UI/UX mockups for Vestra Canvas. Follow the Paper/anti-slop approach: design in the language of real HTML/CSS interfaces, use real copy and believable data in the user's language, create one clear hierarchy, use a consistent spacing grid, readable typography, one restrained accent color, real component states, and never use lorem ipsum or generic identical boxes. The result must look like a real app/website screen, not a whiteboard wireframe. Output only one JSON object, no prose and no code fence: {"title": string, "viewport": "desktop" | "mobile" | "tablet", "elements": [{"kind": "browser" | "phone" | "sidebar" | "nav" | "header" | "hero" | "heading" | "text" | "button" | "input" | "card" | "image" | "chart" | "table" | "avatar" | "badge" | "metric" | "list" | "progress" | "tabs" | "divider", "x": number, "y": number, "w": number, "h": number, "label": string, "detail"?: string, "items"?: string[], "variant"?: string, "color": "zinc" | "blue" | "emerald" | "amber" | "red" | "violet"}]}. Use a 1440x900 desktop browser artboard or 390x844 mobile phone artboard. Include exactly one browser/phone shell as the first element. For desktop browser shells leave the top 48px clear for browser chrome; for mobile leave the top 36px clear. Compose the screen from semantic HTML-like components: navigation/sidebar where appropriate, real headings/body copy, inputs, buttons, badges, metrics, cards, media, charts, tables, tabs, lists and progress. Put real product copy in label/detail and 2-5 realistic row/link values in items; for table rows, separate columns with a pipe | character and never use commas as delimiters. Use color meaningfully and sparingly; most surfaces are zinc/neutral. Coordinates must align cleanly with generous white space and no accidental overlap. Keep at most 32 elements and prefer fewer when the screen is clear. ${UNTRUSTED} ${SAME_LANGUAGE}`,
+      system: `You are a senior product designer creating production-quality UI/UX mockups for Vestra Canvas. Follow the Paper/anti-slop approach: design in the language of real HTML/CSS interfaces, use real copy and believable data in the user's language, create one clear hierarchy, use a consistent spacing grid, readable typography, one restrained accent color, real component states, and never use lorem ipsum or generic identical boxes. The result must look like a real app/website screen, not a whiteboard wireframe. Output only one JSON object, no prose and no code fence: {"title": string, "viewport": "desktop" | "mobile" | "tablet", "elements": [{"kind": "browser" | "phone" | "sidebar" | "nav" | "header" | "hero" | "heading" | "text" | "button" | "input" | "card" | "image" | "chart" | "table" | "avatar" | "badge" | "metric" | "list" | "progress" | "tabs" | "divider", "x": number, "y": number, "w": number, "h": number, "label": string, "detail"?: string, "items"?: string[], "variant"?: string, "color": "zinc" | "blue" | "emerald" | "amber" | "red" | "violet"}]}. Use a 1440x900 desktop browser artboard or 390x844 mobile phone artboard. ${shellInstruction} For desktop browser shells leave the top 48px clear for browser chrome; for mobile leave the top 36px clear. Compose each screen from semantic HTML-like components: navigation/sidebar where appropriate, real headings/body copy, inputs, buttons, badges, metrics, cards, media, charts, tables, tabs, lists and progress. Put real product copy in label/detail and 2-5 realistic row/link values in items; for table rows, separate columns with a pipe | character and never use commas as delimiters. Parent-child containment is intentional: controls may sit inside cards and shells, but sibling blocks must not accidentally overlap. Use color meaningfully and sparingly; most surfaces are zinc/neutral. Coordinates must align cleanly with generous white space. Keep at most ${elementBudget} total elements and prefer fewer when the screen is clear. ${UNTRUSTED} ${SAME_LANGUAGE}`,
       user: `${context}\n\nUI/UX design request: ${rest}`,
-      maxTokens: 4600,
+      maxTokens: multi ? 6200 : 4600,
       jsonResponse: true,
     };
   }

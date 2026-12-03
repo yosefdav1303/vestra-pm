@@ -210,10 +210,14 @@ function actionPermissions(action: WorkspaceAction): string[] {
 
 function wantsCanvasTidy(value: string): boolean {
   const lower = value.toLowerCase();
+  if (/^\/align(\s+canvas)?\b/.test(lower)) return true;
+  const createsDesign =
+    /buat(kan)?|bikin(kan)?|create|make|generate/.test(lower) &&
+    /desain|design|mockup|wireframe/.test(lower);
   return (
-    /^\/align(\s+canvas)?\b/.test(lower) ||
-    (/rapikan|bereskan|tidy|align|straighten/.test(lower) &&
-      /canvas|kanvas|mockup|desain|design/.test(lower))
+    !createsDesign &&
+    /rapikan|bereskan|tidy|align|straighten/.test(lower) &&
+    /canvas|kanvas|mockup|desain|design/.test(lower)
   );
 }
 
