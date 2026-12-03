@@ -66,6 +66,42 @@ interface BlockEditorProps {
   onOpenUrl?: (url: string) => void;
 }
 
+function caretVisualRows(textarea: HTMLTextAreaElement): {
+  row: number;
+  rows: number;
+} {
+  const computed = window.getComputedStyle(textarea);
+  const lineHeight = Number.parseFloat(computed.lineHeight) || 28;
+  const mirror = document.createElement("div");
+  mirror.style.position = "absolute";
+  mirror.style.visibility = "hidden";
+  mirror.style.pointerEvents = "none";
+  mirror.style.left = "-9999px";
+  mirror.style.top = "0";
+  mirror.style.width = `${textarea.clientWidth}px`;
+  mirror.style.boxSizing = computed.boxSizing;
+  mirror.style.padding = computed.padding;
+  mirror.style.border = computed.border;
+  mirror.style.fontFamily = computed.fontFamily;
+  mirror.style.fontSize = computed.fontSize;
+  mirror.style.fontStyle = computed.fontStyle;
+  mirror.style.fontWeight = computed.fontWeight;
+  mirror.style.lineHeight = computed.lineHeight;
+  mirror.style.letterSpacing = computed.letterSpacing;
+  mirror.style.tabSize = computed.tabSize;
+  mirror.style.whiteSpace = "pre-wrap";
+  mirror.style.overflowWrap = "anywhere";
+  mirror.textContent = textarea.value.slice(0, textarea.selectionStart ?? 0);
+  const markerNode = document.createElement("span");
+  markerNode.textContent = "\u200b";
+  mirror.appendChild(markerNode);
+  document.body.appendChild(mirror);
+  const row = Math.max(0, Math.floor(markerNode.offsetTop / lineHeight));
+  mirror.remove();
+  const rows = Math.max(1, Math.round(textarea.scrollHeight / lineHeight));
+  return { row: Math.min(row, rows - 1), rows };
+}
+
 const textSize: Record<BlockType, string> = {
   h1: "be-h1",
   h2: "be-h2",
@@ -610,8 +646,13 @@ export function BlockEditor({
     if (editing === null) return;
     const input = inputRefs.current.get(editing);
     if (!input) return;
-    input.style.height = "0px";
-    input.style.height = `${input.scrollHeight}px`;
+    const resizeInput = () => {
+      input.style.height = "0px";
+      input.style.height = `${input.scrollHeight}px`;
+    };
+    resizeInput();
+    window.addEventListener("resize", resizeInput);
+    return () => window.removeEventListener("resize", resizeInput);
   }, [editing, editText]);
 
   const startEdit = (index: number) => {
@@ -1462,6 +1503,14 @@ export function BlockEditor({
                       )
                         target += step;
                       if (!blocks[target]) return;
+                      const visual = caretVisualRows(event.currentTarget);
+                      if (
+                        (event.key === "ArrowUp" && visual.row > 0) ||
+                        (event.key === "ArrowDown" &&
+                          visual.row < visual.rows - 1)
+                      ) {
+                        return;
+                      }
                       event.preventDefault();
                       const column =
                         event.currentTarget.selectionStart ?? editText.length;
@@ -1566,6 +1615,7 @@ export function BlockEditor({
                   }
                   className={cn(
                     "w-full resize-none overflow-hidden bg-transparent leading-7 outline-none placeholder:text-muted-foreground/50",
+                    block.type === "code" && "whitespace-pre-wrap",
                     textSize[block.type],
                   )}
                 />
