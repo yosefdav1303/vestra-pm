@@ -1,3 +1,5 @@
+import { call, isDesktop } from "./ipc/client";
+
 export type AssistantMemory = {
   id: string;
   projectId: number | null;
@@ -6,13 +8,11 @@ export type AssistantMemory = {
 };
 
 const KEY = "vestra.assistant.project-memory";
-const keyFor = (workspace: string) => `${KEY}:${workspace}`;
 const MAX_ITEMS = 80;
 const MAX_TEXT = 500;
 
-export function readAssistantMemory(workspace: string): AssistantMemory[] {
+function parseMemory(raw: string | null): AssistantMemory[] {
   try {
-    const raw = localStorage.getItem(keyFor(workspace));
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
     return parsed.flatMap((item) => {
@@ -33,21 +33,29 @@ export function readAssistantMemory(workspace: string): AssistantMemory[] {
   }
 }
 
-export function writeAssistantMemory(
-  items: AssistantMemory[],
-  workspace: string,
-) {
-  localStorage.setItem(
-    keyFor(workspace),
-    JSON.stringify(items.slice(0, MAX_ITEMS)),
-  );
+function serialize(items: AssistantMemory[]) {
+  return JSON.stringify(items.slice(0, MAX_ITEMS));
+}
+
+/** Memori disimpan di database workspace agar ikut saat workspace dipindah
+ * dan tidak bocor ke workspace lain. Fallback localStorage hanya untuk web/test. */
+export async function readAssistantMemory(): Promise<AssistantMemory[]> {
+  if (isDesktop()) {
+    return parseMemory(await call<string>("get_assistant_project_memory"));
+  }
+  return parseMemory(localStorage.getItem(KEY));
+}
+
+async function writeAssistantMemory(items: AssistantMemory[]) {
+  const value = serialize(items);
+  if (isDesktop()) await call("save_assistant_project_memory", { value });
+  else localStorage.setItem(KEY, value);
   window.dispatchEvent(new Event("vestra-assistant-memory"));
 }
 
-export function addAssistantMemory(
+export async function addAssistantMemory(
   projectId: number | null,
   text: string,
-  workspace: string,
 ) {
   const value = text.trim().slice(0, MAX_TEXT);
   if (!value) return null;
@@ -57,14 +65,13 @@ export function addAssistantMemory(
     text: value,
     at: Date.now(),
   };
-  writeAssistantMemory([entry, ...readAssistantMemory(workspace)], workspace);
+  await writeAssistantMemory([entry, ...(await readAssistantMemory())]);
   return entry;
 }
 
-export function removeAssistantMemory(id: string, workspace: string) {
-  writeAssistantMemory(
-    readAssistantMemory(workspace).filter((item) => item.id !== id),
-    workspace,
+export async function removeAssistantMemory(id: string) {
+  await writeAssistantMemory(
+    (await readAssistantMemory()).filter((item) => item.id !== id),
   );
 }
 

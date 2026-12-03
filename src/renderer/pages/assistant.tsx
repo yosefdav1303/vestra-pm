@@ -41,7 +41,6 @@ import {
   useTasks,
   useUpdateTask,
 } from "@/renderer/hooks/use-tasks";
-import { useWorkspace } from "@/renderer/hooks/use-workspace";
 import {
   type AiImage,
   askConnection,
@@ -606,8 +605,6 @@ export function AssistantPage() {
 
   const tasks = useTasks();
   const projects = useProjects();
-  const workspace = useWorkspace();
-  const workspaceRoot = workspace.data?.root ?? null;
   const createNote = useCreateNote();
   const createTask = useCreateTask();
   const createSubtask = useCreateSubtask();
@@ -748,12 +745,14 @@ export function AssistantPage() {
   const [memoryDraft, setMemoryDraft] = useState("");
   useEffect(() => {
     const reload = () => {
-      if (workspaceRoot) setMemories(readAssistantMemory(workspaceRoot));
+      void readAssistantMemory()
+        .then(setMemories)
+        .catch(() => setMemories([]));
     };
     reload();
     window.addEventListener("vestra-assistant-memory", reload);
     return () => window.removeEventListener("vestra-assistant-memory", reload);
-  }, [workspaceRoot]);
+  }, []);
   const activeMemories = memoryForProject(memories, memoryProject);
   const [reasoning, setReasoningState] = useState<ReasoningEffort>(() => {
     const saved = localStorage.getItem("vestra.assistant.reasoning");
@@ -2153,7 +2152,15 @@ export function AssistantPage() {
                                 updateTask.isPending ||
                                 setTaskRecurrence.isPending
                               }
-                              onClick={() => void applyAction(message)}
+                              onClick={() =>
+                                void applyAction(message).catch((error) =>
+                                  toast.error(
+                                    error instanceof Error
+                                      ? error.message
+                                      : String(error),
+                                  ),
+                                )
+                              }
                             >
                               <Check />
                               {t("Accept")}
@@ -2694,15 +2701,9 @@ export function AssistantPage() {
         <form
           className="row"
           style={{ marginTop: 8, gap: 5 }}
-          onSubmit={(event) => {
+          onSubmit={async (event) => {
             event.preventDefault();
-            if (
-              addAssistantMemory(
-                memoryProject,
-                memoryDraft,
-                workspaceRoot ?? "",
-              )
-            ) {
+            if (await addAssistantMemory(memoryProject, memoryDraft)) {
               setMemoryDraft("");
               toast.success(t("Memory saved"));
             }
@@ -2726,9 +2727,7 @@ export function AssistantPage() {
               type="button"
               className="ib"
               aria-label={t("Remove memory")}
-              onClick={() =>
-                removeAssistantMemory(memory.id, workspaceRoot ?? "")
-              }
+              onClick={() => void removeAssistantMemory(memory.id)}
             >
               <Trash2 />
             </button>
