@@ -98,6 +98,31 @@ const DESIGN_APP_CONTEXT =
 const DIAGRAM_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram(nya)?|flow ?chart|design flow|desain flow|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
 
+function requestedArtifact(text: string): "document" | "design" | null {
+  const request =
+    /\b(?:buat(?:kan)?|bikin(?:kan)?|gambar(?:kan)?|create|make|generate)\b([\s\S]{0,140})/i.exec(
+      text,
+    )?.[1];
+  if (!request) return null;
+  if (
+    /\b(?:design|desain)\s+(?:brief|document|dokumen|report|laporan)\b/i.test(
+      request,
+    )
+  )
+    return "document";
+  const doc =
+    /\b(?:dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief)\b/i.exec(
+      request,
+    );
+  const visual =
+    /\b(?:ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual|prototype|prototipe|screen|layar|design|desain)\b/i.exec(
+      request,
+    );
+  if (!doc && !visual) return null;
+  if (doc && (!visual || doc.index < visual.index)) return "document";
+  return "design";
+}
+
 /**
  * Skill untuk sebuah pesan: "/nama isi" bila diketik, atau dokumen bila
  * kalimatnya jelas meminta dokumen. `null` berarti obrolan biasa.
@@ -118,10 +143,9 @@ export function detectSkill(
     DIAGRAM_REQUEST.test(text)
   )
     return { skill: "diagram", rest: text.trim() };
-  if (
-    DOCUMENT_REQUEST.test(text) &&
-    !/\b(mockup|mock ?up|wireframe|prototype|prototipe|tampilan)\b/i.test(text)
-  )
+  const artifact = requestedArtifact(text);
+  if (artifact) return { skill: artifact, rest: text.trim() };
+  if (DOCUMENT_REQUEST.test(text))
     return { skill: "document", rest: text.trim() };
   if (
     DESIGN_STRONG.test(text) ||
@@ -147,6 +171,8 @@ function requestedDesignCount(rest: string): number {
       ),
   );
   const words: Record<string, number> = {
+    satu: 1,
+    one: 1,
     dua: 2,
     two: 2,
     tiga: 3,
@@ -157,10 +183,18 @@ function requestedDesignCount(rest: string): number {
     five: 5,
   };
   const word =
-    /\b(dua|two|tiga|three|empat|four|lima|five)\s+(?:[a-z-]+\s+){0,3}(design|desain|mockup|variant|varian)s?\b/i.exec(
+    /\b(satu|one|dua|two|tiga|three|empat|four|lima|five)\s+(?:[a-z-]+\s+){0,3}(design|desain|mockup|variant|varian)s?\b/i.exec(
       lower,
     );
-  const count = Number(numeric?.[1] ?? (word ? words[word[1]] : 1));
+  const leadingWord =
+    /\b(?:buat(?:kan)?|bikin(?:kan)?|gambar(?:kan)?|create|make|generate)\s+(?:a|an|the\s+)?(satu|one|dua|two|tiga|three|empat|four|lima|five)\b/i.exec(
+      lower,
+    );
+  const count = leadingWord
+    ? words[leadingWord[1]]
+    : word
+      ? words[word[1]]
+      : Number(numeric?.[1] ?? 1);
   return Math.max(1, Math.min(5, Number.isFinite(count) ? count : 1));
 }
 

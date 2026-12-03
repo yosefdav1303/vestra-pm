@@ -546,3 +546,23 @@ it("tiga kata deskriptor tidak menghilangkan jumlah mockup", async () => {
   );
   expect(task.system).toContain("exactly 3 independent browser/phone shells");
 });
+
+it("membedakan UI untuk report dashboard dari report tentang UI", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a UI for the sales report dashboard")?.skill).toBe(
+    "design",
+  );
+  expect(detectSkill("Create a report about the new UI")?.skill).toBe(
+    "document",
+  );
+});
+
+it("durasi program tidak menjadi jumlah mockup", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask(
+    "design",
+    "Create one 12 week fitness program mockup",
+    [],
+  );
+  expect(task.system).toContain("exactly one browser/phone shell");
+});
