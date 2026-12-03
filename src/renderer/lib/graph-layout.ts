@@ -36,8 +36,6 @@ export function layeredGraphLayout(
       key(edge.from) !== key(edge.to),
   );
   const outgoing = new Map<string, string[]>();
-  const indegree = new Map<string, number>();
-  for (const item of items) indegree.set(key(item.id), 0);
   const seen = new Set<string>();
   for (const edge of cleanEdges) {
     const from = key(edge.from);
@@ -46,44 +44,52 @@ export function layeredGraphLayout(
     if (seen.has(pair)) continue;
     seen.add(pair);
     outgoing.set(from, [...(outgoing.get(from) ?? []), to]);
-    indegree.set(to, (indegree.get(to) ?? 0) + 1);
   }
 
   const byPosition = (a: GraphLayoutNode, b: GraphLayoutNode) =>
     a.y - b.y || a.x - b.x;
-  const queue = items
-    .filter((item) => (indegree.get(key(item.id)) ?? 0) === 0)
-    .sort(byPosition)
-    .map((item) => key(item.id));
-  const order: string[] = [];
-  const queued = new Set(queue);
-  while (queue.length) {
-    const id = queue.shift() as string;
-    order.push(id);
-    for (const to of outgoing.get(id) ?? []) {
-      indegree.set(to, (indegree.get(to) ?? 0) - 1);
-      if ((indegree.get(to) ?? 0) <= 0 && !queued.has(to)) {
-        queued.add(to);
-        queue.push(to);
+
+  // DFS membuang hanya edge yang benar-benar kembali ke ancestor cycle.
+  // Edge keluar dari loop tetap forward walau posisi lama node-nya kebetulan
+  // berada di atas predecessor.
+  const state = new Map<string, "open" | "done">();
+  const forward: Array<{ from: string; to: string }> = [];
+  const visit = (start: string) => {
+    const stack = [{ id: start, at: 0 }];
+    state.set(start, "open");
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const to = (outgoing.get(top.id) ?? [])[top.at];
+      if (to === undefined) {
+        state.set(top.id, "done");
+        stack.pop();
+        continue;
+      }
+      top.at += 1;
+      if (state.get(to) === "open") continue;
+      forward.push({ from: top.id, to });
+      if (!state.has(to)) {
+        state.set(to, "open");
+        stack.push({ id: to, at: 0 });
       }
     }
-  }
-  // Node di cycle tidak pernah mencapai indegree nol; tetap masukkan agar
-  // diagram ber-cycle tetap ditata, dengan edge balik diabaikan untuk layer.
+  };
   for (const item of [...items].sort(byPosition)) {
     const id = key(item.id);
-    if (!queued.has(id)) order.push(id);
+    if (!state.has(id)) visit(id);
   }
 
-  const depth = new Map(order.map((id) => [id, 0]));
-  const orderIndex = new Map(order.map((id, index) => [id, index]));
-  for (const id of order) {
-    for (const to of outgoing.get(id) ?? []) {
-      // Back edge pada feedback loop tidak boleh menarik node yang sudah
-      // diproses ke bawah successor-nya; edge itu tetap digambar sebagai loop.
-      if ((orderIndex.get(to) ?? -1) <= (orderIndex.get(id) ?? -1)) continue;
-      depth.set(to, Math.max(depth.get(to) ?? 0, (depth.get(id) ?? 0) + 1));
+  const depth = new Map(items.map((item) => [key(item.id), 0]));
+  for (let pass = 0; pass < items.length; pass += 1) {
+    let moved = false;
+    for (const edge of forward) {
+      const next = (depth.get(edge.from) ?? 0) + 1;
+      if ((depth.get(edge.to) ?? 0) < next) {
+        depth.set(edge.to, next);
+        moved = true;
+      }
     }
+    if (!moved) break;
   }
 
   const rows = new Map<number, GraphLayoutNode[]>();
