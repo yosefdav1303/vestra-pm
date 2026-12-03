@@ -4579,6 +4579,24 @@ fn save_provider_settings<R: Runtime>(
 }
 
 #[tauri::command]
+fn get_assistant_project_memory<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+    let (_, connection) = open_workspace_database(&app)?;
+    Ok(read_setting(&connection, "assistant.project_memory")?.unwrap_or_default())
+}
+
+#[tauri::command]
+fn save_assistant_project_memory<R: Runtime>(
+    app: AppHandle<R>,
+    value: String,
+) -> Result<(), String> {
+    if value.len() > 200_000 {
+        return Err("Assistant memory is too large".to_string());
+    }
+    let (_, connection) = open_workspace_database(&app)?;
+    write_setting(&connection, "assistant.project_memory", &value)
+}
+
+#[tauri::command]
 fn search_workspace<R: Runtime>(
     app: AppHandle<R>,
     query: String,
@@ -4796,6 +4814,8 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         ai::ai_usage,
         get_provider_settings,
         save_provider_settings,
+        get_assistant_project_memory,
+        save_assistant_project_memory,
         search_workspace,
         integrations::media_now_playing,
         integrations::media_control,

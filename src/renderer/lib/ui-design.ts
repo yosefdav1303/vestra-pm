@@ -196,6 +196,56 @@ function fitShell(elements: UiElement[]) {
   shell.h = Math.max(shell.h, maxY - shell.y + 24);
 }
 
+export type UiDesignReview = {
+  design: UiDesign;
+  repaired: number;
+  issues: string[];
+};
+
+function overlapCount(elements: UiElement[]): number {
+  const structural = elements.filter((item) => STRUCTURAL_KINDS.has(item.kind));
+  let count = 0;
+  for (let index = 0; index < structural.length; index += 1) {
+    for (const other of structural.slice(0, index)) {
+      if (intersects(structural[index], other)) count += 1;
+    }
+  }
+  return count;
+}
+
+/** Review visual deterministic sebelum mockup ditulis ke Canvas. Ini bukan
+ * screenshot AI, tetapi feedback loop geometris: overlap diturunkan, koordinat
+ * negatif digeser masuk artboard, dan shell dipastikan memuat kontennya. */
+export function reviewUiDesign(input: UiDesign): UiDesignReview {
+  const design: UiDesign = {
+    ...input,
+    elements: input.elements.map((item) => ({
+      ...item,
+      items: item.items ? [...item.items] : undefined,
+    })),
+  };
+  const issues: string[] = [];
+  let repaired = overlapCount(design.elements);
+  if (repaired) issues.push(`${repaired} overlapping components`);
+  resolveStructuralOverlaps(design.elements);
+  const minX = Math.min(...design.elements.map((item) => item.x));
+  const minY = Math.min(...design.elements.map((item) => item.y));
+  if (minX < 0 || minY < 0) {
+    const shiftX = minX < 0 ? -minX + 12 : 0;
+    const shiftY = minY < 0 ? -minY + 12 : 0;
+    for (const item of design.elements) {
+      item.x += shiftX;
+      item.y += shiftY;
+    }
+    repaired += 1;
+    issues.push("out-of-canvas coordinates");
+  }
+  fitShell(design.elements);
+  const remaining = overlapCount(design.elements);
+  if (remaining) issues.push(`${remaining} overlaps need manual review`);
+  return { design, repaired, issues };
+}
+
 /** Membaca JSON wireframe UI/UX dari jawaban model. */
 export function parseUiDesign(
   answer: string,
