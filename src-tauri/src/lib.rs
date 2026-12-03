@@ -3547,7 +3547,7 @@ fn transition_allowed(current: &str, next: &str) -> bool {
     match current {
         "todo" => matches!(next, "in_progress" | "done" | "cancelled"),
         "in_progress" => matches!(next, "blocked" | "done" | "cancelled"),
-        "blocked" => matches!(next, "in_progress" | "todo" | "cancelled"),
+        "blocked" => matches!(next, "in_progress" | "todo" | "done" | "cancelled"),
         "done" => next == "todo",
         "cancelled" => next == "todo",
         _ => false,

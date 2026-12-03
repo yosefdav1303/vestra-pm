@@ -6,7 +6,7 @@ import type { UpdateTaskInput } from "@/renderer/lib/ipc/tasks";
 export const ALLOWED_STATUS: Record<TaskStatus, TaskStatus[]> = {
   todo: ["in_progress", "done", "cancelled"],
   in_progress: ["done", "blocked", "cancelled"],
-  blocked: ["in_progress", "todo", "cancelled"],
+  blocked: ["in_progress", "todo", "done", "cancelled"],
   done: ["todo"],
   cancelled: ["todo"],
 };

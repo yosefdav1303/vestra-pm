@@ -269,6 +269,20 @@ fn transisi_status_mengikuti_aturan_backend() {
         json!({ "taskId": id, "nextStatus": "todo" }),
     );
     assert_eq!(reopened["status"], "todo");
+
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "in_progress" }),
+    );
+    harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "blocked" }),
+    );
+    let blocked_done = harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "done" }),
+    );
+    assert_eq!(blocked_done["status"], "done");
 }
 
 #[test]
