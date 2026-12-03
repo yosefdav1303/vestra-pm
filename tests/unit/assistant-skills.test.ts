@@ -566,3 +566,17 @@ it("durasi program tidak menjadi jumlah mockup", async () => {
   );
   expect(task.system).toContain("exactly one browser/phone shell");
 });
+
+it("routing artefak memakai noun phrase utama", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a mockup based on the design brief")?.skill).toBe(
+    "design",
+  );
+  expect(detectSkill("Create a plan for the new UI")?.skill).toBe("document");
+  expect(
+    detectSkill("Can you make sense of this? This is the sales report")?.skill,
+  ).toBeUndefined();
+  expect(
+    detectSkill("Create a paper prototype of the checkout screen")?.skill,
+  ).toBe("design");
+});

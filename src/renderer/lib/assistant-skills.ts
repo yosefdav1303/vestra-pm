@@ -98,29 +98,40 @@ const DESIGN_APP_CONTEXT =
 const DIAGRAM_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram(nya)?|flow ?chart|design flow|desain flow|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
 
+function lastArtifactMatch(
+  text: string,
+  pattern: RegExp,
+): RegExpMatchArray | null {
+  let last: RegExpMatchArray | null = null;
+  for (const match of text.matchAll(pattern)) last = match;
+  return last;
+}
+
 function requestedArtifact(text: string): "document" | "design" | null {
   const request =
-    /\b(?:buat(?:kan)?|bikin(?:kan)?|gambar(?:kan)?|create|make|generate)\b([\s\S]{0,140})/i.exec(
+    /\b(?:buat(?:kan)?|bikin(?:kan)?|gambar(?:kan)?|create|make|generate)\b([^.!?\n]{0,100})/i.exec(
       text,
     )?.[1];
   if (!request) return null;
-  if (
-    /\b(?:design|desain)\s+(?:brief|document|dokumen|report|laporan)\b/i.test(
-      request,
-    )
-  )
-    return "document";
-  const doc =
-    /\b(?:dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief)\b/i.exec(
-      request,
-    );
-  const visual =
-    /\b(?:ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual|prototype|prototipe|screen|layar|design|desain)\b/i.exec(
-      request,
-    );
+  // Hanya noun phrase pertama yang menentukan artefak. Kata setelah for/about/
+  // based on adalah konteks atau referensi, bukan deliverable.
+  const head = request.split(
+    /\b(?:for|about|of|using|with|based on|untuk|tentang|dari|berdasarkan|memakai)\b/i,
+  )[0];
+  const doc = lastArtifactMatch(
+    head,
+    /\b(?:dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|plan|rencana)\b/gi,
+  );
+  const visual = lastArtifactMatch(
+    head,
+    /\b(?:ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual|prototype|prototipe|screen|layar|design|desain)\b/gi,
+  );
   if (!doc && !visual) return null;
-  if (doc && (!visual || doc.index < visual.index)) return "document";
-  return "design";
+  if (!visual) return "document";
+  if (!doc) return "design";
+  // Dalam noun phrase Inggris, artefak biasanya noun terakhir: "paper
+  // prototype" adalah prototype, sedangkan "UI report" adalah report.
+  return (doc.index ?? 0) > (visual.index ?? 0) ? "document" : "design";
 }
 
 /**
