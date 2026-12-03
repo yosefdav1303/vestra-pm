@@ -1341,7 +1341,7 @@ fn reasoning_value<'a>(reasoning: &str, values: &'a [String]) -> Option<&'a str>
         "high" => &["high", "xhigh", "max", "medium", "default"],
         "medium" => &["medium", "default", "low"],
         "low" => &["low", "minimal", "min", "default"],
-        _ => &["off", "none"],
+        _ => &["off", "none", "minimal", "min", "low", "default"],
     };
     preferences.iter().find_map(|wanted| {
         values

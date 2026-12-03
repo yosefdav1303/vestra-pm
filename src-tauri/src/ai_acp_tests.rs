@@ -241,13 +241,13 @@ done
 #[test]
 fn maps_reasoning_to_agent_effort_values() {
     let values = vec!["low".to_string(), "medium".to_string(), "high".to_string()];
-    assert_eq!(reasoning_value("off", &values), None);
+    assert_eq!(reasoning_value("off", &values), Some("low"));
     assert_eq!(reasoning_value("low", &values), Some("low"));
     assert_eq!(reasoning_value("medium", &values), Some("medium"));
     assert_eq!(reasoning_value("high", &values), Some("high"));
 
     let gemini = vec!["default".to_string(), "high".to_string()];
-    assert_eq!(reasoning_value("off", &gemini), None);
+    assert_eq!(reasoning_value("off", &gemini), Some("default"));
     assert_eq!(reasoning_value("high", &gemini), Some("high"));
     assert_eq!(reasoning_value("medium", &gemini), Some("default"));
 }
