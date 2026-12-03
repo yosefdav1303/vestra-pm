@@ -109,7 +109,8 @@ export function detectSkill(
     return skill ? { skill: skill.id, rest: (slash[2] ?? "").trim() } : null;
   }
   if (
-    /^(design|desain)\s+flow\b/i.test(text.trim()) ||
+    (/^(design|desain)\s+flow\b/i.test(text.trim()) &&
+      !/\b(report|laporan|dokumen|write|tulis)\b/i.test(text)) ||
     DIAGRAM_REQUEST.test(text)
   )
     return { skill: "diagram", rest: text.trim() };
