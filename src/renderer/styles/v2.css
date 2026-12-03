@@ -4940,6 +4940,25 @@ html.win-frameless.win-max #root {
   background: oklch(0.79 0.16 84 / 7%);
 }
 
+.asst-permissions {
+  display: grid;
+  gap: 5px;
+}
+
+.asst-action-footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid oklch(0.79 0.16 84 / 22%);
+}
+
+.asst-action-footer .btn.p {
+  flex: 1;
+  justify-content: center;
+}
+
 .asst-action-title {
   font-size: 12px;
   font-weight: 700;
