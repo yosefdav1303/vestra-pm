@@ -46,6 +46,17 @@ export async function readAssistantMemory(): Promise<AssistantMemory[]> {
   return parseMemory(localStorage.getItem(KEY));
 }
 
+let mutationQueue: Promise<void> = Promise.resolve();
+
+function mutateMemory<T>(operation: () => Promise<T>): Promise<T> {
+  const run = mutationQueue.then(operation);
+  mutationQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 async function writeAssistantMemory(items: AssistantMemory[]) {
   const value = serialize(items);
   if (isDesktop()) await call("save_assistant_project_memory", { value });
@@ -59,20 +70,24 @@ export async function addAssistantMemory(
 ) {
   const value = text.trim().slice(0, MAX_TEXT);
   if (!value) return null;
-  const entry: AssistantMemory = {
-    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-    projectId,
-    text: value,
-    at: Date.now(),
-  };
-  await writeAssistantMemory([entry, ...(await readAssistantMemory())]);
-  return entry;
+  return mutateMemory(async () => {
+    const entry: AssistantMemory = {
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      projectId,
+      text: value,
+      at: Date.now(),
+    };
+    await writeAssistantMemory([entry, ...(await readAssistantMemory())]);
+    return entry;
+  });
 }
 
 export async function removeAssistantMemory(id: string) {
-  await writeAssistantMemory(
-    (await readAssistantMemory()).filter((item) => item.id !== id),
-  );
+  await mutateMemory(async () => {
+    await writeAssistantMemory(
+      (await readAssistantMemory()).filter((item) => item.id !== id),
+    );
+  });
 }
 
 export function memoryForProject(
