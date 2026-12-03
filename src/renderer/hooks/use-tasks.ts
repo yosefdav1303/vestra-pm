@@ -67,14 +67,16 @@ export function useCreateCaptureTask() {
   });
 }
 
-export function useCreateTask() {
+export function useCreateTask(options?: { successToast?: boolean }) {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: (input: TaskInput) => createTask(input),
     onSuccess: (task) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      toast.success(t('Task "{0}" created', task.title));
+      if (options?.successToast !== false) {
+        toast.success(t('Task "{0}" created', task.title));
+      }
     },
     onError: (error) => toast.error(error.message),
   });

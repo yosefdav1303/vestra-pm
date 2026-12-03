@@ -242,7 +242,7 @@ function NotchApp() {
   const [captureText, setCaptureText] = useState("");
   const [captureInfo, setCaptureInfo] = useState("");
   const tasks = useTasks();
-  const createTask = useCreateTask();
+  const createTask = useCreateTask({ successToast: false });
   const setTaskStatus = useSetTaskStatus();
   const [time, setTime] = useState(clock);
   const [term, setTerm] = useState("");
