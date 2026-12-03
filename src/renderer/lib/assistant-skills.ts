@@ -118,7 +118,12 @@ export function detectSkill(
     DIAGRAM_REQUEST.test(text)
   )
     return { skill: "diagram", rest: text.trim() };
-  if (DOCUMENT_REQUEST.test(text))
+  if (
+    DOCUMENT_REQUEST.test(text) &&
+    !/\b(mockup|mock ?up|wireframe|ui|ux|ui\/ux|prototype|prototipe|tampilan)\b/i.test(
+      text,
+    )
+  )
     return { skill: "document", rest: text.trim() };
   if (
     DESIGN_STRONG.test(text) ||
@@ -133,10 +138,16 @@ export function detectSkill(
 
 function requestedDesignCount(rest: string): number {
   const lower = rest.toLowerCase();
-  const numeric =
-    /(\d+)\s+(?:[a-z-]+\s+){0,3}(design|desain|mockup|variant|varian)s?\b/i.exec(
-      lower,
-    );
+  const numeric = Array.from(
+    lower.matchAll(
+      /(\d+)\s+(?:[a-z-]+\s+){0,2}(design|desain|mockup|variant|varian)s?\b/gi,
+    ),
+  ).find(
+    (match) =>
+      !/(iphone|ipad|pixel|version|model)\s*$/i.test(
+        lower.slice(0, match.index),
+      ),
+  );
   const words: Record<string, number> = {
     dua: 2,
     two: 2,

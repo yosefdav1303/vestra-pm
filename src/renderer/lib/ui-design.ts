@@ -358,8 +358,8 @@ export function parseUiDesign(
     const maxY = Math.max(...elements.map((item) => item.y + item.h));
     const shellWidth =
       viewport === "mobile" ? 390 : viewport === "tablet" ? 834 : 1440;
-    const shellX = Math.max(0, minX - 24);
-    const shellY = Math.max(0, minY - 24);
+    const shellX = minX - 24;
+    const shellY = minY - 24;
     elements.unshift({
       kind: viewport === "mobile" ? "phone" : "browser",
       x: shellX,

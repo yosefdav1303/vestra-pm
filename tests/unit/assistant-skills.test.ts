@@ -484,3 +484,48 @@ it("mempertahankan koordinat artboard desktop berdampingan", async () => {
   );
   expect(design?.elements[1]?.x).toBe(1600);
 });
+
+it("mockup untuk report dashboard tetap masuk canvas mockup", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(
+    detectSkill("Create a mockup for the sales report dashboard")?.skill,
+  ).toBe("design");
+});
+
+it("nomor device tidak dianggap jumlah mockup", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask(
+    "design",
+    "Create one mockup for iPhone 15 with a clean design",
+    [],
+  );
+  expect(task.system).toContain("exactly one browser/phone shell");
+});
+
+it("fallback artboard memuat komponen berkoordinat negatif", async () => {
+  const { parseUiDesign, reviewUiDesign } = await import(
+    "@/renderer/lib/ui-design"
+  );
+  const design = parseUiDesign(
+    JSON.stringify({
+      title: "Negative",
+      elements: [
+        {
+          kind: "button",
+          x: -100,
+          y: -80,
+          w: 120,
+          h: 40,
+          label: "Save",
+        },
+      ],
+    }),
+    "fallback",
+  );
+  expect(design).not.toBeNull();
+  const reviewed = reviewUiDesign(design!).design;
+  const shell = reviewed.elements.find((item) => item.kind === "browser")!;
+  const button = reviewed.elements.find((item) => item.kind === "button")!;
+  expect(button.x).toBeGreaterThanOrEqual(shell.x);
+  expect(button.y).toBeGreaterThanOrEqual(shell.y);
+});
