@@ -529,3 +529,20 @@ it("fallback artboard memuat komponen berkoordinat negatif", async () => {
   expect(button.x).toBeGreaterThanOrEqual(shell.x);
   expect(button.y).toBeGreaterThanOrEqual(shell.y);
 });
+
+it("report tentang UI tetap menjadi dokumen", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a report about the new UI")?.skill).toBe(
+    "document",
+  );
+});
+
+it("tiga kata deskriptor tidak menghilangkan jumlah mockup", async () => {
+  const { skillTask } = await import("@/renderer/lib/assistant-skills");
+  const task = skillTask(
+    "design",
+    "Create 3 clean mobile banking mockup variants",
+    [],
+  );
+  expect(task.system).toContain("exactly 3 independent browser/phone shells");
+});

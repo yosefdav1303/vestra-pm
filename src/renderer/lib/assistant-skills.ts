@@ -120,9 +120,7 @@ export function detectSkill(
     return { skill: "diagram", rest: text.trim() };
   if (
     DOCUMENT_REQUEST.test(text) &&
-    !/\b(mockup|mock ?up|wireframe|ui|ux|ui\/ux|prototype|prototipe|tampilan)\b/i.test(
-      text,
-    )
+    !/\b(mockup|mock ?up|wireframe|prototype|prototipe|tampilan)\b/i.test(text)
   )
     return { skill: "document", rest: text.trim() };
   if (
@@ -140,7 +138,7 @@ function requestedDesignCount(rest: string): number {
   const lower = rest.toLowerCase();
   const numeric = Array.from(
     lower.matchAll(
-      /(\d+)\s+(?:[a-z-]+\s+){0,2}(design|desain|mockup|variant|varian)s?\b/gi,
+      /(\d+)\s+(?:[a-z-]+\s+){0,3}(design|desain|mockup|variant|varian)s?\b/gi,
     ),
   ).find(
     (match) =>
