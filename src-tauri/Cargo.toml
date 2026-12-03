@@ -1,6 +1,6 @@
 [package]
 name = "vestra"
-version = "0.5.0"
+version = "0.6.0"
 description = "Vestra local-first productivity workspace"
 authors = ["Vestra"]
 edition = "2021"
