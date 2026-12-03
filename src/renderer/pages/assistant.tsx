@@ -4,7 +4,6 @@ import {
   ArrowUp,
   Check,
   Copy,
-  Eye,
   FilePlus,
   FileText,
   ListChecks,
@@ -801,7 +800,6 @@ export function AssistantPage() {
     text: string;
   } | null>(null);
   const [plan, setPlan] = useState<PlanStep[]>([]);
-  const [showContext, setShowContext] = useState(false);
   const [openDoc, setOpenDoc] = useState<number | null>(null);
   const [skillIndex, setSkillIndex] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -1912,17 +1910,6 @@ export function AssistantPage() {
     );
   const query = slashQuery(question);
   const skills = query === null ? [] : matchSkills(query, availableSkills);
-  const pendingDetected = question.trim()
-    ? detectSkill(question, availableSkills)
-    : null;
-  const pendingSkill = pendingDetected
-    ? availableSkills.find((item) => item.id === pendingDetected.skill)
-    : undefined;
-  const providerLabel = choice
-    ? `${AI_INFO[choice.provider].name} · ${choice.model}`
-    : provider.data && providerReady(provider.data, apiKey)
-      ? `${provider.data.name} · ${provider.data.model}`
-      : t("Local mode");
   const undoableMessages = messages.filter(
     (message) => message.action?.state === "applied",
   );
@@ -2433,46 +2420,6 @@ export function AssistantPage() {
                 ))}
               </div>
             ) : null}
-            {showContext ? (
-              <div className="asst-context">
-                <div className="asst-context-head">
-                  <Eye />
-                  <b>{t("Context sent")}</b>
-                  <button
-                    type="button"
-                    className="ib"
-                    aria-label={t("Hide context")}
-                    onClick={() => setShowContext(false)}
-                  >
-                    <X />
-                  </button>
-                </div>
-                <div className="asst-context-grid">
-                  <span>{t("Provider")}</span>
-                  <b>{providerLabel}</b>
-                  <span>{t("Reasoning")}</span>
-                  <b>{choice ? t("Provider default") : reasoning}</b>
-                  <span>{t("Scopes")}</span>
-                  <b>
-                    {SCOPES.filter(([key]) => scope[key])
-                      .map(([, label]) => label)
-                      .join(", ") || t("None")}
-                  </b>
-                  <span>{t("Attachments")}</span>
-                  <b>
-                    {attachments.length
-                      ? attachments.map((item) => item.name).join(", ")
-                      : t("None")}
-                  </b>
-                  <span>{t("Skill")}</span>
-                  <b>
-                    {pendingSkill ? `/${pendingSkill.names[0]}` : t("None")}
-                  </b>
-                  <span>{t("Project memory")}</span>
-                  <b>{activeMemories.length}</b>
-                </div>
-              </div>
-            ) : null}
             <textarea
               ref={input}
               value={question}
@@ -2545,16 +2492,6 @@ export function AssistantPage() {
                 onClick={() => fileInput.current?.click()}
               >
                 <Paperclip />
-              </button>
-              <button
-                type="button"
-                className="ib"
-                aria-label={t("Show context sent")}
-                title={t("Show context sent")}
-                aria-expanded={showContext}
-                onClick={() => setShowContext((current) => !current)}
-              >
-                <Eye />
               </button>
               <select
                 className="asst-reasoning"
