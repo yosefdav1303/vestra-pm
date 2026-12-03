@@ -1340,8 +1340,8 @@ fn reasoning_value<'a>(reasoning: &str, values: &'a [String]) -> Option<&'a str>
     let preferences: &[&str] = match reasoning {
         "high" => &["high", "xhigh", "max", "medium", "default"],
         "medium" => &["medium", "default", "low"],
-        "low" => &["low", "minimal", "min", "default", "off"],
-        _ => &["off", "none", "minimal", "min", "low", "default"],
+        "low" => &["low", "minimal", "min", "default"],
+        _ => &["off", "none"],
     };
     preferences.iter().find_map(|wanted| {
         values
@@ -1349,6 +1349,14 @@ fn reasoning_value<'a>(reasoning: &str, values: &'a [String]) -> Option<&'a str>
             .find(|value| value.eq_ignore_ascii_case(wanted))
             .map(String::as_str)
     })
+}
+
+fn merge_config_options(session: &mut Value, response: &Value) {
+    if response.is_array() {
+        session["configOptions"] = response.clone();
+    } else if response["configOptions"].is_array() {
+        session["configOptions"] = response["configOptions"].clone();
+    }
 }
 
 fn set_reasoning(
@@ -1382,7 +1390,7 @@ fn prepare_session(
     model: &str,
     reasoning: &str,
 ) -> Result<PreparedSession, String> {
-    let session = client.new_session(cwd)?;
+    let mut session = client.new_session(cwd)?;
     let id = session["sessionId"]
         .as_str()
         .ok_or("The AI agent did not open a session")?
@@ -1399,18 +1407,20 @@ fn prepare_session(
         let wait = Duration::from_secs(30);
         match switch {
             ModelSwitch::SetModel => {
-                client.request(
+                let response = client.request(
                     "session/set_model",
                     json!({ "sessionId": id, "modelId": model }),
                     wait,
                 )?;
+                merge_config_options(&mut session, &response);
             }
             ModelSwitch::ConfigOption(option) => {
-                client.request(
+                let response = client.request(
                     "session/set_config_option",
                     json!({ "sessionId": id, "configId": option, "value": model }),
                     wait,
                 )?;
+                merge_config_options(&mut session, &response);
             }
             ModelSwitch::None => {}
         }
