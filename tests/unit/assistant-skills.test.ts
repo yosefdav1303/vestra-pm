@@ -613,3 +613,13 @@ it("routing artefak mengabaikan instruksi lanjutan dan filename", async () => {
   ).toBe("document");
   expect(detectSkill("Make sales.ui.md easier to read")?.skill).toBeUndefined();
 });
+
+it("routing artefak mengabaikan parenthetical dan adjective comma", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a report (about the new UI)")?.skill).toBe(
+    "document",
+  );
+  expect(
+    detectSkill("Create a paper-based, low-fidelity prototype")?.skill,
+  ).toBe("design");
+});
