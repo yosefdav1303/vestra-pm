@@ -19,10 +19,11 @@ function elements(root: Document | Element, localName: string): Element[] {
 
 function parseXml(bytes: Uint8Array | undefined, label: string): Document {
   if (!bytes) throw new Error(t("The Excel workbook is missing {0}.", label));
-  const document = new DOMParser().parseFromString(
-    decoder.decode(bytes),
-    "application/xml",
-  );
+  const source = decoder.decode(bytes);
+  if (/<!doctype|<!entity/i.test(source)) {
+    throw new Error(t("The Excel workbook could not be parsed."));
+  }
+  const document = new DOMParser().parseFromString(source, "application/xml");
   if (document.getElementsByTagName("parsererror").length > 0) {
     throw new Error(t("The Excel workbook could not be parsed."));
   }
@@ -80,6 +81,8 @@ const BUILTIN_FORMATS: Record<number, string> = {
   15: "yyyy-mm-dd",
   16: "yyyy-mm-dd",
   17: "yyyy-mm-dd",
+  20: "hh:mm",
+  21: "hh:mm:ss",
   22: "yyyy-mm-dd hh:mm",
 };
 
@@ -108,6 +111,14 @@ function readStyles(bytes: Uint8Array | undefined): ExcelStyle[] {
       const id = Number(xf.getAttribute("numFmtId") ?? 0);
       return { format: custom.get(id) ?? BUILTIN_FORMATS[id] ?? "" };
     });
+}
+
+function excelTime(value: number): string {
+  const fraction = value - Math.floor(value);
+  const seconds = Math.round(fraction * 86_400);
+  const hour = Math.floor(seconds / 3600) % 24;
+  const minute = Math.floor((seconds % 3600) / 60);
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
 function excelDate(
@@ -148,6 +159,7 @@ function formatNumeric(
   if (/[dy]/.test(lower)) {
     return excelDate(value, date1904, /h/.test(lower));
   }
+  if (/h/.test(lower)) return excelTime(value);
   if (/^-?0+$/.test(format)) {
     const negative = value < 0;
     const digits = String(Math.round(Math.abs(value))).padStart(
