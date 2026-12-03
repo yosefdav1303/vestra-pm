@@ -141,10 +141,12 @@ function requestedArtifact(text: string): "document" | "design" | null {
     /\b[\w-]+(?:\.[\w-]+)*\.(?:md|markdown|txt|pdf|docx|xlsx|xls|csv|json|xml|html|htm|log)\b/gi,
     " ",
   );
-  const withoutParentheses = withoutFiles.replace(/\([^)]*\)/g, " ");
+  const withoutParentheses = withoutFiles
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\([^)]*\)/g, " ");
   let clause = withoutParentheses;
   const instructionEnd = clause.search(
-    /[;:]|(?:,\s*)?\s(?:and|then|dan|lalu)\s+(?:explain|describe|detail|write|summarize|jelaskan|tulis|rincikan)/i,
+    /[;:]|,\s*(?:explain|describe|detail|write|summarize|jelaskan|tulis|rincikan)|\s(?:and|then|dan|lalu)\s+(?:explain|describe|detail|write|summarize|jelaskan|tulis|rincikan)/i,
   );
   if (instructionEnd >= 0) clause = clause.slice(0, instructionEnd);
   // Preposisi harus berupa kata berdiri sendiri; "on-screen" bukan preposisi.

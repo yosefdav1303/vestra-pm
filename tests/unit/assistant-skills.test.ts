@@ -623,3 +623,16 @@ it("routing artefak mengabaikan parenthetical dan adjective comma", async () => 
     detectSkill("Create a paper-based, low-fidelity prototype")?.skill,
   ).toBe("design");
 });
+
+it("routing artefak berhenti pada instruksi comma dan nested aside", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create a report, explain the UI")?.skill).toBe(
+    "document",
+  );
+  expect(detectSkill("Create a mockup, summarize the report")?.skill).toBe(
+    "design",
+  );
+  expect(
+    detectSkill("Create a report (about the flow (and redesigned UI))")?.skill,
+  ).toBe("document");
+});
