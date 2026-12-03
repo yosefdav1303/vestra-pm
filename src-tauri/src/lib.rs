@@ -4200,10 +4200,28 @@ fn purge_expired_trash(connection: &Connection) -> Result<(), String> {
     }
     immediate_write(connection, |connection| {
         for note_id in note_ids {
-            purge_note_row(connection, note_id)?;
+            let still_expired: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL AND deleted_at <= ?2)",
+                    params![note_id, cutoff],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if still_expired {
+                purge_note_row(connection, note_id)?;
+            }
         }
         for task_id in task_ids {
-            purge_task_row(connection, task_id)?;
+            let still_expired: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1 AND deleted_at IS NOT NULL AND deleted_at <= ?2)",
+                    params![task_id, cutoff],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if still_expired {
+                purge_task_row(connection, task_id)?;
+            }
         }
         Ok(())
     })
