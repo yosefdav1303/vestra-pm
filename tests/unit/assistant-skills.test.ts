@@ -602,3 +602,14 @@ it("artifact Indonesia tetap dikenali walau verb English", async () => {
   const { detectSkill } = await import("@/renderer/lib/assistant-skills");
   expect(detectSkill("Create laporan hasil desain UI")?.skill).toBe("document");
 });
+
+it("routing artefak mengabaikan instruksi lanjutan dan filename", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create an on-screen sales report mockup")?.skill).toBe(
+    "design",
+  );
+  expect(
+    detectSkill("Create a report and explain the redesigned UI")?.skill,
+  ).toBe("document");
+  expect(detectSkill("Make sales.ui.md easier to read")?.skill).toBeUndefined();
+});

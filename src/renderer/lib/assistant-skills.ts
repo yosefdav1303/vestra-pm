@@ -137,8 +137,18 @@ function requestedArtifact(text: string): "document" | "design" | null {
   if (!object) return null;
   // Hanya noun phrase pertama yang menentukan artefak. Kata setelah for/about/
   // based on/from/on adalah konteks atau referensi, bukan deliverable.
-  const head = object.text.split(
-    /\b(?:for|about|of|using|with|based on|from|on|untuk|tentang|dari|berdasarkan|memakai)\b/i,
+  const withoutFiles = object.text.replace(
+    /\b[\w-]+(?:\.[\w-]+)*\.(?:md|markdown|txt|pdf|docx|xlsx|xls|csv|json|xml|html|htm|log)\b/gi,
+    " ",
+  );
+  let clause = withoutFiles;
+  const instructionEnd = clause.search(
+    /[,;:]|\s+and\s+(?:explain|describe|detail|write|summarize)|\s+dan\s+(?:jelaskan|tulis|rincikan)/i,
+  );
+  if (instructionEnd >= 0) clause = clause.slice(0, instructionEnd);
+  // Preposisi harus berupa kata berdiri sendiri; "on-screen" bukan preposisi.
+  const head = clause.split(
+    /\s(?:for|about|of|using|with|based on|from|on|untuk|tentang|dari|berdasarkan|memakai)\s/i,
   )[0];
   const docMatches = Array.from(
     head.matchAll(
