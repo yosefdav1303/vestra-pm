@@ -326,3 +326,21 @@ it("feedback loop tidak membalik layered layout", async () => {
     true,
   );
 });
+
+it("membaca xlsx dengan batas sel yang jelas dan error tetap terlihat", async () => {
+  const XLSX = await import("xlsx");
+  const { extractXlsxText } = await import("@/renderer/lib/excel-reader");
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ["Name", "Value"],
+    ["alpha | beta", "line one\nline two"],
+  ]);
+  XLSX.utils.sheet_add_aoa(sheet, [[null]], { origin: "A4" });
+  sheet.C4 = { t: "e", v: "#DIV/0!" } as never;
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "Data");
+  const bytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" });
+  const text = extractXlsxText(new Uint8Array(bytes));
+  expect(text).toContain("Sheet: Data");
+  expect(text).toContain('"alpha | beta"');
+  expect(text).toContain("line one⏎line two");
+});

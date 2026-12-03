@@ -23,7 +23,6 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import * as XLSX from "xlsx";
 import { AI_CONNECTIONS_KEY } from "@/renderer/components/app/ai-connections";
 import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
 import { formatTokens } from "@/renderer/components/app/ai-usage";
@@ -86,6 +85,7 @@ import {
   NODE_W,
   parseDiagram,
 } from "@/renderer/lib/diagram";
+import { extractXlsxText } from "@/renderer/lib/excel-reader";
 import { layeredGraphLayout } from "@/renderer/lib/graph-layout";
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import {
@@ -415,27 +415,12 @@ async function documentAttachment(file: File): Promise<AssistantAttachment> {
     text = await extractDocxText(new Uint8Array(await file.arrayBuffer()));
   } else if (ext === "pdf") {
     text = await extractPdfText(new Uint8Array(await file.arrayBuffer()));
-  } else if (ext === "xlsx" || ext === "xls") {
-    const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
-    text = workbook.SheetNames.slice(0, 5)
-      .map((name) => {
-        const sheet = workbook.Sheets[name];
-        const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-          header: 1,
-          raw: false,
-          defval: "",
-        });
-        const body = rows
-          .slice(0, 200)
-          .map((row) => row.slice(0, 24).join(" | "))
-          .join("\n");
-        return `Sheet: ${name}\n${body}`;
-      })
-      .join("\n\n");
+  } else if (ext === "xlsx") {
+    text = extractXlsxText(new Uint8Array(await file.arrayBuffer()));
   } else {
     throw new Error(
       t(
-        "Supported documents are PDF, DOCX, Excel, Markdown, text, CSV, JSON, HTML, and XML.",
+        "Supported documents are PDF, DOCX, Excel (.xlsx), Markdown, text, CSV, JSON, HTML, and XML.",
       ),
     );
   }
@@ -2457,7 +2442,7 @@ export function AssistantPage() {
               type="file"
               multiple
               hidden
-              accept="image/*,.pdf,.docx,.xlsx,.xls,.txt,.md,.markdown,.csv,.json,.log,.xml,.html,.htm"
+              accept="image/*,.pdf,.docx,.xlsx,.txt,.md,.markdown,.csv,.json,.log,.xml,.html,.htm"
               onChange={(event) => {
                 void addAttachmentFiles(Array.from(event.target.files ?? []));
                 event.target.value = "";
