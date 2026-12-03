@@ -1712,10 +1712,17 @@ export function AssistantPage() {
     if (id === chatId) newChat();
   };
   const restoreChat = (chat: Chat) => {
-    const restored = { ...chat };
+    // Ambil copy terbaru dari storage: jawaban queued bisa tiba setelah halaman
+    // dibuka ulang, sementara state komponen lama tidak lagi menerima update.
+    const latest =
+      readArchivedChats().find((item) => item.id === chat.id) ?? chat;
+    const restored = { ...latest };
     delete restored.archivedAt;
-    const active = [restored, ...chats.filter((item) => item.id !== chat.id)];
-    const archived = archivedChats.filter((item) => item.id !== chat.id);
+    const active = [
+      restored,
+      ...readChats().filter((item) => item.id !== chat.id),
+    ];
+    const archived = readArchivedChats().filter((item) => item.id !== chat.id);
     writeChats(active);
     writeArchivedChats(archived);
     setChats(active);
