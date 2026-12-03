@@ -466,7 +466,10 @@ export function BlockEditor({
   const [slashUp, setSlashUp] = useState(false);
   const [menuFor, setMenuFor] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
-  const inputRefs = useRef(new Map<number, HTMLInputElement>());
+  const inputRefs = useRef(new Map<number, HTMLTextAreaElement>());
+  const boundaryColumnRef = useRef<{ index: number; column: number } | null>(
+    null,
+  );
   const dragFrom = useRef<number | null>(null);
 
   // Undo/redo: snapshot serialized value pada tiap commit.
@@ -605,6 +608,19 @@ export function BlockEditor({
       input.setSelectionRange(caret, caret);
     }
   }, [editing]);
+
+  useEffect(() => {
+    if (editing === null) return;
+    const input = inputRefs.current.get(editing);
+    if (!input) return;
+    const resizeInput = () => {
+      input.style.height = "0px";
+      input.style.height = `${input.scrollHeight}px`;
+    };
+    resizeInput();
+    window.addEventListener("resize", resizeInput);
+    return () => window.removeEventListener("resize", resizeInput);
+  }, [editing, editText]);
 
   const startEdit = (index: number) => {
     setMenuFor(null);
@@ -1090,7 +1106,8 @@ export function BlockEditor({
         (inside || nowhere)
       ) {
         const input =
-          active instanceof HTMLInputElement &&
+          (active instanceof HTMLInputElement ||
+            active instanceof HTMLTextAreaElement) &&
           containerRef.current?.contains(active)
             ? active
             : null;
@@ -1284,7 +1301,8 @@ export function BlockEditor({
               </div>
             ) : isEditing ? (
               <div className="relative w-full">
-                <input
+                <textarea
+                  rows={1}
                   ref={(node) => {
                     if (node) inputRefs.current.set(index, node);
                     else inputRefs.current.delete(index);
@@ -1452,15 +1470,55 @@ export function BlockEditor({
                       )
                         target += step;
                       if (!blocks[target]) return;
+                      const input = event.currentTarget;
+                      const column = input.selectionStart ?? editText.length;
+                      const moveToTarget = (targetColumn = column) => {
+                        flushEdit(index);
+                        const text = committedRef.current[target]?.text ?? "";
+                        caretTarget.current = Math.min(
+                          targetColumn,
+                          text.length,
+                        );
+                        setSlashQuery(null);
+                        setEditing(target);
+                        setEditText(text);
+                      };
+                      const lineHeight =
+                        Number.parseFloat(
+                          window.getComputedStyle(input).lineHeight,
+                        ) || 28;
+                      const wrapped = input.scrollHeight > lineHeight * 1.5;
+                      if (wrapped) {
+                        const start = input.selectionStart ?? 0;
+                        const end = input.selectionEnd ?? start;
+                        window.setTimeout(() => {
+                          const activeInput = inputRefs.current.get(index);
+                          if (editingRef.current !== index || !activeInput)
+                            return;
+                          const nextStart = activeInput.selectionStart ?? 0;
+                          const nextEnd = activeInput.selectionEnd ?? nextStart;
+                          const unchanged =
+                            nextStart === start && nextEnd === end;
+                          const atBoundary =
+                            event.key === "ArrowUp"
+                              ? nextStart === 0
+                              : nextEnd === activeInput.value.length;
+                          if (!unchanged) {
+                            boundaryColumnRef.current = atBoundary
+                              ? { index, column }
+                              : null;
+                            return;
+                          }
+                          const pending = boundaryColumnRef.current;
+                          boundaryColumnRef.current = null;
+                          moveToTarget(
+                            pending?.index === index ? pending.column : column,
+                          );
+                        }, 0);
+                        return;
+                      }
                       event.preventDefault();
-                      const column =
-                        event.currentTarget.selectionStart ?? editText.length;
-                      flushEdit(index);
-                      const text = committedRef.current[target]?.text ?? "";
-                      caretTarget.current = Math.min(column, text.length);
-                      setSlashQuery(null);
-                      setEditing(target);
-                      setEditText(text);
+                      moveToTarget();
                       return;
                     }
                     if (event.key === "Tab" && isListType(block.type)) {
@@ -1555,7 +1613,8 @@ export function BlockEditor({
                       : t("Type '/' for commands…")
                   }
                   className={cn(
-                    "w-full bg-transparent leading-7 outline-none placeholder:text-muted-foreground/50",
+                    "w-full resize-none overflow-hidden bg-transparent leading-7 outline-none placeholder:text-muted-foreground/50",
+                    block.type === "code" && "whitespace-pre-wrap",
                     textSize[block.type],
                   )}
                 />
