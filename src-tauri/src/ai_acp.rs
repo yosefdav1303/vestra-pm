@@ -929,6 +929,13 @@ impl Client {
                             }
                         }
                     }
+                    Some("agent_thought_chunk") => {
+                        if let Some(text) = update["content"]["text"].as_str() {
+                            if let Some(stream) = self.stream.as_ref() {
+                                stream(text);
+                            }
+                        }
+                    }
                     Some("usage_update") => {
                         self.used = update["used"].as_u64().or(self.used);
                         self.size = update["size"].as_u64().or(self.size);
