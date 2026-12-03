@@ -580,3 +580,25 @@ it("routing artefak memakai noun phrase utama", async () => {
     detectSkill("Create a paper prototype of the checkout screen")?.skill,
   ).toBe("design");
 });
+
+it("routing artefak membedakan referensi, modifier Indonesia, dan Node.js", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(
+    detectSkill("Create a mockup from the attached sales report")?.skill,
+  ).toBe("design");
+  expect(detectSkill("Create a report on the new UI")?.skill).toBe("document");
+  expect(detectSkill("Buatkan mockup halaman laporan penjualan")?.skill).toBe(
+    "design",
+  );
+  expect(detectSkill("Buatkan laporan hasil desain UI")?.skill).toBe(
+    "document",
+  );
+  expect(detectSkill("Create a Node.js dashboard mockup")?.skill).toBe(
+    "design",
+  );
+});
+
+it("artifact Indonesia tetap dikenali walau verb English", async () => {
+  const { detectSkill } = await import("@/renderer/lib/assistant-skills");
+  expect(detectSkill("Create laporan hasil desain UI")?.skill).toBe("document");
+});

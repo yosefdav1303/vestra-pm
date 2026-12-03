@@ -98,40 +98,73 @@ const DESIGN_APP_CONTEXT =
 const DIAGRAM_REQUEST =
   /\b(buat(kan)?|bikin(kan)?|gambar(kan)?|susun(kan)?|draw|create|make|generate|design)\b[^.?!\n]{0,60}\b(diagram(nya)?|flow ?chart|design flow|desain flow|mind ?map|peta pikiran|bagan|erd|kerangka konseptual|conceptual framework|alur penelitian)\b/i;
 
-function lastArtifactMatch(
+function artifactObject(
   text: string,
-  pattern: RegExp,
-): RegExpMatchArray | null {
-  let last: RegExpMatchArray | null = null;
-  for (const match of text.matchAll(pattern)) last = match;
-  return last;
+): { text: string; indonesian: boolean } | null {
+  const verb =
+    /\b(buat(?:kan)?|bikin(?:kan)?|gambar(?:kan)?|create|make|generate)\b/i.exec(
+      text,
+    );
+  if (!verb) return null;
+  const tail = text.slice((verb.index ?? 0) + verb[0].length);
+  let end = tail.length;
+  for (let index = 0; index < tail.length; index += 1) {
+    const char = tail[index];
+    if (char === "\n") {
+      end = index;
+      break;
+    }
+    if (
+      (char === "." || char === "!" || char === "?") &&
+      (index + 1 === tail.length || /\s/.test(tail[index + 1]))
+    ) {
+      end = index;
+      break;
+    }
+  }
+  return {
+    text: tail.slice(0, end),
+    indonesian:
+      /^(buat|bikin|gambar)/i.test(verb[1]) ||
+      /\b(laporan|dokumen|halaman|tampilan|rencana|untuk|tentang)\b/i.test(
+        tail,
+      ),
+  };
 }
 
 function requestedArtifact(text: string): "document" | "design" | null {
-  const request =
-    /\b(?:buat(?:kan)?|bikin(?:kan)?|gambar(?:kan)?|create|make|generate)\b([^.!?\n]{0,100})/i.exec(
-      text,
-    )?.[1];
-  if (!request) return null;
+  const object = artifactObject(text);
+  if (!object) return null;
   // Hanya noun phrase pertama yang menentukan artefak. Kata setelah for/about/
-  // based on adalah konteks atau referensi, bukan deliverable.
-  const head = request.split(
-    /\b(?:for|about|of|using|with|based on|untuk|tentang|dari|berdasarkan|memakai)\b/i,
+  // based on/from/on adalah konteks atau referensi, bukan deliverable.
+  const head = object.text.split(
+    /\b(?:for|about|of|using|with|based on|from|on|untuk|tentang|dari|berdasarkan|memakai)\b/i,
   )[0];
-  const doc = lastArtifactMatch(
-    head,
-    /\b(?:dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|plan|rencana)\b/gi,
+  const docMatches = Array.from(
+    head.matchAll(
+      /\b(?:dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|plan|rencana)\b/gi,
+    ),
   );
-  const visual = lastArtifactMatch(
-    head,
-    /\b(?:ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual|prototype|prototipe|screen|layar|design|desain)\b/gi,
+  const visualMatches = Array.from(
+    head.matchAll(
+      /\b(?:ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|visual layout|layout|visual|prototype|prototipe|screen|layar|design|desain)\b/gi,
+    ),
   );
-  if (!doc && !visual) return null;
-  if (!visual) return "document";
-  if (!doc) return "design";
+  if (!docMatches.length && !visualMatches.length) return null;
+  if (!visualMatches.length) return "document";
+  if (!docMatches.length) return "design";
+  if (object.indonesian) {
+    // Bahasa Indonesia meletakkan noun utama sebelum modifier: "mockup halaman
+    // laporan" tetap mockup, sedangkan "laporan hasil desain" tetap laporan.
+    const firstDoc = docMatches[0].index ?? 0;
+    const firstVisual = visualMatches[0].index ?? 0;
+    return firstDoc < firstVisual ? "document" : "design";
+  }
   // Dalam noun phrase Inggris, artefak biasanya noun terakhir: "paper
   // prototype" adalah prototype, sedangkan "UI report" adalah report.
-  return (doc.index ?? 0) > (visual.index ?? 0) ? "document" : "design";
+  const lastDoc = docMatches[docMatches.length - 1].index ?? 0;
+  const lastVisual = visualMatches[visualMatches.length - 1].index ?? 0;
+  return lastDoc > lastVisual ? "document" : "design";
 }
 
 /**
