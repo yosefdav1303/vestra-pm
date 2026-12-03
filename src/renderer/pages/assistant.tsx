@@ -2703,9 +2703,15 @@ export function AssistantPage() {
           style={{ marginTop: 8, gap: 5 }}
           onSubmit={async (event) => {
             event.preventDefault();
-            if (await addAssistantMemory(memoryProject, memoryDraft)) {
-              setMemoryDraft("");
-              toast.success(t("Memory saved"));
+            try {
+              if (await addAssistantMemory(memoryProject, memoryDraft)) {
+                setMemoryDraft("");
+                toast.success(t("Memory saved"));
+              }
+            } catch (error) {
+              toast.error(
+                error instanceof Error ? error.message : String(error),
+              );
             }
           }}
         >
@@ -2727,7 +2733,13 @@ export function AssistantPage() {
               type="button"
               className="ib"
               aria-label={t("Remove memory")}
-              onClick={() => void removeAssistantMemory(memory.id)}
+              onClick={() =>
+                void removeAssistantMemory(memory.id).catch((error) =>
+                  toast.error(
+                    error instanceof Error ? error.message : String(error),
+                  ),
+                )
+              }
             >
               <Trash2 />
             </button>

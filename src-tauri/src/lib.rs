@@ -4589,7 +4589,7 @@ fn save_assistant_project_memory<R: Runtime>(
     app: AppHandle<R>,
     value: String,
 ) -> Result<(), String> {
-    if value.len() > 100_000 {
+    if value.len() > 200_000 {
         return Err("Assistant memory is too large".to_string());
     }
     let (_, connection) = open_workspace_database(&app)?;
