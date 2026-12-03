@@ -91,10 +91,12 @@ function caretVisualRows(textarea: HTMLTextAreaElement): {
   mirror.style.tabSize = computed.tabSize;
   mirror.style.whiteSpace = "pre-wrap";
   mirror.style.overflowWrap = "anywhere";
-  mirror.textContent = textarea.value.slice(0, textarea.selectionStart ?? 0);
+  const caret = textarea.selectionStart ?? 0;
+  mirror.textContent = textarea.value.slice(0, caret);
   const markerNode = document.createElement("span");
   markerNode.textContent = "\u200b";
   mirror.appendChild(markerNode);
+  mirror.appendChild(document.createTextNode(textarea.value.slice(caret)));
   document.body.appendChild(mirror);
   const row = Math.max(0, Math.floor(markerNode.offsetTop / lineHeight));
   mirror.remove();
