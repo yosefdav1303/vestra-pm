@@ -1363,11 +1363,13 @@ fn set_reasoning(
     let Some(value) = reasoning_value(reasoning, &values) else {
         return Ok(());
     };
-    client.request(
+    // Reasoning adalah optimasi best-effort: agen yang menolak option ini
+    // tetap boleh menjawab memakai defaultnya.
+    let _ = client.request(
         "session/set_config_option",
         json!({ "sessionId": id, "configId": config, "value": value }),
         Duration::from_secs(30),
-    )?;
+    );
     Ok(())
 }
 
