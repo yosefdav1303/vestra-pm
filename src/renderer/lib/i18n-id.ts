@@ -1642,4 +1642,6 @@ export const ID: Record<string, string> = {
   "No loose Canvas items need alignment.":
     "Tidak ada item Canvas lepas yang perlu dirapikan.",
   Permissions: "Izin",
+  "Hide context": "Sembunyikan konteks",
+  "Show context sent": "Lihat konteks terkirim",
 };

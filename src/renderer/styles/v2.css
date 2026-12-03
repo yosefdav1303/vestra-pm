@@ -5502,6 +5502,28 @@ html.win-frameless.win-max #root {
   background: color-mix(in srgb, var(--panel) 92%, transparent);
   font-size: 11px;
 }
+
+.asst-context-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  color: var(--tx2);
+}
+.asst-context-head svg {
+  width: 13px;
+  height: 13px;
+}
+.asst-context-head b {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 600;
+}
+.asst-context-head .ib {
+  width: 22px;
+  height: 22px;
+}
+
 .asst-context summary {
   display: flex;
   align-items: center;

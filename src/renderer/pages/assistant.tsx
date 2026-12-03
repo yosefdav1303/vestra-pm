@@ -213,6 +213,23 @@ function wantsCanvasTidy(value: string): boolean {
   );
 }
 
+function waitForRetry(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function withAutoRetry<T>(
+  operation: () => Promise<T>,
+  onRetry?: () => void,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    onRetry?.();
+    await waitForRetry(900);
+    return operation();
+  }
+}
+
 function messageTime(at?: number): string | null {
   if (!at) return null;
   return new Date(at).toLocaleTimeString(dateLocale(), {
@@ -776,6 +793,7 @@ export function AssistantPage() {
     text: string;
   } | null>(null);
   const [plan, setPlan] = useState<PlanStep[]>([]);
+  const [showContext, setShowContext] = useState(false);
   const [openDoc, setOpenDoc] = useState<number | null>(null);
   const [skillIndex, setSkillIndex] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -1328,15 +1346,22 @@ export function AssistantPage() {
       );
       if (choice) {
         try {
-          answer = await askConnection(
-            choice,
-            providerQuestion,
-            hits,
-            task,
-            webSources,
-            history,
-            streamAnswer,
-            imageAttachments,
+          answer = await withAutoRetry(
+            () =>
+              askConnection(
+                choice,
+                providerQuestion,
+                hits,
+                task,
+                webSources,
+                history,
+                streamAnswer,
+                imageAttachments,
+              ),
+            () => {
+              streamingText = "";
+              setStreamPreview({ chat: origin, text: "" });
+            },
           );
         } catch (error) {
           if (!customReady || !customProvider) throw error;
@@ -1344,30 +1369,34 @@ export function AssistantPage() {
             "Primary provider failed; answered by fallback provider {0}.",
             customProvider.name,
           );
-          answer = await callProvider(
-            customProvider,
-            apiKey,
-            providerQuestion,
-            hits,
-            task,
-            webSources,
-            history,
-            imageAttachments,
-            reasoning,
+          answer = await withAutoRetry(() =>
+            callProvider(
+              customProvider,
+              apiKey,
+              providerQuestion,
+              hits,
+              task,
+              webSources,
+              history,
+              imageAttachments,
+              reasoning,
+            ),
           );
         }
       } else if (customReady && customProvider) {
         try {
-          answer = await callProvider(
-            customProvider,
-            apiKey,
-            providerQuestion,
-            hits,
-            task,
-            webSources,
-            history,
-            imageAttachments,
-            reasoning,
+          answer = await withAutoRetry(() =>
+            callProvider(
+              customProvider,
+              apiKey,
+              providerQuestion,
+              hits,
+              task,
+              webSources,
+              history,
+              imageAttachments,
+              reasoning,
+            ),
           );
         } catch (error) {
           if (!hits.length) throw error;
@@ -2396,34 +2425,46 @@ export function AssistantPage() {
                 ))}
               </div>
             ) : null}
-            <details className="asst-context">
-              <summary>
-                <Eye />
-                {t("Context sent")}
-              </summary>
-              <div className="asst-context-grid">
-                <span>{t("Provider")}</span>
-                <b>{providerLabel}</b>
-                <span>{t("Reasoning")}</span>
-                <b>{choice ? t("Provider default") : reasoning}</b>
-                <span>{t("Scopes")}</span>
-                <b>
-                  {SCOPES.filter(([key]) => scope[key])
-                    .map(([, label]) => label)
-                    .join(", ") || t("None")}
-                </b>
-                <span>{t("Attachments")}</span>
-                <b>
-                  {attachments.length
-                    ? attachments.map((item) => item.name).join(", ")
-                    : t("None")}
-                </b>
-                <span>{t("Skill")}</span>
-                <b>{pendingSkill ? `/${pendingSkill.names[0]}` : t("None")}</b>
-                <span>{t("Project memory")}</span>
-                <b>{activeMemories.length}</b>
+            {showContext ? (
+              <div className="asst-context">
+                <div className="asst-context-head">
+                  <Eye />
+                  <b>{t("Context sent")}</b>
+                  <button
+                    type="button"
+                    className="ib"
+                    aria-label={t("Hide context")}
+                    onClick={() => setShowContext(false)}
+                  >
+                    <X />
+                  </button>
+                </div>
+                <div className="asst-context-grid">
+                  <span>{t("Provider")}</span>
+                  <b>{providerLabel}</b>
+                  <span>{t("Reasoning")}</span>
+                  <b>{choice ? t("Provider default") : reasoning}</b>
+                  <span>{t("Scopes")}</span>
+                  <b>
+                    {SCOPES.filter(([key]) => scope[key])
+                      .map(([, label]) => label)
+                      .join(", ") || t("None")}
+                  </b>
+                  <span>{t("Attachments")}</span>
+                  <b>
+                    {attachments.length
+                      ? attachments.map((item) => item.name).join(", ")
+                      : t("None")}
+                  </b>
+                  <span>{t("Skill")}</span>
+                  <b>
+                    {pendingSkill ? `/${pendingSkill.names[0]}` : t("None")}
+                  </b>
+                  <span>{t("Project memory")}</span>
+                  <b>{activeMemories.length}</b>
+                </div>
               </div>
-            </details>
+            ) : null}
             <textarea
               ref={input}
               value={question}
@@ -2496,6 +2537,16 @@ export function AssistantPage() {
                 onClick={() => fileInput.current?.click()}
               >
                 <Paperclip />
+              </button>
+              <button
+                type="button"
+                className="ib"
+                aria-label={t("Show context sent")}
+                title={t("Show context sent")}
+                aria-expanded={showContext}
+                onClick={() => setShowContext((current) => !current)}
+              >
+                <Eye />
               </button>
               <select
                 className="asst-reasoning"
