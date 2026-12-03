@@ -191,13 +191,14 @@ export function askConnection(
   history = "",
   onChunk?: AiChunkHandler,
   images: AiImage[] = [],
+  reasoning: ReasoningEffort = "off",
 ): Promise<string> {
   const { system, user } = task ?? chatTask(question, hits, web, history);
   const payload: AiAskImage[] = images.flatMap((image) => {
     const [, data = ""] = image.dataUrl.split(",", 2);
     return data ? [{ mimeType: image.mimeType, data }] : [];
   });
-  return aiAsk(choice, system, user, onChunk, payload);
+  return aiAsk(choice, system, user, onChunk, payload, reasoning);
 }
 
 /** Satu permintaan ke model: instruksi, isi, dan batas panjang jawaban. */

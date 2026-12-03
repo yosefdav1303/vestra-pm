@@ -94,6 +94,7 @@ import {
   type AiChoice,
   aiConnections,
   aiCustomKey,
+  aiPrewarm,
   aiUsageKey,
   choiceUsable,
   readAiChoice,
@@ -851,10 +852,22 @@ export function AssistantPage() {
   const choice = choiceUsable(stored, connections.data) ? stored : null;
   const ready = choice !== null || providerReady(provider.data ?? null, apiKey);
 
+  useEffect(() => {
+    if (choice?.via !== "subscription") return;
+    void aiPrewarm(choice, reasoning).catch(() => {});
+  }, [choice, reasoning]);
+
   const collectHits = async (
     value: string,
     webIntent = false,
   ): Promise<SearchHit[]> => {
+    if (
+      /^(hi|halo|hello|hey|yo|bro)(\s+(hi|halo|hello|hey|yo|bro))*[!.\s]*$/i.test(
+        value.trim(),
+      )
+    ) {
+      return [];
+    }
     const merged = new Map<string, SearchHit>();
     const push = (hits: SearchHit[]) => {
       for (const hit of hits) merged.set(`${hit.entityType}-${hit.id}`, hit);
@@ -1407,6 +1420,7 @@ export function AssistantPage() {
                 history,
                 streamAnswer,
                 imageAttachments,
+                reasoning,
               ),
             () => {
               streamingText = "";
@@ -1535,6 +1549,9 @@ export function AssistantPage() {
         ),
       });
     } finally {
+      if (choice?.via === "subscription") {
+        void aiPrewarm(choice, reasoning).catch(() => {});
+      }
       setBusy(false);
       requestAnimationFrame(() => {
         scroller.current?.scrollTo({
@@ -2556,12 +2573,6 @@ export function AssistantPage() {
                 className="asst-reasoning"
                 aria-label={t("Reasoning mode")}
                 value={reasoning}
-                disabled={Boolean(choice)}
-                title={
-                  choice
-                    ? t("Reasoning is only configurable for API key providers")
-                    : undefined
-                }
                 onChange={(event) =>
                   setReasoning(event.target.value as ReasoningEffort)
                 }

@@ -448,7 +448,6 @@ impl Drop for Installing {
     }
 }
 
-
 struct InstallFileLock(PathBuf);
 
 impl Drop for InstallFileLock {
@@ -1079,10 +1078,17 @@ impl Client {
 /// antar-prompt, sementara setiap jawaban tetap memakai sesi ACP baru supaya
 /// riwayat yang Vestra susun sendiri tidak dobel di memori agen. Ini memotong
 /// biaya spawn+initialize yang sebelumnya terjadi pada setiap pesan.
+struct PreparedSession {
+    id: String,
+    model: String,
+    reasoning: String,
+}
+
 struct PooledAskClient {
     client: Client,
     cwd: PathBuf,
     broken: bool,
+    prepared: Option<PreparedSession>,
 }
 
 static ASK_CLIENTS: LazyLock<Mutex<HashMap<String, Arc<Mutex<PooledAskClient>>>>> =
@@ -1269,39 +1275,217 @@ pub struct AiImageInput {
     pub data: String,
 }
 
+fn pooled_ask_client(
+    root: &Path,
+    provider: &str,
+) -> Result<(String, Arc<Mutex<PooledAskClient>>), String> {
+    let key = format!("{}:{}", root.display(), provider);
+    let mut pool = ASK_CLIENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !pool.contains_key(&key) {
+        let (client, cwd) = open_persistent(root, provider)?;
+        pool.insert(
+            key.clone(),
+            Arc::new(Mutex::new(PooledAskClient {
+                client,
+                cwd,
+                broken: false,
+                prepared: None,
+            })),
+        );
+    }
+    pool.get(&key)
+        .cloned()
+        .map(|client| (key, client))
+        .ok_or_else(|| "The AI agent could not be started".to_string())
+}
+
+fn close_session(client: &mut Client, id: &str) {
+    if client.close_capable {
+        let _ = client.request(
+            "session/close",
+            json!({ "sessionId": id }),
+            Duration::from_secs(5),
+        );
+    }
+}
+
+fn config_values(option: &Value) -> Vec<String> {
+    option["options"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item["value"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Opsi effort/thinking yang diiklankan agen, mengikuti kategori ACP Troupe.
+fn thought_option(session: &Value) -> Option<(String, Vec<String>)> {
+    session["configOptions"]
+        .as_array()?
+        .iter()
+        .find_map(|option| {
+            let id = option["id"].as_str()?;
+            let thought = option["category"].as_str() == Some("thought_level")
+                || matches!(id, "effort" | "thinking" | "thought_level");
+            thought.then(|| (id.to_string(), config_values(option)))
+        })
+}
+
+fn reasoning_value<'a>(reasoning: &str, values: &'a [String]) -> Option<&'a str> {
+    let preferences: &[&str] = match reasoning {
+        "high" => &["high", "xhigh", "max", "medium", "default"],
+        "medium" => &["medium", "default", "low"],
+        "low" => &["low", "minimal", "min", "default"],
+        _ => &["off", "none", "minimal", "min", "low", "default"],
+    };
+    preferences.iter().find_map(|wanted| {
+        values
+            .iter()
+            .find(|value| value.eq_ignore_ascii_case(wanted))
+            .map(String::as_str)
+    })
+}
+
+fn merge_config_options(session: &mut Value, response: &Value) {
+    if response.is_array() {
+        session["configOptions"] = response.clone();
+    } else if response["configOptions"].is_array() {
+        session["configOptions"] = response["configOptions"].clone();
+    }
+}
+
+fn set_reasoning(
+    client: &mut Client,
+    session: &Value,
+    id: &str,
+    reasoning: &str,
+) -> Result<(), String> {
+    let Some((config, values)) = thought_option(session) else {
+        return Ok(());
+    };
+    let Some(value) = reasoning_value(reasoning, &values) else {
+        return Ok(());
+    };
+    // Reasoning adalah optimasi best-effort: agen yang menolak option ini
+    // tetap boleh menjawab memakai defaultnya.
+    let _ = client.request(
+        "session/set_config_option",
+        json!({ "sessionId": id, "configId": config, "value": value }),
+        Duration::from_secs(30),
+    );
+    Ok(())
+}
+
+/// Siapkan sesi sekali pakai lengkap dengan mode aman dan model pilihan.
+/// Dengan menyimpan satu sesi hangat seperti warm pool Troupe, prompt berikutnya
+/// tidak menunggu session/new + konfigurasi di jalur klik pengguna.
+fn prepare_session(
+    client: &mut Client,
+    cwd: &Path,
+    model: &str,
+    reasoning: &str,
+) -> Result<PreparedSession, String> {
+    let mut session = client.new_session(cwd)?;
+    let id = session["sessionId"]
+        .as_str()
+        .ok_or("The AI agent did not open a session")?
+        .to_string();
+    let (models, current, switch) = session_models(&session);
+    if let Some(mode) = strict_mode(&session) {
+        client.request(
+            "session/set_mode",
+            json!({ "sessionId": id, "modeId": mode }),
+            Duration::from_secs(30),
+        )?;
+    }
+    if !model.is_empty() && model != current && models.iter().any(|item| item.id == model) {
+        let wait = Duration::from_secs(30);
+        match switch {
+            ModelSwitch::SetModel => {
+                let response = client.request(
+                    "session/set_model",
+                    json!({ "sessionId": id, "modelId": model }),
+                    wait,
+                )?;
+                merge_config_options(&mut session, &response);
+            }
+            ModelSwitch::ConfigOption(option) => {
+                let response = client.request(
+                    "session/set_config_option",
+                    json!({ "sessionId": id, "configId": option, "value": model }),
+                    wait,
+                )?;
+                merge_config_options(&mut session, &response);
+            }
+            ModelSwitch::None => {}
+        }
+    }
+    set_reasoning(client, &session, &id, reasoning)?;
+    Ok(PreparedSession {
+        id,
+        model: model.to_string(),
+        reasoning: reasoning.to_string(),
+    })
+}
+
+/// Hangatkan proses dan satu sesi ACP saat pengguna memilih/membuka provider.
+/// Dipanggil fire-and-forget dari renderer; kegagalan cukup dikembalikan agar
+/// prompt nyata tetap bisa menyiapkan sesi sendiri.
+pub fn prewarm(root: &Path, provider: &str, model: &str, reasoning: &str) -> Result<(), String> {
+    let (key, pooled) = pooled_ask_client(root, provider)?;
+    let mut pooled = pooled
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if pooled.broken {
+        return Err("The AI agent needs to be restarted".to_string());
+    }
+    if pooled
+        .prepared
+        .as_ref()
+        .is_some_and(|session| session.model == model && session.reasoning == reasoning)
+    {
+        return Ok(());
+    }
+    if let Some(old) = pooled.prepared.take() {
+        close_session(&mut pooled.client, &old.id);
+    }
+    let cwd = pooled.cwd.clone();
+    match prepare_session(&mut pooled.client, &cwd, model, reasoning) {
+        Ok(session) => {
+            pooled.prepared = Some(session);
+            Ok(())
+        }
+        Err(error) => {
+            pooled.broken = true;
+            drop(pooled);
+            ASK_CLIENTS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&key);
+            Err(error)
+        }
+    }
+}
+
 pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiAnswer, String> {
-    ask_stream(root, provider, model, prompt, &[], None)
+    ask_stream(root, provider, model, "off", prompt, &[], None)
 }
 
 pub fn ask_stream(
     root: &Path,
     provider: &str,
     model: &str,
+    reasoning: &str,
     prompt: &str,
     images: &[AiImageInput],
     on_chunk: Option<Box<dyn Fn(&str) + Send>>,
 ) -> Result<AiAnswer, String> {
-    let key = format!("{}:{}", root.display(), provider);
-    let pooled = {
-        let mut pool = ASK_CLIENTS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !pool.contains_key(&key) {
-            let (client, cwd) = open_persistent(root, provider)?;
-            pool.insert(
-                key.clone(),
-                Arc::new(Mutex::new(PooledAskClient {
-                    client,
-                    cwd,
-                    broken: false,
-                })),
-            );
-        }
-        pool.get(&key).cloned()
-    };
-    let Some(pooled) = pooled else {
-        return Err("The AI agent could not be started".to_string());
-    };
+    let (key, pooled) = pooled_ask_client(root, provider)?;
     let mut pooled = pooled
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1309,48 +1493,25 @@ pub fn ask_stream(
         return Err("The AI agent needs to be restarted".to_string());
     }
     let cwd = pooled.cwd.clone();
+    let prepared_session = match pooled.prepared.take() {
+        Some(session) if session.model == model && session.reasoning == reasoning => Some(session),
+        Some(session) => {
+            close_session(&mut pooled.client, &session.id);
+            None
+        }
+        None => None,
+    };
     let client = &mut pooled.client;
     client.stream = on_chunk;
     let result = (|| {
         if client.no_subscription() {
             return Err(SIGN_IN_FIRST.to_string());
         }
-        let session = client.new_session(&cwd)?;
-        let id = session["sessionId"]
-            .as_str()
-            .ok_or("The AI agent did not open a session")?
-            .to_string();
+        let id = match prepared_session {
+            Some(session) => session.id,
+            None => prepare_session(client, &cwd, model, reasoning)?.id,
+        };
         client.active_session = Some(id.clone());
-        let (models, current, switch) = session_models(&session);
-        // Mode paling ketat yang ditawarkan agen (Codex: hanya-baca, Claude:
-        // tanya dulu); setiap izin yang diminta lalu ditolak.
-        if let Some(mode) = strict_mode(&session) {
-            client.request(
-                "session/set_mode",
-                json!({ "sessionId": id, "modeId": mode }),
-                Duration::from_secs(30),
-            )?;
-        }
-        if !model.is_empty() && model != current && models.iter().any(|item| item.id == model) {
-            let wait = Duration::from_secs(30);
-            match switch {
-                ModelSwitch::SetModel => {
-                    client.request(
-                        "session/set_model",
-                        json!({ "sessionId": id, "modelId": model }),
-                        wait,
-                    )?;
-                }
-                ModelSwitch::ConfigOption(option) => {
-                    client.request(
-                        "session/set_config_option",
-                        json!({ "sessionId": id, "configId": option, "value": model }),
-                        wait,
-                    )?;
-                }
-                ModelSwitch::None => {}
-            }
-        }
         client.answer.clear();
         client.used = None;
         client.size = None;
@@ -1383,13 +1544,7 @@ pub fn ask_stream(
         };
         // Sesi Vestra sekali pakai: riwayat dikirim eksplisit pada prompt
         // berikutnya, jadi sesi ACP ini tidak perlu disimpan agent.
-        if client.close_capable {
-            let _ = client.request(
-                "session/close",
-                json!({ "sessionId": id }),
-                Duration::from_secs(5),
-            );
-        }
+        close_session(client, &id);
         Ok(output)
     })();
     client.stream = None;
