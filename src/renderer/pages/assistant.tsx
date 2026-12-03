@@ -162,6 +162,8 @@ type Message = {
   attachments?: AssistantAttachment[];
   /** Lampiran yang sedang dibuka sebagai dokumen di panel kanan. */
   docAttachmentId?: string;
+  /** Prompt user yang menghasilkan jawaban ini. */
+  promptId?: number;
   /** Prompt yang dikirim saat jawaban lain masih berjalan. */
   queued?: boolean;
   /** Epoch ms saat pesan dibuat; chat lama mungkin belum memilikinya. */
@@ -1012,6 +1014,29 @@ export function AssistantPage() {
     navigate("/canvas");
   };
 
+  const patchStoredChat = (
+    id: number,
+    patch: (chat: Chat) => Chat,
+  ): boolean => {
+    const active = readChats();
+    if (active.some((chat) => chat.id === id)) {
+      const next = active.map((chat) => (chat.id === id ? patch(chat) : chat));
+      writeChats(next);
+      setChats(next);
+      return true;
+    }
+    const archived = readArchivedChats();
+    if (archived.some((chat) => chat.id === id)) {
+      const next = archived.map((chat) =>
+        chat.id === id ? patch(chat) : chat,
+      );
+      writeArchivedChats(next);
+      setArchivedChats(next);
+      return true;
+    }
+    return false;
+  };
+
   const ask = async (
     value: string,
     baseMessages?: Message[],
@@ -1055,9 +1080,12 @@ export function AssistantPage() {
     const storedMessages =
       targetChat === chatIdRef.current
         ? messagesRef.current
-        : (readChats().find((chat) => chat.id === targetChat)?.messages ?? []);
+        : ((
+            readChats().find((chat) => chat.id === targetChat) ??
+            readArchivedChats().find((chat) => chat.id === targetChat)
+          )?.messages ?? []);
     const historyMessages = (baseMessages ?? storedMessages).filter(
-      (message) => message.id !== queued?.messageId,
+      (message) => message.id !== queued?.messageId && !message.queued,
     );
     const history = buildChatHistory(
       historyMessages.map((message) => ({
@@ -1069,14 +1097,17 @@ export function AssistantPage() {
             : message.text,
       })),
     );
+    let promptMessageId = queued?.messageId;
     if (!queued) {
+      const messageId = nextMessageId.current++;
+      promptMessageId = messageId;
       setSeed("");
       setQuestion("");
       if (!reuseAttachments) setAttachments([]);
       setMessages((current) => [
         ...current,
         {
-          id: nextMessageId.current++,
+          id: messageId,
           role: "user",
           text: sentText,
           attachments: sentAttachments,
@@ -1091,13 +1122,10 @@ export function AssistantPage() {
             : message,
         );
       if (targetChat === chatIdRef.current) setMessages(clearQueued);
-      const nextChats = readChats().map((chat) =>
-        chat.id === targetChat
-          ? { ...chat, messages: clearQueued(chat.messages) }
-          : chat,
-      );
-      writeChats(nextChats);
-      setChats(nextChats);
+      patchStoredChat(targetChat, (chat) => ({
+        ...chat,
+        messages: clearQueued(chat.messages),
+      }));
     }
     scrollChatBottom("auto");
     busyRef.current = true;
@@ -1144,6 +1172,7 @@ export function AssistantPage() {
     let streamingText = "";
     let streamingFlush: number | null = null;
     const deliver = (reply: Omit<Message, "id">): number | null => {
+      const response = { ...reply, promptId: promptMessageId };
       if (streamingFlush !== null) {
         window.clearTimeout(streamingFlush);
         streamingFlush = null;
@@ -1154,29 +1183,23 @@ export function AssistantPage() {
         const id = nextMessageId.current++;
         setMessages((current) => [
           ...current,
-          { ...reply, id, at: reply.at ?? Date.now() },
+          { ...response, id, at: reply.at ?? Date.now() },
         ]);
         return id;
       }
       // Baca dari penyimpanan, bukan dari state: halaman ini bisa sudah
       // ditutup, dan state lamanya tidak boleh menimpa riwayat yang lebih baru.
-      const next = readChats().map((chat) =>
-        chat.id === origin
-          ? {
-              ...chat,
-              messages: [
-                ...chat.messages,
-                {
-                  ...reply,
-                  id: Math.max(0, ...chat.messages.map((m) => m.id)) + 1,
-                  at: reply.at ?? Date.now(),
-                },
-              ],
-            }
-          : chat,
-      );
-      writeChats(next);
-      setChats(next);
+      patchStoredChat(origin, (chat) => ({
+        ...chat,
+        messages: [
+          ...chat.messages,
+          {
+            ...response,
+            id: Math.max(0, ...chat.messages.map((m) => m.id)) + 1,
+            at: reply.at ?? Date.now(),
+          },
+        ],
+      }));
       // Halaman Assistant yang dibuka ulang memuat riwayat terbaru.
       window.dispatchEvent(new Event(CHATS_EVENT));
       return null;
@@ -1703,7 +1726,18 @@ export function AssistantPage() {
   const retry = (message: Message) => {
     const list = messagesRef.current;
     const index = list.findIndex((item) => item.id === message.id);
-    const prompt = list[index - 1];
+    let promptIndex = message.promptId
+      ? list.findIndex((item) => item.id === message.promptId)
+      : -1;
+    if (promptIndex < 0) {
+      for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+        if (list[cursor].role === "user") {
+          promptIndex = cursor;
+          break;
+        }
+      }
+    }
+    const prompt = list[promptIndex];
     if (prompt?.role !== "user") return;
     if (
       list
@@ -1721,7 +1755,7 @@ export function AssistantPage() {
       );
       return;
     }
-    const next = list.slice(0, index - 1);
+    const next = list.slice(0, promptIndex);
     setMessages(next);
     void ask(prompt.text, next, prompt.attachments ?? []);
   };
