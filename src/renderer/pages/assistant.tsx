@@ -217,6 +217,13 @@ function waitForRetry(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+function shouldAutoRetry(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return !/output limit|HTTP 4(?:00|01|03|04|13|22)|unauthorized|forbidden|invalid api|unsupported provider|must use http/i.test(
+    message,
+  );
+}
+
 async function withAutoRetry<T>(
   operation: () => Promise<T>,
   onRetry?: () => void,
@@ -224,6 +231,7 @@ async function withAutoRetry<T>(
   try {
     return await operation();
   } catch (error) {
+    if (!shouldAutoRetry(error)) throw error;
     onRetry?.();
     await waitForRetry(900);
     return operation();
