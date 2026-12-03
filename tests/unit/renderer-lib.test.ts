@@ -200,7 +200,7 @@ describe("assistant grounding", () => {
     >;
     const init = calls[0][1];
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-    expect(body.max_completion_tokens).toBe(4224);
+    expect(body.max_completion_tokens).toBe(5248);
     expect(body.max_tokens).toBeUndefined();
     expect(body.reasoning_effort).toBe("low");
     expect(body.thinking).toEqual({ type: "disabled" });
@@ -210,7 +210,7 @@ describe("assistant grounding", () => {
       string,
       unknown
     >;
-    expect(nativeBody.max_tokens).toBe(4224);
+    expect(nativeBody.max_tokens).toBe(5248);
     expect(nativeBody.max_completion_tokens).toBeUndefined();
     expect(nativeBody.reasoning_effort).toBe("low");
     expect(nativeBody.thinking).toEqual({ type: "disabled" });

@@ -128,25 +128,56 @@ function imagePayload(image: AiImage): { mimeType: string; data: string } {
   return { mimeType: image.mimeType || "image/png", data };
 }
 
-/** Riwayat pendek untuk model: cukup menjawab lanjutan seperti "buat diagramnya". */
+/** Potong teks panjang dengan menjaga awal dan akhir. Bagian tengah diberi
+ * penanda agar model tahu ada kompresi, bukan dokumen yang memang selesai. */
+export function fitTextBudget(text: string, maxChars: number): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  const head = Math.floor(maxChars * 0.58);
+  const tail = Math.floor(maxChars * 0.28);
+  const omitted = clean.length - head - tail;
+  return `${clean.slice(0, head)}\n\n[... ${omitted} characters compressed ...]\n\n${clean.slice(-tail)}`;
+}
+
+const HISTORY_BUDGET = 4_000;
+const WORKSPACE_CONTEXT_BUDGET = 6_000;
+const WEB_CONTEXT_BUDGET = 3_000;
+
+/** Riwayat pendek ala handoff Troupe: intent user pertama dipertahankan,
+ * lalu hanya turn terbaru yang masuk budget. Bukan replay transcript penuh. */
 export function buildChatHistory(turns: ChatTurn[]): string {
-  const recent = turns.slice(-8).filter((turn) => turn.text.trim());
-  if (!recent.length) return "";
-  const lines = recent.map((turn) => {
-    const text = turn.text.replace(/\s+/g, " ").trim().slice(0, 1400);
-    return `${turn.role === "user" ? "User" : "Assistant"}: ${text}`;
-  });
-  return `Recent conversation (use it to resolve follow-up references):\n${lines.join("\n")}`;
+  const clean = turns.filter((turn) => turn.text.trim());
+  if (!clean.length) return "";
+  const firstUser = clean.find((turn) => turn.role === "user");
+  const recent = clean.slice(-6);
+  const rows: string[] = [];
+  if (firstUser && !recent.includes(firstUser)) {
+    rows.push(
+      `Original user intent: ${firstUser.text.replace(/\s+/g, " ").trim().slice(0, 500)}`,
+    );
+    rows.push("[... older turns compressed ...]");
+  }
+  rows.push(
+    ...recent.map((turn) => {
+      const text = turn.text.replace(/\s+/g, " ").trim().slice(0, 900);
+      return `${turn.role === "user" ? "User" : "Assistant"}: ${text}`;
+    }),
+  );
+  return fitTextBudget(
+    `Recent conversation (use it to resolve follow-up references):\n${rows.join("\n")}`,
+    HISTORY_BUDGET,
+  );
 }
 
 export function buildContext(hits: SearchHit[]): string {
   if (!hits.length) return "No matching local source was found.";
-  return hits
+  const text = hits
     .map(
       (hit) =>
-        `[${hit.entityType}] ${hit.title}\n${hit.snippet || "No snippet available."}`,
+        `[${hit.entityType}] ${hit.title}\n${fitTextBudget(hit.snippet || "No snippet available.", 1200)}`,
     )
     .join("\n\n");
+  return fitTextBudget(text, WORKSPACE_CONTEXT_BUDGET);
 }
 
 /** Bertanya lewat sambungan AI (langganan atau API key di backend). */
@@ -212,7 +243,7 @@ function chatTask(
   return {
     system: SYSTEM_PROMPT,
     user: `${evidence.length ? `${evidence.join("\n\n")}\n\n` : ""}Question: ${question}`,
-    maxTokens: 700,
+    maxTokens: 1600,
   };
 }
 
@@ -227,13 +258,16 @@ export function wantsWebSearch(question: string): boolean {
 }
 
 export function buildWebContext(results: WebResult[]): string {
-  return results
-    .slice(0, 5)
-    .map(
-      (result, index) =>
-        `[${index + 1}] ${result.title}\n${result.snippet || "No snippet available."}\n${result.url}`,
-    )
-    .join("\n\n");
+  return fitTextBudget(
+    results
+      .slice(0, 5)
+      .map(
+        (result, index) =>
+          `[${index + 1}] ${result.title}\n${result.snippet || "No snippet available."}\n${result.url}`,
+      )
+      .join("\n\n"),
+    WEB_CONTEXT_BUDGET,
+  );
 }
 
 export function safeWebText(text: string): string {
@@ -379,12 +413,13 @@ export async function callProvider(
       // Sumo/Laras Router mengaktifkan reasoning DeepSeek secara default.
       // Reasoning dihitung sebagai output, jadi cadangan token mengikuti mode
       // yang dipilih user; mode off mematikan thinking bila upstream mendukung.
-      const allowance =
+      const baseAllowance =
         reasoning === "high"
           ? REASONING_TOKEN_ALLOWANCE * 4
           : reasoning === "medium"
             ? REASONING_TOKEN_ALLOWANCE * 2
             : REASONING_TOKEN_ALLOWANCE;
+      const allowance = task?.jsonResponse ? baseAllowance * 2 : baseAllowance;
       if (isReasoningRouter(provider)) {
         body.max_completion_tokens = maxTokens + allowance;
       } else {
@@ -435,9 +470,33 @@ export async function callProvider(
   }
   if (!answer) throw new Error(t("Provider returned no text."));
   if (provider.kind === "openai" && openAiFinishReason(data) === "length") {
-    throw new Error(
-      t("Provider reached the output limit before finishing the answer."),
-    );
+    if (!task?.jsonResponse) {
+      const messages = Array.isArray(body.messages) ? body.messages : [];
+      const continuation = {
+        ...body,
+        messages: [
+          ...messages,
+          { role: "assistant", content: answer },
+          {
+            role: "user",
+            content:
+              "Continue the answer exactly where it stopped. Do not repeat earlier text.",
+          },
+        ],
+      };
+      const continuedResponse = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(continuation),
+      });
+      const continuedData = await continuedResponse.json().catch(() => ({}));
+      if (continuedResponse.ok) {
+        const more = providerText(continuedData, provider.kind);
+        if (more) answer = `${answer}${more}`;
+        if (openAiFinishReason(continuedData) !== "length") return answer;
+      }
+    }
+    return `${answer}\n\n${t("Answer reached the provider output limit. Ask “continue” for the rest.")}`;
   }
   return answer;
 }
