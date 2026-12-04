@@ -438,7 +438,7 @@ export function CalendarPage() {
   return (
     <div className="cal">
       {tasks.isError ? (
-        <div className="card pad" style={{ margin: 12 }}>
+        <div className="card pad" style={{ margin: 12, gridColumn: "1 / -1" }}>
           <b>{t("Data could not be loaded")}</b>
           <p className="note">{t("Try loading this page again.")}</p>
           <button
@@ -451,7 +451,7 @@ export function CalendarPage() {
         </div>
       ) : null}
       {tasks.isLoading ? (
-        <div className="card pad mut" style={{ margin: 12 }}>
+        <div className="card pad mut" style={{ margin: 12, gridColumn: "1 / -1" }}>
           {t("Loading data…")}
         </div>
       ) : null}
