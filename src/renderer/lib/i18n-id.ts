@@ -1655,7 +1655,6 @@ export const ID: Record<string, string> = {
   "Expand chat": "Perlebar chat",
   "Narrow chat": "Tampilkan panel chat",
   "Open task": "Buka task",
-  "Delete task": "Hapus task",
   "Answer reached the provider output limit. Ask “continue” for the rest.":
     "Jawaban mencapai batas output provider. Minta “lanjutkan” untuk sisa jawaban.",
   "Supported documents are PDF, DOCX, Excel (.xlsx), Markdown, text, CSV, JSON, HTML, and XML.":
