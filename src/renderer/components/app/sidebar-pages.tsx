@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useMenuKeys } from "@/renderer/hooks/use-menu-keys";
 import {
   useArchiveNote,
   useDeleteNote,
@@ -104,6 +105,18 @@ export function SidebarPages() {
     ? active.find((note) => note.id === menu.id)
     : undefined;
 
+  const menuKeysRef = useMenuKeys<HTMLDivElement>(!!menu);
+  const openMenuKeys = (event: React.KeyboardEvent, id: number) => {
+    if ((event.key !== "F10" || !event.shiftKey) && event.key !== "ContextMenu")
+      return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    setMenu({
+      id,
+      x: Math.min(rect.left, window.innerWidth - 200),
+      y: Math.min(rect.bottom, window.innerHeight - 212),
+    });
+  };
   const openMenu = (event: React.MouseEvent, id: number) => {
     event.preventDefault();
     setMenu({
@@ -141,6 +154,7 @@ export function SidebarPages() {
               type="button"
               onClick={() => navigate(`/notes?note=${note.id}`)}
               onContextMenu={(event) => openMenu(event, note.id)}
+              onKeyDown={(event) => openMenuKeys(event, note.id)}
               className={cn("ni", note.id === currentId && "on")}
             >
               <Star />
@@ -208,6 +222,7 @@ export function SidebarPages() {
                   type="button"
                   className="pg-open"
                   onContextMenu={(event) => openMenu(event, note.id)}
+                  onKeyDown={(event) => openMenuKeys(event, note.id)}
                   onClick={() => navigate(`/notes?note=${note.id}`)}
                 >
                   <FileText />
@@ -249,6 +264,7 @@ export function SidebarPages() {
         <div
           className="pop ctx"
           role="menu"
+          ref={menuKeysRef}
           style={{ left: menu.x, top: menu.y }}
         >
           <button

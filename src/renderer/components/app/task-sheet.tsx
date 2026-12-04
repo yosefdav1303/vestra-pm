@@ -368,6 +368,9 @@ export function TaskSheet({
       <div className="absolute inset-0" onClick={onClose} />
       <aside
         ref={asideRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("Task details")}
         className="relative flex max-h-full flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
         style={{ width: "min(1080px, 100%)" }}
       >
