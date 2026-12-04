@@ -561,6 +561,11 @@ fn task_yang_dihapus_masuk_sampah_dan_retensi_tiga_hari_membersihkannya() {
     harness.err("purge_task", json!({ "taskId": id }));
     harness.ok("delete_task", json!({ "taskId": id }));
     assert!(harness
+        .ok("search_workspace", json!({ "query": "Task salah" }))
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(harness
         .ok("list_tasks", json!({}))
         .as_array()
         .unwrap()
@@ -578,6 +583,21 @@ fn task_yang_dihapus_masuk_sampah_dan_retensi_tiga_hari_membersihkannya() {
     assert_eq!(restored["status"], "todo");
     assert!(restored["deleted_at"].is_null());
     harness.ok("delete_task", json!({ "taskId": id }));
+
+    let done_task = harness.ok(
+        "create_task",
+        json!({ "title": "Task selesai", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
+    );
+    let done_id = done_task["id"].as_i64().unwrap();
+    let done = harness.ok(
+        "set_task_status",
+        json!({ "taskId": done_id, "nextStatus": "done" }),
+    );
+    let completed_at = done["completed_at"].as_i64().unwrap();
+    harness.ok("delete_task", json!({ "taskId": done_id }));
+    let restored_done = harness.ok("restore_task", json!({ "taskId": done_id }));
+    assert_eq!(restored_done["status"], "done");
+    assert_eq!(restored_done["completed_at"], completed_at);
 
     let connection = open_database(&database_path(&harness.root)).expect("database test");
     connection

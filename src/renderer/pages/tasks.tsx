@@ -19,6 +19,7 @@ import {
   Save,
   Settings2,
   Table2,
+  Trash2,
   Type,
   User,
   Zap,
@@ -36,6 +37,7 @@ import { useSprints } from "@/renderer/hooks/use-sprints";
 import {
   useArchiveTask,
   useCreateTask,
+  useDeleteTask,
   useSetTaskSprint,
   useSetTaskStatus,
   useTasks,
@@ -169,6 +171,7 @@ export function TasksPage() {
   const setStatus = useSetTaskStatus();
   const setSprint = useSetTaskSprint();
   const archive = useArchiveTask();
+  const deleteTask = useDeleteTask();
   const createTask = useCreateTask();
   const queryClient = useQueryClient();
 
@@ -1126,7 +1129,7 @@ export function TasksPage() {
           <button
             type="button"
             role="menuitem"
-            className="mi ctx-danger"
+            className="mi"
             onClick={() => {
               if (openId === menuTask.id) setOpenId(null);
               archive.mutate(menuTask.id);
@@ -1135,6 +1138,19 @@ export function TasksPage() {
           >
             <Archive />
             {t("Archive task")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="mi ctx-danger"
+            onClick={() => {
+              if (openId === menuTask.id) setOpenId(null);
+              deleteTask.mutate(menuTask.id);
+              setTaskMenu(null);
+            }}
+          >
+            <Trash2 />
+            {t("Move to trash")}
           </button>
         </div>
       ) : null}
