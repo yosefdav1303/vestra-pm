@@ -561,6 +561,11 @@ fn task_yang_dihapus_masuk_sampah_dan_retensi_tiga_hari_membersihkannya() {
     harness.err("purge_task", json!({ "taskId": id }));
     harness.ok("delete_task", json!({ "taskId": id }));
     assert!(harness
+        .ok("search_workspace", json!({ "query": "Task salah" }))
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(harness
         .ok("list_tasks", json!({}))
         .as_array()
         .unwrap()
