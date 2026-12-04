@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { t } from "@/renderer/lib/i18n";
-import type { TaskStatus } from "@/renderer/lib/ipc/schemas";
+import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import {
   addTaskComment,
   archiveTask,
@@ -91,13 +91,33 @@ export function useSetTaskStatus() {
   return useMutation({
     mutationFn: ({ id, nextStatus }: { id: number; nextStatus: TaskStatus }) =>
       setTaskStatus(id, nextStatus),
+    onMutate: async ({ id, nextStatus }) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.tasks });
+      const previous = queryClient.getQueryData<Task[]>(queryKeys.tasks);
+      const completedAt =
+        nextStatus === "done" ? Math.floor(Date.now() / 1000) : null;
+      queryClient.setQueryData<Task[]>(queryKeys.tasks, (current) =>
+        current?.map((task) =>
+          task.id === id ? { ...task, status: nextStatus, completedAt } : task,
+        ),
+      );
+      return { previous };
+    },
     onSuccess: (task) => {
+      queryClient.setQueryData<Task[]>(queryKeys.tasks, (current) =>
+        current?.map((item) => (item.id === task.id ? task : item)),
+      );
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       queryClient.invalidateQueries({
         queryKey: queryKeys.taskComments(task.id),
       });
     },
-    onError: (error) => toast.error(error.message),
+    onError: (error, _input, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(queryKeys.tasks, context.previous);
+      }
+      toast.error(error.message);
+    },
   });
 }
 

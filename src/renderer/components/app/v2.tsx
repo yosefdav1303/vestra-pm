@@ -28,7 +28,7 @@ export function PriorityChip({ priority }: { priority: string }) {
   );
 }
 
-/** Kotak centang mockup (`.cb`). Task blocked tidak bisa dicentang. */
+/** Kotak centang mockup (`.cb`). */
 export function Cb({
   task,
   onToggle,
@@ -44,12 +44,7 @@ export function Cb({
       aria-label={
         done ? t("Reopen: {0}", task.title) : t("Mark done: {0}", task.title)
       }
-      title={
-        task.status === "blocked"
-          ? t("Task is blocked. Unblock it first")
-          : undefined
-      }
-      disabled={!onToggle || task.status === "blocked"}
+      disabled={!onToggle}
       onClick={(event) => {
         event.stopPropagation();
         onToggle?.();

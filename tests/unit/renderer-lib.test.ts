@@ -22,6 +22,7 @@ import {
   webResultSchema,
 } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
+import { ALLOWED_STATUS } from "@/renderer/lib/task-utils";
 
 const hit = (overrides: Partial<SearchHit> = {}): SearchHit => ({
   entityType: "note",
@@ -63,6 +64,12 @@ describe("format", () => {
     expect(fileKind("foto.PNG")).toBe("image");
     expect(fileKind("dokumen", "application/pdf")).toBe("pdf");
     expect(fileKind("arsip.zip")).toBe("other");
+  });
+});
+
+describe("task status flow", () => {
+  it("mengizinkan task blocked diselesaikan langsung", () => {
+    expect(ALLOWED_STATUS.blocked).toContain("done");
   });
 });
 

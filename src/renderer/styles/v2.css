@@ -1194,8 +1194,17 @@ html .stage {
     cursor: default;
   }
   button.cb {
-    cursor: default;
+    cursor: pointer;
     padding: 0;
+    position: relative;
+  }
+  button.cb::before {
+    content: "";
+    position: absolute;
+    inset: -7px;
+  }
+  button.cb:disabled {
+    cursor: not-allowed;
   }
   button.cb:not(:disabled):hover {
     border-color: var(--ok);
