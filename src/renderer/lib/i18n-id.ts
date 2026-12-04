@@ -40,7 +40,7 @@ export const ID: Record<string, string> = {
   Commands: "Perintah",
   "Create task{0}": "Buat task{0}",
   "New page": "Halaman baru",
-  "Ask Assistant{0}": "Tanya Assistant{0}",
+  "Ask Assistant about \"{0}\"": "Tanya Assistant tentang \"{0}\"",
   Open: "Buka",
   "Open {0}": "Buka {0}",
   Close: "Tutup",
