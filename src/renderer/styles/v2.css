@@ -2789,6 +2789,15 @@ html .stage {
       display: none;
     }
   }
+  /* Jendela sempit: panel konteks kanan minggir dulu supaya thread masih terbaca di lebar minimum 960px. */
+  @media (max-width: 1100px) {
+    .asst:not(.with-doc):not(.wide) {
+      grid-template-columns: 220px minmax(0, 1fr);
+    }
+    .asst:not(.with-doc):not(.wide) .asst-side {
+      display: none;
+    }
+  }
   .asst-skills {
     display: flex;
     flex-direction: column;

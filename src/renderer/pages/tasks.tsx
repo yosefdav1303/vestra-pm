@@ -563,7 +563,10 @@ export function TasksPage() {
           ) : null}
         </form>
 
-        <div className="row" style={{ marginTop: 10 }}>
+        <div
+          className="row"
+          style={{ marginTop: 10, flexWrap: "wrap", rowGap: 6 }}
+        >
           <span className="sp row">
             <button
               type="button"
