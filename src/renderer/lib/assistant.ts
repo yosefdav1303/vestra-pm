@@ -117,6 +117,13 @@ export type ChatTurn = { role: "user" | "assistant"; text: string };
 
 export type ReasoningEffort = "off" | "low" | "medium" | "high";
 
+export function readReasoningEffort(): ReasoningEffort {
+  const saved = window.localStorage.getItem("vestra.assistant.reasoning");
+  return saved === "low" || saved === "medium" || saved === "high"
+    ? saved
+    : "off";
+}
+
 export type AiImage = {
   name: string;
   mimeType: string;

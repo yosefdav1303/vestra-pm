@@ -783,6 +783,34 @@ pub async fn deliver_auth_redirect(url: &str) -> Result<u16, String> {
     Ok(response.status().as_u16())
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StreamChunkKind {
+    Phase,
+    Thought,
+    Text,
+}
+
+impl StreamChunkKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Phase => "phase",
+            Self::Thought => "thought",
+            Self::Text => "text",
+        }
+    }
+}
+
+pub(crate) type StreamHandler = dyn Fn(StreamChunkKind, &str) + Send;
+
+fn session_chunk(update: &Value) -> Option<(StreamChunkKind, &str)> {
+    let kind = match update["sessionUpdate"].as_str() {
+        Some("agent_message_chunk") => StreamChunkKind::Text,
+        Some("agent_thought_chunk") => StreamChunkKind::Thought,
+        _ => return None,
+    };
+    update["content"]["text"].as_str().map(|text| (kind, text))
+}
+
 pub(crate) struct Client {
     provider: String,
     child: Child,
@@ -798,7 +826,7 @@ pub(crate) struct Client {
     /// Perintah "/" yang diumumkan agen.
     pub(crate) commands: Vec<String>,
     /// Potongan jawaban untuk streaming ke renderer selama prompt berjalan.
-    stream: Option<Box<dyn Fn(&str) + Send>>,
+    stream: Option<Box<StreamHandler>>,
     /// Sesi prompt yang sedang aktif; notifikasi sesi lama di pool diabaikan.
     active_session: Option<String>,
     /// Agent mengiklankan `session/close`, sehingga sesi sekali pakai bisa
@@ -920,22 +948,16 @@ impl Client {
                     }
                 }
                 let update = &message["params"]["update"];
+                if let Some((kind, text)) = session_chunk(update) {
+                    if kind == StreamChunkKind::Text {
+                        self.answer.push_str(text);
+                    }
+                    if let Some(stream) = self.stream.as_ref() {
+                        stream(kind, text);
+                    }
+                    return;
+                }
                 match update["sessionUpdate"].as_str() {
-                    Some("agent_message_chunk") => {
-                        if let Some(text) = update["content"]["text"].as_str() {
-                            self.answer.push_str(text);
-                            if let Some(stream) = self.stream.as_ref() {
-                                stream(text);
-                            }
-                        }
-                    }
-                    Some("agent_thought_chunk") => {
-                        if let Some(text) = update["content"]["text"].as_str() {
-                            if let Some(stream) = self.stream.as_ref() {
-                                stream(text);
-                            }
-                        }
-                    }
                     Some("usage_update") => {
                         self.used = update["used"].as_u64().or(self.used);
                         self.size = update["size"].as_u64().or(self.size);
@@ -1100,11 +1122,15 @@ struct PooledAskClient {
 
 static ASK_CLIENTS: LazyLock<Mutex<HashMap<String, Arc<Mutex<PooledAskClient>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static ASK_CLIENT_CREATE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 /// Buang agent pooled saat login/instalasi berubah. Drop dilakukan di luar
 /// lock supaya proses yang lambat berhenti tidak menghalangi prompt lain.
 fn drop_ask_clients(provider: &str) {
     let suffix = format!(":{provider}");
+    let _creating = ASK_CLIENT_CREATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dropped = {
         let mut pool = ASK_CLIENTS
             .lock()
@@ -1282,30 +1308,48 @@ pub struct AiImageInput {
     pub data: String,
 }
 
+fn ask_client_key(root: &Path, provider: &str) -> String {
+    format!("{}:{}", root.display(), provider)
+}
+
+fn pooled_client(root: &Path, provider: &str) -> Option<Arc<Mutex<PooledAskClient>>> {
+    ASK_CLIENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&ask_client_key(root, provider))
+        .cloned()
+}
+
 fn pooled_ask_client(
     root: &Path,
     provider: &str,
 ) -> Result<(String, Arc<Mutex<PooledAskClient>>), String> {
-    let key = format!("{}:{}", root.display(), provider);
-    let mut pool = ASK_CLIENTS
+    let key = ask_client_key(root, provider);
+    if let Some(client) = pooled_client(root, provider) {
+        return Ok((key, client));
+    }
+
+    // Spawn + initialize bisa memakan waktu puluhan detik. Kunci ini hanya
+    // menyerentakkan pembuatan agent; prompt ke pooled client tidak ikut menunggu.
+    let _creating = ASK_CLIENT_CREATE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !pool.contains_key(&key) {
-        let (client, cwd) = open_persistent(root, provider)?;
-        pool.insert(
-            key.clone(),
-            Arc::new(Mutex::new(PooledAskClient {
-                client,
-                cwd,
-                broken: false,
-                prepared: None,
-            })),
-        );
+    if let Some(client) = pooled_client(root, provider) {
+        return Ok((key, client));
     }
-    pool.get(&key)
-        .cloned()
-        .map(|client| (key, client))
-        .ok_or_else(|| "The AI agent could not be started".to_string())
+
+    let (client, cwd) = open_persistent(root, provider)?;
+    let pooled = Arc::new(Mutex::new(PooledAskClient {
+        client,
+        cwd,
+        broken: false,
+        prepared: None,
+    }));
+    ASK_CLIENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(key.clone(), pooled.clone());
+    Ok((key, pooled))
 }
 
 fn close_session(client: &mut Client, id: &str) {
@@ -1440,6 +1484,12 @@ fn prepare_session(
     })
 }
 
+fn stream_phase(stream: &Option<Box<StreamHandler>>, phase: &str) {
+    if let Some(stream) = stream.as_ref() {
+        stream(StreamChunkKind::Phase, phase);
+    }
+}
+
 /// Hangatkan proses dan satu sesi ACP saat pengguna memilih/membuka provider.
 /// Dipanggil fire-and-forget dari renderer; kegagalan cukup dikembalikan agar
 /// prompt nyata tetap bisa menyiapkan sesi sendiri.
@@ -1490,8 +1540,11 @@ pub fn ask_stream(
     reasoning: &str,
     prompt: &str,
     images: &[AiImageInput],
-    on_chunk: Option<Box<dyn Fn(&str) + Send>>,
+    on_chunk: Option<Box<StreamHandler>>,
 ) -> Result<AiAnswer, String> {
+    if pooled_client(root, provider).is_none() {
+        stream_phase(&on_chunk, "booting");
+    }
     let (key, pooled) = pooled_ask_client(root, provider)?;
     let mut pooled = pooled
         .lock()
@@ -1516,7 +1569,10 @@ pub fn ask_stream(
         }
         let id = match prepared_session {
             Some(session) => session.id,
-            None => prepare_session(client, &cwd, model, reasoning)?.id,
+            None => {
+                stream_phase(&client.stream, "session");
+                prepare_session(client, &cwd, model, reasoning)?.id
+            }
         };
         client.active_session = Some(id.clone());
         client.answer.clear();
@@ -1533,6 +1589,7 @@ pub fn ask_stream(
                 "data": image.data,
             }));
         }
+        stream_phase(&client.stream, "prompting");
         let result = client.request(
             "session/prompt",
             json!({ "sessionId": id, "prompt": prompt_blocks }),

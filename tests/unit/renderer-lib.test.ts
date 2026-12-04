@@ -17,6 +17,10 @@ import {
   formatSize,
 } from "@/renderer/lib/format";
 import {
+  readCachedAiStatus,
+  writeCachedAiStatus,
+} from "@/renderer/lib/ipc/ai";
+import {
   githubRepoSchema,
   mediaInfoSchema,
   webResultSchema,
@@ -368,4 +372,42 @@ it("calendar monthly recurrence memakai anchor seri setelah bulan pendek", async
   expect(recurrenceOnDay("monthly", jan31, "2026-02-28")).toBe(true);
   expect(recurrenceOnDay("monthly", jan31, "2026-03-31")).toBe(true);
   expect(recurrenceOnDay("monthly", jan31, "2026-03-28")).toBe(false);
+});
+
+describe("cache status AI", () => {
+  const status = {
+    signedIn: true,
+    models: [{ id: "gemini-2.5-flash", name: "Gemini 2.5 Flash" }],
+    current: "gemini-2.5-flash",
+  };
+
+  it("menyimpan model terakhir untuk tampilan awal picker", () => {
+    window.localStorage.clear();
+    writeCachedAiStatus("antigravity", status);
+
+    expect(readCachedAiStatus("antigravity")).toEqual(status);
+  });
+
+  it("menghapus cache provider yang signed out dan mengabaikan cache kedaluwarsa", () => {
+    window.localStorage.clear();
+    writeCachedAiStatus("antigravity", status);
+    writeCachedAiStatus("antigravity", { ...status, signedIn: false });
+    expect(readCachedAiStatus("antigravity")).toBeUndefined();
+
+    window.localStorage.setItem(
+      "vestra.ai.statusCache",
+      JSON.stringify({
+        antigravity: { ...status, at: Date.now() - 25 * 60 * 60 * 1000 },
+      }),
+    );
+    expect(readCachedAiStatus("antigravity")).toBeUndefined();
+  });
+
+  it("tidak rusak saat cache bukan objek", () => {
+    window.localStorage.setItem("vestra.ai.statusCache", JSON.stringify("rusak"));
+    expect(readCachedAiStatus("antigravity")).toBeUndefined();
+    writeCachedAiStatus("antigravity", status);
+    expect(readCachedAiStatus("antigravity")).toEqual(status);
+    window.localStorage.clear();
+  });
 });

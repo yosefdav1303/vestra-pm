@@ -124,12 +124,71 @@ const statusSchema = z
   .transform(({ signed_in, ...rest }) => ({ ...rest, signedIn: signed_in }));
 export type AiStatus = z.infer<typeof statusSchema>;
 
+const STATUS_CACHE_KEY = "vestra.ai.statusCache";
+const STATUS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const cachedStatusSchema = z.object({
+  signedIn: z.boolean(),
+  models: z.array(z.object({ id: z.string(), name: z.string() })),
+  current: z.string(),
+  at: z.number(),
+});
+
+/** Cache daftar model di localStorage supaya picker tidak kosong saat ACP startup. */
+function readStatusCache(): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(
+      window.localStorage.getItem(STATUS_CACHE_KEY) ?? "{}",
+    );
+    return typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function readCachedAiStatus(provider: AiProvider): AiStatus | undefined {
+  try {
+    const all = readStatusCache();
+    const parsed = cachedStatusSchema.safeParse(all?.[provider]);
+    if (!parsed.success) return undefined;
+    if (Date.now() - parsed.data.at > STATUS_CACHE_TTL_MS) return undefined;
+    const { at: _, ...status } = parsed.data;
+    return status;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeCachedAiStatus(
+  provider: AiProvider,
+  status: AiStatus,
+): void {
+  try {
+    const all = readStatusCache();
+    if (!status.signedIn) {
+      delete all[provider];
+    } else {
+      all[provider] = { ...status, at: Date.now() };
+    }
+    window.localStorage.setItem(STATUS_CACHE_KEY, JSON.stringify(all));
+  } catch {
+    // Abaikan kegagalan storage.
+  }
+}
+
 export const aiStatusKey = (provider: AiProvider) => ["ai-status", provider];
 
-export function aiStatus(provider: AiProvider): Promise<AiStatus> {
-  return callParsed("ai_status", (value) => statusSchema.parse(value), {
-    provider,
-  });
+export async function aiStatus(provider: AiProvider): Promise<AiStatus> {
+  const status = await callParsed(
+    "ai_status",
+    (value) => statusSchema.parse(value),
+    { provider },
+  );
+  writeCachedAiStatus(provider, status);
+  return status;
 }
 
 export type AiChoice = { provider: AiProvider; via: AiVia; model: string };
@@ -196,7 +255,9 @@ function addToTally(provider: AiProvider, tokens: number | null) {
   window.dispatchEvent(new Event(AI_TALLY_EVENT));
 }
 
-export type AiChunkHandler = (text: string) => void;
+export type AiChunkKind = "phase" | "thought" | "text";
+export type AiChunk = { kind: AiChunkKind; text: string };
+export type AiChunkHandler = (chunk: AiChunk) => void;
 
 export type AiAskImage = {
   mimeType: string;
@@ -215,10 +276,15 @@ export async function aiAsk(
   const streamId = `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const unlisten =
     onChunk && isDesktop()
-      ? await listen<{ id: string; text: string }>(
+      ? await listen<{ id: string; text: string; kind?: AiChunkKind }>(
           "vestra-ai-chunk",
           (event) => {
-            if (event.payload.id === streamId) onChunk(event.payload.text);
+            if (event.payload.id === streamId) {
+              onChunk({
+                kind: event.payload.kind ?? "text",
+                text: event.payload.text,
+              });
+            }
           },
         )
       : null;
