@@ -54,6 +54,7 @@ import {
   localAnswer,
   localWebAnswer,
   providerReady,
+  readReasoningEffort,
   type ReasoningEffort,
   safeWebText,
   wantsWebSearch,
@@ -92,6 +93,7 @@ import {
   AI_INFO,
   type AiAnswerMeta,
   type AiChoice,
+  type AiChunk,
   aiConnections,
   aiCustomKey,
   aiPrewarm,
@@ -183,6 +185,29 @@ type QueuedPrompt = {
   attachments: AssistantAttachment[];
 };
 type ScopeKey = "work" | "note" | "file";
+type StreamPhase =
+  | "preparing"
+  | "booting"
+  | "session"
+  | "prompting"
+  | "thinking"
+  | "writing";
+function streamPhaseLabel(phase: StreamPhase): string {
+  switch (phase) {
+    case "booting":
+      return t("Starting AI agent…");
+    case "session":
+      return t("Opening session…");
+    case "prompting":
+      return t("Sending request…");
+    case "thinking":
+      return t("Thinking…");
+    case "writing":
+      return t("Writing an answer…");
+    default:
+      return t("Preparing request…");
+  }
+}
 type PlanStep = { label: string; state: "pending" | "active" | "done" };
 type WorkspaceAction = {
   kind: "create_task" | "split_task" | "schedule_task" | "align_canvas";
@@ -816,12 +841,8 @@ export function AssistantPage() {
     return () => window.removeEventListener("vestra-assistant-memory", reload);
   }, []);
   const activeMemories = memoryForProject(memories, memoryProject);
-  const [reasoning, setReasoningState] = useState<ReasoningEffort>(() => {
-    const saved = localStorage.getItem("vestra.assistant.reasoning");
-    return saved === "low" || saved === "medium" || saved === "high"
-      ? saved
-      : "off";
-  });
+  const [reasoning, setReasoningState] =
+    useState<ReasoningEffort>(readReasoningEffort);
   const setReasoning = (value: ReasoningEffort) => {
     localStorage.setItem("vestra.assistant.reasoning", value);
     setReasoningState(value);
@@ -838,6 +859,8 @@ export function AssistantPage() {
   const queuedRef = useRef<QueuedPrompt[]>([]);
   const [streamPreview, setStreamPreview] = useState<{
     chat: number;
+    phase: StreamPhase;
+    thought: string;
     text: string;
   } | null>(null);
   const [plan, setPlan] = useState<PlanStep[]>([]);
@@ -1170,6 +1193,8 @@ export function AssistantPage() {
         : [],
     );
     let streamingText = "";
+    let streamingThought = "";
+    let streamingPhase: StreamPhase = "preparing";
     let streamingFlush: number | null = null;
     const deliver = (reply: Omit<Message, "id">): number | null => {
       const response = { ...reply, promptId: promptMessageId };
@@ -1179,6 +1204,7 @@ export function AssistantPage() {
       }
       setStreamPreview(null);
       streamingText = "";
+      streamingThought = "";
       if (mounted.current && chatIdRef.current === origin) {
         const id = nextMessageId.current++;
         setMessages((current) => [
@@ -1205,17 +1231,63 @@ export function AssistantPage() {
       return null;
     };
 
-    const beginStreamingAnswer = () => {
+    const beginStreamingAnswer = (suppressText: boolean) => {
       streamingText = "";
-      setStreamPreview({ chat: origin, text: "" });
-      return (chunk: string) => {
-        streamingText += chunk;
+      streamingThought = "";
+      streamingPhase = "preparing";
+      setStreamPreview({
+        chat: origin,
+        phase: streamingPhase,
+        thought: "",
+        text: "",
+      });
+      const flushNow = () => {
+        if (streamingFlush !== null) {
+          window.clearTimeout(streamingFlush);
+          streamingFlush = null;
+        }
+        setStreamPreview((current) =>
+          current?.chat === origin
+            ? {
+                chat: origin,
+                phase: streamingPhase,
+                thought: streamingThought,
+                text: streamingText,
+              }
+            : current,
+        );
+      };
+      return (chunk: AiChunk) => {
+        if (chunk.kind === "phase") {
+          streamingPhase =
+            chunk.text === "booting" ||
+            chunk.text === "session" ||
+            chunk.text === "prompting"
+              ? chunk.text
+              : "preparing";
+          flushNow();
+          return;
+        }
+        if (chunk.kind === "thought") {
+          streamingPhase = "thinking";
+          streamingThought += chunk.text;
+        } else {
+          streamingPhase = "writing";
+          if (!suppressText) {
+            streamingText += chunk.text;
+          }
+        }
         if (streamingFlush !== null) return;
         streamingFlush = window.setTimeout(() => {
           streamingFlush = null;
           setStreamPreview((current) =>
             current?.chat === origin
-              ? { chat: origin, text: streamingText }
+              ? {
+                  chat: origin,
+                  phase: streamingPhase,
+                  thought: streamingThought,
+                  text: streamingText,
+                }
               : current,
           );
           requestAnimationFrame(() => {
@@ -1483,12 +1555,13 @@ export function AssistantPage() {
       const useLocalWeb =
         !choice && !ready && (webSources.length > 0 || useWebSearch);
       paintPlan(labels.length - 1);
+      const suppressRawArtifact =
+        detected?.skill === "diagram" ||
+        detected?.skill === "design" ||
+        detected?.skill === "document";
       const streamAnswer =
-        choice?.via === "subscription" &&
-        detected?.skill !== "diagram" &&
-        detected?.skill !== "design" &&
-        detected?.skill !== "document"
-          ? beginStreamingAnswer()
+        choice?.via === "subscription"
+          ? beginStreamingAnswer(suppressRawArtifact)
           : undefined;
       let answer = "";
       let answerFallback: string | null = null;
@@ -1512,8 +1585,16 @@ export function AssistantPage() {
                 reasoning,
               ),
             () => {
+              if (!streamAnswer) return;
               streamingText = "";
-              setStreamPreview({ chat: origin, text: "" });
+              streamingThought = "";
+              streamingPhase = "preparing";
+              setStreamPreview({
+                chat: origin,
+                phase: "preparing",
+                thought: "",
+                text: "",
+              });
             },
           );
         } catch (error) {
@@ -2525,7 +2606,24 @@ export function AssistantPage() {
                   {streamPreview.text ? (
                     <AssistantMarkdown text={streamPreview.text} />
                   ) : (
-                    <span className="mut">{t("Writing an answer…")}</span>
+                    <div className="col" style={{ gap: 6 }}>
+                      <span className="mut" role="status">
+                        {streamPhaseLabel(streamPreview.phase)}
+                      </span>
+                      {streamPreview.thought ? (
+                        <p
+                          className="note"
+                          style={{
+                            overflowWrap: "anywhere",
+                            whiteSpace: "pre-wrap",
+                          }}
+                        >
+                          {streamPreview.thought.length > 260
+                            ? `…${streamPreview.thought.slice(-260)}`
+                            : streamPreview.thought}
+                        </p>
+                      ) : null}
+                    </div>
                   )}
                 </div>
               </div>
@@ -2534,7 +2632,9 @@ export function AssistantPage() {
                 <span className="pg-ic md">
                   <Sparkles />
                 </span>
-                <div className="asst-text mut">{t("Writing an answer…")}</div>
+                <div className="asst-text mut" role="status">
+                  {t("Preparing request…")}
+                </div>
               </div>
             ) : null}
           </div>

@@ -6,6 +6,7 @@ import {
   type AiConnection,
   aiStatus,
   aiStatusKey,
+  readCachedAiStatus,
   readKeyModel,
 } from "@/renderer/lib/ipc/ai";
 
@@ -30,6 +31,8 @@ export function AiModelPicker({
     queries: installed.map((connection) => ({
       queryKey: aiStatusKey(connection.id),
       queryFn: () => aiStatus(connection.id),
+      initialData: () => readCachedAiStatus(connection.id),
+      initialDataUpdatedAt: 0,
       staleTime: 5 * 60_000,
     })),
   });

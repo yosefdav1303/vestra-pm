@@ -29,8 +29,11 @@ import { WindowControls } from "@/renderer/components/app/window-controls";
 import { WORK_PATHS } from "@/renderer/components/app/work-tabs";
 import { useFocusTicker } from "@/renderer/hooks/use-focus-ticker";
 import { useTasks } from "@/renderer/hooks/use-tasks";
+import { readReasoningEffort } from "@/renderer/lib/assistant";
 import { mayClose } from "@/renderer/lib/close-guard";
 import { dateLocale, t } from "@/renderer/lib/i18n";
+import { aiConnections, aiPrewarm, readAiChoice } from "@/renderer/lib/ipc/ai";
+import { isDesktop } from "@/renderer/lib/ipc/client";
 import { checkUpdateIfDue } from "@/renderer/lib/ipc/updates";
 import { toggleNotchWindow } from "@/renderer/lib/notch-window";
 import { bucketTasks } from "@/renderer/lib/planning";
@@ -163,6 +166,32 @@ export function AppShell() {
       .catch(() => undefined);
     return () => {
       active = false;
+    };
+  }, []);
+
+  // Hangatkan agen ACP langganan di background setelah startup selesai merender,
+  // supaya pertanyaan pertama di Assistant tidak terkena cold-start ~39 detik.
+  useEffect(() => {
+    if (!isDesktop()) return;
+    const choice = readAiChoice();
+    if (choice?.via !== "subscription") return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (!active) return;
+      const reasoning = readReasoningEffort();
+      void aiConnections()
+        .then((connections) => {
+          if (!active) return;
+          const match = connections.find((item) => item.id === choice.provider);
+          if (match?.installed) {
+            void aiPrewarm(choice, reasoning).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }, 1200);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
     };
   }, []);
 

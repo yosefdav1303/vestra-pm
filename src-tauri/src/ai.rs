@@ -375,12 +375,12 @@ pub async fn ai_ask<R: Runtime>(
         let stream_app = app.clone();
         return tauri::async_runtime::spawn_blocking(move || {
             let stream = stream_id.filter(|id| !id.is_empty()).map(|id| {
-                Box::new(move |text: &str| {
+                Box::new(move |kind: ai_acp::StreamChunkKind, text: &str| {
                     let _ = stream_app.emit(
                         "vestra-ai-chunk",
-                        serde_json::json!({ "id": id, "text": text }),
+                        serde_json::json!({ "id": id, "kind": kind.as_str(), "text": text }),
                     );
-                }) as Box<dyn Fn(&str) + Send>
+                }) as Box<ai_acp::StreamHandler>
             });
             ai_acp::ask_stream(
                 &root,

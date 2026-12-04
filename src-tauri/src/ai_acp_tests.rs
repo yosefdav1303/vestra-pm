@@ -277,3 +277,69 @@ fn config_option_response_replaces_model_specific_options() {
     let (_, values) = thought_option(&session).unwrap();
     assert_eq!(values, vec!["low".to_string()]);
 }
+
+#[test]
+fn notice_separates_answer_text_from_thoughts() {
+    let mut command = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    if cfg!(windows) {
+        command.args(["/c", "exit"]);
+    } else {
+        command.args(["-c", "exit"]);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let (_sender, incoming) = mpsc::channel();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let stream_events = events.clone();
+    let mut client = Client {
+        provider: "test".to_string(),
+        child,
+        stdin,
+        incoming,
+        next: 0,
+        answer: String::new(),
+        signed_out: false,
+        api_key_login: false,
+        used: None,
+        size: None,
+        commands: Vec::new(),
+        stream: Some(Box::new(move |kind, text| {
+            stream_events
+                .lock()
+                .unwrap()
+                .push((kind.as_str(), text.to_string()));
+        })),
+        active_session: Some("s".to_string()),
+        close_capable: false,
+    };
+
+    for (update, text) in [
+        ("agent_thought_chunk", "menalar"),
+        ("agent_message_chunk", "jawaban"),
+    ] {
+        client.notice(&json!({
+            "method": "session/update",
+            "params": {
+                "sessionId": "s",
+                "update": {
+                    "sessionUpdate": update,
+                    "content": { "type": "text", "text": text },
+                },
+            },
+        }));
+    }
+
+    assert_eq!(client.answer, "jawaban");
+    assert_eq!(
+        events.lock().unwrap().as_slice(),
+        [
+            ("thought", "menalar".to_string()),
+            ("text", "jawaban".to_string())
+        ]
+    );
+}
