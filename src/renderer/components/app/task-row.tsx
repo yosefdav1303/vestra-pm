@@ -64,7 +64,7 @@ export function TaskRow({
         disabled={done || !onComplete || task.status === "blocked"}
         onClick={onComplete}
         className={cn(
-          "grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors",
+          "relative grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors after:absolute after:-inset-1 after:content-['']",
           done
             ? "border-emerald-400 bg-emerald-400 text-background"
             : "border-border hover:border-emerald-400 disabled:opacity-40",

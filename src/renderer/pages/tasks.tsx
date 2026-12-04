@@ -31,6 +31,7 @@ import { TaskSheet } from "@/renderer/components/app/task-sheet";
 import { Crumbs } from "@/renderer/components/app/topbar";
 import { Due, PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
 import { WorkTabs } from "@/renderer/components/app/work-tabs";
+import { useMenuKeys } from "@/renderer/hooks/use-menu-keys";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSprints } from "@/renderer/hooks/use-sprints";
 import {
@@ -500,6 +501,7 @@ export function TasksPage() {
   };
 
   const openTask = (tasks.data ?? []).find((task) => task.id === openId);
+  const menuKeysRef = useMenuKeys<HTMLDivElement>(!!taskMenu);
   const menuTask = taskMenu
     ? (tasks.data ?? []).find((task) => task.id === taskMenu.id)
     : undefined;
@@ -790,6 +792,25 @@ export function TasksPage() {
                         <tr
                           key={task.id}
                           className={cn(on && "sel")}
+                          tabIndex={0}
+                          onKeyDown={(event) => {
+                            if (
+                              (event.key === "F10" && event.shiftKey) ||
+                              event.key === "ContextMenu"
+                            ) {
+                              event.preventDefault();
+                              const rect =
+                                event.currentTarget.getBoundingClientRect();
+                              setTaskMenu({
+                                id: task.id,
+                                x: Math.min(rect.left, window.innerWidth - 210),
+                                y: Math.min(
+                                  rect.bottom,
+                                  window.innerHeight - 150,
+                                ),
+                              });
+                            }
+                          }}
                           onContextMenu={(event) => {
                             event.preventDefault();
                             setTaskMenu({
@@ -1105,6 +1126,7 @@ export function TasksPage() {
         <div
           className="pop ctx"
           role="menu"
+          ref={menuKeysRef}
           style={{ left: taskMenu.x, top: taskMenu.y }}
         >
           <button

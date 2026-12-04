@@ -3328,6 +3328,11 @@ html .stage {
   .sw.on {
     background: var(--ok);
   }
+  .sw::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+  }
   .sw.on i {
     left: 15px;
   }
