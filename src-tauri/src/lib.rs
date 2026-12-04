@@ -4111,7 +4111,7 @@ fn restore_task<R: Runtime>(app: AppHandle<R>, task_id: i64) -> Result<Task, Str
     let (_, connection) = open_workspace_database(&app)?;
     connection
         .execute(
-            "UPDATE tasks SET status = 'todo', needs_triage = 1, dismissed_at = NULL, deleted_at = NULL, updated_at = ?1 WHERE id = ?2",
+            "UPDATE tasks SET status = CASE WHEN status = 'cancelled' THEN 'todo' ELSE status END, needs_triage = 1, dismissed_at = NULL, deleted_at = NULL, updated_at = ?1 WHERE id = ?2",
             params![now_unix(), task_id],
         )
         .map_err(|error| error.to_string())?;
