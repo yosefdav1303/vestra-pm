@@ -6,6 +6,7 @@ import {
   FolderOpen,
   House,
   type LucideIcon,
+  LayoutTemplate,
   Settings2,
   Shapes,
   Sparkles,
@@ -38,7 +39,13 @@ export const navItems: NavItem[] = [
   { to: "/canvas", label: "Canvas", icon: Shapes, group: "work" },
   { to: "/focus", label: "Focus", icon: Timer, group: "work" },
   { to: "/files", label: "Files", icon: FolderOpen, group: "library" },
-  { to: "/archive", label: "Archive", icon: Archive, group: "library" },
+  { to: "/archive", label: "Archive & Trash", icon: Archive, group: "library" },
+  {
+    to: "/templates",
+    label: "Templates",
+    icon: LayoutTemplate,
+    group: "library",
+  },
   { to: "/settings", label: "Settings", icon: Settings2, group: "system" },
 ];
 
@@ -53,4 +60,6 @@ export const navGroups: Array<{ id: NavItem["group"]; label: string }> = [
 export const pageTitles: Record<string, string> = {
   ...Object.fromEntries(navItems.map((item) => [item.to, item.label])),
   "/templates": "Templates",
+  "/scrum": "Scrum",
+  "/timeline": "Timeline",
 };

@@ -5,7 +5,7 @@ import { cn } from "@/renderer/lib/utils";
 
 const views = [
   { to: "/tasks", label: "List", icon: Table2 },
-  { to: "/scrum", label: "Board", icon: SquareKanban },
+  { to: "/scrum", label: "Scrum", icon: SquareKanban },
   { to: "/timeline", label: "Timeline", icon: ChartGantt },
 ];
 

@@ -146,7 +146,9 @@ export function CommandPalette() {
           key: "cmd-ask",
           group: t("Commands"),
           icon: Sparkles,
-          label: t("Ask Assistant{0}", needle ? ` tentang "${needle}"` : ""),
+          label: needle
+            ? t('Ask Assistant about "{0}"', needle)
+            : t("Ask Assistant"),
           kbd: "Tab",
           run: () => {
             setAssistantSeed(needle);
