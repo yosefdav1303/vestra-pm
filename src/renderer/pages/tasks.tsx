@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  Archive,
   ArrowUpDown,
   Calendar,
   Check,
@@ -18,7 +19,6 @@ import {
   Save,
   Settings2,
   Table2,
-  Trash2,
   Type,
   User,
   Zap,
@@ -1130,8 +1130,8 @@ export function TasksPage() {
               setTaskMenu(null);
             }}
           >
-            <Trash2 />
-            {t("Delete task")}
+            <Archive />
+            {t("Archive task")}
           </button>
         </div>
       ) : null}

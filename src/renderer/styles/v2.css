@@ -17,9 +17,9 @@
   --primary-fg: oklch(0.205 0 0);
   --sec: oklch(0.269 0 0);
   --mut: oklch(0.708 0 0);
-  --dim: oklch(0.55 0 0);
+  --dim: oklch(0.65 0 0);
   --bd: oklch(var(--tint) / 10%);
-  --bd2: oklch(var(--tint) / 16%);
+  --bd2: oklch(var(--tint) / 34%);
   --hover: oklch(var(--tint) / 5%);
   --red: oklch(0.75 0.16 22);
   --red-bg: oklch(0.704 0.191 22.216 / 15%);
@@ -61,7 +61,7 @@ html[data-theme="light"] {
   --mut: oklch(0.46 0 0);
   --dim: oklch(0.5 0 0);
   --bd: oklch(0 0 0 / 10%);
-  --bd2: oklch(0 0 0 / 17%);
+  --bd2: oklch(0 0 0 / 42%);
   --hover: oklch(0 0 0 / 5%);
   --red: oklch(0.55 0.2 25);
   --red-bg: oklch(0.6 0.2 25 / 12%);
@@ -94,7 +94,7 @@ html .stage {
   --fg: oklch(0.985 0 0);
   --fg2: oklch(0.9 0 0);
   --mut: oklch(0.708 0 0);
-  --dim: oklch(0.55 0 0);
+  --dim: oklch(0.65 0 0);
   --sec: oklch(0.269 0 0);
   --card: oklch(0.205 0 0);
 }
@@ -435,7 +435,7 @@ html .stage {
     height: 28px;
     width: 230px;
     padding: 0 9px;
-    border: 1px solid var(--bd);
+    border: 1px solid var(--bd2);
     border-radius: 8px;
     color: var(--dim);
     font-size: 12px;
@@ -3362,7 +3362,7 @@ html .stage {
     height: 28px;
     padding: 0 9px;
     border-radius: 7px;
-    border: 1px solid var(--bd);
+    border: 1px solid var(--bd2);
     background: oklch(var(--tint) / 4%);
     color: var(--fg);
     font: inherit;
