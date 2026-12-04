@@ -10,13 +10,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useMenuKeys } from "@/renderer/hooks/use-menu-keys";
 import {
   useArchiveNote,
   useDeleteNote,
   useNotes,
   useSetNoteMeta,
 } from "@/renderer/hooks/use-notes";
-import { useMenuKeys } from "@/renderer/hooks/use-menu-keys";
 import { t } from "@/renderer/lib/i18n";
 import { noteTree } from "@/renderer/lib/notes-tree";
 import { cn } from "@/renderer/lib/utils";
@@ -153,7 +153,8 @@ export function SidebarPages() {
               key={note.id}
               type="button"
               onClick={() => navigate(`/notes?note=${note.id}`)}
-              onContextMenu={(event) => openMenu(event, note.id)} onKeyDown={(event) => openMenuKeys(event, note.id)}
+              onContextMenu={(event) => openMenu(event, note.id)}
+              onKeyDown={(event) => openMenuKeys(event, note.id)}
               className={cn("ni", note.id === currentId && "on")}
             >
               <Star />
@@ -220,7 +221,8 @@ export function SidebarPages() {
                 <button
                   type="button"
                   className="pg-open"
-                  onContextMenu={(event) => openMenu(event, note.id)} onKeyDown={(event) => openMenuKeys(event, note.id)}
+                  onContextMenu={(event) => openMenu(event, note.id)}
+                  onKeyDown={(event) => openMenuKeys(event, note.id)}
                   onClick={() => navigate(`/notes?note=${note.id}`)}
                 >
                   <FileText />
