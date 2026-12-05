@@ -716,6 +716,17 @@ function savedActiveChat(): { id: number; messages: Message[] } {
   return { id: chat?.id ?? Date.now(), messages: chat?.messages ?? [] };
 }
 
+function estimatedModelContextSize(model: string): number {
+  const value = model.toLowerCase();
+  if (value.includes("gemini")) return 1_000_000;
+  if (value.includes("claude")) return 200_000;
+  return 128_000;
+}
+
+function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
 export function AssistantPage() {
   const queryClient = useQueryClient();
   const provider = useProviderSettings();
@@ -1108,6 +1119,7 @@ export function AssistantPage() {
     reuseAttachments?: AssistantAttachment[],
     queued?: QueuedPrompt,
   ) => {
+    const askStarted = Date.now();
     const trimmed = value.trim();
     const sentAttachments = (reuseAttachments ?? attachments).map((item) => ({
       ...item,
@@ -1724,7 +1736,26 @@ export function AssistantPage() {
         text = `${answerFallback}\n\n${text}`;
       }
       paintPlan(labels.length, true);
-      const meta = (choice && takeAnswerMeta()) || undefined;
+      const reportedMeta = (choice && takeAnswerMeta()) || undefined;
+      const estimatedMeta =
+        !reportedMeta && customProvider
+          ? {
+              provider: customProvider.kind,
+              model: customProvider.model,
+              tokens: null,
+              used:
+                estimateTokens(`${history}
+${providerQuestion}
+${answer}`) + 4_000,
+              size: estimatedModelContextSize(customProvider.model),
+              seconds: Math.max(
+                1,
+                Math.round((Date.now() - askStarted) / 1000),
+              ),
+              estimated: true,
+            }
+          : undefined;
+      const meta = reportedMeta ?? estimatedMeta;
       const id = deliver({
         role: "assistant",
         text,
@@ -2502,11 +2533,19 @@ export function AssistantPage() {
           {contextUsage !== null ? (
             <span
               className={cn("asst-context", contextUsage >= 80 && "warn")}
-              title={t(
-                "Context window: {0} of {1} tokens",
-                formatTokens(usageMessage?.meta?.used ?? 0),
-                formatTokens(usageMessage?.meta?.size ?? 0),
-              )}
+              title={
+                usageMessage?.meta?.estimated
+                  ? t(
+                      "Estimated context window: {0} of {1} tokens",
+                      formatTokens(usageMessage?.meta?.used ?? 0),
+                      formatTokens(usageMessage?.meta?.size ?? 0),
+                    )
+                  : t(
+                      "Context window: {0} of {1} tokens",
+                      formatTokens(usageMessage?.meta?.used ?? 0),
+                      formatTokens(usageMessage?.meta?.size ?? 0),
+                    )
+              }
             >
               <svg viewBox="0 0 18 18" aria-hidden="true">
                 <circle cx="9" cy="9" r="7" className="track" />
@@ -2518,7 +2557,9 @@ export function AssistantPage() {
                   strokeDasharray={`${(contextUsage / 100) * 43.98} 43.98`}
                 />
               </svg>
-              {t("{0}% context", contextUsage)}
+              {usageMessage?.meta?.estimated
+                ? t("~{0}% context", contextUsage)
+                : t("{0}% context", contextUsage)}
             </span>
           ) : null}
         </div>
@@ -2780,7 +2821,10 @@ export function AssistantPage() {
                         {[
                           messageTime(message.at),
                           message.meta.model ||
-                            AI_INFO[message.meta.provider].name,
+                            (AI_INFO as Record<string, { name: string }>)[
+                              message.meta.provider
+                            ]?.name ||
+                            message.meta.provider,
                           message.meta.tokens
                             ? t("{0} tokens", formatTokens(message.meta.tokens))
                             : null,

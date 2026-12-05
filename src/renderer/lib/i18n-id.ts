@@ -1359,6 +1359,9 @@ export const ID: Record<string, string> = {
   "No folder": "Tanpa folder",
   "Chat title": "Judul chat",
   "Rename chat {0}": "Ubah judul chat {0}",
+  "Estimated context window: {0} of {1} tokens":
+    "Perkiraan jendela konteks: {0} dari {1} token",
+  "~{0}% context": "~konteks {0}%",
   "Context window: {0} of {1} tokens": "Jendela konteks: {0} dari {1} token",
   "{0}% context": "Konteks {0}%",
   "Advanced restore, import, and recovery":
