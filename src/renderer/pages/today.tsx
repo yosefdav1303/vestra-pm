@@ -24,7 +24,6 @@ import {
 import {
   loadReminders,
   nextReminderAt,
-  parseReminderRecurrence,
   REMINDERS_KEY,
   type Reminder,
   type ReminderRecurrence,
@@ -356,8 +355,7 @@ export function TodayPage() {
       toast.error(t("Choose a time later today for the reminder."));
       return;
     }
-    const parsed = parseReminderRecurrence(text);
-    const recurrence = reminderRepeat || parsed.recurrence;
+    const recurrence = reminderRepeat;
     if (!recurrence && first.getTime() <= Date.now()) {
       toast.error(t("Choose a time later today for the reminder."));
       return;
@@ -369,7 +367,7 @@ export function TodayPage() {
       saveReminders((list) => [
         {
           id: Date.now(),
-          text: parsed.text || text,
+          text,
           at,
           anchorAt: at,
           ...(recurrence ? { recurrence } : {}),

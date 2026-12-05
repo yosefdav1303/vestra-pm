@@ -26,7 +26,6 @@ import { DAY_SECS, dayKey, dayStart, monthGrid } from "@/renderer/lib/planning";
 import {
   loadReminders,
   nextReminderAt,
-  parseReminderRecurrence,
   REMINDERS_KEY,
   type Reminder,
   type ReminderRecurrence,
@@ -385,8 +384,7 @@ export function CalendarPage() {
         toast.error(t("Choose a time for the reminder."));
         return;
       }
-      const parsed = parseReminderRecurrence(text);
-      const recurrence = add.recurrence || parsed.recurrence;
+      const recurrence = add.recurrence;
       const at = recurrence
         ? nextReminderAt(firstAt, recurrence, Math.max(Date.now(), firstAt - 1))
         : firstAt;
@@ -394,7 +392,7 @@ export function CalendarPage() {
         saveReminders((list) => [
           {
             id: Date.now(),
-            text: parsed.text || text,
+            text,
             at,
             anchorAt: at,
             ...(recurrence ? { recurrence } : {}),
