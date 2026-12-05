@@ -503,6 +503,35 @@ fn restore_portable_membawa_lampiran_dan_riwayat_assistant() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn restore_portable_tidak_mengikuti_symlink_parent() {
+    let harness = Harness::new();
+    let source_root = harness.root.join("Workspace-copy");
+    let source_db = source_root.join(".vestra/workspace.db");
+    fs::create_dir_all(source_db.parent().unwrap()).expect("source db dir");
+    let source_connection = rusqlite::Connection::open(&source_db).expect("source connection");
+    source_connection
+        .execute_batch(
+            "CREATE TABLE file_assets (relative_path TEXT NOT NULL, availability TEXT NOT NULL);
+             INSERT INTO file_assets VALUES ('Files/linkdir/secret.txt', 'available');",
+        )
+        .expect("source file assets");
+    drop(source_connection);
+
+    let outside = harness.root.join("outside");
+    fs::create_dir_all(&outside).expect("outside dir");
+    fs::write(outside.join("secret.txt"), b"secret").expect("outside secret");
+    fs::create_dir_all(source_root.join("Files")).expect("files dir");
+    std::os::unix::fs::symlink(&outside, source_root.join("Files/linkdir")).expect("symlink");
+
+    let restored = harness.root.join("Restored-copy");
+    fs::create_dir_all(&restored).expect("restored");
+    copy_portable_workspace_contents(&source_db, &restored).expect("copy portable");
+
+    assert!(!restored.join("Files/linkdir/secret.txt").exists());
+}
+
 #[test]
 fn pemeriksaan_integritas_melaporkan_database_sehat() {
     let harness = Harness::new();

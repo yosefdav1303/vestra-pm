@@ -2564,6 +2564,17 @@ fn copy_portable_workspace_contents(source_database: &Path, restored_root: &Path
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             continue;
         }
+        // Parent directories can themselves be symlinks in a shared backup.
+        // Canonicalize both sides and refuse anything that resolves outside
+        // the selected workspace copy.
+        let canonical_root = fs::canonicalize(source_root).map_err(|error| error.to_string())?;
+        let canonical_file = match fs::canonicalize(&source_file) {
+            Ok(path) => path,
+            Err(error) => return Err(error.to_string()),
+        };
+        if !canonical_file.starts_with(&canonical_root) {
+            continue;
+        }
         let target_file = restored_root.join(relative);
         if let Some(parent) = target_file.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
