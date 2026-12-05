@@ -1100,7 +1100,7 @@ export function SettingsPage() {
                   if (file) void importTasksCsv(file);
                 }}
               />
-              <div className="row" style={{ alignItems: "flex-end" }}>
+              <div className="row safe-head" style={{ alignItems: "flex-end" }}>
                 <div className="grow">
                   <h1 className="h1" style={{ fontSize: 22 }}>
                     {t("Data safety center")}
