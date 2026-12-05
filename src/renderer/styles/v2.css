@@ -2616,12 +2616,22 @@ html .stage {
   }
   .asst-user {
     align-self: flex-end;
+    min-width: 0;
     background: var(--sec);
     border-radius: 14px 14px 4px 14px;
     padding: 10px 14px;
     font-size: 13.5px;
     max-width: 85%;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .asst-user .asst-atts {
+    max-width: 100%;
+  }
+  .asst-user .chip {
+    max-width: min(100%, 320px);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .asst-bot {
     align-items: flex-start;
