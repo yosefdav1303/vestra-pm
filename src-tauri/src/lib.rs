@@ -2408,9 +2408,15 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
             .run_to_completion(100, std::time::Duration::from_millis(10), None)
             .map_err(|error| error.to_string())?;
     }
-    let history = assistant_history_path(&root);
-    if history.is_file() {
-        let target_history = assistant_history_path(&copy_root);
+    for history in [
+        assistant_history_path(&root),
+        assistant_history_temp_path(&assistant_history_path(&root)),
+        assistant_history_backup_path(&assistant_history_path(&root)),
+    ] {
+        if !history.is_file() {
+            continue;
+        }
+        let target_history = copy_root.join(".vestra").join(history.file_name().ok_or("Invalid assistant history name")?);
         if let Some(parent) = target_history.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
@@ -2512,6 +2518,30 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
     Ok(copy_root.display().to_string())
 }
 
+fn copy_directory_contents_no_symlinks(source: &Path, target: &Path) -> Result<(), String> {
+    if !source.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(target).map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        let destination = target.join(path.file_name().ok_or("Invalid backup file name")?);
+        if metadata.is_dir() {
+            copy_directory_contents_no_symlinks(&path, &destination)?;
+        } else if metadata.is_file() {
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            fs::copy(&path, &destination).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 fn copy_portable_workspace_contents(source_database: &Path, restored_root: &Path) -> Result<(), String> {
     let Some(vestra_dir) = source_database.parent() else {
         return Ok(());
@@ -2525,19 +2555,29 @@ fn copy_portable_workspace_contents(source_database: &Path, restored_root: &Path
     for entry in fs::read_dir(source_root).map_err(|error| error.to_string())? {
         let path = entry.map_err(|error| error.to_string())?.path();
         let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
-        if matches!(name, ".vestra" | "Exports") || name.starts_with("Restored-") {
+        if name == ".vestra" || name.starts_with("Restored-") {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+        if metadata.file_type().is_symlink() {
             continue;
         }
         let target = restored_root.join(&name);
         if path.is_dir() {
-            copy_directory_contents(&path, &target)?;
+            copy_directory_contents_no_symlinks(&path, &target)?;
         } else if path.is_file() {
             fs::copy(&path, &target).map_err(|error| error.to_string())?;
         }
     }
-    let history = assistant_history_path(source_root);
-    if history.is_file() {
-        let target_history = assistant_history_path(restored_root);
+    for history in [
+        assistant_history_path(source_root),
+        assistant_history_temp_path(&assistant_history_path(source_root)),
+        assistant_history_backup_path(&assistant_history_path(source_root)),
+    ] {
+        if !history.is_file() {
+            continue;
+        }
+        let target_history = restored_root.join(".vestra").join(history.file_name().ok_or("Invalid assistant history name")?);
         if let Some(parent) = target_history.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }

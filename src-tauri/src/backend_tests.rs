@@ -477,8 +477,8 @@ fn restore_portable_membawa_lampiran_dan_riwayat_assistant() {
         br#"{"chats":[],"archived":[],"activeId":0}"#,
     )
     .expect("source history");
-    fs::create_dir_all(source_root.join("Exports/nested")).expect("exports");
-    fs::write(source_root.join("Exports/nested/lama.db"), b"lama").expect("nested export");
+    fs::create_dir_all(source_root.join("Exports")).expect("exports");
+    fs::write(source_root.join("Exports/managed.txt"), b"managed").expect("managed export");
 
     let restored = harness.root.join("Restored-copy");
     fs::create_dir_all(&restored).expect("restored");
@@ -489,7 +489,10 @@ fn restore_portable_membawa_lampiran_dan_riwayat_assistant() {
         b"lampiran"
     );
     assert!(restored.join(".vestra/assistant-history.json").exists());
-    assert!(!restored.join("Exports").exists());
+    assert_eq!(
+        fs::read(restored.join("Exports/managed.txt")).expect("restored managed export"),
+        b"managed"
+    );
 }
 
 #[test]
