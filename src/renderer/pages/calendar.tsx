@@ -388,7 +388,7 @@ export function CalendarPage() {
       const parsed = parseReminderRecurrence(text);
       const recurrence = add.recurrence || parsed.recurrence;
       const at = recurrence
-        ? nextReminderAt(firstAt, recurrence, firstAt - 1)
+        ? nextReminderAt(firstAt, recurrence, Math.max(Date.now(), firstAt - 1))
         : firstAt;
       if (
         saveReminders((list) => [

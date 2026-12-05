@@ -363,7 +363,7 @@ export function TodayPage() {
       return;
     }
     const at = recurrence
-      ? nextReminderAt(first.getTime(), recurrence, first.getTime() - 1)
+      ? nextReminderAt(first.getTime(), recurrence, Date.now())
       : first.getTime();
     if (
       saveReminders((list) => [
