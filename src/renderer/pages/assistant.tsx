@@ -7,7 +7,6 @@ import {
   FileDown,
   FilePlus,
   FileSpreadsheet,
-  Printer,
   FileText,
   Folder,
   FolderInput,
@@ -18,6 +17,7 @@ import {
   Paperclip,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Settings2,
   Shapes,
@@ -35,11 +35,6 @@ import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
 import { formatTokens } from "@/renderer/components/app/ai-usage";
 import { AssistantDiagram } from "@/renderer/components/app/assistant-diagram";
 import { AssistantDocument } from "@/renderer/components/app/assistant-document";
-import { printDocument } from "@/renderer/lib/document-html";
-import {
-  exportTablesToExcel,
-  hasMarkdownTable,
-} from "@/renderer/lib/markdown-table-export";
 import { AssistantMarkdown } from "@/renderer/components/app/assistant-markdown";
 import { encodeCanvasUi } from "@/renderer/components/app/canvas-ui-component";
 import { Crumbs } from "@/renderer/components/app/topbar";
@@ -99,6 +94,7 @@ import {
   NODE_W,
   parseDiagram,
 } from "@/renderer/lib/diagram";
+import { printDocument } from "@/renderer/lib/document-html";
 import { extractXlsxText } from "@/renderer/lib/excel-reader";
 import { layeredGraphLayout } from "@/renderer/lib/graph-layout";
 import { dateLocale, t } from "@/renderer/lib/i18n";
@@ -124,9 +120,9 @@ import {
 } from "@/renderer/lib/ipc/canvas";
 import { call, isDesktop } from "@/renderer/lib/ipc/client";
 import {
+  exportDocx,
   extractDocxText,
   extractPdfText,
-  exportDocx,
   readLocalDocument,
 } from "@/renderer/lib/ipc/documents";
 import { readClipboardImage } from "@/renderer/lib/ipc/files";
@@ -138,6 +134,10 @@ import {
 import type { SearchHit, Task } from "@/renderer/lib/ipc/schemas";
 import { searchWorkspace } from "@/renderer/lib/ipc/search";
 import type { UpdateTaskInput } from "@/renderer/lib/ipc/tasks";
+import {
+  exportTablesToExcel,
+  hasMarkdownTable,
+} from "@/renderer/lib/markdown-table-export";
 import { DAY_SECS, dayStart } from "@/renderer/lib/planning";
 import { queryKeys } from "@/renderer/lib/query/keys";
 import {
@@ -736,6 +736,19 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+function sameMessagesForAutosave(first: Message[], second: Message[]): boolean {
+  return JSON.stringify(first) === JSON.stringify(second);
+}
+
+function promoteChatRecency(chats: Chat[], id: number): Chat[] {
+  const chat = chats.find((item) => item.id === id);
+  if (!chat) return chats;
+  return [
+    { ...chat, at: Math.floor(Date.now() / 1000) },
+    ...chats.filter((item) => item.id !== id),
+  ];
+}
+
 export function AssistantPage() {
   const queryClient = useQueryClient();
   const provider = useProviderSettings();
@@ -1105,7 +1118,10 @@ export function AssistantPage() {
   ): boolean => {
     const active = readChats();
     if (active.some((chat) => chat.id === id)) {
-      const next = active.map((chat) => (chat.id === id ? patch(chat) : chat));
+      const patched = active.map((chat) =>
+        chat.id === id ? patch(chat) : chat,
+      );
+      const next = promoteChatRecency(patched, id);
       writeChats(next);
       setChats(next);
       return true;
@@ -1838,6 +1854,9 @@ export function AssistantPage() {
     if (!historyReady || messages.length === 0) return;
     setChats((current) => {
       const previous = current.find((chat) => chat.id === chatId);
+      if (previous && sameMessagesForAutosave(previous.messages, messages)) {
+        return current;
+      }
       const title = previous?.customTitle
         ? previous.title
         : messages[0].text.slice(0, 60);
@@ -2049,11 +2068,12 @@ export function AssistantPage() {
     const patch = (items: Message[]) =>
       items.map((item) => (item.id === messageId ? { ...item, action } : item));
     if (ownerChatId === chatIdRef.current) setMessages(patch);
-    const next = readChats().map((chat) =>
+    const patched = readChats().map((chat) =>
       chat.id === ownerChatId
         ? { ...chat, messages: patch(chat.messages) }
         : chat,
     );
+    const next = promoteChatRecency(patched, ownerChatId);
     writeChats(next);
     setChats(next);
   };
