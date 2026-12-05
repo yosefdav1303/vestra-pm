@@ -1737,17 +1737,26 @@ export function AssistantPage() {
       }
       paintPlan(labels.length, true);
       const reportedMeta = (choice && takeAnswerMeta()) || undefined;
+      const exactMeta =
+        reportedMeta?.used && reportedMeta.size ? reportedMeta : undefined;
+      const estimateSource =
+        answerFallback && customProvider
+          ? { provider: customProvider.kind, model: customProvider.model }
+          : choice
+            ? { provider: choice.provider, model: choice.model }
+            : customProvider
+              ? { provider: customProvider.kind, model: customProvider.model }
+              : null;
       const estimatedMeta =
-        !reportedMeta && customProvider
+        !exactMeta && estimateSource
           ? {
-              provider: customProvider.kind,
-              model: customProvider.model,
-              tokens: null,
+              provider: estimateSource.provider,
+              model: estimateSource.model,
+              tokens: reportedMeta?.tokens ?? null,
               used:
-                estimateTokens(`${history}
-${providerQuestion}
-${answer}`) + 4_000,
-              size: estimatedModelContextSize(customProvider.model),
+                estimateTokens(`${history}\n${providerQuestion}\n${answer}`) +
+                4_000,
+              size: estimatedModelContextSize(estimateSource.model),
               seconds: Math.max(
                 1,
                 Math.round((Date.now() - askStarted) / 1000),
@@ -1755,7 +1764,7 @@ ${answer}`) + 4_000,
               estimated: true,
             }
           : undefined;
-      const meta = reportedMeta ?? estimatedMeta;
+      const meta = exactMeta ?? estimatedMeta;
       const id = deliver({
         role: "assistant",
         text,
