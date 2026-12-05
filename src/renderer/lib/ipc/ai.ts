@@ -200,12 +200,14 @@ const answerSchema = z.object({
   size: z.number().nullable(),
 });
 export type AiAnswerMeta = {
-  provider: AiProvider;
+  provider: string;
   model: string;
   tokens: number | null;
   used: number | null;
   size: number | null;
   seconds: number;
+  /** true bila usage diperkirakan lokal karena provider tidak melaporkan context window. */
+  estimated?: boolean;
 };
 
 let lastMeta: AiAnswerMeta | null = null;

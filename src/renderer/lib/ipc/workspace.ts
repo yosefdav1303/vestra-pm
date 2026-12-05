@@ -102,6 +102,11 @@ export function restoreWorkspaceBackup(bytes: number[]): Promise<string> {
   return call<string>("restore_workspace_backup", { bytes });
 }
 
+/** Restore lewat dialog OS supaya workspace copy portable membawa lampiran dan chat. */
+export function restoreWorkspaceBackupFile(): Promise<string> {
+  return call<string>("restore_workspace_backup_file");
+}
+
 export function tickWorkspaceAutoBackup(): Promise<boolean> {
   return call<boolean>("tick_workspace_auto_backup");
 }

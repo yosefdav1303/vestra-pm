@@ -23,8 +23,10 @@ import {
 } from "@/renderer/lib/planning";
 import {
   loadReminders,
+  nextReminderAt,
   REMINDERS_KEY,
   type Reminder,
+  type ReminderRecurrence,
 } from "@/renderer/lib/reminders";
 import { taskUpdateInput } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
@@ -108,6 +110,7 @@ export function TodayPage() {
   const [addingReminder, setAddingReminder] = useState(false);
   const [reminderText, setReminderText] = useState("");
   const [reminderTime, setReminderTime] = useState("");
+  const [reminderRepeat, setReminderRepeat] = useState<ReminderRecurrence>("");
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === REMINDERS_KEY) setReminders(loadReminders());
@@ -346,21 +349,36 @@ export function TodayPage() {
     const text = reminderText.trim();
     if (!text) return;
     const [hour, minute] = reminderTime.split(":").map(Number);
-    const at = new Date();
-    at.setHours(hour, minute, 0, 0);
-    if (!Number.isFinite(at.getTime()) || at.getTime() <= Date.now()) {
+    const first = new Date();
+    first.setHours(hour, minute, 0, 0);
+    if (!Number.isFinite(first.getTime())) {
       toast.error(t("Choose a time later today for the reminder."));
       return;
     }
+    const recurrence = reminderRepeat;
+    if (!recurrence && first.getTime() <= Date.now()) {
+      toast.error(t("Choose a time later today for the reminder."));
+      return;
+    }
+    const at = recurrence
+      ? nextReminderAt(first.getTime(), recurrence, Date.now())
+      : first.getTime();
     if (
       saveReminders((list) => [
-        { id: Date.now(), text, at: at.getTime() },
+        {
+          id: Date.now(),
+          text,
+          at,
+          anchorAt: at,
+          ...(recurrence ? { recurrence } : {}),
+        },
         ...list,
       ])
     ) {
       setReminderText("");
+      setReminderRepeat("");
       setAddingReminder(false);
-      toast.success(t("Reminder set for {0}", hhmm(at.getTime() / 1000)));
+      toast.success(t("Reminder set for {0}", hhmm(at / 1000)));
     }
   };
   const nowTop = top(nowHours);
@@ -592,6 +610,21 @@ export function TodayPage() {
                 value={reminderTime}
                 onChange={(event) => setReminderTime(event.target.value)}
               />
+              <select
+                className="inp cal-repeat"
+                aria-label={t("Repeat")}
+                value={reminderRepeat}
+                onChange={(event) =>
+                  setReminderRepeat(event.target.value as ReminderRecurrence)
+                }
+              >
+                <option value="">{t("Does not repeat")}</option>
+                <option value="daily">{t("Daily")}</option>
+                <option value="weekdays">{t("Weekdays")}</option>
+                <option value="weekend">{t("Weekends")}</option>
+                <option value="weekly">{t("Weekly")}</option>
+                <option value="monthly">{t("Monthly")}</option>
+              </select>
               <button
                 type="button"
                 className="btn g sm sp"
@@ -619,7 +652,10 @@ export function TodayPage() {
               {item.at !== undefined ? (
                 <b className="cal-rem-time">{hhmm(item.at / 1000)}</b>
               ) : null}
-              <span className="trunc grow">{item.text}</span>
+              <span className="trunc grow">
+                {item.recurrence ? "↻ " : ""}
+                {item.text}
+              </span>
               <button
                 type="button"
                 className="ib"
@@ -651,7 +687,10 @@ export function TodayPage() {
                   {hhmm(item.at / 1000)}
                 </b>
               ) : null}
-              <span className="trunc grow">{item.text}</span>
+              <span className="trunc grow">
+                {item.recurrence ? "↻ " : ""}
+                {item.text}
+              </span>
               <button
                 type="button"
                 className="ib"

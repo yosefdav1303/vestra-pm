@@ -90,6 +90,22 @@ export async function removeAssistantMemory(id: string) {
   });
 }
 
+/** Urutan memori untuk prompt: fakta project terpilih dan general selalu
+ * mendapat prioritas sebelum memori project lain mengisi sisa batas konteks. */
+export function prioritizedAssistantMemory(
+  items: AssistantMemory[],
+  projectId: number | null,
+): AssistantMemory[] {
+  const general = items.filter((item) => item.projectId === null);
+  const selected =
+    projectId === null
+      ? []
+      : items.filter((item) => item.projectId === projectId);
+  const selectedIds = new Set([...general, ...selected].map((item) => item.id));
+  const rest = items.filter((item) => !selectedIds.has(item.id));
+  return [...selected, ...general, ...rest];
+}
+
 export function memoryForProject(
   items: AssistantMemory[],
   projectId: number | null,

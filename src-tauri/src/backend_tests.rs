@@ -448,6 +448,9 @@ fn salinan_workspace_membawa_manifest_dan_tidak_menimpa_asli() {
         "import_file_bytes",
         json!({ "name": "dokumen.txt", "mimeType": "text/plain", "bytes": [104, 97, 108, 111], "folder": "Files" }),
     );
+    let history = harness.root.join(".vestra/assistant-history.json");
+    fs::create_dir_all(history.parent().unwrap()).expect("history dir");
+    fs::write(&history, r#"{"chats":[],"archived":[],"activeId":0}"#).expect("history");
 
     let copy_path = harness.ok("export_workspace_copy", json!({}));
     let copy_path = copy_path.as_str().unwrap();
@@ -455,6 +458,78 @@ fn salinan_workspace_membawa_manifest_dan_tidak_menimpa_asli() {
     // Database salinan disimpan di `.vestra/`, sama seperti workspace asli.
     assert!(Path::new(copy_path).join(".vestra/workspace.db").exists());
     assert!(Path::new(copy_path).join("Files/dokumen.txt").exists());
+    assert!(Path::new(copy_path)
+        .join(".vestra/assistant-history.json")
+        .exists());
+}
+
+#[test]
+fn restore_portable_membawa_lampiran_dan_riwayat_assistant() {
+    let harness = Harness::new();
+    let source_root = harness.root.join("Workspace-copy");
+    let source_db = source_root.join(".vestra/workspace.db");
+    fs::create_dir_all(source_db.parent().unwrap()).expect("source db dir");
+    let source_connection = rusqlite::Connection::open(&source_db).expect("source connection");
+    source_connection
+        .execute_batch(
+            "CREATE TABLE file_assets (relative_path TEXT NOT NULL, availability TEXT NOT NULL);
+             INSERT INTO file_assets VALUES ('Files/docs/lampiran.txt', 'available');
+             INSERT INTO file_assets VALUES ('Exports/managed.txt', 'available');",
+        )
+        .expect("source file assets");
+    drop(source_connection);
+    fs::create_dir_all(source_root.join("Files/docs")).expect("source files");
+    fs::write(source_root.join("Files/docs/lampiran.txt"), b"lampiran").expect("attachment");
+    fs::write(
+        source_root.join(".vestra/assistant-history.json"),
+        br#"{"chats":[],"archived":[],"activeId":0}"#,
+    )
+    .expect("source history");
+    fs::create_dir_all(source_root.join("Exports")).expect("exports");
+    fs::write(source_root.join("Exports/managed.txt"), b"managed").expect("managed export");
+
+    let restored = harness.root.join("Restored-copy");
+    fs::create_dir_all(&restored).expect("restored");
+    copy_portable_workspace_contents(&source_db, &restored).expect("copy portable");
+
+    assert_eq!(
+        fs::read(restored.join("Files/docs/lampiran.txt")).expect("restored attachment"),
+        b"lampiran"
+    );
+    assert!(restored.join(".vestra/assistant-history.json").exists());
+    assert_eq!(
+        fs::read(restored.join("Exports/managed.txt")).expect("restored managed export"),
+        b"managed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_portable_tidak_mengikuti_symlink_parent() {
+    let harness = Harness::new();
+    let source_root = harness.root.join("Workspace-copy");
+    let source_db = source_root.join(".vestra/workspace.db");
+    fs::create_dir_all(source_db.parent().unwrap()).expect("source db dir");
+    let source_connection = rusqlite::Connection::open(&source_db).expect("source connection");
+    source_connection
+        .execute_batch(
+            "CREATE TABLE file_assets (relative_path TEXT NOT NULL, availability TEXT NOT NULL);
+             INSERT INTO file_assets VALUES ('Files/linkdir/secret.txt', 'available');",
+        )
+        .expect("source file assets");
+    drop(source_connection);
+
+    let outside = harness.root.join("outside");
+    fs::create_dir_all(&outside).expect("outside dir");
+    fs::write(outside.join("secret.txt"), b"secret").expect("outside secret");
+    fs::create_dir_all(source_root.join("Files")).expect("files dir");
+    std::os::unix::fs::symlink(&outside, source_root.join("Files/linkdir")).expect("symlink");
+
+    let restored = harness.root.join("Restored-copy");
+    fs::create_dir_all(&restored).expect("restored");
+    copy_portable_workspace_contents(&source_db, &restored).expect("copy portable");
+
+    assert!(!restored.join("Files/linkdir/secret.txt").exists());
 }
 
 #[test]

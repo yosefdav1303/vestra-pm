@@ -2408,6 +2408,23 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
             .run_to_completion(100, std::time::Duration::from_millis(10), None)
             .map_err(|error| error.to_string())?;
     }
+    for history in [
+        assistant_history_path(&root),
+        assistant_history_temp_path(&assistant_history_path(&root)),
+        assistant_history_backup_path(&assistant_history_path(&root)),
+    ] {
+        if !history.is_file() {
+            continue;
+        }
+        let target_history = copy_root.join(".vestra").join(history.file_name().ok_or("Invalid assistant history name")?);
+        if let Some(parent) = target_history.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        if let Err(error) = fs::copy(&history, &target_history) {
+            let _ = fs::remove_dir_all(&copy_root);
+            return Err(error.to_string());
+        }
+    }
     let files = source
         .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
         .map_err(|error| error.to_string())?
@@ -2499,6 +2516,105 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
         ));
     }
     Ok(copy_root.display().to_string())
+}
+
+fn copy_portable_workspace_contents(source_database: &Path, restored_root: &Path) -> Result<(), String> {
+    let Some(vestra_dir) = source_database.parent() else {
+        return Ok(());
+    };
+    if vestra_dir.file_name().and_then(|name| name.to_str()) != Some(".vestra") {
+        return Ok(());
+    }
+    let Some(source_root) = vestra_dir.parent() else {
+        return Ok(());
+    };
+
+    // Hanya file yang memang tercatat sebagai managed asset yang disalin. Ini
+    // menghindari recursive self-copy, backup nested yang membengkak, dan file
+    // arbitrer di luar daftar workspace. Symlink tidak pernah diikuti.
+    let connection = Connection::open(source_database).map_err(|error| error.to_string())?;
+    let files = connection
+        .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
+        .map_err(|error| error.to_string())?
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    for relative_path in files {
+        let relative = Path::new(&relative_path);
+        let mut parts = relative.components();
+        let valid_root = matches!(
+            parts.next().and_then(|part| part.as_os_str().to_str()),
+            Some("Notes" | "Projects" | "Files" | "Exports")
+        );
+        if !valid_root
+            || relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| matches!(component, Component::ParentDir))
+        {
+            return Err("Workspace file path is outside the restore root".to_string());
+        }
+        let source_file = source_root.join(relative);
+        let metadata = match fs::symlink_metadata(&source_file) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            continue;
+        }
+        // Parent directories can themselves be symlinks in a shared backup.
+        // Canonicalize both sides and refuse anything that resolves outside
+        // the selected workspace copy.
+        let canonical_root = fs::canonicalize(source_root).map_err(|error| error.to_string())?;
+        let canonical_file = match fs::canonicalize(&source_file) {
+            Ok(path) => path,
+            Err(error) => return Err(error.to_string()),
+        };
+        if !canonical_file.starts_with(&canonical_root) {
+            continue;
+        }
+        let target_file = restored_root.join(relative);
+        if let Some(parent) = target_file.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        fs::copy(&source_file, &target_file).map_err(|error| error.to_string())?;
+    }
+
+    for history in [
+        assistant_history_path(source_root),
+        assistant_history_temp_path(&assistant_history_path(source_root)),
+        assistant_history_backup_path(&assistant_history_path(source_root)),
+    ] {
+        if !history.is_file() {
+            continue;
+        }
+        let target_history = restored_root.join(".vestra").join(history.file_name().ok_or("Invalid assistant history name")?);
+        if let Some(parent) = target_history.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        fs::copy(&history, &target_history).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Restore backup yang dipilih lewat dialog OS. Berbeda dengan input file web,
+/// path aslinya terlihat di sini sehingga workspace copy portable juga membawa
+/// lampiran dan riwayat Assistant. Workspace aktif tidak pernah ditimpa.
+#[tauri::command]
+async fn restore_workspace_backup_file<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+    let Some(source) = pick_paths(&app, false).into_iter().next() else {
+        return Ok(String::new());
+    };
+    if source.extension().and_then(|value| value.to_str()) != Some("db") {
+        return Err("Choose a Vestra workspace database (.db)".to_string());
+    }
+    let root = workspace_root(&app)?;
+    let bytes = fs::read(&source).map_err(|error| error.to_string())?;
+    let restored = restore_workspace_backup_bytes(&root, bytes)?;
+    copy_portable_workspace_contents(&source, Path::new(&restored))?;
+    Ok(restored)
 }
 
 #[tauri::command]
@@ -4959,6 +5075,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         move_workspace,
         check_workspace_integrity,
         restore_workspace_backup,
+        restore_workspace_backup_file,
         ai::ai_connections,
         ai::ai_save_key,
         ai::ai_delete_key,
