@@ -6,6 +6,9 @@ import {
   Copy,
   FilePlus,
   FileText,
+  Folder,
+  FolderInput,
+  FolderPlus,
   ListChecks,
   PanelLeftClose,
   PanelLeftOpen,
@@ -181,6 +184,8 @@ type Chat = {
   archivedAt?: number;
   /** Judul manual tidak lagi ditimpa dari prompt pertama. */
   customTitle?: boolean;
+  /** Folder organisasi chat di sidebar Assistant. */
+  folder?: string;
 };
 type QueuedPrompt = {
   chat: number;
@@ -297,6 +302,7 @@ function messageTime(at?: number): string | null {
 
 const CHATS_KEY = "vestra-assistant-chats";
 const ARCHIVE_KEY = "vestra-assistant-archived-chats";
+const FOLDERS_KEY = "vestra-assistant-chat-folders";
 const ACTIVE_KEY = "vestra-assistant-active-chat";
 const SCOPES: Array<[ScopeKey, string, SearchHit["entityType"][]]> = [
   ["work", t("Tasks & projects"), ["task", "project"]],
@@ -551,6 +557,7 @@ type HistorySnapshot = {
   chats: Chat[];
   archived: Chat[];
   activeId: number;
+  folders: string[];
 };
 
 let memoryHistory: HistorySnapshot | null = null;
@@ -569,11 +576,23 @@ function readLocalChats(key: string): Chat[] {
   }
 }
 
+function readLocalFolders(): string[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(FOLDERS_KEY) ?? "[]");
+    return Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 function localHistorySnapshot(): HistorySnapshot {
   return {
     chats: readLocalChats(CHATS_KEY),
     archived: readLocalChats(ARCHIVE_KEY),
     activeId: Number(localStorage.getItem(ACTIVE_KEY) ?? 0),
+    folders: readLocalFolders(),
   };
 }
 
@@ -602,6 +621,11 @@ function parseHistory(text: string | null): HistorySnapshot | null {
       chats: value.chats,
       archived: value.archived,
       activeId: Number(value.activeId ?? 0),
+      folders: Array.isArray(value.folders)
+        ? value.folders.filter(
+            (folder): folder is string => typeof folder === "string",
+          )
+        : [],
     };
   } catch {
     return null;
@@ -623,11 +647,13 @@ function persistHistory() {
         localStorage.removeItem(CHATS_KEY);
         localStorage.removeItem(ARCHIVE_KEY);
         localStorage.removeItem(ACTIVE_KEY);
+        localStorage.removeItem(FOLDERS_KEY);
         return;
       }
       localStorage.setItem(CHATS_KEY, JSON.stringify(snapshot.chats));
       localStorage.setItem(ARCHIVE_KEY, JSON.stringify(snapshot.archived));
       localStorage.setItem(ACTIVE_KEY, String(snapshot.activeId));
+      localStorage.setItem(FOLDERS_KEY, JSON.stringify(snapshot.folders));
     })
     .catch(() => {
       if (historyWarningShown) return;
@@ -646,6 +672,13 @@ function writeChats(next: Chat[]) {
 function writeArchivedChats(next: Chat[]) {
   const current = memoryHistory ?? localHistorySnapshot();
   memoryHistory = { ...current, archived: next };
+  historyVersion += 1;
+  persistHistory();
+}
+
+function writeChatFolders(next: string[]) {
+  const current = memoryHistory ?? localHistorySnapshot();
+  memoryHistory = { ...current, folders: next };
   historyVersion += 1;
   persistHistory();
 }
@@ -669,6 +702,7 @@ function mergeHistory(
     chats: mergeChats(overlay.chats, base.chats),
     archived: mergeChats(overlay.archived, base.archived),
     activeId: overlay.activeId || base.activeId,
+    folders: [...new Set([...overlay.folders, ...base.folders])],
   };
 }
 
@@ -701,6 +735,9 @@ export function AssistantPage() {
   const [archivedChats, setArchivedChats] = useState<Chat[]>(readArchivedChats);
   const [editingChat, setEditingChat] = useState<number | null>(null);
   const [chatTitleDraft, setChatTitleDraft] = useState("");
+  const [chatFolders, setChatFolderList] = useState<string[]>(readLocalFolders);
+  const [folderDraft, setFolderDraft] = useState("");
+  const [movingChat, setMovingChat] = useState<number | null>(null);
   const [chatId, setChatId] = useState<number>(() => savedActiveChat().id);
   const [messages, setMessages] = useState<Message[]>(
     () => savedActiveChat().messages,
@@ -722,6 +759,7 @@ export function AssistantPage() {
       if (!live) return;
       setChats(snapshot.chats);
       setArchivedChats(snapshot.archived);
+      setChatFolderList(snapshot.folders);
       const active = snapshot.chats.find(
         (chat) => chat.id === snapshot.activeId,
       );
@@ -1757,6 +1795,7 @@ export function AssistantPage() {
           at: Math.floor(Date.now() / 1000),
           messages,
           customTitle: previous?.customTitle,
+          folder: previous?.folder,
         },
         ...current.filter((chat) => chat.id !== chatId),
       ];
@@ -1796,6 +1835,34 @@ export function AssistantPage() {
     );
     writeChats(next);
     setChats(next);
+  };
+  const setFolders = (next: string[]) => {
+    writeChatFolders(next);
+    setChatFolderList(next);
+  };
+  const createFolder = () => {
+    const name = folderDraft.trim().slice(0, 60);
+    if (!name) return;
+    if (
+      chatFolders.some((folder) => folder.toLowerCase() === name.toLowerCase())
+    ) {
+      toast.error(t("Folder already exists"));
+      return;
+    }
+    setFolders([...chatFolders, name]);
+    setFolderDraft("");
+  };
+  const assignChatFolder = (chat: Chat, folder: string) => {
+    const next = readChats().map((item) =>
+      item.id === chat.id ? { ...item, folder: folder || undefined } : item,
+    );
+    writeChats(next);
+    setChats(next);
+    setMovingChat(null);
+  };
+  const deleteEmptyFolder = (folder: string) => {
+    if (chats.some((chat) => chat.folder === folder)) return;
+    setFolders(chatFolders.filter((item) => item !== folder));
   };
   const removeChat = (id: number) => {
     const doomed = chats.find((chat) => chat.id === id);
@@ -2119,17 +2186,27 @@ export function AssistantPage() {
   };
 
   const today = dayStart();
+  const visibleFolders = [
+    ...new Set([
+      ...chatFolders,
+      ...chats.flatMap((chat) => (chat.folder ? [chat.folder] : [])),
+    ]),
+  ];
+  const unfiledChats = chats.filter((chat) => !chat.folder);
   const groups = [
-    { label: t("Today"), items: chats.filter((chat) => chat.at >= today) },
+    {
+      label: t("Today"),
+      items: unfiledChats.filter((chat) => chat.at >= today),
+    },
     {
       label: t("This week"),
-      items: chats.filter(
+      items: unfiledChats.filter(
         (chat) => chat.at < today && chat.at >= today - 7 * DAY_SECS,
       ),
     },
     {
       label: t("Older"),
-      items: chats.filter((chat) => chat.at < today - 7 * DAY_SECS),
+      items: unfiledChats.filter((chat) => chat.at < today - 7 * DAY_SECS),
     },
   ].filter((group) => group.items.length > 0);
   const lastAnswer = [...messages]
@@ -2212,12 +2289,94 @@ export function AssistantPage() {
     input.current?.focus();
   };
 
+  const renderChatRow = (chat: Chat) => (
+    <div
+      key={chat.id}
+      className={cn("ni asst-chat", chat.id === chatId && "on")}
+    >
+      {editingChat === chat.id ? (
+        <input
+          className="grow asst-chat-rename"
+          ref={(element) => element?.focus()}
+          value={chatTitleDraft}
+          aria-label={t("Chat title")}
+          onChange={(event) => setChatTitleDraft(event.target.value)}
+          onBlur={() => saveChatTitle(chat)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              saveChatTitle(chat);
+            }
+            if (event.key === "Escape") setEditingChat(null);
+          }}
+        />
+      ) : movingChat === chat.id ? (
+        <select
+          className="grow asst-chat-folder-select"
+          ref={(element) => element?.focus()}
+          value={chat.folder ?? ""}
+          aria-label={t("Move chat to folder")}
+          onChange={(event) => assignChatFolder(chat, event.target.value)}
+          onBlur={() => setMovingChat(null)}
+        >
+          <option value="">{t("No folder")}</option>
+          {visibleFolders.map((folder) => (
+            <option key={folder} value={folder}>
+              {folder}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <button
+          type="button"
+          className="trunc grow"
+          onClick={() => openChat(chat)}
+        >
+          {chat.title}
+        </button>
+      )}
+      <button
+        type="button"
+        className="del"
+        aria-label={t("Rename chat {0}", chat.title)}
+        onClick={() => {
+          setEditingChat(chat.id);
+          setChatTitleDraft(chat.title);
+        }}
+      >
+        <Pencil />
+      </button>
+      <button
+        type="button"
+        className="del"
+        aria-label={t("Move chat to folder")}
+        onClick={() => setMovingChat(chat.id)}
+      >
+        <FolderInput />
+      </button>
+      <button
+        type="button"
+        className="del"
+        aria-label={t("Archive chat {0}", chat.title)}
+        onClick={() => removeChat(chat.id)}
+      >
+        <Trash2 />
+      </button>
+    </div>
+  );
+
   if (!historyReady) {
     return <div className="pad mut">{t("Loading…")}</div>;
   }
 
   return (
-    <div className={cn("asst", wideChat && "wide", docMessage && "with-doc")}>
+    <div
+      className={cn(
+        "asst",
+        wideChat && "wide",
+        docMessage && "with-doc",
+        plan.length > 0 && "with-plan",
+      )}
+    >
       <Crumbs items={["AI Assistant", title]} />
       {!wideChat ? (
         <div className="asst-nav">
@@ -2230,71 +2389,68 @@ export function AssistantPage() {
             <Plus />
             {t("New chat")}
           </button>
-          {groups.length === 0 ? (
+          <form
+            className="asst-folder-new"
+            onSubmit={(event) => {
+              event.preventDefault();
+              createFolder();
+            }}
+          >
+            <input
+              value={folderDraft}
+              aria-label={t("Folder name")}
+              placeholder={t("New folder…")}
+              onChange={(event) => setFolderDraft(event.target.value)}
+            />
+            <button
+              type="submit"
+              className="ib"
+              aria-label={t("Create folder")}
+            >
+              <FolderPlus />
+            </button>
+          </form>
+          {groups.length === 0 && visibleFolders.length === 0 ? (
             <p className="note" style={{ padding: "0 8px" }}>
               {t("Your chat history shows up here.")}
             </p>
           ) : null}
+          {visibleFolders.map((folder) => {
+            const items = chats.filter((chat) => chat.folder === folder);
+            return (
+              <details key={folder} className="asst-folder" open>
+                <summary>
+                  <Folder />
+                  <span className="trunc grow">{folder}</span>
+                  {items.length === 0 ? (
+                    <button
+                      type="button"
+                      className="del"
+                      aria-label={t("Delete empty folder")}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        deleteEmptyFolder(folder);
+                      }}
+                    >
+                      <Trash2 />
+                    </button>
+                  ) : null}
+                </summary>
+                {items.length === 0 ? (
+                  <p className="note asst-folder-empty">{t("No chats yet")}</p>
+                ) : (
+                  items.map(renderChatRow)
+                )}
+              </details>
+            );
+          })}
           {groups.map((group) => (
             <div key={group.label}>
               <div className="eyebrow" style={{ padding: "8px 8px 6px" }}>
                 {group.label}
               </div>
-              {group.items.map((chat) => (
-                <div
-                  key={chat.id}
-                  className={cn("ni asst-chat", chat.id === chatId && "on")}
-                >
-                  {editingChat === chat.id ? (
-                    <input
-                      className="grow asst-chat-rename"
-                      ref={(element) => element?.focus()}
-                      value={chatTitleDraft}
-                      aria-label={t("Chat title")}
-                      onChange={(event) =>
-                        setChatTitleDraft(event.target.value)
-                      }
-                      onBlur={() => saveChatTitle(chat)}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === "Enter" &&
-                          !event.nativeEvent.isComposing
-                        ) {
-                          saveChatTitle(chat);
-                        }
-                        if (event.key === "Escape") setEditingChat(null);
-                      }}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      className="trunc grow"
-                      onClick={() => openChat(chat)}
-                    >
-                      {chat.title}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="del"
-                    aria-label={t("Rename chat {0}", chat.title)}
-                    onClick={() => {
-                      setEditingChat(chat.id);
-                      setChatTitleDraft(chat.title);
-                    }}
-                  >
-                    <Pencil />
-                  </button>
-                  <button
-                    type="button"
-                    className="del"
-                    aria-label={t("Archive chat {0}", chat.title)}
-                    onClick={() => removeChat(chat.id)}
-                  >
-                    <Trash2 />
-                  </button>
-                </div>
-              ))}
+              {group.items.map(renderChatRow)}
             </div>
           ))}
           {archivedChats.length > 0 ? (

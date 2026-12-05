@@ -2546,8 +2546,11 @@ html .stage {
 @layer components {
   .asst {
     display: grid;
-    grid-template-columns: 220px 1fr 300px;
+    grid-template-columns: 220px minmax(0, 1fr);
     height: 100%;
+  }
+  .asst.with-plan {
+    grid-template-columns: 220px minmax(0, 1fr) 300px;
   }
   .asst.wide {
     grid-template-columns: minmax(0, 1fr);
@@ -2566,6 +2569,59 @@ html .stage {
     padding: 14px 10px;
     overflow-y: auto;
     min-height: 0;
+  }
+  .asst-folder-new {
+    display: flex;
+    gap: 5px;
+    margin: -4px 0 12px;
+  }
+  .asst-folder-new input,
+  .asst-chat-folder-select {
+    min-width: 0;
+    height: 27px;
+    border: 1px solid var(--bd);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 12px;
+    padding: 0 8px;
+    outline: none;
+  }
+  .asst-folder-new input {
+    flex: 1;
+  }
+  .asst-folder {
+    margin-bottom: 8px;
+  }
+  .asst-folder summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 6px;
+    color: var(--dim);
+    cursor: pointer;
+    list-style: none;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .asst-folder summary::-webkit-details-marker {
+    display: none;
+  }
+  .asst-folder summary svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
+  .asst-folder summary .del {
+    display: none;
+  }
+  .asst-folder summary:hover .del,
+  .asst-folder summary:focus-within .del {
+    display: inline-flex;
+  }
+  .asst-folder-empty {
+    margin: 2px 8px 7px 24px;
   }
   .asst-chat button {
     font: inherit;
