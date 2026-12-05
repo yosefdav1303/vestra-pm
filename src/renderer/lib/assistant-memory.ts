@@ -103,7 +103,12 @@ export function prioritizedAssistantMemory(
       : items.filter((item) => item.projectId === projectId);
   const selectedIds = new Set([...general, ...selected].map((item) => item.id));
   const rest = items.filter((item) => !selectedIds.has(item.id));
-  return [...selected, ...general, ...rest];
+  const prioritized = [...selected];
+  for (let index = 0; index < Math.max(general.length, rest.length); index += 1) {
+    if (general[index]) prioritized.push(general[index]);
+    if (rest[index]) prioritized.push(rest[index]);
+  }
+  return prioritized;
 }
 
 export function memoryForProject(
