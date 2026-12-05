@@ -2410,7 +2410,15 @@ export function AssistantPage() {
       ) : movingChat === chat.id ? (
         <select
           className="grow asst-chat-folder-select"
-          ref={(element) => element?.focus()}
+          ref={(element) => {
+            if (!element) return;
+            element.focus();
+            try {
+              element.showPicker();
+            } catch {
+              // Browser lama tetap mendapat focus sehingga select bisa dibuka manual.
+            }
+          }}
           value={chat.folder ?? ""}
           aria-label={t("Choose chat folder")}
           onChange={(event) => assignChatFolder(chat, event.target.value)}
