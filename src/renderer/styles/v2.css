@@ -4844,6 +4844,27 @@ html.win-frameless.win-max #root {
   .safe-head .grow {
     min-width: min(100%, 280px);
   }
+  .backup-advanced {
+    margin-top: 10px;
+  }
+  .backup-advanced summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    list-style: none;
+  }
+  .backup-advanced summary::-webkit-details-marker {
+    display: none;
+  }
+  .backup-advanced summary .note {
+    margin: 0;
+    text-align: right;
+  }
+  .backup-advanced .safe-lower {
+    margin-top: 12px;
+  }
   .safe-danger {
     border-color: oklch(0.704 0.191 22 / 28%);
     background: var(--red-bg);

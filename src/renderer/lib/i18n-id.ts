@@ -1329,6 +1329,8 @@ export const ID: Record<string, string> = {
   "Custom fields": "Custom field",
   Daily: "Harian",
   "Data safety center": "Pusat keamanan data",
+  "One portable backup for moving this workspace to another laptop. Restore never replaces current data.":
+    "Satu backup portable untuk memindahkan workspace ini ke laptop lain. Restore tidak pernah menggantikan data saat ini.",
   "Does not repeat": "Tidak berulang",
   "Creates the next task when this one is done; set Due date for the schedule.":
     "Membuat task berikutnya saat task ini selesai; atur Due date untuk jadwalnya.",
@@ -1347,6 +1349,13 @@ export const ID: Record<string, string> = {
   "JSON export created: {0}": "Export JSON dibuat: {0}",
   "JSON workspace": "Workspace JSON",
   "Last automatic backup": "Backup otomatis terakhir",
+  "Advanced restore, import, and recovery":
+    "Restore, import, dan recovery lanjutan",
+  "Back up & export": "Backup & export",
+  "Exporting…": "Mengekspor…",
+  "Portable workspace exported: {0}": "Workspace portable diekspor: {0}",
+  "Restore creates a separate workspace copy and never overwrites current data.":
+    "Restore membuat salinan workspace terpisah dan tidak pernah menimpa data saat ini.",
   "Last backup": "Backup terakhir",
   "Latest snapshot": "Snapshot terbaru",
   "Markdown export created: {0}": "Export Markdown dibuat: {0}",
