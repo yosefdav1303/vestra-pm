@@ -2518,30 +2518,6 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
     Ok(copy_root.display().to_string())
 }
 
-fn copy_directory_contents_no_symlinks(source: &Path, target: &Path) -> Result<(), String> {
-    if !source.exists() {
-        return Ok(());
-    }
-    fs::create_dir_all(target).map_err(|error| error.to_string())?;
-    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
-        let path = entry.map_err(|error| error.to_string())?.path();
-        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-        if metadata.file_type().is_symlink() {
-            continue;
-        }
-        let destination = target.join(path.file_name().ok_or("Invalid backup file name")?);
-        if metadata.is_dir() {
-            copy_directory_contents_no_symlinks(&path, &destination)?;
-        } else if metadata.is_file() {
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-            }
-            fs::copy(&path, &destination).map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
-}
-
 fn copy_portable_workspace_contents(source_database: &Path, restored_root: &Path) -> Result<(), String> {
     let Some(vestra_dir) = source_database.parent() else {
         return Ok(());
@@ -2552,34 +2528,49 @@ fn copy_portable_workspace_contents(source_database: &Path, restored_root: &Path
     let Some(source_root) = vestra_dir.parent() else {
         return Ok(());
     };
-    for entry in fs::read_dir(source_root).map_err(|error| error.to_string())? {
-        let path = entry.map_err(|error| error.to_string())?.path();
-        let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
-        if name == ".vestra" || name.starts_with("Restored-") {
+
+    // Hanya file yang memang tercatat sebagai managed asset yang disalin. Ini
+    // menghindari recursive self-copy, backup nested yang membengkak, dan file
+    // arbitrer di luar daftar workspace. Symlink tidak pernah diikuti.
+    let connection = Connection::open(source_database).map_err(|error| error.to_string())?;
+    let files = connection
+        .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
+        .map_err(|error| error.to_string())?
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    for relative_path in files {
+        let relative = Path::new(&relative_path);
+        let mut parts = relative.components();
+        let valid_root = matches!(
+            parts.next().and_then(|part| part.as_os_str().to_str()),
+            Some("Notes" | "Projects" | "Files" | "Exports")
+        );
+        if !valid_root
+            || relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| matches!(component, Component::ParentDir))
+        {
+            return Err("Workspace file path is outside the restore root".to_string());
+        }
+        let source_file = source_root.join(relative);
+        let metadata = match fs::symlink_metadata(&source_file) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
             continue;
         }
-        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-        if metadata.file_type().is_symlink() {
-            continue;
+        let target_file = restored_root.join(relative);
+        if let Some(parent) = target_file.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        // Jangan menyalin folder yang berisi hasil restore itu sendiri. Ini bisa
-        // terjadi saat user memilih database workspace aktif yang berada di dalam
-        // folder Exports milik source.
-        if let (Ok(candidate), Ok(restored)) = (
-            fs::canonicalize(&path),
-            fs::canonicalize(restored_root),
-        ) {
-            if restored.starts_with(candidate) {
-                continue;
-            }
-        }
-        let target = restored_root.join(&name);
-        if path.is_dir() {
-            copy_directory_contents_no_symlinks(&path, &target)?;
-        } else if path.is_file() {
-            fs::copy(&path, &target).map_err(|error| error.to_string())?;
-        }
+        fs::copy(&source_file, &target_file).map_err(|error| error.to_string())?;
     }
+
     for history in [
         assistant_history_path(source_root),
         assistant_history_temp_path(&assistant_history_path(source_root)),

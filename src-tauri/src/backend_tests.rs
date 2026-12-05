@@ -469,7 +469,15 @@ fn restore_portable_membawa_lampiran_dan_riwayat_assistant() {
     let source_root = harness.root.join("Workspace-copy");
     let source_db = source_root.join(".vestra/workspace.db");
     fs::create_dir_all(source_db.parent().unwrap()).expect("source db dir");
-    fs::write(&source_db, b"db").expect("source db");
+    let source_connection = rusqlite::Connection::open(&source_db).expect("source connection");
+    source_connection
+        .execute_batch(
+            "CREATE TABLE file_assets (relative_path TEXT NOT NULL, availability TEXT NOT NULL);
+             INSERT INTO file_assets VALUES ('Files/docs/lampiran.txt', 'available');
+             INSERT INTO file_assets VALUES ('Exports/managed.txt', 'available');",
+        )
+        .expect("source file assets");
+    drop(source_connection);
     fs::create_dir_all(source_root.join("Files/docs")).expect("source files");
     fs::write(source_root.join("Files/docs/lampiran.txt"), b"lampiran").expect("attachment");
     fs::write(
