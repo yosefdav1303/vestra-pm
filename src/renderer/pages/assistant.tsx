@@ -4,7 +4,10 @@ import {
   ArrowUp,
   Check,
   Copy,
+  FileDown,
   FilePlus,
+  FileSpreadsheet,
+  Printer,
   FileText,
   Folder,
   FolderInput,
@@ -32,6 +35,11 @@ import { AiModelPicker } from "@/renderer/components/app/ai-model-picker";
 import { formatTokens } from "@/renderer/components/app/ai-usage";
 import { AssistantDiagram } from "@/renderer/components/app/assistant-diagram";
 import { AssistantDocument } from "@/renderer/components/app/assistant-document";
+import { printDocument } from "@/renderer/lib/document-html";
+import {
+  exportTablesToExcel,
+  hasMarkdownTable,
+} from "@/renderer/lib/markdown-table-export";
 import { AssistantMarkdown } from "@/renderer/components/app/assistant-markdown";
 import { encodeCanvasUi } from "@/renderer/components/app/canvas-ui-component";
 import { Crumbs } from "@/renderer/components/app/topbar";
@@ -118,6 +126,7 @@ import { call, isDesktop } from "@/renderer/lib/ipc/client";
 import {
   extractDocxText,
   extractPdfText,
+  exportDocx,
   readLocalDocument,
 } from "@/renderer/lib/ipc/documents";
 import { readClipboardImage } from "@/renderer/lib/ipc/files";
@@ -1993,6 +2002,25 @@ export function AssistantPage() {
     );
     return `${message.text}\n\n${t("Answer sources")}:\n${sources.join("\n")}`;
   };
+  const exportTitle = (message: Message) =>
+    (
+      message.doc?.title.trim() ||
+      message.diagram?.title.trim() ||
+      message.text.split("\n")[0]
+    ).slice(0, 80);
+
+  const exportMessageDocx = async (message: Message) => {
+    try {
+      const path = await exportDocx(
+        exportTitle(message) || t("Assistant answer"),
+        answerText(message),
+      );
+      if (path) toast.success(t("Saved to {0}", path));
+    } catch (error) {
+      toast.error(String(error));
+    }
+  };
+
   const saveAsPage = async (message: Message) => {
     const list = messagesRef.current;
     const prompt = list[list.findIndex((item) => item.id === message.id) - 1];
@@ -2853,6 +2881,44 @@ export function AssistantPage() {
                         <FilePlus />
                         {t("Save as page")}
                       </button>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => void exportMessageDocx(message)}
+                      >
+                        <FileDown />
+                        DOCX
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() =>
+                          printDocument(
+                            exportTitle(message) || t("Assistant answer"),
+                            answerText(message),
+                          )
+                        }
+                      >
+                        <Printer />
+                        PDF
+                      </button>
+                      {hasMarkdownTable(answerText(message)) ? (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => {
+                            const filename = exportTablesToExcel(
+                              answerText(message),
+                              exportTitle(message) || "vestra-export",
+                            );
+                            if (filename)
+                              toast.success(t("Saved to {0}", filename));
+                          }}
+                        >
+                          <FileSpreadsheet />
+                          Excel
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="btn sm"

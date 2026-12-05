@@ -82,7 +82,7 @@ export function slashQuery(text: string): string | null {
 }
 
 const DOCUMENT_REQUEST =
-  /\b(buat(kan)?|bikin(kan)?|tulis(kan)?|susun(kan)?|write|draft|create|make|generate|prepare)\b[^.?!\n]{0,60}\b(dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|rencana|plan)\b/i;
+  /\b(buat(kan)?|bikin(kan)?|tulis(kan)?|susun(kan)?|write|draft|create|make|generate|prepare)\b[^.?!\n]{0,60}\b(dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|pdf|docx|excel|xlsx|spreadsheet|rencana|plan)\b/i;
 
 const DESIGN_STRONG =
   /\b(desain(kan)?|design)\b[^.?!\n]{0,70}\b(ui|ux|ui\/ux|wireframe|mockup|mock ?up|tampilan|interface|halaman|landing page|dashboard|screen|layar|mobile app|web app)\b/i;
@@ -155,7 +155,7 @@ function requestedArtifact(text: string): "document" | "design" | null {
   )[0];
   const docMatches = Array.from(
     head.matchAll(
-      /\b(?:dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|plan|rencana)\b/gi,
+      /\b(?:dokumen|document|proposal|laporan|report|surat|letter|memo|sop|artikel|article|essay|esai|makalah|paper|notulen|minutes|kontrak|contract|brief|pdf|docx|excel|xlsx|spreadsheet|plan|rencana)\b/gi,
     ),
   );
   const visualMatches = Array.from(
