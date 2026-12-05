@@ -2595,6 +2595,46 @@ html .stage {
     color: var(--fg);
     background: var(--sec);
   }
+  .asst-chat-rename {
+    min-width: 0;
+    height: 24px;
+    border: 1px solid var(--bd);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 12px;
+    padding: 0 7px;
+  }
+  .asst-context {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    color: var(--dim);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .asst-context svg {
+    width: 16px;
+    height: 16px;
+    transform: rotate(-90deg);
+  }
+  .asst-context circle {
+    fill: none;
+    stroke-width: 2;
+  }
+  .asst-context .track {
+    stroke: var(--bd);
+  }
+  .asst-context .fill {
+    stroke: var(--fg);
+    stroke-linecap: round;
+  }
+  .asst-context.warn,
+  .asst-context.warn .fill {
+    color: var(--amber);
+    stroke: var(--amber);
+  }
   .asst-scroll {
     flex: 1;
     min-height: 0;

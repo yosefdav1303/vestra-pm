@@ -10,6 +10,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
+  Pencil,
   Plus,
   RefreshCw,
   Settings2,
@@ -54,8 +55,8 @@ import {
   localAnswer,
   localWebAnswer,
   providerReady,
-  readReasoningEffort,
   type ReasoningEffort,
+  readReasoningEffort,
   safeWebText,
   wantsWebSearch,
 } from "@/renderer/lib/assistant";
@@ -177,6 +178,8 @@ type Chat = {
   at: number;
   messages: Message[];
   archivedAt?: number;
+  /** Judul manual tidak lagi ditimpa dari prompt pertama. */
+  customTitle?: boolean;
 };
 type QueuedPrompt = {
   chat: number;
@@ -695,6 +698,8 @@ export function AssistantPage() {
   const [params, setParams] = useSearchParams();
   const [chats, setChats] = useState<Chat[]>(readChats);
   const [archivedChats, setArchivedChats] = useState<Chat[]>(readArchivedChats);
+  const [editingChat, setEditingChat] = useState<number | null>(null);
+  const [chatTitleDraft, setChatTitleDraft] = useState("");
   const [chatId, setChatId] = useState<number>(() => savedActiveChat().id);
   const [messages, setMessages] = useState<Message[]>(
     () => savedActiveChat().messages,
@@ -848,11 +853,6 @@ export function AssistantPage() {
     setReasoningState(value);
   };
   const fileInput = useRef<HTMLInputElement>(null);
-  const [scope, setScope] = useState<Record<ScopeKey, boolean>>({
-    work: true,
-    note: true,
-    file: true,
-  });
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
@@ -915,9 +915,7 @@ export function AssistantPage() {
       push(await searchWorkspace(word));
     }
 
-    const allowed = new Set(
-      SCOPES.filter(([key]) => scope[key]).flatMap(([, , types]) => types),
-    );
+    const allowed = new Set(SCOPES.flatMap(([, , types]) => types));
     return [...merged.values()]
       .filter((hit) => allowed.has(hit.entityType))
       .slice(0, 6);
@@ -955,6 +953,7 @@ export function AssistantPage() {
     });
   };
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scrollChatBottom reads refs and only needs the chat switch signal.
   useEffect(() => {
     if (!historyReady) return;
     scrollChatBottom("auto");
@@ -1744,9 +1743,18 @@ export function AssistantPage() {
   useEffect(() => {
     if (!historyReady || messages.length === 0) return;
     setChats((current) => {
-      const title = messages[0].text.slice(0, 60);
+      const previous = current.find((chat) => chat.id === chatId);
+      const title = previous?.customTitle
+        ? previous.title
+        : messages[0].text.slice(0, 60);
       const next = [
-        { id: chatId, title, at: Math.floor(Date.now() / 1000), messages },
+        {
+          id: chatId,
+          title,
+          at: Math.floor(Date.now() / 1000),
+          messages,
+          customTitle: previous?.customTitle,
+        },
         ...current.filter((chat) => chat.id !== chatId),
       ];
       writeChats(next);
@@ -1775,6 +1783,16 @@ export function AssistantPage() {
     nextMessageId.current =
       Math.max(0, ...chat.messages.map((message) => message.id)) + 1;
     scrollChatBottom("auto");
+  };
+  const saveChatTitle = (chat: Chat) => {
+    const title = chatTitleDraft.trim().slice(0, 80);
+    setEditingChat(null);
+    if (!title || title === chat.title) return;
+    const next = readChats().map((item) =>
+      item.id === chat.id ? { ...item, title, customTitle: true } : item,
+    );
+    writeChats(next);
+    setChats(next);
   };
   const removeChat = (id: number) => {
     const doomed = chats.find((chat) => chat.id === id);
@@ -2116,7 +2134,20 @@ export function AssistantPage() {
     .find((message) => message.role === "assistant");
   const sources = lastAnswer?.sources ?? [];
   const webSources = lastAnswer?.webSources ?? [];
-  const title = messages[0]?.text.slice(0, 40) ?? t("New chat");
+  const title =
+    chats.find((chat) => chat.id === chatId)?.title ??
+    messages[0]?.text.slice(0, 40) ??
+    t("New chat");
+  const usageMessage = [...messages]
+    .reverse()
+    .find((message) => message.meta?.used && message.meta.size);
+  const contextUsage =
+    usageMessage?.meta?.used && usageMessage.meta.size
+      ? Math.min(
+          100,
+          Math.round((usageMessage.meta.used / usageMessage.meta.size) * 100),
+        )
+      : null;
   const docMessage =
     messages.find(
       (message) => message.id === openDoc && (message.doc || message.diagram),
@@ -2211,12 +2242,39 @@ export function AssistantPage() {
                   key={chat.id}
                   className={cn("ni asst-chat", chat.id === chatId && "on")}
                 >
+                  {editingChat === chat.id ? (
+                    <input
+                      className="grow asst-chat-rename"
+                      value={chatTitleDraft}
+                      aria-label={t("Chat title")}
+                      onChange={(event) =>
+                        setChatTitleDraft(event.target.value)
+                      }
+                      onBlur={() => saveChatTitle(chat)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") saveChatTitle(chat);
+                        if (event.key === "Escape") setEditingChat(null);
+                      }}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="trunc grow"
+                      onClick={() => openChat(chat)}
+                    >
+                      {chat.title}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="trunc grow"
-                    onClick={() => openChat(chat)}
+                    className="del"
+                    aria-label={t("Rename chat {0}", chat.title)}
+                    onClick={() => {
+                      setEditingChat(chat.id);
+                      setChatTitleDraft(chat.title);
+                    }}
                   >
-                    {chat.title}
+                    <Pencil />
                   </button>
                   <button
                     type="button"
@@ -2266,6 +2324,28 @@ export function AssistantPage() {
           >
             {wideChat ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
+          {contextUsage !== null ? (
+            <span
+              className={cn("asst-context", contextUsage >= 80 && "warn")}
+              title={t(
+                "Context window: {0} of {1} tokens",
+                formatTokens(usageMessage?.meta?.used ?? 0),
+                formatTokens(usageMessage?.meta?.size ?? 0),
+              )}
+            >
+              <svg viewBox="0 0 18 18" aria-hidden="true">
+                <circle cx="9" cy="9" r="7" className="track" />
+                <circle
+                  cx="9"
+                  cy="9"
+                  r="7"
+                  className="fill"
+                  strokeDasharray={`${(contextUsage / 100) * 43.98} 43.98`}
+                />
+              </svg>
+              {t("{0}% context", contextUsage)}
+            </span>
+          ) : null}
         </div>
         <div ref={scroller} className="asst-scroll">
           <div className="col asst-thread">
@@ -2716,8 +2796,11 @@ export function AssistantPage() {
             ) : null}
             {queuedPrompts.length > 0 ? (
               <div className="asst-atts composer" aria-live="polite">
-                {queuedPrompts.map((item, index) => (
-                  <span key={`${item.text}-${index}`} className="asst-att">
+                {queuedPrompts.map((item) => (
+                  <span
+                    key={`${item.chat}-${item.messageId}`}
+                    className="asst-att"
+                  >
                     <span className="trunc">{t("Queued: {0}", item.text)}</span>
                   </span>
                 ))}
@@ -2791,11 +2874,6 @@ export function AssistantPage() {
               >
                 <Paperclip />
               </button>
-              {SCOPES.filter(([key]) => scope[key]).map(([key, label]) => (
-                <span key={key} className="chip sq">
-                  {label}
-                </span>
-              ))}
               <select
                 className="asst-reasoning"
                 aria-label={t("Reasoning mode")}
@@ -2869,7 +2947,7 @@ export function AssistantPage() {
           onClose={() => setOpenDoc(null)}
         />
       ) : null}
-      {!docMessage && !wideChat ? (
+      {!docMessage && !wideChat && plan.length > 0 ? (
         <aside className="col asst-side">
           <div className="eyebrow row">
             <ListChecks />
@@ -3043,26 +3121,6 @@ export function AssistantPage() {
                 <Trash2 />
               </button>
             </div>
-          ))}
-          <div className="eyebrow" style={{ marginTop: 20 }}>
-            {t("Scope")}
-          </div>
-          {SCOPES.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className="lr"
-              style={{ padding: 0 }}
-              aria-pressed={scope[key]}
-              onClick={() =>
-                setScope((value) => ({ ...value, [key]: !value[key] }))
-              }
-            >
-              <span className={cn("cb", scope[key] && "done")}>
-                {scope[key] ? <Check /> : null}
-              </span>
-              {label}
-            </button>
           ))}
         </aside>
       ) : null}
