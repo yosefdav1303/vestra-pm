@@ -736,6 +736,19 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+function sameMessagesForAutosave(first: Message[], second: Message[]): boolean {
+  return JSON.stringify(first) === JSON.stringify(second);
+}
+
+function promoteChatRecency(chats: Chat[], id: number): Chat[] {
+  const chat = chats.find((item) => item.id === id);
+  if (!chat) return chats;
+  return [
+    { ...chat, at: Math.floor(Date.now() / 1000) },
+    ...chats.filter((item) => item.id !== id),
+  ];
+}
+
 export function AssistantPage() {
   const queryClient = useQueryClient();
   const provider = useProviderSettings();
@@ -769,9 +782,6 @@ export function AssistantPage() {
   const [historyReady, setHistoryReady] = useState(false);
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
-  // Memuat/membuka chat bukan aktivitas baru; jangan jadikan chat itu paling
-  // baru hanya karena state-nya dimasukkan ulang ke editor.
-  const suppressNextAutosave = useRef<number | null>(chatId);
   // Muat riwayat dari workspace dulu; localStorage hanya dipakai untuk
   // migrasi versi lama karena kuotanya kecil.
   useEffect(() => {
@@ -1108,7 +1118,10 @@ export function AssistantPage() {
   ): boolean => {
     const active = readChats();
     if (active.some((chat) => chat.id === id)) {
-      const next = active.map((chat) => (chat.id === id ? patch(chat) : chat));
+      const patched = active.map((chat) =>
+        chat.id === id ? patch(chat) : chat,
+      );
+      const next = promoteChatRecency(patched, id);
       writeChats(next);
       setChats(next);
       return true;
@@ -1838,14 +1851,12 @@ export function AssistantPage() {
 
   // Percakapan disimpan lokal supaya riwayat tetap ada setelah app ditutup.
   useEffect(() => {
-    if (!historyReady) return;
-    if (suppressNextAutosave.current === chatId) {
-      suppressNextAutosave.current = null;
-      return;
-    }
-    if (messages.length === 0) return;
+    if (!historyReady || messages.length === 0) return;
     setChats((current) => {
       const previous = current.find((chat) => chat.id === chatId);
+      if (previous && sameMessagesForAutosave(previous.messages, messages)) {
+        return current;
+      }
       const title = previous?.customTitle
         ? previous.title
         : messages[0].text.slice(0, 60);
@@ -1880,7 +1891,6 @@ export function AssistantPage() {
     setOpenDoc(null);
   };
   const openChat = (chat: Chat) => {
-    suppressNextAutosave.current = chat.id;
     setChatId(chat.id);
     setMessages(chat.messages);
     setOpenDoc(null);
@@ -2058,11 +2068,12 @@ export function AssistantPage() {
     const patch = (items: Message[]) =>
       items.map((item) => (item.id === messageId ? { ...item, action } : item));
     if (ownerChatId === chatIdRef.current) setMessages(patch);
-    const next = readChats().map((chat) =>
+    const patched = readChats().map((chat) =>
       chat.id === ownerChatId
         ? { ...chat, messages: patch(chat.messages) }
         : chat,
     );
+    const next = promoteChatRecency(patched, ownerChatId);
     writeChats(next);
     setChats(next);
   };
