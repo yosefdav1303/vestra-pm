@@ -2,6 +2,7 @@ export type ReminderRecurrence =
   | ""
   | "daily"
   | "weekdays"
+  | "weekend"
   | "weekly"
   | "monthly";
 export type Reminder = {
@@ -17,6 +18,10 @@ export const SNOOZE_MS = 10 * 60_000;
 
 const RECURRENCES: Array<[RegExp, ReminderRecurrence]> = [
   [/\b(every weekday|tiap hari kerja|setiap hari kerja)\b/i, "weekdays"],
+  [
+    /\b(every weekend|tiap akhir pekan|setiap akhir pekan|tiap weekend|setiap weekend)\b/i,
+    "weekend",
+  ],
   [/\b(every day|daily|tiap hari|setiap hari)\b/i, "daily"],
   [/\b(every week|weekly|tiap minggu|setiap minggu|mingguan)\b/i, "weekly"],
   [/\b(every month|monthly|tiap bulan|setiap bulan|bulanan)\b/i, "monthly"],
@@ -106,7 +111,10 @@ export function nextReminderAt(
   while (
     candidate.getTime() <= from ||
     (recurrence === "weekdays" &&
-      (candidate.getDay() === 0 || candidate.getDay() === 6))
+      (candidate.getDay() === 0 || candidate.getDay() === 6)) ||
+    (recurrence === "weekend" &&
+      candidate.getDay() !== 0 &&
+      candidate.getDay() !== 6)
   )
     addDays(1);
   return candidate.getTime();
@@ -138,6 +146,9 @@ export function parseReminder(
   if (at.getTime() <= now) at.setDate(at.getDate() + 1);
   if (recurring.recurrence === "weekdays") {
     while (at.getDay() === 0 || at.getDay() === 6) at.setDate(at.getDate() + 1);
+  }
+  if (recurring.recurrence === "weekend") {
+    while (at.getDay() !== 0 && at.getDay() !== 6) at.setDate(at.getDate() + 1);
   }
   return {
     text: text || recurring.text || input.trim(),

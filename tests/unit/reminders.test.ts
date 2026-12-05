@@ -40,6 +40,15 @@ describe("reminders", () => {
     expect(new Date(reminder.at ?? 0).getDay()).toBe(1);
   });
 
+  it("parses weekend reminders and keeps occurrences on weekends", () => {
+    const friday = new Date(2026, 11, 4, 10, 0).getTime();
+    const reminder = parseReminder("09.00 meal prep tiap weekend", friday);
+    expect(reminder.recurrence).toBe("weekend");
+    expect([0, 6]).toContain(new Date(reminder.at ?? 0).getDay());
+    const next = nextReminderAt(reminder.at ?? 0, "weekend", friday);
+    expect([0, 6]).toContain(new Date(next).getDay());
+  });
+
   it("advances weekly reminders one week at a time", () => {
     const monday = new Date(2026, 11, 7, 9, 0).getTime();
     const oneWeekLater = new Date(2026, 11, 14, 9, 0).getTime();

@@ -29,6 +29,7 @@ import {
   parseReminderRecurrence,
   REMINDERS_KEY,
   type Reminder,
+  type ReminderRecurrence,
   reminderAt,
 } from "@/renderer/lib/reminders";
 import { taskUpdateInput } from "@/renderer/lib/task-utils";
@@ -95,7 +96,8 @@ export function CalendarPage() {
     kind: "task" | "reminder";
     text: string;
     time: string;
-  }>({ kind: "task", text: "", time: "09:00" });
+    recurrence: ReminderRecurrence;
+  }>({ kind: "task", text: "", time: "09:00", recurrence: "" });
 
   const now = new Date();
   const todayKey = dayKey(dayStart(now));
@@ -378,27 +380,29 @@ export function CalendarPage() {
     const text = add.text.trim();
     if (!text) return;
     if (add.kind === "reminder") {
-      const at = reminderAt(selected, add.time);
-      if (at === undefined) {
+      const firstAt = reminderAt(selected, add.time);
+      if (firstAt === undefined) {
         toast.error(t("Choose a time for the reminder."));
         return;
       }
-      const recurring = parseReminderRecurrence(text);
+      const parsed = parseReminderRecurrence(text);
+      const recurrence = add.recurrence || parsed.recurrence;
+      const at = recurrence
+        ? nextReminderAt(firstAt, recurrence, firstAt - 1)
+        : firstAt;
       if (
         saveReminders((list) => [
           {
             id: Date.now(),
-            text: recurring.text || text,
+            text: parsed.text || text,
             at,
             anchorAt: at,
-            ...(recurring.recurrence
-              ? { recurrence: recurring.recurrence }
-              : {}),
+            ...(recurrence ? { recurrence } : {}),
           },
           ...list,
         ])
       ) {
-        setAdd({ ...add, text: "" });
+        setAdd({ ...add, text: "", recurrence: "" });
         toast.success(t("Reminder set for {0}", clock(at)));
       }
       return;
@@ -430,6 +434,22 @@ export function CalendarPage() {
         );
       });
   };
+  const repeatLabel = (recurrence: ReminderRecurrence | undefined) => {
+    if (recurrence === "daily") return t("Daily");
+    if (recurrence === "weekdays") return t("Weekdays");
+    if (recurrence === "weekend") return t("Weekends");
+    if (recurrence === "weekly") return t("Weekly");
+    if (recurrence === "monthly") return t("Monthly");
+    return t("Does not repeat");
+  };
+  const repeatOptions: ReminderRecurrence[] = [
+    "",
+    "daily",
+    "weekdays",
+    "weekend",
+    "weekly",
+    "monthly",
+  ];
   const filterLabel =
     [show.task && "Task", show.sprint && "Sprint"]
       .filter(Boolean)
@@ -451,7 +471,10 @@ export function CalendarPage() {
         </div>
       ) : null}
       {tasks.isLoading ? (
-        <div className="card pad mut" style={{ margin: 12, gridColumn: "1 / -1" }}>
+        <div
+          className="card pad mut"
+          style={{ margin: 12, gridColumn: "1 / -1" }}
+        >
           {t("Loading data…")}
         </div>
       ) : null}
@@ -689,7 +712,8 @@ export function CalendarPage() {
                   {dayReminderList.slice(0, reminderMax).map((item) => (
                     <div key={item.id} className="cal-ev cal-rem trunc">
                       <Bell />
-                      {clock(item.at ?? 0)} {item.text}
+                      {item.recurrence ? "↻ " : ""}
+                      {clock(item.occurrenceAt ?? item.at ?? 0)} {item.text}
                     </div>
                   ))}
                   {dayReminderList.length > reminderMax ? (
@@ -745,16 +769,35 @@ export function CalendarPage() {
           />
           <div className="row" style={{ gap: 8 }}>
             {add.kind === "reminder" ? (
-              <input
-                className="inp cal-time"
-                type="time"
-                required
-                aria-label={t("Time")}
-                value={add.time}
-                onChange={(event) =>
-                  setAdd({ ...add, time: event.target.value })
-                }
-              />
+              <>
+                <input
+                  className="inp cal-time"
+                  type="time"
+                  required
+                  aria-label={t("Time")}
+                  value={add.time}
+                  onChange={(event) =>
+                    setAdd({ ...add, time: event.target.value })
+                  }
+                />
+                <select
+                  className="inp cal-repeat"
+                  aria-label={t("Repeat")}
+                  value={add.recurrence}
+                  onChange={(event) =>
+                    setAdd({
+                      ...add,
+                      recurrence: event.target.value as ReminderRecurrence,
+                    })
+                  }
+                >
+                  {repeatOptions.map((recurrence) => (
+                    <option key={recurrence || "none"} value={recurrence}>
+                      {repeatLabel(recurrence)}
+                    </option>
+                  ))}
+                </select>
+              </>
             ) : null}
             <button
               type="submit"
@@ -784,6 +827,11 @@ export function CalendarPage() {
                   {clock(reminder.occurrenceAt ?? reminder.at ?? 0)}
                 </b>
                 <span className="trunc grow">{reminder.text}</span>
+                {reminder.recurrence ? (
+                  <span className="chip sq blue">
+                    {repeatLabel(reminder.recurrence)}
+                  </span>
+                ) : null}
                 <button
                   type="button"
                   className="ib"
