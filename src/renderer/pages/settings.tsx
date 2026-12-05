@@ -53,7 +53,7 @@ import {
   aiCustomKey,
   aiCustomSaveKey,
 } from "@/renderer/lib/ipc/ai";
-import { call } from "@/renderer/lib/ipc/client";
+import { call, isDesktop } from "@/renderer/lib/ipc/client";
 import { openExternal } from "@/renderer/lib/ipc/integrations";
 import { createNote, listNotes } from "@/renderer/lib/ipc/notes";
 import type { ProviderSettings } from "@/renderer/lib/ipc/schemas";
@@ -79,6 +79,7 @@ import {
   moveWorkspace,
   openWorkspaceFolder,
   restoreWorkspaceBackup,
+  restoreWorkspaceBackupFile,
   restoreWorkspaceSnapshot,
   type WorkspaceSnapshot,
 } from "@/renderer/lib/ipc/workspace";
@@ -607,12 +608,28 @@ export function SettingsPage() {
     try {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       const path = await restoreWorkspaceBackup(bytes);
-      toast.success(t("Snapshot restored to {0}", path));
+      if (path) toast.success(t("Snapshot restored to {0}", path));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(null);
       if (restoreInput.current) restoreInput.current.value = "";
+    }
+  };
+
+  const pickRestore = async () => {
+    if (!isDesktop()) {
+      restoreInput.current?.click();
+      return;
+    }
+    setBusy("restore");
+    try {
+      const path = await restoreWorkspaceBackupFile();
+      if (path) toast.success(t("Snapshot restored to {0}", path));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -1296,7 +1313,7 @@ export function SettingsPage() {
                         type="button"
                         className="btn sm"
                         disabled={busy !== null}
-                        onClick={() => restoreInput.current?.click()}
+                        onClick={() => void pickRestore()}
                       >
                         {busy === "restore"
                           ? t("Restoring…")
@@ -1481,7 +1498,7 @@ export function SettingsPage() {
                         <button
                           type="button"
                           className="io-card btnlike"
-                          onClick={() => restoreInput.current?.click()}
+                          onClick={() => void pickRestore()}
                         >
                           <FileUp />
                           <b>{t("Vestra backup")}</b>

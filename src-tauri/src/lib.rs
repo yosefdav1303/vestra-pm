@@ -2408,6 +2408,17 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
             .run_to_completion(100, std::time::Duration::from_millis(10), None)
             .map_err(|error| error.to_string())?;
     }
+    let history = assistant_history_path(&root);
+    if history.is_file() {
+        let target_history = assistant_history_path(&copy_root);
+        if let Some(parent) = target_history.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        if let Err(error) = fs::copy(&history, &target_history) {
+            let _ = fs::remove_dir_all(&copy_root);
+            return Err(error.to_string());
+        }
+    }
     let files = source
         .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
         .map_err(|error| error.to_string())?
@@ -2499,6 +2510,58 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
         ));
     }
     Ok(copy_root.display().to_string())
+}
+
+fn copy_portable_workspace_contents(source_database: &Path, restored_root: &Path) -> Result<(), String> {
+    let Some(vestra_dir) = source_database.parent() else {
+        return Ok(());
+    };
+    if vestra_dir.file_name().and_then(|name| name.to_str()) != Some(".vestra") {
+        return Ok(());
+    }
+    let Some(source_root) = vestra_dir.parent() else {
+        return Ok(());
+    };
+    for entry in fs::read_dir(source_root).map_err(|error| error.to_string())? {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
+        if matches!(name, ".vestra" | "Exports") || name.starts_with("Restored-") {
+            continue;
+        }
+        let target = restored_root.join(&name);
+        if path.is_dir() {
+            copy_directory_contents(&path, &target)?;
+        } else if path.is_file() {
+            fs::copy(&path, &target).map_err(|error| error.to_string())?;
+        }
+    }
+    let history = assistant_history_path(source_root);
+    if history.is_file() {
+        let target_history = assistant_history_path(restored_root);
+        if let Some(parent) = target_history.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        fs::copy(&history, &target_history).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Restore backup yang dipilih lewat dialog OS. Berbeda dengan input file web,
+/// path aslinya terlihat di sini sehingga workspace copy portable juga membawa
+/// lampiran dan riwayat Assistant. Workspace aktif tidak pernah ditimpa.
+#[tauri::command]
+async fn restore_workspace_backup_file<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+    let Some(source) = pick_paths(&app, false).into_iter().next() else {
+        return Ok(String::new());
+    };
+    if source.extension().and_then(|value| value.to_str()) != Some("db") {
+        return Err("Choose a Vestra workspace database (.db)".to_string());
+    }
+    let root = workspace_root(&app)?;
+    let bytes = fs::read(&source).map_err(|error| error.to_string())?;
+    let restored = restore_workspace_backup_bytes(&root, bytes)?;
+    copy_portable_workspace_contents(&source, Path::new(&restored))?;
+    Ok(restored)
 }
 
 #[tauri::command]
@@ -4959,6 +5022,7 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         move_workspace,
         check_workspace_integrity,
         restore_workspace_backup,
+        restore_workspace_backup_file,
         ai::ai_connections,
         ai::ai_save_key,
         ai::ai_delete_key,
