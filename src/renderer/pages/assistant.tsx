@@ -736,10 +736,6 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-function sameMessagesForAutosave(first: Message[], second: Message[]): boolean {
-  return JSON.stringify(first) === JSON.stringify(second);
-}
-
 export function AssistantPage() {
   const queryClient = useQueryClient();
   const provider = useProviderSettings();
@@ -773,6 +769,9 @@ export function AssistantPage() {
   const [historyReady, setHistoryReady] = useState(false);
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
+  // Memuat/membuka chat bukan aktivitas baru; jangan jadikan chat itu paling
+  // baru hanya karena state-nya dimasukkan ulang ke editor.
+  const suppressNextAutosave = useRef<number | null>(chatId);
   // Muat riwayat dari workspace dulu; localStorage hanya dipakai untuk
   // migrasi versi lama karena kuotanya kecil.
   useEffect(() => {
@@ -1839,12 +1838,14 @@ export function AssistantPage() {
 
   // Percakapan disimpan lokal supaya riwayat tetap ada setelah app ditutup.
   useEffect(() => {
-    if (!historyReady || messages.length === 0) return;
+    if (!historyReady) return;
+    if (suppressNextAutosave.current === chatId) {
+      suppressNextAutosave.current = null;
+      return;
+    }
+    if (messages.length === 0) return;
     setChats((current) => {
       const previous = current.find((chat) => chat.id === chatId);
-      if (previous && sameMessagesForAutosave(previous.messages, messages)) {
-        return current;
-      }
       const title = previous?.customTitle
         ? previous.title
         : messages[0].text.slice(0, 60);
@@ -1879,6 +1880,7 @@ export function AssistantPage() {
     setOpenDoc(null);
   };
   const openChat = (chat: Chat) => {
+    suppressNextAutosave.current = chat.id;
     setChatId(chat.id);
     setMessages(chat.messages);
     setOpenDoc(null);
