@@ -90,7 +90,7 @@ export async function removeAssistantMemory(id: string) {
   });
 }
 
-/** Urutan memori untuk prompt: fakta general dan project terpilih selalu
+/** Urutan memori untuk prompt: fakta project terpilih dan general selalu
  * mendapat prioritas sebelum memori project lain mengisi sisa batas konteks. */
 export function prioritizedAssistantMemory(
   items: AssistantMemory[],
@@ -103,7 +103,7 @@ export function prioritizedAssistantMemory(
       : items.filter((item) => item.projectId === projectId);
   const selectedIds = new Set([...general, ...selected].map((item) => item.id));
   const rest = items.filter((item) => !selectedIds.has(item.id));
-  return [...general, ...selected, ...rest];
+  return [...selected, ...general, ...rest];
 }
 
 export function memoryForProject(

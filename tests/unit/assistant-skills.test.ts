@@ -239,7 +239,7 @@ it("memori project tersimpan lokal dan bisa difilter", async () => {
   ];
   expect(
     memory.prioritizedAssistantMemory(rows, 7).map((item) => item.id),
-  ).toEqual(["general", "selected", "other"]);
+  ).toEqual(["selected", "general", "other"]);
 });
 
 it("konteks assistant dikompresi dengan anchor awal dan budget", async () => {
