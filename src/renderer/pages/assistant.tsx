@@ -604,6 +604,10 @@ function readArchivedChats(): Chat[] {
   return memoryHistory?.archived ?? readLocalChats(ARCHIVE_KEY);
 }
 
+function readChatFolders(): string[] {
+  return memoryHistory?.folders ?? readLocalFolders();
+}
+
 function activeChatId(): number {
   return (
     memoryHistory?.activeId ?? Number(localStorage.getItem(ACTIVE_KEY) ?? 0)
@@ -1887,6 +1891,12 @@ export function AssistantPage() {
       readArchivedChats().find((item) => item.id === chat.id) ?? chat;
     const restored = { ...latest };
     delete restored.archivedAt;
+    if (
+      restored.folder &&
+      !readChatFolders().some((folder) => folder === restored.folder)
+    ) {
+      delete restored.folder;
+    }
     const active = [
       restored,
       ...readChats().filter((item) => item.id !== chat.id),
