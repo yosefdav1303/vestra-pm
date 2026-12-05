@@ -231,6 +231,15 @@ it("memori project tersimpan lokal dan bisa difilter", async () => {
   expect(memory.memoryForProject(all, 7)).toHaveLength(2);
   expect(memory.memoryForProject(all, 2)).toHaveLength(1);
   expect(memory.memoryContext(all)).toContain("sprint Vestra");
+
+  const rows = [
+    { id: "other", projectId: 9, text: "Project lain", at: 3 },
+    { id: "general", projectId: null, text: "General", at: 2 },
+    { id: "selected", projectId: 7, text: "Project aktif", at: 1 },
+  ];
+  expect(
+    memory.prioritizedAssistantMemory(rows, 7).map((item) => item.id),
+  ).toEqual(["general", "selected", "other"]);
 });
 
 it("konteks assistant dikompresi dengan anchor awal dan budget", async () => {

@@ -2562,6 +2562,17 @@ fn copy_portable_workspace_contents(source_database: &Path, restored_root: &Path
         if metadata.file_type().is_symlink() {
             continue;
         }
+        // Jangan menyalin folder yang berisi hasil restore itu sendiri. Ini bisa
+        // terjadi saat user memilih database workspace aktif yang berada di dalam
+        // folder Exports milik source.
+        if let (Ok(candidate), Ok(restored)) = (
+            fs::canonicalize(&path),
+            fs::canonicalize(restored_root),
+        ) {
+            if restored.starts_with(candidate) {
+                continue;
+            }
+        }
         let target = restored_root.join(&name);
         if path.is_dir() {
             copy_directory_contents_no_symlinks(&path, &target)?;

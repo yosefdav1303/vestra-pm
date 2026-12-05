@@ -65,6 +65,7 @@ import {
   addAssistantMemory,
   memoryContext,
   memoryForProject,
+  prioritizedAssistantMemory,
   readAssistantMemory,
   removeAssistantMemory,
 } from "@/renderer/lib/assistant-memory";
@@ -1179,7 +1180,9 @@ export function AssistantPage() {
     ]
       .filter(Boolean)
       .join("\n\n");
-    const memoryText = memoryContext(memories);
+    const memoryText = memoryContext(
+      prioritizedAssistantMemory(memories, memoryProject),
+    );
     const extraContext = [attachmentText, memoryText]
       .filter(Boolean)
       .join("\n\n");
@@ -2253,7 +2256,10 @@ export function AssistantPage() {
                       }
                       onBlur={() => saveChatTitle(chat)}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                        if (
+                          event.key === "Enter" &&
+                          !event.nativeEvent.isComposing
+                        ) {
                           saveChatTitle(chat);
                         }
                         if (event.key === "Escape") setEditingChat(null);
