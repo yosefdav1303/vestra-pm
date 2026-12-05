@@ -1179,7 +1179,7 @@ export function AssistantPage() {
     ]
       .filter(Boolean)
       .join("\n\n");
-    const memoryText = memoryContext(activeMemories);
+    const memoryText = memoryContext(memories);
     const extraContext = [attachmentText, memoryText]
       .filter(Boolean)
       .join("\n\n");
@@ -2245,6 +2245,7 @@ export function AssistantPage() {
                   {editingChat === chat.id ? (
                     <input
                       className="grow asst-chat-rename"
+                      ref={(element) => element?.focus()}
                       value={chatTitleDraft}
                       aria-label={t("Chat title")}
                       onChange={(event) =>
@@ -2252,7 +2253,9 @@ export function AssistantPage() {
                       }
                       onBlur={() => saveChatTitle(chat)}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter") saveChatTitle(chat);
+                        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                          saveChatTitle(chat);
+                        }
                         if (event.key === "Escape") setEditingChat(null);
                       }}
                     />
