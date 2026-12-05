@@ -1349,6 +1349,7 @@ export const ID: Record<string, string> = {
   "JSON export created: {0}": "Export JSON dibuat: {0}",
   "JSON workspace": "Workspace JSON",
   "Last automatic backup": "Backup otomatis terakhir",
+  "Choose chat folder": "Pilih folder chat",
   "Create folder": "Buat folder",
   "Delete empty folder": "Hapus folder kosong",
   "Folder already exists": "Folder sudah ada",

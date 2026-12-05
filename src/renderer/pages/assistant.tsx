@@ -2324,7 +2324,7 @@ export function AssistantPage() {
           className="grow asst-chat-folder-select"
           ref={(element) => element?.focus()}
           value={chat.folder ?? ""}
-          aria-label={t("Move chat to folder")}
+          aria-label={t("Choose chat folder")}
           onChange={(event) => assignChatFolder(chat, event.target.value)}
           onBlur={() => setMovingChat(null)}
         >
