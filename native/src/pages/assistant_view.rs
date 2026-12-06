@@ -434,6 +434,14 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .auto_grow(2, 160)
                 .placeholder(t("Ask, or type / for skills…"))
                 .on_edit(|s: &mut App| &mut s.chat.prompt)
+                // Enter sends; Shift+Enter keeps its newline.
+                .on_key(|s: &mut App, key: &rune::KeyEvent, _: &mut Tx| {
+                    if key.key != rune::Key::Enter || key.mods.shift {
+                        return false;
+                    }
+                    ask(s, false);
+                    true
+                })
                 .build(k)
                 .key("chat-input"),
         )
