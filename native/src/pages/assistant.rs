@@ -3,21 +3,18 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use rune::{El, TextEdit, Tx, row};
-use rune_kit::{Button, ButtonVariant, Kit, Markdown, SelectOption, TextArea, TextInput};
+use rune::{TextEdit, Tx};
 use vestra_core::{
-    CanvasPlacement, DESIGN_PRESETS, design_preset, design_prompt, encode_canvas_ui,
-    parse_ui_design,
+    CanvasPlacement, design_preset, design_prompt, encode_canvas_ui, parse_ui_design,
 };
 
-use super::{PRESET_SETTING, show_canvas};
+use super::show_canvas;
 use crate::i18n::t;
-use crate::ui;
-use crate::{App, Page, select};
+use crate::{App, Page};
 
 /// The keyring service the Tauri app stores provider keys under.
 const SERVICE: &str = "Vestra AI";
-const PROVIDERS: [(&str, &str, &str); 3] = [
+pub(super) const PROVIDERS: [(&str, &str, &str); 3] = [
     ("chatgpt", "ChatGPT", "gpt-4o-mini"),
     ("claude", "Claude", "claude-sonnet-4-5"),
     ("antigravity", "Gemini", "gemini-2.5-flash"),
@@ -28,8 +25,17 @@ pub struct Chat {
     pub provider: String,
     pub prompt: TextEdit,
     pub key: TextEdit,
-    pub answer: String,
     pub error: Option<String>,
+    /// The open conversation: who spoke (true for the user) and what was said.
+    pub thread: Vec<(bool, String)>,
+    /// Saved conversations, newest first: id, title, folder, turns.
+    pub chats: Vec<SavedChat>,
+    /// Archived conversations, kept as saved so they can be restored.
+    pub archived: Vec<serde_json::Value>,
+    pub current: Option<i64>,
+    pub folder: TextEdit,
+    pub folders: Vec<String>,
+    pub wide: bool,
     /// The request in flight, and whether its answer is a screen to draw.
     waiting: Option<(Receiver<Result<String, String>>, bool)>,
 }
@@ -40,10 +46,158 @@ impl Default for Chat {
             provider: "chatgpt".into(),
             prompt: TextEdit::new(""),
             key: TextEdit::new(""),
-            answer: String::new(),
             error: None,
+            thread: Vec::new(),
+            chats: Vec::new(),
+            archived: Vec::new(),
+            current: None,
+            folder: TextEdit::new(""),
+            folders: Vec::new(),
+            wide: false,
             waiting: None,
         }
+    }
+}
+
+pub struct SavedChat {
+    pub id: i64,
+    pub title: String,
+    pub folder: String,
+    pub turns: Vec<(bool, String)>,
+}
+
+const CHATS: &str = "native.chats";
+
+pub fn load_chats(s: &mut App) {
+    let saved: serde_json::Value = s
+        .store
+        .setting(CHATS)
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    s.chat.folders = saved["folders"]
+        .as_array()
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    s.chat.archived = saved["archived"].as_array().cloned().unwrap_or_default();
+    s.chat.chats = saved["chats"]
+        .as_array()
+        .map(|chats| {
+            chats
+                .iter()
+                .map(|chat| SavedChat {
+                    id: chat["id"].as_i64().unwrap_or_default(),
+                    title: chat["title"].as_str().unwrap_or_default().to_owned(),
+                    folder: chat["folder"].as_str().unwrap_or_default().to_owned(),
+                    turns: chat["turns"]
+                        .as_array()
+                        .map(|turns| {
+                            turns
+                                .iter()
+                                .map(|turn| {
+                                    (
+                                        turn[0].as_bool().unwrap_or_default(),
+                                        turn[1].as_str().unwrap_or_default().to_owned(),
+                                    )
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+}
+
+/// Writes the open conversation back into the saved list and stores the list.
+pub(super) fn save_chats(s: &mut App) {
+    if !s.chat.thread.is_empty() {
+        let id = s
+            .chat
+            .current
+            .unwrap_or_else(|| s.chat.chats.iter().map(|chat| chat.id).max().unwrap_or(0) + 1);
+        s.chat.current = Some(id);
+        let turns = s.chat.thread.clone();
+        match s.chat.chats.iter_mut().find(|chat| chat.id == id) {
+            Some(chat) => chat.turns = turns,
+            None => {
+                let title: String = turns[0]
+                    .1
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(60)
+                    .collect();
+                s.chat.chats.insert(
+                    0,
+                    SavedChat {
+                        id,
+                        title,
+                        folder: String::new(),
+                        turns,
+                    },
+                );
+            }
+        }
+    }
+    let chats: Vec<serde_json::Value> = s
+        .chat
+        .chats
+        .iter()
+        .map(|chat| {
+            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns })
+        })
+        .collect();
+    let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived })
+        .to_string();
+    s.store
+        .write(|connection| vestra_core::write_setting(connection, CHATS, &raw));
+}
+
+/// What the workspace itself can say without a provider: the notes and tasks that mention the words.
+fn local_answer(s: &App, prompt: &str) -> String {
+    let words: Vec<String> = prompt
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.len() > 3)
+        .map(str::to_owned)
+        .collect();
+    let hit = |text: &str| {
+        let text = text.to_lowercase();
+        words.iter().any(|word| text.contains(word))
+    };
+    let mut lines = Vec::new();
+    for note in s
+        .store
+        .notes
+        .iter()
+        .filter(|note| note.deleted_at.is_none() && (hit(&note.title) || hit(&note.body)))
+        .take(5)
+    {
+        lines.push(format!("- **{}** ({})", note.title, t("Pages")));
+    }
+    for task in s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| task.deleted_at.is_none() && (hit(&task.title) || hit(&task.description)))
+        .take(5)
+    {
+        lines.push(format!(
+            "- **{}** ({})",
+            task.title,
+            t(crate::ui::status_label(&task.status))
+        ));
+    }
+    if lines.is_empty() {
+        t("Nothing in local notes or tasks matches that. Set up a provider in Settings for full answers.").to_owned()
+    } else {
+        format!("{}\n\n{}", t("From your workspace:"), lines.join("\n"))
     }
 }
 
@@ -135,7 +289,11 @@ fn send(
         .ok_or_else(|| "Provider returned no text.".to_owned())
 }
 
-fn ask(s: &mut App, design: bool) {
+pub(super) fn has_key(s: &App) -> bool {
+    matches!(stored_key(&s.chat.provider), Ok(Some(_)))
+}
+
+pub(super) fn ask(s: &mut App, design: bool) {
     let prompt = s.chat.prompt.text.trim().to_owned();
     if prompt.is_empty() || s.chat.busy() {
         return;
@@ -143,9 +301,20 @@ fn ask(s: &mut App, design: bool) {
     let provider = s.chat.provider.clone();
     let key = match stored_key(&provider) {
         Ok(Some(key)) => key,
-        Ok(None) => return s.chat.error = Some(t("No API key saved for this provider yet").into()),
+        Ok(None) if design => {
+            return s.chat.error = Some(t("No API key saved for this provider yet").into());
+        }
+        Ok(None) => {
+            let answer = local_answer(s, &prompt);
+            s.chat.thread.push((true, prompt));
+            s.chat.thread.push((false, answer));
+            (s.chat.prompt, s.chat.error) = (TextEdit::new(""), None);
+            return save_chats(s);
+        }
         Err(error) => return s.chat.error = Some(error),
     };
+    s.chat.thread.push((true, prompt.clone()));
+    s.chat.prompt = TextEdit::new("");
     let model = PROVIDERS
         .iter()
         .find(|(id, _, _)| *id == provider)
@@ -220,16 +389,20 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     s.chat.waiting = None;
     match reply {
         Ok(text) if design => match draw(s, &text) {
-            Ok(()) => s.chat.answer = String::new(),
+            Ok(()) => s
+                .chat
+                .thread
+                .push((false, t("Drawn on a new canvas.").to_owned())),
             Err(error) => s.chat.error = Some(error),
         },
-        Ok(text) => s.chat.answer = text,
+        Ok(text) => s.chat.thread.push((false, text)),
         Err(error) => s.chat.error = Some(error),
     }
+    save_chats(s);
     true
 }
 
-fn save_key(s: &mut App, _: &mut Tx) {
+pub(super) fn save_key(s: &mut App, _: &mut Tx) {
     let key = s.chat.key.text.trim().to_owned();
     if key.is_empty() {
         return;
@@ -239,121 +412,6 @@ fn save_key(s: &mut App, _: &mut Tx) {
         Ok(()) => (s.chat.key, s.chat.error) = (TextEdit::new(""), None),
         Err(error) => s.chat.error = Some(error.to_string()),
     }
-}
-
-pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
-    let providers = PROVIDERS
-        .iter()
-        .map(|(id, name, _)| SelectOption::new(*id, *name))
-        .collect();
-    let presets = DESIGN_PRESETS
-        .iter()
-        .map(|preset| SelectOption::new(preset.id, preset.name))
-        .collect();
-    let busy = s.chat.busy();
-    let top = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(ui::label(t("Provider"), k))
-        .child(
-            select(
-                s,
-                "provider",
-                providers,
-                Some(&s.chat.provider),
-                |s, value| s.chat.provider = value.to_owned(),
-            )
-            .build(k, layer),
-        )
-        .child(el_grow())
-        .child(ui::label(t("Design preset"), k))
-        .child(
-            select(s, "chat-preset", presets, Some(&s.preset), |s, value| {
-                s.preset = value.to_owned();
-                s.store.write(|connection| {
-                    vestra_core::write_setting(connection, PRESET_SETTING, value)
-                });
-            })
-            .build(k, layer),
-        );
-    let prompt = TextArea::new(&s.chat.prompt)
-        .width(None)
-        .auto_grow(4, 240)
-        .placeholder(t("Ask something, or describe a screen to design"))
-        .on_edit(|s: &mut App| &mut s.chat.prompt)
-        .build(k);
-    let actions = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(
-            Button::new(t("Ask"))
-                .disabled(busy)
-                .on_press(|s: &mut App| ask(s, false))
-                .build(k)
-                .key("ask"),
-        )
-        .child(
-            Button::new(t("Design on Canvas"))
-                .variant(ButtonVariant::Outline)
-                .disabled(busy)
-                .on_press(|s: &mut App| ask(s, true))
-                .build(k)
-                .key("design"),
-        )
-        .child(ui::muted(
-            if busy {
-                t("Waiting for the answer…")
-            } else {
-                ""
-            },
-            k,
-        ));
-    let key = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(
-            row().grow(1.0).child(
-                TextInput::new(&s.chat.key)
-                    .secure()
-                    .placeholder(t("API key for this provider (kept in the system keychain)"))
-                    .width(None)
-                    .on_edit(|s: &mut App| &mut s.chat.key)
-                    .on_submit(save_key)
-                    .build(k),
-            ),
-        )
-        .child(
-            Button::new(t("Save key"))
-                .variant(ButtonVariant::Outline)
-                .on_press_tx(save_key)
-                .build(k)
-                .key("save-key"),
-        );
-    let mut body = body.child(top).child(prompt).child(actions);
-    if let Some(error) = &s.chat.error {
-        body = body.child(
-            rune::text(error.clone())
-                .font(k.ty.ui)
-                .color(k.c.danger.fg)
-                .wrap(),
-        );
-    }
-    if !s.chat.answer.is_empty() {
-        body = body.child(
-            ui::card(k)
-                .w_full()
-                .padding(16.0)
-                .child(Markdown::new(s.chat.answer.clone()).build(k)),
-        );
-    }
-    body.child(key)
-}
-
-fn el_grow() -> El {
-    rune::el().grow(1.0)
 }
 
 #[cfg(test)]

@@ -11,9 +11,10 @@ use std::time::Instant;
 
 use chrono::NaiveDate;
 use rune::{
-    AppSpec, Color, Cx, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, spacer, text,
+    AppSpec, Color, Cx, El, Icon, TextEdit, TextStyle, Tx, WindowSpec, col, el, icon, row, spacer,
+    text,
 };
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, PaletteSeed, Select, SelectOption};
+use rune_kit::{Kit, PaletteSeed, Select, SelectOption};
 
 use i18n::t;
 use store::Store;
@@ -65,13 +66,7 @@ pub struct Detail {
     pub due: Option<i64>,
 }
 
-pub struct Timer {
-    pub minutes: i64,
-    pub task: Option<i64>,
-    /// When the running session started: the monotonic clock for counting, wall time for the log.
-    pub running: Option<(Instant, i64)>,
-    pub shown: i64,
-}
+pub use pages::Timer;
 
 pub struct App {
     pub page: Page,
@@ -81,6 +76,16 @@ pub struct App {
     pub new_task: TextEdit,
     pub query: TextEdit,
     pub project_filter: Option<i64>,
+    pub tasks: pages::TaskView,
+    pub scrum: pages::ScrumView,
+    pub projects: pages::ProjectsView,
+    pub cal: pages::CalendarView,
+    pub nv: pages::NotesView,
+    pub lib: pages::LibraryView,
+    pub fv: pages::FilesView,
+    pub set: pages::SettingsView,
+    pub capture_kind: u8,
+    pub palette: pages::PaletteView,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
@@ -104,6 +109,8 @@ pub struct App {
     pub chat: pages::Chat,
     /// This window is the Notch, not the workspace.
     pub notch: bool,
+    pub island: pages::Island,
+    pub day: pages::Day,
     refreshed: Instant,
 }
 
@@ -138,6 +145,10 @@ impl App {
 }
 
 fn init() -> App {
+    workspace(is_notch())
+}
+
+fn workspace(notch: bool) -> App {
     let store = Store::open();
     i18n::set_indonesian(match store.setting("native.language").as_deref() {
         Some("id") => true,
@@ -160,6 +171,9 @@ fn init() -> App {
                 .any(|arg| arg.eq_ignore_ascii_case(&named(name)))
         })
         .map_or(Page::Home, |(page, _, _, _)| *page);
+    // Search is the palette over Home, not a page of its own.
+    let searching = page == Page::Search;
+    let page = if searching { Page::Home } else { page };
     // Notes starts on the most recently edited note.
     let latest = store
         .notes
@@ -177,6 +191,19 @@ fn init() -> App {
         new_task: TextEdit::new(""),
         query: TextEdit::new(""),
         project_filter: None,
+        tasks: pages::TaskView::default(),
+        scrum: pages::ScrumView::default(),
+        projects: pages::ProjectsView::default(),
+        cal: pages::CalendarView::default(),
+        nv: pages::NotesView::default(),
+        lib: pages::LibraryView::default(),
+        fv: pages::FilesView::default(),
+        set: pages::SettingsView::default(),
+        capture_kind: 0,
+        palette: pages::PaletteView {
+            open: searching,
+            ..Default::default()
+        },
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
@@ -184,13 +211,11 @@ fn init() -> App {
         new_sprint: TextEdit::new(""),
         new_project: TextEdit::new(""),
         month: ui::today(),
-        timer: Timer {
-            minutes: 25,
-            task: None,
-            running: None,
-            shown: 25 * 60,
-        },
-        note: latest.as_ref().map(|note| note.0),
+        timer: Timer::default(),
+        note: latest
+            .as_ref()
+            .map(|note| note.0)
+            .filter(|_| !wanted.iter().any(|arg| arg == "list")),
         note_title: TextEdit::new(latest.as_ref().map_or(String::new(), |note| note.1.clone())),
         note_body: TextEdit::new(latest.map_or(String::new(), |note| note.2)),
         note_dirty: None,
@@ -200,12 +225,17 @@ fn init() -> App {
         board: pages::Board::default(),
         preset,
         chat: pages::Chat::default(),
-        notch: is_notch(),
+        notch,
+        // `notch open agenda` on the command line draws that tab of the open panel.
+        island: pages::Island::shown(wanted),
+        day: pages::Day::default(),
         refreshed: Instant::now(),
     };
     // Canvas opens on the newest canvas, where the Assistant puts a design.
     let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
     pages::show_canvas(&mut app, newest);
+    pages::load_settings(&mut app);
+    pages::load_chats(&mut app);
     app
 }
 
@@ -263,10 +293,80 @@ pub fn select(
         })
 }
 
+/// The Pages group: the top-level notes, as the React sidebar lists them.
+fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
+    const LIMIT: usize = 7;
+    nav = nav.child(
+        row()
+            .w_full()
+            .px(8.0)
+            .pt(12.0)
+            .pb(5.0)
+            .center_y()
+            .child(ui::eyebrow(t("Pages"), k))
+            .child(spacer())
+            .child(
+                row()
+                    .key("pages-new")
+                    .role("button")
+                    .press_on_return()
+                    .label(t("New page"))
+                    .focusable(true)
+                    .child(icon(&ui::PLUS, 12.0).color(k.c.text_faint))
+                    .on_press(|s: &mut App| pages::new_note(s, "Untitled", "", "", "")),
+            ),
+    );
+    let roots = s.store.notes.iter().filter(|note| {
+        note.parent_id.is_none()
+            && note.deleted_at.is_none()
+            && note.folder != pages::ARCHIVE_FOLDER
+    });
+    for note in roots.take(LIMIT) {
+        let (id, on) = (note.id, s.page == Page::Notes && s.note == Some(note.id));
+        let ink = if on { k.c.text_base } else { k.c.text_muted };
+        let title = if note.title.is_empty() {
+            t("Untitled").to_owned()
+        } else {
+            note.title.clone()
+        };
+        let mut item = row()
+            .key(format!("page-{id}"))
+            .w_full()
+            .h(27.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(7.0)
+            .hover_fill(k.c.hover)
+            .role("button")
+            .press_on_return()
+            .label(title.clone())
+            .focusable(true)
+            .child(icon(&ui::NOTES, 15.0).color(ink))
+            .child(
+                text(title)
+                    .font(TextStyle::new(12.5, 550.0).lh(16.0))
+                    .color(ink)
+                    .truncate(),
+            )
+            .on_press(move |s: &mut App| {
+                s.page = Page::Notes;
+                (s.open, s.confirm) = (None, None);
+                pages::open_note(s, id);
+            });
+        if on {
+            item = item.fill(k.c.layer_02);
+        }
+        nav = nav.child(item);
+    }
+    nav
+}
+
 /// `lights` leaves room above the workspace name for macOS's window buttons.
 fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
     let row_for = |page: Page, name: &'static str, glyph: &'static Icon| {
-        let on = s.page == page;
+        // Scrum is a view of Tasks, so the Tasks row stays lit on it.
+        let on = s.page == page || (page == Page::Tasks && s.page == Page::Scrum);
         let ink = if on { k.c.text_base } else { k.c.text_muted };
         let mut item = row()
             .key(name)
@@ -287,8 +387,15 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                     .font(TextStyle::new(12.5, 550.0).lh(16.0))
                     .color(ink),
             )
-            .on_press(move |s: &mut App| {
+            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                if page == Page::Search {
+                    return pages::open_palette(s, tx);
+                }
+                s.palette.open = false;
                 pages::flush_note(s);
+                if page == Page::Notes {
+                    (s.note, s.nv.block) = (None, None);
+                }
                 s.page = page;
                 s.open = None;
                 s.confirm = None;
@@ -303,27 +410,64 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .center()
         .radius(6.0)
         .fill(ui::rgb("#e5e5e5"))
+        .child(icon(&ui::MARK, 15.0).color(ui::rgb("#171717")));
+    let kbd = row()
+        .h(20.0)
+        .px(5.0)
+        .center()
+        .radius(5.0)
+        .fill(k.c.text_base.alpha(0.06))
+        .border_sides([1.0, 1.0, 2.0, 1.0], k.c.border_base)
         .child(
-            text("V")
-                .font(ui::display(12.0, 800.0))
-                .color(ui::rgb("#171717")),
+            text("Ctrl K")
+                .font(TextStyle::new(9.0, 800.0))
+                .color(k.c.text_muted),
         );
     let mut nav = col()
         .key("nav")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(1.0)
         .scroll(rune::ScrollSpec::default())
         .child(
-            row().px(6.0).py(5.0).gap(8.0).center_y().child(mark).child(
-                text("Vestra")
-                    .font(ui::display(13.0, 800.0))
-                    .color(k.c.text_base),
-            ),
+            row()
+                .w_full()
+                .px(6.0)
+                .py(5.0)
+                .mb(6.0)
+                .gap(8.0)
+                .center_y()
+                .window_drag()
+                .child(mark)
+                .child(
+                    text("Vestra")
+                        .font(ui::display(13.0, 700.0))
+                        .color(k.c.text_base),
+                )
+                .child(icon(&ui::CHEVRONS, 15.0).color(k.c.text_base))
+                .child(spacer())
+                .child(icon(&ui::PANEL, 15.0).color(k.c.text_faint)),
         );
+    // Open tasks due today or earlier, as the React sidebar counts them.
+    let today = ui::today();
+    let due = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| {
+            !matches!(task.status.as_str(), "done" | "cancelled")
+                && task.deleted_at.is_none()
+                && task
+                    .due_date
+                    .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+                    .is_some_and(|at| at.with_timezone(&chrono::Local).date_naive() <= today)
+        })
+        .count();
     let mut group = "";
-    for (page, name, glyph, heading) in PAGES.iter().filter(|entry| entry.3 != "System") {
+    for (page, name, glyph, heading) in PAGES
+        .iter()
+        .filter(|entry| entry.3 != "System" && entry.0 != Page::Scrum)
+    {
         if *heading != group {
             group = heading;
             nav = nav.child(
@@ -334,12 +478,42 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                     .child(ui::eyebrow(t(heading), k)),
             );
         }
-        nav = nav.child(row_for(*page, name, glyph));
+        let mut item = row_for(*page, name, glyph);
+        if *page == Page::Search {
+            item = item.child(spacer()).child(kbd.clone());
+        }
+        if *page == Page::Today && due > 0 {
+            item = item.child(spacer()).child(
+                text(due.to_string())
+                    .font(TextStyle::new(10.5, 600.0))
+                    .color(k.c.text_faint),
+            );
+        }
+        nav = nav.child(item);
+        if *page == Page::Assistant {
+            nav = pages_tree(s, k, nav);
+        }
     }
     let saved = if s.store.error.is_some() {
-        (k.c.danger.fg, t("Not saved"))
+        (k.c.danger.fg, t("Not saved").to_owned())
     } else {
-        (k.c.success.fg, t("Local"))
+        // The workspace file's own clock: when SQLite last wrote it.
+        let at = s
+            .store
+            .root
+            .as_ref()
+            .and_then(|root| std::fs::metadata(root.join(".vestra").join("workspace.db")).ok())
+            .and_then(|meta| meta.modified().ok())
+            .map(|time| {
+                chrono::DateTime::<chrono::Local>::from(time)
+                    .format("%H:%M")
+                    .to_string()
+            });
+        let words = match at {
+            Some(at) => format!("{} {at}", t("Local · saved")),
+            None => t("Local").to_owned(),
+        };
+        (k.c.success.fg, words)
     };
     let foot = col()
         .w_full()
@@ -361,7 +535,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 ),
         );
     col()
-        .w(232.0)
+        .w(236.0)
         .h_full()
         .px(8.0)
         .pb(10.0)
@@ -372,7 +546,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .child(foot)
 }
 
-fn view(s: &App, _: &mut Cx<App>) -> El {
+fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = kit();
     if s.notch {
         return pages::notch(s, &k);
@@ -393,7 +567,18 @@ fn view(s: &App, _: &mut Cx<App>) -> El {
     }
     if !matches!(
         s.page,
-        Page::Home | Page::Notes | Page::Canvas | Page::Assistant
+        Page::Today
+            | Page::Tasks
+            | Page::Scrum
+            | Page::Projects
+            | Page::Focus
+            | Page::Calendar
+            | Page::Notes
+            | Page::Files
+            | Page::Archive
+            | Page::Templates
+            | Page::Home
+            | Page::Assistant
     ) {
         let mut head = row().gap(10.0).child(
             text(t(title))
@@ -413,48 +598,24 @@ fn view(s: &App, _: &mut Cx<App>) -> El {
         body = body.child(head.center_y());
     }
     body = match s.page {
-        Page::Search => pages::search(s, &k, body),
-        Page::Templates => pages::templates(&k, body),
+        Page::Search => pages::home(s, &k, body),
+        Page::Templates => pages::templates(s, &k, body, &mut layer),
         Page::Home => pages::home(s, &k, body),
-        Page::Today => pages::today(s, &k, body),
-        Page::Tasks => pages::tasks(s, &k, &mut layer, body),
-        Page::Scrum => pages::scrum(s, &k, &mut layer, body),
-        Page::Projects => pages::projects(s, &k, &mut layer, body),
-        Page::Calendar => pages::calendar(s, &k, body),
-        Page::Focus => pages::focus(s, &k, &mut layer, body),
-        Page::Notes => pages::notes(s, &k, body),
-        Page::Canvas => pages::canvas(s, &k, &mut layer, body),
-        Page::Assistant => pages::assistant(s, &k, &mut layer, body),
-        Page::Files => pages::files(s, &k, body),
+        Page::Today => body,
+        Page::Tasks => body,
+        Page::Scrum => body,
+        Page::Projects => body,
+        Page::Calendar => pages::calendar(s, &k),
+        Page::Focus => pages::focus(s, &k, &mut layer),
+        Page::Notes => pages::notes(s, &k),
+        Page::Canvas => pages::canvas(s, &k),
+        Page::Assistant => pages::assistant(s, &k, &mut layer),
+        Page::Files => pages::files(s, &k),
         Page::Archive => pages::archive(s, &k, body),
-        Page::Settings => pages::settings(s, &k, body),
+        Page::Settings => pages::settings(s, &k),
     };
     pages::detail_dialog(s, &k, &mut layer);
-    let reload = Button::new(t("Reload"))
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Regular)
-        .on_press(|s: &mut App| {
-            pages::flush_note(s);
-            let store = Store::open();
-            // Ids picked in one workspace mean nothing in another.
-            if store.root != s.store.root {
-                (s.project_filter, s.sprint, s.detail, s.open) = (None, None, None, None);
-                (s.timer.task, s.note, s.confirm) = (None, None, None);
-            }
-            s.store = store;
-            // The editor shows what the database holds now, or closes if the note is gone.
-            match s.note.and_then(|id| s.store.note(id)) {
-                // An edit that could not be saved stays in the editor.
-                Some(_) if s.note_dirty.is_some() => {}
-                Some(note) => {
-                    s.note_title = TextEdit::new(note.title.clone());
-                    s.note_body = TextEdit::new(note.body.clone());
-                }
-                None => s.note = None,
-            }
-        })
-        .build(&k)
-        .key("reload");
+    pages::palette(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
         text(words.to_owned())
@@ -463,60 +624,172 @@ fn view(s: &App, _: &mut Cx<App>) -> El {
     };
     let mut crumbs = row().gap(6.0).center_y();
     if !group.is_empty() && group != "System" {
+        let group = if s.page == Page::Templates {
+            "Notes"
+        } else {
+            t(group)
+        };
         crumbs = crumbs
-            .child(crumb(t(group), k.c.text_muted))
-            .child(crumb("›", k.c.text_faint));
+            .child(crumb(group, k.c.text_muted))
+            .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
     }
+    let title = match s.page {
+        Page::Tasks | Page::Scrum => {
+            crumbs = crumbs
+                .child(crumb("Tasks", k.c.text_muted))
+                .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
+            if s.page == Page::Scrum {
+                let (project, _) = pages::scrum_crumbs(s);
+                crumbs = crumbs
+                    .child(crumb(&project, k.c.text_muted))
+                    .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
+            }
+            if s.page == Page::Tasks {
+                "List".to_owned()
+            } else {
+                pages::scrum_crumbs(s).1
+            }
+        }
+        Page::Archive => "Archive".to_owned(),
+        Page::Assistant => {
+            crumbs = crumbs
+                .child(crumb("AI Assistant", k.c.text_muted))
+                .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
+            pages::chat_name(s)
+        }
+        Page::Settings => {
+            crumbs = crumbs
+                .child(crumb("Settings", k.c.text_muted))
+                .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
+            pages::section_name(s).to_owned()
+        }
+        _ => t(title).to_owned(),
+    };
     let top = row()
         .w_full()
         .h(44.0)
         .px(16.0)
         .gap(8.0)
         .center_y()
+        .window_drag()
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
-        .child(crumbs.child(crumb(t(title), k.c.text_base)))
+        .child(crumbs.child(crumb(&title, k.c.text_base)))
         .child(spacer())
+        .child(pages::notes_actions(s, &k))
         .child(
             row()
                 .key("top-search")
-                .w(220.0)
+                .w(230.0)
                 .h(28.0)
-                .px(10.0)
+                .px(9.0)
                 .gap(8.0)
                 .center_y()
-                .radius(7.0)
-                .border(1.0, k.c.border_muted)
+                .radius(8.0)
+                .fill(k.c.text_base.alpha(0.03))
+                .border(1.0, k.c.border_base)
                 .hover_fill(k.c.hover)
                 .role("button")
                 .press_on_return()
                 .label(t("Search"))
                 .focusable(true)
-                .child(rune::icon(&ui::SEARCH, 13.0).color(k.c.text_muted))
+                .child(icon(&ui::SEARCH, 15.0).color(k.c.text_faint))
                 .child(
-                    text(t("Search notes and tasks"))
-                        .font(k.ty.ui)
-                        .color(k.c.text_muted),
+                    text(t("Search or run a command"))
+                        .font(TextStyle::new(12.0, 400.0))
+                        .color(k.c.text_faint),
                 )
-                .on_press(|s: &mut App| s.page = Page::Search),
+                .child(spacer())
+                .child(
+                    row()
+                        .h(20.0)
+                        .px(5.0)
+                        .center()
+                        .radius(5.0)
+                        .fill(k.c.text_base.alpha(0.06))
+                        .border_sides([1.0, 1.0, 2.0, 1.0], k.c.border_base)
+                        .child(
+                            text("Ctrl K")
+                                .font(TextStyle::new(9.0, 800.0))
+                                .color(k.c.text_muted),
+                        ),
+                )
+                .on_press_tx(pages::open_palette),
         )
-        .child(reload)
         .child(
-            Button::new(t("New"))
-                .variant(ButtonVariant::Submit)
-                .control_size(ControlSize::Regular)
-                .on_press(|s: &mut App| pages::new_note(s, "Untitled", "", "", ""))
-                .build(&k)
-                .key("top-new"),
-        );
-    let main = col().grow(1.0).min_w(0.0).h_full().child(top).child(
+            row()
+                .key("top-notch")
+                .size(28.0, 28.0)
+                .center()
+                .radius(7.0)
+                .border(1.0, k.c.border_muted)
+                .hover_fill(k.c.hover)
+                .role("button")
+                .press_on_return()
+                .label(t("Show notch"))
+                .focusable(true)
+                .child(icon(&ui::MONITOR, 15.0).color(k.c.text_muted))
+                .on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus_window("notch")),
+        )
+        .child(
+            row()
+                .key("top-new")
+                .h(28.0)
+                .px(10.0)
+                .gap(6.0)
+                .center_y()
+                .radius(7.0)
+                .fill(ui::rgb("#e5e5e5"))
+                .role("button")
+                .press_on_return()
+                .label(t("New"))
+                .focusable(true)
+                .child(icon(&ui::PLUS, 15.0).color(ui::rgb("#171717")))
+                .child(
+                    text(t("New"))
+                        .font(TextStyle::new(12.0, 650.0))
+                        .color(ui::rgb("#171717")),
+                )
+                .on_press(|s: &mut App| pages::new_note(s, "Untitled", "", "", "")),
+        )
+        // The window's own buttons sit over the bar's trailing edge.
+        .child(el().w((cx.chrome_insets().trailing - 16.0 + 4.0).max(0.0)));
+    let body = if s.page == Page::Today {
+        pages::today(s, &k)
+    } else if s.page == Page::Tasks {
+        pages::tasks(s, &k)
+    } else if s.page == Page::Scrum {
+        pages::scrum(s, &k)
+    } else if s.page == Page::Projects {
+        pages::projects(s, &k)
+    } else if matches!(
+        s.page,
+        Page::Focus | Page::Calendar | Page::Notes | Page::Files | Page::Settings
+    ) {
+        body
+    } else {
         body.scroll(rune::ScrollSpec::default())
-            .grow(1.0)
-            .min_h(0.0),
-    );
+    };
+    let main = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(top)
+        .child(body.grow(1.0).min_h(0.0));
     let shell = row()
         .w_full()
         .h_full()
         .fill(k.c.page)
+        .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+            if !key.is_command('k') {
+                return false;
+            }
+            if s.palette.open {
+                s.palette.open = false;
+            } else {
+                pages::open_palette(s, tx);
+            }
+            true
+        })
         .child(sidebar(s, &k, cfg!(target_os = "macos")))
         .child(main);
     rune_kit::root(shell, layer)
@@ -525,6 +798,7 @@ fn view(s: &App, _: &mut Cx<App>) -> El {
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
     if s.notch {
+        pages::fit_notch(s, tx);
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
             s.store.reload();
@@ -540,19 +814,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             tx.wake_after(pages::NOTE_SAVE_DELAY);
         }
     }
-    let Some((started, started_at)) = s.timer.running else {
-        return changed;
-    };
-    let elapsed = started.elapsed().as_secs() as i64;
-    let left = (s.timer.minutes * 60 - elapsed).max(0);
-    if left == 0 {
-        pages::log_focus(s, started_at, elapsed);
-        return true;
-    }
-    tx.wake_after(std::time::Duration::from_millis(250));
-    changed |= left != s.timer.shown;
-    s.timer.shown = left;
-    changed
+    pages::tick_focus(s, tx) || changed
 }
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {
@@ -569,30 +831,87 @@ fn is_notch() -> bool {
     std::env::args().skip(1).any(|arg| arg == "notch")
 }
 
-fn main() {
-    if is_notch() {
-        let options = rune::WindowOptions {
-            borderless: true,
-            always_on_top: true,
-            resizable: false,
-            ..rune::WindowOptions::default()
-        };
-        return rune::App::new(AppSpec {
-            poll: Some(poll),
-            fonts: FONTS,
-            families: ("DM Sans", "ui-monospace"),
-            ..AppSpec::new("Vestra Notch", pages::NOTCH_SIZE, init, view)
-        })
-        .window_options(options)
-        .run();
+/// The Notch window: transparent, bare, on top, hanging from the top centre of the main display.
+fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
+    let (width, height) = pages::NOTCH_SIZE;
+    let position = displays
+        .iter()
+        .find(|display| display.primary)
+        .or(displays.first())
+        .map(|display| {
+            let pill = (f64::from(width) * display.scale).round() as i32;
+            (
+                display.position.0 + (display.size.0 as i32 - pill) / 2,
+                display.position.1,
+            )
+        });
+    let options = rune::WindowOptions {
+        // An X11 session without a compositor shows nothing of a transparent window, so
+        // VESTRA_NOTCH_OPAQUE=1 trades the rounded lower corners for a window that draws.
+        transparent: std::env::var_os("VESTRA_NOTCH_OPAQUE").is_none(),
+        borderless: true,
+        always_on_top: true,
+        resizable: false,
+        position,
+        min_size: Some((0.0, 0.0)),
+        ..rune::WindowOptions::default()
     }
-    rune::App::new(AppSpec {
+    .windows(rune::WindowsWindowOptions::default().skip_taskbar(true));
+    WindowSpec::new("notch", spec("Vestra Notch", (width, height)))
+        .state(workspace(true))
+        .configured_options(options)
+        .resize_anchor(rune::ResizeAnchor::Top)
+}
+
+/// The top bar is the titlebar, as in the frameless React window.
+fn bar() -> rune::Titlebar {
+    rune::Titlebar::new(44.0).own_frame(true)
+}
+
+fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<App> {
+    AppSpec {
         poll: Some(poll),
         fonts: FONTS,
         families: ("DM Sans", "ui-monospace"),
-        ..AppSpec::new("Vestra", (1180.0, 760.0), init, view)
-    })
-    .on_close(save_on_exit)
-    .on_quit(save_on_exit)
-    .run();
+        ..AppSpec::new(title, size, init, view)
+    }
+}
+
+/// Picks up what the Notch saved while the main window was in the background.
+fn reread(s: &mut App, focused: bool, _: &mut Tx) {
+    if focused {
+        pages::flush_note(s);
+        s.store.reload();
+    }
+}
+
+fn quit_on_close(s: &mut App, tx: &mut Tx) {
+    save_on_exit(s, tx);
+    tx.quit();
+}
+
+fn main() {
+    // Headless stills and other tooling flags drive one window.
+    if std::env::args().skip(1).any(|arg| arg.starts_with("--")) {
+        let size = if is_notch() {
+            pages::notch_size(&workspace(true))
+        } else {
+            (1180.0, 760.0)
+        };
+        return rune::App::new(spec("Vestra", size))
+            .titlebar(bar())
+            .on_close(save_on_exit)
+            .on_quit(save_on_exit)
+            .run();
+    }
+    rune::run_windows(|displays| {
+        vec![
+            WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
+                .titlebar(bar())
+                .state(workspace(false))
+                .on_focus(reread)
+                .on_close(quit_on_close),
+            notch_window(displays),
+        ]
+    });
 }

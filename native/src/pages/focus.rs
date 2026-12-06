@@ -1,0 +1,710 @@
+//! The Focus page, drawn after the React client's timer and statistics.
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use chrono::{Duration, Local, NaiveDate};
+use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Kit, SelectOption, TextInput};
+
+use crate::i18n::t;
+use crate::ui::{self, day_of, is_open};
+use crate::{App, select};
+
+const AMBER: &str = "#edbe5a";
+const OK: &str = "#4fcf8c";
+const PRESETS: [(i64, i64); 3] = [(25, 5), (50, 10), (90, 15)];
+
+/// The focus timer: a focus phase, then a break, counted in rounds.
+pub struct Timer {
+    /// Focus length in minutes.
+    pub minutes: i64,
+    /// Break length in minutes.
+    pub rest: i64,
+    pub on_break: bool,
+    pub rounds: u32,
+    pub task: Option<i64>,
+    /// When the current run started: the monotonic clock for counting, wall time for the log.
+    pub running: Option<(Instant, i64)>,
+    /// Seconds that were left when the current run started.
+    from: i64,
+    /// Seconds left while paused; `None` before the phase starts.
+    pub paused: Option<i64>,
+    /// Wall time the phase first started; a pause does not move it.
+    began: Option<i64>,
+    pub shown: i64,
+    pub focus_text: rune::TextEdit,
+    pub rest_text: rune::TextEdit,
+}
+
+impl Default for Timer {
+    fn default() -> Self {
+        Timer {
+            minutes: 25,
+            rest: 5,
+            on_break: false,
+            rounds: 0,
+            task: None,
+            running: None,
+            from: 0,
+            paused: None,
+            began: None,
+            shown: 25 * 60,
+            focus_text: rune::TextEdit::new("25"),
+            rest_text: rune::TextEdit::new("5"),
+        }
+    }
+}
+
+impl Timer {
+    pub fn total(&self) -> i64 {
+        60 * if self.on_break {
+            self.rest
+        } else {
+            self.minutes
+        }
+    }
+
+    fn left(&self) -> i64 {
+        match self.running {
+            Some((started, _)) => (self.from - started.elapsed().as_secs() as i64).max(0),
+            None => self.paused.unwrap_or_else(|| self.total()),
+        }
+    }
+
+    pub fn start(&mut self) {
+        let now = Local::now().timestamp();
+        if self.paused.is_none() || self.began.is_none() {
+            self.began = Some(now);
+        }
+        self.from = self.paused.take().unwrap_or_else(|| self.total());
+        self.running = Some((Instant::now(), now));
+        self.shown = self.from;
+    }
+
+    fn pause(&mut self) {
+        if self.running.is_some() {
+            let left = self.left().max(1);
+            self.running = None;
+            self.paused = Some(left);
+            self.shown = left;
+        }
+    }
+
+    /// Back to an unstarted phase of the current kind.
+    pub fn clear(&mut self) {
+        self.running = None;
+        self.paused = None;
+        self.began = None;
+        self.shown = self.total();
+    }
+
+    pub fn set_preset(&mut self, minutes: i64, rest: i64) {
+        let before = self.total();
+        (self.minutes, self.rest) = (minutes.clamp(1, 240), rest.clamp(1, 240));
+        self.focus_text = rune::TextEdit::new(&self.minutes.to_string());
+        self.rest_text = rune::TextEdit::new(&self.rest.to_string());
+        if self.total() == before {
+            return;
+        }
+        let running = self.running.is_some();
+        self.clear();
+        if running {
+            self.start();
+        }
+    }
+}
+
+/// Logs the focus time spent so far; under a minute is not kept, as in the React client.
+fn record(s: &mut App, seconds: i64) {
+    let (task, began) = (s.timer.task, s.timer.began);
+    if s.timer.on_break || seconds < 60 {
+        return;
+    }
+    if let Some(began) = began {
+        s.store
+            .write(|connection| vestra_core::add_focus_session(connection, task, began, seconds));
+    }
+}
+
+/// Stops a running focus phase and logs what was spent of it.
+pub fn log_focus(s: &mut App, _started_at: i64, seconds: i64) {
+    record(s, seconds);
+    s.timer.clear();
+}
+
+/// Ends the phase and moves to the other one.
+fn turn(s: &mut App, seconds: i64, keep_running: bool) {
+    record(s, seconds);
+    if !s.timer.on_break {
+        s.timer.rounds += 1;
+    }
+    s.timer.on_break = !s.timer.on_break;
+    s.timer.clear();
+    if keep_running {
+        s.timer.start();
+    }
+    if !s
+        .timer
+        .task
+        .and_then(|id| s.store.task(id))
+        .is_some_and(is_open)
+    {
+        s.timer.task = None;
+    }
+}
+
+/// Counts the running timer down; true when what is shown changed.
+pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
+    if s.timer.running.is_none() {
+        return false;
+    }
+    let left = s.timer.left();
+    if left == 0 {
+        let whole = s.timer.total();
+        turn(s, whole, false);
+        return true;
+    }
+    tx.wake_after(std::time::Duration::from_millis(250));
+    let changed = left != s.timer.shown;
+    s.timer.shown = left;
+    changed
+}
+
+fn face(size: f32, weight: f32) -> TextStyle {
+    TextStyle::new(size, weight)
+}
+
+pub(super) fn clock(seconds: i64) -> String {
+    if seconds >= 3600 {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    } else {
+        format!("{:02}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+fn duration(seconds: i64) -> String {
+    let minutes = seconds / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes}m"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, minutes) => format!("{hours}h {minutes}m"),
+    }
+}
+
+/// The ring's arc for a share of the phase, in half-percent steps (icons are static).
+fn arc(share: f32) -> &'static Icon {
+    use std::sync::Mutex;
+    static CACHE: Mutex<Vec<Option<&'static Icon>>> = Mutex::new(Vec::new());
+    let step = (share.clamp(0.0, 1.0) * 200.0).round() as usize;
+    let mut cache = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    if cache.len() < 201 {
+        cache.resize(201, None);
+    }
+    if let Some(found) = cache[step] {
+        return found;
+    }
+    let angle = step as f32 / 200.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+    let (x, y) = (50.0 + 46.0 * angle.cos(), 50.0 + 46.0 * angle.sin());
+    let large = i32::from(step > 100);
+    let body: &'static str = match step {
+        0 => "",
+        200 => {
+            r#"<circle cx="50" cy="50" r="46" stroke="currentColor" stroke-width="3" fill="none"/>"#
+        }
+        _ => Box::leak(
+            format!(
+                r#"<path d="M50 4A46 46 0 {large} 1 {x:.3} {y:.3}" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"/>"#
+            )
+            .into_boxed_str(),
+        ),
+    };
+    let made: &'static Icon = Box::leak(Box::new(Icon {
+        name: "vestra-focus-arc",
+        view: 100.0,
+        body,
+    }));
+    cache[step] = Some(made);
+    made
+}
+
+fn button(glyph: &'static Icon, label: &str, primary: bool, k: &Kit) -> El {
+    let ink = if primary {
+        ui::rgb("#171717")
+    } else {
+        k.c.text_base
+    };
+    let mut item = row()
+        .h(36.0)
+        .px(if primary { 22.0 } else { 10.0 })
+        .gap(6.0)
+        .center()
+        .radius(7.0)
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .press_on_return()
+        .child(icon(glyph, 14.0).color(ink))
+        .child(text(label.to_owned()).font(face(12.0, 650.0)).color(ink));
+    item = if primary {
+        item.fill(ui::rgb("#e5e5e5"))
+    } else {
+        item.border(1.0, k.c.text_base.alpha(0.16))
+            .hover_fill(k.c.hover)
+    };
+    item
+}
+
+fn apply_custom(s: &mut App, _: &mut Tx) {
+    let read = |words: &str, fallback: i64| {
+        words
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| *value > 0.0)
+            .map_or(fallback, |value| (value.round() as i64).clamp(1, 240))
+    };
+    let minutes = read(&s.timer.focus_text.text, s.timer.minutes);
+    let rest = read(&s.timer.rest_text.text, s.timer.rest);
+    s.timer.set_preset(minutes, rest);
+}
+
+fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    let c = &k.c;
+    let timer = &s.timer;
+    let running = timer.running.is_some();
+    let accent = ui::rgb(if timer.on_break { OK } else { AMBER });
+    let total = timer.total();
+    let shown = if running || timer.paused.is_some() {
+        timer.shown
+    } else {
+        total
+    };
+    let state = if running {
+        ""
+    } else if timer.paused.is_some() {
+        t(" · paused")
+    } else {
+        t(" · ready")
+    };
+    let chip = el()
+        .h(19.0)
+        .px(7.0)
+        .center()
+        .radius(9.5)
+        .fill(accent.alpha(0.14))
+        .child(
+            text(format!(
+                "{} {} · {}{state}",
+                t("Session"),
+                timer.rounds + 1,
+                if timer.on_break {
+                    t("break")
+                } else {
+                    t("focus")
+                }
+            ))
+            .font(face(10.5, 650.0))
+            .color(accent),
+        );
+    let share: f32 = (1.0 - shown as f32 / total.max(1) as f32).clamp(0.0, 1.0);
+    let ring = el()
+        .size(280.0, 280.0)
+        .center()
+        .child(
+            icon(arc(1.0), 280.0)
+                .absolute(0.0, 0.0)
+                .color(ui::rgb("#262626")),
+        )
+        .child(icon(arc(share), 280.0).absolute(0.0, 0.0).color(accent))
+        .child(
+            col()
+                .items_center()
+                .gap(6.0)
+                .child(
+                    text(clock(shown))
+                        .font(TextStyle {
+                            tracking: -2.56,
+                            ..ui::display(64.0, 800.0).lh(68.0)
+                        })
+                        .color(c.text_base),
+                )
+                .child(
+                    text(format!("{} {}", t("of"), clock(total)))
+                        .font(face(13.0, 400.0))
+                        .color(c.text_muted),
+                ),
+        );
+    let mut tasks = vec![SelectOption::new("", t("No task"))];
+    tasks.extend(
+        s.store
+            .tasks
+            .iter()
+            .filter(|task| is_open(task))
+            .map(|task| SelectOption::new(task.id.to_string(), task.title.clone())),
+    );
+    let picked = timer.task.map(|id| id.to_string());
+    let task = row()
+        .px(12.0)
+        .py(4.0)
+        .gap(10.0)
+        .center_y()
+        .radius(10.0)
+        .fill(c.layer_01)
+        .border(1.0, c.border_muted)
+        .child(icon(&ui::SQUARE_CHECK, 14.0).color(c.text_muted))
+        .child(
+            select(
+                s,
+                "focus-task",
+                tasks,
+                Some(picked.as_deref().unwrap_or("")),
+                |s, value| s.timer.task = value.parse().ok(),
+            )
+            .build(k, layer),
+        );
+    let toggle = if running {
+        button(&ui::PAUSE, t("Pause"), true, k)
+    } else if timer.paused.is_some() {
+        button(&ui::PLAY, t("Resume"), true, k)
+    } else {
+        button(&ui::PLAY, t("Start"), true, k)
+    };
+    let buttons = row()
+        .gap(8.0)
+        .center_y()
+        .child(
+            button(&ui::RESET, "Reset", false, k)
+                .key("reset")
+                .on_press(|s: &mut App| {
+                    s.timer.on_break = false;
+                    s.timer.clear();
+                }),
+        )
+        .child(
+            toggle
+                .key("toggle")
+                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    if s.timer.running.is_some() {
+                        s.timer.pause();
+                    } else {
+                        s.timer.start();
+                        tx.request_poll();
+                    }
+                }),
+        )
+        .child(
+            button(
+                &ui::SKIP,
+                if timer.on_break {
+                    t("Skip break")
+                } else {
+                    t("Skip to break")
+                },
+                false,
+                k,
+            )
+            .key("skip")
+            .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                let running = s.timer.running.is_some();
+                let spent = if running || s.timer.paused.is_some() {
+                    s.timer.total() - s.timer.left()
+                } else {
+                    0
+                };
+                turn(s, spent, running);
+                tx.request_poll();
+            }),
+        );
+    let mut presets = row().gap(14.0).center_y();
+    for (minutes, rest) in PRESETS {
+        let on = timer.minutes == minutes && timer.rest == rest;
+        let label = format!("{} {minutes}{} {rest}m", t("Focus"), t("m · Break"));
+        presets = presets.child(
+            el().key(format!("preset-{minutes}"))
+                .role("button")
+                .label(label.clone())
+                .focusable(true)
+                .press_on_return()
+                .child(
+                    text(label)
+                        .font(face(11.5, if on { 650.0 } else { 400.0 }))
+                        .color(if on { c.text_base } else { c.text_faint }),
+                )
+                .on_press(move |s: &mut App| s.timer.set_preset(minutes, rest)),
+        );
+    }
+    let number = |edit: &rune::TextEdit, access: fn(&mut App) -> &mut rune::TextEdit| {
+        el().w(58.0)
+            .h(30.0)
+            .radius(7.0)
+            .fill(c.layer_02)
+            .border(1.0, c.border_muted)
+            .child(
+                TextInput::new(edit)
+                    .plain()
+                    .width(None)
+                    .on_edit(access)
+                    .on_submit(apply_custom)
+                    .build(k),
+            )
+    };
+    let words = |label: &'static str| text(label).font(face(12.5, 400.0)).color(c.text_muted);
+    let custom = row()
+        .gap(8.0)
+        .center_y()
+        .child(words(t("Focus")))
+        .child(number(&timer.focus_text, |s| &mut s.timer.focus_text))
+        .child(words(t("min · Break")))
+        .child(number(&timer.rest_text, |s| &mut s.timer.rest_text))
+        .child(words(t("min")));
+    col()
+        .key("focus-main")
+        .grow(1.0)
+        .w(0.0)
+        .h_full()
+        .center()
+        .gap(14.0)
+        .radius(12.0)
+        .fill(c.layer_01)
+        .border(1.0, c.border_muted)
+        .child(chip)
+        .child(ring)
+        .child(task)
+        .child(buttons)
+        .child(presets)
+        .child(custom)
+}
+
+fn card(k: &Kit) -> El {
+    col()
+        .px(16.0)
+        .py(14.0)
+        .radius(12.0)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_muted)
+}
+
+fn stat(label: &str, value: String, note: String, k: &Kit) -> El {
+    card(k)
+        .grow(1.0)
+        .w(0.0)
+        .child(
+            text(label.to_uppercase())
+                .font(face(10.0, 700.0).tracking(1.2))
+                .color(k.c.text_faint),
+        )
+        .child(
+            text(value)
+                .font(ui::display(26.0, 800.0).lh(42.0))
+                .color(k.c.text_base),
+        )
+        .child(text(note).font(face(11.5, 400.0)).color(k.c.text_faint))
+}
+
+fn side(s: &App, k: &Kit) -> El {
+    let c = &k.c;
+    let today = ui::today();
+    let sessions = &s.store.focus;
+    let mut per_day: HashMap<NaiveDate, (i64, usize)> = HashMap::new();
+    let mut per_task: Vec<(Option<i64>, i64)> = Vec::new();
+    for session in sessions {
+        if let Some(day) = day_of(session.started_at) {
+            let entry = per_day.entry(day).or_default();
+            entry.0 += session.seconds;
+            entry.1 += 1;
+        }
+        match per_task
+            .iter_mut()
+            .find(|(task, _)| *task == session.task_id)
+        {
+            Some((_, seconds)) => *seconds += session.seconds,
+            None => per_task.push((session.task_id, session.seconds)),
+        }
+    }
+    per_task.sort_by_key(|(_, seconds)| std::cmp::Reverse(*seconds));
+    per_task.truncate(6);
+    let total: i64 = sessions.iter().map(|session| session.seconds).sum();
+    // A day without a session yet does not break yesterday's streak.
+    let mut streak = 0;
+    let mut day = if per_day.contains_key(&today) {
+        today
+    } else {
+        today - Duration::days(1)
+    };
+    while per_day.contains_key(&day) {
+        streak += 1;
+        day -= Duration::days(1);
+    }
+    let week: Vec<NaiveDate> = (0..7)
+        .map(|back| today - Duration::days(6 - back))
+        .collect();
+    let of = |day: &NaiveDate| per_day.get(day).copied().unwrap_or_default();
+    let (week_seconds, week_count) = week
+        .iter()
+        .map(of)
+        .fold((0, 0), |sum, day| (sum.0 + day.0, sum.1 + day.1));
+    let (today_seconds, today_count) = of(&today);
+    let stats = row()
+        .w_full()
+        .gap(12.0)
+        .child(stat(
+            t("Today"),
+            duration(today_seconds),
+            format!("{today_count} {}", t("sessions")),
+            k,
+        ))
+        .child(stat(
+            t("This week"),
+            duration(week_seconds),
+            format!("{week_count} {}", t("sessions")),
+            k,
+        ))
+        .child(stat(
+            "Streak",
+            format!(
+                "{streak} {}",
+                if streak == 1 { t("day") } else { t("days") }
+            ),
+            format!("total {}", duration(total)),
+            k,
+        ));
+    let peak = week.iter().map(|day| of(day).1).max().unwrap_or(0).max(4);
+    let mut bars = row()
+        .w_full()
+        .h(120.0)
+        .gap(14.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted);
+    let mut names = row().w_full().gap(14.0).pt(6.0);
+    for day in &week {
+        let height = (of(day).1 as f32 / peak as f32 * 119.0).max(2.0);
+        let ink = if *day == today {
+            ui::rgb(AMBER)
+        } else {
+            ui::rgb(AMBER).alpha(0.35)
+        };
+        bars = bars.child(
+            col().grow(1.0).w(0.0).h_full().child(el().grow(1.0)).child(
+                el().w_full()
+                    .h(height)
+                    .fill(ink)
+                    .clip_corners([6.0, 6.0, 0.0, 0.0]),
+            ),
+        );
+        names = names.child(
+            row().grow(1.0).w(0.0).center().child(
+                text(day.format("%a").to_string())
+                    .font(face(11.5, 400.0))
+                    .color(c.text_faint),
+            ),
+        );
+    }
+    let h2 = |words: &'static str| {
+        text(words)
+            .font(ui::display(15.0, 750.0))
+            .color(c.text_base)
+    };
+    let chart = card(k)
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(h2(t("Last 7 days")))
+                .child(el().grow(1.0))
+                .child(
+                    text(t("sessions per day · target 4"))
+                        .font(face(11.5, 400.0))
+                        .color(c.text_faint),
+                ),
+        )
+        .child(el().h(18.0))
+        .child(bars)
+        .child(names);
+    let mut by_task = card(k)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(2.0)
+        .child(el().pb(6.0).child(h2(t("Focus by task"))));
+    if per_task.is_empty() {
+        by_task = by_task.child(
+            text(t(
+                "No sessions yet. Finish one focus session to start tracking.",
+            ))
+            .font(face(11.5, 400.0))
+            .color(c.text_faint),
+        );
+    }
+    let task_peak = per_task.first().map_or(1, |(_, seconds)| (*seconds).max(1));
+    for (task, seconds) in per_task {
+        let name = match task {
+            None => t("No task").to_owned(),
+            Some(id) => s
+                .store
+                .task(id)
+                .map_or_else(|| t("Deleted task").to_owned(), |task| task.title.clone()),
+        };
+        let share = seconds as f32 / task_peak as f32;
+        let ink: Color = if task.is_some() {
+            ui::rgb(AMBER)
+        } else {
+            c.text_faint
+        };
+        by_task = by_task.child(
+            row()
+                .key(format!("by-task-{}", task.unwrap_or(0)))
+                .w_full()
+                .min_h(34.0)
+                .gap(10.0)
+                .center_y()
+                .child(
+                    text(name)
+                        .font(face(12.5, 400.0))
+                        .color(c.text_base)
+                        .truncate()
+                        .grow(1.0),
+                )
+                .child(
+                    row()
+                        .w(140.0)
+                        .h(5.0)
+                        .radius(2.5)
+                        .fill(c.layer_02)
+                        .child(el().w(140.0 * share).h(5.0).radius(2.5).fill(ink)),
+                )
+                .child(
+                    row().w(54.0).child(el().grow(1.0)).child(
+                        text(duration(seconds))
+                            .font(face(12.5, 400.0))
+                            .color(c.text_muted),
+                    ),
+                ),
+        );
+    }
+    col()
+        .grow(1.0)
+        .w(0.0)
+        .h_full()
+        .gap(16.0)
+        .child(stats)
+        .child(chart)
+        .child(by_task)
+}
+
+pub fn focus(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    row()
+        .key("page")
+        .w_full()
+        .h_full()
+        .px(28.0)
+        .py(22.0)
+        .gap(16.0)
+        .child(main_card(s, k, layer))
+        .child(side(s, k))
+}
