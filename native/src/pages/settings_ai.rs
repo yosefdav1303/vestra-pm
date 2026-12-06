@@ -18,17 +18,18 @@ pub struct Form {
     keys: [TextEdit; 3],
     models: [TextEdit; 3],
     held: [bool; 3],
-    kind: String,
-    model: TextEdit,
+    pub(super) kind: String,
+    pub(super) model: TextEdit,
     name: TextEdit,
-    url: TextEdit,
-    key: TextEdit,
+    pub(super) url: TextEdit,
+    pub(super) key: TextEdit,
     custom_held: bool,
     /// The provider the Assistant answers through now, by name.
     pub using: Option<String>,
     said: Option<String>,
     error: Option<String>,
     pub subs: super::settings_sub::Subs,
+    pub found: super::settings_models::Models,
     pub meters: [super::settings_usage::Meter; 3],
 }
 
@@ -51,6 +52,7 @@ impl Default for Form {
             error: None,
             subs: super::settings_sub::Subs::default(),
             meters: Default::default(),
+            found: Default::default(),
         }
     }
 }
@@ -493,6 +495,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             ),
             k,
         ))
+        .children(super::settings_models::choices(s, k))
         .child(line(
             "Label",
             "",
