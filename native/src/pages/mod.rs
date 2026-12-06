@@ -12,6 +12,7 @@ mod island;
 mod library;
 mod mockup;
 mod notch;
+mod notch_desk;
 mod notes;
 mod notes_page;
 mod palette;

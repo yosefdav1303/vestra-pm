@@ -1,0 +1,522 @@
+//! What the Notch shows from outside the workspace: the song playing and its lyrics, the
+//! weather, the battery and the audio output. One thread reads them; windows take a copy.
+
+use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+#[cfg(windows)]
+mod windows;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Media {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub playing: bool,
+    pub position: f64,
+    pub duration: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Power {
+    pub battery: Option<u8>,
+    pub charging: bool,
+    pub plugged: bool,
+    /// The audio output's name, empty when it has none to show.
+    pub audio: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hour {
+    pub hour: i64,
+    pub temperature: f64,
+    pub code: i64,
+    pub day: bool,
+    pub rain: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Weather {
+    pub city: String,
+    pub temperature: f64,
+    pub feels_like: f64,
+    pub humidity: f64,
+    pub code: i64,
+    pub day: bool,
+    pub high: Option<f64>,
+    pub low: Option<f64>,
+    pub rain: Option<f64>,
+    pub hours: Vec<Hour>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Sky {
+    #[default]
+    Unset,
+    Loading,
+    Known(Weather),
+    /// No such city.
+    Missing,
+    Failed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Lyrics {
+    #[default]
+    None,
+    Loading,
+    Lines(Vec<(f64, String)>),
+}
+
+/// The desk as last read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Desk {
+    pub media: Option<Media>,
+    /// When `media.position` was true.
+    pub heard: Option<Instant>,
+    pub lyrics: Lyrics,
+    pub sky: Sky,
+    pub power: Power,
+}
+
+impl Desk {
+    /// Where the song is now, counted on from the last reading.
+    pub fn position(&self) -> f64 {
+        let Some(media) = &self.media else {
+            return 0.0;
+        };
+        let since = match self.heard {
+            Some(heard) if media.playing => heard.elapsed().as_secs_f64(),
+            _ => 0.0,
+        };
+        let now = media.position + since;
+        if media.duration > 0.0 {
+            now.min(media.duration)
+        } else {
+            now
+        }
+    }
+
+    /// The lyric being sung, with the lines before and after it.
+    pub fn lyric(&self) -> Option<(Option<&str>, &str, Option<&str>)> {
+        let Lyrics::Lines(lines) = &self.lyrics else {
+            return None;
+        };
+        let now = self.position();
+        let index = lines.iter().rposition(|(time, _)| *time <= now)?;
+        let at = |index: usize| lines.get(index).map(|(_, words)| words.as_str());
+        Some((index.checked_sub(1).and_then(at), at(index)?, at(index + 1)))
+    }
+}
+
+struct Shared {
+    desk: Desk,
+    city: String,
+    /// The city the sky was last asked for, and when.
+    asked: Option<(String, Instant)>,
+    /// The song the lyrics belong to.
+    song: Option<(String, String)>,
+}
+
+static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
+static STARTED: Once = Once::new();
+
+const MEDIA_EVERY: Duration = Duration::from_secs(1);
+const POWER_EVERY: Duration = Duration::from_secs(10);
+const SKY_EVERY: Duration = Duration::from_secs(15 * 60);
+
+fn with<T>(change: impl FnOnce(&mut Shared) -> T) -> Option<T> {
+    let mut shared = SHARED.lock().ok()?;
+    let shared = shared.get_or_insert_with(|| Shared {
+        desk: Desk::default(),
+        city: String::new(),
+        asked: None,
+        song: None,
+    });
+    Some(change(shared))
+}
+
+/// The desk as last read.
+pub fn read() -> Desk {
+    with(|shared| shared.desk.clone()).unwrap_or_default()
+}
+
+/// Says which city's weather to show; an empty name shows none.
+pub fn set_city(city: &str) {
+    let city = city.trim().to_owned();
+    with(|shared| {
+        if shared.city != city {
+            shared.city = city;
+            shared.asked = None;
+            shared.desk.sky = if shared.city.is_empty() {
+                Sky::Unset
+            } else {
+                Sky::Loading
+            };
+        }
+    });
+}
+
+/// Asks for the weather again, after a failure.
+pub fn retry_sky() {
+    with(|shared| {
+        shared.asked = None;
+        if !shared.city.is_empty() {
+            shared.desk.sky = Sky::Loading;
+        }
+    });
+}
+
+/// Plays, pauses or skips the current song: "toggle", "next" or "previous".
+pub fn control(action: &'static str) {
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        windows::control(action);
+        #[cfg(not(windows))]
+        let _ = action;
+    });
+}
+
+fn now_playing() -> Option<Media> {
+    #[cfg(windows)]
+    return windows::now_playing();
+    #[cfg(not(windows))]
+    None
+}
+
+fn power() -> Power {
+    #[cfg(windows)]
+    return windows::power();
+    #[cfg(not(windows))]
+    Power::default()
+}
+
+/// Starts reading the desk; `changed` is called when what `read` returns changed.
+pub fn start(changed: impl Fn() + Send + Sync + Clone + 'static) {
+    STARTED.call_once(|| {
+        std::thread::spawn(move || watch(changed));
+    });
+}
+
+fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
+    let mut power_read: Option<Instant> = None;
+    loop {
+        let media = now_playing();
+        let fresh_power = power_read
+            .is_none_or(|read| read.elapsed() >= POWER_EVERY)
+            .then(|| {
+                power_read = Some(Instant::now());
+                power()
+            });
+        let mut song_to_find = None;
+        let mut city_to_ask = None;
+        let moved = with(|shared| {
+            let before = (
+                shared.desk.media.clone().map(|mut media| {
+                    media.position = 0.0;
+                    media
+                }),
+                shared.desk.power.clone(),
+            );
+            shared.desk.heard = media.is_some().then(Instant::now);
+            shared.desk.media = media;
+            if let Some(power) = fresh_power {
+                shared.desk.power = power;
+            }
+            let song = shared
+                .desk
+                .media
+                .as_ref()
+                .filter(|media| !media.title.is_empty() && !media.artist.is_empty())
+                .map(|media| (media.artist.clone(), media.title.clone()));
+            if song != shared.song {
+                shared.song = song.clone();
+                shared.desk.lyrics = match &song {
+                    Some(_) => Lyrics::Loading,
+                    None => Lyrics::None,
+                };
+                song_to_find = song.zip(shared.desk.media.as_ref().map(|media| media.duration));
+            }
+            let stale = shared
+                .asked
+                .as_ref()
+                .is_none_or(|(city, when)| *city != shared.city || when.elapsed() >= SKY_EVERY);
+            if !shared.city.is_empty() && stale {
+                shared.asked = Some((shared.city.clone(), Instant::now()));
+                city_to_ask = Some(shared.city.clone());
+            }
+            let after = (
+                shared.desk.media.clone().map(|mut media| {
+                    media.position = 0.0;
+                    media
+                }),
+                shared.desk.power.clone(),
+            );
+            before != after
+        })
+        .unwrap_or(false);
+        if let Some(((artist, title), duration)) = song_to_find {
+            let changed = changed.clone();
+            std::thread::spawn(move || {
+                let lines = lyrics(&artist, &title, duration).unwrap_or_default();
+                with(|shared| {
+                    if shared.song == Some((artist, title)) {
+                        shared.desk.lyrics = Lyrics::Lines(lines);
+                    }
+                });
+                changed();
+            });
+        }
+        if let Some(city) = city_to_ask {
+            let changed = changed.clone();
+            std::thread::spawn(move || {
+                let sky = match weather(&city) {
+                    Ok(Some(weather)) => Sky::Known(weather),
+                    Ok(None) => Sky::Missing,
+                    Err(()) => Sky::Failed,
+                };
+                with(|shared| {
+                    if shared.city == city {
+                        // A failed refresh keeps the weather already shown.
+                        let keep = sky == Sky::Failed && matches!(shared.desk.sky, Sky::Known(_));
+                        if !keep {
+                            shared.desk.sky = sky;
+                        }
+                    }
+                });
+                changed();
+            });
+        }
+        if moved {
+            changed();
+        }
+        std::thread::sleep(MEDIA_EVERY);
+    }
+}
+
+fn json(url: &str) -> Result<Option<Value>, ()> {
+    let answer = ureq::get(url)
+        .set("Accept", "application/json")
+        .set(
+            "User-Agent",
+            "Vestra (https://github.com/yosefdav1303/vestra-pm)",
+        )
+        .timeout(Duration::from_secs(15))
+        .call();
+    match answer {
+        Ok(answer) => answer.into_json().map(Some).map_err(|_| ()),
+        Err(ureq::Error::Status(404, _)) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+fn encode(words: &str) -> String {
+    words
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// Timed lines from the LRC format: `[mm:ss.xx] words`, several stamps allowed per line.
+pub fn parse_lrc(lrc: &str) -> Vec<(f64, String)> {
+    let mut lines = Vec::new();
+    for raw in lrc.lines() {
+        let mut rest = raw.trim_start();
+        let mut times = Vec::new();
+        while let Some(inner) = rest.strip_prefix('[') {
+            let Some(end) = inner.find(']') else { break };
+            let stamp = &inner[..end];
+            let Some((minutes, seconds)) = stamp.split_once(':') else {
+                break;
+            };
+            let (Ok(minutes), Ok(seconds)) = (
+                minutes.parse::<u32>(),
+                seconds.replacen(':', ".", 1).parse::<f64>(),
+            ) else {
+                break;
+            };
+            times.push(f64::from(minutes) * 60.0 + seconds);
+            rest = inner[end + 1..].trim_start();
+        }
+        let words = rest.trim();
+        lines.extend(times.into_iter().map(|time| (time, words.to_owned())));
+    }
+    lines.sort_by(|left, right| left.0.total_cmp(&right.0));
+    lines
+}
+
+/// The song's lyrics from LRCLIB; only the artist, title and length are sent.
+fn lyrics(artist: &str, title: &str, duration: f64) -> Result<Vec<(f64, String)>, ()> {
+    let mut url = format!(
+        "https://lrclib.net/api/get?artist_name={}&track_name={}",
+        encode(artist.trim()),
+        encode(title.trim())
+    );
+    if duration > 0.0 {
+        url.push_str(&format!("&duration={}", duration.round() as i64));
+    }
+    let Some(found) = json(&url)? else {
+        return Ok(Vec::new());
+    };
+    let words = |key: &str| found.get(key).and_then(Value::as_str).unwrap_or_default();
+    let synced = words("syncedLyrics");
+    if !synced.trim().is_empty() {
+        return Ok(parse_lrc(synced));
+    }
+    // Untimed lyrics are spread evenly over the song.
+    let plain: Vec<&str> = words("plainLyrics")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let step = if plain.len() > 1 {
+        duration.max(0.0) / plain.len() as f64
+    } else {
+        0.0
+    };
+    Ok(plain
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| (index as f64 * step, line.to_owned()))
+        .collect())
+}
+
+/// The names to look a city up by, most exact first: Open-Meteo doesn't know "Jakarta Selatan"
+/// or "Kota Bandung", so the kind of place and then the last words are dropped.
+pub fn city_names(city: &str) -> Vec<String> {
+    let mut words: Vec<&str> = city.split_whitespace().collect();
+    let mut names = vec![words.join(" ")];
+    let kind = words.first().map(|word| word.to_lowercase());
+    if words.len() > 1
+        && matches!(
+            kind.as_deref(),
+            Some("kota" | "kabupaten" | "kab." | "kab" | "kecamatan" | "kec." | "kec")
+        )
+    {
+        words.remove(0);
+        names.push(words.join(" "));
+    }
+    while words.len() > 1 {
+        words.pop();
+        names.push(words.join(" "));
+    }
+    names.dedup();
+    names
+}
+
+/// The place that best fits what was typed: the words dropped from the name ("Ontario" in
+/// "London Ontario") pick the region or country, otherwise the first, largest place.
+fn best_place<'a>(city: &str, searched: &str, places: &'a [Value]) -> Option<&'a Value> {
+    let searched: Vec<String> = searched.split_whitespace().map(str::to_lowercase).collect();
+    let extra: Vec<String> = city
+        .split_whitespace()
+        .map(|word| word.trim_matches(',').to_lowercase())
+        .filter(|word| !word.is_empty() && !searched.contains(word))
+        .collect();
+    places
+        .iter()
+        .find(|place| {
+            ["admin1", "admin2", "country", "country_code"]
+                .iter()
+                .filter_map(|key| place.get(key).and_then(Value::as_str))
+                .any(|value| {
+                    let value = value.to_lowercase();
+                    extra
+                        .iter()
+                        .any(|word| value.split_whitespace().any(|part| part == word))
+                })
+        })
+        .or(places.first())
+}
+
+pub fn weather_from(city: &str, forecast: &Value) -> Option<Weather> {
+    let current = forecast.get("current")?;
+    let number = |key: &str| current.get(key).and_then(Value::as_f64);
+    let daily = |key: &str| forecast.get("daily")?.get(key)?.get(0)?.as_f64();
+    let hourly = |key: &str, index: usize| forecast.get("hourly")?.get(key)?.get(index);
+    // Open-Meteo's chance of rain is for the hour before its stamp, so an hour reads the next.
+    let rain = |index: usize| hourly("precipitation_probability", index + 1)?.as_f64();
+    let hours = (1..=5)
+        .filter_map(|index| {
+            Some(Hour {
+                hour: hourly("time", index)?.as_str()?.get(11..13)?.parse().ok()?,
+                temperature: hourly("temperature_2m", index)?.as_f64()?,
+                code: hourly("weather_code", index)?.as_i64()?,
+                day: hourly("is_day", index).and_then(Value::as_i64) != Some(0),
+                rain: rain(index),
+            })
+        })
+        .collect();
+    let temperature = number("temperature_2m")?;
+    Some(Weather {
+        city: city.to_owned(),
+        temperature,
+        feels_like: number("apparent_temperature").unwrap_or(temperature),
+        humidity: number("relative_humidity_2m").unwrap_or_default(),
+        code: current.get("weather_code")?.as_i64()?,
+        day: current.get("is_day").and_then(Value::as_i64) != Some(0),
+        high: daily("temperature_2m_max"),
+        low: daily("temperature_2m_min"),
+        rain: rain(0),
+        hours,
+    })
+}
+
+/// The weather in a city from Open-Meteo; only the city's name is sent.
+fn weather(city: &str) -> Result<Option<Weather>, ()> {
+    for (index, name) in city_names(city).into_iter().enumerate() {
+        let places = json(&format!(
+            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language=en&format=json",
+            encode(&name)
+        ))?
+        .and_then(|found| found.get("results")?.as_array().cloned())
+        .unwrap_or_default();
+        let Some(place) = best_place(city, &name, &places) else {
+            continue;
+        };
+        let at = |key: &str| place.get(key).and_then(Value::as_f64);
+        let (Some(latitude), Some(longitude)) = (at("latitude"), at("longitude")) else {
+            return Ok(None);
+        };
+        // A place found under a shortened name keeps the name as typed.
+        let label = if index == 0 {
+            place.get("name").and_then(Value::as_str).unwrap_or(city)
+        } else {
+            city
+        };
+        let forecast = json(&format!(
+            "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}\
+             &current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m\
+             &hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=7\
+             &daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
+        ))?;
+        return Ok(forecast.and_then(|forecast| weather_from(label, &forecast)));
+    }
+    Ok(None)
+}
+
+/// What a WMO weather code is called.
+pub fn sky_name(code: i64) -> &'static str {
+    match code {
+        0 => "Clear",
+        1 => "Mostly clear",
+        2 => "Partly cloudy",
+        45 | 48 => "Fog",
+        51..=57 => "Drizzle",
+        61..=67 => "Rain",
+        71..=77 | 85 | 86 => "Snow",
+        80..=82 => "Showers",
+        95.. => "Thunderstorm",
+        _ => "Cloudy",
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -2,6 +2,7 @@
 //! Vestra on Rune: a native window over the same SQLite workspace as the Tauri app,
 //! through `vestra-core`. Run `-- --snap out.png [page]` for a headless still.
 
+mod desk;
 mod i18n;
 mod pages;
 mod store;

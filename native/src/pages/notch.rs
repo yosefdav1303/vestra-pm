@@ -8,6 +8,7 @@ use vestra_core::Task;
 
 use super::focus::clock;
 use super::island::{self, Mode, Pill, Shell, Style};
+use super::notch_desk;
 use crate::App;
 use crate::i18n::t;
 use crate::ui::{self, day_of, is_open};
@@ -29,13 +30,13 @@ const TABS: [(&str, &Icon, &str); 8] = [
     ("System", &ui::GAUGE, "#b8c0cc"),
 ];
 const PANEL: &str = "#0a0a0c";
-const INK: &str = "#e6e9f5";
-const AMBER: &str = "#edbe5a";
+pub(super) const INK: &str = "#e6e9f5";
+pub(super) const AMBER: &str = "#edbe5a";
 const BLUE: &str = "#6bbfe8";
 const RED: &str = "#f2716b";
-const OK: &str = "#4fcf8c";
+pub(super) const OK: &str = "#4fcf8c";
 const REMINDERS: &str = "notch.reminders";
-const CITY: &str = "notch.weather_city";
+pub(super) const CITY: &str = "notch.weather_city";
 
 /// What the Notch window shows, apart from the workspace it shares with the main window.
 #[derive(Default)]
@@ -49,6 +50,10 @@ pub struct Island {
     pub filter: usize,
     /// The city typed into the weather row.
     pub city: rune::TextEdit,
+    /// The weather row is asking for another city.
+    pub city_edit: bool,
+    /// The song, weather and device as last read.
+    pub desk: crate::desk::Desk,
     pub day: Option<NaiveDate>,
 }
 
@@ -71,7 +76,7 @@ impl Island {
     }
 }
 
-fn ink(alpha: f32) -> Color {
+pub(super) fn ink(alpha: f32) -> Color {
     Color {
         r: 1.0,
         g: 1.0,
@@ -80,18 +85,18 @@ fn ink(alpha: f32) -> Color {
     }
 }
 
-fn face(size: f32, weight: f32) -> TextStyle {
+pub(super) fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight).lh((size * 1.35).round())
 }
 
-struct Buckets<'a> {
-    overdue: Vec<&'a Task>,
-    today: Vec<&'a Task>,
-    done_today: usize,
-    open: usize,
+pub(super) struct Buckets<'a> {
+    pub overdue: Vec<&'a Task>,
+    pub today: Vec<&'a Task>,
+    pub done_today: usize,
+    pub open: usize,
 }
 
-fn buckets(tasks: &[Task]) -> Buckets<'_> {
+pub(super) fn buckets(tasks: &[Task]) -> Buckets<'_> {
     let now = ui::today();
     let due = |task: &&Task| task.due_date.and_then(day_of);
     let open = || tasks.iter().filter(|task| is_open(task));
@@ -309,11 +314,39 @@ fn pill(s: &App) -> El {
                     t("tasks today")
                 )));
         }
-        Pill::Idle => {
+        Pill::Lyric => {
+            let words = s.island.desk.lyric().map_or("", |(_, line, _)| line);
+            line = line.child(notch_desk::bars()).child(
+                el().grow(1.0).min_w(0.0).child(
+                    text(words.to_owned())
+                        .font(face(10.5, 500.0))
+                        .color(ui::rgb(INK))
+                        .truncate()
+                        .align(rune::Align::Center),
+                ),
+            );
+        }
+        Pill::Idle | Pill::Sky => {
             let now = Local::now();
             line = line
                 .child(strong(now.format("%H:%M").to_string()))
                 .child(small(now.format("%a").to_string()));
+            if let crate::desk::Sky::Known(weather) = &s.island.desk.sky {
+                line = line.child(
+                    row()
+                        .gap(3.0)
+                        .center_y()
+                        .child(
+                            icon(notch_desk::sky_icon(weather.code, weather.day), 12.0)
+                                .color(ink(0.75)),
+                        )
+                        .child(
+                            text(format!("{}°", weather.temperature.round() as i64))
+                                .font(face(10.5, 500.0))
+                                .color(ink(0.75)),
+                        ),
+                );
+            }
         }
     }
     let style = s.island.shell.prefs.style;
@@ -341,7 +374,7 @@ fn handle() -> El {
         .on_press_tx(island::handle)
 }
 
-fn kicker(words: impl Into<String>) -> El {
+pub(super) fn kicker(words: impl Into<String>) -> El {
     el().w_full()
         .h(20.0)
         .center()
@@ -359,7 +392,7 @@ fn link(words: &'static str) -> El {
 }
 
 /// A bordered field with a leading icon, as the desktop Notch draws its inputs.
-fn boxed(glyph: &'static Icon, input: TextInput, k: &Kit, tall: f32) -> El {
+pub(super) fn boxed(glyph: &'static Icon, input: TextInput, k: &Kit, tall: f32) -> El {
     row()
         .w_full()
         .h(tall)
@@ -377,7 +410,7 @@ fn boxed(glyph: &'static Icon, input: TextInput, k: &Kit, tall: f32) -> El {
         )
 }
 
-fn hint(words: impl Into<String>) -> El {
+pub(super) fn hint(words: impl Into<String>) -> El {
     text(words.into()).font(face(10.5, 450.0)).color(ink(0.58))
 }
 
@@ -453,7 +486,7 @@ fn check(id: i64, title: &str) -> El {
         .key(format!("notch-done-{id}"))
 }
 
-fn tool(glyph: &'static Icon, name: String) -> El {
+pub(super) fn tool(glyph: &'static Icon, name: String) -> El {
     el().size(22.0, 22.0)
         .radius(6.0)
         .center()
@@ -519,58 +552,11 @@ fn task_row(task: &Task, late: bool) -> El {
     .key(format!("notch-task-{id}"))
 }
 
-fn save_city(s: &mut App, _: &mut Tx) {
-    let city = s.island.city.text.trim().to_owned();
-    if !city.is_empty()
-        && s.store
-            .write(|connection| vestra_core::write_setting(connection, CITY, &city))
-            .is_some()
-    {
-        s.island.city = rune::TextEdit::new("");
-    }
-}
-
 fn today_tab(s: &App, k: &Kit) -> El {
     let found = buckets(&s.store.tasks);
-    let city = s.store.setting(CITY).unwrap_or_default();
-    let weather = if city.is_empty() {
-        boxed(
-            &ui::CLOUD,
-            TextInput::new(&s.island.city)
-                .placeholder(t("Your city for weather, e.g. Jakarta"))
-                .on_edit(|s: &mut App| &mut s.island.city)
-                .on_submit(save_city),
-            k,
-            34.0,
-        )
-        .child(
-            el().child(
-                text(t("Save"))
-                    .font(face(10.5, 600.0))
-                    .color(ui::rgb(AMBER)),
-            )
-            .role("button")
-            .label(t("Save"))
-            .on_press_tx(save_city)
-            .key("notch-city-save"),
-        )
-    } else {
-        plate(false)
-            .child(icon(&ui::CLOUD, 14.0).color(ink(0.6)))
-            .child(title_of(&city))
-            .child(
-                tool(&ui::RESET, t("Change city").to_owned())
-                    .on_press(|s: &mut App| {
-                        s.store
-                            .write(|connection| vestra_core::write_setting(connection, CITY, ""));
-                    })
-                    .key("notch-city-clear"),
-            )
-    };
+    let weather = notch_desk::weather(s, k);
     let mut body = col()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
         .gap(8.0)
         .child(weather.key("notch-weather"))
         .child(
@@ -608,14 +594,26 @@ fn today_tab(s: &App, k: &Kit) -> El {
         for task in found.today.iter().take(room) {
             body = body.child(task_row(task, false));
         }
-        body = body.child(el().grow(1.0));
     }
     let open = if found.open == 1 {
         t("open task")
     } else {
         t("open tasks")
     };
-    body.child(foot(format!("{} {open}", found.open), Some("Open Today")))
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(8.0)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(body),
+        )
+        .child(foot(format!("{} {open}", found.open), Some("Open Today")))
 }
 
 fn keycap(words: &str) -> El {
@@ -896,18 +894,6 @@ fn focus_tab(s: &App) -> El {
         format!("{sessions} {}", t("sessions done")),
         Some("Stats"),
     ))
-}
-
-fn media_tab() -> El {
-    col().w_full().grow(1.0).center().child(
-        text(t(
-            "Nothing is playing. Play a song in a Windows music app and its controls show up here.",
-        ))
-        .font(face(10.5, 450.0))
-        .color(ink(0.5))
-        .wrap()
-        .align(rune::Align::Center),
-    )
 }
 
 fn agenda_tab(s: &App, accent: Color) -> El {
@@ -1196,7 +1182,7 @@ fn reminders_tab(s: &App, k: &Kit) -> El {
     body
 }
 
-fn stat(glyph: &'static Icon, name: &'static str, value: String, note: String) -> El {
+pub(super) fn stat(glyph: &'static Icon, name: &'static str, value: String, note: String) -> El {
     col()
         .grow(1.0)
         .w(0.0)
@@ -1216,7 +1202,7 @@ fn stat(glyph: &'static Icon, name: &'static str, value: String, note: String) -
         .child(hint(note))
 }
 
-fn action(glyph: &'static Icon, name: &'static str) -> El {
+pub(super) fn action(glyph: &'static Icon, name: &'static str) -> El {
     row()
         .h(28.0)
         .px(10.0)
@@ -1231,64 +1217,6 @@ fn action(glyph: &'static Icon, name: &'static str) -> El {
         .label(t(name))
         .on_press_tx(|_: &mut App, tx| tx.focus_window("main"))
         .key(name)
-}
-
-fn system_tab(s: &App) -> El {
-    let found = buckets(&s.store.tasks);
-    let none = || "—".to_owned();
-    col()
-        .w_full()
-        .grow(1.0)
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(stat(
-                    &ui::BATTERY,
-                    "Battery",
-                    none(),
-                    t("unavailable").into(),
-                ))
-                .child(stat(
-                    &ui::POWER,
-                    "Power",
-                    t("Battery").into(),
-                    t("active power source").into(),
-                )),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(stat(
-                    &ui::AUDIO,
-                    "Audio",
-                    t("None").into(),
-                    t("no output").into(),
-                ))
-                .child(stat(
-                    &ui::TASKS,
-                    "Open tasks",
-                    found.open.to_string(),
-                    format!("{} {}", found.overdue.len(), t("overdue")),
-                )),
-        )
-        .child(kicker(t("Quick actions")))
-        .child(
-            row()
-                .gap(6.0)
-                .child(action(&ui::WINDOW, "Open Vestra"))
-                .child(action(&ui::SETTINGS, "Notch settings")),
-        )
-        .child(el().grow(1.0))
-        .child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(OK)))
-                .child(hint(format!("Local · {}", Local::now().format("%H:%M")))),
-        )
 }
 
 fn mix(over: Color, under: Color, share: f32) -> Color {
@@ -1315,7 +1243,11 @@ fn panel(s: &App, k: &Kit) -> El {
         ),
         1 => t("save without opening Vestra").to_owned(),
         2 => format!("{} {}", t("session"), s.store.focus.len() + 1),
-        3 => t("no media").to_owned(),
+        3 => match &s.island.desk.media {
+            Some(media) if media.artist.is_empty() => "media".to_owned(),
+            Some(media) => media.artist.clone(),
+            None => t("no media").to_owned(),
+        },
         4 => Local::now().format("%A, %-d %B").to_string(),
         5 => t("local workspace").to_owned(),
         6 => format!("{} {}", reminders(s).len(), t("active")),
@@ -1353,11 +1285,11 @@ fn panel(s: &App, k: &Kit) -> El {
         0 => today_tab(s, k),
         1 => capture_tab(s, k, accent),
         2 => focus_tab(s),
-        3 => media_tab(),
+        3 => notch_desk::media_tab(s, accent),
         4 => agenda_tab(s, accent),
         5 => search_tab(s, k),
         6 => reminders_tab(s, k),
-        _ => system_tab(s),
+        _ => notch_desk::system_tab(s),
     };
     let mut rail = row()
         .w_full()

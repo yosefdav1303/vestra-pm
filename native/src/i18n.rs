@@ -26,6 +26,37 @@ pub fn t(source: &'static str) -> &'static str {
     }
     match source {
         "Overdue" => "Terlambat",
+        "Feels" => "Terasa",
+        "H" => "T",
+        "L" => "R",
+        "Humidity" => "Lembap",
+        "was not found. Try the nearest city, e.g. Jakarta." => {
+            "tidak ditemukan. Coba kota terdekat, mis. Jakarta."
+        }
+        "Loading weather…" => "Memuat cuaca…",
+        "Looking for lyrics…" => "Mencari lirik…",
+        "No lyrics available for this song." => "Lirik tidak tersedia untuk lagu ini.",
+        "Unknown artist" => "Artis tidak diketahui",
+        "Untitled" => "Tanpa judul",
+        "on battery" => "memakai baterai",
+        "charging" => "sedang cas",
+        "active device" => "perangkat aktif",
+        "Active device" => "Perangkat aktif",
+        "Mostly clear" => "Cerah berawan",
+        "Partly cloudy" => "Berawan sebagian",
+        "Showers" => "Hujan lokal",
+        "Thunderstorm" => "Badai petir",
+        "Drizzle" => "Gerimis",
+        "Fog" => "Kabut",
+        "Cloudy" => "Berawan",
+        "Snow" => "Salju",
+        "Rain" => "Hujan",
+        "Pause" => "Jeda",
+        "Play" => "Putar",
+        "Cancel" => "Batal",
+        "Could not load the weather. Check the internet connection, then press Save again." => {
+            "Cuaca gagal dimuat. Periksa koneksi internet, lalu tekan Simpan lagi."
+        }
         "Meeting notes" => "Notulen rapat",
         "Agenda, decisions, and follow-ups." => "Agenda, keputusan, dan tindak lanjut.",
         "Daily journal" => "Jurnal harian",

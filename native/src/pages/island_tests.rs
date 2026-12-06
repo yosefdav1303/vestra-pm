@@ -92,8 +92,20 @@ fn settings_set_the_window_size_and_the_pill() {
         .map(str::to_owned)
     });
     assert_eq!((prefs.style, prefs.zoom), (Style::Island, 1.4));
-    assert_eq!(Pill::pick(&prefs, 2, 1, false), Pill::Agenda);
-    assert_eq!(Pill::pick(&Prefs::default(), 2, 1, true), Pill::Overdue);
+    let told = Told {
+        overdue: 2,
+        today: 1,
+        lyric: true,
+        ..Told::default()
+    };
+    assert_eq!(Pill::pick(&prefs, told), Pill::Agenda);
+    assert_eq!(Pill::pick(&Prefs::default(), told), Pill::Overdue);
+    let quiet = Told {
+        overdue: 0,
+        today: 0,
+        ..told
+    };
+    assert_eq!(Pill::pick(&prefs, quiet), Pill::Lyric);
     let mut notch = Shell {
         prefs,
         ..Shell::default()

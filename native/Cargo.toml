@@ -42,3 +42,10 @@ panic = "abort"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = [
+  "Devices_Enumeration",
+  "Foundation",
+  "Media_Control",
+  "Media_Devices",
+  "Win32_System_Power",
+] }

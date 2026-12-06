@@ -23,6 +23,9 @@ const DODGE_CHECK: Duration = Duration::from_millis(150);
 const OPEN_CHECK: Duration = Duration::from_millis(400);
 /// How long a dodged pill waits when the pointer cannot be read.
 const DODGE_BLIND: Duration = Duration::from_millis(1500);
+/// Task counts stay in the pill this long, then leave it to the rest for `REST_TURN`.
+const TASK_TURN: Duration = Duration::from_secs(5);
+const REST_TURN: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
@@ -107,26 +110,55 @@ pub enum Pill {
     Overdue,
     Focus,
     Agenda,
+    Lyric,
+    /// The clock with the weather beside it.
+    Sky,
+}
+
+/// What there is to say in the pill.
+#[derive(Clone, Copy, Default)]
+pub struct Told {
+    pub overdue: usize,
+    pub today: usize,
+    pub timing: bool,
+    pub lyric: bool,
+    pub sky: bool,
 }
 
 impl Pill {
-    pub fn pick(prefs: &Prefs, overdue: usize, today: usize, timing: bool) -> Self {
-        if prefs.overdue && overdue > 0 {
+    pub fn pick(prefs: &Prefs, told: Told) -> Self {
+        if prefs.overdue && told.overdue > 0 {
             Pill::Overdue
-        } else if prefs.focus && timing {
+        } else if prefs.focus && told.timing {
             Pill::Focus
-        } else if prefs.agenda && today > 0 {
+        } else if prefs.agenda && told.today > 0 {
             Pill::Agenda
+        } else if prefs.lyrics && told.lyric {
+            Pill::Lyric
+        } else if told.sky {
+            Pill::Sky
         } else {
             Pill::Idle
         }
     }
 
+    /// Nothing but the clock to show, so the pill may tuck away.
+    fn idle(self) -> bool {
+        matches!(self, Pill::Idle | Pill::Sky)
+    }
+
+    /// Task counts give the pill back to the timer, the lyric or the clock in turns.
+    fn takes_turns(self) -> bool {
+        matches!(self, Pill::Overdue | Pill::Agenda)
+    }
+
     fn width(self) -> f32 {
         match self {
             Pill::Idle => PILL.0,
+            Pill::Sky => 204.0,
             Pill::Overdue | Pill::Agenda => 236.0,
             Pill::Focus => 250.0,
+            Pill::Lyric => 280.0,
         }
     }
 }
@@ -165,6 +197,9 @@ pub struct Shell {
     since: Instant,
     checked: Instant,
     size: (f32, f32),
+    /// The task counts are giving the pill to the rest since `turned`.
+    resting: bool,
+    turned: Instant,
 }
 
 impl Default for Shell {
@@ -176,6 +211,8 @@ impl Default for Shell {
             since: Instant::now(),
             checked: Instant::now(),
             size: (0.0, 0.0),
+            resting: false,
+            turned: Instant::now(),
         }
     }
 }
@@ -319,14 +356,33 @@ fn pointer() -> Option<(f32, f32)> {
     ))
 }
 
-fn pill_of(s: &App) -> Pill {
+fn told(s: &App) -> Told {
     let (overdue, today) = super::notch::due_counts(s);
-    Pill::pick(
-        &s.island.shell.prefs,
+    let desk = &s.island.desk;
+    Told {
         overdue,
         today,
-        s.timer.running.is_some(),
-    )
+        timing: s.timer.running.is_some(),
+        lyric: desk.media.as_ref().is_some_and(|media| media.playing) && desk.lyric().is_some(),
+        sky: matches!(desk.sky, crate::desk::Sky::Known(_)),
+    }
+}
+
+fn pill_of(s: &App) -> Pill {
+    let prefs = &s.island.shell.prefs;
+    let told = told(s);
+    let live = Pill::pick(prefs, told);
+    if live.takes_turns() && s.island.shell.resting {
+        return Pill::pick(
+            prefs,
+            Told {
+                overdue: 0,
+                today: 0,
+                ..told
+            },
+        );
+    }
+    live
 }
 
 pub fn pill(s: &App) -> Pill {
@@ -346,7 +402,7 @@ fn trace(s: &App, what: &str) {
 fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     let pill = pill_of(s);
     let before = s.island.shell.mode;
-    s.island.shell.step(event, pill == Pill::Idle);
+    s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         if s.island.shell.open() {
             s.island.tab = s.island.shell.prefs.first_tab;
@@ -384,6 +440,34 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     if PREFS_STALE.swap(false, Ordering::Relaxed) {
         s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
     }
+    let mut changed = false;
+    crate::desk::start(super::focus::wake_windows);
+    crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
+    let desk = crate::desk::read();
+    if desk != s.island.desk {
+        s.island.desk = desk;
+        changed = true;
+    }
+    let live = Pill::pick(&s.island.shell.prefs, told(s));
+    if live.takes_turns() {
+        let turn = if s.island.shell.resting {
+            REST_TURN
+        } else {
+            TASK_TURN
+        };
+        let held = s.island.shell.turned.elapsed();
+        if held >= turn {
+            s.island.shell.resting = !s.island.shell.resting;
+            s.island.shell.turned = Instant::now();
+            changed = true;
+            tx.wake_after(TASK_TURN);
+        } else {
+            tx.wake_after(turn - held);
+        }
+    } else if s.island.shell.resting {
+        s.island.shell.resting = false;
+        changed = true;
+    }
     let shell = s.island.shell;
     let due = match shell.mode {
         Mode::Dodged => shell.checked.elapsed() >= DODGE_CHECK,
@@ -409,10 +493,10 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     };
     apply(s, event, tx, "tick");
     let pill = pill_of(s);
-    if let Some(wait) = s.island.shell.wake(pill == Pill::Idle) {
+    if let Some(wait) = s.island.shell.wake(pill.idle()) {
         tx.wake_after(wait);
     }
-    before != (s.island.shell.mode, s.island.shell.prefs)
+    changed || before != (s.island.shell.mode, s.island.shell.prefs)
 }
 
 #[cfg(test)]
