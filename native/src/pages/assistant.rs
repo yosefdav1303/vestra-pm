@@ -29,6 +29,9 @@ pub struct Chat {
     pub folder: TextEdit,
     pub folders: Vec<String>,
     pub wide: bool,
+    pub edit: super::assistant_more::Edit,
+    /// What the last answer button did, shown under the conversation.
+    pub said: Option<String>,
     /// The request in flight, and whether its answer is a screen to draw.
     waiting: Option<(Receiver<Result<(String, Option<u64>), String>>, bool)>,
     /// The provider the pending answer is counted for in this month's usage.
@@ -48,6 +51,8 @@ impl Default for Chat {
             folder: TextEdit::new(""),
             folders: Vec::new(),
             wide: false,
+            edit: Default::default(),
+            said: None,
             waiting: None,
             counted: None,
         }
@@ -79,7 +84,11 @@ pub fn load_chats(s: &mut App) {
         })
         .unwrap_or_default();
     s.chat.archived = saved["archived"].as_array().cloned().unwrap_or_default();
-    s.chat.chats = saved["chats"]
+    s.chat.chats = read_chats(&saved);
+}
+
+pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
+    saved["chats"]
         .as_array()
         .map(|chats| {
             chats
@@ -105,7 +114,7 @@ pub fn load_chats(s: &mut App) {
                 })
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
 }
 
 /// Writes the open conversation back into the saved list and stores the list.
@@ -207,6 +216,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    s.chat.said = None;
     let account = super::settings_sub::chosen(&s.chat.provider)
         .filter(|index| super::settings_sub::signed(s, *index) || !s.set.ai.subs.known(*index))
         .zip(super::settings_sub::root());

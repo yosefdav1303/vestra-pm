@@ -6,6 +6,7 @@ use vestra_core::DESIGN_PRESETS;
 
 use super::PRESET_SETTING;
 use super::assistant::{ask, save_chats};
+use super::assistant_more::{answer_tools, archived, chat_row};
 use super::parts::{Look, btn, face, square_chip};
 use crate::i18n::t;
 use crate::{App, Page, select, ui};
@@ -52,62 +53,6 @@ fn add_folder(s: &mut App, _: &mut Tx) {
     s.chat.folders.push(name);
     s.chat.folder = TextEdit::new("");
     save_chats(s);
-}
-
-fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
-    let on = s.chat.current == Some(id);
-    let mut item = row()
-        .key(format!("chat-{id}"))
-        .w_full()
-        .h(27.0)
-        .px(8.0)
-        .gap(8.0)
-        .center_y()
-        .radius(7.0)
-        .hover_fill(k.c.hover)
-        .role("button")
-        .label(title.to_owned())
-        .focusable(true)
-        .child(
-            text(title.to_owned())
-                .font(face(12.5, 550.0))
-                .color(if on { k.c.text_base } else { k.c.text_muted })
-                .truncate()
-                .grow(1.0)
-                .w(0.0),
-        )
-        .on_press(move |s: &mut App| {
-            if s.chat.busy() {
-                return;
-            }
-            if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
-                s.chat.thread = chat.turns.clone();
-                s.chat.current = Some(id);
-                s.chat.error = None;
-            }
-        });
-    if on {
-        item = item.fill(k.c.layer_02).child(
-            tool(&ui::ARCHIVE, t("Archive chat"), k)
-                .size(20.0, 20.0)
-                .key(format!("chat-archive-{id}"))
-                .on_press(move |s: &mut App| {
-                    if s.chat.busy() {
-                        return;
-                    }
-                    if let Some(at) = s.chat.chats.iter().position(|chat| chat.id == id) {
-                        let chat = s.chat.chats.remove(at);
-                        s.chat.archived.insert(
-                            0,
-                            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns }),
-                        );
-                    }
-                    new_chat(s);
-                    save_chats(s);
-                }),
-        );
-    }
-    item
 }
 
 fn nav(s: &App, k: &Kit) -> El {
@@ -161,7 +106,7 @@ fn nav(s: &App, k: &Kit) -> El {
                         .on_press_tx(add_folder),
                 ),
         );
-    if s.chat.chats.is_empty() && s.chat.folders.is_empty() {
+    if s.chat.chats.is_empty() && s.chat.folders.is_empty() && s.chat.archived.is_empty() {
         return list.child(
             el().px(8.0).child(
                 text(t("Your chat history shows up here."))
@@ -222,7 +167,7 @@ fn nav(s: &App, k: &Kit) -> El {
     for chat in loose {
         list = list.child(chat_row(s, chat.id, &chat.title, k));
     }
-    list
+    list.children(archived(s, k))
 }
 
 fn bot_icon(k: &Kit) -> El {
@@ -321,23 +266,7 @@ fn thread(s: &App, k: &Kit) -> El {
                         .w(0.0)
                         .gap(8.0)
                         .child(Markdown::new(words.clone()).build(k))
-                        .child(
-                            row().gap(6.0).child(
-                                btn(Some(&ui::NOTES), t("Save as page"), Look::Outline, true, k)
-                                    .key(format!("chat-save-{index}"))
-                                    .on_press(move |s: &mut App| {
-                                        let title: String = said
-                                            .lines()
-                                            .next()
-                                            .unwrap_or("")
-                                            .trim_start_matches(['#', ' ', '*'])
-                                            .chars()
-                                            .take(60)
-                                            .collect();
-                                        super::new_note(s, &title, "Inbox", "", &said);
-                                    }),
-                            ),
-                        ),
+                        .child(answer_tools(index, &said, k)),
                 ),
         );
     }
@@ -348,6 +277,13 @@ fn thread(s: &App, k: &Kit) -> El {
                     .font(face(13.5, 400.0).lh(22.0))
                     .color(c.text_muted),
             ),
+        );
+    }
+    if let Some(said) = &s.chat.said {
+        list = list.child(
+            text(said.clone())
+                .font(face(12.0, 400.0))
+                .color(c.text_faint),
         );
     }
     if let Some(error) = &s.chat.error {

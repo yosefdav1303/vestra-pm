@@ -459,6 +459,17 @@ pub fn t(source: &str) -> &str {
         "No sprint yet. Create one in Scrum to see its progress here." => {
             "Belum ada sprint. Buat di Scrum untuk melihat progresnya di sini."
         }
+        "Answer copied" => "Jawaban disalin",
+        "Archived chats" => "Chat diarsipkan",
+        "Chat title" => "Judul chat",
+        "Copy answer" => "Salin jawaban",
+        "Create follow-up task" => "Buat task lanjutan",
+        "Follow-up task created" => "Task lanjutan dibuat",
+        "Move chat to folder" => "Pindahkan chat ke folder",
+        "No folder" => "Tanpa folder",
+        "Regenerate" => "Buat ulang",
+        "Rename chat" => "Ganti nama chat",
+        "Restore chat" => "Pulihkan chat",
         "Recently opened" => "Terakhir dibuka",
         "All" => "Semua",
         "Open Focus" => "Buka Focus",

@@ -3,6 +3,9 @@
 mod ai;
 mod archive;
 mod assistant;
+mod assistant_more;
+#[cfg(test)]
+mod assistant_more_tests;
 mod assistant_view;
 mod calendar;
 mod calendar_drag;
