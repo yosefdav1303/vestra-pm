@@ -7,18 +7,23 @@ use super::parts::face;
 use crate::App;
 use crate::ui;
 
-/// `trigger` opens the menu named `key`; pressing a choice calls `pick` with its place in
-/// `choices` and closes the menu.
-pub fn menu(
-    s: &App,
-    k: &Kit,
-    layer: &mut Vec<El>,
-    key: &'static str,
-    label: &str,
-    trigger: El,
-    choices: Vec<(String, bool)>,
-    pick: fn(&mut App, usize),
-) -> El {
+pub struct Menu {
+    pub key: &'static str,
+    pub label: &'static str,
+    /// Each choice's name and whether it is the current one.
+    pub choices: Vec<(String, bool)>,
+    /// Called with the pressed choice's place in `choices`.
+    pub pick: fn(&mut App, usize),
+}
+
+/// `trigger` opens the menu; pressing a choice picks it and closes the menu.
+pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El, menu: Menu) -> El {
+    let Menu {
+        key,
+        label,
+        choices,
+        pick,
+    } = menu;
     let trigger = trigger.on_press(move |s: &mut App| {
         s.open = if s.open.as_deref() == Some(key) {
             None

@@ -1074,8 +1074,6 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         s,
         k,
         layer,
-        "note-font-menu",
-        t("Font for notes"),
         el().h(26.0)
             .px(8.0)
             .center()
@@ -1091,19 +1089,24 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .font(face(11.5, 500.0))
                     .color(k.c.text_muted),
             ),
-        Font::ALL
-            .iter()
-            .map(|font| (t(font.name()).to_owned(), *font == s.nv.font))
-            .collect(),
-        |s, at| {
-            s.nv.font = Font::ALL[at];
-            let saved = match s.nv.font {
-                Font::Plain => "default",
-                Font::Serif => "serif",
-                Font::Mono => "mono",
-            };
-            s.store
-                .write(|connection| vestra_core::write_setting(connection, Font::SETTING, saved));
+        super::menu::Menu {
+            key: "note-font-menu",
+            label: t("Font for notes"),
+            choices: Font::ALL
+                .iter()
+                .map(|font| (t(font.name()).to_owned(), *font == s.nv.font))
+                .collect(),
+            pick: |s, at| {
+                s.nv.font = Font::ALL[at];
+                let saved = match s.nv.font {
+                    Font::Plain => "default",
+                    Font::Serif => "serif",
+                    Font::Mono => "mono",
+                };
+                s.store.write(|connection| {
+                    vestra_core::write_setting(connection, Font::SETTING, saved)
+                });
+            },
         },
     );
     row()

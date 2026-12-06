@@ -606,8 +606,6 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         s,
         k,
         layer,
-        "sprint-menu",
-        t("Choose sprint"),
         row()
             .key("sprint-pick")
             .gap(7.0)
@@ -625,17 +623,22 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .color(c.text_base),
             )
             .child(icon(&ui::CHEVRON_DOWN, 15.0).color(c.text_muted)),
-        s.store
-            .sprints
-            .iter()
-            .map(|entry| {
-                (
-                    entry.name.clone(),
-                    sprint.is_some_and(|shown| shown.id == entry.id),
-                )
-            })
-            .collect(),
-        |s, at| s.sprint = s.store.sprints.get(at).map(|sprint| sprint.id),
+        super::menu::Menu {
+            key: "sprint-menu",
+            label: t("Choose sprint"),
+            choices: s
+                .store
+                .sprints
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.name.clone(),
+                        sprint.is_some_and(|shown| shown.id == entry.id),
+                    )
+                })
+                .collect(),
+            pick: |s, at| s.sprint = s.store.sprints.get(at).map(|sprint| sprint.id),
+        },
     );
     let mut pick = row()
         .min_h(26.0)
