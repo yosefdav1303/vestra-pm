@@ -542,6 +542,16 @@ pub fn t(source: &str) -> &str {
         "Save memory" => "Simpan memori",
         "Remove memory" => "Hapus memori",
         "Memory saved" => "Memori tersimpan",
+        "Documents larger than 12 MB are not supported." => "Dokumen di atas 12 MB tidak didukung.",
+        "The DOCX document content was not found." => "Isi dokumen DOCX tidak ditemukan.",
+        "The Excel workbook has no readable sheets." => {
+            "Workbook Excel tidak punya sheet yang bisa dibaca."
+        }
+        "This PDF has no readable text." => "PDF ini tidak punya teks yang bisa dibaca.",
+        "This PDF could not be read." => "PDF ini tidak bisa dibaca.",
+        "Supported documents are PDF, DOCX, Excel (.xlsx), Markdown, text, CSV, JSON, HTML, and XML." => {
+            "Dokumen yang didukung: PDF, DOCX, Excel (.xlsx), Markdown, teks, CSV, JSON, HTML, dan XML."
+        }
         "Answer sources" => "Sumber jawaban",
         "Web search failed" => "Pencarian web gagal",
         "Recently opened" => "Terakhir dibuka",

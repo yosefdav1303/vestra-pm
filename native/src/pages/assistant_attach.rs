@@ -28,14 +28,11 @@ fn cut(words: &str, most: usize) -> String {
 
 pub fn read(path: &Path) -> Result<Doc, String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    let text = String::from_utf8(bytes).map_err(|_| {
-        t("Only text documents can be attached here: Markdown, text, CSV, JSON, HTML, and XML.")
-            .to_owned()
-    })?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let text = super::assistant_docs::text(&name, bytes)?;
     Ok(Doc { name, text })
 }
 
