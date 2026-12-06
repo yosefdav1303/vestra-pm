@@ -76,6 +76,40 @@ pub fn with_block(body: &str, snippet: &str) -> String {
     if kept.is_empty() { snippet.to_owned() } else { format!("{kept}\n{snippet}") }
 }
 
+/// The body as standard Markdown for the reading view, with the source offset of each line.
+/// `blocks.ts` stores code one line per block (```` ``` text ````), so a run of those lines
+/// becomes one fenced block, and a divider right under text gets a blank line so it is not
+/// read as a heading underline.
+pub fn readable(body: &str) -> (String, Vec<(usize, usize)>) {
+    let code = |line: &str| line == "```" || line.starts_with("``` ");
+    let (mut out, mut lines, mut fenced, mut at, mut above) = (String::new(), Vec::new(), false, 0, "");
+    for line in body.split('\n') {
+        let is_code = code(line);
+        if is_code != fenced {
+            out.push_str("```\n");
+            fenced = is_code;
+        } else if line == "---" && !above.trim().is_empty() {
+            out.push('\n');
+        }
+        let kept = if is_code { line.get(4..).unwrap_or("") } else { line };
+        lines.push((out.len(), at + line.len() - kept.len()));
+        out.push_str(kept);
+        out.push('\n');
+        at += line.len() + 1;
+        above = line;
+    }
+    if fenced {
+        out.push_str("```\n");
+    }
+    (out, lines)
+}
+
+/// Where an offset in [`readable`]'s text sits in the body it was made from.
+pub fn source_offset(lines: &[(usize, usize)], offset: usize) -> Option<usize> {
+    let (shown, source) = lines.iter().rev().find(|(shown, _)| *shown <= offset)?;
+    Some(source + offset - shown)
+}
+
 /// Flips the task marker whose `[` sits at `offset`. Anything else is left alone.
 pub fn with_task(body: &str, offset: usize, checked: bool) -> Option<String> {
     let marker = body.get(offset..offset + 3)?;
@@ -176,9 +210,11 @@ fn editor(s: &App, id: i64, k: &Kit) -> El {
         );
     let mut pane = col().grow(1.0).min_w(0.0).gap(12.0).child(title).child(actions);
     if s.note_reading {
-        let page = Markdown::new(s.note_body.text.clone())
-            .on_task(|s: &mut App, _: &str, offset, checked| {
-                if let Some(next) = with_task(&s.note_body.text, offset, checked) {
+        let (shown, lines) = readable(&s.note_body.text);
+        let page = Markdown::new(shown)
+            .on_task(move |s: &mut App, _: &str, offset, checked| {
+                let next = source_offset(&lines, offset).and_then(|at| with_task(&s.note_body.text, at, checked));
+                if let Some(next) = next {
                     s.note_body = TextEdit::new(next);
                     edited(s);
                 }
@@ -225,7 +261,7 @@ pub fn notes(s: &App, k: &Kit, body: El) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{with_block, with_task};
+    use super::{readable, source_offset, with_block, with_task};
 
     #[test]
     fn block_goes_on_its_own_line() {
@@ -239,5 +275,15 @@ mod tests {
         assert_eq!(with_task("- [ ] a\n- [x] b", 10, false).as_deref(), Some("- [ ] a\n- [ ] b"));
         assert_eq!(with_task("plain", 1, true), None);
         assert_eq!(with_task("é[ ]", 1, true), None);
+    }
+
+    #[test]
+    fn reading_view_fences_code_lines_and_keeps_offsets() {
+        let body = "Intro\n---\n``` let a = 1;\n```\n``` a\n- [ ] task";
+        let (shown, lines) = readable(body);
+        assert_eq!(shown, "Intro\n\n---\n```\nlet a = 1;\n\na\n```\n- [ ] task\n");
+        let mark = shown.find("[ ]").unwrap();
+        assert_eq!(source_offset(&lines, mark), body.find("[ ]"));
+        assert_eq!(readable("``` x").0, "```\nx\n```\n");
     }
 }
