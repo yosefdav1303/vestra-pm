@@ -26,6 +26,65 @@ pub fn t(source: &'static str) -> &'static str {
     }
     match source {
         "Overdue" => "Terlambat",
+        "Meeting notes" => "Notulen rapat",
+        "Agenda, decisions, and follow-ups." => "Agenda, keputusan, dan tindak lanjut.",
+        "Daily journal" => "Jurnal harian",
+        "Three priorities, notes, and reflection." => "Tiga prioritas, catatan, dan refleksi.",
+        "Feature spec" => "Spesifikasi fitur",
+        "Problem, goals, scope, and done criteria." => {
+            "Masalah, tujuan, cakupan, dan kriteria selesai."
+        }
+        "Sprint retrospective" => "Retrospektif sprint",
+        "What went well, what didn't, and actions." => {
+            "Yang berjalan baik, yang tidak, dan tindakan."
+        }
+        "Research notes" => "Catatan riset",
+        "Questions, sources, findings, and conclusions." => {
+            "Pertanyaan, sumber, temuan, dan kesimpulan."
+        }
+        "Release checklist" => "Checklist rilis",
+        "Steps before and after a release." => "Langkah sebelum dan sesudah rilis.",
+        "Use template" => "Pakai template",
+        "Start a note from a ready-made structure." => "Mulai note dari struktur siap pakai.",
+        "Search notes and tasks" => "Cari note dan task",
+        "Type to search titles, note text, and tags." => {
+            "Ketik untuk mencari judul, isi note, dan tag."
+        }
+        "No results" => "Tidak ada hasil",
+        "New" => "Baru",
+        "Search" => "Search",
+        "open task has no due date" => "task terbuka tanpa tenggat",
+        "Good morning" => "Selamat pagi",
+        "Good afternoon" => "Selamat siang",
+        "Good evening" => "Selamat malam",
+        "Start 25m focus" => "Mulai fokus 25m",
+        "Quick capture: type a task, then Enter" => "Tangkap cepat: ketik task, lalu Enter",
+        "Open Today" => "Buka Today",
+        "Up next" => "Berikutnya",
+        "open tasks have no due date" => "task terbuka tanpa tenggat",
+        "Open Tasks" => "Buka Tasks",
+        "Open Scrum" => "Buka Scrum",
+        "done" => "selesai",
+        "No sprint yet. Create one in Scrum to see its progress here." => {
+            "Belum ada sprint. Buat di Scrum untuk melihat progresnya di sini."
+        }
+        "Recently opened" => "Terakhir dibuka",
+        "All" => "Semua",
+        "Open Focus" => "Buka Focus",
+        "sessions done" => "sesi selesai",
+        "Agenda" => "Agenda",
+        "Nothing coming up." => "Belum ada yang akan datang.",
+        "Answers from local notes, tasks, and files. Sources are always shown." => {
+            "Jawaban dari note, task, dan file lokal. Sumber selalu ditampilkan."
+        }
+        "tasks" => "task",
+        "Work" => "Kerja",
+        "Library" => "Pustaka",
+        "Local" => "Lokal",
+        "Not saved" => "Belum tersimpan",
+        "Due" => "Tenggat",
+        "Owner" => "Pemilik",
+        "Estimate" => "Estimasi",
         "New note" => "Note baru",
         "No notes yet" => "Belum ada note",
         "Edit" => "Edit",
@@ -43,7 +102,9 @@ pub fn t(source: &'static str) -> &'static str {
         "Code" => "Kode",
         "Divider" => "Pemisah",
         "Table" => "Tabel",
-        "Write in Markdown, or add a block above" => "Tulis dalam Markdown, atau tambah blok di atas",
+        "Write in Markdown, or add a block above" => {
+            "Tulis dalam Markdown, atau tambah blok di atas"
+        }
         "Pick a note, or make a new one" => "Pilih note, atau buat yang baru",
         "No files yet" => "Belum ada file",
         "Missing" => "Hilang",
@@ -120,7 +181,9 @@ pub fn t(source: &'static str) -> &'static str {
             "Ganti folder lewat aplikasi desktop Vestra. Jendela ini mengikutinya."
         }
         "Automatic backup" => "Backup otomatis",
-        "Keeps a daily copy of the workspace database" => "Menyimpan salinan harian database workspace",
+        "Keeps a daily copy of the workspace database" => {
+            "Menyimpan salinan harian database workspace"
+        }
         "About" => "Tentang",
         "Native window drawn by Rune, no webview" => "Jendela native digambar Rune, tanpa webview",
         "min" => "mnt",
@@ -133,17 +196,27 @@ pub fn t(source: &'static str) -> &'static str {
         "New canvas name" => "Nama canvas baru",
         "Save text" => "Simpan teks",
         "Text of the selected item" => "Teks item yang dipilih",
-        "Drag the board to pan, drag an item to move it" => "Seret papan untuk menggeser, seret item untuk memindahkannya",
+        "Drag the board to pan, drag an item to move it" => {
+            "Seret papan untuk menggeser, seret item untuk memindahkannya"
+        }
         "Provider" => "Penyedia",
-        "Ask something, or describe a screen to design" => "Tanya sesuatu, atau jelaskan layar yang mau didesain",
+        "Ask something, or describe a screen to design" => {
+            "Tanya sesuatu, atau jelaskan layar yang mau didesain"
+        }
         "Ask" => "Tanya",
         "Design on Canvas" => "Desain di Canvas",
         "Waiting for the answer…" => "Menunggu jawaban…",
-        "API key for this provider (kept in the system keychain)" => "API key penyedia ini (disimpan di keychain sistem)",
+        "API key for this provider (kept in the system keychain)" => {
+            "API key penyedia ini (disimpan di keychain sistem)"
+        }
         "Save key" => "Simpan key",
-        "No API key saved for this provider yet" => "Belum ada API key tersimpan untuk penyedia ini",
+        "No API key saved for this provider yet" => {
+            "Belum ada API key tersimpan untuk penyedia ini"
+        }
         "Design" => "Desain",
-        "The answer was not a screen that can be drawn" => "Jawabannya bukan layar yang bisa digambar",
+        "The answer was not a screen that can be drawn" => {
+            "Jawabannya bukan layar yang bisa digambar"
+        }
         "Nothing open" => "Tidak ada yang terbuka",
         "Capture a task" => "Catat task",
         "Open Notch" => "Buka Notch",

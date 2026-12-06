@@ -28,7 +28,11 @@ pub struct Store {
 }
 
 fn app_data_dir() -> Option<PathBuf> {
-    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     if cfg!(windows) {
         var("APPDATA")
     } else if cfg!(target_os = "macos") {
@@ -42,7 +46,10 @@ fn app_data_dir() -> Option<PathBuf> {
 /// Same order as the Tauri backend: the environment, the folder picked in
 /// Settings while it is reachable, then the default.
 fn workspace_root() -> Option<PathBuf> {
-    if let Some(custom) = std::env::var("VESTRA_WORKSPACE_ROOT").ok().filter(|value| !value.trim().is_empty()) {
+    if let Some(custom) = std::env::var("VESTRA_WORKSPACE_ROOT")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
         return Some(PathBuf::from(custom));
     }
     let data = app_data_dir()?;
@@ -54,22 +61,29 @@ fn workspace_root() -> Option<PathBuf> {
 }
 
 impl Store {
-    /// Opens a workspace that already exists. A missing one is left for the Tauri
-    /// app to create, so a wrong path never leaves an empty database behind.
+    /// Opens the workspace, creating it only at the default location.
     pub fn open() -> Store {
         Store::at(workspace_root())
     }
 
     fn at(root: Option<PathBuf>) -> Store {
-        let mut store = Store { root, ..Store::default() };
+        let mut store = Store {
+            root,
+            ..Store::default()
+        };
         let Some(root) = store.root.clone() else {
             store.error = Some("No workspace folder found".into());
             return store;
         };
         let path = vestra_core::database_path(&root);
         if !path.is_file() {
-            store.error = Some(format!("No workspace at {}", path.display()));
-            return store;
+            // A first run makes the default workspace. A folder named by hand that
+            // holds none is reported instead, so a typo never leaves an empty database.
+            let fresh = app_data_dir().is_some_and(|data| data.join("workspace") == root);
+            if !fresh || vestra_core::ensure_layout(&root).is_err() {
+                store.error = Some(format!("No workspace at {}", path.display()));
+                return store;
+            }
         }
         match vestra_core::open_database(&path) {
             Ok(connection) => store.connection = Some(connection),
@@ -80,7 +94,9 @@ impl Store {
     }
 
     pub fn reload(&mut self) {
-        let (Some(connection), Some(root)) = (&self.connection, &self.root) else { return };
+        let (Some(connection), Some(root)) = (&self.connection, &self.root) else {
+            return;
+        };
         let loaded = (|| -> Result<(), String> {
             let tasks = vestra_core::list_tasks(connection)?;
             let projects = vestra_core::list_projects(connection)?;
@@ -91,18 +107,31 @@ impl Store {
             let trashed_tasks = vestra_core::list_trashed_tasks(connection)?;
             let files = vestra_core::list_file_assets(root, connection)?;
             let canvases = vestra_core::list_canvases(connection)?;
-            let canvas = if canvases.iter().any(|canvas| canvas.id == self.canvas) { self.canvas } else { 1 };
+            let canvas = if canvases.iter().any(|canvas| canvas.id == self.canvas) {
+                self.canvas
+            } else {
+                1
+            };
             let canvas_items = vestra_core::list_canvas_items(connection, canvas)?;
             (self.canvases, self.canvas, self.canvas_items) = (canvases, canvas, canvas_items);
-            (self.tasks, self.projects, self.sprints, self.focus) = (tasks, projects, sprints, focus);
-            (self.notes, self.trashed_notes, self.trashed_tasks, self.files) = (notes, trashed_notes, trashed_tasks, files);
+            (self.tasks, self.projects, self.sprints, self.focus) =
+                (tasks, projects, sprints, focus);
+            (
+                self.notes,
+                self.trashed_notes,
+                self.trashed_tasks,
+                self.files,
+            ) = (notes, trashed_notes, trashed_tasks, files);
             Ok(())
         })();
         self.error = loaded.err();
     }
 
     /// Runs one write, then reloads so every page shows what the database holds.
-    pub fn write<T>(&mut self, action: impl FnOnce(&mut Connection) -> Result<T, String>) -> Option<T> {
+    pub fn write<T>(
+        &mut self,
+        action: impl FnOnce(&mut Connection) -> Result<T, String>,
+    ) -> Option<T> {
         let connection = self.connection.as_mut()?;
         match action(connection) {
             Ok(value) => {
@@ -117,12 +146,17 @@ impl Store {
     }
 
     pub fn setting(&self, key: &str) -> Option<String> {
-        vestra_core::read_setting(self.connection.as_ref()?, key).ok().flatten()
+        vestra_core::read_setting(self.connection.as_ref()?, key)
+            .ok()
+            .flatten()
     }
 
     pub fn project_name(&self, id: Option<i64>) -> Option<&str> {
         let id = id?;
-        self.projects.iter().find(|project| project.id == id).map(|project| project.name.as_str())
+        self.projects
+            .iter()
+            .find(|project| project.id == id)
+            .map(|project| project.name.as_str())
     }
 
     pub fn note(&self, id: i64) -> Option<&Note> {
@@ -139,7 +173,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("vestra-native-{name}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("vestra-native-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         root
     }
@@ -162,31 +197,69 @@ mod tests {
         let mut store = Store::at(Some(root.clone()));
         assert!(store.error.is_none(), "{:?}", store.error);
         let project = store
-            .write(|connection| vestra_core::create_project(connection, "Launch".into(), String::new(), None))
+            .write(|connection| {
+                vestra_core::create_project(connection, "Launch".into(), String::new(), None)
+            })
             .unwrap();
         let task = store
             .write(|connection| {
-                vestra_core::create_task(connection, "Write copy".into(), String::new(), "high".into(), Some(project.id), None)
+                vestra_core::create_task(
+                    connection,
+                    "Write copy".into(),
+                    String::new(),
+                    "high".into(),
+                    Some(project.id),
+                    None,
+                )
             })
             .unwrap();
         assert_eq!(store.project_name(task.project_id), Some("Launch"));
-        store.write(|connection| vestra_core::set_task_status(connection, task.id, "done".into())).unwrap();
+        store
+            .write(|connection| vestra_core::set_task_status(connection, task.id, "done".into()))
+            .unwrap();
         assert_eq!(store.task(task.id).unwrap().status, "done");
-        store.write(|connection| vestra_core::add_focus_session(connection, Some(task.id), 1_700_000_000, 1500)).unwrap();
+        store
+            .write(|connection| {
+                vestra_core::add_focus_session(connection, Some(task.id), 1_700_000_000, 1500)
+            })
+            .unwrap();
         assert_eq!(store.focus.len(), 1);
 
-        assert!(store.write(|connection| vestra_core::create_task(connection, " ".into(), String::new(), "low".into(), None, None)).is_none());
+        assert!(
+            store
+                .write(|connection| vestra_core::create_task(
+                    connection,
+                    " ".into(),
+                    String::new(),
+                    "low".into(),
+                    None,
+                    None
+                ))
+                .is_none()
+        );
         assert!(store.error.is_some());
 
         let note = store
             .write(|connection| {
-                vestra_core::create_note(connection, "Plan".into(), String::new(), String::new(), "- [ ] one".into(), None, None)
+                vestra_core::create_note(
+                    connection,
+                    "Plan".into(),
+                    String::new(),
+                    String::new(),
+                    "- [ ] one".into(),
+                    None,
+                    None,
+                )
             })
             .unwrap();
-        store.write(|connection| vestra_core::delete_note(connection, note.id)).unwrap();
+        store
+            .write(|connection| vestra_core::delete_note(connection, note.id))
+            .unwrap();
         assert!(store.notes.is_empty());
         assert_eq!(store.trashed_notes.len(), 1);
-        store.write(|connection| vestra_core::restore_note(connection, note.id)).unwrap();
+        store
+            .write(|connection| vestra_core::restore_note(connection, note.id))
+            .unwrap();
         assert_eq!(store.note(note.id).unwrap().body, "- [ ] one");
 
         let reopened = Store::at(Some(root.clone()));

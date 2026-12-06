@@ -1,0 +1,63 @@
+; Vestra (Rune) installer. Per-user, no admin rights. Installs beside the Tauri app
+; and opens the same workspace.
+!include "MUI2.nsh"
+
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
+!ifndef BINARY
+  !define BINARY "target\release\vestra-native.exe"
+!endif
+!ifndef OUTFILE
+  !define OUTFILE "Vestra-Rune-${VERSION}-setup.exe"
+!endif
+
+!define APP "Vestra (Rune)"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VestraRune"
+
+Name "${APP}"
+OutFile "${OUTFILE}"
+Unicode True
+RequestExecutionLevel user
+InstallDir "$LOCALAPPDATA\Programs\Vestra Rune"
+InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
+!define MUI_ICON "..\src-tauri\icons\icon.ico"
+!define MUI_UNICON "..\src-tauri\icons\icon.ico"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Vestra.exe"
+
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Section "Install"
+  SetOutPath "$INSTDIR"
+  File "/oname=Vestra.exe" "${BINARY}"
+  File "assets\OFL-DMSans.txt"
+  File "assets\OFL-Manrope.txt"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\Vestra.exe"
+  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Vestra.exe"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Vestra"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Vestra.exe"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+SectionEnd
+
+; The workspace lives in %APPDATA% and is never removed.
+Section "Uninstall"
+  Delete "$INSTDIR\Vestra.exe"
+  Delete "$INSTDIR\OFL-DMSans.txt"
+  Delete "$INSTDIR\OFL-Manrope.txt"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR"
+  Delete "$SMPROGRAMS\${APP}.lnk"
+  Delete "$DESKTOP\${APP}.lnk"
+  DeleteRegKey HKCU "${UNINSTALL_KEY}"
+SectionEnd
