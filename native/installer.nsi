@@ -52,7 +52,11 @@ SectionEnd
 
 ; The workspace lives in %APPDATA% and is never removed.
 Section "Uninstall"
+  ClearErrors
   Delete "$INSTDIR\Vestra.exe"
+  IfErrors 0 +3
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Close Vestra, then run the uninstaller again."
+    Abort
   Delete "$INSTDIR\OFL-DMSans.txt"
   Delete "$INSTDIR\OFL-Manrope.txt"
   Delete "$INSTDIR\uninstall.exe"

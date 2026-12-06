@@ -107,7 +107,15 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         .child(
             Button::new(t("Start 25m focus"))
                 .variant(ButtonVariant::Outline)
-                .on_press(|s: &mut App| s.page = Page::Focus)
+                .on_press_tx(|s: &mut App, tx| {
+                    s.page = Page::Focus;
+                    if s.timer.running.is_none() {
+                        (s.timer.minutes, s.timer.shown) = (25, 25 * 60);
+                        s.timer.running =
+                            Some((std::time::Instant::now(), Local::now().timestamp()));
+                        tx.request_poll();
+                    }
+                })
                 .build(k),
         );
     let bar = row()
@@ -128,7 +136,15 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         );
 
     let mut next: Vec<&Task> = s.store.tasks.iter().filter(|task| is_open(task)).collect();
-    next.sort_by_key(|task| task.due_date.unwrap_or(i64::MAX));
+    // Due today first, then what is overdue, then later and undated work.
+    next.sort_by_key(|task| {
+        let rank = match task.due_date.and_then(day_of) {
+            Some(day) if day == now => 0,
+            Some(day) if day < now => 1,
+            _ => 2,
+        };
+        (rank, task.due_date.unwrap_or(i64::MAX))
+    });
     let undated = next.iter().filter(|task| task.due_date.is_none()).count();
     let mut today = panel(k).grow(1.0).child(
         row()
@@ -184,6 +200,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         .or(s.store.sprints.first())
     {
         Some(sprint) => {
+            let shown = sprint.id;
             let inside: Vec<&Task> = s
                 .store
                 .tasks
@@ -197,7 +214,12 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                         .w_full()
                         .child(title(&sprint.name, k))
                         .child(spacer())
-                        .child(link("Open Scrum", Page::Scrum, k)),
+                        .child(
+                            link("Open Scrum", Page::Scrum, k).on_press(move |s: &mut App| {
+                                s.sprint = Some(shown);
+                                s.page = Page::Scrum;
+                            }),
+                        ),
                 )
                 .child(ui::muted(
                     format!("{done} / {} {}", inside.len(), t("done")),

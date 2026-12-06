@@ -129,6 +129,7 @@ fn hit(key: String, glyph: &'static rune::Icon, title: String, about: String, k:
         .radius(7.0)
         .hover_fill(k.c.hover)
         .role("button")
+        .press_on_return()
         .label(title.clone())
         .focusable(true)
         .child(rune::icon(glyph, 14.0).color(k.c.text_muted))
@@ -168,7 +169,9 @@ pub fn search(s: &App, k: &Kit, body: El) -> El {
         .store
         .notes
         .iter()
-        .filter(|note| has(&note.title) || has(&note.body) || has(&note.tags))
+        .filter(|note| {
+            note.deleted_at.is_none() && (has(&note.title) || has(&note.body) || has(&note.tags))
+        })
         .take(HITS)
     {
         let id = note.id;
@@ -187,12 +190,11 @@ pub fn search(s: &App, k: &Kit, body: El) -> El {
             }),
         );
     }
-    let live = |status: &str| matches!(status, "todo" | "in_progress" | "blocked" | "done");
     for task in s
         .store
         .tasks
         .iter()
-        .filter(|task| live(&task.status) && (has(&task.title) || has(&task.description)))
+        .filter(|task| task.deleted_at.is_none() && (has(&task.title) || has(&task.description)))
         .take(HITS)
     {
         let id = task.id;
