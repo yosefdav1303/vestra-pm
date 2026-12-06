@@ -2,7 +2,6 @@
 
 mod archive;
 mod assistant;
-mod board;
 mod canvas;
 mod home;
 mod library;
@@ -10,6 +9,7 @@ mod mockup;
 mod notch;
 mod notes;
 mod plan;
+mod projects;
 mod scrum;
 mod tasklist;
 mod tasks;
@@ -17,7 +17,6 @@ mod today;
 
 pub use archive::{archive, files};
 pub use assistant::{Chat, assistant, poll_chat};
-pub use board::projects;
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use home::home;
 pub use library::{new_note, search, templates};
@@ -26,6 +25,7 @@ pub use notch::{
 };
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, notes, open_note};
 pub use plan::{calendar, focus, log_focus, settings};
+pub use projects::{ProjectsView, projects};
 pub use scrum::{ScrumView, scrum, scrum_crumbs};
 pub use tasklist::{TaskView, tasks, work_tabs};
 pub use tasks::detail_dialog;

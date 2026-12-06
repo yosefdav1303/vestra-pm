@@ -84,6 +84,7 @@ pub struct App {
     pub project_filter: Option<i64>,
     pub tasks: pages::TaskView,
     pub scrum: pages::ScrumView,
+    pub projects: pages::ProjectsView,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
@@ -188,6 +189,7 @@ fn workspace(notch: bool) -> App {
         project_filter: None,
         tasks: pages::TaskView::default(),
         scrum: pages::ScrumView::default(),
+        projects: pages::ProjectsView::default(),
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
@@ -547,6 +549,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Today
             | Page::Tasks
             | Page::Scrum
+            | Page::Projects
             | Page::Home
             | Page::Notes
             | Page::Canvas
@@ -576,7 +579,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Today => body,
         Page::Tasks => body,
         Page::Scrum => body,
-        Page::Projects => pages::projects(s, &k, &mut layer, body),
+        Page::Projects => body,
         Page::Calendar => pages::calendar(s, &k, body),
         Page::Focus => pages::focus(s, &k, &mut layer, body),
         Page::Notes => pages::notes(s, &k, body),
@@ -711,6 +714,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         pages::tasks(s, &k)
     } else if s.page == Page::Scrum {
         pages::scrum(s, &k)
+    } else if s.page == Page::Projects {
+        pages::projects(s, &k)
     } else {
         body.scroll(rune::ScrollSpec::default())
     };
