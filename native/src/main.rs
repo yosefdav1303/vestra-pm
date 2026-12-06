@@ -85,6 +85,7 @@ pub struct App {
     pub fv: pages::FilesView,
     pub set: pages::SettingsView,
     pub capture_kind: u8,
+    pub palette: pages::PaletteView,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
@@ -170,6 +171,9 @@ fn workspace(notch: bool) -> App {
                 .any(|arg| arg.eq_ignore_ascii_case(&named(name)))
         })
         .map_or(Page::Home, |(page, _, _, _)| *page);
+    // Search is the palette over Home, not a page of its own.
+    let searching = page == Page::Search;
+    let page = if searching { Page::Home } else { page };
     // Notes starts on the most recently edited note.
     let latest = store
         .notes
@@ -196,6 +200,10 @@ fn workspace(notch: bool) -> App {
         fv: pages::FilesView::default(),
         set: pages::SettingsView::default(),
         capture_kind: 0,
+        palette: pages::PaletteView {
+            open: searching,
+            ..Default::default()
+        },
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
@@ -378,7 +386,11 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                     .font(TextStyle::new(12.5, 550.0).lh(16.0))
                     .color(ink),
             )
-            .on_press(move |s: &mut App| {
+            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                if page == Page::Search {
+                    return pages::open_palette(s, tx);
+                }
+                s.palette.open = false;
                 pages::flush_note(s);
                 if page == Page::Notes {
                     (s.note, s.nv.block) = (None, None);
@@ -586,7 +598,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         body = body.child(head.center_y());
     }
     body = match s.page {
-        Page::Search => pages::search(s, &k, body),
+        Page::Search => pages::home(s, &k, body),
         Page::Templates => pages::templates(s, &k, body, &mut layer),
         Page::Home => pages::home(s, &k, body),
         Page::Today => body,
@@ -603,6 +615,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Settings => pages::settings(s, &k),
     };
     pages::detail_dialog(s, &k, &mut layer);
+    pages::palette(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
         text(words.to_owned())
@@ -694,7 +707,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                                 .color(k.c.text_muted),
                         ),
                 )
-                .on_press(|s: &mut App| s.page = Page::Search),
+                .on_press_tx(pages::open_palette),
         )
         .child(
             row()
@@ -760,6 +773,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.page)
+        .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+            if !key.is_command('k') {
+                return false;
+            }
+            if s.palette.open {
+                s.palette.open = false;
+            } else {
+                pages::open_palette(s, tx);
+            }
+            true
+        })
         .child(sidebar(s, &k, cfg!(target_os = "macos")))
         .child(main);
     rune_kit::root(shell, layer)

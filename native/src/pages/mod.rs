@@ -12,6 +12,7 @@ mod mockup;
 mod notch;
 mod notes;
 mod notes_page;
+mod palette;
 mod parts;
 mod projects;
 mod scrum;
@@ -28,12 +29,13 @@ pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use files::{FilesView, files};
 pub use focus::{Timer, focus, log_focus, tick_focus};
 pub use home::home;
-pub use library::{new_note, search};
+pub use library::new_note;
 pub use notch::{
     Island, NOTCH_REFRESH, NOTCH_SIZE, fit as fit_notch, notch, wanted_size as notch_size,
 };
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
 pub use notes_page::{NotesView, notes, notes_actions};
+pub use palette::{PaletteView, open_palette, palette};
 pub use projects::{ProjectsView, projects};
 pub use scrum::{ScrumView, scrum, scrum_crumbs};
 pub use settings::{SettingsView, load_settings, section_name, settings};
