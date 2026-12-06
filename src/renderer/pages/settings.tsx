@@ -538,7 +538,11 @@ export function SettingsPage() {
       const savedPair =
         provider.data?.kind === form.kind &&
         sameProviderEndpoint(provider.data.url, form.url);
-      const typedForEndpoint = keyEditedFor === `${form.kind}|${form.url}`;
+      const [editedKind, ...editedUrlParts] = keyEditedFor.split("|");
+      const typedForEndpoint =
+        editedKind === form.kind &&
+        editedUrlParts.length > 0 &&
+        sameProviderEndpoint(editedUrlParts.join("|"), form.url);
       const key = savedPair || typedForEndpoint ? apiKey.trim() : "";
       void detectProviderModels(form, key)
         .then(setDetectedModels)
