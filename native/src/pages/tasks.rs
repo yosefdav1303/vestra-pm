@@ -469,7 +469,10 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
             )
             .build(k, &mut menus),
             k,
-        ))
+        ));
+    let placing = row()
+        .w_full()
+        .gap(16.0)
         .child(field(
             t("Project"),
             select(
@@ -574,6 +577,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
             k,
         ))
         .child(pickers)
+        .child(placing)
         .child(field(t("Due date"), dates, k))
         .child(actions);
     Dialog::new("task-detail", t("Edit task"))
