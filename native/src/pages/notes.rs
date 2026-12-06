@@ -24,25 +24,33 @@ const BLOCKS: [(&str, &str); 10] = [
     ("Bullet", "- "),
     ("Numbered", "1. "),
     ("Quote", "> "),
-    ("Code", "```\n\n```"),
+    ("Code", "``` "),
     ("Divider", "---"),
     ("Table", "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |"),
 ];
 
 /// Writes the open note if it has unsaved edits. An empty title keeps the saved one.
+/// Only the fields edited here are written, on top of what the database holds now, so an
+/// edit the Tauri app saved meanwhile stays. A failed write keeps the edit for another try.
 pub fn flush_note(s: &mut App) {
     if s.note_dirty.take().is_none() {
         return;
     }
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else { return };
     let typed = s.note_title.text.trim();
-    let title = if typed.is_empty() { note.title.clone() } else { typed.to_owned() };
-    let body = s.note_body.text.clone();
-    if title == note.title && body == note.body {
+    let title = (!typed.is_empty() && typed != note.title).then(|| typed.to_owned());
+    let body = (s.note_body.text != note.body).then(|| s.note_body.text.clone());
+    if title.is_none() && body.is_none() {
         return;
     }
-    let (id, folder, tags) = (note.id, note.folder.clone(), note.tags.clone());
-    s.store.write(|connection| vestra_core::update_note(connection, id, title, folder, tags, body));
+    let id = note.id;
+    let saved = s.store.write(|connection| {
+        let now = vestra_core::get_note(connection, id)?;
+        vestra_core::update_note(connection, id, title.unwrap_or(now.title), now.folder, now.tags, body.unwrap_or(now.body))
+    });
+    if saved.is_none() {
+        s.note_dirty = Some(Instant::now());
+    }
 }
 
 fn open_note(s: &mut App, id: i64) {
@@ -66,6 +74,40 @@ fn edited(s: &mut App) {
 pub fn with_block(body: &str, snippet: &str) -> String {
     let kept = body.trim_end_matches('\n');
     if kept.is_empty() { snippet.to_owned() } else { format!("{kept}\n{snippet}") }
+}
+
+/// The body as standard Markdown for the reading view, with the source offset of each line.
+/// `blocks.ts` stores code one line per block (```` ``` text ````), so a run of those lines
+/// becomes one fenced block, and a divider right under text gets a blank line so it is not
+/// read as a heading underline.
+pub fn readable(body: &str) -> (String, Vec<(usize, usize)>) {
+    let code = |line: &str| line == "```" || line.starts_with("``` ");
+    let (mut out, mut lines, mut fenced, mut at, mut above) = (String::new(), Vec::new(), false, 0, "");
+    for line in body.split('\n') {
+        let is_code = code(line);
+        if is_code != fenced {
+            out.push_str("```\n");
+            fenced = is_code;
+        } else if line == "---" && !above.trim().is_empty() {
+            out.push('\n');
+        }
+        let kept = if is_code { line.get(4..).unwrap_or("") } else { line };
+        lines.push((out.len(), at + line.len() - kept.len()));
+        out.push_str(kept);
+        out.push('\n');
+        at += line.len() + 1;
+        above = line;
+    }
+    if fenced {
+        out.push_str("```\n");
+    }
+    (out, lines)
+}
+
+/// Where an offset in [`readable`]'s text sits in the body it was made from.
+pub fn source_offset(lines: &[(usize, usize)], offset: usize) -> Option<usize> {
+    let (shown, source) = lines.iter().rev().find(|(shown, _)| *shown <= offset)?;
+    Some(source + offset - shown)
 }
 
 /// Flips the task marker whose `[` sits at `offset`. Anything else is left alone.
@@ -168,9 +210,11 @@ fn editor(s: &App, id: i64, k: &Kit) -> El {
         );
     let mut pane = col().grow(1.0).min_w(0.0).gap(12.0).child(title).child(actions);
     if s.note_reading {
-        let page = Markdown::new(s.note_body.text.clone())
-            .on_task(|s: &mut App, _: &str, offset, checked| {
-                if let Some(next) = with_task(&s.note_body.text, offset, checked) {
+        let (shown, lines) = readable(&s.note_body.text);
+        let page = Markdown::new(shown)
+            .on_task(move |s: &mut App, _: &str, offset, checked| {
+                let next = source_offset(&lines, offset).and_then(|at| with_task(&s.note_body.text, at, checked));
+                if let Some(next) = next {
                     s.note_body = TextEdit::new(next);
                     edited(s);
                 }
@@ -217,7 +261,7 @@ pub fn notes(s: &App, k: &Kit, body: El) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{with_block, with_task};
+    use super::{readable, source_offset, with_block, with_task};
 
     #[test]
     fn block_goes_on_its_own_line() {
@@ -231,5 +275,15 @@ mod tests {
         assert_eq!(with_task("- [ ] a\n- [x] b", 10, false).as_deref(), Some("- [ ] a\n- [ ] b"));
         assert_eq!(with_task("plain", 1, true), None);
         assert_eq!(with_task("é[ ]", 1, true), None);
+    }
+
+    #[test]
+    fn reading_view_fences_code_lines_and_keeps_offsets() {
+        let body = "Intro\n---\n``` let a = 1;\n```\n``` a\n- [ ] task";
+        let (shown, lines) = readable(body);
+        assert_eq!(shown, "Intro\n\n---\n```\nlet a = 1;\n\na\n```\n- [ ] task\n");
+        let mark = shown.find("[ ]").unwrap();
+        assert_eq!(source_offset(&lines, mark), body.find("[ ]"));
+        assert_eq!(readable("``` x").0, "```\nx\n```\n");
     }
 }

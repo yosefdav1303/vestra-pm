@@ -107,9 +107,11 @@ fn restore(s: &mut App, note: bool, id: i64) {
         s.store.write(|connection| vestra_core::restore_task(connection, id));
     } else if s.trash_tab {
         s.store.write(|connection| vestra_core::restore_note(connection, id));
-    } else if let Some(kept) = s.store.note(id) {
-        let (title, tags, body) = (kept.title.clone(), kept.tags.clone(), kept.body.clone());
-        s.store.write(|connection| vestra_core::update_note(connection, id, title, "Inbox".into(), tags, body));
+    } else {
+        s.store.write(|connection| {
+            let now = vestra_core::get_note(connection, id)?;
+            vestra_core::update_note(connection, id, now.title, "Inbox".into(), now.tags, now.body)
+        });
     }
 }
 
