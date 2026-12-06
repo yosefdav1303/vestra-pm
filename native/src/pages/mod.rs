@@ -3,6 +3,9 @@
 mod ai;
 mod archive;
 mod assistant;
+mod assistant_attach;
+#[cfg(test)]
+mod assistant_attach_tests;
 mod assistant_more;
 #[cfg(test)]
 mod assistant_more_tests;

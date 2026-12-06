@@ -32,6 +32,8 @@ pub struct Chat {
     pub edit: super::assistant_more::Edit,
     /// What the last answer button did, shown under the conversation.
     pub said: Option<String>,
+    /// Documents staged for the next question.
+    pub docs: Vec<super::assistant_attach::Doc>,
     /// The request in flight, and whether its answer is a screen to draw.
     waiting: Option<(Receiver<Result<(String, Option<u64>), String>>, bool)>,
     /// The provider the pending answer is counted for in this month's usage.
@@ -53,6 +55,7 @@ impl Default for Chat {
             wide: false,
             edit: Default::default(),
             said: None,
+            docs: Vec::new(),
             waiting: None,
             counted: None,
         }
@@ -212,7 +215,10 @@ impl Chat {
 }
 
 pub(super) fn ask(s: &mut App, design: bool) {
-    let prompt = s.chat.prompt.text.trim().to_owned();
+    let mut prompt = s.chat.prompt.text.trim().to_owned();
+    if prompt.is_empty() && !s.chat.docs.is_empty() {
+        prompt = t("Please read the attached file.").to_owned();
+    }
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
@@ -228,14 +234,21 @@ pub(super) fn ask(s: &mut App, design: bool) {
         }
         Ok(None) => {
             let answer = local_answer(s, &prompt);
-            s.chat.thread.push((true, prompt));
+            let docs = std::mem::take(&mut s.chat.docs);
+            s.chat
+                .thread
+                .push((true, super::assistant_attach::shown(&prompt, &docs)));
             s.chat.thread.push((false, answer));
             (s.chat.prompt, s.chat.error) = (TextEdit::new(""), None);
             return save_chats(s);
         }
         Err(error) => return s.chat.error = Some(t(&error).to_owned()),
     };
-    s.chat.thread.push((true, prompt.clone()));
+    let docs = std::mem::take(&mut s.chat.docs);
+    let earlier = s.chat.thread.clone();
+    s.chat
+        .thread
+        .push((true, super::assistant_attach::shown(&prompt, &docs)));
     s.chat.prompt = TextEdit::new("");
     let mut system = if design {
         design_prompt(design_preset(&s.preset))
@@ -250,6 +263,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         );
         prompt = task.to_owned();
     }
+    let prompt = super::assistant_attach::outgoing(&earlier, &docs, &prompt);
     s.chat.counted = super::settings_sub::chosen(&s.chat.provider)
         .map(|index| super::ai::MAKERS[index].id)
         .or_else(|| {

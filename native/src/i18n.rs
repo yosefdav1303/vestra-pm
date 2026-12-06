@@ -470,6 +470,14 @@ pub fn t(source: &str) -> &str {
         "Regenerate" => "Buat ulang",
         "Rename chat" => "Ganti nama chat",
         "Restore chat" => "Pulihkan chat",
+        "Attach document" => "Lampirkan dokumen",
+        "Attached" => "Terlampir",
+        "Remove attachment" => "Hapus lampiran",
+        "You can attach up to 4 files." => "Maksimal 4 file bisa dilampirkan.",
+        "Please read the attached file." => "Tolong baca file terlampir.",
+        "Only text documents can be attached here: Markdown, text, CSV, JSON, HTML, and XML." => {
+            "Hanya dokumen teks yang bisa dilampirkan di sini: Markdown, teks, CSV, JSON, HTML, dan XML."
+        }
         "Recently opened" => "Terakhir dibuka",
         "All" => "Semua",
         "Open Focus" => "Buka Focus",

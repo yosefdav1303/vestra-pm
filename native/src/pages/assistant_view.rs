@@ -328,6 +328,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             })
             .build(k, layer),
         )
+        .child(super::assistant_attach::button(k))
         .child(spacer())
         .child(
             text(
@@ -376,6 +377,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             [(0.0, ui::rgb("#171d2a")), (1.0, ui::rgb("#10141d"))],
         )
         .border(1.0, ui::rgb("#3d4b68"))
+        .children(super::assistant_attach::chips(s, k))
         .child(
             TextArea::new(&s.chat.prompt)
                 .plain()
