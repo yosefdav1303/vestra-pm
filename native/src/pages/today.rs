@@ -83,28 +83,8 @@ fn tool(glyph: &'static Icon, name: String, k: &Kit) -> El {
 
 /// Moves a task's due date to noon of today plus `days`, keeping its other fields.
 fn move_to(s: &mut App, id: i64, days: i64) {
-    s.store.reload();
-    let Some(task) = s.store.task(id) else {
-        return;
-    };
-    let task = (
-        task.title.clone(),
-        task.description.clone(),
-        task.priority.clone(),
-        task.owner.clone(),
-        task.estimate.clone(),
-        task.requirement.clone(),
-        task.project_id,
-        task.sprint_id,
-        task.start_date,
-    );
     let due = ui::noon(ui::today() + Duration::days(days));
-    s.store.write(|connection| {
-        vestra_core::update_task(
-            connection, id, task.0, task.1, task.2, task.3, task.4, task.5, task.6, task.7, due,
-            task.8, None,
-        )
-    });
+    super::calendar::set_due(s, id, due);
 }
 
 fn add(s: &mut App, _: &mut Tx) {
