@@ -13,6 +13,7 @@ mod canvas_tools;
 #[cfg(test)]
 mod canvas_tools_tests;
 mod files;
+mod files_actions;
 mod focus;
 mod home;
 mod island;

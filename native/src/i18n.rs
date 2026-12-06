@@ -66,6 +66,27 @@ pub fn t(source: &str) -> &str {
         "Zoom out" => "Perkecil",
         "item" => "item",
         "items" => "item",
+        "Add files" => "Tambah file",
+        "Add folder" => "Tambah folder",
+        "Copy location" => "Salin lokasi",
+        "Delete" => "Hapus",
+        "Delete from disk?" => "Hapus dari disk?",
+        "Drop files here or click · goes to folder" => {
+            "Taruh file di sini atau klik · masuk ke folder"
+        }
+        "Enter to save" => "Enter untuk menyimpan",
+        "File name" => "Nama file",
+        "Folder name, then Enter" => "Nama folder, lalu Enter",
+        "Location copied" => "Lokasi disalin",
+        "New folder" => "Folder baru",
+        "Rename" => "Ganti nama",
+        "Only files can be dropped here. Use Add folder for a folder." => {
+            "Hanya file yang bisa ditaruh di sini. Pakai Tambah folder untuk folder."
+        }
+        "This folder is already inside the Vestra workspace" => {
+            "Folder ini sudah ada di dalam workspace Vestra"
+        }
+        "A file needs a name" => "File butuh nama",
         "Archive project" => "Arsipkan project",
         "Archive?" => "Arsipkan?",
         "Back to projects" => "Kembali ke project",

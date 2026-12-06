@@ -5,6 +5,9 @@ mod backup;
 mod canvas;
 mod design;
 mod export;
+mod file_ops;
+#[cfg(test)]
+mod file_ops_tests;
 mod files;
 mod notes;
 mod relocate;
@@ -19,6 +22,7 @@ pub use backup::{
 pub use canvas::*;
 pub use design::*;
 pub use export::*;
+pub use file_ops::*;
 pub use files::*;
 pub use notes::*;
 pub use relocate::*;

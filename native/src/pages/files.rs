@@ -4,6 +4,7 @@ use rune::{El, Icon, TextStyle, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::FileAsset;
 
+use super::files_actions as act;
 use super::parts::{Look, ago, btn, cell, dim, face, page_icon, search, strong, th, tool};
 use crate::i18n::t;
 use crate::{App, Page, ui};
@@ -25,6 +26,9 @@ pub struct FilesView {
     pub sort: u8,
     pub grid: bool,
     pub picked: Option<i64>,
+    pub edit: super::files_actions::Edit,
+    /// The last thing an action reported, such as "Location copied".
+    pub said: Option<String>,
 }
 
 fn size(bytes: i64) -> String {
@@ -177,10 +181,10 @@ fn nav(s: &App, k: &Kit) -> El {
             .on_press(|s: &mut App| (s.fv.folder, s.fv.kind) = (None, None)),
         );
     let mut names: Vec<String> = FOLDERS.iter().map(|name| (*name).to_owned()).collect();
-    for file in files {
-        let top = file.folder.split('/').next().unwrap_or("");
-        if !top.is_empty() && !names.iter().any(|name| name == top) {
-            names.push(top.to_owned());
+    let known = s.store.folders.iter();
+    for folder in known.chain(files.iter().map(|file| &file.folder)) {
+        if !folder.is_empty() && !names.contains(folder) {
+            names.push(folder.clone());
         }
     }
     names.sort();
@@ -194,7 +198,7 @@ fn nav(s: &App, k: &Kit) -> El {
                 .on_press(move |s: &mut App| s.fv.folder = Some(pick.clone())),
         );
     }
-    side = side.child(
+    side = side.child(act::new_folder(s, k)).child(
         el().px(8.0)
             .pt(14.0)
             .pb(6.0)
@@ -444,15 +448,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
         .padding(16.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
         .child(paper)
-        .child(
-            el().w_full().pt(12.0).child(
-                text(file.name.clone())
-                    .font(ui::display(14.0, 800.0))
-                    .color(c.text_base)
-                    .w_full()
-                    .wrap(),
-            ),
-        )
+        .child(act::name(s, file, k))
         .child(note(format!(
             "{} · {}",
             if ext.is_empty() {
@@ -510,7 +506,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
                 .fill(c.text_base.alpha(0.03))
                 .border(1.0, c.border_muted)
                 .child(
-                    text(place)
+                    text(place.clone())
                         .font(TextStyle {
                             family: rune::Family::Mono,
                             ..face(11.0, 400.0).lh(16.0)
@@ -518,6 +514,26 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
                         .color(c.text_base)
                         .w_full()
                         .wrap_anywhere(),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .pt(6.0)
+                .gap(8.0)
+                .center_y()
+                .child({
+                    let place = place.clone();
+                    btn(None, t("Copy location"), Look::Outline, true, k)
+                        .key("file-copy-location")
+                        .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+                            act::copy_location(s, tx, place.clone());
+                        })
+                })
+                .children(
+                    s.fv.said
+                        .clone()
+                        .map(|said| text(said).font(face(11.5, 400.0)).color(c.text_faint)),
                 ),
         )
         .child(el().pt(14.0).pb(6.0).child(ui::eyebrow(t("Used in"), k)));
@@ -573,6 +589,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
     }
     side.child(spacer())
         .child(row().w_full().gap(8.0).pt(12.0).child(open).child(reveal))
+        .child(act::actions(s, file, k))
         .child(el().pt(8.0).child(note(
             t("Tip: double-click a file in the list to open it.").to_owned(),
         )))
@@ -592,6 +609,7 @@ pub fn files(s: &App, k: &Kit) -> El {
     let bar = row()
         .w_full()
         .gap(8.0)
+        .flex_wrap()
         .center_y()
         .child(search(
             k,
@@ -624,8 +642,17 @@ pub fn files(s: &App, k: &Kit) -> El {
             btn(Some(&ui::FILES), t("Open folder"), Look::Outline, true, k)
                 .key("files-open-folder")
                 .on_press(move |s: &mut App| open_folder(s, &folder)),
+        )
+        .child(
+            btn(Some(&ui::FOLDER), t("Add folder"), Look::Outline, true, k)
+                .key("files-add-folder")
+                .on_press_tx(act::add_folder),
+        )
+        .child(
+            btn(Some(&ui::PLUS), t("Add files"), Look::Primary, true, k)
+                .key("files-add")
+                .on_press_tx(act::add_files),
         );
-    let again = target.clone();
     let drop = row()
         .key("files-drop")
         .w_full()
@@ -637,13 +664,18 @@ pub fn files(s: &App, k: &Kit) -> El {
         .border(1.0, c.border_base)
         .border_dash(4.0, 3.0)
         .role("button")
-        .label(t("Open folder"))
-        .on_press(move |s: &mut App| open_folder(s, &again))
+        .label(t("Add files"))
+        .on_press_tx(act::add_files)
+        .on_drop_files(
+            |s: &mut App, paths: &[std::path::PathBuf], _: &mut rune::Tx| {
+                act::add_paths(s, paths);
+            },
+        )
         .child(icon(&ui::UPLOAD_CLOUD, 15.0).color(c.text_faint))
         .child(
             text(format!(
                 "{} {target}",
-                t("Put files in this folder · opens folder")
+                t("Drop files here or click · goes to folder")
             ))
             .font(face(12.5, 400.0))
             .color(c.text_faint),

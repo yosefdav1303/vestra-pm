@@ -20,6 +20,8 @@ pub struct Store {
     pub trashed_notes: Vec<Note>,
     pub trashed_tasks: Vec<Task>,
     pub files: Vec<FileAsset>,
+    /// Workspace folders on disk, for the Files page.
+    pub folders: Vec<String>,
     pub canvases: Vec<Canvas>,
     /// The canvas being shown, and its items.
     pub canvas: i64,
@@ -150,6 +152,7 @@ impl Store {
             let trashed_notes = vestra_core::list_notes(connection, true)?;
             let trashed_tasks = vestra_core::list_trashed_tasks(connection)?;
             let files = vestra_core::list_file_assets(root, connection)?;
+            self.folders = vestra_core::list_file_folders(root);
             let canvases = vestra_core::list_canvases(connection)?;
             let canvas = if canvases.iter().any(|canvas| canvas.id == self.canvas) {
                 self.canvas
