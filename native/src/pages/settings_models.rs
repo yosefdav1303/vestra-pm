@@ -112,7 +112,7 @@ fn key_for(s: &App, pair: &Pair) -> Option<String> {
             &pair.1,
         );
     saved
-        .then(|| ai::key(ai::CUSTOM_KEY).ok().flatten())
+        .then(|| ai::custom_key_for(&pair.1).ok().flatten())
         .flatten()
 }
 

@@ -211,10 +211,12 @@ fn save_custom(s: &mut App, _: &mut Tx) {
     }
     let keyed = !key.is_empty() || form.custom_held;
     let outcome = ai::safe(&url, keyed).and_then(|()| {
-        if key.is_empty() {
-            Ok(())
+        if !key.is_empty() {
+            ai::save_custom_key(&url, &key)
+        } else if form.custom_held {
+            ai::save_custom_url(&url)
         } else {
-            ai::save_key(CUSTOM_KEY, &key)
+            Ok(())
         }
     });
     if let Err(error) = outcome {
@@ -236,7 +238,7 @@ fn save_custom(s: &mut App, _: &mut Tx) {
 }
 
 fn remove_custom_key(s: &mut App) {
-    let outcome = ai::delete_key(CUSTOM_KEY).map(|()| {
+    let outcome = ai::delete_custom_key().map(|()| {
         s.set.ai.custom_held = false;
         "API key removed"
     });

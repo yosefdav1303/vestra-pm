@@ -6,6 +6,8 @@ use crate::App;
 const SERVICE: &str = "Vestra AI";
 /// The keyring account of Settings → Other provider.
 pub const CUSTOM_KEY: &str = "custom-provider";
+/// The keyring account binding `CUSTOM_KEY` to the URL the user saved it for.
+const CUSTOM_URL: &str = "custom-provider-url";
 pub const CHOICE: &str = "ai.choice";
 
 /// A provider with a card of its own in Settings.
@@ -117,6 +119,40 @@ pub fn delete_key(account: &str) -> Result<(), String> {
     }
 }
 
+fn normalize_url(url: &str) -> String {
+    url.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+pub fn save_custom_url(url: &str) -> Result<(), String> {
+    let normalized = normalize_url(url);
+    if normalized.is_empty() {
+        return Err("Provider URL is not valid".to_owned());
+    }
+    save_key(CUSTOM_URL, &normalized)
+}
+
+pub fn save_custom_key(url: &str, secret: &str) -> Result<(), String> {
+    save_key(CUSTOM_KEY, secret)?;
+    save_custom_url(url)
+}
+
+pub fn delete_custom_key() -> Result<(), String> {
+    delete_key(CUSTOM_KEY)?;
+    let _ = delete_key(CUSTOM_URL);
+    Ok(())
+}
+
+/// Returns the saved custom provider key only when `base` matches the URL bound in the keyring.
+pub fn custom_key_for(base: &str) -> Result<Option<String>, String> {
+    let Some(secret) = key(CUSTOM_KEY)? else {
+        return Ok(None);
+    };
+    let Some(bound) = key(CUSTOM_URL)? else {
+        return Ok(None);
+    };
+    Ok((normalize_url(&bound) == normalize_url(base)).then_some(secret))
+}
+
 /// A key leaves this computer only over HTTPS; plain HTTP is for a provider on this computer.
 pub fn safe(base: &str, keyed: bool) -> Result<(), String> {
     let base = base.trim();
@@ -172,11 +208,11 @@ pub fn route(s: &App) -> Result<Option<Route>, String> {
     let Some(kind) = s.store.setting("provider.kind") else {
         return Ok(None);
     };
-    let key = key(CUSTOM_KEY)?;
+    let base = s.store.setting("provider.url").unwrap_or_default();
+    let key = custom_key_for(&base)?;
     if key.is_none() && kind != "ollama" {
         return Ok(None);
     }
-    let base = s.store.setting("provider.url").unwrap_or_default();
     safe(&base, key.is_some())?;
     Ok(Some(Route {
         name: s.store.setting("provider.name").unwrap_or_default(),
