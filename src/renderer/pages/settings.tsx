@@ -177,6 +177,49 @@ function Switch({
   );
 }
 
+function providerModelsUrl(settings: ProviderSettings): string {
+  const base = settings.url.replace(/\/+$/, "");
+  if (settings.kind === "ollama") return `${base}/api/tags`;
+  return `${base}/models`;
+}
+
+async function detectProviderModels(
+  settings: ProviderSettings,
+  key: string,
+): Promise<string[]> {
+  const url = new URL(providerModelsUrl(settings));
+  if (settings.kind === "google" && key) url.searchParams.set("key", key);
+  const headers: Record<string, string> = {};
+  if (key && settings.kind !== "google") {
+    if (settings.kind === "anthropic") {
+      headers["x-api-key"] = key;
+      headers["anthropic-version"] = "2023-06-01";
+    } else headers.authorization = `Bearer ${key}`;
+  }
+  const response = await fetch(url, { headers });
+  if (!response.ok) return [];
+  const data: unknown = await response.json();
+  if (typeof data !== "object" || data === null) return [];
+  const record = data as Record<string, unknown>;
+  const rows =
+    settings.kind === "ollama" ? record.models : (record.data ?? record.models);
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .map((item) => {
+      if (typeof item !== "object" || item === null) return "";
+      const row = item as { id?: unknown; name?: unknown };
+      const value =
+        typeof row.id === "string"
+          ? row.id
+          : typeof row.name === "string"
+            ? row.name
+            : "";
+      return value.replace(/^models\//, "");
+    })
+    .filter(Boolean)
+    .sort();
+}
+
 function SetRow({
   title,
   note,
@@ -294,6 +337,7 @@ export function SettingsPage() {
     model: providerPresets.openai.model,
     url: providerPresets.openai.url,
   });
+  const [detectedModels, setDetectedModels] = useState<string[]>([]);
   const [skillRepo, setSkillRepo] = useState("");
   const [assistantSkills, setAssistantSkills] = useState<Skill[]>(() =>
     readCustomSkills(),
@@ -517,6 +561,16 @@ export function SettingsPage() {
     if (done === 0 && failed === 0)
       toast.error(t("The CSV file does not contain tasks"));
   };
+
+  useEffect(() => {
+    if (section !== "provider" || !form.url.trim()) return;
+    const timer = window.setTimeout(() => {
+      void detectProviderModels(form, apiKey.trim())
+        .then(setDetectedModels)
+        .catch(() => setDetectedModels([]));
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [section, form, apiKey]);
 
   const exportAllNotesPdf = async () => {
     const notes = (await listNotes()).filter((note) => !note.deletedAt);
@@ -1584,15 +1638,34 @@ export function SettingsPage() {
                 </span>
               </SetRow>
               <SetRow title="Model">
-                <input
-                  className="set-inp"
-                  aria-label="Model"
-                  value={form.model}
-                  onChange={(event) =>
-                    setForm({ ...form, model: event.target.value })
-                  }
-                  placeholder="gpt-4o-mini"
-                />
+                {detectedModels.length > 0 ? (
+                  <select
+                    className="set-inp"
+                    aria-label="Model"
+                    value={form.model}
+                    onChange={(event) =>
+                      setForm({ ...form, model: event.target.value })
+                    }
+                  >
+                    {[...new Set([form.model, ...detectedModels])]
+                      .filter(Boolean)
+                      .map((model) => (
+                        <option key={model} value={model}>
+                          {model}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <input
+                    className="set-inp"
+                    aria-label="Model"
+                    value={form.model}
+                    onChange={(event) =>
+                      setForm({ ...form, model: event.target.value })
+                    }
+                    placeholder="gpt-4o-mini"
+                  />
+                )}
               </SetRow>
               <SetRow title="Label">
                 <input
