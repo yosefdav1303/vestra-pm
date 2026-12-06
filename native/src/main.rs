@@ -4,6 +4,7 @@
 
 mod acp;
 mod autostart;
+mod corners;
 mod desk;
 mod i18n;
 mod pages;
@@ -807,6 +808,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     changed |= pages::tick_update(s, tx);
     // Settings lives in the main window; the Notch window must not take its answers.
     if !s.notch {
+        corners::round_main();
         changed |= pages::tick_ai(s, tx);
         changed |= pages::tick_skills(s);
         changed |= pages::tick_usage(s);
