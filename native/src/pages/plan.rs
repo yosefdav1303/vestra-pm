@@ -26,7 +26,7 @@ fn shift_month(s: &mut App, months: i32) {
 
 fn day_cell(s: &App, day: NaiveDate, in_month: bool, k: &Kit) -> El {
     let c = &k.c;
-    let due: Vec<&Task> = s.store.tasks.iter().filter(|task| task.due_date.and_then(day_of) == Some(day)).collect();
+    let due: Vec<&Task> = s.store.tasks.iter().filter(|task| task.status != "cancelled" && task.due_date.and_then(day_of) == Some(day)).collect();
     let is_today = day == today();
     let mut cell = col()
         .key(format!("day-{day}"))
@@ -108,6 +108,9 @@ pub fn log_focus(s: &mut App, started_at: i64, seconds: i64) {
     s.timer.shown = s.timer.minutes * 60;
     if seconds > 0 {
         s.store.write(|connection| vestra_core::add_focus_session(connection, task, started_at, seconds));
+    }
+    if !task.and_then(|id| s.store.task(id)).is_some_and(is_open) {
+        s.timer.task = None;
     }
 }
 

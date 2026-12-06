@@ -73,7 +73,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
     let sprint_id = sprint.id;
     let current = sprint_id.to_string();
     let options = s.store.sprints.iter().map(|sprint| SelectOption::new(sprint.id.to_string(), sprint.name.clone())).collect();
-    let in_sprint: Vec<&Task> = s.store.tasks.iter().filter(|task| task.sprint_id == Some(sprint_id)).collect();
+    let in_sprint: Vec<&Task> = s.store.tasks.iter().filter(|task| task.status != "cancelled" && task.sprint_id == Some(sprint_id)).collect();
     let done = in_sprint.iter().filter(|task| task.status == "done").count();
     let head = row()
         .w_full()
@@ -161,7 +161,7 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
     }
     for project in live {
         let id = project.id;
-        let tasks: Vec<&Task> = s.store.tasks.iter().filter(|task| task.project_id == Some(id)).collect();
+        let tasks: Vec<&Task> = s.store.tasks.iter().filter(|task| task.status != "cancelled" && task.project_id == Some(id)).collect();
         let done = tasks.iter().filter(|task| task.status == "done").count();
         let statuses = ["planned", "active", "paused", "done"]
             .iter()

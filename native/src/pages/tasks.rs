@@ -100,7 +100,7 @@ fn add_task(s: &mut App, _: &mut Tx) {
     if title.is_empty() {
         return;
     }
-    let project = s.project_filter;
+    let project = s.project_filter.filter(|id| s.store.projects.iter().any(|project| project.id == *id && project.status != "archived"));
     let made = s.store.write(|connection| {
         vestra_core::create_task(connection, title, String::new(), "medium".into(), project, None)
     });
@@ -148,9 +148,11 @@ fn field(name: &str, control: El, k: &Kit) -> El {
 
 fn save(s: &mut App) {
     let Some(detail) = s.detail.take() else { return };
+    // Fields this dialog does not edit are sent back as the database holds them now.
+    s.store.reload();
     let Some(task) = s.store.task(detail.id) else { return };
     let (owner, estimate, requirement) = (task.owner.clone(), task.estimate.clone(), task.requirement.clone());
-    let (start, anchor) = (task.start_date, task.recurrence_anchor);
+    let start = task.start_date;
     let (title, description) = (s.detail_title.text.clone(), s.detail_description.text.clone());
     let saved = s.store.write(|connection| {
         vestra_core::update_task(
@@ -166,7 +168,7 @@ fn save(s: &mut App) {
             detail.sprint_id,
             detail.due,
             start,
-            anchor,
+            None,
         )
     });
     if saved.is_none() {
@@ -178,6 +180,8 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(detail) = &s.detail else { return };
     let Some(task) = s.store.task(detail.id) else { return };
     let id = detail.id;
+    // Menus join the layer after the dialog so they draw above it.
+    let mut menus = Vec::new();
     let due = |pick: fn() -> Option<i64>, name: &'static str| {
         Button::new(name)
             .variant(ButtonVariant::Outline)
@@ -208,7 +212,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 let next = value.to_owned();
                 s.store.write(|connection| vestra_core::set_task_status(connection, id, next));
             })
-            .build(k, layer),
+            .build(k, &mut menus),
             k,
         ))
         .child(field(
@@ -218,7 +222,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     detail.priority = value.to_owned();
                 }
             })
-            .build(k, layer),
+            .build(k, &mut menus),
             k,
         ))
         .child(field(
@@ -228,7 +232,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     detail.project_id = value.parse().ok();
                 }
             })
-            .build(k, layer),
+            .build(k, &mut menus),
             k,
         ))
         .child(field(
@@ -238,7 +242,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     detail.sprint_id = value.parse().ok();
                 }
             })
-            .build(k, layer),
+            .build(k, &mut menus),
             k,
         ));
     let dates = row()
@@ -308,4 +312,5 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         })
         .child(form)
         .build(k, layer);
+    layer.append(&mut menus);
 }
