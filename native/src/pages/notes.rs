@@ -36,7 +36,9 @@ pub fn flush_note(s: &mut App) {
     if s.note_dirty.take().is_none() {
         return;
     }
-    let Some(note) = s.note.and_then(|id| s.store.note(id)) else { return };
+    let Some(note) = s.note.and_then(|id| s.store.note(id)) else {
+        return;
+    };
     let typed = s.note_title.text.trim();
     let title = (!typed.is_empty() && typed != note.title).then(|| typed.to_owned());
     let body = (s.note_body.text != note.body).then(|| s.note_body.text.clone());
@@ -46,7 +48,14 @@ pub fn flush_note(s: &mut App) {
     let (id, edited_title, edited_body) = (note.id, title.is_some(), body.is_some());
     let saved = s.store.write(|connection| {
         let now = vestra_core::get_note(connection, id)?;
-        vestra_core::update_note(connection, id, title.unwrap_or(now.title), now.folder, now.tags, body.unwrap_or(now.body))
+        vestra_core::update_note(
+            connection,
+            id,
+            title.unwrap_or(now.title),
+            now.folder,
+            now.tags,
+            body.unwrap_or(now.body),
+        )
     });
     let Some(saved) = saved else {
         s.note_dirty = Some(Instant::now());
@@ -61,7 +70,7 @@ pub fn flush_note(s: &mut App) {
     }
 }
 
-fn open_note(s: &mut App, id: i64) {
+pub fn open_note(s: &mut App, id: i64) {
     flush_note(s);
     let Some(note) = s.store.note(id) else { return };
     s.note_title = TextEdit::new(note.title.clone());
@@ -81,7 +90,11 @@ fn edited(s: &mut App) {
 /// Appends one block's Markdown on its own line.
 pub fn with_block(body: &str, snippet: &str) -> String {
     let kept = body.trim_end_matches('\n');
-    if kept.is_empty() { snippet.to_owned() } else { format!("{kept}\n{snippet}") }
+    if kept.is_empty() {
+        snippet.to_owned()
+    } else {
+        format!("{kept}\n{snippet}")
+    }
 }
 
 /// The body as standard Markdown for the reading view, with the source offset of each line.
@@ -117,7 +130,11 @@ pub fn readable(body: &str) -> (String, Vec<(usize, usize)>) {
         } else if !is_code {
             standard = opens(index);
         }
-        let kept = if is_code { line.get(4..).unwrap_or("") } else { line };
+        let kept = if is_code {
+            line.get(4..).unwrap_or("")
+        } else {
+            line
+        };
         lines.push((out.len(), at + line.len() - kept.len()));
         out.push_str(kept);
         out.push('\n');
@@ -153,7 +170,15 @@ fn note_list(s: &App, k: &Kit) -> El {
         .on_press(|s: &mut App| {
             flush_note(s);
             let made = s.store.write(|connection| {
-                vestra_core::create_note(connection, "Untitled".into(), String::new(), String::new(), String::new(), None, None)
+                vestra_core::create_note(
+                    connection,
+                    "Untitled".into(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    None,
+                    None,
+                )
             });
             if let Some(note) = made {
                 open_note(s, note.id);
@@ -163,14 +188,21 @@ fn note_list(s: &App, k: &Kit) -> El {
         .build(k)
         .key("new-note");
     let mut list = col().w(260.0).gap(4.0).child(add);
-    let shown: Vec<_> = s.store.notes.iter().filter(|note| note.folder != ARCHIVE_FOLDER).collect();
+    let shown: Vec<_> = s
+        .store
+        .notes
+        .iter()
+        .filter(|note| note.folder != ARCHIVE_FOLDER)
+        .collect();
     if shown.is_empty() && s.store.error.is_none() {
         list = list.child(ui::muted(t("No notes yet"), k));
     }
     for note in shown {
         let id = note.id;
         let active = s.note == Some(id);
-        let when = day_of(note.updated_at).map(|day| day.format("%d %b").to_string()).unwrap_or_default();
+        let when = day_of(note.updated_at)
+            .map(|day| day.format("%d %b").to_string())
+            .unwrap_or_default();
         list = list.child(
             col()
                 .key(format!("note-{id}"))
@@ -180,9 +212,21 @@ fn note_list(s: &App, k: &Kit) -> El {
                 .gap(2.0)
                 .radius(k.radius.md)
                 .fill(if active { c.layer_02 } else { c.layer_01 })
-                .border(1.0, if active { c.border_base } else { c.border_muted })
+                .border(
+                    1.0,
+                    if active {
+                        c.border_base
+                    } else {
+                        c.border_muted
+                    },
+                )
                 .on_press(move |s: &mut App| open_note(s, id))
-                .child(text(note.title.clone()).font(k.ty.ui_medium).color(c.text_base).truncate())
+                .child(
+                    text(note.title.clone())
+                        .font(k.ty.ui_medium)
+                        .color(c.text_base)
+                        .truncate(),
+                )
                 .child(ui::label(format!("{} · {when}", note.folder), k)),
         );
     }
@@ -201,7 +245,14 @@ fn editor(s: &App, id: i64, k: &Kit) -> El {
         .label(t("Mode"))
         .on_pick(|s: &mut App, index, _| s.note_reading = index == 1)
         .build(k);
-    let saved = ui::label(if s.note_dirty.is_some() { t("Saving…") } else { t("Saved") }, k);
+    let saved = ui::label(
+        if s.note_dirty.is_some() {
+            t("Saving…")
+        } else {
+            t("Saved")
+        },
+        k,
+    );
     let actions = row()
         .w_full()
         .gap(8.0)
@@ -214,7 +265,10 @@ fn editor(s: &App, id: i64, k: &Kit) -> El {
                 .variant(ButtonVariant::Outline)
                 .on_press(move |s: &mut App| {
                     flush_note(s);
-                    if s.store.write(|connection| vestra_core::archive_note(connection, id)).is_some() {
+                    if s.store
+                        .write(|connection| vestra_core::archive_note(connection, id))
+                        .is_some()
+                    {
                         close_note(s);
                     }
                 })
@@ -226,19 +280,28 @@ fn editor(s: &App, id: i64, k: &Kit) -> El {
                 .variant(ButtonVariant::Danger)
                 .on_press(move |s: &mut App| {
                     flush_note(s);
-                    if s.store.write(|connection| vestra_core::delete_note(connection, id)).is_some() {
+                    if s.store
+                        .write(|connection| vestra_core::delete_note(connection, id))
+                        .is_some()
+                    {
                         close_note(s);
                     }
                 })
                 .build(k)
                 .key("trash-note"),
         );
-    let mut pane = col().grow(1.0).min_w(0.0).gap(12.0).child(title).child(actions);
+    let mut pane = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(12.0)
+        .child(title)
+        .child(actions);
     if s.note_reading {
         let (shown, lines) = readable(&s.note_body.text);
         let page = Markdown::new(shown)
             .on_task(move |s: &mut App, _: &str, offset, checked| {
-                let next = source_offset(&lines, offset).and_then(|at| with_task(&s.note_body.text, at, checked));
+                let next = source_offset(&lines, offset)
+                    .and_then(|at| with_task(&s.note_body.text, at, checked));
                 if let Some(next) = next {
                     s.note_body = TextEdit::new(next);
                     edited(s);
@@ -279,7 +342,9 @@ fn editor(s: &App, id: i64, k: &Kit) -> El {
 pub fn notes(s: &App, k: &Kit, body: El) -> El {
     let pane = match s.note.filter(|id| s.store.note(*id).is_some()) {
         Some(id) => editor(s, id, k),
-        None => col().grow(1.0).child(ui::muted(t("Pick a note, or make a new one"), k)),
+        None => col()
+            .grow(1.0)
+            .child(ui::muted(t("Pick a note, or make a new one"), k)),
     };
     body.child(row().w_full().gap(24.0).child(note_list(s, k)).child(pane))
 }
@@ -296,8 +361,14 @@ mod tests {
 
     #[test]
     fn task_marker_flips_only_on_a_marker() {
-        assert_eq!(with_task("- [ ] a\n- [x] b", 2, true).as_deref(), Some("- [x] a\n- [x] b"));
-        assert_eq!(with_task("- [ ] a\n- [x] b", 10, false).as_deref(), Some("- [ ] a\n- [ ] b"));
+        assert_eq!(
+            with_task("- [ ] a\n- [x] b", 2, true).as_deref(),
+            Some("- [x] a\n- [x] b")
+        );
+        assert_eq!(
+            with_task("- [ ] a\n- [x] b", 10, false).as_deref(),
+            Some("- [ ] a\n- [ ] b")
+        );
         assert_eq!(with_task("plain", 1, true), None);
         assert_eq!(with_task("é[ ]", 1, true), None);
     }
@@ -306,7 +377,10 @@ mod tests {
     fn reading_view_fences_code_lines_and_keeps_offsets() {
         let body = "Intro\n---\n``` let a = 1;\n```\n``` a\n- [ ] task";
         let (shown, lines) = readable(body);
-        assert_eq!(shown, "Intro\n\n---\n```\nlet a = 1;\n\na\n```\n- [ ] task\n");
+        assert_eq!(
+            shown,
+            "Intro\n\n---\n```\nlet a = 1;\n\na\n```\n- [ ] task\n"
+        );
         let mark = shown.find("[ ]").unwrap();
         assert_eq!(source_offset(&lines, mark), body.find("[ ]"));
         assert_eq!(readable("``` x").0, "```\nx\n```\n");

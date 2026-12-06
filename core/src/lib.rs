@@ -1,9 +1,13 @@
 //! Vestra workspace storage shared by the Tauri app and the native frontend.
 //! Every function takes an open connection, so neither frontend owns the logic.
 
+mod canvas;
+mod design;
 mod files;
 mod notes;
 
+pub use canvas::*;
+pub use design::*;
 pub use files::*;
 pub use notes::*;
 
@@ -34,7 +38,7 @@ pub struct Project {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Task {
     pub id: i64,
     pub title: String,

@@ -1,0 +1,54 @@
+name: Build Rune Windows installer
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "native/**"
+      - "core/**"
+      - ".github/workflows/build-rune-windows.yml"
+
+jobs:
+  build-rune-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Test
+        working-directory: native
+        run: cargo test --locked
+
+      - name: Build
+        working-directory: native
+        run: cargo build --release --locked
+
+      - name: Start once against a fresh workspace
+        shell: pwsh
+        run: |
+          $process = Start-Process native\target\release\vestra-native.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
+          "Working set: {0:N0} MiB" -f ((Get-Process -Id $process.Id).WorkingSet64 / 1MB) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          Stop-Process -Id $process.Id
+
+      - name: Build installer
+        shell: pwsh
+        working-directory: native
+        run: |
+          choco install nsis --yes --no-progress
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: vestra-rune-windows-x64
+          path: native/Vestra_*_x64-setup.exe
+          if-no-files-found: error

@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Vestra on Rune: a native window over the same SQLite workspace as the Tauri app,
 //! through `vestra-core`. Run `-- --snap out.png [page]` for a headless still.
 
@@ -9,8 +10,9 @@ mod ui;
 use std::time::Instant;
 
 use chrono::NaiveDate;
-use rune::{AppSpec, Cx, El, Icon, TextEdit, Tx, col, text};
-use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SplitView, Toolbar};
+use rune::{
+    AppSpec, Color, Cx, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, spacer, text,
+};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, PaletteSeed, Select, SelectOption};
 
 use i18n::t;
@@ -18,6 +20,8 @@ use store::Store;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
+    Search,
+    Home,
     Today,
     Tasks,
     Scrum,
@@ -25,22 +29,31 @@ pub enum Page {
     Calendar,
     Focus,
     Notes,
+    Canvas,
+    Assistant,
     Files,
     Archive,
+    Templates,
     Settings,
 }
 
-const PAGES: [(Page, &str, &Icon); 10] = [
-    (Page::Today, "Today", &ui::TODAY),
-    (Page::Tasks, "Tasks", &ui::TASKS),
-    (Page::Scrum, "Scrum", &ui::SCRUM),
-    (Page::Projects, "Projects", &ui::PROJECTS),
-    (Page::Calendar, "Calendar", &ui::CALENDAR),
-    (Page::Focus, "Focus", &ui::FOCUS),
-    (Page::Notes, "Notes", &ui::NOTES),
-    (Page::Files, "Files", &ui::FILES),
-    (Page::Archive, "Archive", &ui::ARCHIVE),
-    (Page::Settings, "Settings", &ui::SETTINGS),
+/// The desktop app's sidebar: its order, its labels and its groups ("" has no heading).
+const PAGES: [(Page, &str, &Icon, &str); 15] = [
+    (Page::Search, "Search", &ui::SEARCH, ""),
+    (Page::Home, "Home", &ui::HOME, ""),
+    (Page::Notes, "Notes", &ui::NOTES, ""),
+    (Page::Today, "Today", &ui::TODAY, ""),
+    (Page::Assistant, "AI Assistant", &ui::ASSISTANT, ""),
+    (Page::Projects, "Projects", &ui::PROJECTS, "Work"),
+    (Page::Tasks, "Tasks", &ui::TASKS, "Work"),
+    (Page::Scrum, "Scrum", &ui::SCRUM, "Work"),
+    (Page::Calendar, "Calendar", &ui::CALENDAR, "Work"),
+    (Page::Canvas, "Canvas", &ui::CANVAS, "Work"),
+    (Page::Focus, "Focus", &ui::FOCUS, "Work"),
+    (Page::Files, "Files", &ui::FILES, "Library"),
+    (Page::Archive, "Archive & Trash", &ui::ARCHIVE, "Library"),
+    (Page::Templates, "Templates", &ui::TEMPLATES, "Library"),
+    (Page::Settings, "Settings", &ui::SETTINGS, "System"),
 ];
 
 /// The task being edited in the dialog. Nothing is written until Save.
@@ -61,12 +74,12 @@ pub struct Timer {
 }
 
 pub struct App {
-    sidebar: PaneState,
     pub page: Page,
     pub store: Store,
     /// Key of the select that is open, if any.
     pub open: Option<String>,
     pub new_task: TextEdit,
+    pub query: TextEdit,
     pub project_filter: Option<i64>,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
@@ -85,11 +98,20 @@ pub struct App {
     pub trash_tab: bool,
     /// The row whose permanent delete waits for a second press.
     pub confirm: Option<String>,
+    pub board: pages::Board,
+    /// Id of the design preset mockups are drawn with.
+    pub preset: String,
+    pub chat: pages::Chat,
+    /// This window is the Notch, not the workspace.
+    pub notch: bool,
+    refreshed: Instant,
 }
 
 impl App {
     pub fn edit_task(&mut self, id: i64) {
-        let Some(task) = self.store.task(id) else { return };
+        let Some(task) = self.store.task(id) else {
+            return;
+        };
         self.detail_title = TextEdit::new(task.title.clone());
         self.detail_description = TextEdit::new(task.description.clone());
         self.detail = Some(Detail {
@@ -102,9 +124,16 @@ impl App {
     }
 
     pub fn toggle_done(&mut self, id: i64) {
-        let Some(task) = self.store.task(id) else { return };
-        let next = if task.status == "done" { "todo" } else { "done" };
-        self.store.write(|connection| vestra_core::set_task_status(connection, id, next.into()));
+        let Some(task) = self.store.task(id) else {
+            return;
+        };
+        let next = if task.status == "done" {
+            "todo"
+        } else {
+            "done"
+        };
+        self.store
+            .write(|connection| vestra_core::set_task_status(connection, id, next.into()));
     }
 }
 
@@ -116,22 +145,37 @@ fn init() -> App {
         None => i18n::system_is_indonesian(),
     });
     let wanted = rune::extra_args();
+    // A page is named on the command line by its first word: `canvas`, `archive`, `assistant`.
+    let named = |name: &str| {
+        name.rsplit(' ')
+            .find(|word| *word != "&" && *word != "Trash")
+            .unwrap_or(name)
+            .to_owned()
+    };
     let page = PAGES
         .iter()
-        .find(|(_, name, _)| wanted.iter().any(|arg| arg.eq_ignore_ascii_case(name)))
-        .map_or(Page::Today, |(page, _, _)| *page);
+        .find(|(_, name, _, _)| {
+            wanted
+                .iter()
+                .any(|arg| arg.eq_ignore_ascii_case(&named(name)))
+        })
+        .map_or(Page::Home, |(page, _, _, _)| *page);
     // Notes starts on the most recently edited note.
     let latest = store
         .notes
         .iter()
         .find(|note| note.folder != pages::ARCHIVE_FOLDER)
         .map(|note| (note.id, note.title.clone(), note.body.clone()));
-    App {
-        sidebar: PaneState::new(220.0).range(160.0, 360.0),
+    let preset =
+        vestra_core::design_preset(&store.setting(pages::PRESET_SETTING).unwrap_or_default())
+            .id
+            .to_owned();
+    let mut app = App {
         page,
         store,
         open: None,
         new_task: TextEdit::new(""),
+        query: TextEdit::new(""),
         project_filter: None,
         detail: None,
         detail_title: TextEdit::new(""),
@@ -140,7 +184,12 @@ fn init() -> App {
         new_sprint: TextEdit::new(""),
         new_project: TextEdit::new(""),
         month: ui::today(),
-        timer: Timer { minutes: 25, task: None, running: None, shown: 25 * 60 },
+        timer: Timer {
+            minutes: 25,
+            task: None,
+            running: None,
+            shown: 25 * 60,
+        },
         note: latest.as_ref().map(|note| note.0),
         note_title: TextEdit::new(latest.as_ref().map_or(String::new(), |note| note.1.clone())),
         note_body: TextEdit::new(latest.map_or(String::new(), |note| note.2)),
@@ -148,12 +197,44 @@ fn init() -> App {
         note_reading: wanted.iter().any(|arg| arg == "read"),
         trash_tab: wanted.iter().any(|arg| arg == "trash"),
         confirm: None,
-    }
+        board: pages::Board::default(),
+        preset,
+        chat: pages::Chat::default(),
+        notch: is_notch(),
+        refreshed: Instant::now(),
+    };
+    // Canvas opens on the newest canvas, where the Assistant puts a design.
+    let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
+    pages::show_canvas(&mut app, newest);
+    app
 }
 
-/// Vestra's dark tokens from DESIGN.md: canvas, primary text, neutral accent.
+/// The desktop app's dark tokens (`v2.css`), as it paints them.
 fn kit() -> Kit {
-    Kit::from_palette(PaletteSeed { bg: ui::rgb("#08090b"), fg: ui::rgb("#e8eaee"), accent: ui::rgb("#e8eaee") })
+    let mut k = Kit::from_palette(PaletteSeed {
+        bg: ui::rgb("#08090b"),
+        fg: ui::rgb("#fafafa"),
+        accent: ui::rgb("#e5e5e5"),
+    });
+    let white = |alpha: f32| Color::WHITE.alpha(alpha);
+    k.c.layer_01 = ui::rgb("#111112");
+    k.c.layer_02 = ui::rgb("#171b23");
+    k.c.text_base = ui::rgb("#fafafa");
+    k.c.text_muted = ui::rgb("#a1a1a1");
+    k.c.text_faint = ui::rgb("#8e8e8e");
+    k.c.icon_base = k.c.text_base;
+    k.c.icon_muted = k.c.text_muted;
+    k.c.icon_faint = k.c.text_faint;
+    k.c.border_muted = white(0.10);
+    k.c.border_base = white(0.34);
+    k.c.hover = white(0.05);
+    k.radius.sm = 7.0;
+    k.radius.md = 7.0;
+    k.radius.lg = 12.0;
+    k.ty.ui = TextStyle::new(12.5, 400.0).lh(20.0);
+    k.ty.ui_medium = TextStyle::new(12.5, 600.0).lh(20.0);
+    k.ty.ui_compact = TextStyle::new(12.5, 400.0).lh(16.0);
+    k
 }
 
 /// A select whose open state lives in `App::open` under `key`.
@@ -168,7 +249,13 @@ pub fn select(
     Select::options(key, options)
         .current(current)
         .open(s.open.as_deref() == Some(key))
-        .on_toggle(move |s: &mut App| s.open = if s.open.as_deref() == Some(&owned) { None } else { Some(owned.clone()) })
+        .on_toggle(move |s: &mut App| {
+            s.open = if s.open.as_deref() == Some(&owned) {
+                None
+            } else {
+                Some(owned.clone())
+            }
+        })
         .on_close(|s: &mut App| s.open = None)
         .on_choose(move |s: &mut App, value: &str, _: &mut Tx| {
             s.open = None;
@@ -176,47 +263,159 @@ pub fn select(
         })
 }
 
-fn sidebar(s: &App, k: &Kit) -> El {
-    let open = s.store.tasks.iter().filter(|task| ui::is_open(task)).count();
-    let stat = |value: usize, label: &str| ui::label(format!("{value} {label}"), k);
-    let mut bar = Sidebar::new().label("Vestra");
-    for (page, name, icon) in PAGES {
-        bar = bar.child(
-            SidebarRow::new(name)
-                .icon(icon)
-                .height(32.0)
-                .selected(s.page == page)
-                .on_select(move |s: &mut App, _| {
-                    pages::flush_note(s);
-                    s.page = page;
-                    s.open = None;
-                    s.confirm = None;
-                })
-                .build(k)
-                .key(name),
+/// `lights` leaves room above the workspace name for macOS's window buttons.
+fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
+    let row_for = |page: Page, name: &'static str, glyph: &'static Icon| {
+        let on = s.page == page;
+        let ink = if on { k.c.text_base } else { k.c.text_muted };
+        let mut item = row()
+            .key(name)
+            .w_full()
+            .h(27.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(7.0)
+            .hover_fill(k.c.hover)
+            .role("button")
+            .press_on_return()
+            .label(t(name))
+            .focusable(true)
+            .child(icon(glyph, 15.0).color(ink))
+            .child(
+                text(t(name))
+                    .font(TextStyle::new(12.5, 550.0).lh(16.0))
+                    .color(ink),
+            )
+            .on_press(move |s: &mut App| {
+                pages::flush_note(s);
+                s.page = page;
+                s.open = None;
+                s.confirm = None;
+            });
+        if on {
+            item = item.fill(k.c.layer_02);
+        }
+        item
+    };
+    let mark = row()
+        .size(22.0, 22.0)
+        .center()
+        .radius(6.0)
+        .fill(ui::rgb("#e5e5e5"))
+        .child(
+            text("V")
+                .font(ui::display(12.0, 800.0))
+                .color(ui::rgb("#171717")),
         );
+    let mut nav = col()
+        .key("nav")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(1.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(
+            row().px(6.0).py(5.0).gap(8.0).center_y().child(mark).child(
+                text("Vestra")
+                    .font(ui::display(13.0, 800.0))
+                    .color(k.c.text_base),
+            ),
+        );
+    let mut group = "";
+    for (page, name, glyph, heading) in PAGES.iter().filter(|entry| entry.3 != "System") {
+        if *heading != group {
+            group = heading;
+            nav = nav.child(
+                row()
+                    .px(8.0)
+                    .pt(12.0)
+                    .pb(4.0)
+                    .child(ui::eyebrow(t(heading), k)),
+            );
+        }
+        nav = nav.child(row_for(*page, name, glyph));
     }
-    bar.footer(
-        col()
-            .px(12.0)
-            .py(8.0)
-            .gap(2.0)
-            .child(stat(open, t("open")))
-            .child(stat(s.store.notes.len(), t("notes")))
-            .child(stat(s.store.projects.len(), t("projects"))),
-    )
-    .build(k)
+    let saved = if s.store.error.is_some() {
+        (k.c.danger.fg, t("Not saved"))
+    } else {
+        (k.c.success.fg, t("Local"))
+    };
+    let foot = col()
+        .w_full()
+        .pt(8.0)
+        .gap(2.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+        .child(row_for(Page::Settings, "Settings", &ui::SETTINGS))
+        .child(
+            row()
+                .px(8.0)
+                .py(4.0)
+                .gap(7.0)
+                .center_y()
+                .child(el().size(6.0, 6.0).radius(3.0).fill(saved.0))
+                .child(
+                    text(saved.1)
+                        .font(TextStyle::new(11.0, 400.0))
+                        .color(k.c.text_faint),
+                ),
+        );
+    col()
+        .w(232.0)
+        .h_full()
+        .px(8.0)
+        .pb(10.0)
+        .pt(if lights { 38.0 } else { 10.0 })
+        .fill(ui::rgb("#0c0e11"))
+        .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
+        .child(nav)
+        .child(foot)
 }
 
-fn view(s: &App, cx: &mut Cx<App>) -> El {
+fn view(s: &App, _: &mut Cx<App>) -> El {
     let k = kit();
+    if s.notch {
+        return pages::notch(s, &k);
+    }
     let mut layer = Vec::new();
-    let title = PAGES.iter().find(|(page, _, _)| *page == s.page).map_or("Vestra", |(_, name, _)| *name);
-    let mut body = col().key("page").w_full().padding(24.0).gap(20.0);
+    let (title, group) = PAGES
+        .iter()
+        .find(|entry| entry.0 == s.page)
+        .map_or(("Vestra", ""), |entry| (entry.1, entry.3));
+    let mut body = col().key("page").w_full().px(28.0).py(22.0).gap(18.0);
     if let Some(error) = &s.store.error {
-        body = body.child(text(error.clone()).font(k.ty.ui).color(k.c.danger.fg).wrap());
+        body = body.child(
+            text(error.clone())
+                .font(k.ty.ui)
+                .color(k.c.danger.fg)
+                .wrap(),
+        );
+    }
+    if !matches!(
+        s.page,
+        Page::Home | Page::Notes | Page::Canvas | Page::Assistant
+    ) {
+        let mut head = row().gap(10.0).child(
+            text(t(title))
+                .font(ui::display(20.0, 800.0))
+                .color(k.c.text_base),
+        );
+        if s.page == Page::Tasks {
+            let count = format!(
+                "{} {} · {} {}",
+                s.store.tasks.len(),
+                t("tasks"),
+                s.store.projects.len(),
+                t("projects")
+            );
+            head = head.child(text(count).font(k.ty.ui).color(k.c.text_muted));
+        }
+        body = body.child(head.center_y());
     }
     body = match s.page {
+        Page::Search => pages::search(s, &k, body),
+        Page::Templates => pages::templates(&k, body),
+        Page::Home => pages::home(s, &k, body),
         Page::Today => pages::today(s, &k, body),
         Page::Tasks => pages::tasks(s, &k, &mut layer, body),
         Page::Scrum => pages::scrum(s, &k, &mut layer, body),
@@ -224,13 +423,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Calendar => pages::calendar(s, &k, body),
         Page::Focus => pages::focus(s, &k, &mut layer, body),
         Page::Notes => pages::notes(s, &k, body),
+        Page::Canvas => pages::canvas(s, &k, &mut layer, body),
+        Page::Assistant => pages::assistant(s, &k, &mut layer, body),
         Page::Files => pages::files(s, &k, body),
         Page::Archive => pages::archive(s, &k, body),
         Page::Settings => pages::settings(s, &k, body),
     };
     pages::detail_dialog(s, &k, &mut layer);
     let reload = Button::new(t("Reload"))
-        .variant(ButtonVariant::Ghost)
+        .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Regular)
         .on_press(|s: &mut App| {
             pages::flush_note(s);
@@ -254,16 +455,83 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         })
         .build(&k)
         .key("reload");
-    let shell = SplitView::new(body.scroll(rune::ScrollSpec::default()).h_full().min_h(0.0))
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, &k))
-        .toolbar(Toolbar::new().title(title).trailing(reload))
-        .titlebar_inset(cx.titlebar_inset())
-        .build(&k);
+    // The top bar's crumbs: the group, then the page.
+    let crumb = |words: &str, ink: Color| {
+        text(words.to_owned())
+            .font(TextStyle::new(12.5, 550.0).lh(16.0))
+            .color(ink)
+    };
+    let mut crumbs = row().gap(6.0).center_y();
+    if !group.is_empty() && group != "System" {
+        crumbs = crumbs
+            .child(crumb(t(group), k.c.text_muted))
+            .child(crumb("›", k.c.text_faint));
+    }
+    let top = row()
+        .w_full()
+        .h(44.0)
+        .px(16.0)
+        .gap(8.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
+        .child(crumbs.child(crumb(t(title), k.c.text_base)))
+        .child(spacer())
+        .child(
+            row()
+                .key("top-search")
+                .w(220.0)
+                .h(28.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .radius(7.0)
+                .border(1.0, k.c.border_muted)
+                .hover_fill(k.c.hover)
+                .role("button")
+                .press_on_return()
+                .label(t("Search"))
+                .focusable(true)
+                .child(rune::icon(&ui::SEARCH, 13.0).color(k.c.text_muted))
+                .child(
+                    text(t("Search notes and tasks"))
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted),
+                )
+                .on_press(|s: &mut App| s.page = Page::Search),
+        )
+        .child(reload)
+        .child(
+            Button::new(t("New"))
+                .variant(ButtonVariant::Submit)
+                .control_size(ControlSize::Regular)
+                .on_press(|s: &mut App| pages::new_note(s, "Untitled", "", "", ""))
+                .build(&k)
+                .key("top-new"),
+        );
+    let main = col().grow(1.0).min_w(0.0).h_full().child(top).child(
+        body.scroll(rune::ScrollSpec::default())
+            .grow(1.0)
+            .min_h(0.0),
+    );
+    let shell = row()
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .child(sidebar(s, &k, cfg!(target_os = "macos")))
+        .child(main);
     rune_kit::root(shell, layer)
 }
 
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    let mut changed = pages::poll_chat(s, tx);
+    if s.notch {
+        if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
+            s.refreshed = Instant::now();
+            s.store.reload();
+            changed = true;
+        }
+        tx.wake_after(pages::NOTCH_REFRESH);
+    }
     if let Some(edited) = s.note_dirty {
         if edited.elapsed() >= pages::NOTE_SAVE_DELAY {
             pages::flush_note(s);
@@ -272,7 +540,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             tx.wake_after(pages::NOTE_SAVE_DELAY);
         }
     }
-    let Some((started, started_at)) = s.timer.running else { return changed };
+    let Some((started, started_at)) = s.timer.running else {
+        return changed;
+    };
     let elapsed = started.elapsed().as_secs() as i64;
     let left = (s.timer.minutes * 60 - elapsed).max(0);
     if left == 0 {
@@ -289,9 +559,40 @@ fn save_on_exit(s: &mut App, _: &mut Tx) {
     pages::flush_note(s);
 }
 
+/// The desktop app's faces: DM Sans for text, Manrope for headings (both OFL, see `assets/`).
+const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/DMSans.ttf"),
+    include_bytes!("../assets/Manrope.ttf"),
+];
+
+fn is_notch() -> bool {
+    std::env::args().skip(1).any(|arg| arg == "notch")
+}
+
 fn main() {
-    rune::App::new(AppSpec { poll: Some(poll), ..AppSpec::new("Vestra", (1180.0, 760.0), init, view) })
-        .on_close(save_on_exit)
-        .on_quit(save_on_exit)
+    if is_notch() {
+        let options = rune::WindowOptions {
+            borderless: true,
+            always_on_top: true,
+            resizable: false,
+            ..rune::WindowOptions::default()
+        };
+        return rune::App::new(AppSpec {
+            poll: Some(poll),
+            fonts: FONTS,
+            families: ("DM Sans", "ui-monospace"),
+            ..AppSpec::new("Vestra Notch", pages::NOTCH_SIZE, init, view)
+        })
+        .window_options(options)
         .run();
+    }
+    rune::App::new(AppSpec {
+        poll: Some(poll),
+        fonts: FONTS,
+        families: ("DM Sans", "ui-monospace"),
+        ..AppSpec::new("Vestra", (1180.0, 760.0), init, view)
+    })
+    .on_close(save_on_exit)
+    .on_quit(save_on_exit)
+    .run();
 }
