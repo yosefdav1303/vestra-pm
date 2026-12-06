@@ -59,6 +59,7 @@ pub fn open_note(s: &mut App, id: i64) {
     s.note_title = TextEdit::new(note.title.clone());
     s.note_body = TextEdit::new(note.body.clone());
     s.note = Some(id);
+    (s.nv.block, s.nv.titling) = (None, false);
 }
 
 pub(super) fn close_note(s: &mut App) {
