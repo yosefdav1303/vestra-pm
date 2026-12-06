@@ -39,6 +39,7 @@ pub struct Chat {
     pub reasoning: String,
     /// Workspace changes proposed in the open conversation.
     pub acts: Vec<super::assistant_act::Act>,
+    pub plan: super::assistant_plan::Plan,
     /// The notes and tasks sent with the latest question.
     pub used: Vec<super::assistant_ctx::Source>,
     /// Facts kept for the Assistant, and the one being typed.
@@ -70,6 +71,7 @@ impl Default for Chat {
             reasoning: "off".to_owned(),
             acts: Vec::new(),
             used: Vec::new(),
+            plan: Default::default(),
             memory: Default::default(),
             docs: Vec::new(),
             waiting: None,
@@ -257,7 +259,10 @@ pub(super) fn ask(s: &mut App, design: bool) {
     {
         s.chat.thread.push((true, prompt));
         s.chat.thread.push((false, answer));
+        s.chat.plan = Default::default();
+        s.chat.used.clear();
         if let Some((title, kind)) = act {
+            s.chat.plan = super::assistant_plan::proposing(&kind);
             s.chat.acts.push(super::assistant_act::Act {
                 turn: s.chat.thread.len() - 1,
                 title,
@@ -279,6 +284,8 @@ pub(super) fn ask(s: &mut App, design: bool) {
         }
         Ok(None) => {
             let answer = local_answer(s, &prompt);
+            s.chat.plan = super::assistant_plan::answering(Want::Chat, false);
+            s.chat.plan.finish();
             let docs = std::mem::take(&mut s.chat.docs);
             s.chat
                 .thread
@@ -316,6 +323,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         prompt = task.to_owned();
     }
     let web = (!design && super::assistant_web::wants(&prompt)).then(|| prompt.clone());
+    s.chat.plan = super::assistant_plan::answering(want, web.is_some());
     let known = super::assistant_side::context(&s.chat.memory.facts, s.chat.memory.project);
     if !design && !known.is_empty() {
         system = format!("{system}\n\n{known}");
@@ -426,6 +434,9 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
         Err(TryRecvError::Disconnected) => Err("The request stopped before it answered".to_owned()),
     };
     s.chat.waiting = None;
+    if reply.is_ok() {
+        s.chat.plan.finish();
+    }
     let reply = reply.map(|(text, tokens)| {
         if let Some(id) = s.chat.counted.take() {
             super::settings_usage::count(s, id, tokens);

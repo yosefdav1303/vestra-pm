@@ -21,6 +21,9 @@ mod assistant_make_tests;
 mod assistant_more;
 #[cfg(test)]
 mod assistant_more_tests;
+mod assistant_plan;
+#[cfg(test)]
+mod assistant_plan_tests;
 mod assistant_side;
 #[cfg(test)]
 mod assistant_side_tests;

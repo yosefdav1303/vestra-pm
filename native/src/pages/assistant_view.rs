@@ -472,7 +472,7 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .min_h(0.0)
                 .px(20.0)
                 .items_center()
-                .scroll(rune::ScrollSpec::default())
+                .scroll(rune::ScrollSpec::stick_bottom())
                 .child(thread(s, k)),
         )
     };

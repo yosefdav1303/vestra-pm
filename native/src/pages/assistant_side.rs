@@ -153,15 +153,18 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .px(16.0)
         .py(16.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
-        .scroll(rune::ScrollSpec::default())
-        .child(ui::eyebrow(
-            &format!(
-                "{} {}",
-                t("Answer sources ·"),
-                found.len() + s.chat.used.len()
-            ),
-            k,
-        ));
+        .scroll(rune::ScrollSpec::default());
+    if !s.chat.plan.steps.is_empty() {
+        body = body.child(super::assistant_plan::view(&s.chat.plan, k));
+    }
+    body = body.child(ui::eyebrow(
+        &format!(
+            "{} {}",
+            t("Answer sources ·"),
+            found.len() + s.chat.used.len()
+        ),
+        k,
+    ));
     if found.is_empty() && s.chat.used.is_empty() {
         body = body.child(
             el().pt(10.0)

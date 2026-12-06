@@ -37,6 +37,7 @@ fn open(s: &mut App, id: i64) {
         (s.chat.thread, s.chat.acts) = (chat.turns.clone(), chat.acts.clone());
         s.chat.current = Some(id);
         s.chat.used.clear();
+        s.chat.plan = Default::default();
         (s.chat.error, s.chat.said) = (None, None);
     }
 }

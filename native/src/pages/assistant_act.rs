@@ -343,6 +343,7 @@ fn accept(s: &mut App, at: usize) {
     match done {
         Ok(state) => {
             s.chat.acts[at].state = state;
+            s.chat.plan = super::assistant_plan::applied(&act.kind);
             (s.chat.said, s.chat.error) = (Some(t("Workspace change applied").to_owned()), None);
             super::assistant::save_chats(s);
         }
