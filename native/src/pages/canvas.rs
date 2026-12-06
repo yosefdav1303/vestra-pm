@@ -19,8 +19,8 @@ pub struct Board {
     pan_from: (f32, f32),
     pub zoom: f32,
     pub pick: Option<i64>,
-    /// The item being dragged and how far, in canvas units.
-    grab: Option<(i64, f64, f64)>,
+    /// The items being dragged and how far, in canvas units.
+    grab: Option<(Vec<i64>, f64, f64)>,
     pub name: TextEdit,
     pub words: TextEdit,
 }
@@ -79,10 +79,20 @@ fn segment(from: (f32, f32), to: (f32, f32), thick: f32, color: Color) -> El {
         .fill(color)
 }
 
-fn place(s: &mut App, id: i64, x: f64, y: f64) {
-    let Some(item) = s.store.canvas_items.iter().find(|item| item.id == id) else { return };
-    let placement = CanvasPlacement { x, y, w: item.w, h: item.h, text: item.text.clone(), color: item.color.clone() };
-    s.store.write(|connection| vestra_core::update_canvas_item(connection, id, placement));
+/// The item and, for a frame or an artboard, everything whose center sits inside it.
+fn carried(s: &App, id: i64) -> Vec<i64> {
+    let items = &s.store.canvas_items;
+    let Some(item) = items.iter().find(|item| item.id == id) else { return Vec::new() };
+    let holds = item.kind == "frame" || parse_canvas_ui(&item.text).is_some_and(|element| item.kind == "component" && is_ui_shell(&element.kind));
+    let inside = |other: &&CanvasItem| {
+        let (x, y) = (other.x + other.w / 2.0, other.y + height(other) / 2.0);
+        other.id != id && other.kind != "connector" && x >= item.x && x <= item.x + item.w && y >= item.y && y <= item.y + height(item)
+    };
+    let mut ids = vec![id];
+    if holds {
+        ids.extend(items.iter().filter(inside).map(|other| other.id));
+    }
+    ids
 }
 
 fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
@@ -90,19 +100,26 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
     let moved = (f64::from(drag.dx) / zoom, f64::from(drag.dy) / zoom);
     match drag.phase {
         Phase::Down => {
-            let plain = s.store.canvas_items.iter().find(|item| item.id == id).filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text" | "task"));
+            let plain = s.store.canvas_items.iter().find(|item| item.id == id).filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text"));
             s.board.words = TextEdit::new(plain.map_or(String::new(), |item| item.text.clone()));
             s.board.pick = Some(id);
         }
         Phase::Move => {
-            s.board.grab = Some((id, moved.0, moved.1));
+            s.board.grab = Some((carried(s, id), moved.0, moved.1));
             tx.instant();
         }
         Phase::Up => {
             s.board.grab = None;
-            let origin = s.store.canvas_items.iter().find(|item| item.id == id).map(|item| (item.x, item.y));
-            if let Some((x, y)) = origin.filter(|_| !drag.cancelled() && moved != (0.0, 0.0)) {
-                place(s, id, (x + moved.0).round(), (y + moved.1).round());
+            if !drag.cancelled() && moved != (0.0, 0.0) {
+                let ids = carried(s, id);
+                let moves: Vec<(i64, f64, f64)> = s
+                    .store
+                    .canvas_items
+                    .iter()
+                    .filter(|item| ids.contains(&item.id))
+                    .map(|item| (item.id, (item.x + moved.0).round(), (item.y + moved.1).round()))
+                    .collect();
+                s.store.write(|connection| vestra_core::move_canvas_items(connection, &moves));
             }
         }
     }
@@ -160,7 +177,11 @@ fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
     };
     let view = match item.kind.as_str() {
         "sticky" => col().size(w, h).padding(10.0 * z).radius(6.0 * z).fill(ink(&item.color)).child(words(13.0, 500.0, rgb("#1c1917"))),
-        "task" => ui::card(k).size(w, h).padding(10.0 * z).child(words(13.0, 500.0, k.c.text_base)),
+        // A task card stores the task's id.
+        "task" => {
+            let title = item.text.trim().parse().ok().and_then(|id| s.store.task(id)).map_or(item.text.clone(), |task| task.title.clone());
+            ui::card(k).size(w, h).padding(10.0 * z).child(text(title).font(TextStyle::new(13.0 * z, 500.0).lh(18.2 * z)).color(k.c.text_base).wrap())
+        }
         "frame" => col()
             .size(w, h)
             .padding(10.0 * z)
@@ -191,7 +212,7 @@ fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
 fn board(s: &App, k: &Kit) -> El {
     let z = s.board.zoom;
     let at = |item: &CanvasItem| {
-        let (dx, dy) = s.board.grab.filter(|grab| grab.0 == item.id).map_or((0.0, 0.0), |grab| (grab.1, grab.2));
+        let (dx, dy) = s.board.grab.as_ref().filter(|grab| grab.0.contains(&item.id)).map_or((0.0, 0.0), |grab| (grab.1, grab.2));
         (s.board.pan.0 + (item.x + dx) as f32 * z, s.board.pan.1 + (item.y + dy) as f32 * z)
     };
     let mut surface = el()
@@ -245,7 +266,8 @@ pub fn canvas(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
             s.board.zoom = ZOOMS[(index + by).clamp(0, ZOOMS.len() as isize - 1) as usize];
         }
     };
-    let pick = s.board.pick;
+    // A selection only counts while its item is on the canvas being shown.
+    let pick = s.board.pick.filter(|id| s.store.canvas_items.iter().any(|item| item.id == *id));
     let mut tools = row()
         .w_full()
         .gap(8.0)
@@ -280,7 +302,7 @@ pub fn canvas(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
     }
     let editable = pick
         .and_then(|id| s.store.canvas_items.iter().find(|item| item.id == id))
-        .is_some_and(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text" | "task"));
+        .is_some_and(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text"));
     let second = if editable {
         row().w_full().gap(8.0).center_y().child(row().grow(1.0).child(
             TextInput::new(&s.board.words)

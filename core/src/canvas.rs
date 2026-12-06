@@ -111,6 +111,18 @@ pub fn update_canvas_item(connection: &Connection, item_id: i64, placement: Canv
     canvas_item(connection, item_id)
 }
 
+/// Moves items to new positions and touches nothing else about them, so a text or
+/// size change made elsewhere since they were read is kept. All or none move.
+pub fn move_canvas_items(connection: &Connection, moves: &[(i64, f64, f64)]) -> Result<(), String> {
+    let transaction = connection.unchecked_transaction().map_err(|error| error.to_string())?;
+    for (id, x, y) in moves {
+        transaction
+            .execute("UPDATE canvas_items SET x = ?1, y = ?2, updated_at = ?3 WHERE id = ?4", params![x, y, now_unix(), id])
+            .map_err(|error| error.to_string())?;
+    }
+    transaction.commit().map_err(|error| error.to_string())
+}
+
 pub fn delete_canvas_item(connection: &Connection, item_id: i64) -> Result<(), String> {
     let changed = connection
         .execute("DELETE FROM canvas_items WHERE id = ?1", params![item_id])
