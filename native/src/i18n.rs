@@ -759,6 +759,17 @@ pub fn t(source: &str) -> &str {
         "No sessions yet" => "Belum ada sesi",
         "Length" => "Durasi",
         "Language" => "Bahasa",
+        "Welcome to Vestra" => "Selamat datang di Vestra",
+        "Three quick choices. You can change them later in Settings." => {
+            "Tiga pilihan singkat. Bisa diubah nanti di Settings."
+        }
+        "What should we call you?" => "Siapa nama panggilanmu?",
+        "Your name" => "Nama kamu",
+        "Start using Vestra" => "Mulai pakai Vestra",
+        "Everything stays on this computer. No account needed." => {
+            "Semua data tersimpan di komputer ini. Tidak perlu akun."
+        }
+        "Theme" => "Tema",
         "Workspace" => "Workspace",
         "Workspace folder" => "Folder workspace",
         "Change the folder in the Vestra desktop app. This window follows it." => {

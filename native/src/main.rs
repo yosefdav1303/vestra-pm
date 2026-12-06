@@ -82,6 +82,8 @@ pub struct App {
     pub open: Option<String>,
     /// The sidebar folded to a rail of icons.
     pub slim: bool,
+    /// The name being typed on the welcome card.
+    pub welcome: TextEdit,
     pub new_task: TextEdit,
     pub query: TextEdit,
     pub project_filter: Option<i64>,
@@ -206,6 +208,7 @@ fn workspace(notch: bool) -> App {
         project_filter: None,
         tasks: pages::TaskView::default(),
         slim: false,
+        welcome: TextEdit::new(""),
         scrum: pages::ScrumView::default(),
         projects: pages::ProjectsView::default(),
         cal: pages::CalendarView::default(),
@@ -420,7 +423,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             if page == Page::Notes {
                 (s.note, s.nv.block) = (None, None);
             }
-            if page == Page::Projects {
+            if s.projects.open.is_some() {
                 pages::close_project(s);
             }
             s.page = page;
@@ -620,6 +623,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.notch {
         cx.zoom(s.island.shell.prefs.zoom);
         return pages::notch(s, &k);
+    }
+    if pages::welcome_due(s) {
+        let controls = OWN_CONTROLS.then(|| window_controls(&k, cx.is_maximized()));
+        return pages::onboarding(s, &k, controls);
     }
     let mut layer = Vec::new();
     let (title, group) = PAGES

@@ -66,6 +66,7 @@ mod notes_table_tests;
 mod notes_tools;
 #[cfg(test)]
 mod notes_tools_tests;
+mod onboarding;
 mod palette;
 mod parts;
 mod project_page;
@@ -115,6 +116,7 @@ pub use library::new_note;
 pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, wanted_size as notch_size};
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
 pub use notes_page::{NotesView, notes, notes_actions};
+pub use onboarding::{due as welcome_due, onboarding};
 pub use palette::{PaletteView, open_palette, palette};
 pub use project_page::close_project;
 pub use projects::{ProjectsView, projects};
