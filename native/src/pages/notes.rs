@@ -43,13 +43,21 @@ pub fn flush_note(s: &mut App) {
     if title.is_none() && body.is_none() {
         return;
     }
-    let id = note.id;
+    let (id, edited_title, edited_body) = (note.id, title.is_some(), body.is_some());
     let saved = s.store.write(|connection| {
         let now = vestra_core::get_note(connection, id)?;
         vestra_core::update_note(connection, id, title.unwrap_or(now.title), now.folder, now.tags, body.unwrap_or(now.body))
     });
-    if saved.is_none() {
+    let Some(saved) = saved else {
         s.note_dirty = Some(Instant::now());
+        return;
+    };
+    // A field left alone here follows the database, so it is not taken for an edit next time.
+    if !edited_title && s.note_title.text != saved.title {
+        s.note_title = TextEdit::new(saved.title);
+    }
+    if !edited_body && s.note_body.text != saved.body {
+        s.note_body = TextEdit::new(saved.body);
     }
 }
 
@@ -79,24 +87,41 @@ pub fn with_block(body: &str, snippet: &str) -> String {
 /// The body as standard Markdown for the reading view, with the source offset of each line.
 /// `blocks.ts` stores code one line per block (```` ``` text ````), so a run of those lines
 /// becomes one fenced block, and a divider right under text gets a blank line so it is not
-/// read as a heading underline.
+/// read as a heading underline. A standard fenced block, as an imported note has, is kept.
 pub fn readable(body: &str) -> (String, Vec<(usize, usize)>) {
-    let code = |line: &str| line == "```" || line.starts_with("``` ");
-    let (mut out, mut lines, mut fenced, mut at, mut above) = (String::new(), Vec::new(), false, 0, "");
-    for line in body.split('\n') {
-        let is_code = code(line);
+    let source: Vec<&str> = body.split('\n').collect();
+    let block_line = |line: &str| line == "```" || line.starts_with("``` ");
+    // A fence opens a standard block when it names a language, or when plain lines follow it
+    // up to a closing fence; a bare fence next to block lines is an empty line of code.
+    let opens = |index: usize| {
+        let line = source[index];
+        let tagged = line.len() > 3 && line.starts_with("```") && !block_line(line);
+        let bare = line == "```"
+            && (index == 0 || !block_line(source[index - 1]))
+            && source.get(index + 1).is_some_and(|next| !block_line(next))
+            && source[index + 1..].contains(&"```");
+        tagged || bare
+    };
+    let (mut out, mut lines, mut at) = (String::new(), Vec::new(), 0);
+    let (mut fenced, mut standard) = (false, false);
+    for (index, line) in source.iter().copied().enumerate() {
+        let is_code = !standard && block_line(line) && !opens(index);
         if is_code != fenced {
             out.push_str("```\n");
             fenced = is_code;
-        } else if line == "---" && !above.trim().is_empty() {
+        } else if !standard && line == "---" && index > 0 && !source[index - 1].trim().is_empty() {
             out.push('\n');
+        }
+        if standard {
+            standard = line != "```";
+        } else if !is_code {
+            standard = opens(index);
         }
         let kept = if is_code { line.get(4..).unwrap_or("") } else { line };
         lines.push((out.len(), at + line.len() - kept.len()));
         out.push_str(kept);
         out.push('\n');
         at += line.len() + 1;
-        above = line;
     }
     if fenced {
         out.push_str("```\n");
@@ -285,5 +310,7 @@ mod tests {
         let mark = shown.find("[ ]").unwrap();
         assert_eq!(source_offset(&lines, mark), body.find("[ ]"));
         assert_eq!(readable("``` x").0, "```\nx\n```\n");
+        let standard = "```\n# not a heading\n```\n```rust\nfn main() {}\n```\n- [ ] task\n";
+        assert_eq!(readable(standard.trim_end()).0, standard);
     }
 }
