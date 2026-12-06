@@ -83,6 +83,7 @@ pub struct App {
     pub query: TextEdit,
     pub project_filter: Option<i64>,
     pub tasks: pages::TaskView,
+    pub scrum: pages::ScrumView,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
@@ -186,6 +187,7 @@ fn workspace(notch: bool) -> App {
         query: TextEdit::new(""),
         project_filter: None,
         tasks: pages::TaskView::default(),
+        scrum: pages::ScrumView::default(),
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
@@ -299,7 +301,9 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
             ),
     );
     let roots = s.store.notes.iter().filter(|note| {
-        note.parent_id.is_none() && note.deleted_at.is_none() && note.folder != pages::ARCHIVE_FOLDER
+        note.parent_id.is_none()
+            && note.deleted_at.is_none()
+            && note.folder != pages::ARCHIVE_FOLDER
     });
     for note in roots.take(LIMIT) {
         let (id, on) = (note.id, s.page == Page::Notes && s.note == Some(note.id));
@@ -477,7 +481,11 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .as_ref()
             .and_then(|root| std::fs::metadata(root.join(".vestra").join("workspace.db")).ok())
             .and_then(|meta| meta.modified().ok())
-            .map(|time| chrono::DateTime::<chrono::Local>::from(time).format("%H:%M").to_string());
+            .map(|time| {
+                chrono::DateTime::<chrono::Local>::from(time)
+                    .format("%H:%M")
+                    .to_string()
+            });
         let words = match at {
             Some(at) => format!("{} {at}", t("Local · saved")),
             None => t("Local").to_owned(),
@@ -536,7 +544,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     if !matches!(
         s.page,
-        Page::Today | Page::Tasks | Page::Home | Page::Notes | Page::Canvas | Page::Assistant
+        Page::Today
+            | Page::Tasks
+            | Page::Scrum
+            | Page::Home
+            | Page::Notes
+            | Page::Canvas
+            | Page::Assistant
     ) {
         let mut head = row().gap(10.0).child(
             text(t(title))
@@ -553,9 +567,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             );
             head = head.child(text(count).font(k.ty.ui).color(k.c.text_muted));
         }
-        if s.page == Page::Scrum {
-            body = body.child(row().child(pages::work_tabs(s, &k)));
-        }
         body = body.child(head.center_y());
     }
     body = match s.page {
@@ -564,7 +575,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Home => pages::home(s, &k, body),
         Page::Today => body,
         Page::Tasks => body,
-        Page::Scrum => pages::scrum(s, &k, &mut layer, body),
+        Page::Scrum => body,
         Page::Projects => pages::projects(s, &k, &mut layer, body),
         Page::Calendar => pages::calendar(s, &k, body),
         Page::Focus => pages::focus(s, &k, &mut layer, body),
@@ -593,9 +604,19 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             crumbs = crumbs
                 .child(crumb("Tasks", k.c.text_muted))
                 .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
-            if s.page == Page::Tasks { "List" } else { title }
+            if s.page == Page::Scrum {
+                let (project, _) = pages::scrum_crumbs(s);
+                crumbs = crumbs
+                    .child(crumb(&project, k.c.text_muted))
+                    .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
+            }
+            if s.page == Page::Tasks {
+                "List".to_owned()
+            } else {
+                pages::scrum_crumbs(s).1
+            }
         }
-        _ => title,
+        _ => t(title).to_owned(),
     };
     let top = row()
         .w_full()
@@ -605,7 +626,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .center_y()
         .window_drag()
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
-        .child(crumbs.child(crumb(t(title), k.c.text_base)))
+        .child(crumbs.child(crumb(&title, k.c.text_base)))
         .child(spacer())
         .child(
             row()
@@ -688,6 +709,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         pages::today(s, &k)
     } else if s.page == Page::Tasks {
         pages::tasks(s, &k)
+    } else if s.page == Page::Scrum {
+        pages::scrum(s, &k)
     } else {
         body.scroll(rune::ScrollSpec::default())
     };

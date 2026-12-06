@@ -600,8 +600,8 @@ pub fn tasks(s: &App, k: &Kit) -> El {
             ),
         );
     let filter = [t("not done"), t("all"), t("done")][usize::from(view.filter % 3)];
-    let sort = [t("Due date"), t("Priority"), t("Last modified"), t("Title")]
-        [usize::from(view.sort % 4)];
+    let sort =
+        [t("Due date"), t("Priority"), t("Last modified"), t("Title")][usize::from(view.sort % 4)];
     let group = ["Project", "Status", t("none")][usize::from(view.group % 3)];
     let layout = if view.compact {
         (&ui::LIST, t("Compact"))

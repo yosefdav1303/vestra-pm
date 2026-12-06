@@ -37,7 +37,9 @@ fn eyebrow(words: &str, ink: Color) -> El {
 }
 
 fn note(words: impl Into<String>, k: &Kit) -> El {
-    text(words.into()).font(face(11.5, 400.0)).color(k.c.text_faint)
+    text(words.into())
+        .font(face(11.5, 400.0))
+        .color(k.c.text_faint)
 }
 
 fn button(words: String, k: &Kit) -> El {
@@ -49,7 +51,11 @@ fn button(words: String, k: &Kit) -> El {
         .radius(7.0)
         .border(1.0, k.c.text_base.alpha(0.16))
         .hover_fill(k.c.hover)
-        .child(text(words.clone()).font(face(12.0, 650.0)).color(k.c.text_base))
+        .child(
+            text(words.clone())
+                .font(face(12.0, 650.0))
+                .color(k.c.text_base),
+        )
         .role("button")
         .label(words)
         .focusable(true)
@@ -95,9 +101,8 @@ fn move_to(s: &mut App, id: i64, days: i64) {
     let due = ui::noon(ui::today() + Duration::days(days));
     s.store.write(|connection| {
         vestra_core::update_task(
-            connection,
-            id,
-            task.0, task.1, task.2, task.3, task.4, task.5, task.6, task.7, due, task.8, None,
+            connection, id, task.0, task.1, task.2, task.3, task.4, task.5, task.6, task.7, due,
+            task.8, None,
         )
     });
 }
@@ -267,7 +272,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
             .on_press(move |s: &mut App| move_to(s, id, 1))
     };
     line.child(mover.key(format!("today-move-{id}")))
-    .key(format!("today-task-{id}"))
+        .key(format!("today-task-{id}"))
 }
 
 fn main_column(s: &App, k: &Kit) -> El {
@@ -516,7 +521,9 @@ fn schedule(s: &App, k: &Kit) -> El {
         .filter_map(|session| hours_of(session.started_at))
         .fold(now_hours, f32::min);
     let first = (earliest.min(9.0).floor() as i64).clamp(0, 24 - ROWS);
-    let rows = (now_hours.floor() as i64 + 2 - first).max(ROWS).min(24 - first);
+    let rows = (now_hours.floor() as i64 + 2 - first)
+        .max(ROWS)
+        .min(24 - first);
     let top = |hours: f32| (hours - first as f32) * ROW;
     let mut grid = col().w_full();
     for hour in first..first + rows {
@@ -538,7 +545,11 @@ fn schedule(s: &App, k: &Kit) -> El {
         let inner = if height >= 44.0 {
             col().py(6.0).child(name).child(note(sub, k).truncate())
         } else {
-            row().gap(8.0).center_y().child(name).child(note(sub, k).truncate())
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(name)
+                .child(note(sub, k).truncate())
         };
         row()
             .absolute(48.0, top(at) + 2.0)
@@ -556,13 +567,10 @@ fn schedule(s: &App, k: &Kit) -> El {
         let Some(at) = hours_of(session.started_at) else {
             continue;
         };
-        let title = session
-            .task_id
-            .and_then(|id| s.store.task(id))
-            .map_or_else(
-                || t("Focus session without a task").to_owned(),
-                |task| task.title.clone(),
-            );
+        let title = session.task_id.and_then(|id| s.store.task(id)).map_or_else(
+            || t("Focus session without a task").to_owned(),
+            |task| task.title.clone(),
+        );
         let sub = format!(
             "{} – {} · {}",
             hhmm(session.started_at),
@@ -700,7 +708,11 @@ fn side_column(s: &App, k: &Kit) -> El {
         list = list.child(note(t("No reminders for today."), k));
     }
     let mut first_later = true;
-    for (index, (id, words, at)) in shown.into_iter().chain(later.into_iter().take(8)).enumerate() {
+    for (index, (id, words, at)) in shown
+        .into_iter()
+        .chain(later.into_iter().take(8))
+        .enumerate()
+    {
         let upcoming = at.is_some_and(|at| at >= end);
         if upcoming && first_later {
             first_later = false;
