@@ -97,7 +97,7 @@ pub fn calendar(s: &App, k: &Kit, body: El) -> El {
     body.child(head).child(grid)
 }
 
-fn clock(seconds: i64) -> String {
+pub(super) fn clock(seconds: i64) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
@@ -150,7 +150,8 @@ pub fn focus(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
             select(s, "focus-task", tasks, Some(picked.as_deref().unwrap_or("")), |s, value| s.timer.task = value.parse().ok())
                 .build(k, layer),
         )
-        .child(toggle.build(k));
+        .child(toggle.build(k))
+        .child(Button::new(t("Open Notch")).variant(ButtonVariant::Outline).on_press(super::open_notch).build(k).key("open-notch"));
     let timer = ui::card(k)
         .w_full()
         .padding(24.0)

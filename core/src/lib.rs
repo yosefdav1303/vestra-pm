@@ -38,7 +38,7 @@ pub struct Project {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Task {
     pub id: i64,
     pub title: String,

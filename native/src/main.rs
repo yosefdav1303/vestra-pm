@@ -26,12 +26,13 @@ pub enum Page {
     Focus,
     Notes,
     Canvas,
+    Assistant,
     Files,
     Archive,
     Settings,
 }
 
-const PAGES: [(Page, &str, &Icon); 11] = [
+const PAGES: [(Page, &str, &Icon); 12] = [
     (Page::Today, "Today", &ui::TODAY),
     (Page::Tasks, "Tasks", &ui::TASKS),
     (Page::Scrum, "Scrum", &ui::SCRUM),
@@ -40,6 +41,7 @@ const PAGES: [(Page, &str, &Icon); 11] = [
     (Page::Focus, "Focus", &ui::FOCUS),
     (Page::Notes, "Notes", &ui::NOTES),
     (Page::Canvas, "Canvas", &ui::CANVAS),
+    (Page::Assistant, "Assistant", &ui::ASSISTANT),
     (Page::Files, "Files", &ui::FILES),
     (Page::Archive, "Archive", &ui::ARCHIVE),
     (Page::Settings, "Settings", &ui::SETTINGS),
@@ -90,6 +92,10 @@ pub struct App {
     pub board: pages::Board,
     /// Id of the design preset mockups are drawn with.
     pub preset: String,
+    pub chat: pages::Chat,
+    /// This window is the Notch, not the workspace.
+    pub notch: bool,
+    refreshed: Instant,
 }
 
 impl App {
@@ -156,6 +162,9 @@ fn init() -> App {
         confirm: None,
         board: pages::Board::default(),
         preset,
+        chat: pages::Chat::default(),
+        notch: is_notch(),
+        refreshed: Instant::now(),
     };
     // Canvas opens on the newest canvas, where the Assistant puts a design.
     let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
@@ -222,6 +231,9 @@ fn sidebar(s: &App, k: &Kit) -> El {
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = kit();
+    if s.notch {
+        return pages::notch(s, &k);
+    }
     let mut layer = Vec::new();
     let title = PAGES.iter().find(|(page, _, _)| *page == s.page).map_or("Vestra", |(_, name, _)| *name);
     let mut body = col().key("page").w_full().padding(24.0).gap(20.0);
@@ -237,6 +249,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Focus => pages::focus(s, &k, &mut layer, body),
         Page::Notes => pages::notes(s, &k, body),
         Page::Canvas => pages::canvas(s, &k, &mut layer, body),
+        Page::Assistant => pages::assistant(s, &k, &mut layer, body),
         Page::Files => pages::files(s, &k, body),
         Page::Archive => pages::archive(s, &k, body),
         Page::Settings => pages::settings(s, &k, body),
@@ -276,7 +289,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    let mut changed = pages::poll_chat(s, tx);
+    if s.notch {
+        if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
+            s.refreshed = Instant::now();
+            s.store.reload();
+            changed = true;
+        }
+        tx.wake_after(pages::NOTCH_REFRESH);
+    }
     if let Some(edited) = s.note_dirty {
         if edited.elapsed() >= pages::NOTE_SAVE_DELAY {
             pages::flush_note(s);
@@ -302,7 +323,17 @@ fn save_on_exit(s: &mut App, _: &mut Tx) {
     pages::flush_note(s);
 }
 
+fn is_notch() -> bool {
+    std::env::args().skip(1).any(|arg| arg == "notch")
+}
+
 fn main() {
+    if is_notch() {
+        let options = rune::WindowOptions { borderless: true, always_on_top: true, resizable: false, ..rune::WindowOptions::default() };
+        return rune::App::new(AppSpec { poll: Some(poll), ..AppSpec::new("Vestra Notch", pages::NOTCH_SIZE, init, view) })
+            .window_options(options)
+            .run();
+    }
     rune::App::new(AppSpec { poll: Some(poll), ..AppSpec::new("Vestra", (1180.0, 760.0), init, view) })
         .on_close(save_on_exit)
         .on_quit(save_on_exit)
