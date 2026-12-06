@@ -186,6 +186,79 @@ pub fn ai_custom_delete_key() -> Result<(), String> {
     }
 }
 
+/// Daftar model provider custom, diambil dari backend supaya tidak terkena CORS WebView.
+#[tauri::command]
+pub async fn ai_custom_models(
+    kind: String,
+    url: String,
+    key: Option<String>,
+) -> Result<Vec<String>, String> {
+    let base = reqwest::Url::parse(url.trim()).map_err(|_| "Provider URL is not valid")?;
+    if !matches!(base.scheme(), "http" | "https") {
+        return Err("Provider URL must use HTTP or HTTPS".to_string());
+    }
+    let root = base.as_str().trim_end_matches('/');
+    let path = if kind == "ollama" { "api/tags" } else { "models" };
+    let endpoint = reqwest::Url::parse(&format!("{root}/{path}"))
+        .map_err(|error| error.to_string())?;
+    let has_key = key.as_deref().is_some_and(|value| !value.trim().is_empty());
+    if has_key && base.scheme() == "http" {
+        let loopback = matches!(
+            base.host_str(),
+            Some("localhost" | "127.0.0.1" | "::1")
+        );
+        if !loopback {
+            return Err("API keys require HTTPS or a loopback provider URL".to_string());
+        }
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut request = client.get(endpoint);
+    if let Some(key) = key.filter(|value| !value.trim().is_empty()) {
+        request = match kind.as_str() {
+            "anthropic" => request
+                .header("x-api-key", key.trim())
+                .header("anthropic-version", "2023-06-01"),
+            "google" => request.header("x-goog-api-key", key.trim()),
+            _ => request.bearer_auth(key.trim()),
+        };
+    }
+    let response = request.send().await.map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Ok(Vec::new());
+    }
+    let data: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
+    let rows = if kind == "ollama" {
+        data["models"].as_array()
+    } else {
+        data["data"].as_array().or_else(|| data["models"].as_array())
+    };
+    let mut models = rows
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    if kind == "google" {
+                        let methods = item["supportedGenerationMethods"].as_array()?;
+                        if !methods.iter().any(|method| method.as_str() == Some("generateContent")) {
+                            return None;
+                        }
+                    }
+                    item["id"]
+                        .as_str()
+                        .or_else(|| item["name"].as_str())
+                        .map(|value| value.trim_start_matches("models/").to_string())
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    models.sort();
+    models.dedup();
+    Ok(models)
+}
+
 fn api_text(provider: &str, data: &serde_json::Value) -> String {
     let parts = match provider {
         "claude" => data["content"].as_array(),

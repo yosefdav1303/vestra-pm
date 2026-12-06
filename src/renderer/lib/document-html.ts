@@ -35,8 +35,8 @@ function listItem(block: Block, number: number): string {
 }
 
 const STYLE = `
-  @page { margin: 20mm; }
-  body { font: 11pt/1.55 Calibri, "Segoe UI", Arial, sans-serif; color: #111; margin: 0; }
+  @page { margin: 0; }
+  body { font: 11pt/1.55 Calibri, "Segoe UI", Arial, sans-serif; color: #111; margin: 0; padding: 18mm 16mm; }
   h1 { font-size: 22pt; margin: 0 0 14pt; }
   h2 { font-size: 16pt; margin: 18pt 0 6pt; }
   h3 { font-size: 13pt; margin: 14pt 0 4pt; }

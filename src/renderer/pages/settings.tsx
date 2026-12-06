@@ -51,6 +51,7 @@ import { dateLocale, getLang, plural, setLang, t } from "@/renderer/lib/i18n";
 import {
   aiCustomDeleteKey,
   aiCustomKey,
+  aiCustomModels,
   aiCustomSaveKey,
 } from "@/renderer/lib/ipc/ai";
 import { call, isDesktop } from "@/renderer/lib/ipc/client";
@@ -177,6 +178,17 @@ function Switch({
   );
 }
 
+async function detectProviderModels(
+  settings: ProviderSettings,
+  key: string,
+): Promise<string[]> {
+  return aiCustomModels(settings.kind, settings.url, key || undefined);
+}
+
+function sameProviderEndpoint(first: string, second: string): boolean {
+  return first.replace(/\/+$/, "") === second.replace(/\/+$/, "");
+}
+
 function SetRow({
   title,
   note,
@@ -294,6 +306,8 @@ export function SettingsPage() {
     model: providerPresets.openai.model,
     url: providerPresets.openai.url,
   });
+  const [detectedModels, setDetectedModels] = useState<string[]>([]);
+  const [keyEditedFor, setKeyEditedFor] = useState("");
   const [skillRepo, setSkillRepo] = useState("");
   const [assistantSkills, setAssistantSkills] = useState<Skill[]>(() =>
     readCustomSkills(),
@@ -517,6 +531,25 @@ export function SettingsPage() {
     if (done === 0 && failed === 0)
       toast.error(t("The CSV file does not contain tasks"));
   };
+
+  useEffect(() => {
+    if (section !== "provider" || !form.url.trim()) return;
+    const timer = window.setTimeout(() => {
+      const savedPair =
+        provider.data?.kind === form.kind &&
+        sameProviderEndpoint(provider.data.url, form.url);
+      const [editedKind, ...editedUrlParts] = keyEditedFor.split("|");
+      const typedForEndpoint =
+        editedKind === form.kind &&
+        editedUrlParts.length > 0 &&
+        sameProviderEndpoint(editedUrlParts.join("|"), form.url);
+      const key = savedPair || typedForEndpoint ? apiKey.trim() : "";
+      void detectProviderModels(form, key)
+        .then(setDetectedModels)
+        .catch(() => setDetectedModels([]));
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [section, form, apiKey, provider.data, keyEditedFor]);
 
   const exportAllNotesPdf = async () => {
     const notes = (await listNotes()).filter((note) => !note.deletedAt);
@@ -1584,15 +1617,34 @@ export function SettingsPage() {
                 </span>
               </SetRow>
               <SetRow title="Model">
-                <input
-                  className="set-inp"
-                  aria-label="Model"
-                  value={form.model}
-                  onChange={(event) =>
-                    setForm({ ...form, model: event.target.value })
-                  }
-                  placeholder="gpt-4o-mini"
-                />
+                {detectedModels.length > 0 ? (
+                  <select
+                    className="set-inp"
+                    aria-label="Model"
+                    value={form.model}
+                    onChange={(event) =>
+                      setForm({ ...form, model: event.target.value })
+                    }
+                  >
+                    {[...new Set([form.model, ...detectedModels])]
+                      .filter(Boolean)
+                      .map((model) => (
+                        <option key={model} value={model}>
+                          {model}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <input
+                    className="set-inp"
+                    aria-label="Model"
+                    value={form.model}
+                    onChange={(event) =>
+                      setForm({ ...form, model: event.target.value })
+                    }
+                    placeholder="gpt-4o-mini"
+                  />
+                )}
               </SetRow>
               <SetRow title="Label">
                 <input
@@ -1625,7 +1677,10 @@ export function SettingsPage() {
                   aria-label="API key"
                   type="password"
                   value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
+                  onChange={(event) => {
+                    setApiKey(event.target.value);
+                    setKeyEditedFor(`${form.kind}|${form.url}`);
+                  }}
                   placeholder={t("Saved securely")}
                   autoComplete="off"
                 />

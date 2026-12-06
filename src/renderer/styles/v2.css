@@ -5793,6 +5793,10 @@ html.win-frameless.win-max #root {
       0 0 0 4px oklch(0.72 0.14 250 / 11%),
       0 24px 80px oklch(0.55 0.18 250 / 18%);
   }
+  .asst-input textarea,
+  .asst-input textarea:focus-visible {
+    outline: none;
+  }
   .asst-input textarea {
     min-height: 54px;
     font-size: 14px;
@@ -5826,7 +5830,6 @@ html.win-frameless.win-max #root {
   }
   .asst-chat.on {
     background: oklch(var(--tint) / 10%);
-    box-shadow: inset 2px 0 0 var(--ai-lavender);
   }
 
   /* Raycast/Superhuman command surface: tonal depth, keycaps, no chrome noise. */
