@@ -6007,6 +6007,8 @@ html.win-frameless.win-max #root {
   .cv-minimap {
     border-color: #2a303d;
     background: #11141acc;
+    color: #e6e9f5;
+    color-scheme: dark;
     backdrop-filter: blur(10px);
   }
 
