@@ -436,6 +436,11 @@ icon!(
     r#"<path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    ARROW_LEFT,
+    "vestra-arrow-left",
+    r#"<path d="m12 19-7-7 7-7" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M19 12H5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     CHEVRON_LEFT,
     "vestra-chevron-left",
     r#"<path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#

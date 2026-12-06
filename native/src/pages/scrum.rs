@@ -229,8 +229,16 @@ fn add_to(s: &mut App, index: usize) {
         return;
     }
     let status = ui::STATUSES[index];
-    let project = s.scrum.project.flatten();
-    let sprint = current(s).map(|sprint| sprint.id);
+    // A project's own board adds to that project, outside any sprint.
+    let inside = (s.page == crate::Page::Projects)
+        .then_some(s.projects.open)
+        .flatten();
+    let project = inside.or(s.scrum.project.flatten());
+    let sprint = if inside.is_some() {
+        None
+    } else {
+        current(s).map(|sprint| sprint.id)
+    };
     let made = s.store.write(|connection| {
         let task = vestra_core::create_task(
             connection,
@@ -380,6 +388,20 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
                     .on_press(move |s: &mut App| add_to(s, index)),
             ),
     )
+}
+
+/// The four status columns, with the card being dragged drawn on top.
+pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
+    let mut board = row()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(14.0)
+        .on_layout(|s: &mut App, rect| s.scrum.lanes.board = rect);
+    for index in 0..ui::STATUSES.len() {
+        board = board.child(column(s, index, items, k));
+    }
+    board.children(super::scrum_drag::ghost(s, k))
 }
 
 /// The sprint on the board: the picked one, else the active one, else the first.
@@ -1014,17 +1036,6 @@ pub fn scrum(s: &App, k: &Kit) -> El {
             }
             list
         }
-        _ => {
-            let mut board = row()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .gap(14.0)
-                .on_layout(|s: &mut App, rect| s.scrum.lanes.board = rect);
-            for index in 0..ui::STATUSES.len() {
-                board = board.child(column(s, index, &visible, k));
-            }
-            board.children(super::scrum_drag::ghost(s, k))
-        }
+        _ => board(s, &visible, k),
     })
 }

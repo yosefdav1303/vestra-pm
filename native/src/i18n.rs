@@ -26,6 +26,41 @@ pub fn t(source: &str) -> &str {
     }
     match source {
         "Overdue" => "Terlambat",
+        "Activity" => "Aktivitas",
+        "Add a short description" => "Tambahkan deskripsi singkat",
+        "Add a task, press Enter…" => "Tambah task, tekan Enter…",
+        "Add task" => "Tambah task",
+        "All notes" => "Semua note",
+        "All tasks" => "Semua task",
+        "Archive project" => "Arsipkan project",
+        "Archive?" => "Arsipkan?",
+        "Back to projects" => "Kembali ke project",
+        "Days left" => "Hari tersisa",
+        "Days past target" => "Hari lewat target",
+        "Milestones" => "Milestone",
+        "Next up" => "Berikutnya",
+        "No activity yet." => "Belum ada aktivitas.",
+        "No dates yet. Give a task a start or due date to see it on the timeline." => {
+            "Belum ada tanggal. Beri task tanggal mulai atau tenggat agar muncul di timeline."
+        }
+        "No due dates yet" => "Belum ada tenggat",
+        "No files in this project." => "Belum ada file di project ini.",
+        "No notes in this project." => "Belum ada note di project ini.",
+        "No open tasks." => "Tidak ada task terbuka.",
+        "No tasks here." => "Tidak ada task di sini.",
+        "Notes in this project." => "Note di project ini.",
+        "Nothing overdue" => "Tidak ada yang terlambat",
+        "Open Files" => "Buka Files",
+        "Open as board" => "Buka sebagai board",
+        "Overview" => "Ringkasan",
+        "Progress" => "Progres",
+        "Project color" => "Warna project",
+        "Target" => "Target",
+        "Tasks with a due date in this project show up as milestones." => {
+            "Task bertenggat di project ini muncul sebagai milestone."
+        }
+        "just now" => "baru saja",
+        "tasks without dates are not shown." => "task tanpa tanggal tidak ditampilkan.",
         "Group:" => "Grup:",
         "Task with a due date" => "Task dengan tenggat",
         "Task name" => "Nama task",

@@ -4,6 +4,7 @@ use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::{Project, Task};
 
+use super::project_page::Tab;
 use crate::i18n::t;
 use crate::ui::{self, day_of};
 use crate::{App, Page};
@@ -17,6 +18,8 @@ const OK: &str = "#4fcf8c";
 pub struct ProjectsView {
     pub table: bool,
     pub creating: bool,
+    pub open: Option<i64>,
+    pub page: super::project_page::Workspace,
 }
 
 fn face(size: f32, weight: f32) -> TextStyle {
@@ -141,10 +144,8 @@ fn bar(share: f32, ink: Color, k: &Kit) -> El {
         .child(el().grow(1.0 - share))
 }
 
-/// Board opens the project on the Scrum board; the other tabs open their pages.
-fn open(s: &mut App, id: i64, page: Page) {
-    s.scrum.project = Some(Some(id));
-    s.page = page;
+fn open(s: &mut App, id: i64, tab: Tab) {
+    super::project_page::open_project(s, id, tab);
 }
 
 fn card(s: &App, project: &Project, k: &Kit) -> El {
@@ -167,16 +168,16 @@ fn card(s: &App, project: &Project, k: &Kit) -> El {
         project.description.clone()
     };
     let mut acts = row().gap(5.0).center_y();
-    for (glyph, label, page) in [
-        (&ui::LIST_CHECKS, "Plan", Page::Tasks),
-        (&ui::SCRUM, "Board", Page::Scrum),
-        (&ui::TIMELINE, "Timeline", Page::Tasks),
-        (&ui::FILES, t("Files"), Page::Files),
+    for (glyph, label, tab) in [
+        (&ui::LIST_CHECKS, "Plan", Tab::Tasks),
+        (&ui::SCRUM, "Board", Tab::Board),
+        (&ui::TIMELINE, "Timeline", Tab::Timeline),
+        (&ui::FILES, t("Files"), Tab::Files),
     ] {
         acts = acts.child(
             small(glyph, label, true, k)
                 .key(label)
-                .on_press(move |s: &mut App| open(s, id, page)),
+                .on_press(move |s: &mut App| open(s, id, tab)),
         );
     }
     col()
@@ -195,7 +196,7 @@ fn card(s: &App, project: &Project, k: &Kit) -> El {
         .label(project.name.clone())
         .focusable(true)
         .press_on_return()
-        .on_press(move |s: &mut App| open(s, id, Page::Scrum))
+        .on_press(move |s: &mut App| open(s, id, Tab::Overview))
         .child(
             row()
                 .w_full()
@@ -416,7 +417,7 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
                 .label(project.name.clone())
                 .focusable(true)
                 .press_on_return()
-                .on_press(move |s: &mut App| open(s, id, Page::Scrum))
+                .on_press(move |s: &mut App| open(s, id, Tab::Overview))
                 .child(
                     el().px(10.0).grow(1.0).child(
                         text(project.name.clone())
@@ -447,8 +448,15 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
     body
 }
 
-pub fn projects(s: &App, k: &Kit) -> El {
+pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
+    let opened = s
+        .projects
+        .open
+        .and_then(|id| s.store.projects.iter().find(|project| project.id == id));
+    if let Some(project) = opened.filter(|project| project.status != "archived") {
+        return super::project_page::project_page(s, project, k, layer);
+    }
     let list: Vec<&Project> = s
         .store
         .projects

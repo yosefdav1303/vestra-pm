@@ -594,7 +594,7 @@ fn agenda(
     list
 }
 
-fn code(task: &Task) -> String {
+pub(super) fn code(task: &Task) -> String {
     if task.requirement.is_empty() {
         format!("TSK-{:03}", task.id)
     } else {

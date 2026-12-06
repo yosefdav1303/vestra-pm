@@ -408,6 +408,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 if page == Page::Notes {
                     (s.note, s.nv.block) = (None, None);
                 }
+                if page == Page::Projects {
+                    pages::close_project(s);
+                }
                 s.page = page;
                 s.open = None;
                 s.confirm = None;
@@ -777,7 +780,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     } else if s.page == Page::Scrum {
         pages::scrum(s, &k)
     } else if s.page == Page::Projects {
-        pages::projects(s, &k)
+        pages::projects(s, &k, &mut layer)
     } else if matches!(
         s.page,
         Page::Focus | Page::Calendar | Page::Notes | Page::Files | Page::Settings

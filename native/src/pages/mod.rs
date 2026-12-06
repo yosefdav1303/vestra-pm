@@ -27,6 +27,10 @@ mod notes_tools;
 mod notes_tools_tests;
 mod palette;
 mod parts;
+mod project_page;
+#[cfg(test)]
+mod project_page_tests;
+mod project_tabs;
 mod projects;
 mod scrum;
 mod scrum_drag;
@@ -61,6 +65,7 @@ pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, wanted_size as notch_s
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
 pub use notes_page::{NotesView, notes, notes_actions};
 pub use palette::{PaletteView, open_palette, palette};
+pub use project_page::close_project;
 pub use projects::{ProjectsView, projects};
 pub use scrum::{ScrumView, scrum, scrum_crumbs};
 pub use settings::{SettingsView, load_settings, section_name, settings};

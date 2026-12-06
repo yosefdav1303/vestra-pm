@@ -68,7 +68,7 @@ fn inside(file: &FileAsset, folder: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-fn open_file(s: &mut App, relative: &str, parent: bool) {
+pub(super) fn open_file(s: &mut App, relative: &str, parent: bool) {
     let Some(root) = &s.store.root else { return };
     let opened = vestra_core::file_asset_path(root, relative).and_then(|path| {
         let target = if parent {
