@@ -38,6 +38,8 @@ pub struct Chat {
     pub reasoning: String,
     /// Workspace changes proposed in the open conversation.
     pub acts: Vec<super::assistant_act::Act>,
+    /// Facts kept for the Assistant, and the one being typed.
+    pub memory: super::assistant_side::Memory,
     /// Documents staged for the next question.
     pub docs: Vec<super::assistant_attach::Doc>,
     /// The request in flight, and whether its answer is a screen to draw.
@@ -64,6 +66,7 @@ impl Default for Chat {
             before: None,
             reasoning: "off".to_owned(),
             acts: Vec::new(),
+            memory: Default::default(),
             docs: Vec::new(),
             waiting: None,
             counted: None,
@@ -85,6 +88,9 @@ pub const REASONING: &str = "assistant.reasoning";
 pub fn load_chats(s: &mut App) {
     if let Some(level) = s.store.setting(REASONING) {
         s.chat.reasoning = level;
+    }
+    if let Some(raw) = s.store.setting(super::assistant_side::MEMORY) {
+        s.chat.memory.facts = super::assistant_side::parse(&raw);
     }
     let saved: serde_json::Value = s
         .store
@@ -295,6 +301,10 @@ pub(super) fn ask(s: &mut App, design: bool) {
         prompt = task.to_owned();
     }
     let web = (!design && super::assistant_web::wants(&prompt)).then(|| prompt.clone());
+    let known = super::assistant_side::context(&s.chat.memory.facts, s.chat.memory.project);
+    if !design && !known.is_empty() {
+        system = format!("{system}\n\n{known}");
+    }
     let prompt = super::assistant_attach::outgoing(&earlier, &docs, &prompt);
     s.chat.counted = super::settings_sub::chosen(&s.chat.provider)
         .map(|index| super::ai::MAKERS[index].id)

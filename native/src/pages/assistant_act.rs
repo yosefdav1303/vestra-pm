@@ -349,7 +349,7 @@ fn accept(s: &mut App, at: usize) {
     }
 }
 
-fn undo(s: &mut App, at: usize) {
+pub fn undo(s: &mut App, at: usize) {
     let Some(act) = s.chat.acts.get(at).cloned() else {
         return;
     };
@@ -485,17 +485,20 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
                     }),
             ),
         State::Dismissed | State::Undone => return Some(body),
-        _ => row()
-            .gap(8.0)
-            .center_y()
+        _ => rune::col()
+            .w_full()
+            .gap(6.0)
             .child(
-                btn(None, t("Undo"), Look::Outline, true, k)
-                    .key(format!("chat-act-undo-{turn}"))
-                    .on_press(move |s: &mut App| undo(s, at)),
+                row().child(
+                    btn(None, t("Undo"), Look::Outline, true, k)
+                        .key(format!("chat-act-undo-{turn}"))
+                        .on_press(move |s: &mut App| undo(s, at)),
+                ),
             )
-            .child(note(
-                t("Undo restores the prior workspace state where possible.").to_owned(),
-            )),
+            .child(
+                note(t("Undo restores the prior workspace state where possible.").to_owned())
+                    .wrap(),
+            ),
     };
     Some(body.child(foot))
 }

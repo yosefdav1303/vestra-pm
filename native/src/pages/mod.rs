@@ -12,6 +12,9 @@ mod assistant_attach_tests;
 mod assistant_more;
 #[cfg(test)]
 mod assistant_more_tests;
+mod assistant_side;
+#[cfg(test)]
+mod assistant_side_tests;
 mod assistant_view;
 mod assistant_web;
 #[cfg(test)]

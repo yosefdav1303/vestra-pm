@@ -480,5 +480,9 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if !s.chat.wide {
         page = page.child(nav(s, k));
     }
-    page.child(main)
+    let page = page.child(main);
+    if s.chat.wide || s.chat.thread.is_empty() {
+        return page;
+    }
+    page.child(super::assistant_side::side(s, k, layer))
 }

@@ -529,6 +529,19 @@ pub fn t(source: &str) -> &str {
         "Undo restores the prior workspace state where possible." => {
             "Undo mengembalikan keadaan workspace sebelumnya sebisa mungkin."
         }
+        "Answer sources ·" => "Sumber jawaban ·",
+        "Sources show up after an answer." => "Sumber muncul setelah ada jawaban.",
+        "Web" => "Web",
+        "Undo center" => "Pusat undo",
+        "Applied AI workspace changes appear here." => {
+            "Perubahan workspace oleh AI yang sudah diterapkan muncul di sini."
+        }
+        "Project memory" => "Memori project",
+        "General memory" => "Memori umum",
+        "Remember a project fact…" => "Ingat satu fakta project…",
+        "Save memory" => "Simpan memori",
+        "Remove memory" => "Hapus memori",
+        "Memory saved" => "Memori tersimpan",
         "Answer sources" => "Sumber jawaban",
         "Web search failed" => "Pencarian web gagal",
         "Recently opened" => "Terakhir dibuka",
