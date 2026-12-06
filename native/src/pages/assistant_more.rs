@@ -36,6 +36,7 @@ fn open(s: &mut App, id: i64) {
     if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
         (s.chat.thread, s.chat.acts) = (chat.turns.clone(), chat.acts.clone());
         s.chat.current = Some(id);
+        s.chat.used.clear();
         (s.chat.error, s.chat.said) = (None, None);
     }
 }

@@ -155,15 +155,20 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
         .scroll(rune::ScrollSpec::default())
         .child(ui::eyebrow(
-            &format!("{} {}", t("Answer sources ·"), found.len()),
+            &format!(
+                "{} {}",
+                t("Answer sources ·"),
+                found.len() + s.chat.used.len()
+            ),
             k,
         ));
-    if found.is_empty() {
+    if found.is_empty() && s.chat.used.is_empty() {
         body = body.child(
             el().pt(10.0)
                 .child(note(t("Sources show up after an answer."))),
         );
     }
+    let web = found.len();
     for (index, (title, url)) in found.into_iter().enumerate() {
         body = body.child(
             el().w_full().pt(if index == 0 { 10.0 } else { 8.0 }).child(
@@ -196,6 +201,47 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     )
                     .child(note(t("Web"))),
             ),
+        );
+    }
+    for (index, source) in s.chat.used.iter().enumerate() {
+        let (kind, id) = (source.kind, source.id);
+        body = body.child(
+            el().w_full()
+                .pt(if web + index == 0 { 10.0 } else { 8.0 })
+                .child(
+                    col()
+                        .key(format!("chat-used-{index}"))
+                        .w_full()
+                        .px(12.0)
+                        .py(10.0)
+                        .gap(4.0)
+                        .radius(10.0)
+                        .fill(c.layer_01)
+                        .border(1.0, c.border_muted)
+                        .role("button")
+                        .label(source.title.clone())
+                        .focusable(true)
+                        .on_press(move |s: &mut App| match kind {
+                            "note" => {
+                                super::notes::open_note(s, id);
+                                s.page = crate::Page::Notes;
+                            }
+                            _ => s.page = crate::Page::Tasks,
+                        })
+                        .child(
+                            row()
+                                .gap(8.0)
+                                .center_y()
+                                .child(square_chip((web + index + 1).to_string(), k))
+                                .child(
+                                    text(source.title.clone())
+                                        .font(face(12.5, 650.0))
+                                        .color(c.text_base)
+                                        .truncate(),
+                                ),
+                        )
+                        .child(note(t(if kind == "note" { "Pages" } else { "Tasks" }))),
+                ),
         );
     }
     body = body.child(el().pt(20.0).child(ui::eyebrow(t("Undo center"), k)));

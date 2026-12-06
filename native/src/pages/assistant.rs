@@ -39,6 +39,8 @@ pub struct Chat {
     pub reasoning: String,
     /// Workspace changes proposed in the open conversation.
     pub acts: Vec<super::assistant_act::Act>,
+    /// The notes and tasks sent with the latest question.
+    pub used: Vec<super::assistant_ctx::Source>,
     /// Facts kept for the Assistant, and the one being typed.
     pub memory: super::assistant_side::Memory,
     /// Documents staged for the next question.
@@ -67,6 +69,7 @@ impl Default for Chat {
             before: None,
             reasoning: "off".to_owned(),
             acts: Vec::new(),
+            used: Vec::new(),
             memory: Default::default(),
             docs: Vec::new(),
             waiting: None,
@@ -317,7 +320,15 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if !design && !known.is_empty() {
         system = format!("{system}\n\n{known}");
     }
-    let prompt = super::assistant_attach::outgoing(&earlier, &docs, &prompt);
+    s.chat.used = match want {
+        Want::Design => Vec::new(),
+        _ => super::assistant_ctx::find(s, &prompt),
+    };
+    let around = super::assistant_ctx::context(&s.chat.used);
+    let mut prompt = super::assistant_attach::outgoing(&earlier, &docs, &prompt);
+    if !around.is_empty() {
+        prompt = format!("{around}\n\n{prompt}");
+    }
     let images = super::assistant_attach::images(&docs);
     s.chat.counted = super::settings_sub::chosen(&s.chat.provider)
         .map(|index| super::ai::MAKERS[index].id)

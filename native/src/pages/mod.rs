@@ -9,6 +9,9 @@ mod assistant_act_tests;
 mod assistant_attach;
 #[cfg(test)]
 mod assistant_attach_tests;
+mod assistant_ctx;
+#[cfg(test)]
+mod assistant_ctx_tests;
 mod assistant_docs;
 #[cfg(test)]
 mod assistant_docs_tests;
