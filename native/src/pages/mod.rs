@@ -89,6 +89,7 @@ mod settings_sub;
 mod settings_system;
 mod settings_usage;
 mod skills;
+mod task_bulk;
 mod task_detail;
 mod task_views;
 mod tasklist;

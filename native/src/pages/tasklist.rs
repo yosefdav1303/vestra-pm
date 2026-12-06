@@ -39,6 +39,10 @@ pub struct TaskView {
     pub hidden: HashSet<&'static str>,
     /// The name being typed for a saved view.
     pub naming: rune::TextEdit,
+    /// The status a bulk change is being previewed for.
+    pub bulk: Option<&'static str>,
+    /// What the last bulk status change replaced.
+    pub undo: Vec<super::task_bulk::Snapshot>,
 }
 
 fn face(size: f32, weight: f32) -> TextStyle {
@@ -770,6 +774,7 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         } else {
             format!("{} {}", view.picked.len(), t("selected"))
         }))
+        .children(super::task_bulk::actions(s, k, layer))
         .child(el().grow(1.0))
         .child(foot_text(format!(
             "{} {estimate} {} {late}",
@@ -805,5 +810,6 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         .child(table(s, k).grow(1.0).min_w(840.0)),
                 ),
         )
+        .children(super::task_bulk::preview(s, k))
         .child(foot)
 }
