@@ -219,7 +219,39 @@ pub fn t(source: &'static str) -> &'static str {
         }
         "Nothing open" => "Tidak ada yang terbuka",
         "Capture a task" => "Catat task",
-        "Open Notch" => "Buka Notch",
+        "Add a task due date in Calendar." => "Tambahkan tenggat task di Calendar.",
+        "Close notch" => "Tutup notch",
+        "Detach task" => "Lepas task",
+        "Done today" => "Selesai hari ini",
+        "Free session" => "Sesi bebas",
+        "Mark done" => "Tandai selesai",
+        "Nothing due in the next 7 days." => "Tidak ada tenggat 7 hari ke depan.",
+        "Nothing due on this day." => "Tidak ada tenggat di hari ini.",
+        "Nothing found." => "Tidak ada hasil.",
+        "Nothing overdue and nothing due today." => {
+            "Tidak ada yang terlambat atau jatuh tempo hari ini."
+        }
+        "Pick a task from the Today tab." => "Pilih task dari tab Today.",
+        "Ready to focus" => "Siap fokus",
+        "Search tasks and pages" => "Cari task dan halaman",
+        "Start focus" => "Mulai fokus",
+        "Tasks and pages are searched." => "Task dan halaman ikut dicari.",
+        "Tasks with a due date show up here." => "Task yang punya tenggat muncul di sini.",
+        "Try another word." => "Coba kata lain.",
+        "Type to search the workspace." => "Ketik untuk mencari di workspace.",
+        "What needs to be done?" => "Apa yang perlu dikerjakan?",
+        "Working on" => "Sedang dikerjakan",
+        "Write the note. The first line becomes its title." => {
+            "Tulis catatannya. Baris pertama jadi judul."
+        }
+        "d late" => " hr telat",
+        "open task" => "task terbuka",
+        "open tasks" => "task terbuka",
+        "overdue" => "terlambat",
+        "save" => "simpan",
+        "to Notes" => "ke Notes",
+        "to Tasks" => "ke Tasks",
+        "today" => "hari ini",
         "Focus" => "Focus",
         other => other,
     }

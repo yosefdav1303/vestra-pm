@@ -18,7 +18,9 @@ pub use board::{projects, scrum};
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use home::home;
 pub use library::{new_note, search, templates};
-pub use notch::{NOTCH_REFRESH, NOTCH_SIZE, notch, open_notch};
+pub use notch::{
+    Island, NOTCH_REFRESH, NOTCH_SIZE, fit as fit_notch, notch, wanted_size as notch_size,
+};
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, notes, open_note};
 pub use plan::{calendar, focus, log_focus, settings};
 pub use tasks::{detail_dialog, tasks, today_page as today};

@@ -229,3 +229,19 @@ icon!(
     "vestra-canvas",
     r#"<path d="M2.5 3.5H8.5V8.5H2.5ZM10 9.5H13.5V12.5H10ZM8.5 6H11.75V9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
+
+icon!(
+    PLUS,
+    "vestra-plus",
+    r#"<path d="M8 3V13M3 8H13" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/>"#
+);
+icon!(
+    PLAY,
+    "vestra-play",
+    r#"<path d="M5 3.25L12 8L5 12.75Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    CHEVRON_UP,
+    "vestra-chevron-up",
+    r#"<path d="M4 10L8 6L12 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);

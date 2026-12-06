@@ -263,14 +263,7 @@ pub fn focus(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
             )
             .build(k, layer),
         )
-        .child(toggle.build(k))
-        .child(
-            Button::new(t("Open Notch"))
-                .variant(ButtonVariant::Outline)
-                .on_press(super::open_notch)
-                .build(k)
-                .key("open-notch"),
-        );
+        .child(toggle.build(k));
     let timer = ui::card(k)
         .w_full()
         .padding(24.0)

@@ -11,7 +11,8 @@ use std::time::Instant;
 
 use chrono::NaiveDate;
 use rune::{
-    AppSpec, Color, Cx, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, spacer, text,
+    AppSpec, Color, Cx, El, Icon, TextEdit, TextStyle, Tx, WindowSpec, col, el, icon, row, spacer,
+    text,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, PaletteSeed, Select, SelectOption};
 
@@ -104,6 +105,7 @@ pub struct App {
     pub chat: pages::Chat,
     /// This window is the Notch, not the workspace.
     pub notch: bool,
+    pub island: pages::Island,
     refreshed: Instant,
 }
 
@@ -138,6 +140,10 @@ impl App {
 }
 
 fn init() -> App {
+    workspace(is_notch())
+}
+
+fn workspace(notch: bool) -> App {
     let store = Store::open();
     i18n::set_indonesian(match store.setting("native.language").as_deref() {
         Some("id") => true,
@@ -200,7 +206,9 @@ fn init() -> App {
         board: pages::Board::default(),
         preset,
         chat: pages::Chat::default(),
-        notch: is_notch(),
+        notch,
+        // `notch open agenda` on the command line draws that tab of the open panel.
+        island: pages::Island::shown(wanted),
         refreshed: Instant::now(),
     };
     // Canvas opens on the newest canvas, where the Assistant puts a design.
@@ -525,6 +533,7 @@ fn view(s: &App, _: &mut Cx<App>) -> El {
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
     if s.notch {
+        pages::fit_notch(s, tx);
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
             s.store.reload();
@@ -569,30 +578,78 @@ fn is_notch() -> bool {
     std::env::args().skip(1).any(|arg| arg == "notch")
 }
 
-fn main() {
-    if is_notch() {
-        let options = rune::WindowOptions {
-            borderless: true,
-            always_on_top: true,
-            resizable: false,
-            ..rune::WindowOptions::default()
-        };
-        return rune::App::new(AppSpec {
-            poll: Some(poll),
-            fonts: FONTS,
-            families: ("DM Sans", "ui-monospace"),
-            ..AppSpec::new("Vestra Notch", pages::NOTCH_SIZE, init, view)
-        })
-        .window_options(options)
-        .run();
+/// The Notch window: transparent, bare, on top, hanging from the top centre of the main display.
+fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
+    let (width, height) = pages::NOTCH_SIZE;
+    let position = displays
+        .iter()
+        .find(|display| display.primary)
+        .or(displays.first())
+        .map(|display| {
+            let pill = (f64::from(width) * display.scale).round() as i32;
+            (
+                display.position.0 + (display.size.0 as i32 - pill) / 2,
+                display.position.1,
+            )
+        });
+    let options = rune::WindowOptions {
+        transparent: true,
+        borderless: true,
+        always_on_top: true,
+        resizable: false,
+        position,
+        min_size: Some((0.0, 0.0)),
+        ..rune::WindowOptions::default()
     }
-    rune::App::new(AppSpec {
+    .windows(rune::WindowsWindowOptions::default().skip_taskbar(true));
+    WindowSpec::new("notch", spec("Vestra Notch", (width, height)))
+        .state(workspace(true))
+        .configured_options(options)
+        .resize_anchor(rune::ResizeAnchor::Top)
+}
+
+fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<App> {
+    AppSpec {
         poll: Some(poll),
         fonts: FONTS,
         families: ("DM Sans", "ui-monospace"),
-        ..AppSpec::new("Vestra", (1180.0, 760.0), init, view)
-    })
-    .on_close(save_on_exit)
-    .on_quit(save_on_exit)
-    .run();
+        ..AppSpec::new(title, size, init, view)
+    }
+}
+
+/// Picks up what the Notch saved while the main window was in the background.
+fn reread(s: &mut App, focused: bool, _: &mut Tx) {
+    if focused {
+        pages::flush_note(s);
+        s.store.reload();
+    }
+}
+
+fn quit_on_close(s: &mut App, tx: &mut Tx) {
+    save_on_exit(s, tx);
+    tx.quit();
+}
+
+fn main() {
+    // Headless stills and other tooling flags drive one window.
+    if std::env::args().skip(1).any(|arg| arg.starts_with("--")) {
+        let size = if is_notch() {
+            pages::notch_size(&workspace(true))
+        } else {
+            (1180.0, 760.0)
+        };
+        return rune::App::new(spec("Vestra", size))
+            .on_close(save_on_exit)
+            .on_quit(save_on_exit)
+            .run();
+    }
+    rune::run_windows(|displays| {
+        vec![
+            WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
+                .state(workspace(false))
+                .on_focus(reread)
+                .on_close(quit_on_close),
+            notch_window(displays),
+        ]
+    });
 }
