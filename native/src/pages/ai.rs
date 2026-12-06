@@ -120,7 +120,20 @@ pub fn delete_key(account: &str) -> Result<(), String> {
 }
 
 fn normalize_url(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_ascii_lowercase()
+    let trimmed = url.trim().trim_end_matches('/');
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return trimmed.to_owned();
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    format!(
+        "{}://{}{}",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase(),
+        path
+    )
 }
 
 pub fn save_custom_url(url: &str) -> Result<(), String> {
@@ -213,7 +226,7 @@ pub fn route(s: &App) -> Result<Option<Route>, String> {
     if key.is_none() && kind != "ollama" {
         return Ok(None);
     }
-    safe(&base, key.is_some())?;
+    safe(&base, true)?;
     Ok(Some(Route {
         name: s.store.setting("provider.name").unwrap_or_default(),
         kind,
