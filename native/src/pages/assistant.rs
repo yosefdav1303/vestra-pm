@@ -94,6 +94,8 @@ const CHATS: &str = "native.chats";
 pub const REASONING: &str = "assistant.reasoning";
 
 pub fn load_chats(s: &mut App) {
+    s.chat.waiting = None;
+    s.chat.counted = None;
     s.chat.thread.clear();
     s.chat.current = None;
     s.chat.acts.clear();
