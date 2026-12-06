@@ -204,8 +204,12 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    let account = super::settings_sub::chosen(&s.chat.provider)
+        .filter(|index| super::settings_sub::signed(s, *index) || !s.set.ai.subs.known(*index))
+        .zip(super::settings_sub::root());
     let route = match super::ai::route(s) {
-        Ok(Some(route)) => route,
+        _ if account.is_some() => None,
+        Ok(Some(route)) => Some(route),
         Ok(None) if design => {
             return s.chat.error = Some(t("No API key saved for this provider yet").into());
         }
@@ -227,7 +231,19 @@ pub(super) fn ask(s: &mut App, design: bool) {
     };
     let (reply, inbox) = channel();
     let work = move || {
-        reply.send(super::ai::send(&route, &system, &prompt)).ok();
+        let answer = match (route, account) {
+            (Some(route), _) => super::ai::send(&route, &system, &prompt),
+            (None, Some((index, root))) => crate::acp::ask(
+                &root,
+                super::ai::MAKERS[index].id,
+                "",
+                &format!("{system}\n\n{prompt}"),
+            )
+            .map(|answer| answer.text),
+            (None, None) => Err("No provider chosen".to_owned()),
+        };
+        reply.send(answer).ok();
+        super::focus::wake_windows();
     };
     if let Err(error) = std::thread::Builder::new()
         .name("assistant".into())

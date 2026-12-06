@@ -27,7 +27,7 @@ pub struct Store {
     pub error: Option<String>,
 }
 
-fn app_data_dir() -> Option<PathBuf> {
+pub fn app_data_dir() -> Option<PathBuf> {
     let var = |name: &str| {
         std::env::var_os(name)
             .filter(|v| !v.is_empty())

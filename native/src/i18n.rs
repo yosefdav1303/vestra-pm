@@ -27,6 +27,41 @@ pub fn t(source: &str) -> &str {
     match source {
         "Overdue" => "Terlambat",
         "Use" => "Pakai",
+        "Checking sign-in…" => "Memeriksa login…",
+        "Complete sign-in" => "Selesaikan sign-in",
+        "Connect" => "Hubungkan",
+        "Copy sign-in URL" => "Salin URL sign-in",
+        "Downloading… {0}% of {1}" => "Mengunduh… {0}% dari {1}",
+        "Finish signing in in your browser." => "Selesaikan login di browser.",
+        "Finish signing in in your browser…" => "Selesaikan login di browser…",
+        "Get Node.js" => "Ambil Node.js",
+        "Google account" => "Akun Google",
+        "If the browser cannot load localhost, copy the full address bar URL here." => {
+            "Kalau browser tidak bisa membuka localhost, salin seluruh URL di address bar ke sini."
+        }
+        "Install" => "Pasang",
+        "Installed. Sign in to use your subscription." => {
+            "Terpasang. Login untuk memakai langganan."
+        }
+        "Installing… this can take several minutes." => "Memasang… bisa beberapa menit.",
+        "Installs the official {0} agent (about {1})." => "Memasang agen resmi {0} (sekitar {1}).",
+        "Needs Node.js on this computer first." => "Butuh Node.js di komputer ini dulu.",
+        "Not available for this computer." => "Tidak tersedia untuk komputer ini.",
+        "Not available for this computer. Use an API key." => {
+            "Tidak tersedia untuk komputer ini. Pakai API key."
+        }
+        "Open sign-in page" => "Buka halaman sign-in",
+        "Paste the failed localhost redirect" => "Tempel redirect localhost yang gagal",
+        "Redirect delivered. Finishing sign-in." => "Redirect terkirim: menyelesaikan sign-in.",
+        "Sign in" => "Login",
+        "Sign-in URL copied" => "URL sign-in tersalin",
+        "Signed in with your {0} account." => "Sudah login dengan akun {0}.",
+        "Subscription" => "Langganan",
+        "The sign-in listener rejected that redirect." => "Listener sign-in menolak redirect itu.",
+        "Waiting for the sign-in page…" => "Menunggu halaman sign-in…",
+        "{0} is already on this computer. Connect it to use it here (about {1})." => {
+            "{0} sudah ada di komputer ini. Sambungkan untuk memakainya di sini (sekitar {1})."
+        }
         " (optional)" => " (tidak wajib)",
         "AI provider" => "Penyedia AI",
         "API key is empty" => "API key kosong",

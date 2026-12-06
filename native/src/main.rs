@@ -2,6 +2,7 @@
 //! Vestra on Rune: a native window over the same SQLite workspace as the Tauri app,
 //! through `vestra-core`. Run `-- --snap out.png [page]` for a headless still.
 
+mod acp;
 mod autostart;
 mod desk;
 mod i18n;
@@ -803,6 +804,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
     changed |= pages::tick_update(s, tx);
+    changed |= pages::tick_ai(s, tx);
     pages::tick_backup(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);

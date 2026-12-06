@@ -28,6 +28,7 @@ pub struct Form {
     pub using: Option<String>,
     said: Option<String>,
     error: Option<String>,
+    pub subs: super::settings_sub::Subs,
 }
 
 impl Default for Form {
@@ -47,6 +48,7 @@ impl Default for Form {
             using: None,
             said: None,
             error: None,
+            subs: super::settings_sub::Subs::default(),
         }
     }
 }
@@ -104,7 +106,11 @@ pub fn load_ai(s: &mut App) {
     name_route(s);
 }
 
-fn name_route(s: &mut App) {
+pub(super) fn name_route(s: &mut App) {
+    if let Some(index) = super::settings_sub::chosen(&s.chat.provider) {
+        s.set.ai.using = Some(MAKERS[index].name.to_owned());
+        return;
+    }
     let chosen = MAKERS
         .iter()
         .zip(s.set.ai.held)
@@ -121,7 +127,7 @@ fn name_route(s: &mut App) {
     };
 }
 
-fn tell(s: &mut App, outcome: Result<&str, String>) {
+pub(super) fn tell(s: &mut App, outcome: Result<&str, String>) {
     (s.set.ai.said, s.set.ai.error) = match outcome {
         Ok(words) => (Some(t(words).to_owned()), None),
         Err(error) => (None, Some(t(&error).to_owned())),
@@ -129,7 +135,7 @@ fn tell(s: &mut App, outcome: Result<&str, String>) {
     name_route(s);
 }
 
-fn choose(s: &mut App, id: &str) {
+pub(super) fn choose(s: &mut App, id: &str) {
     s.chat.provider = id.to_owned();
     write(s, CHOICE, id);
 }
@@ -228,7 +234,7 @@ fn remove_custom_key(s: &mut App) {
     tell(s, outcome);
 }
 
-fn input(edit: &TextEdit, hint: &str, width: f32) -> TextInput {
+pub(super) fn input(edit: &TextEdit, hint: &str, width: f32) -> TextInput {
     TextInput::new(edit).placeholder(hint).width(Some(width))
 }
 
@@ -243,7 +249,9 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
     let maker = &MAKERS[index];
     let form = &s.set.ai;
     let held = form.held[index];
-    let active = held && s.chat.provider == maker.id;
+    let by_account = super::settings_sub::chosen(&s.chat.provider) == Some(index);
+    let active = by_account || held && s.chat.provider == maker.id;
+    let active_key = held && s.chat.provider == maker.id;
     let mut title = row().w_full().gap(8.0).center_y().child(
         text(maker.name)
             .font(face(13.5, 700.0))
@@ -357,18 +365,23 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
                 .child(el().pt(2.0).child(controls)),
         )
         .child(
-            btn(None, t("Use"), Look::Outline, !held || active, k)
+            btn(None, t("Use"), Look::Outline, true, k)
+                .opacity(if !held || active_key { 0.5 } else { 1.0 })
                 .key(format!("ai-use-{}", maker.id))
                 .on_press(move |s: &mut App| use_card(s, index)),
         );
-    ui::card(k)
+    let keyed = maker.id != "antigravity" || held;
+    let mut body = ui::card(k)
         .w_full()
         .px(14.0)
         .py(12.0)
         .gap(10.0)
         .child(title)
-        .child(way)
-        .key(format!("ai-card-{}", maker.id))
+        .child(super::settings_sub::way(s, index, k));
+    if keyed {
+        body = body.child(way);
+    }
+    body.key(format!("ai-card-{}", maker.id))
 }
 
 fn sub(title: &str, about: &str, k: &Kit) -> El {
@@ -395,11 +408,10 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
     let mut cards = col().w_full().gap(10.0).pt(4.0);
     for (index, maker) in MAKERS.iter().enumerate() {
         // Antigravity answers through a Google account; its key card stays only to remove an old key.
-        if maker.id != "antigravity" || form.held[index] {
-            cards = cards.child(card(s, index, k));
-        }
+        let _ = maker;
+        cards = cards.child(card(s, index, k));
     }
-    if MAKERS.iter().any(|maker| maker.id == s.chat.provider) {
+    if !s.chat.provider.is_empty() {
         cards = cards.child(
             row().child(
                 text(t("Stop using these in Assistant"))

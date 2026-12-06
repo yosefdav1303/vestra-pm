@@ -4275,9 +4275,11 @@ version = "0.7.1"
 dependencies = [
  "chrono",
  "keyring",
+ "libc",
  "rune",
  "rune-kit",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha2",
  "ureq",
@@ -4285,6 +4287,7 @@ dependencies = [
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "winresource",
+ "zip",
 ]
 
 [[package]]
