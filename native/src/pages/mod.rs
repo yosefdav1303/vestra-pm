@@ -20,6 +20,9 @@ mod palette;
 mod parts;
 mod projects;
 mod scrum;
+mod scrum_drag;
+#[cfg(test)]
+mod scrum_drag_tests;
 mod settings;
 mod settings_ai;
 mod settings_backup;

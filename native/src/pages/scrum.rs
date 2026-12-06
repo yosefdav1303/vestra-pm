@@ -27,9 +27,11 @@ pub struct ScrumView {
     pub goal: rune::TextEdit,
     /// One "Add a task" line per column.
     pub adds: [rune::TextEdit; 4],
+    pub carry: super::scrum_drag::Carry,
+    pub lanes: super::scrum_drag::Lanes,
 }
 
-fn face(size: f32, weight: f32) -> TextStyle {
+pub(super) fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
 }
 
@@ -100,6 +102,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
     let id = task.id;
     let done = task.status == "done";
     let fade = if done { 0.6 } else { 1.0 };
+    let held = matches!(s.scrum.carry, super::scrum_drag::Carry::Held { id: carried, .. } if carried == id);
     let code = if task.requirement.is_empty() {
         format!("TSK-{id:03}")
     } else {
@@ -173,7 +176,10 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
         .radius(12.0)
         .fill(c.layer_02)
         .border(1.0, c.border_muted)
-        .opacity(fade)
+        .opacity(if held { 0.35 } else { fade })
+        .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
+            super::scrum_drag::drag_card(s, id, drag, tx)
+        })
         .child(top);
     if mixed
         && let Some(project) = s
@@ -280,6 +286,11 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
             .child(el().grow(1.0))
             .child(chip(format!("WIP {} / 3", list.len()), ink));
     }
+    let (lane_fill, lane_edge) = match super::scrum_drag::verdict(s, index) {
+        super::scrum_drag::Verdict::Elsewhere => (c.layer_01, c.border_muted),
+        super::scrum_drag::Verdict::Accepts => (c.hover, c.border_strong),
+        super::scrum_drag::Verdict::Denies => (c.layer_01, ui::rgb(RED)),
+    };
     let mut body = col()
         .key(format!("column-{status}"))
         .grow(1.0)
@@ -289,8 +300,9 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         .py(10.0)
         .gap(8.0)
         .radius(15.0)
-        .fill(c.layer_01)
-        .border(1.0, c.border_muted)
+        .fill(lane_fill)
+        .border(1.0, lane_edge)
+        .on_layout(move |s: &mut App, rect| s.scrum.lanes.columns[index] = rect)
         .child(head);
     let shown = if status == "done" && !s.scrum.all_done {
         list.len().min(3)
@@ -1003,11 +1015,16 @@ pub fn scrum(s: &App, k: &Kit) -> El {
             list
         }
         _ => {
-            let mut board = row().w_full().grow(1.0).min_h(0.0).gap(14.0);
+            let mut board = row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(14.0)
+                .on_layout(|s: &mut App, rect| s.scrum.lanes.board = rect);
             for index in 0..ui::STATUSES.len() {
                 board = board.child(column(s, index, &visible, k));
             }
-            board
+            board.children(super::scrum_drag::ghost(s, k))
         }
     })
 }
