@@ -931,9 +931,13 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     pages::tick_backup(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
-        if s.store.location_changed() || s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
+        let moved = s.store.location_changed();
+        if moved || s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
             s.store.reload();
+            if moved {
+                s.timer.task = None;
+            }
             changed = true;
         }
         tx.wake_after(pages::NOTCH_REFRESH);

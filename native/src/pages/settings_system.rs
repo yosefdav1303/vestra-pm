@@ -26,14 +26,15 @@ fn green(words: &str) -> El {
 }
 
 fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
-    // A running session holds a task of the old workspace.
-    if s.timer.running.is_some() {
+    // A running or paused session holds a task of the old workspace.
+    if s.timer.running.is_some() || s.timer.paused.is_some() {
         s.store.error = Some(t("Stop the focus timer before changing the location").to_owned());
         return;
     }
     super::flush_note(s);
     match s.store.move_to(target.as_deref()) {
         Ok(adopted) => {
+            s.timer.task = None;
             super::load_chats(s);
             s.set.said = Some(format!(
                 "{} {}",
