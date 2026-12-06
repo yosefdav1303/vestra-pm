@@ -1,6 +1,12 @@
 //! Vestra workspace storage shared by the Tauri app and the native frontend.
 //! Every function takes an open connection, so neither frontend owns the logic.
 
+mod files;
+mod notes;
+
+pub use files::*;
+pub use notes::*;
+
 use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, TimeZone, Weekday};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;

@@ -24,16 +24,22 @@ pub enum Page {
     Projects,
     Calendar,
     Focus,
+    Notes,
+    Files,
+    Archive,
     Settings,
 }
 
-const PAGES: [(Page, &str, &Icon); 7] = [
+const PAGES: [(Page, &str, &Icon); 10] = [
     (Page::Today, "Today", &ui::TODAY),
     (Page::Tasks, "Tasks", &ui::TASKS),
     (Page::Scrum, "Scrum", &ui::SCRUM),
     (Page::Projects, "Projects", &ui::PROJECTS),
     (Page::Calendar, "Calendar", &ui::CALENDAR),
     (Page::Focus, "Focus", &ui::FOCUS),
+    (Page::Notes, "Notes", &ui::NOTES),
+    (Page::Files, "Files", &ui::FILES),
+    (Page::Archive, "Archive", &ui::ARCHIVE),
     (Page::Settings, "Settings", &ui::SETTINGS),
 ];
 
@@ -70,6 +76,15 @@ pub struct App {
     pub new_project: TextEdit,
     pub month: NaiveDate,
     pub timer: Timer,
+    pub note: Option<i64>,
+    pub note_title: TextEdit,
+    pub note_body: TextEdit,
+    /// When the open note was last edited without being saved.
+    pub note_dirty: Option<Instant>,
+    pub note_reading: bool,
+    pub trash_tab: bool,
+    /// The row whose permanent delete waits for a second press.
+    pub confirm: Option<String>,
 }
 
 impl App {
@@ -105,6 +120,12 @@ fn init() -> App {
         .iter()
         .find(|(_, name, _)| wanted.iter().any(|arg| arg.eq_ignore_ascii_case(name)))
         .map_or(Page::Today, |(page, _, _)| *page);
+    // Notes starts on the most recently edited note.
+    let latest = store
+        .notes
+        .iter()
+        .find(|note| note.folder != pages::ARCHIVE_FOLDER)
+        .map(|note| (note.id, note.title.clone(), note.body.clone()));
     App {
         sidebar: PaneState::new(220.0).range(160.0, 360.0),
         page,
@@ -120,6 +141,13 @@ fn init() -> App {
         new_project: TextEdit::new(""),
         month: ui::today(),
         timer: Timer { minutes: 25, task: None, running: None, shown: 25 * 60 },
+        note: latest.as_ref().map(|note| note.0),
+        note_title: TextEdit::new(latest.as_ref().map_or(String::new(), |note| note.1.clone())),
+        note_body: TextEdit::new(latest.map_or(String::new(), |note| note.2)),
+        note_dirty: None,
+        note_reading: wanted.iter().any(|arg| arg == "read"),
+        trash_tab: wanted.iter().any(|arg| arg == "trash"),
+        confirm: None,
     }
 }
 
@@ -159,8 +187,10 @@ fn sidebar(s: &App, k: &Kit) -> El {
                 .height(32.0)
                 .selected(s.page == page)
                 .on_select(move |s: &mut App, _| {
+                    pages::flush_note(s);
                     s.page = page;
                     s.open = None;
+                    s.confirm = None;
                 })
                 .build(k)
                 .key(name),
@@ -172,7 +202,7 @@ fn sidebar(s: &App, k: &Kit) -> El {
             .py(8.0)
             .gap(2.0)
             .child(stat(open, t("open")))
-            .child(stat(s.store.notes, t("notes")))
+            .child(stat(s.store.notes.len(), t("notes")))
             .child(stat(s.store.projects.len(), t("projects"))),
     )
     .build(k)
@@ -193,6 +223,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Projects => pages::projects(s, &k, &mut layer, body),
         Page::Calendar => pages::calendar(s, &k, body),
         Page::Focus => pages::focus(s, &k, &mut layer, body),
+        Page::Notes => pages::notes(s, &k, body),
+        Page::Files => pages::files(s, &k, body),
+        Page::Archive => pages::archive(s, &k, body),
         Page::Settings => pages::settings(s, &k, body),
     };
     pages::detail_dialog(s, &k, &mut layer);
@@ -200,13 +233,24 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
         .on_press(|s: &mut App| {
+            pages::flush_note(s);
             let store = Store::open();
             // Ids picked in one workspace mean nothing in another.
             if store.root != s.store.root {
                 (s.project_filter, s.sprint, s.detail, s.open) = (None, None, None, None);
-                s.timer.task = None;
+                (s.timer.task, s.note, s.confirm) = (None, None, None);
             }
             s.store = store;
+            // The editor shows what the database holds now, or closes if the note is gone.
+            match s.note.and_then(|id| s.store.note(id)) {
+                // An edit that could not be saved stays in the editor.
+                Some(_) if s.note_dirty.is_some() => {}
+                Some(note) => {
+                    s.note_title = TextEdit::new(note.title.clone());
+                    s.note_body = TextEdit::new(note.body.clone());
+                }
+                None => s.note = None,
+            }
         })
         .build(&k)
         .key("reload");
@@ -219,7 +263,16 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
-    let Some((started, started_at)) = s.timer.running else { return false };
+    let mut changed = false;
+    if let Some(edited) = s.note_dirty {
+        if edited.elapsed() >= pages::NOTE_SAVE_DELAY {
+            pages::flush_note(s);
+            changed = true;
+        } else {
+            tx.wake_after(pages::NOTE_SAVE_DELAY);
+        }
+    }
+    let Some((started, started_at)) = s.timer.running else { return changed };
     let elapsed = started.elapsed().as_secs() as i64;
     let left = (s.timer.minutes * 60 - elapsed).max(0);
     if left == 0 {
@@ -227,11 +280,18 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         return true;
     }
     tx.wake_after(std::time::Duration::from_millis(250));
-    let changed = left != s.timer.shown;
+    changed |= left != s.timer.shown;
     s.timer.shown = left;
     changed
 }
 
+fn save_on_exit(s: &mut App, _: &mut Tx) {
+    pages::flush_note(s);
+}
+
 fn main() {
-    rune::App::new(AppSpec { poll: Some(poll), ..AppSpec::new("Vestra", (1180.0, 760.0), init, view) }).run();
+    rune::App::new(AppSpec { poll: Some(poll), ..AppSpec::new("Vestra", (1180.0, 760.0), init, view) })
+        .on_close(save_on_exit)
+        .on_quit(save_on_exit)
+        .run();
 }
