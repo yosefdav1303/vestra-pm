@@ -148,6 +148,8 @@ fn field(name: &str, control: El, k: &Kit) -> El {
 
 fn save(s: &mut App) {
     let Some(detail) = s.detail.take() else { return };
+    // Fields this dialog does not edit are sent back as the database holds them now.
+    s.store.reload();
     let Some(task) = s.store.task(detail.id) else { return };
     let (owner, estimate, requirement) = (task.owner.clone(), task.estimate.clone(), task.requirement.clone());
     let (start, anchor) = (task.start_date, task.recurrence_anchor);
