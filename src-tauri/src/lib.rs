@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -13,7 +14,8 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::PhysicalPosition;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-pub use vestra_core::*;
+use vestra_core::*;
+pub use vestra_core::SCHEMA_VERSION;
 
 mod ai;
 mod ai_acp;
@@ -38,57 +40,10 @@ pub struct WorkspaceStatus {
     pub has_provider: bool,
 }
 
-#[derive(Debug, Serialize)]
-pub struct Note {
-    pub id: i64,
-    pub title: String,
-    pub folder: String,
-    pub tags: String,
-    pub body: String,
-    pub updated_at: i64,
-    pub parent_id: Option<i64>,
-    pub favorite: bool,
-    pub deleted_at: Option<i64>,
-    pub project_id: Option<i64>,
-}
 
-#[derive(Debug, Serialize)]
-pub struct NoteVersion {
-    pub id: i64,
-    pub note_id: i64,
-    pub title: String,
-    pub created_at: i64,
-    pub size_bytes: i64,
-    pub preview: String,
-}
 
-pub const NOTE_COLS: &str =
-    "id, title, folder, tags, body, updated_at, parent_id, favorite, deleted_at, project_id";
 
-fn map_note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
-    Ok(Note {
-        id: row.get(0)?,
-        title: row.get(1)?,
-        folder: row.get(2)?,
-        tags: row.get(3)?,
-        body: row.get(4)?,
-        updated_at: row.get(5)?,
-        parent_id: row.get(6)?,
-        favorite: row.get::<_, i64>(7)? != 0,
-        deleted_at: row.get(8)?,
-        project_id: row.get(9)?,
-    })
-}
 
-fn get_note(connection: &rusqlite::Connection, note_id: i64) -> Result<Note, String> {
-    connection
-        .query_row(
-            &format!("SELECT {NOTE_COLS} FROM notes WHERE id = ?1"),
-            params![note_id],
-            map_note_row,
-        )
-        .map_err(|error| error.to_string())
-}
 
 #[derive(Debug, Serialize)]
 pub struct CanvasItem {
@@ -105,23 +60,6 @@ pub struct CanvasItem {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Serialize)]
-pub struct FileAsset {
-    pub id: i64,
-    pub name: String,
-    pub relative_path: String,
-    pub mime_type: String,
-    pub size_bytes: i64,
-    pub folder: String,
-    pub preview_status: String,
-    pub index_status: String,
-    pub availability: String,
-    pub updated_at: i64,
-    /// Path lengkap di disk, untuk ditampilkan ke pengguna.
-    pub location: String,
-    pub project_id: Option<i64>,
-    pub sprint_id: Option<i64>,
-}
 
 #[derive(Debug, Serialize)]
 pub struct FilePreview {
@@ -523,32 +461,7 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-const FILE_COLS: &str = "id, name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, updated_at, project_id, sprint_id";
 
-fn map_file_row(root: &Path, row: &rusqlite::Row<'_>) -> rusqlite::Result<FileAsset> {
-    let relative_path: String = row.get(2)?;
-    let absolute_path = root.join(&relative_path);
-    let availability: String = if absolute_path.exists() {
-        row.get(8)?
-    } else {
-        "missing".to_string()
-    };
-    Ok(FileAsset {
-        id: row.get(0)?,
-        name: row.get(1)?,
-        relative_path,
-        mime_type: row.get(3)?,
-        size_bytes: row.get(4)?,
-        folder: row.get(5)?,
-        preview_status: row.get(6)?,
-        index_status: row.get(7)?,
-        availability,
-        updated_at: row.get(9)?,
-        location: display_path(&absolute_path),
-        project_id: row.get(10)?,
-        sprint_id: row.get(11)?,
-    })
-}
 
 fn file_asset_by_id(root: &Path, connection: &Connection, id: i64) -> Result<FileAsset, String> {
     connection
@@ -2159,57 +2072,8 @@ fn restore_workspace_backup<R: Runtime>(
     restore_workspace_backup_bytes(&root, bytes)
 }
 
-/// `canonicalize` di Windows menghasilkan awalan `\\?\` yang ditolak Explorer
-/// dan membingungkan saat ditampilkan.
-fn display_path(path: &Path) -> String {
-    let text = path.display().to_string();
-    match text.strip_prefix(r"\\?\UNC\") {
-        Some(rest) => format!(r"\\{rest}"),
-        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
-    }
-}
 
-/// Membuka file atau folder dengan aplikasi bawaan sistem operasi.
-fn open_in_os(target: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        // Selalu dikutip: Explorer memecah path tanpa kutip pada koma.
-        Command::new("explorer.exe")
-            .raw_arg(format!("\"{}\"", display_path(target)))
-            .spawn()
-            .map_err(|error| error.to_string())?;
-    }
-    #[cfg(target_os = "macos")]
-    Command::new("open")
-        .arg(target)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    #[cfg(all(unix, not(target_os = "macos")))]
-    Command::new("xdg-open")
-        .arg(target)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    Ok(())
-}
 
-fn file_asset_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
-    let relative = Path::new(relative_path);
-    if relative.is_absolute()
-        || relative
-            .components()
-            .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err("File path is outside the workspace".to_string());
-    }
-    let canonical_root = fs::canonicalize(root).map_err(|error| error.to_string())?;
-    let target =
-        fs::canonicalize(canonical_root.join(relative)).map_err(|error| error.to_string())?;
-    if !target.starts_with(&canonical_root) {
-        return Err("File path is outside the workspace".to_string());
-    }
-    Ok(target)
-}
 
 #[tauri::command]
 fn bootstrap_workspace<R: Runtime>(app: AppHandle<R>) -> Result<WorkspaceStatus, String> {
@@ -2455,28 +2319,17 @@ fn delete_canvas_item<R: Runtime>(app: AppHandle<R>, item_id: i64) -> Result<(),
 
 #[tauri::command]
 fn list_notes<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Note>, String> {
-    list_notes_where(&app, "deleted_at IS NULL")
+    let (_, connection) = open_workspace_database(&app)?;
+    vestra_core::list_notes(&connection, false)
 }
 
 /// Note di Sampah. Tetap tersimpan sampai user menghapus permanen secara eksplisit.
 #[tauri::command]
 fn list_trashed_notes<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Note>, String> {
-    list_notes_where(&app, "deleted_at IS NOT NULL")
+    let (_, connection) = open_workspace_database(&app)?;
+    vestra_core::list_notes(&connection, true)
 }
 
-fn list_notes_where<R: Runtime>(app: &AppHandle<R>, filter: &str) -> Result<Vec<Note>, String> {
-    let (_, connection) = open_workspace_database(app)?;
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT {NOTE_COLS} FROM notes WHERE {filter} ORDER BY updated_at DESC, id DESC"
-        ))
-        .map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([], map_note_row)
-        .map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())
-}
 
 #[tauri::command]
 fn create_note<R: Runtime>(
@@ -2488,67 +2341,10 @@ fn create_note<R: Runtime>(
     parent_id: Option<i64>,
     project_id: Option<i64>,
 ) -> Result<Note, String> {
-    let title = title.trim().to_string();
-    if title.is_empty() {
-        return Err("A note needs a title".to_string());
-    }
-
     let (_, connection) = open_workspace_database(&app)?;
-    let folder = if folder.trim().is_empty() {
-        "Inbox"
-    } else {
-        folder.trim()
-    };
-    let tags = tags.trim();
-    connection
-        .execute(
-            "INSERT INTO notes(title, folder, tags, body, updated_at, parent_id, project_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![title, folder, tags, body, now_unix(), parent_id, project_id],
-        )
-        .map_err(|error| error.to_string())?;
-    get_note(&connection, connection.last_insert_rowid())
+    vestra_core::create_note(&connection, title, folder, tags, body, parent_id, project_id)
 }
 
-fn record_note_version(connection: &Connection, note_id: i64, force: bool) -> Result<(), String> {
-    let note = get_note(connection, note_id)?;
-    let latest = connection
-        .query_row(
-            "SELECT title, body, created_at FROM note_versions WHERE note_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1",
-            params![note_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|error| error.to_string())?;
-    if !force {
-        if let Some((title, body, created_at)) = latest {
-            let unchanged = title == note.title && body == note.body;
-            // Autosave berjalan sangat sering; satu snapshot per menit cukup
-            // untuk undo historis tanpa membuat database membengkak.
-            if unchanged || now_unix() - created_at < 60 {
-                return Ok(());
-            }
-        }
-    }
-    connection
-        .execute(
-            "INSERT INTO note_versions(note_id, title, folder, tags, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![note_id, note.title, note.folder, note.tags, note.body, now_unix()],
-        )
-        .map_err(|error| error.to_string())?;
-    connection
-        .execute(
-            "DELETE FROM note_versions WHERE note_id = ?1 AND id NOT IN (SELECT id FROM note_versions WHERE note_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 30)",
-            params![note_id],
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(())
-}
 
 #[tauri::command]
 fn update_note<R: Runtime>(
@@ -2559,38 +2355,8 @@ fn update_note<R: Runtime>(
     tags: String,
     body: String,
 ) -> Result<Note, String> {
-    let title = title.trim().to_string();
-    if title.is_empty() {
-        return Err("A note needs a title".to_string());
-    }
-    let folder = if folder.trim().is_empty() {
-        "Inbox".to_string()
-    } else {
-        folder.trim().to_string()
-    };
-    let tags = tags.trim().to_string();
     let (_, mut connection) = open_workspace_database(&app)?;
-    {
-        let transaction = connection
-            .transaction()
-            .map_err(|error| error.to_string())?;
-        if let Ok(existing) = get_note(&transaction, note_id) {
-            if existing.title != title || existing.body != body {
-                record_note_version(&transaction, note_id, false)?;
-            }
-        }
-        let changed = transaction
-            .execute(
-                "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
-                params![title, folder, tags, body, now_unix(), note_id],
-            )
-            .map_err(|error| error.to_string())?;
-        if changed == 0 {
-            return Err("Note not found".to_string());
-        }
-        transaction.commit().map_err(|error| error.to_string())?;
-    }
-    get_note(&connection, note_id)
+    vestra_core::update_note(&mut connection, note_id, title, folder, tags, body)
 }
 
 #[tauri::command]
@@ -2728,13 +2494,7 @@ fn set_note_meta<R: Runtime>(
 #[tauri::command]
 fn archive_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, String> {
     let (_, connection) = open_workspace_database(&app)?;
-    connection
-        .execute(
-            "UPDATE notes SET folder = 'Archive', updated_at = ?1 WHERE id = ?2",
-            params![now_unix(), note_id],
-        )
-        .map_err(|error| error.to_string())?;
-    get_note(&connection, note_id)
+    vestra_core::archive_note(&connection, note_id)
 }
 
 #[tauri::command]
@@ -2774,58 +2534,15 @@ fn convert_note_to_task<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<T
 #[tauri::command]
 fn delete_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<(), String> {
     let (_, connection) = open_workspace_database(&app)?;
-    let changed = connection
-        .execute(
-            "UPDATE notes SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
-            params![now_unix(), note_id],
-        )
-        .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Note not found".to_string());
-    }
-    Ok(())
+    vestra_core::delete_note(&connection, note_id)
 }
 
 #[tauri::command]
 fn restore_note<R: Runtime>(app: AppHandle<R>, note_id: i64) -> Result<Note, String> {
     let (_, connection) = open_workspace_database(&app)?;
-    let changed = connection
-        .execute(
-            "UPDATE notes SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2",
-            params![now_unix(), note_id],
-        )
-        .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Note not found".to_string());
-    }
-    get_note(&connection, note_id)
+    vestra_core::restore_note(&connection, note_id)
 }
 
-fn purge_note_row(connection: &Connection, note_id: i64) -> Result<(), String> {
-    let trashed: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL)",
-            params![note_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    if !trashed {
-        return Err("Only notes in the trash can be deleted permanently".to_string());
-    }
-    connection
-        .execute(
-            "UPDATE notes SET parent_id = NULL WHERE parent_id = ?1",
-            params![note_id],
-        )
-        .map_err(|error| error.to_string())?;
-    connection
-        .execute(
-            "DELETE FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL",
-            params![note_id],
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(())
-}
 
 /// Hapus permanen. Hanya berlaku untuk note yang sudah ada di Sampah.
 #[tauri::command]
@@ -3165,16 +2882,7 @@ fn create_sprint<R: Runtime>(
 #[tauri::command]
 fn list_file_assets<R: Runtime>(app: AppHandle<R>) -> Result<Vec<FileAsset>, String> {
     let (root, connection) = open_workspace_database(&app)?;
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT {FILE_COLS} FROM file_assets ORDER BY updated_at DESC, id DESC"
-        ))
-        .map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([], |row| map_file_row(&root, row))
-        .map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())
+    vestra_core::list_file_assets(&root, &connection)
 }
 
 #[tauri::command]
