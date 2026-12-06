@@ -243,6 +243,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             s.store = store;
             // The editor shows what the database holds now, or closes if the note is gone.
             match s.note.and_then(|id| s.store.note(id)) {
+                // An edit that could not be saved stays in the editor.
+                Some(_) if s.note_dirty.is_some() => {}
                 Some(note) => {
                     s.note_title = TextEdit::new(note.title.clone());
                     s.note_body = TextEdit::new(note.body.clone());
@@ -283,6 +285,13 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     changed
 }
 
+fn save_on_exit(s: &mut App, _: &mut Tx) {
+    pages::flush_note(s);
+}
+
 fn main() {
-    rune::App::new(AppSpec { poll: Some(poll), ..AppSpec::new("Vestra", (1180.0, 760.0), init, view) }).run();
+    rune::App::new(AppSpec { poll: Some(poll), ..AppSpec::new("Vestra", (1180.0, 760.0), init, view) })
+        .on_close(save_on_exit)
+        .on_quit(save_on_exit)
+        .run();
 }

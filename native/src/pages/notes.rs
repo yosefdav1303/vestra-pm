@@ -24,25 +24,33 @@ const BLOCKS: [(&str, &str); 10] = [
     ("Bullet", "- "),
     ("Numbered", "1. "),
     ("Quote", "> "),
-    ("Code", "```\n\n```"),
+    ("Code", "``` "),
     ("Divider", "---"),
     ("Table", "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |"),
 ];
 
 /// Writes the open note if it has unsaved edits. An empty title keeps the saved one.
+/// Only the fields edited here are written, on top of what the database holds now, so an
+/// edit the Tauri app saved meanwhile stays. A failed write keeps the edit for another try.
 pub fn flush_note(s: &mut App) {
     if s.note_dirty.take().is_none() {
         return;
     }
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else { return };
     let typed = s.note_title.text.trim();
-    let title = if typed.is_empty() { note.title.clone() } else { typed.to_owned() };
-    let body = s.note_body.text.clone();
-    if title == note.title && body == note.body {
+    let title = (!typed.is_empty() && typed != note.title).then(|| typed.to_owned());
+    let body = (s.note_body.text != note.body).then(|| s.note_body.text.clone());
+    if title.is_none() && body.is_none() {
         return;
     }
-    let (id, folder, tags) = (note.id, note.folder.clone(), note.tags.clone());
-    s.store.write(|connection| vestra_core::update_note(connection, id, title, folder, tags, body));
+    let id = note.id;
+    let saved = s.store.write(|connection| {
+        let now = vestra_core::get_note(connection, id)?;
+        vestra_core::update_note(connection, id, title.unwrap_or(now.title), now.folder, now.tags, body.unwrap_or(now.body))
+    });
+    if saved.is_none() {
+        s.note_dirty = Some(Instant::now());
+    }
 }
 
 fn open_note(s: &mut App, id: i64) {
