@@ -435,10 +435,11 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .iter()
         .map(|level| SelectOption::new(*level, ui::priority_label(level)))
         .collect();
+    let shared = |field: El| field.grow(1.0).w(0.0).min_w(0.0);
     let pickers = row()
         .w_full()
         .gap(16.0)
-        .child(field(
+        .child(shared(field(
             t("Status"),
             select(
                 s,
@@ -453,8 +454,8 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
             )
             .build(k, &mut menus),
             k,
-        ))
-        .child(field(
+        )))
+        .child(shared(field(
             t("Priority"),
             select(
                 s,
@@ -469,11 +470,11 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
             )
             .build(k, &mut menus),
             k,
-        ));
+        )));
     let placing = row()
         .w_full()
         .gap(16.0)
-        .child(field(
+        .child(shared(field(
             t("Project"),
             select(
                 s,
@@ -488,8 +489,8 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
             )
             .build(k, &mut menus),
             k,
-        ))
-        .child(field(
+        )))
+        .child(shared(field(
             "Sprint",
             select(
                 s,
@@ -504,7 +505,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
             )
             .build(k, &mut menus),
             k,
-        ));
+        )));
     let dates = row()
         .gap(8.0)
         .center_y()
