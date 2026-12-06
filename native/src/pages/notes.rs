@@ -43,13 +43,21 @@ pub fn flush_note(s: &mut App) {
     if title.is_none() && body.is_none() {
         return;
     }
-    let id = note.id;
+    let (id, edited_title, edited_body) = (note.id, title.is_some(), body.is_some());
     let saved = s.store.write(|connection| {
         let now = vestra_core::get_note(connection, id)?;
         vestra_core::update_note(connection, id, title.unwrap_or(now.title), now.folder, now.tags, body.unwrap_or(now.body))
     });
-    if saved.is_none() {
+    let Some(saved) = saved else {
         s.note_dirty = Some(Instant::now());
+        return;
+    };
+    // A field left alone here follows the database, so it is not taken for an edit next time.
+    if !edited_title && s.note_title.text != saved.title {
+        s.note_title = TextEdit::new(saved.title);
+    }
+    if !edited_body && s.note_body.text != saved.body {
+        s.note_body = TextEdit::new(saved.body);
     }
 }
 
