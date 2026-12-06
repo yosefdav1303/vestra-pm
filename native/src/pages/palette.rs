@@ -163,7 +163,7 @@ fn entries(s: &App) -> Vec<Entry> {
     });
     for (page, name, glyph, _) in PAGES
         .iter()
-        .filter(|entry| !matches!(entry.0, Page::Search | Page::Scrum))
+        .filter(|entry| !matches!(entry.0, Page::Search | Page::Scrum | Page::Timeline))
     {
         let label = t(name);
         if !lower.is_empty() && !has(label) {

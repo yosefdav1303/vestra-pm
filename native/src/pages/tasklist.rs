@@ -75,7 +75,7 @@ pub fn work_tabs(s: &App, k: &Kit) -> El {
         .border(1.0, k.c.border_muted)
         .child(tab(Some(Page::Tasks), "List", &ui::TASKS))
         .child(tab(Some(Page::Scrum), "Scrum", &ui::SCRUM))
-        .child(tab(None, "Timeline", &ui::TIMELINE))
+        .child(tab(Some(Page::Timeline), "Timeline", &ui::TIMELINE))
 }
 
 fn button(glyph: &'static Icon, words: String, k: &Kit) -> El {

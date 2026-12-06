@@ -43,6 +43,9 @@ mod skills;
 mod tasklist;
 mod tasks;
 mod templates;
+mod timeline;
+#[cfg(test)]
+mod timeline_tests;
 mod today;
 
 pub use archive::{LibraryView, archive};
@@ -71,6 +74,7 @@ pub use skills::{load_skills, tick_skills};
 pub use tasklist::{TaskView, tasks, work_tabs};
 pub use tasks::detail_dialog;
 pub use templates::templates;
+pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
 
 pub use island::{hang as hang_notch, tick as tick_notch};

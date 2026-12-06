@@ -26,6 +26,23 @@ pub fn t(source: &str) -> &str {
     }
     match source {
         "Overdue" => "Terlambat",
+        "Group:" => "Grup:",
+        "Task with a due date" => "Task dengan tenggat",
+        "Task name" => "Nama task",
+        "Sprint name" => "Nama sprint",
+        "Pick valid dates first" => "Pilih tanggal yang benar dulu",
+        "set dates" => "atur tanggal",
+        "No dates yet. Click the sprint name on the left." => {
+            "Belum punya tanggal: klik nama sprint di kiri."
+        }
+        "Nothing here yet. Use Add to put a task or sprint on the timeline." => {
+            "Belum ada apa-apa. Pakai Tambah untuk menaruh task atau sprint di timeline."
+        }
+        "Add" => "Tambah",
+        "Back" => "Kembali",
+        "Forward" => "Maju",
+        "off" => "mati",
+        "Quarter" => "Kuartal",
         "Use" => "Pakai",
         "Reading usage…" => "Membaca pemakaian…",
         "Sign in to see usage." => "Login untuk melihat pemakaian.",

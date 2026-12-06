@@ -226,7 +226,7 @@ fn shift(s: &mut App, step: i32) {
     s.month = moved.unwrap_or(first);
 }
 
-fn small(label: &str, on: bool, k: &Kit) -> El {
+pub(super) fn small(label: &str, on: bool, k: &Kit) -> El {
     let mut item = row()
         .h(26.0)
         .px(9.0)
@@ -248,7 +248,7 @@ fn small(label: &str, on: bool, k: &Kit) -> El {
     }))
 }
 
-fn arrow(glyph: &'static Icon, label: &str, k: &Kit) -> El {
+pub(super) fn arrow(glyph: &'static Icon, label: &str, k: &Kit) -> El {
     el().size(26.0, 26.0)
         .center()
         .radius(7.0)

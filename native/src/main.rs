@@ -31,6 +31,7 @@ pub enum Page {
     Today,
     Tasks,
     Scrum,
+    Timeline,
     Projects,
     Calendar,
     Focus,
@@ -44,7 +45,7 @@ pub enum Page {
 }
 
 /// The desktop app's sidebar: its order, its labels and its groups ("" has no heading).
-const PAGES: [(Page, &str, &Icon, &str); 15] = [
+const PAGES: [(Page, &str, &Icon, &str); 16] = [
     (Page::Search, "Search", &ui::SEARCH, ""),
     (Page::Home, "Home", &ui::HOME, ""),
     (Page::Notes, "Notes", &ui::NOTES, ""),
@@ -53,6 +54,7 @@ const PAGES: [(Page, &str, &Icon, &str); 15] = [
     (Page::Projects, "Projects", &ui::PROJECTS, "Work"),
     (Page::Tasks, "Tasks", &ui::TASKS, "Work"),
     (Page::Scrum, "Scrum", &ui::SCRUM, "Work"),
+    (Page::Timeline, "Timeline", &ui::TIMELINE, "Work"),
     (Page::Calendar, "Calendar", &ui::CALENDAR, "Work"),
     (Page::Canvas, "Canvas", &ui::CANVAS, "Work"),
     (Page::Focus, "Focus", &ui::FOCUS, "Work"),
@@ -85,6 +87,7 @@ pub struct App {
     pub scrum: pages::ScrumView,
     pub projects: pages::ProjectsView,
     pub cal: pages::CalendarView,
+    pub timeline: pages::TimelineView,
     pub nv: pages::NotesView,
     pub lib: pages::LibraryView,
     pub fv: pages::FilesView,
@@ -200,6 +203,7 @@ fn workspace(notch: bool) -> App {
         scrum: pages::ScrumView::default(),
         projects: pages::ProjectsView::default(),
         cal: pages::CalendarView::default(),
+        timeline: pages::TimelineView::default(),
         nv: pages::NotesView::default(),
         lib: pages::LibraryView::default(),
         fv: pages::FilesView::default(),
@@ -373,7 +377,8 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
 fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
     let row_for = |page: Page, name: &'static str, glyph: &'static Icon| {
         // Scrum is a view of Tasks, so the Tasks row stays lit on it.
-        let on = s.page == page || (page == Page::Tasks && s.page == Page::Scrum);
+        let on = s.page == page
+            || (page == Page::Tasks && matches!(s.page, Page::Scrum | Page::Timeline));
         let ink = if on { k.c.text_base } else { k.c.text_muted };
         let mut item = row()
             .key(name)
@@ -473,7 +478,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
     let mut group = "";
     for (page, name, glyph, heading) in PAGES
         .iter()
-        .filter(|entry| entry.3 != "System" && entry.0 != Page::Scrum)
+        .filter(|entry| entry.3 != "System" && !matches!(entry.0, Page::Scrum | Page::Timeline))
     {
         if *heading != group {
             group = heading;
@@ -578,6 +583,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Today
             | Page::Tasks
             | Page::Scrum
+            | Page::Timeline
             | Page::Projects
             | Page::Focus
             | Page::Calendar
@@ -612,6 +618,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Today => body,
         Page::Tasks => body,
         Page::Scrum => body,
+        Page::Timeline => pages::timeline(s, &k, &mut layer),
         Page::Projects => body,
         Page::Calendar => pages::calendar(s, &k),
         Page::Focus => pages::focus(s, &k, &mut layer),
@@ -642,7 +649,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
     }
     let title = match s.page {
-        Page::Tasks | Page::Scrum => {
+        Page::Tasks | Page::Scrum | Page::Timeline => {
             crumbs = crumbs
                 .child(crumb("Tasks", k.c.text_muted))
                 .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
@@ -654,6 +661,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
             if s.page == Page::Tasks {
                 "List".to_owned()
+            } else if s.page == Page::Timeline {
+                "Timeline".to_owned()
             } else {
                 pages::scrum_crumbs(s).1
             }
