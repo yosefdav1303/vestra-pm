@@ -80,6 +80,8 @@ pub struct SavedChat {
     pub title: String,
     pub folder: String,
     pub turns: Vec<(bool, String)>,
+    /// Proposed workspace changes and where each stands, so Undo survives reopening.
+    pub acts: Vec<super::assistant_act::Act>,
 }
 
 const CHATS: &str = "native.chats";
@@ -135,6 +137,7 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    acts: serde_json::from_value(chat["acts"].clone()).unwrap_or_default(),
                 })
                 .collect()
         })
@@ -151,7 +154,7 @@ pub(super) fn save_chats(s: &mut App) {
         s.chat.current = Some(id);
         let turns = s.chat.thread.clone();
         match s.chat.chats.iter_mut().find(|chat| chat.id == id) {
-            Some(chat) => chat.turns = turns,
+            Some(chat) => (chat.turns, chat.acts) = (turns, s.chat.acts.clone()),
             None => {
                 let title: String = turns[0]
                     .1
@@ -168,6 +171,7 @@ pub(super) fn save_chats(s: &mut App) {
                         title,
                         folder: String::new(),
                         turns,
+                        acts: s.chat.acts.clone(),
                     },
                 );
             }
@@ -178,7 +182,7 @@ pub(super) fn save_chats(s: &mut App) {
         .chats
         .iter()
         .map(|chat| {
-            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns })
+            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts })
         })
         .collect();
     let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived })

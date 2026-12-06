@@ -10,12 +10,12 @@ use super::quickadd;
 use crate::App;
 use crate::i18n::t;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Create {
-        priority: &'static str,
+        priority: String,
         due: Option<i64>,
-        repeat: &'static str,
+        repeat: String,
     },
     Split {
         parent: i64,
@@ -31,7 +31,7 @@ pub enum Kind {
 }
 
 /// Where a proposal stands, with what Undo needs once it is applied.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum State {
     Pending,
     Dismissed,
@@ -45,7 +45,7 @@ pub enum State {
     Tidied(Vec<(i64, f64, f64)>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Act {
     /// The answer in the thread this card sits under.
     pub turn: usize,
@@ -205,9 +205,9 @@ pub fn plan(s: &App, words: &str) -> Option<(String, Option<(String, Kind)>)> {
             &quick.title
         },
         Kind::Create {
-            priority: quick.priority,
+            priority: quick.priority.to_owned(),
             due: quick.due,
-            repeat: quick.repeat,
+            repeat: quick.repeat.to_owned(),
         },
     )
 }
@@ -268,7 +268,7 @@ fn accept(s: &mut App, at: usize) {
             repeat,
         } => {
             let (title, priority, due, repeat) =
-                (act.title.clone(), (*priority).to_owned(), *due, *repeat);
+                (act.title.clone(), priority.clone(), *due, repeat.clone());
             s.store
                 .write(move |connection| {
                     let task = vestra_core::create_task(
@@ -283,7 +283,7 @@ fn accept(s: &mut App, at: usize) {
                         reschedule(connection, &task, due, None, None)?;
                     }
                     if !repeat.is_empty() {
-                        vestra_core::set_task_recurrence(connection, task.id, repeat.to_owned())?;
+                        vestra_core::set_task_recurrence(connection, task.id, repeat.clone())?;
                     }
                     Ok(State::Made(vec![task.id]))
                 })
@@ -344,6 +344,7 @@ fn accept(s: &mut App, at: usize) {
         Ok(state) => {
             s.chat.acts[at].state = state;
             (s.chat.said, s.chat.error) = (Some(t("Workspace change applied").to_owned()), None);
+            super::assistant::save_chats(s);
         }
         Err(error) => s.chat.error = Some(t(&error).to_owned()),
     }
@@ -379,6 +380,7 @@ pub fn undo(s: &mut App, at: usize) {
     if undone {
         s.chat.acts[at].state = State::Undone;
         s.chat.said = Some(t("Assistant action undone").to_owned());
+        super::assistant::save_chats(s);
     }
 }
 
@@ -455,7 +457,7 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             due,
             repeat,
         } => {
-            let mut chips = row().gap(5.0).child(square_chip((*priority).to_owned(), k));
+            let mut chips = row().gap(5.0).child(square_chip(priority.clone(), k));
             if let Some(due) = due {
                 chips = chips.child(square_chip(when(*due), k));
             }
@@ -482,6 +484,7 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
                         if let Some(act) = s.chat.acts.get_mut(at) {
                             act.state = State::Dismissed;
                         }
+                        super::assistant::save_chats(s);
                     }),
             ),
         State::Dismissed | State::Undone => return Some(body),
