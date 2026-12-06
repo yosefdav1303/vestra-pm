@@ -2315,7 +2315,9 @@ export function CanvasPage() {
                         "w-full flex-1 resize-none outline-none",
                         item.kind === "text"
                           ? "cv-text-in"
-                          : "min-h-[60px] rounded-md border border-border/60 bg-background/70 p-2 text-[12px] leading-relaxed text-foreground placeholder:text-muted-foreground/60",
+                          : item.kind === "sticky"
+                            ? "min-h-[60px] rounded-md border border-transparent bg-white/25 p-2 text-[12px] leading-relaxed text-[#17202a] placeholder:text-[#17202a]/60"
+                            : "min-h-[60px] rounded-md border border-border/60 bg-background/70 p-2 text-[12px] leading-relaxed text-foreground placeholder:text-muted-foreground/60",
                       )}
                       rows={
                         item.kind === "text"
@@ -2340,7 +2342,11 @@ export function CanvasPage() {
                     <p
                       className={cn(
                         "whitespace-pre-wrap text-[12px] leading-relaxed",
-                        item.text ? "text-foreground/90" : "",
+                        item.text && item.kind === "sticky"
+                          ? "text-[#17202a]/90"
+                          : item.text
+                            ? "text-foreground/90"
+                            : "",
                         !item.text &&
                           item.kind !== "sticky" &&
                           "italic text-muted-foreground",
