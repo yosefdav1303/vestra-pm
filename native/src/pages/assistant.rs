@@ -94,12 +94,16 @@ const CHATS: &str = "native.chats";
 pub const REASONING: &str = "assistant.reasoning";
 
 pub fn load_chats(s: &mut App) {
-    if let Some(level) = s.store.setting(REASONING) {
-        s.chat.reasoning = level;
-    }
-    if let Some(raw) = s.store.setting(super::assistant_side::MEMORY) {
-        s.chat.memory.facts = super::assistant_side::parse(&raw);
-    }
+    s.chat.thread.clear();
+    s.chat.current = None;
+    s.chat.acts.clear();
+    s.chat.before = None;
+    s.chat.reasoning = s.store.setting(REASONING).unwrap_or_default();
+    s.chat.memory.facts = s
+        .store
+        .setting(super::assistant_side::MEMORY)
+        .map(|raw| super::assistant_side::parse(&raw))
+        .unwrap_or_default();
     let saved: serde_json::Value = s
         .store
         .setting(CHATS)

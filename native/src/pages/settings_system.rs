@@ -34,6 +34,7 @@ fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
     super::flush_note(s);
     match s.store.move_to(target.as_deref()) {
         Ok(adopted) => {
+            super::load_chats(s);
             s.set.said = Some(format!(
                 "{} {}",
                 t(if adopted {
