@@ -1,7 +1,7 @@
 //! Small pieces every page shares.
 
 use chrono::{Local, NaiveDate, TimeZone};
-use rune::{Color, El, Icon, col, el, row, text};
+use rune::{Color, El, Family, Icon, TextStyle, col, el, row, text};
 use rune_kit::Kit;
 use vestra_core::Task;
 
@@ -58,12 +58,23 @@ pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
 
+/// The heading face: Manrope, as `--display` in the desktop app.
+pub fn display(size: f32, weight: f32) -> TextStyle {
+    TextStyle { family: Family::Named("Manrope"), tracking: -0.01 * size, ..TextStyle::new(size, weight).lh(size * 1.25) }
+}
+
+/// A card's title with its count in a chip.
 pub fn heading(title: &str, count: usize, k: &Kit) -> El {
     row()
         .gap(8.0)
         .center_y()
-        .child(text(title.to_owned()).font(k.ty.ui_medium).color(k.c.text_base))
-        .child(text(count.to_string()).font(k.ty.small).color(k.c.text_faint))
+        .child(text(title.to_owned()).font(display(14.0, 800.0)).color(k.c.text_base))
+        .child(row().h(19.0).px(7.0).center().radius(9.5).fill(k.c.layer_02).child(text(count.to_string()).font(TextStyle::new(10.5, 650.0)).color(k.c.text_muted)))
+}
+
+/// A group label: small, bold, spaced capitals.
+pub fn eyebrow(words: &str, k: &Kit) -> El {
+    text(words.to_uppercase()).font(TextStyle { tracking: 1.0, ..TextStyle::new(10.0, 700.0) }).color(k.c.text_faint)
 }
 
 pub fn muted(message: impl Into<String>, k: &Kit) -> El {
@@ -75,7 +86,7 @@ pub fn label(message: impl Into<String>, k: &Kit) -> El {
 }
 
 pub fn card(k: &Kit) -> El {
-    col().radius(k.radius.md).fill(k.c.layer_01).border(1.0, k.c.border_muted)
+    col().radius(12.0).fill(k.c.layer_01).border(1.0, k.c.border_muted)
 }
 
 pub fn bar(done: usize, total: usize, k: &Kit) -> El {
