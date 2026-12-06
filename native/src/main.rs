@@ -234,7 +234,21 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .control_size(ControlSize::Regular)
         .on_press(|s: &mut App| {
             pages::flush_note(s);
-            s.store = Store::open();
+            let store = Store::open();
+            // Ids picked in one workspace mean nothing in another.
+            if store.root != s.store.root {
+                (s.project_filter, s.sprint, s.detail, s.open) = (None, None, None, None);
+                (s.timer.task, s.note, s.confirm) = (None, None, None);
+            }
+            s.store = store;
+            // The editor shows what the database holds now, or closes if the note is gone.
+            match s.note.and_then(|id| s.store.note(id)) {
+                Some(note) => {
+                    s.note_title = TextEdit::new(note.title.clone());
+                    s.note_body = TextEdit::new(note.body.clone());
+                }
+                None => s.note = None,
+            }
         })
         .build(&k)
         .key("reload");
