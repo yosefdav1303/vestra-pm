@@ -235,6 +235,7 @@ fn workspace(notch: bool) -> App {
     let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
     pages::show_canvas(&mut app, newest);
     pages::load_settings(&mut app);
+    pages::load_chats(&mut app);
     app
 }
 
@@ -609,7 +610,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Focus => pages::focus(s, &k, &mut layer),
         Page::Notes => pages::notes(s, &k),
         Page::Canvas => pages::canvas(s, &k, &mut layer, body),
-        Page::Assistant => pages::assistant(s, &k, &mut layer, body),
+        Page::Assistant => pages::assistant(s, &k, &mut layer),
         Page::Files => pages::files(s, &k),
         Page::Archive => pages::archive(s, &k, body),
         Page::Settings => pages::settings(s, &k),
@@ -651,6 +652,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
         }
         Page::Archive => "Archive".to_owned(),
+        Page::Assistant => {
+            crumbs = crumbs
+                .child(crumb("AI Assistant", k.c.text_muted))
+                .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
+            pages::chat_name(s)
+        }
         Page::Settings => {
             crumbs = crumbs
                 .child(crumb("Settings", k.c.text_muted))

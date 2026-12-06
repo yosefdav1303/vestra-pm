@@ -2,6 +2,7 @@
 
 mod archive;
 mod assistant;
+mod assistant_view;
 mod calendar;
 mod canvas;
 mod files;
@@ -23,7 +24,8 @@ mod templates;
 mod today;
 
 pub use archive::{LibraryView, archive};
-pub use assistant::{Chat, assistant, poll_chat};
+pub use assistant::{Chat, load_chats, poll_chat};
+pub use assistant_view::{assistant, chat_name};
 pub use calendar::{CalendarView, calendar};
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use files::{FilesView, files};
