@@ -277,8 +277,18 @@ pub(super) fn export_tasks_and_open(s: &mut App) {
     }
 }
 
+fn csv_cell(value: &str) -> String {
+    let safe = if value.starts_with(['=', '+', '-', '@', '\t', '\r'])
+        || value.trim_start().starts_with(['=', '+', '-', '@'])
+    {
+        format!("'{value}")
+    } else {
+        value.to_owned()
+    };
+    format!("\"{}\"", safe.replace('"', "\"\""))
+}
+
 fn write_tasks_csv(s: &mut App) -> Option<PathBuf> {
-    let cell = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
     let mut sheet =
         String::from("\u{feff}Title,Status,Priority,Due,Project,Sprint,Description\r\n");
     for task in &s.store.tasks {
@@ -306,7 +316,7 @@ fn write_tasks_csv(s: &mut App) -> Option<PathBuf> {
             sprint,
             task.description.as_str(),
         ];
-        sheet.push_str(&cells.map(cell).join(","));
+        sheet.push_str(&cells.map(csv_cell).join(","));
         sheet.push_str("\r\n");
     }
     let mut exports_dir = None;
