@@ -59,8 +59,25 @@ fn group(label: String, ink: rune::Color, top: f32) -> El {
 }
 
 fn capture(s: &mut App, _: &mut Tx) {
-    let words = s.new_task.text.trim().to_owned();
+    let mut words = s.new_task.text.trim().to_owned();
+    // A typed prefix picks the kind, as in the desktop app.
+    for (prefix, kind) in [
+        ("/task ", 0),
+        ("/note ", 1),
+        ("/remind ", 2),
+        ("/ingat ", 2),
+    ] {
+        if let Some(rest) = words.strip_prefix(prefix) {
+            (words, s.capture_kind) = (rest.trim().to_owned(), kind);
+            break;
+        }
+    }
     if words.is_empty() {
+        return;
+    }
+    if s.capture_kind == 2 {
+        super::notch::add_reminder_at(s, words, None);
+        s.new_task = rune::TextEdit::new("");
         return;
     }
     if s.capture_kind == 1 {
@@ -639,8 +656,33 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
             ),
     );
     let coming: Vec<&Task> = due.iter().chain(later.iter()).take(4).copied().collect();
-    if coming.is_empty() {
+    let saved = super::notch::reminders(s);
+    if coming.is_empty() && saved.is_empty() {
         agenda = agenda.child(words(t("Nothing coming up."), k));
+    }
+    for (_, name, _) in saved.iter().take(2) {
+        agenda = agenda.child(
+            row()
+                .w_full()
+                .h(28.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text(t("Reminder"))
+                        .font(face(12.5, 400.0))
+                        .color(c.text_faint)
+                        .w(52.0),
+                )
+                .child(el().size(7.0, 7.0).radius(4.0).fill(ui::rgb("#f5857d")))
+                .child(
+                    text(name.clone())
+                        .font(face(12.5, 400.0))
+                        .color(c.text_base)
+                        .truncate()
+                        .grow(1.0)
+                        .w(0.0),
+                ),
+        );
     }
     for task in coming {
         let when = task
