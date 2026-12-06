@@ -31,6 +31,7 @@ pub struct Tools {
     /// The open page's saved versions, once asked for.
     pub history: Option<Vec<NoteVersion>>,
     pub quick: TextEdit,
+    pub pictures: super::notes_images::Pictures,
 }
 
 pub struct Slash {

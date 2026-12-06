@@ -387,6 +387,12 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                         .on_edit(|s: &mut App| &mut s.nv.line)
                         .on_change(|s: &mut App, _| typed(s))
                         .on_submit(enter)
+                        .on_input_paste(|s: &mut App, content, _| {
+                            content.text().is_empty()
+                                && content
+                                    .image()
+                                    .is_some_and(|image| super::notes_images::paste(s, image.png()))
+                        })
                         .build(k)
                         .key(format!("block-input-{index}")),
                 ),
@@ -408,6 +414,9 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .wrap()
     };
     let body = match found {
+        _ if super::notes_images::reference(line).is_some() => {
+            super::notes_images::picture(s, line, k)
+        }
         Kind::H1 => el().w_full().pt(8.0).child(plain(
             TextStyle {
                 tracking: -0.52,

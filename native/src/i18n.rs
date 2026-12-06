@@ -615,6 +615,7 @@ pub fn t(source: &str) -> &str {
         "Subpages" => "Subhalaman",
         "New subpage" => "Sub-halaman baru",
         "Version history" => "Riwayat versi",
+        "Image not found:" => "Gambar tidak ditemukan:",
         "No earlier versions yet." => "Belum ada versi sebelumnya.",
         "Quick add: type a note, press Enter" => "Quick add: ketik catatan, tekan Enter",
         "Favorite" => "Favorit",

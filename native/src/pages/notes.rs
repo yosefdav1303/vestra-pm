@@ -63,6 +63,8 @@ pub fn open_note(s: &mut App, id: i64) {
     s.nv.tools.history = None;
     s.nv.tools.tagging = false;
     s.nv.tools.rows.clear();
+    s.nv.tools.pictures.clear();
+    super::notes_images::load(s);
 }
 
 pub(super) fn close_note(s: &mut App) {

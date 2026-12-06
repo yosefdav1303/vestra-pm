@@ -15,6 +15,9 @@ mod mockup;
 mod notch;
 mod notch_desk;
 mod notes;
+mod notes_images;
+#[cfg(test)]
+mod notes_images_tests;
 mod notes_page;
 mod notes_tools;
 #[cfg(test)]
