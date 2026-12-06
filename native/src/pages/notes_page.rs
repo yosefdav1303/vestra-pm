@@ -25,6 +25,7 @@ pub enum Font {
 
 impl Font {
     const SETTING: &str = "notes.font";
+    const ALL: [Self; 3] = [Self::Plain, Self::Serif, Self::Mono];
 
     pub fn saved(s: &App) -> Self {
         match s.store.setting(Self::SETTING).as_deref() {
@@ -39,14 +40,6 @@ impl Font {
             Self::Plain => "Default font",
             Self::Serif => "Serif",
             Self::Mono => "Mono",
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Plain => Self::Serif,
-            Self::Serif => Self::Mono,
-            Self::Mono => Self::Plain,
         }
     }
 
@@ -1041,7 +1034,7 @@ fn tool(glyph: &'static Icon, label: &str, k: &Kit) -> El {
 }
 
 /// What Notes adds to the top bar: the list's buttons, or the open page's tools.
-pub fn notes_actions(s: &App, k: &Kit) -> El {
+pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if s.page != Page::Notes {
         return el();
     }
@@ -1077,6 +1070,42 @@ pub fn notes_actions(s: &App, k: &Kit) -> El {
             .child(new_page);
     };
     let favorite = s.store.note(id).is_some_and(|note| note.favorite);
+    let font_menu = super::menu::menu(
+        s,
+        k,
+        layer,
+        "note-font-menu",
+        t("Font for notes"),
+        el().h(26.0)
+            .px(8.0)
+            .center()
+            .radius(7.0)
+            .border(1.0, k.c.border_base)
+            .hover_fill(k.c.hover)
+            .key("note-font")
+            .role("button")
+            .label(t("Font for notes"))
+            .focusable(true)
+            .child(
+                text(t(s.nv.font.name()).to_owned())
+                    .font(face(11.5, 500.0))
+                    .color(k.c.text_muted),
+            ),
+        Font::ALL
+            .iter()
+            .map(|font| (t(font.name()).to_owned(), *font == s.nv.font))
+            .collect(),
+        |s, at| {
+            s.nv.font = Font::ALL[at];
+            let saved = match s.nv.font {
+                Font::Plain => "default",
+                Font::Serif => "serif",
+                Font::Mono => "mono",
+            };
+            s.store
+                .write(|connection| vestra_core::write_setting(connection, Font::SETTING, saved));
+        },
+    );
     row()
         .gap(6.0)
         .center_y()
@@ -1097,34 +1126,7 @@ pub fn notes_actions(s: &App, k: &Kit) -> El {
                     close_note(s);
                 }),
         )
-        .child(
-            el().h(26.0)
-                .px(8.0)
-                .center()
-                .radius(7.0)
-                .border(1.0, k.c.border_base)
-                .hover_fill(k.c.hover)
-                .key("note-font")
-                .role("button")
-                .label(t("Font for notes"))
-                .focusable(true)
-                .on_press(|s: &mut App| {
-                    s.nv.font = s.nv.font.next();
-                    let saved = match s.nv.font {
-                        Font::Plain => "default",
-                        Font::Serif => "serif",
-                        Font::Mono => "mono",
-                    };
-                    s.store.write(|connection| {
-                        vestra_core::write_setting(connection, Font::SETTING, saved)
-                    });
-                })
-                .child(
-                    text(t(s.nv.font.name()).to_owned())
-                        .font(face(11.5, 500.0))
-                        .color(k.c.text_muted),
-                ),
-        )
+        .child(font_menu)
         .child(
             tool(&ui::PANEL, t("Toggle page details"), k)
                 .key("note-rail")

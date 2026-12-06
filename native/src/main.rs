@@ -750,7 +750,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
         .child(crumbs.child(crumb(&title, k.c.text_base)))
         .child(spacer())
-        .child(pages::notes_actions(s, &k))
+        .child(pages::notes_actions(s, &k, &mut layer))
         .child(
             row()
                 .key("top-search")
@@ -838,7 +838,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     } else if s.page == Page::Tasks {
         pages::tasks(s, &k, &mut layer)
     } else if s.page == Page::Scrum {
-        pages::scrum(s, &k)
+        pages::scrum(s, &k, &mut layer)
     } else if s.page == Page::Projects {
         pages::projects(s, &k, &mut layer)
     } else if matches!(

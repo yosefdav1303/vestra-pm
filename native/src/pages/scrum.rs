@@ -554,7 +554,7 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
     )
 }
 
-pub fn scrum(s: &App, k: &Kit) -> El {
+pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let view = &s.scrum;
     let sprint = current(s);
@@ -602,39 +602,46 @@ pub fn scrum(s: &App, k: &Kit) -> El {
         )
     });
     let (shown, _) = scrum_crumbs(s);
+    let sprint_menu = super::menu::menu(
+        s,
+        k,
+        layer,
+        "sprint-menu",
+        t("Choose sprint"),
+        row()
+            .key("sprint-pick")
+            .gap(7.0)
+            .center_y()
+            .role("button")
+            .label(t("Choose sprint"))
+            .focusable(true)
+            .press_on_return()
+            .child(
+                text(sprint.map_or_else(|| t("No sprint yet").to_owned(), |x| x.name.clone()))
+                    .font(TextStyle {
+                        tracking: -0.39,
+                        ..face(13.0, 600.0)
+                    })
+                    .color(c.text_base),
+            )
+            .child(icon(&ui::CHEVRON_DOWN, 15.0).color(c.text_muted)),
+        s.store
+            .sprints
+            .iter()
+            .map(|entry| {
+                (
+                    entry.name.clone(),
+                    sprint.is_some_and(|shown| shown.id == entry.id),
+                )
+            })
+            .collect(),
+        |s, at| s.sprint = s.store.sprints.get(at).map(|sprint| sprint.id),
+    );
     let mut pick = row()
         .min_h(26.0)
         .gap(8.0)
         .center_y()
-        .child(
-            row()
-                .key("sprint-pick")
-                .gap(7.0)
-                .center_y()
-                .role("button")
-                .label(t("Choose sprint"))
-                .focusable(true)
-                .press_on_return()
-                .child(
-                    text(sprint.map_or_else(|| t("No sprint yet").to_owned(), |x| x.name.clone()))
-                        .font(TextStyle {
-                            tracking: -0.39,
-                            ..face(13.0, 600.0)
-                        })
-                        .color(c.text_base),
-                )
-                .child(icon(&ui::CHEVRON_DOWN, 15.0).color(c.text_muted))
-                .on_press(|s: &mut App| {
-                    // Each press shows the next sprint.
-                    let ids: Vec<i64> = s.store.sprints.iter().map(|sprint| sprint.id).collect();
-                    let at = current(s)
-                        .and_then(|sprint| ids.iter().position(|id| *id == sprint.id))
-                        .unwrap_or(0);
-                    if !ids.is_empty() {
-                        s.sprint = Some(ids[(at + 1) % ids.len()]);
-                    }
-                }),
-        )
+        .child(sprint_menu)
         .child(
             row()
                 .h(19.0)

@@ -51,6 +51,7 @@ mod home_widgets;
 mod home_widgets_tests;
 mod island;
 mod library;
+mod menu;
 mod mockup;
 mod notch;
 mod notch_desk;
