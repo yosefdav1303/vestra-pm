@@ -41,6 +41,7 @@ jobs:
         shell: pwsh
         working-directory: native
         run: |
+          choco install nsis --yes --no-progress
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
