@@ -536,6 +536,25 @@ pub fn t(source: &str) -> &str {
         "Font for notes" => "Font untuk catatan",
         "Default font" => "Font bawaan",
         "AI plan" => "Rencana AI",
+        "Quick add" => "Quick add",
+        "Everything created here goes straight into local SQLite." => {
+            "Semua yang dibuat di sini langsung masuk ke SQLite lokal."
+        }
+        "What's on your mind?" => "Apa yang ada di pikiranmu?",
+        "Body" => "Isi",
+        "Context, a decision, or a short observation…" => {
+            "Konteks, keputusan, atau observasi singkat…"
+        }
+        "Save note" => "Simpan note",
+        "What needs to move forward?" => "Apa yang perlu maju?",
+        "Definition of done, sources, or notes…" => "Definisi selesai, sumber, atau catatan…",
+        "Destination folder" => "Folder tujuan",
+        "Choose files (max 50 MB each)" => "Pilih file (maks 50 MB per file)",
+        "The title can stay empty. Ctrl+Enter saves and opens the note in the editor." => {
+            "Judul boleh kosong. Ctrl+Enter menyimpan dan membuka note di editor."
+        }
+        "New tasks show up in Tasks as Todo." => "Task baru muncul di Tasks sebagai Todo.",
+        "Parsed" => "Terparse",
         "Saved to" => "Tersimpan di",
         "Understand the request and recent chat" => "Memahami permintaan dan chat terakhir",
         "Gather workspace evidence" => "Mengumpulkan bukti workspace",

@@ -195,25 +195,7 @@ fn run(s: &mut App, action: Run) {
             super::flush_note(s);
             s.page = page;
         }
-        Run::CreateTask => {
-            if needle.is_empty() {
-                s.page = Page::Tasks;
-                return;
-            }
-            let made = s.store.write(|connection| {
-                vestra_core::create_task(
-                    connection,
-                    needle,
-                    String::new(),
-                    "medium".into(),
-                    None,
-                    None,
-                )
-            });
-            if let Some(task) = made {
-                s.edit_task(task.id);
-            }
-        }
+        Run::CreateTask => super::open_sheet(s, super::SheetTab::Task, &needle),
         Run::NewPage => super::new_note(s, "Untitled", "Inbox", "", ""),
         Run::Ask => {
             s.chat.prompt = rune::TextEdit::new(&needle);

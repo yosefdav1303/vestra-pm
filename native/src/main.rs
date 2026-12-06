@@ -94,6 +94,7 @@ pub struct App {
     pub set: pages::SettingsView,
     pub capture_kind: u8,
     pub palette: pages::PaletteView,
+    pub sheet: pages::Sheet,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
@@ -213,6 +214,7 @@ fn workspace(notch: bool) -> App {
             open: searching,
             ..Default::default()
         },
+        sheet: pages::Sheet::default(),
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
@@ -633,6 +635,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Settings => pages::settings(s, &k),
     };
     pages::detail_dialog(s, &k, &mut layer);
+    pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
@@ -769,7 +772,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                         .font(TextStyle::new(12.0, 650.0))
                         .color(ui::rgb("#171717")),
                 )
-                .on_press(|s: &mut App| pages::new_note(s, "Untitled", "", "", "")),
+                .on_press(|s: &mut App| pages::open_sheet(s, pages::SheetTab::Note, "")),
         )
         // The window's own buttons sit over the bar's trailing edge.
         .child(el().w((cx.chrome_insets().trailing - 16.0 + 4.0).max(0.0)));
