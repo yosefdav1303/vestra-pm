@@ -261,23 +261,43 @@ fn workspace(notch: bool) -> App {
     app
 }
 
-/// The desktop app's tokens (`v2.css`), dark or light, as it paints them.
-fn kit(light: bool) -> Kit {
+/// The desktop app's tokens (`v2.css`), dark or light, with the saved palette applied.
+fn palette_colors(name: Option<&str>) -> (&'static str, &'static str) {
+    match name.unwrap_or("vestra") {
+        "troupe" => ("#08090a", "#3b9eff"),
+        "cursor" => ("#181818", "#88c0d0"),
+        "catppuccin" => ("#1e1e2e", "#b4befe"),
+        "dracula" => ("#1d1e28", "#bd93f9"),
+        "nord" => ("#2e3440", "#88c0d0"),
+        "gruvbox" => ("#282828", "#83a598"),
+        "tokyonight" => ("#1a1b26", "#7aa2f7"),
+        "ayu" => ("#0b0e14", "#39bae6"),
+        "one-dark" => ("#282c34", "#61afef"),
+        "github" => ("#0d1117", "#58a6ff"),
+        _ => ("#08090b", "#e5e5e5"),
+    }
+}
+
+fn kit(light: bool, palette: Option<&str>) -> Kit {
     ui::set_light(false);
+    let (dark_bg, dark_accent) = palette_colors(palette);
     let (bg, fg, muted, faint) = if light {
         ("#ffffff", "#1a1a1a", "#5c5c5c", "#666666")
     } else {
-        ("#08090b", "#fafafa", "#a1a1a1", "#8e8e8e")
+        (dark_bg, "#fafafa", "#a1a1a1", "#8e8e8e")
     };
+    let accent = if light { "#1c1c1c" } else { dark_accent };
     let mut k = Kit::from_palette(PaletteSeed {
         bg: ui::rgb(bg),
         fg: ui::rgb(fg),
-        accent: ui::rgb(if light { "#1c1c1c" } else { "#e5e5e5" }),
+        accent: ui::rgb(accent),
     });
     ui::set_light(light);
     let tint = |alpha: f32| if light { Color::BLACK } else { Color::WHITE }.alpha(alpha);
-    k.c.layer_01 = ui::rgb("#111112");
-    k.c.layer_02 = ui::rgb("#171b23");
+    if light || matches!(palette, None | Some("vestra") | Some("troupe")) {
+        k.c.layer_01 = ui::rgb("#111112");
+        k.c.layer_02 = ui::rgb("#171b23");
+    }
     k.c.text_base = ui::rgb(fg);
     k.c.text_muted = ui::rgb(muted);
     k.c.text_faint = ui::rgb(faint);
@@ -628,7 +648,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     // The Notch always stays dark.
     let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
-    let k = kit(light);
+    let palette = (!s.notch).then(|| s.store.setting("native.palette")).flatten();
+    let k = kit(light, palette.as_deref());
     if s.notch {
         cx.zoom(s.island.shell.prefs.zoom);
         return pages::notch(s, &k);
@@ -876,6 +897,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .fill(k.c.page)
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+            if key.is_command('s') {
+                pages::flush_note(s);
+                return true;
+            }
             if !key.is_command('k') {
                 return false;
             }
@@ -897,6 +922,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     // Settings lives in the main window; the Notch window must not take its answers.
     if !s.notch {
         corners::round_main();
+        changed |= apply_notch_jump(s);
         changed |= pages::tick_ai(s, tx);
         changed |= pages::tick_skills(s);
         changed |= pages::tick_usage(s);
@@ -1030,11 +1056,52 @@ fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<App> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum NotchJump {
+    Page(Page),
+    Task(i64),
+    Note(i64),
+    File(i64),
+}
+
+static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
+
+fn take_notch_jump() -> Option<NotchJump> {
+    PENDING_JUMP.lock().ok().and_then(|mut slot| slot.take())
+}
+
+fn apply_notch_jump(s: &mut App) -> bool {
+    let Some(jump) = take_notch_jump() else {
+        return false;
+    };
+    s.store.reload();
+    pages::flush_note(s);
+    match jump {
+        NotchJump::Page(page) => {
+            s.page = page;
+        }
+        NotchJump::Task(id) => {
+            s.page = Page::Tasks;
+            s.edit_task(id);
+        }
+        NotchJump::Note(id) => {
+            s.page = Page::Notes;
+            pages::open_note(s, id);
+        }
+        NotchJump::File(id) => {
+            s.page = Page::Files;
+            s.fv.picked = Some(id);
+        }
+    }
+    true
+}
+
 /// Picks up what the Notch saved while the main window was in the background.
 fn reread(s: &mut App, focused: bool, _: &mut Tx) {
     if focused {
         pages::flush_note(s);
         s.store.reload();
+        apply_notch_jump(s);
     }
 }
 
@@ -1055,6 +1122,14 @@ fn main_window() -> WindowSpec<App> {
 pub fn show_main(tx: &mut Tx) {
     rune::open_window(main_window());
     tx.focus_window("main");
+}
+
+/// Focuses the main window and navigates it to a page, task, note, or file chosen in the Notch.
+pub fn open_in_main(jump: NotchJump, tx: &mut Tx) {
+    if let Ok(mut slot) = PENDING_JUMP.lock() {
+        *slot = Some(jump);
+    }
+    show_main(tx);
 }
 
 fn main() {
@@ -1081,4 +1156,27 @@ fn main() {
         }
         vec![main_window(), notch_window(displays)]
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_colors_apply_named_palettes_and_default_to_vestra() {
+        assert_eq!(palette_colors(None), ("#08090b", "#e5e5e5"));
+        assert_eq!(palette_colors(Some("vestra")), ("#08090b", "#e5e5e5"));
+        assert_eq!(palette_colors(Some("nord")), ("#2e3440", "#88c0d0"));
+        assert_eq!(palette_colors(Some("tokyonight")), ("#1a1b26", "#7aa2f7"));
+        assert_eq!(palette_colors(Some("unknown")), ("#08090b", "#e5e5e5"));
+    }
+
+    #[test]
+    fn notch_jump_round_trips_through_pending_slot() {
+        if let Ok(mut slot) = PENDING_JUMP.lock() {
+            *slot = Some(NotchJump::Page(Page::Calendar));
+        }
+        assert!(take_notch_jump() == Some(NotchJump::Page(Page::Calendar)));
+        assert!(take_notch_jump().is_none());
+    }
 }

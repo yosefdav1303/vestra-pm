@@ -779,12 +779,34 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                             .placeholder(t("Ask about your workspace…"))
                             .width(None)
                             .on_edit(|s: &mut App| &mut s.chat.prompt)
-                            .on_submit(|s: &mut App, _: &mut Tx| s.page = Page::Assistant)
+                            .on_submit(|s: &mut App, _: &mut Tx| {
+                                s.page = Page::Assistant;
+                                if !s.chat.prompt.text.trim().is_empty() {
+                                    super::assistant::ask(s, false);
+                                }
+                            })
                             .build(k)
                             .key("home-ask"),
                     ),
                 )
-                .child(icon(&ui::ARROW_UP, 15.0).color(c.text_muted)),
+                .child(
+                    el().size(24.0, 24.0)
+                        .center()
+                        .radius(12.0)
+                        .hover_fill(c.hover)
+                        .role("button")
+                        .label(t("Ask Assistant"))
+                        .focusable(true)
+                        .press_on_return()
+                        .child(icon(&ui::ARROW_UP, 15.0).color(c.text_muted))
+                        .key("home-ask-send")
+                        .on_press(|s: &mut App| {
+                            s.page = Page::Assistant;
+                            if !s.chat.prompt.text.trim().is_empty() {
+                                super::assistant::ask(s, false);
+                            }
+                        }),
+                ),
         );
 
     let column = |basis: f32| col().grow(basis).w(0.0).min_w(0.0).gap(14.0);

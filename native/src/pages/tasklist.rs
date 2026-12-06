@@ -668,7 +668,11 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(button(&ui::SHEET, t("Export Excel").into(), k).key("export"))
+        .child(
+            button(&ui::SHEET, t("Export Excel").into(), k)
+                .key("export")
+                .on_press(super::settings_backup::export_tasks_and_open),
+        )
         .child(
             button(layout.0, format!("{} {}", t("Layout:"), layout.1), k)
                 .key("layout")

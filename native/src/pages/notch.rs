@@ -384,11 +384,15 @@ pub(super) fn kicker(words: impl Into<String>) -> El {
         .child(text(words.into()).font(face(9.0, 800.0)).color(ink(0.55)))
 }
 
-fn link(words: &'static str) -> El {
+fn link(words: &'static str, target: crate::Page) -> El {
     el().child(hint(format!("{} ↗", t(words))))
         .role("button")
         .label(t(words))
-        .on_press_tx(|_: &mut App, tx| crate::show_main(tx))
+        .focusable(true)
+        .press_on_return()
+        .on_press_tx(move |_: &mut App, tx| {
+            crate::open_in_main(crate::NotchJump::Page(target), tx);
+        })
 }
 
 /// A bordered field with a leading icon, as the desktop Notch draws its inputs.
@@ -425,14 +429,14 @@ fn empty(first: &'static str, second: &'static str) -> El {
 }
 
 /// The line under a tab: a note on the left and, where the desktop app has one, a link on the right.
-fn foot(left: String, right: Option<&'static str>) -> El {
+fn foot(left: String, right: Option<(&'static str, crate::Page)>) -> El {
     let mut line = row()
         .w_full()
         .center_y()
         .child(hint(left))
         .child(el().grow(1.0));
-    if let Some(words) = right {
-        line = line.child(link(words).key(words));
+    if let Some((words, target)) = right {
+        line = line.child(link(words, target).key(words));
     }
     line
 }
@@ -613,7 +617,10 @@ fn today_tab(s: &App, k: &Kit) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .child(body),
         )
-        .child(foot(format!("{} {open}", found.open), Some("Open Today")))
+        .child(foot(
+            format!("{} {open}", found.open),
+            Some(("Open Today", crate::Page::Today)),
+        ))
 }
 
 fn keycap(words: &str) -> El {
@@ -892,7 +899,7 @@ fn focus_tab(s: &App) -> El {
         .count();
     body.child(el().grow(1.0)).child(foot(
         format!("{sessions} {}", t("sessions done")),
-        Some("Stats"),
+        Some(("Stats", crate::Page::Focus)),
     ))
 }
 
@@ -1010,7 +1017,7 @@ fn agenda_tab(s: &App, accent: Color) -> El {
     }
     body.child(foot(
         format!("{} · {}", t("Next 7 days"), t("tap a day to filter")),
-        Some("Open Calendar"),
+        Some(("Open Calendar", crate::Page::Calendar)),
     ))
 }
 
@@ -1050,19 +1057,40 @@ fn search_tab(s: &App, k: &Kit) -> El {
         .tasks
         .iter()
         .filter(|task| !needle.is_empty() && matches!(filter, 0 | 1) && has(&task.title))
-        .map(|task| (&ui::TASKS, task.title.clone(), t("Task").to_owned()));
+        .map(|task| {
+            (
+                &ui::TASKS,
+                task.title.clone(),
+                t("Task").to_owned(),
+                crate::NotchJump::Task(task.id),
+            )
+        });
     let notes = s
         .store
         .notes
         .iter()
         .filter(|note| matches!(filter, 0 | 2) && (has(&note.title) || has(&note.body)))
-        .map(|note| (&ui::NOTES, note.title.clone(), note.folder.clone()));
+        .map(|note| {
+            (
+                &ui::NOTES,
+                note.title.clone(),
+                note.folder.clone(),
+                crate::NotchJump::Note(note.id),
+            )
+        });
     let files = s
         .store
         .files
         .iter()
         .filter(|file| !needle.is_empty() && matches!(filter, 0 | 3) && has(&file.name))
-        .map(|file| (&ui::FILES, file.name.clone(), t("File").to_owned()));
+        .map(|file| {
+            (
+                &ui::FILES,
+                file.name.clone(),
+                t("File").to_owned(),
+                crate::NotchJump::File(file.id),
+            )
+        });
     let hits: Vec<_> = tasks.chain(notes).chain(files).take(4).collect();
     if needle.is_empty() {
         body = body
@@ -1073,9 +1101,10 @@ fn search_tab(s: &App, k: &Kit) -> El {
     } else if hits.is_empty() {
         return body.child(empty("Nothing found.", "Try another word."));
     }
-    for (index, (glyph, title, place)) in hits.into_iter().enumerate() {
+    for (index, (glyph, title, place, jump)) in hits.into_iter().enumerate() {
         body = body.child(
             row()
+                .key(format!("notch-hit-{index}"))
                 .fill(ink(if index == 0 { 0.05 } else { 0.0 }))
                 .border(1.0, ink(if index == 0 { 0.14 } else { 0.0 }))
                 .w_full()
@@ -1085,9 +1114,14 @@ fn search_tab(s: &App, k: &Kit) -> El {
                 .center_y()
                 .radius(10.0)
                 .hover_fill(ink(0.09))
+                .role("button")
+                .label(title.clone())
+                .focusable(true)
+                .press_on_return()
                 .child(icon(glyph, 14.0).color(ink(0.6)))
                 .child(title_of(&title))
-                .child(hint(place)),
+                .child(hint(place))
+                .on_press_tx(move |_: &mut App, tx| crate::open_in_main(jump, tx)),
         );
     }
     body

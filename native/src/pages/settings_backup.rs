@@ -267,7 +267,17 @@ fn restore_file(s: &mut App, paths: Vec<PathBuf>) {
     }
 }
 
-fn export_tasks(s: &mut App) {
+pub(super) fn export_tasks(s: &mut App) {
+    let _ = write_tasks_csv(s);
+}
+
+pub(super) fn export_tasks_and_open(s: &mut App) {
+    if let Some(dir) = write_tasks_csv(s) {
+        let _ = vestra_core::open_in_os(&dir);
+    }
+}
+
+fn write_tasks_csv(s: &mut App) -> Option<PathBuf> {
     let cell = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
     let mut sheet =
         String::from("\u{feff}Title,Status,Priority,Due,Project,Sprint,Description\r\n");
@@ -299,14 +309,19 @@ fn export_tasks(s: &mut App) {
         sheet.push_str(&cells.map(cell).join(","));
         sheet.push_str("\r\n");
     }
+    let mut exports_dir = None;
     run(s, "Tasks export created:", |root| {
-        let path = root.join("Exports").join(format!(
+        let dir = root.join("Exports");
+        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+        let path = dir.join(format!(
             "vestra-tasks-{}.csv",
             chrono::Local::now().format("%Y%m%d-%H%M%S")
         ));
         std::fs::write(&path, sheet).map_err(|error| error.to_string())?;
+        exports_dir = Some(dir);
         Ok(vestra_core::display_path(&path))
     });
+    exports_dir
 }
 
 fn stat(label: &str, value: String, note: El, k: &Kit) -> El {
