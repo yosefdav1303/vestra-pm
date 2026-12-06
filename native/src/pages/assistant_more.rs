@@ -319,7 +319,12 @@ pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
             btn(Some(&ui::NOTES), t("Save as page"), Look::Outline, true, k)
                 .key(format!("chat-save-{index}"))
                 .on_press(move |s: &mut App| {
-                    super::new_note(s, &first_line(&page, 60), "Inbox", "", &page);
+                    // A document opens with its title as a heading; the page already shows it.
+                    let body = match page.trim_start().strip_prefix("# ") {
+                        Some(rest) => rest.split_once('\n').map_or("", |(_, body)| body),
+                        None => &page,
+                    };
+                    super::new_note(s, &first_line(&page, 60), "Inbox", "", body.trim_start());
                 }),
         )
         .child(

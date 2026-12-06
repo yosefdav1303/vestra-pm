@@ -12,6 +12,9 @@ mod assistant_attach_tests;
 mod assistant_docs;
 #[cfg(test)]
 mod assistant_docs_tests;
+mod assistant_make;
+#[cfg(test)]
+mod assistant_make_tests;
 mod assistant_more;
 #[cfg(test)]
 mod assistant_more_tests;
@@ -27,6 +30,9 @@ mod calendar_drag;
 #[cfg(test)]
 mod calendar_drag_tests;
 mod canvas;
+mod canvas_link;
+#[cfg(test)]
+mod canvas_link_tests;
 mod canvas_tools;
 #[cfg(test)]
 mod canvas_tools_tests;

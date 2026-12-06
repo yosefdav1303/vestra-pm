@@ -438,17 +438,18 @@ fn board(s: &App, k: &Kit) -> El {
         .chain(items.iter().filter(|item| !shell(item)))
     {
         if item.kind == "connector" {
-            let end = |id: Option<i64>| {
+            let frame = |id: Option<i64>| {
                 let other = items.iter().find(|other| Some(other.id) == id)?;
                 let (x, y) = at(other);
-                Some((
-                    x + other.w as f32 * z / 2.0,
-                    y + height(other) as f32 * z / 2.0,
-                ))
+                Some((x, y, other.w as f32 * z, height(other) as f32 * z))
             };
-            if let (Some(from), Some(to)) = (end(item.from_id), end(item.to_id)) {
-                surface = surface
-                    .child(segment(from, to, 1.5, k.c.icon_faint).key(format!("item-{}", item.id)));
+            if let (Some(from), Some(to)) = (frame(item.from_id), frame(item.to_id)) {
+                for (index, part) in super::canvas_link::view(&item.text, from, to, z, k)
+                    .into_iter()
+                    .enumerate()
+                {
+                    surface = surface.child(part.key(format!("item-{}-{index}", item.id)));
+                }
             }
             continue;
         }

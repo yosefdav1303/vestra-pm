@@ -308,6 +308,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .collect();
     let tools = row()
         .w_full()
+        .flex_wrap()
         .gap(8.0)
         .center_y()
         .child(

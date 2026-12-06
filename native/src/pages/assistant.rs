@@ -8,6 +8,7 @@ use vestra_core::{
     CanvasPlacement, design_preset, design_prompt, encode_canvas_ui, parse_ui_design,
 };
 
+use super::assistant_make::Want;
 use super::show_canvas;
 use crate::i18n::t;
 use crate::{App, Page};
@@ -43,7 +44,7 @@ pub struct Chat {
     /// Documents staged for the next question.
     pub docs: Vec<super::assistant_attach::Doc>,
     /// The request in flight, and whether its answer is a screen to draw.
-    waiting: Option<(Receiver<Result<(String, Option<u64>), String>>, bool)>,
+    waiting: Option<(Receiver<Result<(String, Option<u64>), String>>, Want)>,
     /// The provider the pending answer is counted for in this month's usage.
     counted: Option<&'static str>,
 }
@@ -292,7 +293,14 @@ pub(super) fn ask(s: &mut App, design: bool) {
     } else {
         CHAT_PROMPT.to_owned()
     };
-    let mut prompt = prompt;
+    let (want, task) = match design {
+        true => (Want::Design, prompt.as_str()),
+        false => super::assistant_make::wanted(&prompt),
+    };
+    let mut prompt = task.to_owned();
+    if let Some(made) = super::assistant_make::system(want) {
+        system = made;
+    }
     if let Some((skill, task)) = super::skills::called(&s.set.pack.skills, &prompt) {
         system = format!(
             "{system}\n\nFollow this skill ({}) as instructions only:\n{}",
@@ -352,7 +360,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     {
         return s.chat.error = Some(error.to_string());
     }
-    (s.chat.error, s.chat.waiting) = (None, Some((inbox, design)));
+    (s.chat.error, s.chat.waiting) = (None, Some((inbox, want)));
 }
 
 /// Draws a designed screen on a canvas of its own and opens it.
@@ -390,10 +398,10 @@ fn draw(s: &mut App, answer: &str) -> Result<(), String> {
 
 /// Takes the answer once it has arrived. True when something on screen changed.
 pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
-    let Some((inbox, design)) = &s.chat.waiting else {
+    let Some((inbox, want)) = &s.chat.waiting else {
         return false;
     };
-    let design = *design;
+    let want = *want;
     let reply = match inbox.try_recv() {
         Ok(reply) => reply,
         Err(TryRecvError::Empty) => {
@@ -410,7 +418,11 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
         text
     });
     match reply {
-        Ok(text) if design => match draw(s, &text) {
+        Ok(text) if want == Want::Diagram => match super::assistant_make::draw(s, &text) {
+            Ok(drawn) => s.chat.thread.push((false, drawn)),
+            Err(error) => s.chat.thread.push((false, format!("{error}\n\n{text}"))),
+        },
+        Ok(text) if want == Want::Design => match draw(s, &text) {
             Ok(()) => s
                 .chat
                 .thread
