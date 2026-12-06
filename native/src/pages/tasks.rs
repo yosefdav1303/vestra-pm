@@ -152,7 +152,7 @@ fn save(s: &mut App) {
     s.store.reload();
     let Some(task) = s.store.task(detail.id) else { return };
     let (owner, estimate, requirement) = (task.owner.clone(), task.estimate.clone(), task.requirement.clone());
-    let (start, anchor) = (task.start_date, task.recurrence_anchor);
+    let start = task.start_date;
     let (title, description) = (s.detail_title.text.clone(), s.detail_description.text.clone());
     let saved = s.store.write(|connection| {
         vestra_core::update_task(
@@ -168,7 +168,7 @@ fn save(s: &mut App) {
             detail.sprint_id,
             detail.due,
             start,
-            anchor,
+            None,
         )
     });
     if saved.is_none() {
