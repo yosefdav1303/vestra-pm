@@ -26,6 +26,87 @@ pub fn t(source: &str) -> &str {
     }
     match source {
         "Overdue" => "Terlambat",
+        "Automatic restore points run in the background. Portable exports include the database and workspace files." => {
+            "Titik pemulihan otomatis berjalan di latar belakang. Ekspor portabel berisi database dan file workspace."
+        }
+        "Export" => "Ekspor",
+        "Preview" => "Pratinjau",
+        "Updates" => "Update",
+        "days" => "hari",
+        "snapshots" => "snapshot",
+        "Advanced restore, import, and recovery" => "Restore, import, dan recovery lanjutan",
+        "All data is stored locally in this folder." => "Semua data tersimpan lokal di folder ini.",
+        "Attachments:" => "Lampiran:",
+        "Automatic backups" => "Backup otomatis",
+        "Back up & export" => "Backup & export",
+        "Back up now" => "Backup sekarang",
+        "Backup restored to" => "Backup dipulihkan ke",
+        "CSV tasks" => "Task CSV",
+        "Check automatically" => "Cek otomatis",
+        "Check for updates automatically" => "Cek update otomatis",
+        "Choose backup file" => "Pilih file backup",
+        "Choose the Markdown files from the export zip." => "Pilih file Markdown dari zip export.",
+        "Columns: title, description, priority." => "Kolom: title, description, priority.",
+        "Complete machine-readable snapshot." => "Snapshot lengkap yang bisa dibaca mesin.",
+        "Current tasks with project and sprint fields, as CSV." => {
+            "Task saat ini dengan kolom project dan sprint, sebagai CSV."
+        }
+        "Data safety center" => "Pusat keamanan data",
+        "Excel tasks" => "Task Excel",
+        "Export center" => "Pusat export",
+        "Import center" => "Pusat import",
+        "Import notes or a Notion Markdown export." => "Import notes atau export Markdown Notion.",
+        "Installed version" => "Versi terpasang",
+        "Integrity check:" => "Cek integritas:",
+        "Integrity:" => "Integritas:",
+        "JSON workspace" => "Workspace JSON",
+        "Large imports create a restore point automatically before merging." => {
+            "Import besar otomatis membuat restore point sebelum digabung."
+        }
+        "Last backup" => "Backup terakhir",
+        "Latest snapshot" => "Snapshot terbaru",
+        "Latest version" => "Versi terbaru",
+        "Looks for a new version when Vestra starts" => "Mencari versi baru saat Vestra dibuka",
+        "Markdown files" => "File Markdown",
+        "Markdown zip" => "Zip Markdown",
+        "Missing attachments:" => "Lampiran hilang:",
+        "No restore points yet." => "Belum ada titik pemulihan.",
+        "Notes as Markdown files in folders." => "Notes sebagai file Markdown dalam folder.",
+        "Notion export" => "Export Notion",
+        "Open Exports" => "Buka Exports",
+        "Open backup folder" => "Buka folder backup",
+        "Open folder" => "Buka folder",
+        "Opens the download page in your browser" => "Membuka halaman unduhan di browser",
+        "Portable export coverage" => "Cakupan export portable",
+        "Portable formats for backup and migration." => "Format portable untuk backup dan migrasi.",
+        "Portable workspace exported:" => "Workspace portabel diekspor:",
+        "Preview before restoring. Existing data is never overwritten silently." => {
+            "Preview sebelum restore. Data yang ada tidak pernah ditimpa diam-diam."
+        }
+        "Recovery tools" => "Alat pemulihan",
+        "Repair database" => "Perbaiki database",
+        "Restore creates a separate workspace copy and never overwrites current data." => {
+            "Restore membuat salinan workspace terpisah dan tidak pernah menimpa data saat ini."
+        }
+        "Restore into a separate safe folder." => "Restore ke folder terpisah yang aman.",
+        "Restore point saved:" => "Titik pemulihan tersimpan:",
+        "Restore points" => "Restore point",
+        "Restore points kept" => "Restore point disimpan",
+        "SQLite backup" => "Backup SQLite",
+        "SQLite backup created:" => "Backup SQLite dibuat:",
+        "SQLite schema" => "Skema SQLite",
+        "Snapshot restored to" => "Snapshot dipulihkan ke",
+        "Source:" => "Sumber:",
+        "Tasks export created:" => "Ekspor task dibuat:",
+        "The CSV file does not contain tasks" => "File CSV tidak berisi task",
+        "The CSV file needs a title column" => "File CSV perlu kolom title",
+        "Use only if the workspace fails to open." => "Gunakan hanya jika workspace gagal dibuka.",
+        "Vestra backup" => "Backup Vestra",
+        "Workspace copy" => "Salinan workspace",
+        "Workspace copy created:" => "Salinan workspace dibuat:",
+        "files could not be imported." => "file tidak bisa diimpor.",
+        "pages imported." => "halaman diimpor.",
+        "tasks imported." => "task diimpor.",
         "Control what the notch at the top center of the screen shows and does. Applies immediately." => {
             "Atur apa yang ditampilkan dan dilakukan notch di tengah atas layar. Langsung berlaku."
         }

@@ -802,6 +802,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
     changed |= pages::tick_update(s, tx);
+    pages::tick_backup(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {

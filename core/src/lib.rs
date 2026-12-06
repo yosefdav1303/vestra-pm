@@ -1,16 +1,24 @@
 //! Vestra workspace storage shared by the Tauri app and the native frontend.
 //! Every function takes an open connection, so neither frontend owns the logic.
 
+mod backup;
 mod canvas;
 mod design;
+mod export;
 mod files;
 mod notes;
 mod relocate;
 #[cfg(test)]
 mod relocate_tests;
 
+pub use backup::{
+    auto_backup_tick_impl as tick_auto_backup, backup_safety_status, backup_workspace_now,
+    list_workspace_snapshots, restore_workspace_snapshot, set_auto_backup_enabled,
+    BackupSafetyStatus, WorkspaceSnapshot,
+};
 pub use canvas::*;
 pub use design::*;
+pub use export::*;
 pub use files::*;
 pub use notes::*;
 pub use relocate::*;

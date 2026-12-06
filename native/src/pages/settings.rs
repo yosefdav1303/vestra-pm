@@ -29,6 +29,7 @@ pub struct SettingsView {
     pub autostart: bool,
     /// The updates setting asked for a check when the app started, and it was made.
     pub auto_checked: bool,
+    pub safety: super::settings_backup::Safety,
 }
 
 const NAV: [(&str, &[(&str, &Icon)]); 3] = [
@@ -584,188 +585,6 @@ pub(super) fn schema(s: &App) -> String {
     format!("v{}", vestra_core::SCHEMA_VERSION)
 }
 
-/// Writes a consistent copy of the database into `Exports/`.
-fn back_up(s: &mut App) {
-    let Some(root) = s.store.root.clone() else {
-        return;
-    };
-    let name = format!("vestra-backup-{}.db", Local::now().format("%Y%m%d-%H%M%S"));
-    let target = root.join("Exports").join(&name);
-    let path = target.display().to_string();
-    let done = s.store.write(move |connection| {
-        connection
-            .execute("VACUUM INTO ?1", [&path])
-            .map_err(|error| error.to_string())
-    });
-    if done.is_some() {
-        save(
-            s,
-            "native.last_backup",
-            &Local::now().timestamp().to_string(),
-        );
-        s.set.said = Some(format!("{} {name}", t("Backup saved in Exports:")));
-    }
-}
-
-fn stat(label: &str, value: String, note: String, k: &Kit) -> El {
-    ui::card(k)
-        .grow(1.0)
-        .w(0.0)
-        .px(16.0)
-        .py(14.0)
-        .gap(6.0)
-        .child(ui::eyebrow(label, k))
-        .child(
-            text(value)
-                .font(ui::display(18.0, 800.0))
-                .color(k.c.text_base),
-        )
-        .child(text(note).font(face(11.5, 400.0)).color(k.c.text_faint))
-}
-
-fn backup(s: &App, k: &Kit) -> El {
-    let last = s
-        .store
-        .setting("native.last_backup")
-        .and_then(|at| at.parse::<i64>().ok());
-    let mut page = col()
-        .w_full()
-        .gap(12.0)
-        .child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .w(0.0)
-                        .gap(4.0)
-                        .child(
-                            text(t("Data safety center"))
-                                .font(ui::display(22.0, 800.0).lh(26.0))
-                                .color(k.c.text_base),
-                        )
-                        .child(
-                            text(t("Back up, export, and restore this workspace."))
-                                .font(face(12.5, 400.0))
-                                .color(k.c.text_muted),
-                        ),
-                )
-                .child(
-                    btn(None, t("Back up & export"), Look::Primary, true, k)
-                        .key("set-backup-now")
-                        .on_press(back_up),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .child(stat(
-                    t("Last backup"),
-                    last.map_or_else(|| t("not yet").to_owned(), super::parts::ago),
-                    if s.store.error.is_none() {
-                        t("Healthy").to_owned()
-                    } else {
-                        t("Check needed").to_owned()
-                    },
-                    k,
-                ))
-                .child(stat(
-                    t("Restore points kept"),
-                    format!("30 {}", t("days")),
-                    t("Copies are written to Exports").to_owned(),
-                    k,
-                ))
-                .child(
-                    ui::card(k)
-                        .grow(1.0)
-                        .w(0.0)
-                        .px(16.0)
-                        .py(14.0)
-                        .gap(8.0)
-                        .child(ui::eyebrow(t("Portable export coverage"), k))
-                        .child(["Notes", "Tasks", "Files"].iter().fold(
-                            row().gap(4.0),
-                            |line, name| {
-                                line.child(
-                                    el().h(19.0)
-                                        .px(7.0)
-                                        .center()
-                                        .radius(5.0)
-                                        .fill(ui::rgb(OK).alpha(0.14))
-                                        .child(
-                                            text((*name).to_owned())
-                                                .font(face(10.5, 650.0))
-                                                .color(ui::rgb(OK)),
-                                        ),
-                                )
-                            },
-                        )),
-                ),
-        );
-    if let Some(said) = &s.set.said {
-        page = page.child(
-            text(said.clone())
-                .font(face(12.0, 500.0))
-                .color(ui::rgb(OK))
-                .wrap(),
-        );
-    }
-    let mut advanced = ui::card(k).w_full().px(16.0).py(14.0).gap(10.0).child(
-        row()
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            .role("button")
-            .label(t("Advanced restore, import, and recovery").to_owned())
-            .focusable(true)
-            .press_on_return()
-            .child(
-                icon(
-                    if s.set.advanced {
-                        &ui::CHEVRON_DOWN
-                    } else {
-                        &ui::CHEVRON_RIGHT
-                    },
-                    13.0,
-                )
-                .color(k.c.text_muted),
-            )
-            .child(
-                text(t("Advanced restore, import, and recovery"))
-                    .font(face(12.5, 700.0))
-                    .color(k.c.text_base),
-            )
-            .key("set-backup-advanced")
-            .on_press(|s: &mut App| s.set.advanced = !s.set.advanced),
-    );
-    if s.set.advanced {
-        advanced = advanced
-            .child(line(
-                t("SQLite backup"),
-                t("A full copy of the workspace database in Exports."),
-                Some(
-                    btn(None, t("Export"), Look::Outline, true, k)
-                        .key("set-backup-sqlite")
-                        .on_press(back_up),
-                ),
-                k,
-            ))
-            .child(line(
-                t("Open backup folder"),
-                t("Copies and exports are kept in the workspace."),
-                Some(
-                    btn(None, t("Open Exports"), Look::Outline, true, k)
-                        .key("set-backup-open")
-                        .on_press(|s: &mut App| open_folder(s, "Exports")),
-                ),
-                k,
-            ));
-    }
-    page.child(advanced)
-}
-
 fn provider(s: &App, k: &Kit) -> El {
     let picker = super::assistant::PROVIDERS.iter().fold(
         row().gap(5.0).center_y(),
@@ -964,6 +783,9 @@ pub fn load_settings(s: &mut App) {
         s.set.autostart = crate::autostart::enabled();
         s.set.loaded = true;
     }
+    if s.set.safety.status.is_none() {
+        super::settings_backup::refresh(s);
+    }
 }
 
 pub fn settings(s: &App, k: &Kit) -> El {
@@ -1021,7 +843,7 @@ pub fn settings(s: &App, k: &Kit) -> El {
         1 => notch(s, k),
         2 => shortcuts(k),
         3 => super::settings_system::workspace(s, k),
-        4 => backup(s, k),
+        4 => super::settings_backup::backup(s, k),
         5 => provider(s, k),
         6 => super::settings_system::updates(s, k),
         _ => about(k),
