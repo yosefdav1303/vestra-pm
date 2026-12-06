@@ -23,6 +23,7 @@ pub fn status_label(status: &str) -> &'static str {
         "in_progress" => t("In progress"),
         "blocked" => t("Blocked"),
         "done" => t("Done"),
+        "cancelled" => t("Archived"),
         _ => t("To do"),
     }
 }

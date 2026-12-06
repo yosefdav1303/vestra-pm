@@ -54,9 +54,11 @@ SectionEnd
 Section "Uninstall"
   ClearErrors
   Delete "$INSTDIR\Vestra.exe"
-  IfErrors 0 +3
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Close Vestra, then run the uninstaller again."
+  IfErrors 0 removed
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Close Vestra, then run the uninstaller again." /SD IDOK
+    SetErrorLevel 1
     Abort
+  removed:
   Delete "$INSTDIR\OFL-DMSans.txt"
   Delete "$INSTDIR\OFL-Manrope.txt"
   Delete "$INSTDIR\uninstall.exe"

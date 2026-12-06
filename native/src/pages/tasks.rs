@@ -422,8 +422,13 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .iter()
             .map(|sprint| SelectOption::new(sprint.id.to_string(), sprint.name.clone())),
     );
-    let statuses = ui::STATUSES
+    // The current status and the ones it can move to, so no choice fails on save.
+    let statuses = ["todo", "in_progress", "blocked", "done", "cancelled"]
         .iter()
+        .filter(|status| {
+            **status == task.status || vestra_core::transition_allowed(&task.status, status)
+        })
+        .filter(|status| **status != "cancelled" || task.status == "cancelled")
         .map(|status| SelectOption::new(*status, ui::status_label(status)))
         .collect();
     let priorities = ui::PRIORITIES
