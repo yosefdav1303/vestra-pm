@@ -26,7 +26,7 @@ fn shift_month(s: &mut App, months: i32) {
 
 fn day_cell(s: &App, day: NaiveDate, in_month: bool, k: &Kit) -> El {
     let c = &k.c;
-    let due: Vec<&Task> = s.store.tasks.iter().filter(|task| task.due_date.and_then(day_of) == Some(day)).collect();
+    let due: Vec<&Task> = s.store.tasks.iter().filter(|task| task.status != "cancelled" && task.due_date.and_then(day_of) == Some(day)).collect();
     let is_today = day == today();
     let mut cell = col()
         .key(format!("day-{day}"))
