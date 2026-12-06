@@ -19,7 +19,7 @@ function Shot([string]$name) {
   $bitmap.Save((Join-Path $Out "$name.png"))
   $graphics.Dispose(); $bitmap.Dispose()
 }
-function Move([int]$x, [int]$y, [int]$wait = 900) {
+function Point([int]$x, [int]$y, [int]$wait = 900) {
   [Mouse]::SetCursorPos($x, $y) | Out-Null
   Start-Sleep -Milliseconds $wait
 }
@@ -27,12 +27,12 @@ $middle = [int]($screen.Width / 2)
 $process = Start-Process $Exe -PassThru
 Start-Sleep -Seconds 15
 if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
-Move 200 600; Shot "01-idle"
+Point 200 600; Shot "01-idle"
 # From below, as a pointer on its way to a browser tab would come.
-Move $middle 120 300; Move $middle 60 300; Move $middle 20; Shot "02-from-below"
-Move $middle 0; Shot "03-top-edge"
-Move $middle 150; Shot "04-inside-panel"
-Move ($middle - 150) 370 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"
-Move 200 600 1500; Shot "06-left"
+Point $middle 120 300; Point $middle 60 300; Point $middle 20; Shot "02-from-below"
+Point $middle 0; Shot "03-top-edge"
+Point $middle 150; Shot "04-inside-panel"
+Point ($middle - 150) 370 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"
+Point 200 600 1500; Shot "06-left"
 "Screen: $($screen.Width)x$($screen.Height)" | Out-File (Join-Path $Out "info.txt")
 Stop-Process -Id $process.Id
