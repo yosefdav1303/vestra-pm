@@ -186,5 +186,9 @@ pub fn mockup(element: &UiElement, preset: &DesignPreset, zoom: f32) -> El {
             card
         }
     };
+    // Rows are content: the height is a floor for them, as in the desktop app.
+    if matches!(element.kind.as_str(), "table" | "list") {
+        return inner.w(w).min_h(h).clip_rounded(0.0);
+    }
     inner.size(w, h).clip_rounded(0.0)
 }
