@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use rusqlite::Connection;
-use vestra_core::{FocusSession, Project, Sprint, Task};
+use vestra_core::{FileAsset, FocusSession, Note, Project, Sprint, Task};
 
 const APP_ID: &str = "com.vestra.productivity";
 
@@ -16,7 +16,10 @@ pub struct Store {
     pub projects: Vec<Project>,
     pub sprints: Vec<Sprint>,
     pub focus: Vec<FocusSession>,
-    pub notes: usize,
+    pub notes: Vec<Note>,
+    pub trashed_notes: Vec<Note>,
+    pub trashed_tasks: Vec<Task>,
+    pub files: Vec<FileAsset>,
     pub error: Option<String>,
 }
 
@@ -73,30 +76,21 @@ impl Store {
     }
 
     pub fn reload(&mut self) {
-        let Some(connection) = &self.connection else { return };
-        let loaded = (|| -> Result<_, String> {
-            let notes: i64 = connection
-                .query_row("SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL", [], |row| row.get(0))
-                .map_err(|error| error.to_string())?;
-            Ok((
-                vestra_core::list_tasks(connection)?,
-                vestra_core::list_projects(connection)?,
-                vestra_core::list_sprints(connection)?,
-                vestra_core::list_focus_sessions(connection)?,
-                notes,
-            ))
+        let (Some(connection), Some(root)) = (&self.connection, &self.root) else { return };
+        let loaded = (|| -> Result<(), String> {
+            let tasks = vestra_core::list_tasks(connection)?;
+            let projects = vestra_core::list_projects(connection)?;
+            let sprints = vestra_core::list_sprints(connection)?;
+            let focus = vestra_core::list_focus_sessions(connection)?;
+            let notes = vestra_core::list_notes(connection, false)?;
+            let trashed_notes = vestra_core::list_notes(connection, true)?;
+            let trashed_tasks = vestra_core::list_trashed_tasks(connection)?;
+            let files = vestra_core::list_file_assets(root, connection)?;
+            (self.tasks, self.projects, self.sprints, self.focus) = (tasks, projects, sprints, focus);
+            (self.notes, self.trashed_notes, self.trashed_tasks, self.files) = (notes, trashed_notes, trashed_tasks, files);
+            Ok(())
         })();
-        match loaded {
-            Ok((tasks, projects, sprints, focus, notes)) => {
-                self.tasks = tasks;
-                self.projects = projects;
-                self.sprints = sprints;
-                self.focus = focus;
-                self.notes = notes.max(0) as usize;
-                self.error = None;
-            }
-            Err(error) => self.error = Some(error),
-        }
+        self.error = loaded.err();
     }
 
     /// Runs one write, then reloads so every page shows what the database holds.
@@ -121,6 +115,10 @@ impl Store {
     pub fn project_name(&self, id: Option<i64>) -> Option<&str> {
         let id = id?;
         self.projects.iter().find(|project| project.id == id).map(|project| project.name.as_str())
+    }
+
+    pub fn note(&self, id: i64) -> Option<&Note> {
+        self.notes.iter().find(|note| note.id == id)
     }
 
     pub fn task(&self, id: i64) -> Option<&Task> {
@@ -171,6 +169,17 @@ mod tests {
 
         assert!(store.write(|connection| vestra_core::create_task(connection, " ".into(), String::new(), "low".into(), None, None)).is_none());
         assert!(store.error.is_some());
+
+        let note = store
+            .write(|connection| {
+                vestra_core::create_note(connection, "Plan".into(), String::new(), String::new(), "- [ ] one".into(), None, None)
+            })
+            .unwrap();
+        store.write(|connection| vestra_core::delete_note(connection, note.id)).unwrap();
+        assert!(store.notes.is_empty());
+        assert_eq!(store.trashed_notes.len(), 1);
+        store.write(|connection| vestra_core::restore_note(connection, note.id)).unwrap();
+        assert_eq!(store.note(note.id).unwrap().body, "- [ ] one");
 
         let reopened = Store::at(Some(root.clone()));
         assert_eq!(reopened.tasks.len(), 1);

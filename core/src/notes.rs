@@ -242,3 +242,41 @@ pub fn restore_note(connection: &Connection, note_id: i64) -> Result<Note, Strin
     }
     get_note(connection, note_id)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace() -> Connection {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("vestra-notes-{}-{index}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        crate::open_database(&path).unwrap()
+    }
+
+    #[test]
+    fn update_keeps_a_version_and_defaults_the_folder() {
+        let mut connection = workspace();
+        let note = create_note(&connection, "Plan".into(), String::new(), String::new(), "one".into(), None, None).unwrap();
+        assert_eq!(note.folder, "Inbox");
+        let saved = update_note(&mut connection, note.id, "Plan".into(), " ".into(), String::new(), "two".into()).unwrap();
+        assert_eq!((saved.folder.as_str(), saved.body.as_str()), ("Inbox", "two"));
+        let versions: i64 = connection.query_row("SELECT COUNT(*) FROM note_versions WHERE note_id = ?1", [note.id], |row| row.get(0)).unwrap();
+        assert_eq!(versions, 1);
+        assert!(update_note(&mut connection, note.id, " ".into(), String::new(), String::new(), "x".into()).is_err());
+    }
+
+    #[test]
+    fn only_trashed_notes_can_be_purged() {
+        let connection = workspace();
+        let note = create_note(&connection, "Plan".into(), String::new(), String::new(), "one".into(), None, None).unwrap();
+        assert!(purge_note_row(&connection, note.id).is_err());
+        delete_note(&connection, note.id).unwrap();
+        assert!(list_notes(&connection, false).unwrap().is_empty());
+        assert_eq!(restore_note(&connection, note.id).unwrap().body, "one");
+        delete_note(&connection, note.id).unwrap();
+        purge_note_row(&connection, note.id).unwrap();
+        assert!(list_notes(&connection, true).unwrap().is_empty());
+    }
+}

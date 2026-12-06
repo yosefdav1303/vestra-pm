@@ -116,3 +116,19 @@ pub fn list_file_assets(root: &Path, connection: &Connection) -> Result<Vec<File
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::file_asset_path;
+
+    #[test]
+    fn paths_outside_the_workspace_are_refused() {
+        let root = std::env::temp_dir().join(format!("vestra-files-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Files")).unwrap();
+        std::fs::write(root.join("Files/a.txt"), "a").unwrap();
+        assert!(file_asset_path(&root, "Files/a.txt").is_ok());
+        assert!(file_asset_path(&root, "../a.txt").is_err());
+        assert!(file_asset_path(&root, "/etc/hostname").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
