@@ -245,3 +245,63 @@ icon!(
     "vestra-chevron-up",
     r#"<path d="M4 10L8 6L12 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
+icon!(
+    SUN,
+    "vestra-sun",
+    r#"<circle cx="8" cy="8" r="2.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M8 1.5V3M8 13V14.5M1.5 8H3M13 8H14.5M3.4 3.4L4.45 4.45M11.55 11.55L12.6 12.6M3.4 12.6L4.45 11.55M11.55 4.45L12.6 3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    TIMER,
+    "vestra-timer",
+    r#"<circle cx="8" cy="9" r="5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M6.5 1.75H9.5M8 9L10 6.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    MUSIC,
+    "vestra-music",
+    r#"<path d="M6 12V3.5L13 2.25V10.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="4.25" cy="12" r="1.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="11.25" cy="10.75" r="1.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    BELL,
+    "vestra-bell",
+    r#"<path d="M4 6.5C4 4.3 5.8 2.5 8 2.5S12 4.3 12 6.5C12 10 13.5 11 13.5 11H2.5S4 10 4 6.5ZM6.75 13.25C7.05 13.7 7.5 14 8 14S8.95 13.7 9.25 13.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    GAUGE,
+    "vestra-gauge",
+    r#"<path d="M2.5 11.5A6 6 0 1 1 13.5 11.5M8 9.5L10.75 6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    SKIP,
+    "vestra-skip",
+    r#"<path d="M4 3.25L10 8L4 12.75ZM12 3.5V12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    RESET,
+    "vestra-reset",
+    r#"<path d="M2.75 8A5.25 5.25 0 1 0 4.5 4.1L2.75 5.75M2.75 2.75V5.75H5.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    CHECK,
+    "vestra-check",
+    r#"<path d="M3.25 8.5L6.5 11.5L12.75 4.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    BATTERY,
+    "vestra-battery",
+    r#"<rect x="1.75" y="5" width="10.5" height="6" rx="1.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M14.25 7V9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    POWER,
+    "vestra-power",
+    r#"<path d="M6 1.75V4.5M10 1.75V4.5M4.25 4.5H11.75V7.5A3.75 3.75 0 0 1 4.25 7.5ZM8 11.25V14.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    AUDIO,
+    "vestra-audio",
+    r#"<path d="M2.5 10V8A5.5 5.5 0 0 1 13.5 8V10M2.5 10V11.5A1.25 1.25 0 0 0 5 11.5V10A1.25 1.25 0 0 0 2.5 10ZM11 10V11.5A1.25 1.25 0 0 0 13.5 11.5V10A1.25 1.25 0 0 0 11 10Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    CLOUD,
+    "vestra-cloud",
+    r#"<path d="M4.75 12.5A3 3 0 0 1 4.5 6.5A4 4 0 0 1 12 7.25A2.65 2.65 0 0 1 11.75 12.5Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);

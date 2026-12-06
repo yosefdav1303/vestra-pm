@@ -220,6 +220,63 @@ pub fn t(source: &'static str) -> &'static str {
         "Nothing open" => "Tidak ada yang terbuka",
         "Capture a task" => "Catat task",
         "Add a task due date in Calendar." => "Tambahkan tenggat task di Calendar.",
+        "Add a task due date or reminder in Calendar." => {
+            "Tambah tanggal task atau pengingat di Calendar."
+        }
+        "Audio" => "Audio",
+        "Battery" => "Baterai",
+        "Change city" => "Ganti kota",
+        "File" => "File",
+        "Find a note, task, file, or project and open it in Vestra." => {
+            "Cari note, task, file, atau project lalu buka di Vestra."
+        }
+        "Next 7 days" => "7 hari ke depan",
+        "None" => "Tidak ada",
+        "Notch settings" => "Atur notch",
+        "Nothing is playing. Play a song in a Windows music app and its controls show up here." => {
+            "Tidak ada media yang diputar. Putar lagu di aplikasi musik Windows dan kontrolnya tampil di sini."
+        }
+        "Open Calendar" => "Buka Calendar",
+        "Open Vestra" => "Buka Vestra",
+        "Open tasks" => "Task terbuka",
+        "Power" => "Daya",
+        "Quick actions" => "Cepat",
+        "Recent pages" => "Halaman terbaru",
+        "Remind me" => "Ingatkan",
+        "Remind me to… (add 14:30 for a time)" => "Ingatkan saya… (tambah 14:30 untuk jam)",
+        "Remind me… (add 14:30 for a time)" => "Ingatkan saya… (tambah 14:30 untuk jam)",
+        "Reminder" => "Pengingat",
+        "Reset" => "Reset",
+        "Saved as a Todo task in Tasks." => "Disimpan sebagai task Todo di Tasks.",
+        "Saved as a page in Notes." => "Disimpan sebagai halaman di Notes.",
+        "Search workspace…" => "Cari workspace…",
+        "Shown in the Reminders tab of this notch." => "Tampil di tab Reminders notch ini.",
+        "Skip" => "Lewati",
+        "Stats" => "Statistik",
+        "Stop" => "Berhenti",
+        "Type what to remember, then pick a time above." => {
+            "Tulis yang perlu diingat, lalu pilih waktu di atas."
+        }
+        "When it is due, the notch turns red and shows it." => {
+            "Saat waktunya tiba, notch jadi merah dan menampilkannya."
+        }
+        "Your city for weather, e.g. Jakarta" => "Kotamu untuk cuaca, mis. Jakarta",
+        "active" => "aktif",
+        "active power source" => "sumber daya aktif",
+        "close" => "tutup",
+        "device status" => "status perangkat",
+        "in 1 hour" => "1 jam lagi",
+        "in 10 min" => "10 mnt lagi",
+        "local workspace" => "workspace lokal",
+        "no media" => "tidak ada media",
+        "no output" => "tidak ada output",
+        "save without opening Vestra" => "simpan tanpa membuka Vestra",
+        "session" => "sesi",
+        "stays here" => "tetap di sini",
+        "switch type" => "ganti tipe",
+        "tap a day to filter" => "ketuk hari untuk memfilter",
+        "tomorrow 09:00" => "besok 09:00",
+        "unavailable" => "tidak tersedia",
         "Close notch" => "Tutup notch",
         "Detach task" => "Lepas task",
         "Done today" => "Selesai hari ini",
