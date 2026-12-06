@@ -431,3 +431,15 @@ export function aiCustomKey(): Promise<string | null> {
 export function aiCustomDeleteKey(): Promise<void> {
   return call<void>("ai_custom_delete_key");
 }
+
+export function aiCustomModels(
+  kind: string,
+  url: string,
+  key?: string,
+): Promise<string[]> {
+  return callParsed(
+    "ai_custom_models",
+    (value) => z.array(z.string()).parse(value),
+    { kind, url, key },
+  );
+}
