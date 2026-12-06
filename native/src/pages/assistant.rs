@@ -17,7 +17,7 @@ use crate::{App, Page, select};
 
 /// The keyring service the Tauri app stores provider keys under.
 const SERVICE: &str = "Vestra AI";
-const PROVIDERS: [(&str, &str, &str); 3] = [
+pub(super) const PROVIDERS: [(&str, &str, &str); 3] = [
     ("chatgpt", "ChatGPT", "gpt-4o-mini"),
     ("claude", "Claude", "claude-sonnet-4-5"),
     ("antigravity", "Gemini", "gemini-2.5-flash"),
@@ -229,7 +229,7 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
-fn save_key(s: &mut App, _: &mut Tx) {
+pub(super) fn save_key(s: &mut App, _: &mut Tx) {
     let key = s.chat.key.text.trim().to_owned();
     if key.is_empty() {
         return;

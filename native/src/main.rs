@@ -83,6 +83,7 @@ pub struct App {
     pub nv: pages::NotesView,
     pub lib: pages::LibraryView,
     pub fv: pages::FilesView,
+    pub set: pages::SettingsView,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
@@ -192,6 +193,7 @@ fn workspace(notch: bool) -> App {
         nv: pages::NotesView::default(),
         lib: pages::LibraryView::default(),
         fv: pages::FilesView::default(),
+        set: pages::SettingsView::default(),
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
@@ -222,6 +224,7 @@ fn workspace(notch: bool) -> App {
     // Canvas opens on the newest canvas, where the Assistant puts a design.
     let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
     pages::show_canvas(&mut app, newest);
+    pages::load_settings(&mut app);
     app
 }
 
@@ -595,7 +598,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Assistant => pages::assistant(s, &k, &mut layer, body),
         Page::Files => pages::files(s, &k),
         Page::Archive => pages::archive(s, &k, body),
-        Page::Settings => pages::settings(s, &k, body),
+        Page::Settings => pages::settings(s, &k),
     };
     pages::detail_dialog(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
@@ -633,6 +636,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
         }
         Page::Archive => "Archive".to_owned(),
+        Page::Settings => {
+            crumbs = crumbs
+                .child(crumb("Settings", k.c.text_muted))
+                .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
+            pages::section_name(s).to_owned()
+        }
         _ => t(title).to_owned(),
     };
     let top = row()
@@ -733,7 +742,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         pages::projects(s, &k)
     } else if matches!(
         s.page,
-        Page::Focus | Page::Calendar | Page::Notes | Page::Files
+        Page::Focus | Page::Calendar | Page::Notes | Page::Files | Page::Settings
     ) {
         body
     } else {
