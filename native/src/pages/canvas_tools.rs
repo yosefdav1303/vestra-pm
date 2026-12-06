@@ -1,0 +1,893 @@
+//! Canvas tools: pen strokes, connectors, undo and redo, resizing, shapes, auto layout
+//! and export.
+
+use std::collections::HashMap;
+
+use rune::{Drag, El, Phase, Tx, col, el, row, text};
+use rune_kit::Kit;
+use vestra_core::{CanvasItem, CanvasPlacement};
+
+use super::canvas::{BOARD, add, height, ink, ink_hex, pop_on, segment};
+use super::parts::face;
+use crate::App;
+use crate::i18n::t;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Select,
+    Pen,
+    Link,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Fly {
+    Shape,
+    Task,
+}
+
+/// One item as it was, kept so a step can put it back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub id: i64,
+    pub kind: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub text: String,
+    pub color: String,
+    pub from_id: Option<i64>,
+    pub to_id: Option<i64>,
+}
+
+/// What undoing does: delete what was made, bring back what was deleted, or write the
+/// earlier values.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    Create(i64),
+    Delete(Vec<Saved>),
+    Set(Vec<Saved>),
+}
+
+pub struct Tools {
+    pub tool: Tool,
+    pub fly: Option<Fly>,
+    pub ink: &'static str,
+    /// The stroke being drawn, in board points.
+    pub points: Vec<(f32, f32)>,
+    pub link_from: Option<i64>,
+    /// The item being resized and how much wider and taller, in canvas units.
+    pub resize: Option<(i64, f64, f64)>,
+    pub undo: Vec<Step>,
+    pub redo: Vec<Step>,
+    pub said: Option<String>,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Tools {
+            tool: Tool::Select,
+            fly: None,
+            ink: "amber",
+            points: Vec::new(),
+            link_from: None,
+            resize: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            said: None,
+        }
+    }
+}
+
+fn saved(item: &CanvasItem) -> Saved {
+    Saved {
+        id: item.id,
+        kind: item.kind.clone(),
+        x: item.x,
+        y: item.y,
+        w: item.w,
+        h: item.h,
+        text: item.text.clone(),
+        color: item.color.clone(),
+        from_id: item.from_id,
+        to_id: item.to_id,
+    }
+}
+
+fn placement(item: &Saved) -> CanvasPlacement {
+    CanvasPlacement {
+        x: item.x,
+        y: item.y,
+        w: item.w,
+        h: item.h,
+        text: item.text.clone(),
+        color: item.color.clone(),
+    }
+}
+
+/// A restored item gets a new id; every step that named the old one follows it.
+pub fn remap(steps: &mut [Step], old: i64, new: i64) {
+    let swap = |id: &mut i64| {
+        if *id == old {
+            *id = new;
+        }
+    };
+    for step in steps {
+        match step {
+            Step::Create(id) => swap(id),
+            Step::Delete(items) | Step::Set(items) => {
+                for item in items {
+                    swap(&mut item.id);
+                    for end in [&mut item.from_id, &mut item.to_id].into_iter().flatten() {
+                        swap(end);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn push(s: &mut App, step: Step) {
+    let tools = &mut s.board.tools;
+    tools.undo.push(step);
+    if tools.undo.len() > 100 {
+        tools.undo.remove(0);
+    }
+    tools.redo.clear();
+    tools.said = None;
+}
+
+pub fn made(s: &mut App, id: i64) {
+    push(s, Step::Create(id));
+}
+
+/// The item and the connectors that go with it when it is deleted.
+fn with_links(s: &App, id: i64) -> Vec<Saved> {
+    let items = &s.store.canvas_items;
+    items
+        .iter()
+        .filter(|item| item.id == id)
+        .chain(
+            items.iter().filter(|item| {
+                item.id != id && (item.from_id == Some(id) || item.to_id == Some(id))
+            }),
+        )
+        .map(saved)
+        .collect()
+}
+
+pub fn delete(s: &mut App, id: i64) {
+    let gone = with_links(s, id);
+    if s.store
+        .write(|connection| vestra_core::delete_canvas_item(connection, id))
+        .is_some()
+    {
+        push(s, Step::Delete(gone));
+    }
+    s.board.pick = None;
+}
+
+/// Call before writing new values to these items.
+pub fn before_set(s: &mut App, ids: &[i64]) {
+    let now: Vec<Saved> = s
+        .store
+        .canvas_items
+        .iter()
+        .filter(|item| ids.contains(&item.id))
+        .map(saved)
+        .collect();
+    if !now.is_empty() {
+        push(s, Step::Set(now));
+    }
+}
+
+/// Carries a step out and returns the step that reverses it.
+fn apply(s: &mut App, step: Step) -> Option<Step> {
+    match step {
+        Step::Create(id) => {
+            let gone = with_links(s, id);
+            s.store
+                .write(|connection| vestra_core::delete_canvas_item(connection, id))?;
+            s.board.pick = None;
+            Some(Step::Delete(gone))
+        }
+        Step::Delete(items) => {
+            let canvas = s.store.canvas;
+            let mut ids: HashMap<i64, i64> = HashMap::new();
+            let first = items.first()?.id;
+            let (links, nodes): (Vec<Saved>, Vec<Saved>) =
+                items.into_iter().partition(|item| item.kind == "connector");
+            for item in nodes.iter().chain(&links) {
+                let end = |id: Option<i64>| id.map(|id| ids.get(&id).copied().unwrap_or(id));
+                let (from, to) = (end(item.from_id), end(item.to_id));
+                let (kind, place) = (item.kind.clone(), placement(item));
+                let new = s.store.write(|connection| {
+                    vestra_core::create_canvas_item(connection, canvas, kind, place, from, to)
+                })?;
+                ids.insert(item.id, new.id);
+            }
+            for (old, new) in &ids {
+                remap(&mut s.board.tools.undo, *old, *new);
+                remap(&mut s.board.tools.redo, *old, *new);
+            }
+            ids.get(&first).copied().map(Step::Create)
+        }
+        Step::Set(items) => {
+            let ids: Vec<i64> = items.iter().map(|item| item.id).collect();
+            let now: Vec<Saved> = s
+                .store
+                .canvas_items
+                .iter()
+                .filter(|item| ids.contains(&item.id))
+                .map(saved)
+                .collect();
+            for item in &items {
+                let (id, place) = (item.id, placement(item));
+                s.store
+                    .write(|connection| vestra_core::update_canvas_item(connection, id, place));
+            }
+            Some(Step::Set(now))
+        }
+    }
+}
+
+pub fn undo(s: &mut App) {
+    if let Some(step) = s.board.tools.undo.pop()
+        && let Some(back) = apply(s, step)
+    {
+        s.board.tools.redo.push(back);
+    }
+}
+
+pub fn redo(s: &mut App) {
+    if let Some(step) = s.board.tools.redo.pop()
+        && let Some(back) = apply(s, step)
+    {
+        s.board.tools.undo.push(back);
+    }
+}
+
+pub fn pick_tool(s: &mut App, tool: Tool) {
+    let tools = &mut s.board.tools;
+    tools.tool = if tools.tool == tool {
+        Tool::Select
+    } else {
+        tool
+    };
+    (tools.fly, tools.link_from) = (None, None);
+    tools.points.clear();
+    s.board.erasing = false;
+}
+
+/// The first press picks where the connector starts, the second where it ends.
+pub fn link(s: &mut App, id: i64) {
+    let Some(from) = s.board.tools.link_from.take() else {
+        s.board.tools.link_from = Some(id);
+        s.board.pick = Some(id);
+        return;
+    };
+    s.board.pick = None;
+    if from == id {
+        return;
+    }
+    let canvas = s.store.canvas;
+    let place = CanvasPlacement {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+        text: String::new(),
+        color: String::new(),
+    };
+    if let Some(item) = s.store.write(|connection| {
+        vestra_core::create_canvas_item(
+            connection,
+            canvas,
+            "connector".into(),
+            place,
+            Some(from),
+            Some(id),
+        )
+    }) {
+        made(s, item.id);
+    }
+}
+
+/// Where a stroke sits and its points relative to that box, as the React canvas saves them.
+pub fn stroke_box(points: &[(f64, f64)]) -> Option<(f64, f64, f64, f64, String)> {
+    if points.len() < 2 {
+        return None;
+    }
+    const PAD: f64 = 4.0;
+    let low = |pick: fn(&(f64, f64)) -> f64| points.iter().map(pick).fold(f64::INFINITY, f64::min);
+    let high =
+        |pick: fn(&(f64, f64)) -> f64| points.iter().map(pick).fold(f64::NEG_INFINITY, f64::max);
+    let (left, top) = (low(|point| point.0), low(|point| point.1));
+    let inside: Vec<(f64, f64)> = points
+        .iter()
+        .map(|point| {
+            (
+                ((point.0 - left + PAD) * 10.0).round() / 10.0,
+                ((point.1 - top + PAD) * 10.0).round() / 10.0,
+            )
+        })
+        .collect();
+    Some((
+        (left - PAD).round(),
+        (top - PAD).round(),
+        (high(|point| point.0) - left + PAD * 2.0).round(),
+        (high(|point| point.1) - top + PAD * 2.0).round(),
+        serde_json::to_string(&inside).ok()?,
+    ))
+}
+
+fn draw(s: &mut App, drag: &mut Drag, tx: &mut Tx) {
+    let at = (drag.x, drag.y);
+    match drag.phase {
+        Phase::Down => {
+            s.board.tools.points = vec![at];
+            s.board.pick = None;
+        }
+        Phase::Move => {
+            let far = s
+                .board
+                .tools
+                .points
+                .last()
+                .is_none_or(|last| (last.0 - at.0).hypot(last.1 - at.1) >= 2.0);
+            if far {
+                s.board.tools.points.push(at);
+                tx.instant();
+            }
+        }
+        Phase::Up => {
+            let points = std::mem::take(&mut s.board.tools.points);
+            if drag.cancelled() {
+                return;
+            }
+            let (pan, zoom) = (s.board.pan, s.board.zoom);
+            let placed: Vec<(f64, f64)> = points
+                .iter()
+                .map(|point| {
+                    (
+                        f64::from((point.0 - pan.0) / zoom),
+                        f64::from((point.1 - pan.1) / zoom),
+                    )
+                })
+                .collect();
+            let Some((x, y, w, h, text)) = stroke_box(&placed) else {
+                return;
+            };
+            let place = CanvasPlacement {
+                x,
+                y,
+                w,
+                h,
+                text,
+                color: s.board.tools.ink.to_owned(),
+            };
+            let canvas = s.store.canvas;
+            if let Some(item) = s.store.write(|connection| {
+                vestra_core::create_canvas_item(
+                    connection,
+                    canvas,
+                    "stroke".into(),
+                    place,
+                    None,
+                    None,
+                )
+            }) {
+                made(s, item.id);
+            }
+        }
+    }
+}
+
+/// Sits over the board while the pen is on, so a stroke can start on top of an item.
+pub fn pen_layer(s: &App) -> Option<El> {
+    if s.board.tools.tool != Tool::Pen {
+        return None;
+    }
+    let mut layer = el()
+        .key("pen-layer")
+        .absolute(0.0, 0.0)
+        .size(BOARD.0, BOARD.1)
+        .on_drag(draw);
+    let color = ink(s.board.tools.ink);
+    for pair in s.board.tools.points.windows(2) {
+        layer = layer.child(segment(pair[0], pair[1], 2.5, color));
+    }
+    Some(layer)
+}
+
+/// The item with the size it has while its corner is being dragged.
+pub fn sized(s: &App, item: &CanvasItem) -> Option<CanvasItem> {
+    let (_, dw, dh) = s.board.tools.resize.filter(|grab| grab.0 == item.id)?;
+    Some(CanvasItem {
+        id: item.id,
+        kind: item.kind.clone(),
+        x: item.x,
+        y: item.y,
+        w: (item.w + dw).max(40.0),
+        h: (height(item) + dh).max(24.0),
+        text: item.text.clone(),
+        color: item.color.clone(),
+        from_id: item.from_id,
+        to_id: item.to_id,
+        updated_at: item.updated_at,
+    })
+}
+
+fn resize(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
+    let zoom = f64::from(s.board.zoom);
+    match drag.phase {
+        Phase::Down => {}
+        Phase::Move => {
+            s.board.tools.resize = Some((id, f64::from(drag.dx) / zoom, f64::from(drag.dy) / zoom));
+            tx.instant();
+        }
+        Phase::Up => {
+            let item = s.store.canvas_items.iter().find(|item| item.id == id);
+            let new = item.and_then(|item| sized(s, item));
+            s.board.tools.resize = None;
+            let Some(new) = new.filter(|_| !drag.cancelled()) else {
+                return;
+            };
+            before_set(s, &[id]);
+            let place = CanvasPlacement {
+                x: new.x,
+                y: new.y,
+                w: new.w.round(),
+                h: new.h.round(),
+                text: new.text,
+                color: new.color,
+            };
+            s.store
+                .write(|connection| vestra_core::update_canvas_item(connection, id, place));
+        }
+    }
+}
+
+/// The corner handle of the picked item, at its bottom-right in board points.
+pub fn handle(id: i64, corner: (f32, f32), k: &Kit) -> El {
+    el().key(format!("resize-{id}"))
+        .absolute(corner.0 - 6.0, corner.1 - 6.0)
+        .size(12.0, 12.0)
+        .radius(3.0)
+        .fill(k.c.page)
+        .border(1.5, k.c.text_base)
+        .role("button")
+        .label(t("Resize"))
+        .on_drag(move |s: &mut App, drag: &mut Drag, tx: &mut Tx| resize(s, id, drag, tx))
+}
+
+pub fn shape_view(item: &CanvasItem, w: f32, h: f32, z: f32, k: &Kit) -> El {
+    let color = ink(&item.color);
+    let mut lines = item.text.splitn(2, '\n');
+    let kind = lines.next().unwrap_or("rect");
+    let label = lines.next().unwrap_or("").to_owned();
+    let line = |from: (f32, f32), to: (f32, f32)| segment(from, to, 2.0, color);
+    let mut view = el().size(w, h);
+    view = match kind {
+        "ellipse" => view.child(
+            el().size(w, h)
+                .radius(w.min(h) / 2.0)
+                .fill(color.alpha(0.13))
+                .border(2.0, color),
+        ),
+        "diamond" => {
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            let corners = [
+                (cx, 2.0),
+                (w - 2.0, cy),
+                (cx, h - 2.0),
+                (2.0, cy),
+                (cx, 2.0),
+            ];
+            corners
+                .windows(2)
+                .fold(view, |view, pair| view.child(line(pair[0], pair[1])))
+        }
+        "arrow" => {
+            let cy = h / 2.0;
+            let tip = (w - 4.0, cy);
+            view.child(line((4.0, cy), tip))
+                .child(line((w - 22.0 * z, cy - 10.0 * z), tip))
+                .child(line((w - 22.0 * z, cy + 10.0 * z), tip))
+        }
+        _ => view.child(
+            el().size(w, h)
+                .radius(8.0 * z)
+                .fill(color.alpha(0.13))
+                .border(2.0, color),
+        ),
+    };
+    if label.is_empty() {
+        return view;
+    }
+    view.child(
+        el().absolute(0.0, 0.0)
+            .size(w, h)
+            .center()
+            .child(text(label).font(face(12.0 * z, 600.0)).color(k.c.text_base)),
+    )
+}
+
+/// The shape and task pickers that open beside the rail.
+pub fn flyout(s: &App, k: &Kit) -> Option<El> {
+    let c = &k.c;
+    let line = |key: String, words: String| {
+        row()
+            .key(key)
+            .w_full()
+            .h(28.0)
+            .px(8.0)
+            .center_y()
+            .radius(7.0)
+            .hover_fill(c.hover)
+            .role("button")
+            .label(words.clone())
+            .focusable(true)
+            .press_on_return()
+            .child(
+                text(words)
+                    .font(face(12.0, 500.0))
+                    .color(c.text_base)
+                    .truncate(),
+            )
+    };
+    let title = |words: &str| {
+        el().px(8.0).pb(4.0).child(
+            text(words.to_uppercase())
+                .font(face(10.0, 700.0))
+                .color(c.text_faint),
+        )
+    };
+    let mut list = pop_on(col(), k).w(210.0).padding(6.0).radius(11.0);
+    match s.board.tools.fly? {
+        Fly::Shape => {
+            list = list.child(title(t("Place a shape on the canvas")));
+            for (kind, name, w, h) in [
+                ("rect", t("Rectangle"), 140.0, 100.0),
+                ("ellipse", t("Ellipse"), 140.0, 100.0),
+                ("diamond", t("Diamond"), 140.0, 110.0),
+                ("arrow", t("Arrow"), 180.0, 60.0),
+            ] {
+                list = list.child(line(format!("shape-{kind}"), name.to_owned()).on_press(
+                    move |s: &mut App| {
+                        s.board.tools.fly = None;
+                        add(s, "shape", w, h, kind);
+                    },
+                ));
+            }
+        }
+        Fly::Task => {
+            list = list.child(title(t("Place a task on the canvas")));
+            let open: Vec<_> = s
+                .store
+                .tasks
+                .iter()
+                .filter(|task| task.status != "done" && task.status != "cancelled")
+                .take(10)
+                .collect();
+            if open.is_empty() {
+                list = list.child(
+                    el().px(8.0).py(4.0).child(
+                        text(t("No open tasks."))
+                            .font(face(12.0, 400.0))
+                            .color(c.text_muted),
+                    ),
+                );
+            }
+            for task in open {
+                let id = task.id;
+                list = list.child(line(format!("task-{id}"), task.title.clone()).on_press(
+                    move |s: &mut App| {
+                        s.board.tools.fly = None;
+                        add(s, "task", 220.0, 92.0, &id.to_string());
+                    },
+                ));
+            }
+        }
+    }
+    Some(list)
+}
+
+pub struct Node {
+    pub id: i64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Columns by how far a node sits down its chain of connectors, each column stacked in
+/// the order the nodes already had.
+pub fn layout(nodes: &[Node], edges: &[(i64, i64)]) -> Vec<(i64, f64, f64)> {
+    let mut level: HashMap<i64, usize> = nodes.iter().map(|node| (node.id, 0)).collect();
+    // A cycle stops growing after as many rounds as there are nodes.
+    for _ in 0..nodes.len() {
+        let mut grew = false;
+        for (from, to) in edges {
+            let (Some(&a), Some(&b)) = (level.get(from), level.get(to)) else {
+                continue;
+            };
+            if b < a + 1 && a + 1 < nodes.len() {
+                level.insert(*to, a + 1);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let left = nodes
+        .iter()
+        .map(|node| node.x)
+        .fold(f64::INFINITY, f64::min);
+    let top = nodes
+        .iter()
+        .map(|node| node.y)
+        .fold(f64::INFINITY, f64::min);
+    let depth = level.values().copied().max().unwrap_or(0);
+    let mut placed = Vec::new();
+    let mut x = left;
+    for column in 0..=depth {
+        let mut inside: Vec<&Node> = nodes
+            .iter()
+            .filter(|node| level[&node.id] == column)
+            .collect();
+        inside.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+        let mut y = top;
+        for node in &inside {
+            placed.push((node.id, x.round(), y.round()));
+            y += node.h + 40.0;
+        }
+        x += inside.iter().map(|node| node.w).fold(0.0, f64::max) + 80.0;
+    }
+    placed
+}
+
+pub fn auto_layout(s: &mut App) {
+    let items = &s.store.canvas_items;
+    let frames: Vec<&CanvasItem> = items.iter().filter(|item| item.kind == "frame").collect();
+    let free: Vec<&CanvasItem> = items
+        .iter()
+        .filter(|item| !matches!(item.kind.as_str(), "frame" | "connector"))
+        .collect();
+    let framed = free.iter().any(|item| {
+        let (x, y) = (item.x + item.w / 2.0, item.y + height(item) / 2.0);
+        frames.iter().any(|frame| {
+            x >= frame.x && x <= frame.x + frame.w && y >= frame.y && y <= frame.y + height(frame)
+        })
+    });
+    if framed {
+        s.board.tools.said =
+            Some(t("Auto layout is not available for framed groups yet").to_owned());
+        return;
+    }
+    if free.len() < 2 {
+        return;
+    }
+    let nodes: Vec<Node> = free
+        .iter()
+        .map(|item| Node {
+            id: item.id,
+            x: item.x,
+            y: item.y,
+            w: item.w,
+            h: height(item),
+        })
+        .collect();
+    let edges: Vec<(i64, i64)> = items
+        .iter()
+        .filter_map(|item| Some((item.from_id?, item.to_id?)))
+        .collect();
+    let moves = layout(&nodes, &edges);
+    let ids: Vec<i64> = moves.iter().map(|step| step.0).collect();
+    before_set(s, &ids);
+    if s.store
+        .write(|connection| vestra_core::move_canvas_items(connection, &moves))
+        .is_some()
+    {
+        s.board.tools.said = Some(t("Canvas layout tidied").to_owned());
+    }
+}
+
+fn escape(words: &str) -> String {
+    words
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// The canvas as an SVG drawing; `title` gives a task card its task's name.
+pub fn svg(items: &[CanvasItem], title: impl Fn(&str) -> Option<String>) -> String {
+    let placed = || items.iter().filter(|item| item.kind != "connector");
+    let left = placed().map(|item| item.x).fold(f64::INFINITY, f64::min);
+    let top = placed().map(|item| item.y).fold(f64::INFINITY, f64::min);
+    let right = placed()
+        .map(|item| item.x + item.w)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let bottom = placed()
+        .map(|item| item.y + height(item))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let (left, top, wide, tall) = if left.is_finite() {
+        (
+            left - 40.0,
+            top - 40.0,
+            right - left + 80.0,
+            bottom - top + 80.0,
+        )
+    } else {
+        (0.0, 0.0, 400.0, 300.0)
+    };
+    let mut out = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{wide}\" height=\"{tall}\" viewBox=\"{left} {top} {wide} {tall}\" font-family=\"sans-serif\">\n<rect x=\"{left}\" y=\"{top}\" width=\"{wide}\" height=\"{tall}\" fill=\"#0b0b0c\"/>\n"
+    );
+    let words = |x: f64, y: f64, size: f64, fill: &str, words: &str| {
+        words
+            .lines()
+            .enumerate()
+            .map(|(index, line)| {
+                format!(
+                    "<text x=\"{x}\" y=\"{}\" font-size=\"{size}\" fill=\"{fill}\">{}</text>\n",
+                    y + size + index as f64 * size * 1.4,
+                    escape(line)
+                )
+            })
+            .collect::<String>()
+    };
+    let frames = items.iter().filter(|item| item.kind == "frame");
+    for item in frames.chain(items.iter().filter(|item| item.kind != "frame")) {
+        let (x, y, w, h) = (item.x, item.y, item.w, height(item));
+        let color = ink_hex(&item.color);
+        match item.kind.as_str() {
+            "connector" => {
+                let middle = |id: Option<i64>| {
+                    let other = items.iter().find(|other| Some(other.id) == id)?;
+                    Some((other.x + other.w / 2.0, other.y + height(other) / 2.0))
+                };
+                if let (Some(from), Some(to)) = (middle(item.from_id), middle(item.to_id)) {
+                    out += &format!(
+                        "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#8a8a8f\" stroke-width=\"1.5\"/>\n",
+                        from.0, from.1, to.0, to.1
+                    );
+                }
+            }
+            "sticky" => {
+                out += &format!(
+                    "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"4\" fill=\"{color}\" fill-opacity=\"0.21\" stroke=\"{color}\" stroke-opacity=\"0.45\"/>\n"
+                );
+                out += &words(x + 14.0, y + 12.0, 12.0, "#f4f4f5", &item.text);
+            }
+            "frame" => {
+                out += &format!(
+                    "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"10\" fill=\"#141416\" stroke=\"#2a2a2e\"/>\n"
+                );
+                out += &words(x + 10.0, y + 8.0, 12.0, "#a1a1aa", &item.text);
+            }
+            "text" => out += &words(x, y, 22.0, color, &item.text),
+            "task" => {
+                out += &format!(
+                    "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"10\" fill=\"#111113\" stroke=\"#2a2a2e\"/>\n"
+                );
+                let name = title(item.text.trim()).unwrap_or_else(|| item.text.clone());
+                out += &words(x + 12.0, y + 30.0, 12.5, "#f4f4f5", &name);
+            }
+            "stroke" => {
+                let Ok(points) = serde_json::from_str::<Vec<(f64, f64)>>(&item.text) else {
+                    continue;
+                };
+                let path: Vec<String> = points
+                    .iter()
+                    .map(|point| format!("{},{}", x + point.0, y + point.1))
+                    .collect();
+                out += &format!(
+                    "<polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
+                    path.join(" ")
+                );
+            }
+            "shape" => {
+                let paint = format!(
+                    "fill=\"{color}\" fill-opacity=\"0.13\" stroke=\"{color}\" stroke-width=\"2\""
+                );
+                let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+                out += &match item.text.lines().next().unwrap_or("rect") {
+                    "ellipse" => format!(
+                        "<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{}\" ry=\"{}\" {paint}/>\n",
+                        w / 2.0 - 2.0,
+                        h / 2.0 - 2.0
+                    ),
+                    "diamond" => format!(
+                        "<polygon points=\"{cx},{} {},{cy} {cx},{} {},{cy}\" {paint}/>\n",
+                        y + 2.0,
+                        x + w - 2.0,
+                        y + h - 2.0,
+                        x + 2.0
+                    ),
+                    "arrow" => format!(
+                        "<g fill=\"none\" stroke=\"{color}\" stroke-width=\"2\" stroke-linecap=\"round\"><line x1=\"{}\" y1=\"{cy}\" x2=\"{}\" y2=\"{cy}\"/><polyline points=\"{},{} {},{cy} {},{}\"/></g>\n",
+                        x + 4.0,
+                        x + w - 4.0,
+                        x + w - 26.0,
+                        cy - 10.0,
+                        x + w - 4.0,
+                        x + w - 26.0,
+                        cy + 10.0
+                    ),
+                    _ => format!(
+                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"8\" {paint}/>\n",
+                        x + 2.0,
+                        y + 2.0,
+                        w - 4.0,
+                        h - 4.0
+                    ),
+                };
+            }
+            // A mockup is drawn as its outline: its parts are not vector shapes.
+            _ => {
+                out += &format!(
+                    "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"8\" fill=\"#141416\" stroke=\"#3f3f46\"/>\n"
+                );
+            }
+        }
+    }
+    out + "</svg>\n"
+}
+
+fn png(drawing: &str) -> Result<Vec<u8>, String> {
+    let mut options = resvg::usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+    let tree = resvg::usvg::Tree::from_str(drawing, &options).map_err(|error| error.to_string())?;
+    let size = tree.size();
+    let scale = (4096.0 / size.width().max(size.height())).min(2.0);
+    let mut pixels = resvg::tiny_skia::Pixmap::new(
+        (size.width() * scale).ceil() as u32,
+        (size.height() * scale).ceil() as u32,
+    )
+    .ok_or("The canvas export failed.")?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixels.as_mut(),
+    );
+    pixels.encode_png().map_err(|error| error.to_string())
+}
+
+pub fn export(s: &mut App, format: &'static str) {
+    let Some(root) = s.store.root.clone() else {
+        return;
+    };
+    let drawing = svg(&s.store.canvas_items, |id| {
+        let task = s.store.task(id.parse().ok()?)?;
+        Some(task.title.clone())
+    });
+    let bytes = if format == "png" {
+        png(&drawing)
+    } else {
+        Ok(drawing.into_bytes())
+    };
+    let folder = root.join("Exports");
+    let path = folder.join(format!(
+        "vestra-canvas-{}.{format}",
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    ));
+    let written = bytes.and_then(|bytes| {
+        std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(&path, bytes))
+            .map_err(|error| error.to_string())
+    });
+    match written {
+        Ok(()) => {
+            s.board.tools.said = Some(format!(
+                "{} {}",
+                t("Canvas exported:"),
+                path.file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+            ));
+        }
+        Err(error) => s.store.error = Some(t(&error).to_owned()),
+    }
+}

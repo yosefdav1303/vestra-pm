@@ -9,6 +9,9 @@ mod calendar_drag;
 #[cfg(test)]
 mod calendar_drag_tests;
 mod canvas;
+mod canvas_tools;
+#[cfg(test)]
+mod canvas_tools_tests;
 mod files;
 mod focus;
 mod home;

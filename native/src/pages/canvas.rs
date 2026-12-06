@@ -6,6 +6,7 @@ use rune::{Color, Drag, El, Phase, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::{CanvasItem, CanvasPlacement, design_preset, is_ui_shell, parse_canvas_ui};
 
+use super::canvas_tools::{self as tools, Fly, Tool, Tools};
 use super::mockup::mockup;
 use super::parts::{Look, btn, face, tool};
 use crate::App;
@@ -31,6 +32,7 @@ pub struct Board {
     pub menu: bool,
     /// A press on an item deletes it.
     pub erasing: bool,
+    pub tools: Tools,
 }
 
 impl Default for Board {
@@ -45,6 +47,7 @@ impl Default for Board {
             words: TextEdit::new(""),
             menu: false,
             erasing: false,
+            tools: Tools::default(),
         }
     }
 }
@@ -81,8 +84,12 @@ pub fn show_canvas(s: &mut App, id: i64) {
 }
 
 /// Sticky colors as `canvas.tsx` draws them; a model suffix (`amber:round`) is ignored.
-fn ink(color: &str) -> Color {
-    rgb(match color.split(':').next().unwrap_or("") {
+pub(super) fn ink(color: &str) -> Color {
+    rgb(ink_hex(color))
+}
+
+pub(super) fn ink_hex(color: &str) -> &'static str {
+    match color.split(':').next().unwrap_or("") {
         "emerald" => "#34d399",
         "red" => "#f87171",
         "blue" => "#60a5fa",
@@ -91,10 +98,10 @@ fn ink(color: &str) -> Color {
         "orange" => "#fb923c",
         "zinc" | "slate" => "#d4d4d8",
         _ => "#fbbf24",
-    })
+    }
 }
 
-fn height(item: &CanvasItem) -> f64 {
+pub(super) fn height(item: &CanvasItem) -> f64 {
     if item.h > 0.0 {
         return item.h;
     }
@@ -105,7 +112,7 @@ fn height(item: &CanvasItem) -> f64 {
     }
 }
 
-fn segment(from: (f32, f32), to: (f32, f32), thick: f32, color: Color) -> El {
+pub(super) fn segment(from: (f32, f32), to: (f32, f32), thick: f32, color: Color) -> El {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let length = dx.hypot(dy).max(1.0);
     el().size(length, thick)
@@ -147,11 +154,8 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
     let zoom = f64::from(s.board.zoom);
     let moved = (f64::from(drag.dx) / zoom, f64::from(drag.dy) / zoom);
     match drag.phase {
-        Phase::Down if s.board.erasing => {
-            s.store
-                .write(|connection| vestra_core::delete_canvas_item(connection, id));
-            s.board.pick = None;
-        }
+        Phase::Down if s.board.erasing => tools::delete(s, id),
+        Phase::Down if s.board.tools.tool == Tool::Link => tools::link(s, id),
         Phase::Down => {
             let plain = s
                 .store
@@ -162,13 +166,14 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
             s.board.words = TextEdit::new(plain.map_or(String::new(), |item| item.text.clone()));
             s.board.pick = Some(id);
         }
+        Phase::Move if s.board.erasing || s.board.tools.tool == Tool::Link => {}
         Phase::Move => {
             s.board.grab = Some((carried(s, id), moved.0, moved.1));
             tx.instant();
         }
         Phase::Up => {
-            s.board.grab = None;
-            if !drag.cancelled() && moved != (0.0, 0.0) {
+            let held = s.board.grab.take().is_some();
+            if held && !drag.cancelled() && moved != (0.0, 0.0) {
                 // Read again first: the desktop app may have moved or deleted items since.
                 s.store.reload();
                 let ids = carried(s, id);
@@ -185,6 +190,7 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
                         )
                     })
                     .collect();
+                tools::before_set(s, &ids);
                 s.store
                     .write(|connection| vestra_core::move_canvas_items(connection, &moves));
             }
@@ -197,6 +203,8 @@ fn drag_board(s: &mut App, drag: &mut Drag, tx: &mut Tx) {
         Phase::Down => {
             s.board.pan_from = s.board.pan;
             (s.board.pick, s.board.menu) = (None, false);
+            (s.board.tools.fly, s.board.tools.link_from) = (None, None);
+            s.board.tools.said = None;
         }
         Phase::Move => {
             s.board.pan = (s.board.pan_from.0 + drag.dx, s.board.pan_from.1 + drag.dy);
@@ -207,11 +215,13 @@ fn drag_board(s: &mut App, drag: &mut Drag, tx: &mut Tx) {
     }
 }
 
-fn add(s: &mut App, kind: &str, w: f64, h: f64, words: &str) {
+pub(super) fn add(s: &mut App, kind: &str, w: f64, h: f64, words: &str) {
     let zoom = s.board.zoom;
+    // Each new item steps down-right so it never hides the one before it.
+    let step = (s.store.canvas_items.len() % 8) as f32 * 24.0;
     let (x, y) = (
-        f64::from((320.0 - s.board.pan.0) / zoom).round(),
-        f64::from((180.0 - s.board.pan.1) / zoom).round(),
+        f64::from((320.0 + step - s.board.pan.0) / zoom).round(),
+        f64::from((180.0 + step - s.board.pan.1) / zoom).round(),
     );
     let placement = CanvasPlacement {
         x,
@@ -232,6 +242,7 @@ fn add(s: &mut App, kind: &str, w: f64, h: f64, words: &str) {
     }) {
         s.board.pick = Some(item.id);
         s.board.words = TextEdit::new(words);
+        tools::made(s, item.id);
     }
 }
 
@@ -265,6 +276,7 @@ fn save_words(s: &mut App, _: &mut Tx) {
         color: item.color.clone(),
     };
     let id = item.id;
+    tools::before_set(s, &[id]);
     s.store
         .write(|connection| vestra_core::update_canvas_item(connection, id, placement));
 }
@@ -345,14 +357,7 @@ fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
             .border(1.0, k.c.border_muted)
             .child(words(12.0, 650.0, k.c.text_muted)),
         "text" => col().size(w, h).child(words(22.0, 500.0, ink(&item.color))),
-        "shape" => {
-            let round = if item.text.contains("ellipse") {
-                w.min(h) / 2.0
-            } else {
-                6.0 * z
-            };
-            el().size(w, h).radius(round).border(2.0, ink(&item.color))
-        }
+        "shape" => tools::shape_view(item, w, h, z, k),
         // The item's size wins over the one saved in the payload: a resize only changes the item.
         "component" => {
             let mut element = parse_canvas_ui(&item.text)?;
@@ -447,6 +452,8 @@ fn board(s: &App, k: &Kit) -> El {
             }
             continue;
         }
+        let sized = tools::sized(s, item);
+        let item = sized.as_ref().unwrap_or(item);
         let Some(view) = item_view(s, item, k) else {
             continue;
         };
@@ -463,6 +470,10 @@ fn board(s: &App, k: &Kit) -> El {
                 .border(1.5, k.c.text_base.alpha(0.4));
         }
         surface = surface.child(holder);
+        if s.board.pick == Some(id) && item.kind != "stroke" {
+            let corner = (x + item.w as f32 * z, y + height(item) as f32 * z);
+            surface = surface.child(tools::handle(id, corner, k));
+        }
     }
     surface
 }
@@ -472,7 +483,7 @@ fn pop(k: &Kit) -> El {
     pop_on(row().center_y(), k)
 }
 
-fn pop_on(base: El, k: &Kit) -> El {
+pub(super) fn pop_on(base: El, k: &Kit) -> El {
     base.fill(k.c.layer_01)
         .border(1.0, k.c.border_base)
         .shadow(8.0, 24.0, Color::BLACK.alpha(0.35))
@@ -502,6 +513,10 @@ fn extent(s: &App) -> Option<(f64, f64, f64, f64)> {
 }
 
 fn recolor(s: &mut App, hue: &'static str) {
+    if s.board.pick.is_none() {
+        s.board.tools.ink = hue;
+        return;
+    }
     let Some(item) = s
         .board
         .pick
@@ -519,6 +534,7 @@ fn recolor(s: &mut App, hue: &'static str) {
         color: model.map_or(hue.to_owned(), |model| format!("{hue}:{model}")),
     };
     let id = item.id;
+    tools::before_set(s, &[id]);
     s.store
         .write(|connection| vestra_core::update_canvas_item(connection, id, placement));
 }
@@ -656,21 +672,26 @@ fn switcher(s: &App, k: &Kit) -> El {
 }
 
 fn rail(s: &App, k: &Kit) -> El {
-    let first_task = s
-        .store
-        .tasks
-        .iter()
-        .find(|task| task.status != "done")
-        .map(|task| task.id);
-    let off = |glyph: &'static rune::Icon, label: &str| tool(glyph, label, false, k).opacity(0.4);
+    let now = s.board.tools.tool;
+    let plain = now == Tool::Select && !s.board.erasing;
+    let step = |glyph: &'static rune::Icon, label: &str, ready: bool| {
+        tool(glyph, label, false, k).opacity(if ready { 1.0 } else { 0.4 })
+    };
+    let fly = |which: Fly| {
+        move |s: &mut App| {
+            let open = s.board.tools.fly == Some(which);
+            tools::pick_tool(s, Tool::Select);
+            s.board.tools.fly = (!open).then_some(which);
+        }
+    };
     pop_on(col(), k)
         .padding(5.0)
         .gap(2.0)
         .radius(11.0)
         .child(
-            tool(&ui::MOUSE, t("Select"), !s.board.erasing, k)
+            tool(&ui::MOUSE, t("Select"), plain, k)
                 .key("tool-select")
-                .on_press(|s: &mut App| s.board.erasing = false),
+                .on_press(|s: &mut App| tools::pick_tool(s, Tool::Select)),
         )
         .child(
             tool(&ui::STICKY, t("Add sticky"), false, k)
@@ -683,24 +704,34 @@ fn rail(s: &App, k: &Kit) -> El {
                 .on_press(|s: &mut App| add(s, "frame", 420.0, 280.0, "Frame")),
         )
         .child(
-            tool(&ui::SQUARE_CHECK, t("Add task card"), false, k)
-                .key("tool-task")
-                .on_press(move |s: &mut App| {
-                    if let Some(id) = first_task {
-                        add(s, "task", 220.0, 92.0, &id.to_string());
-                    }
-                }),
+            tool(
+                &ui::SQUARE_CHECK,
+                t("Add task card"),
+                s.board.tools.fly == Some(Fly::Task),
+                k,
+            )
+            .key("tool-task")
+            .on_press(fly(Fly::Task)),
         )
         .child(
             tool(&ui::TYPE, t("Text: click the canvas and type"), false, k)
                 .key("tool-text")
                 .on_press(|s: &mut App| add(s, "text", 220.0, 40.0, "Text")),
         )
-        .child(off(&ui::PEN, t("Freehand (pen)")))
         .child(
-            tool(&ui::MAXIMIZE, t("Add shape"), false, k)
-                .key("tool-shape")
-                .on_press(|s: &mut App| add(s, "shape", 140.0, 100.0, "rect")),
+            tool(&ui::PEN, t("Freehand (pen)"), now == Tool::Pen, k)
+                .key("tool-pen")
+                .on_press(|s: &mut App| tools::pick_tool(s, Tool::Pen)),
+        )
+        .child(
+            tool(
+                &ui::MAXIMIZE,
+                t("Add shape"),
+                s.board.tools.fly == Some(Fly::Shape),
+                k,
+            )
+            .key("tool-shape")
+            .on_press(fly(Fly::Shape)),
         )
         .child(
             tool(
@@ -710,11 +741,27 @@ fn rail(s: &App, k: &Kit) -> El {
                 k,
             )
             .key("tool-eraser")
-            .on_press(|s: &mut App| s.board.erasing = !s.board.erasing),
+            .on_press(|s: &mut App| {
+                let on = !s.board.erasing;
+                tools::pick_tool(s, Tool::Select);
+                s.board.erasing = on;
+            }),
         )
-        .child(off(&ui::LINK, t("Connect")))
-        .child(off(&ui::UNDO, t("Undo")))
-        .child(off(&ui::REDO, t("Redo")))
+        .child(
+            tool(&ui::LINK, t("Connect"), now == Tool::Link, k)
+                .key("tool-link")
+                .on_press(|s: &mut App| tools::pick_tool(s, Tool::Link)),
+        )
+        .child(
+            step(&ui::UNDO, t("Undo"), !s.board.tools.undo.is_empty())
+                .key("tool-undo")
+                .on_press(tools::undo),
+        )
+        .child(
+            step(&ui::REDO, t("Redo"), !s.board.tools.redo.is_empty())
+                .key("tool-redo")
+                .on_press(tools::redo),
+        )
 }
 
 fn bottom(s: &App, k: &Kit) -> El {
@@ -728,7 +775,10 @@ fn bottom(s: &App, k: &Kit) -> El {
         .iter()
         .filter(|item| item.kind != "connector")
         .count();
+    let pen = s.board.tools.tool == Tool::Pen;
     let note = match pick {
+        _ if s.board.tools.said.is_some() => s.board.tools.said.clone().unwrap_or_default(),
+        None if s.board.tools.tool == Tool::Link => t("Click two items to connect them").to_owned(),
         Some(_) => t("1 selected").to_owned(),
         None if count == 1 => format!("1 {}", t("item")),
         None => format!("{count} {}", t("items")),
@@ -739,10 +789,12 @@ fn bottom(s: &App, k: &Kit) -> El {
         .gap(6.0)
         .radius(9.0)
         .child(text(note).font(face(11.5, 500.0)).color(k.c.text_faint));
-    if let Some(item) =
-        pick.filter(|item| matches!(item.kind.as_str(), "sticky" | "text" | "shape"))
-    {
-        let now = item.color.split(':').next().unwrap_or("");
+    let tinted =
+        pick.filter(|item| matches!(item.kind.as_str(), "sticky" | "text" | "shape" | "stroke"));
+    if tinted.is_some() || (pick.is_none() && pen) {
+        let now = tinted.map_or(s.board.tools.ink, |item| {
+            item.color.split(':').next().unwrap_or("")
+        });
         for hue in HUES {
             let mut swatch = el()
                 .key(format!("hue-{hue}"))
@@ -763,7 +815,7 @@ fn bottom(s: &App, k: &Kit) -> El {
     if pick.is_some_and(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text")) {
         bar = bar
             .child(
-                row().w(200.0).child(
+                row().w(150.0).child(
                     TextInput::new(&s.board.words)
                         .placeholder(t("Text of the selected item"))
                         .width(None)
@@ -781,14 +833,15 @@ fn bottom(s: &App, k: &Kit) -> El {
     let id = pick.map(|item| item.id);
     let mut bin = tool(&ui::TRASH, t("Delete selected item"), false, k).key("delete-item");
     bin = match id {
-        Some(id) => bin.on_press(move |s: &mut App| {
-            s.store
-                .write(|connection| vestra_core::delete_canvas_item(connection, id));
-            s.board.pick = None;
-        }),
+        Some(id) => bin.on_press(move |s: &mut App| tools::delete(s, id)),
         None => bin.opacity(0.4),
     };
-    bar.child(bin)
+    bar.child(
+        btn(None, t("Auto layout"), Look::Outline, true, k)
+            .key("auto-layout")
+            .on_press(tools::auto_layout),
+    )
+    .child(bin)
 }
 
 fn zoom_bar(s: &App, k: &Kit) -> El {
@@ -814,11 +867,22 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
                 .key("zoom-in")
                 .on_press(|s: &mut App| zoom_by(s, 0.15)),
         )
-        .child(tool(&ui::DOWNLOAD, t("Export PNG"), false, k).opacity(0.4))
         .child(
-            el().size(28.0, 28.0)
+            tool(&ui::DOWNLOAD, t("Export PNG"), false, k)
+                .key("export-png")
+                .on_press(|s: &mut App| tools::export(s, "png")),
+        )
+        .child(
+            el().key("export-svg")
+                .size(28.0, 28.0)
                 .center()
-                .opacity(0.4)
+                .radius(7.0)
+                .hover_fill(k.c.hover)
+                .role("button")
+                .label(t("Export SVG"))
+                .focusable(true)
+                .press_on_return()
+                .on_press(|s: &mut App| tools::export(s, "svg"))
                 .child(text("SVG").font(face(8.5, 800.0)).color(k.c.text_muted)),
         )
         .child(
@@ -832,7 +896,7 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
 }
 
 /// Room for the board on any window; the page clips it.
-const BOARD: (f32, f32) = (4000.0, 2400.0);
+pub(super) const BOARD: (f32, f32) = (4000.0, 2400.0);
 
 pub fn canvas(s: &App, k: &Kit) -> El {
     let mut right = col().items_end().gap(10.0);
@@ -850,13 +914,16 @@ pub fn canvas(s: &App, k: &Kit) -> El {
         .h_full()
         .clip_rounded(0.0)
         .child(board(s, k))
+        .children(tools::pen_layer(s))
         .child(el().absolute(14.0, 12.0).child(switcher(s, k)))
         .child(
             row()
                 .absolute(14.0, 0.0)
                 .h_full()
                 .center_y()
-                .child(rail(s, k)),
+                .gap(8.0)
+                .child(rail(s, k))
+                .children(tools::flyout(s, k)),
         )
         .child(
             col()
