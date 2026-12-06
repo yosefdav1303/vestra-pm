@@ -1,7 +1,7 @@
 //! Search across notes and tasks, and the built-in note templates.
 
 use rune::{El, col, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+use rune_kit::{Kit, TextInput};
 
 use crate::i18n::t;
 use crate::ui;
@@ -10,7 +10,7 @@ use crate::{App, Page};
 const HITS: usize = 20;
 
 /// Name, description, folder, tags, body: the same six the desktop app ships.
-const TEMPLATES: [(&str, &str, &str, &str, &str); 6] = [
+pub(super) const TEMPLATES: [(&str, &str, &str, &str, &str); 6] = [
     (
         "Meeting notes",
         "Agenda, decisions, and follow-ups.",
@@ -72,50 +72,6 @@ pub fn new_note(s: &mut App, title: &str, folder: &str, tags: &str, body: &str) 
         s.note_reading = false;
         s.page = Page::Notes;
     }
-}
-
-pub fn templates(k: &Kit, body: El) -> El {
-    let mut grid = col().w_full().gap(12.0);
-    let mut line = row().w_full().gap(12.0);
-    for (index, (name, about, folder, tags, text_body)) in TEMPLATES.into_iter().enumerate() {
-        if index > 0 && index % 3 == 0 {
-            grid = grid.child(std::mem::replace(&mut line, row().w_full().gap(12.0)));
-        }
-        line = line.child(
-            ui::card(k)
-                .key(name)
-                .grow(1.0)
-                .w(0.0)
-                .min_w(0.0)
-                .padding(14.0)
-                .gap(8.0)
-                .child(
-                    text(t(name))
-                        .font(ui::display(14.0, 800.0))
-                        .color(k.c.text_base),
-                )
-                .child(ui::muted(t(about), k).wrap())
-                .child(
-                    row()
-                        .w_full()
-                        .pt(4.0)
-                        .center_y()
-                        .child(ui::muted(folder, k))
-                        .child(spacer())
-                        .child(
-                            Button::new(t("Use template"))
-                                .variant(ButtonVariant::Outline)
-                                .on_press(move |s: &mut App| {
-                                    new_note(s, t(name), folder, tags, text_body)
-                                })
-                                .build(k)
-                                .key(format!("use-{name}")),
-                        ),
-                ),
-        );
-    }
-    body.child(ui::muted(t("Start a note from a ready-made structure."), k))
-        .child(grid.child(line))
 }
 
 fn hit(key: String, glyph: &'static rune::Icon, title: String, about: String, k: &Kit) -> El {

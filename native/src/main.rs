@@ -81,6 +81,8 @@ pub struct App {
     pub projects: pages::ProjectsView,
     pub cal: pages::CalendarView,
     pub nv: pages::NotesView,
+    pub lib: pages::LibraryView,
+    pub fv: pages::FilesView,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
@@ -188,6 +190,8 @@ fn workspace(notch: bool) -> App {
         projects: pages::ProjectsView::default(),
         cal: pages::CalendarView::default(),
         nv: pages::NotesView::default(),
+        lib: pages::LibraryView::default(),
+        fv: pages::FilesView::default(),
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
@@ -552,6 +556,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             | Page::Focus
             | Page::Calendar
             | Page::Notes
+            | Page::Files
+            | Page::Archive
+            | Page::Templates
             | Page::Home
             | Page::Canvas
             | Page::Assistant
@@ -575,7 +582,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     body = match s.page {
         Page::Search => pages::search(s, &k, body),
-        Page::Templates => pages::templates(&k, body),
+        Page::Templates => pages::templates(s, &k, body, &mut layer),
         Page::Home => pages::home(s, &k, body),
         Page::Today => body,
         Page::Tasks => body,
@@ -586,7 +593,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Notes => pages::notes(s, &k),
         Page::Canvas => pages::canvas(s, &k, &mut layer, body),
         Page::Assistant => pages::assistant(s, &k, &mut layer, body),
-        Page::Files => pages::files(s, &k, body),
+        Page::Files => pages::files(s, &k),
         Page::Archive => pages::archive(s, &k, body),
         Page::Settings => pages::settings(s, &k, body),
     };
@@ -599,8 +606,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     let mut crumbs = row().gap(6.0).center_y();
     if !group.is_empty() && group != "System" {
+        let group = if s.page == Page::Templates {
+            "Notes"
+        } else {
+            t(group)
+        };
         crumbs = crumbs
-            .child(crumb(t(group), k.c.text_muted))
+            .child(crumb(group, k.c.text_muted))
             .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
     }
     let title = match s.page {
@@ -620,6 +632,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 pages::scrum_crumbs(s).1
             }
         }
+        Page::Archive => "Archive".to_owned(),
         _ => t(title).to_owned(),
     };
     let top = row()
@@ -718,7 +731,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         pages::scrum(s, &k)
     } else if s.page == Page::Projects {
         pages::projects(s, &k)
-    } else if matches!(s.page, Page::Focus | Page::Calendar | Page::Notes) {
+    } else if matches!(
+        s.page,
+        Page::Focus | Page::Calendar | Page::Notes | Page::Files
+    ) {
         body
     } else {
         body.scroll(rune::ScrollSpec::default())

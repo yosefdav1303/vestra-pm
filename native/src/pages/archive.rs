@@ -1,86 +1,26 @@
-//! Files and Archive.
+//! Archive and Trash, as one table.
 
-use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
+use std::collections::HashSet;
+
+use rune::{El, col, el, icon, row, spacer, text};
+use rune_kit::{Kit, TextInput};
 
 use super::notes::ARCHIVE_FOLDER;
+use super::parts::{
+    Look, ago, btn, cell, dim, face, page_icon, search, square_chip, strong, tab, tabs, th, title,
+};
 use crate::App;
 use crate::i18n::t;
-use crate::ui::{self, day_of};
+use crate::ui;
 
-fn size(bytes: i64) -> String {
-    match bytes {
-        ..1024 => format!("{bytes} B"),
-        ..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.0),
-        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
-    }
-}
-
-fn open_file(s: &mut App, relative: &str) {
-    let Some(root) = &s.store.root else { return };
-    let opened = vestra_core::file_asset_path(root, relative)
-        .and_then(|path| vestra_core::open_in_os(&path));
-    if let Err(error) = opened {
-        s.store.error = Some(error);
-    }
-}
-
-pub fn files(s: &App, k: &Kit, mut body: El) -> El {
-    let c = &k.c;
-    if s.store.files.is_empty() && s.store.error.is_none() {
-        return body.child(ui::muted(t("No files yet"), k));
-    }
-    body = body.child(ui::heading(t("Files"), s.store.files.len(), k));
-    let mut list = col().w_full().gap(4.0);
-    for file in &s.store.files {
-        let missing = file.availability != "available";
-        let relative = file.relative_path.clone();
-        let mut line = row()
-            .key(format!("file-{}", file.id))
-            .w_full()
-            .min_h(48.0)
-            .px(12.0)
-            .gap(12.0)
-            .center_y()
-            .radius(k.radius.md)
-            .fill(c.layer_01)
-            .border(1.0, c.border_muted)
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .child(
-                        text(file.name.clone())
-                            .font(k.ty.ui)
-                            .color(c.text_base)
-                            .truncate(),
-                    )
-                    .child(
-                        text(file.location.clone())
-                            .font(k.ty.small)
-                            .color(c.text_muted)
-                            .truncate(),
-                    ),
-            )
-            .child(ui::label(file.folder.clone(), k))
-            .child(ui::label(size(file.size_bytes), k));
-        line = if missing {
-            line.child(
-                text(t("Missing"))
-                    .font(k.ty.small_medium)
-                    .color(c.warning.fg),
-            )
-        } else {
-            line.child(
-                Button::new(t("Open"))
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut App| open_file(s, &relative))
-                    .build(k),
-            )
-        };
-        list = list.child(line);
-    }
-    body.child(list)
+#[derive(Default)]
+pub struct LibraryView {
+    pub tpl_tab: usize,
+    pub preview: Option<usize>,
+    pub term: rune::TextEdit,
+    /// 0 all, 1 pages, 2 tasks.
+    pub kind: usize,
+    pub picked: HashSet<String>,
 }
 
 struct Entry {
@@ -91,12 +31,12 @@ struct Entry {
     at: i64,
 }
 
-fn entries(s: &App) -> Vec<Entry> {
+fn entries(s: &App, trash: bool) -> Vec<Entry> {
     let note = |note: &vestra_core::Note| Entry {
         note: true,
         id: note.id,
         name: note.title.clone(),
-        origin: note.folder.clone(),
+        origin: "Pages".to_owned(),
         at: note.deleted_at.unwrap_or(note.updated_at),
     };
     let task = |task: &vestra_core::Task| Entry {
@@ -106,11 +46,11 @@ fn entries(s: &App) -> Vec<Entry> {
         origin: s
             .store
             .project_name(task.project_id)
-            .unwrap_or("—")
+            .unwrap_or("Tasks")
             .to_owned(),
         at: task.deleted_at.unwrap_or(task.updated_at),
     };
-    let mut rows: Vec<Entry> = if s.trash_tab {
+    let mut rows: Vec<Entry> = if trash {
         s.store
             .trashed_notes
             .iter()
@@ -161,105 +101,285 @@ fn restore(s: &mut App, note: bool, id: i64) {
     }
 }
 
-/// From Archive an item goes to Trash; from Trash it is deleted for good.
+/// Moves an archived item to Trash.
 fn remove(s: &mut App, note: bool, id: i64) {
-    let purge = s.trash_tab;
-    s.store.write(|connection| match (note, purge) {
-        (true, false) => vestra_core::delete_note(connection, id),
-        (false, false) => vestra_core::delete_task(connection, id),
-        (true, true) => vestra_core::immediate_write(connection, |connection| {
-            vestra_core::purge_note_row(connection, id)
-        }),
-        (false, true) => vestra_core::purge_task(connection, id),
+    s.store.write(|connection| {
+        if note {
+            vestra_core::delete_note(connection, id)
+        } else {
+            vestra_core::delete_task(connection, id)
+        }
     });
 }
 
-pub fn archive(s: &App, k: &Kit, mut body: El) -> El {
-    let c = &k.c;
-    body = body.child(
-        SegmentedControl::new(&[t("Archived"), t("Trash")], Some(usize::from(s.trash_tab)))
-            .label(t("View"))
-            .on_pick(|s: &mut App, index, _| {
-                s.trash_tab = index == 1;
-                s.confirm = None;
+/// Deletes a trashed item for good.
+fn purge(s: &mut App, note: bool, id: i64) {
+    s.store.write(|connection| {
+        if note {
+            vestra_core::immediate_write(connection, |connection| {
+                vestra_core::purge_note_row(connection, id)
             })
-            .build(k),
-    );
-    let rows = entries(s);
-    if rows.is_empty() && s.store.error.is_none() {
-        return body.child(ui::muted(
-            if s.trash_tab {
-                t("Trash is empty")
-            } else {
-                t("Nothing archived")
-            },
+        } else {
+            vestra_core::purge_task(connection, id)
+        }
+    });
+}
+
+pub fn archive(s: &App, k: &Kit, body: El) -> El {
+    let c = &k.c;
+    let trash = s.trash_tab;
+    let (archived, trashed) = (entries(s, false), entries(s, true));
+    let emptying = s.confirm.as_deref() == Some("empty");
+    let empty = if emptying {
+        btn(
+            Some(&ui::TRASH),
+            &format!(
+                "{} {} {}",
+                t("Delete permanently"),
+                trashed.len(),
+                t("items?")
+            ),
+            Look::Danger,
+            false,
             k,
-        ));
+        )
+        .key("empty-confirm")
+        .on_press(|s: &mut App| {
+            s.confirm = None;
+            for entry in entries(s, true) {
+                purge(s, entry.note, entry.id);
+            }
+        })
+    } else {
+        let item = btn(Some(&ui::TRASH), t("Empty trash"), Look::Outline, false, k).key("empty");
+        if trashed.is_empty() {
+            item.opacity(0.5)
+        } else {
+            item.on_press(|s: &mut App| {
+                s.trash_tab = true;
+                s.lib.picked.clear();
+                s.confirm = Some("empty".into());
+            })
+        }
+    };
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(title(
+            "Archive",
+            t("Items in Trash are deleted permanently after 3 days"),
+            k,
+        ))
+        .child(spacer())
+        .child(search(
+            k,
+            230.0,
+            TextInput::new(&s.lib.term)
+                .plain()
+                .placeholder(t("Search the archive"))
+                .width(None)
+                .on_edit(|s: &mut App| &mut s.lib.term)
+                .build(k)
+                .key("archive-search"),
+        ))
+        .child(empty);
+    let mut strip = tabs(k);
+    for (index, (name, count)) in [(t("Archived"), archived.len()), (t("Trash"), trashed.len())]
+        .into_iter()
+        .enumerate()
+    {
+        strip = strip.child(
+            tab(name, count, usize::from(trash) == index, k)
+                .key(format!("archive-tab-{index}"))
+                .on_press(move |s: &mut App| {
+                    s.trash_tab = index == 1;
+                    s.lib.picked.clear();
+                    s.confirm = None;
+                }),
+        );
     }
-    let mut list = col().w_full().gap(4.0);
-    for entry in rows {
+    strip = strip.child(spacer());
+    let mut kinds = row().gap(8.0).pb(5.0).center_y();
+    for (index, name) in [t("All types"), t("Pages"), "Task"].into_iter().enumerate() {
+        let look = if s.lib.kind == index {
+            Look::Outline
+        } else {
+            Look::Ghost
+        };
+        kinds = kinds.child(
+            btn(None, name, look, true, k)
+                .key(format!("archive-kind-{index}"))
+                .on_press(move |s: &mut App| s.lib.kind = index),
+        );
+    }
+    strip = strip.child(kinds);
+    let needle = s.lib.term.text.trim().to_lowercase();
+    let rows: Vec<Entry> = if trash { trashed } else { archived }
+        .into_iter()
+        .filter(|entry| match s.lib.kind {
+            1 => entry.note,
+            2 => !entry.note,
+            _ => true,
+        })
+        .filter(|entry| needle.is_empty() || entry.name.to_lowercase().contains(&needle))
+        .collect();
+    let body = body.gap(12.0).child(head).child(strip);
+    if rows.is_empty() {
+        return body.child(
+            el().px(4.0).py(6.0).child(
+                text(if trash {
+                    t("Trash is empty.")
+                } else {
+                    t("Nothing archived.")
+                })
+                .font(face(12.5, 400.0))
+                .color(c.text_muted),
+            ),
+        );
+    }
+    let mut table = col().w_full().child(
+        row()
+            .w_full()
+            .child(th("", 34.0, false, k))
+            .child(th(t("Name"), 0.0, false, k))
+            .child(th(t("Type"), 119.0, false, k))
+            .child(th(t("Original location"), 204.0, false, k))
+            .child(th(
+                if trash { t("Deleted") } else { t("Archived") },
+                128.0,
+                false,
+                k,
+            ))
+            .child(th("", 210.0, true, k)),
+    );
+    for entry in &rows {
         let (note, id) = (entry.note, entry.id);
         let key = format!("{}-{id}", if note { "note" } else { "task" });
-        let asked = s.confirm.as_deref() == Some(&key);
-        let when = day_of(entry.at)
-            .map(|day| day.format("%d %b %Y").to_string())
-            .unwrap_or_default();
-        let delete = if !s.trash_tab {
-            t("Move to trash")
-        } else if asked {
-            t("Confirm delete")
+        let on = s.lib.picked.contains(&key);
+        let pick = key.clone();
+        let mut check = el()
+            .size(15.0, 15.0)
+            .radius(4.0)
+            .center()
+            .border(
+                1.5,
+                if on {
+                    c.text_base
+                } else {
+                    c.text_base.alpha(0.28)
+                },
+            )
+            .key(format!("pick-{key}"))
+            .role("checkbox")
+            .label(entry.name.clone())
+            .on_press(move |s: &mut App| {
+                if !s.lib.picked.remove(&pick) {
+                    s.lib.picked.insert(pick.clone());
+                }
+            });
+        if on {
+            check = check
+                .fill(c.text_base)
+                .child(icon(&ui::CHECK, 10.0).color(c.page));
+        }
+        let delete = if !trash {
+            let (look, words) = (Look::Ghost, t("Delete"));
+            btn(None, words, look, true, k).on_press(move |s: &mut App| remove(s, note, id))
+        } else if s.confirm.as_deref() == Some(&key) {
+            btn(None, t("Really delete permanently?"), Look::Danger, true, k).on_press(
+                move |s: &mut App| {
+                    s.confirm = None;
+                    purge(s, note, id);
+                },
+            )
         } else {
-            t("Delete forever")
+            let asked = key.clone();
+            btn(None, t("Delete permanently"), Look::Ghost, true, k)
+                .on_press(move |s: &mut App| s.confirm = Some(asked.clone()))
         };
-        let confirm_key = key.clone();
-        let needs_confirm = s.trash_tab && !asked;
-        list = list.child(
-            row()
-                .key(format!("entry-{key}"))
-                .w_full()
-                .min_h(44.0)
-                .px(12.0)
-                .gap(12.0)
-                .center_y()
-                .radius(k.radius.md)
-                .fill(c.layer_01)
-                .border(1.0, c.border_muted)
-                .child(ui::label(if note { t("Note") } else { t("Task") }, k).w(48.0))
+        let mut line = row()
+            .key(format!("entry-{key}"))
+            .w_full()
+            .hover_fill(c.text_base.alpha(0.025));
+        if on {
+            line = line.fill(c.text_base.alpha(0.04));
+        }
+        table = table.child(
+            line.child(cell(34.0, 35.0, false, k).child(check))
                 .child(
-                    text(entry.name)
-                        .font(k.ty.ui)
-                        .color(c.text_base)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
+                    cell(0.0, 35.0, false, k)
+                        .child(page_icon(
+                            if note { &ui::NOTES } else { &ui::SQUARE_CHECK },
+                            k,
+                        ))
+                        .child(strong(entry.name.clone(), k)),
                 )
-                .child(ui::label(entry.origin, k))
-                .child(ui::label(when, k))
+                .child(cell(119.0, 35.0, false, k).child(square_chip(
+                    if note { t("Pages") } else { "Task" }.to_owned(),
+                    k,
+                )))
+                .child(cell(204.0, 35.0, false, k).child(dim(entry.origin.clone(), k)))
+                .child(cell(128.0, 35.0, false, k).child(dim(ago(entry.at), k)))
                 .child(
-                    Button::new(t("Restore"))
-                        .variant(ButtonVariant::Outline)
-                        .on_press(move |s: &mut App| {
-                            s.confirm = None;
-                            restore(s, note, id);
-                        })
-                        .build(k)
-                        .key("restore"),
-                )
-                .child(
-                    Button::new(delete)
-                        .variant(ButtonVariant::Danger)
-                        .on_press(move |s: &mut App| {
-                            if needs_confirm {
-                                s.confirm = Some(confirm_key.clone());
-                            } else {
-                                s.confirm = None;
-                                remove(s, note, id);
-                            }
-                        })
-                        .build(k)
-                        .key("remove"),
+                    cell(210.0, 35.0, true, k)
+                        .child(
+                            btn(None, t("Restore"), Look::Outline, true, k)
+                                .key("restore")
+                                .on_press(move |s: &mut App| {
+                                    s.confirm = None;
+                                    restore(s, note, id);
+                                }),
+                        )
+                        .child(delete.key("remove")),
                 ),
         );
     }
-    body.child(list)
+    let mut body = body.child(table);
+    let chosen: Vec<(bool, i64)> = rows
+        .iter()
+        .filter(|entry| {
+            s.lib.picked.contains(&format!(
+                "{}-{}",
+                if entry.note { "note" } else { "task" },
+                entry.id
+            ))
+        })
+        .map(|entry| (entry.note, entry.id))
+        .collect();
+    if !chosen.is_empty() {
+        let again = chosen.clone();
+        let mut bulk = row()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(format!("{} {}", chosen.len(), t("selected")))
+                    .font(face(12.0, 400.0))
+                    .color(c.text_muted),
+            )
+            .child(
+                btn(Some(&ui::UNDO), t("Restore"), Look::Outline, true, k)
+                    .key("bulk-restore")
+                    .on_press(move |s: &mut App| {
+                        for (note, id) in &chosen {
+                            restore(s, *note, *id);
+                        }
+                        s.lib.picked.clear();
+                    }),
+            );
+        if !trash {
+            bulk = bulk.child(
+                btn(Some(&ui::TRASH), t("Move to trash"), Look::Danger, true, k)
+                    .key("bulk-trash")
+                    .on_press(move |s: &mut App| {
+                        for (note, id) in &again {
+                            remove(s, *note, *id);
+                        }
+                        s.lib.picked.clear();
+                    }),
+            );
+        }
+        body = body.child(bulk);
+    }
+    body
 }
