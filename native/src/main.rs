@@ -80,6 +80,7 @@ pub struct App {
     pub scrum: pages::ScrumView,
     pub projects: pages::ProjectsView,
     pub cal: pages::CalendarView,
+    pub nv: pages::NotesView,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
@@ -186,6 +187,7 @@ fn workspace(notch: bool) -> App {
         scrum: pages::ScrumView::default(),
         projects: pages::ProjectsView::default(),
         cal: pages::CalendarView::default(),
+        nv: pages::NotesView::default(),
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
@@ -194,7 +196,10 @@ fn workspace(notch: bool) -> App {
         new_project: TextEdit::new(""),
         month: ui::today(),
         timer: Timer::default(),
-        note: latest.as_ref().map(|note| note.0),
+        note: latest
+            .as_ref()
+            .map(|note| note.0)
+            .filter(|_| !wanted.iter().any(|arg| arg == "list")),
         note_title: TextEdit::new(latest.as_ref().map_or(String::new(), |note| note.1.clone())),
         note_body: TextEdit::new(latest.map_or(String::new(), |note| note.2)),
         note_dirty: None,
@@ -366,6 +371,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             )
             .on_press(move |s: &mut App| {
                 pages::flush_note(s);
+                if page == Page::Notes {
+                    (s.note, s.nv.block) = (None, None);
+                }
                 s.page = page;
                 s.open = None;
                 s.confirm = None;
@@ -543,8 +551,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             | Page::Projects
             | Page::Focus
             | Page::Calendar
-            | Page::Home
             | Page::Notes
+            | Page::Home
             | Page::Canvas
             | Page::Assistant
     ) {
@@ -575,7 +583,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Projects => body,
         Page::Calendar => pages::calendar(s, &k),
         Page::Focus => pages::focus(s, &k, &mut layer),
-        Page::Notes => pages::notes(s, &k, body),
+        Page::Notes => pages::notes(s, &k),
         Page::Canvas => pages::canvas(s, &k, &mut layer, body),
         Page::Assistant => pages::assistant(s, &k, &mut layer, body),
         Page::Files => pages::files(s, &k, body),
@@ -624,6 +632,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
         .child(crumbs.child(crumb(&title, k.c.text_base)))
         .child(spacer())
+        .child(pages::notes_actions(s, &k))
         .child(
             row()
                 .key("top-search")
@@ -709,7 +718,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         pages::scrum(s, &k)
     } else if s.page == Page::Projects {
         pages::projects(s, &k)
-    } else if s.page == Page::Focus || s.page == Page::Calendar {
+    } else if matches!(s.page, Page::Focus | Page::Calendar | Page::Notes) {
         body
     } else {
         body.scroll(rune::ScrollSpec::default())

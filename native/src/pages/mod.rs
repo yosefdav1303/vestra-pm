@@ -10,6 +10,7 @@ mod library;
 mod mockup;
 mod notch;
 mod notes;
+mod notes_page;
 mod plan;
 mod projects;
 mod scrum;
@@ -27,7 +28,8 @@ pub use library::{new_note, search, templates};
 pub use notch::{
     Island, NOTCH_REFRESH, NOTCH_SIZE, fit as fit_notch, notch, wanted_size as notch_size,
 };
-pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, notes, open_note};
+pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
+pub use notes_page::{NotesView, notes, notes_actions};
 pub use plan::settings;
 pub use projects::{ProjectsView, projects};
 pub use scrum::{ScrumView, scrum, scrum_crumbs};
