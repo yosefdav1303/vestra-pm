@@ -87,6 +87,15 @@ pub fn t(source: &str) -> &str {
             "Folder ini sudah ada di dalam workspace Vestra"
         }
         "A file needs a name" => "File butuh nama",
+        "Save page as template" => "Simpan halaman sebagai template",
+        "Choose a page…" => "Pilih halaman…",
+        "Save template" => "Simpan template",
+        "From note" => "Dari note",
+        "Delete template" => "Hapus template",
+        "Empty template." => "Template kosong.",
+        "You have no templates of your own yet. Save a page as a template with the button at the top right." => {
+            "Kamu belum punya template sendiri. Simpan halaman sebagai template lewat tombol di kanan atas."
+        }
         "Archive project" => "Arsipkan project",
         "Archive?" => "Arsipkan?",
         "Back to projects" => "Kembali ke project",

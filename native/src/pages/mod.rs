@@ -51,6 +51,9 @@ mod skills;
 mod tasklist;
 mod tasks;
 mod templates;
+mod templates_mine;
+#[cfg(test)]
+mod templates_mine_tests;
 mod timeline;
 #[cfg(test)]
 mod timeline_tests;
