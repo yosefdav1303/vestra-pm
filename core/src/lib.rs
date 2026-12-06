@@ -4,6 +4,7 @@
 mod backup;
 mod canvas;
 mod design;
+mod docx;
 mod export;
 mod file_ops;
 #[cfg(test)]
@@ -21,6 +22,7 @@ pub use backup::{
 };
 pub use canvas::*;
 pub use design::*;
+pub use docx::{document_xml, docx_bytes, file_name};
 pub use export::*;
 pub use file_ops::*;
 pub use files::*;

@@ -310,24 +310,54 @@ fn follow_up(s: &mut App, said: &str) {
     });
 }
 
+/// A document answer opens with its title as a heading: the title and the body under it.
+fn document(said: &str) -> Option<(&str, &str)> {
+    let rest = said.trim_start().strip_prefix("# ")?;
+    let (title, body) = rest.split_once('\n').unwrap_or((rest, ""));
+    Some((title.trim(), body.trim_start()))
+}
+
+/// Writes a document answer as DOCX into the workspace's Exports folder.
+fn export_docx(s: &mut App, said: &str) {
+    let (Some(root), Some((title, body))) = (s.store.root.clone(), document(said)) else {
+        return;
+    };
+    let folder = root.join("Exports");
+    let path = folder.join(format!("{}.docx", vestra_core::file_name(title)));
+    let written = vestra_core::docx_bytes(title, body).and_then(|bytes| {
+        std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(&path, bytes))
+            .map_err(|error| error.to_string())
+    });
+    s.chat.said = Some(match written {
+        Ok(()) => format!("{} {}", t("Saved to"), path.display()),
+        Err(error) => error,
+    });
+}
+
 /// The buttons under one answer.
 pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
     let (page, task, copy) = (said.to_owned(), said.to_owned(), said.to_owned());
+    let docx = document(said).map(|_| said.to_owned());
     row()
         .gap(6.0)
+        .w_full()
         .center_y()
+        .flex_wrap()
         .child(
             btn(Some(&ui::NOTES), t("Save as page"), Look::Outline, true, k)
                 .key(format!("chat-save-{index}"))
                 .on_press(move |s: &mut App| {
                     // A document opens with its title as a heading; the page already shows it.
-                    let body = match page.trim_start().strip_prefix("# ") {
-                        Some(rest) => rest.split_once('\n').map_or("", |(_, body)| body),
-                        None => &page,
-                    };
+                    let body = document(&page).map_or(page.as_str(), |(_, body)| body);
                     super::new_note(s, &first_line(&page, 60), "Inbox", "", body.trim_start());
                 }),
         )
+        .children(docx.map(|said| {
+            btn(Some(&ui::DOWNLOAD), "DOCX", Look::Outline, true, k)
+                .key(format!("chat-docx-{index}"))
+                .on_press(move |s: &mut App| export_docx(s, &said))
+        }))
         .child(
             btn(
                 Some(&ui::SQUARE_CHECK),

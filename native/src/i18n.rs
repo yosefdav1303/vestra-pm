@@ -536,6 +536,7 @@ pub fn t(source: &str) -> &str {
         "Font for notes" => "Font untuk catatan",
         "Default font" => "Font bawaan",
         "AI plan" => "Rencana AI",
+        "Saved to" => "Tersimpan di",
         "Understand the request and recent chat" => "Memahami permintaan dan chat terakhir",
         "Gather workspace evidence" => "Mengumpulkan bukti workspace",
         "Search the web" => "Mencari di web",
