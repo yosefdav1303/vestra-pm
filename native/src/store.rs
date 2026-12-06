@@ -2,15 +2,18 @@
 //! `vestra-core`, the same storage code the Tauri app runs.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::Connection;
 use vestra_core::{Canvas, CanvasItem, FileAsset, FocusSession, Note, Project, Sprint, Task};
 
 const APP_ID: &str = "com.vestra.productivity";
+static WORKSPACE_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 pub struct Store {
     connection: Option<Connection>,
+    location_gen: u64,
     pub root: Option<PathBuf>,
     pub tasks: Vec<Task>,
     pub projects: Vec<Project>,
@@ -101,10 +104,16 @@ impl Store {
             std::fs::write(&pointer, root.display().to_string())
                 .map_err(|error| error.to_string())?;
         }
+        WORKSPACE_GEN.fetch_add(1, Ordering::Relaxed);
         let canvas = self.canvas;
         *self = Store::at(Some(root));
         self.canvas = canvas;
         Ok(adopted)
+    }
+
+    /// True when another window moved the workspace since this store opened.
+    pub fn location_changed(&self) -> bool {
+        self.location_gen != WORKSPACE_GEN.load(Ordering::Relaxed)
     }
 
     /// Opens the workspace, creating it only at the default location.
@@ -115,6 +124,7 @@ impl Store {
     fn at(root: Option<PathBuf>) -> Store {
         let mut store = Store {
             root,
+            location_gen: WORKSPACE_GEN.load(Ordering::Relaxed),
             ..Store::default()
         };
         let Some(root) = store.root.clone() else {
@@ -140,6 +150,12 @@ impl Store {
     }
 
     pub fn reload(&mut self) {
+        if self.location_changed() {
+            let canvas = self.canvas;
+            *self = Store::open();
+            self.canvas = canvas;
+            return;
+        }
         let (Some(connection), Some(root)) = (&self.connection, &self.root) else {
             return;
         };
