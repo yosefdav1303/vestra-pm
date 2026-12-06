@@ -1,218 +1,229 @@
-//! Vestra on Rune, phase 0: a native shell with Today and Tasks reading the same
-//! SQLite workspace as the Tauri app. Run `-- --snap out.png` for a headless still.
+//! Vestra on Rune: a native window over the same SQLite workspace as the Tauri app,
+//! through `vestra-core`. Run `-- --snap out.png [page]` for a headless still.
 
-mod db;
 mod i18n;
+mod pages;
+mod store;
+mod ui;
 
-use chrono::{Local, TimeZone};
-use rune::{AppSpec, Color, Cx, El, Icon, ScrollSpec, col, el, row, text};
+use std::time::Instant;
+
+use chrono::NaiveDate;
+use rune::{AppSpec, Cx, El, Icon, TextEdit, Tx, col, text};
 use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SplitView, Toolbar};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, PaletteSeed};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, PaletteSeed, Select, SelectOption};
 
-use db::{Task, Workspace};
 use i18n::t;
-
-static TODAY: Icon = Icon {
-    name: "vestra-today",
-    view: 16.0,
-    body: r#"<circle cx="8" cy="8" r="5.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 5V8L10 9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
-};
-static TASKS: Icon = Icon {
-    name: "vestra-tasks",
-    view: 16.0,
-    body: r#"<path d="M3 4.5L4.5 6L7 3.5M3 10.5L4.5 12L7 9.5M9.5 5H13M9.5 11H13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
+use store::Store;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page {
+pub enum Page {
     Today,
     Tasks,
+    Scrum,
+    Projects,
+    Calendar,
+    Focus,
+    Settings,
 }
 
-struct App {
+const PAGES: [(Page, &str, &Icon); 7] = [
+    (Page::Today, "Today", &ui::TODAY),
+    (Page::Tasks, "Tasks", &ui::TASKS),
+    (Page::Scrum, "Scrum", &ui::SCRUM),
+    (Page::Projects, "Projects", &ui::PROJECTS),
+    (Page::Calendar, "Calendar", &ui::CALENDAR),
+    (Page::Focus, "Focus", &ui::FOCUS),
+    (Page::Settings, "Settings", &ui::SETTINGS),
+];
+
+/// The task being edited in the dialog. Nothing is written until Save.
+pub struct Detail {
+    pub id: i64,
+    pub priority: String,
+    pub project_id: Option<i64>,
+    pub sprint_id: Option<i64>,
+    pub due: Option<i64>,
+}
+
+pub struct Timer {
+    pub minutes: i64,
+    pub task: Option<i64>,
+    /// When the running session started: the monotonic clock for counting, wall time for the log.
+    pub running: Option<(Instant, i64)>,
+    pub shown: i64,
+}
+
+pub struct App {
     sidebar: PaneState,
-    page: Page,
-    workspace: Workspace,
+    pub page: Page,
+    pub store: Store,
+    /// Key of the select that is open, if any.
+    pub open: Option<String>,
+    pub new_task: TextEdit,
+    pub project_filter: Option<i64>,
+    pub detail: Option<Detail>,
+    pub detail_title: TextEdit,
+    pub detail_description: TextEdit,
+    pub sprint: Option<i64>,
+    pub new_sprint: TextEdit,
+    pub new_project: TextEdit,
+    pub month: NaiveDate,
+    pub timer: Timer,
+}
+
+impl App {
+    pub fn edit_task(&mut self, id: i64) {
+        let Some(task) = self.store.task(id) else { return };
+        self.detail_title = TextEdit::new(task.title.clone());
+        self.detail_description = TextEdit::new(task.description.clone());
+        self.detail = Some(Detail {
+            id,
+            priority: task.priority.clone(),
+            project_id: task.project_id,
+            sprint_id: task.sprint_id,
+            due: task.due_date,
+        });
+    }
+
+    pub fn toggle_done(&mut self, id: i64) {
+        let Some(task) = self.store.task(id) else { return };
+        let next = if task.status == "done" { "todo" } else { "done" };
+        self.store.write(|connection| vestra_core::set_task_status(connection, id, next.into()));
+    }
 }
 
 fn init() -> App {
-    let page = if rune::extra_args().iter().any(|arg| arg == "tasks") { Page::Tasks } else { Page::Today };
-    App { sidebar: PaneState::new(220.0).range(160.0, 360.0), page, workspace: db::load() }
-}
-
-fn rgb(value: &str) -> Color {
-    rune::color::hex(value).unwrap_or(Color::WHITE)
+    let store = Store::open();
+    i18n::set_indonesian(match store.setting("native.language").as_deref() {
+        Some("id") => true,
+        Some(_) => false,
+        None => i18n::system_is_indonesian(),
+    });
+    let wanted = rune::extra_args();
+    let page = PAGES
+        .iter()
+        .find(|(_, name, _)| wanted.iter().any(|arg| arg.eq_ignore_ascii_case(name)))
+        .map_or(Page::Today, |(page, _, _)| *page);
+    App {
+        sidebar: PaneState::new(220.0).range(160.0, 360.0),
+        page,
+        store,
+        open: None,
+        new_task: TextEdit::new(""),
+        project_filter: None,
+        detail: None,
+        detail_title: TextEdit::new(""),
+        detail_description: TextEdit::new(""),
+        sprint: None,
+        new_sprint: TextEdit::new(""),
+        new_project: TextEdit::new(""),
+        month: ui::today(),
+        timer: Timer { minutes: 25, task: None, running: None, shown: 25 * 60 },
+    }
 }
 
 /// Vestra's dark tokens from DESIGN.md: canvas, primary text, neutral accent.
 fn kit() -> Kit {
-    Kit::from_palette(PaletteSeed { bg: rgb("#08090b"), fg: rgb("#e8eaee"), accent: rgb("#e8eaee") })
+    Kit::from_palette(PaletteSeed { bg: ui::rgb("#08090b"), fg: ui::rgb("#e8eaee"), accent: ui::rgb("#e8eaee") })
 }
 
-fn is_open(task: &Task) -> bool {
-    !matches!(task.status.as_str(), "done" | "cancelled")
-}
-
-fn status_label(status: &str) -> &'static str {
-    match status {
-        "in_progress" => t("In progress"),
-        "blocked" => t("Blocked"),
-        "done" => t("Done"),
-        "cancelled" => t("Cancelled"),
-        _ => t("To do"),
-    }
-}
-
-fn day_of(timestamp: i64) -> Option<chrono::NaiveDate> {
-    Local.timestamp_opt(timestamp, 0).single().map(|moment| moment.date_naive())
-}
-
-fn task_row(task: &Task, today: chrono::NaiveDate, k: &Kit) -> El {
-    let c = &k.c;
-    let dot = match task.status.as_str() {
-        "done" => c.success.fg,
-        "blocked" => c.danger.fg,
-        "in_progress" => c.warning.fg,
-        _ => c.icon_faint,
-    };
-    let due = task.due_date.and_then(day_of);
-    let late = is_open(task) && due.is_some_and(|day| day < today);
-    let mut line = row()
-        .key(format!("task-{}", task.id))
-        .w_full()
-        .h(40.0)
-        .px(12.0)
-        .gap(12.0)
-        .center_y()
-        .radius(k.radius.md)
-        .fill(c.layer_01)
-        .border(1.0, c.border_muted)
-        .child(el().size(8.0, 8.0).radius(4.0).fill(dot))
-        .child(
-            text(task.title.clone())
-                .font(k.ty.ui)
-                .color(if is_open(task) { c.text_base } else { c.text_faint })
-                .grow(1.0),
-        )
-        .child(text(task.project.clone().unwrap_or_else(|| t("No project").into())).font(k.ty.small).color(c.text_faint));
-    if matches!(task.priority.as_str(), "high" | "urgent") {
-        line = line.child(text(task.priority.clone()).font(k.ty.small_medium).color(c.warning.fg));
-    }
-    if let Some(day) = due {
-        line = line.child(
-            text(day.format("%d %b").to_string()).font(k.ty.small).color(if late { c.danger.fg } else { c.text_muted }),
-        );
-    }
-    line
-}
-
-fn section(title: &str, tasks: &[&Task], today: chrono::NaiveDate, k: &Kit) -> Option<El> {
-    if tasks.is_empty() {
-        return None;
-    }
-    let heading = row()
-        .gap(8.0)
-        .center_y()
-        .child(text(title.to_owned()).font(k.ty.ui_medium).color(k.c.text_base))
-        .child(text(tasks.len().to_string()).font(k.ty.small).color(k.c.text_faint));
-    let rows = tasks.iter().fold(col().w_full().gap(4.0), |list, task| list.child(task_row(task, today, k)));
-    Some(col().key(format!("section-{title}")).w_full().gap(8.0).child(heading).child(rows))
-}
-
-fn page_body(s: &App, k: &Kit) -> El {
-    let c = &k.c;
-    let today = Local::now().date_naive();
-    let tasks = &s.workspace.tasks;
-    let due_on = |task: &Task| task.due_date.and_then(day_of);
-    let pick = |keep: &dyn Fn(&Task) -> bool| tasks.iter().filter(|task| keep(task)).collect::<Vec<_>>();
-    let (sections, empty) = match s.page {
-        Page::Today => (
-            vec![
-                (t("Overdue"), pick(&|task| is_open(task) && due_on(task).is_some_and(|day| day < today))),
-                (t("Due today"), pick(&|task| is_open(task) && due_on(task) == Some(today))),
-                (
-                    t("In progress"),
-                    pick(&|task| task.status == "in_progress" && !due_on(task).is_some_and(|day| day <= today)),
-                ),
-            ],
-            t("Nothing due today"),
-        ),
-        Page::Tasks => (
-            ["in_progress", "todo", "blocked", "done"]
-                .into_iter()
-                .map(|status| (status_label(status), pick(&|task| task.status == status)))
-                .collect(),
-            t("No tasks yet"),
-        ),
-    };
-    let mut body = col().key("page").w_full().padding(24.0).gap(20.0);
-    let mut any = false;
-    for (title, group) in &sections {
-        if let Some(block) = section(title, group, today, k) {
-            body = body.child(block);
-            any = true;
-        }
-    }
-    if let Some(error) = &s.workspace.error {
-        body = body.child(text(error.clone()).font(k.ty.ui).color(c.danger.fg).wrap());
-    } else if !any {
-        body = body.child(text(empty).font(k.ty.ui).color(c.text_muted));
-    }
-    body.scroll(ScrollSpec::default()).h_full().min_h(0.0)
+/// A select whose open state lives in `App::open` under `key`.
+pub fn select(
+    s: &App,
+    key: &str,
+    options: Vec<SelectOption>,
+    current: Option<&str>,
+    choose: impl Fn(&mut App, &str) + Clone + 'static,
+) -> Select {
+    let owned = key.to_owned();
+    Select::options(key, options)
+        .current(current)
+        .open(s.open.as_deref() == Some(key))
+        .on_toggle(move |s: &mut App| s.open = if s.open.as_deref() == Some(&owned) { None } else { Some(owned.clone()) })
+        .on_close(|s: &mut App| s.open = None)
+        .on_choose(move |s: &mut App, value: &str, _: &mut Tx| {
+            s.open = None;
+            choose(s, value);
+        })
 }
 
 fn sidebar(s: &App, k: &Kit) -> El {
-    let open = s.workspace.tasks.iter().filter(|task| is_open(task)).count();
-    let nav = |label: &'static str, icon: &'static Icon, page: Page| {
-        SidebarRow::new(label)
-            .icon(icon)
-            .height(32.0)
-            .selected(s.page == page)
-            .on_select(move |s: &mut App, _| s.page = page)
-            .build(k)
-            .key(label)
-    };
-    let stat = |value: usize, label: &str| {
-        text(format!("{value} {label}")).font(k.ty.small).color(k.c.text_faint)
-    };
-    Sidebar::new()
-        .label("Vestra")
-        .child(nav("Today", &TODAY, Page::Today))
-        .child(nav("Tasks", &TASKS, Page::Tasks))
-        .footer(
-            col()
-                .px(12.0)
-                .py(8.0)
-                .gap(2.0)
-                .child(stat(open, t("open")))
-                .child(stat(s.workspace.notes, t("notes")))
-                .child(stat(s.workspace.projects, t("projects"))),
-        )
-        .build(k)
+    let open = s.store.tasks.iter().filter(|task| ui::is_open(task)).count();
+    let stat = |value: usize, label: &str| ui::label(format!("{value} {label}"), k);
+    let mut bar = Sidebar::new().label("Vestra");
+    for (page, name, icon) in PAGES {
+        bar = bar.child(
+            SidebarRow::new(name)
+                .icon(icon)
+                .height(32.0)
+                .selected(s.page == page)
+                .on_select(move |s: &mut App, _| {
+                    s.page = page;
+                    s.open = None;
+                })
+                .build(k)
+                .key(name),
+        );
+    }
+    bar.footer(
+        col()
+            .px(12.0)
+            .py(8.0)
+            .gap(2.0)
+            .child(stat(open, t("open")))
+            .child(stat(s.store.notes, t("notes")))
+            .child(stat(s.store.projects.len(), t("projects"))),
+    )
+    .build(k)
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = kit();
-    let title = match s.page {
-        Page::Today => "Today",
-        Page::Tasks => "Tasks",
+    let mut layer = Vec::new();
+    let title = PAGES.iter().find(|(page, _, _)| *page == s.page).map_or("Vestra", |(_, name, _)| *name);
+    let mut body = col().key("page").w_full().padding(24.0).gap(20.0);
+    if let Some(error) = &s.store.error {
+        body = body.child(text(error.clone()).font(k.ty.ui).color(k.c.danger.fg).wrap());
+    }
+    body = match s.page {
+        Page::Today => pages::today(s, &k, body),
+        Page::Tasks => pages::tasks(s, &k, &mut layer, body),
+        Page::Scrum => pages::scrum(s, &k, &mut layer, body),
+        Page::Projects => pages::projects(s, &k, &mut layer, body),
+        Page::Calendar => pages::calendar(s, &k, body),
+        Page::Focus => pages::focus(s, &k, &mut layer, body),
+        Page::Settings => pages::settings(s, &k, body),
     };
+    pages::detail_dialog(s, &k, &mut layer);
     let reload = Button::new(t("Reload"))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
-        .on_press(|s: &mut App| s.workspace = db::load())
+        .on_press(|s: &mut App| s.store.reload())
         .build(&k)
         .key("reload");
-    let toolbar = Toolbar::new().title(title).trailing(
-        row().gap(12.0).center_y().child(text(t("Read-only preview")).font(k.ty.small).color(k.c.text_faint)).child(reload),
-    );
-    SplitView::new(page_body(s, &k))
+    let shell = SplitView::new(body.scroll(rune::ScrollSpec::default()).h_full().min_h(0.0))
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, &k))
-        .toolbar(toolbar)
+        .toolbar(Toolbar::new().title(title).trailing(reload))
         .titlebar_inset(cx.titlebar_inset())
-        .build(&k)
+        .build(&k);
+    rune_kit::root(shell, layer)
+}
+
+fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
+    let Some((started, started_at)) = s.timer.running else { return false };
+    let elapsed = started.elapsed().as_secs() as i64;
+    let left = (s.timer.minutes * 60 - elapsed).max(0);
+    if left == 0 {
+        pages::log_focus(s, started_at, elapsed);
+        return true;
+    }
+    tx.wake_after(std::time::Duration::from_millis(250));
+    let changed = left != s.timer.shown;
+    s.timer.shown = left;
+    changed
 }
 
 fn main() {
-    rune::App::new(AppSpec::new("Vestra", (1180.0, 760.0), init, view)).run();
+    rune::App::new(AppSpec { poll: Some(poll), ..AppSpec::new("Vestra", (1180.0, 760.0), init, view) }).run();
 }

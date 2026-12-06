@@ -1,0 +1,104 @@
+//! Small pieces every page shares.
+
+use chrono::{Local, NaiveDate, TimeZone};
+use rune::{Color, El, Icon, col, el, row, text};
+use rune_kit::Kit;
+use vestra_core::Task;
+
+use crate::i18n::t;
+
+pub fn rgb(value: &str) -> Color {
+    rune::color::hex(value).unwrap_or(Color::WHITE)
+}
+
+pub const STATUSES: [&str; 4] = ["todo", "in_progress", "blocked", "done"];
+pub const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
+
+pub fn is_open(task: &Task) -> bool {
+    !matches!(task.status.as_str(), "done" | "cancelled")
+}
+
+pub fn status_label(status: &str) -> &'static str {
+    match status {
+        "in_progress" => t("In progress"),
+        "blocked" => t("Blocked"),
+        "done" => t("Done"),
+        _ => t("To do"),
+    }
+}
+
+pub fn priority_label(priority: &str) -> &'static str {
+    match priority {
+        "low" => t("Low"),
+        "high" => t("High"),
+        "urgent" => t("Urgent"),
+        _ => t("Medium"),
+    }
+}
+
+pub fn status_color(status: &str, k: &Kit) -> Color {
+    match status {
+        "done" => k.c.success.fg,
+        "blocked" => k.c.danger.fg,
+        "in_progress" => k.c.warning.fg,
+        _ => k.c.icon_faint,
+    }
+}
+
+pub fn day_of(timestamp: i64) -> Option<NaiveDate> {
+    Local.timestamp_opt(timestamp, 0).single().map(|moment| moment.date_naive())
+}
+
+/// Noon local time, so a daylight-saving shift never moves a due date to the day before.
+pub fn noon(day: NaiveDate) -> Option<i64> {
+    Local.from_local_datetime(&day.and_hms_opt(12, 0, 0)?).earliest().map(|moment| moment.timestamp())
+}
+
+pub fn today() -> NaiveDate {
+    Local::now().date_naive()
+}
+
+pub fn heading(title: &str, count: usize, k: &Kit) -> El {
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(text(title.to_owned()).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text(count.to_string()).font(k.ty.small).color(k.c.text_faint))
+}
+
+pub fn muted(message: impl Into<String>, k: &Kit) -> El {
+    text(message.into()).font(k.ty.ui).color(k.c.text_muted)
+}
+
+pub fn label(message: impl Into<String>, k: &Kit) -> El {
+    text(message.into()).font(k.ty.small).color(k.c.text_faint)
+}
+
+pub fn card(k: &Kit) -> El {
+    col().radius(k.radius.md).fill(k.c.layer_01).border(1.0, k.c.border_muted)
+}
+
+pub fn bar(done: usize, total: usize, k: &Kit) -> El {
+    let share = if total == 0 { 0.0 } else { done as f32 / total as f32 };
+    row()
+        .w_full()
+        .h(4.0)
+        .radius(2.0)
+        .fill(k.c.border_muted)
+        .child(el().h(4.0).radius(2.0).fill(k.c.success.fg).grow(share.max(0.0001)))
+        .child(el().h(4.0).grow((1.0 - share).max(0.0001)))
+}
+
+macro_rules! icon {
+    ($ident:ident, $name:literal, $body:literal) => {
+        pub static $ident: Icon = Icon { name: $name, view: 16.0, body: $body };
+    };
+}
+
+icon!(TODAY, "vestra-today", r#"<circle cx="8" cy="8" r="5.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 5V8L10 9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#);
+icon!(TASKS, "vestra-tasks", r#"<path d="M3 4.5L4.5 6L7 3.5M3 10.5L4.5 12L7 9.5M9.5 5H13M9.5 11H13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(SCRUM, "vestra-scrum", r#"<path d="M3 3.5H5.5V12.5H3ZM6.75 3.5H9.25V9.5H6.75ZM10.5 3.5H13V11H10.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#);
+icon!(PROJECTS, "vestra-projects", r#"<path d="M2.5 5V12.5H13.5V5.5H8L6.5 3.5H2.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#);
+icon!(CALENDAR, "vestra-calendar", r#"<path d="M2.5 4H13.5V13H2.5ZM2.5 7H13.5M5.5 2.5V5M10.5 2.5V5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(FOCUS, "vestra-focus", r#"<circle cx="8" cy="8" r="5.25" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="8" cy="8" r="1.75" stroke="currentColor" stroke-width="1.2" fill="none"/>"#);
+icon!(SETTINGS, "vestra-settings", r#"<path d="M3 5H8M11 5H13M3 11H5M8 11H13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/><circle cx="9.5" cy="5" r="1.5" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="6.5" cy="11" r="1.5" stroke="currentColor" stroke-width="1.2" fill="none"/>"#);
