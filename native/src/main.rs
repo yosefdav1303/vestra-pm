@@ -825,6 +825,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         )
         // The window's own buttons sit over the bar's trailing edge.
         .child(el().w((cx.chrome_insets().trailing - 16.0 + 4.0).max(0.0)));
+    let top = if OWN_CONTROLS {
+        top.child(window_controls(&k, cx.is_maximized()))
+    } else {
+        top
+    };
     let body = if s.page == Page::Today {
         pages::today(s, &k)
     } else if s.page == Page::Tasks {
@@ -950,9 +955,50 @@ fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
         .resize_anchor(rune::ResizeAnchor::Top)
 }
 
+/// Linux desktops name their own caption buttons (GNOME: close alone), so the bar draws the
+/// three the React window has. Windows and macOS keep the system's.
+const OWN_CONTROLS: bool = cfg!(target_os = "linux");
+
 /// The top bar is the titlebar, as in the frameless React window.
 fn bar() -> rune::Titlebar {
-    rune::Titlebar::new(44.0).own_frame(true)
+    rune::Titlebar::new(44.0)
+        .own_frame(true)
+        .controls(!OWN_CONTROLS)
+}
+
+fn window_controls(k: &Kit, maximized: bool) -> El {
+    let button = |key: &'static str, name: &'static str, glyph: &'static rune::Icon| {
+        row()
+            .key(key)
+            .w(42.0)
+            .h(44.0)
+            .center()
+            .hover_fill(k.c.hover)
+            .role("button")
+            .label(t(name))
+            .child(icon(glyph, 13.0).color(k.c.text_faint))
+    };
+    let (name, glyph) = if maximized {
+        ("Restore", &ui::COPY)
+    } else {
+        ("Maximize", &ui::MAXIMIZE)
+    };
+    row()
+        .ml(4.0)
+        .mr(-16.0)
+        .child(
+            button("win-min", "Minimize", &ui::MINUS)
+                .on_press_tx(|_: &mut App, tx: &mut Tx| tx.minimize()),
+        )
+        .child(
+            button("win-max", name, glyph)
+                .on_press_tx(|_: &mut App, tx: &mut Tx| tx.toggle_maximized()),
+        )
+        .child(
+            button("win-close", "Close", &ui::CLOSE)
+                .hover_fill(ui::rgb("#e5484d"))
+                .on_press_tx(quit_on_close),
+        )
 }
 
 fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<App> {
