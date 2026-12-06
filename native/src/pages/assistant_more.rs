@@ -277,10 +277,16 @@ fn regenerate(s: &mut App, answer: usize) {
         return;
     };
     let question = s.chat.thread[at].1.clone();
+    let before = s.chat.thread.clone();
     s.chat.thread.truncate(at);
     s.chat.prompt = TextEdit::new(&question);
     s.chat.said = None;
     ask(s, false);
+    if s.chat.busy() {
+        s.chat.before = Some(before);
+    } else if s.chat.error.is_some() {
+        (s.chat.thread, s.chat.prompt) = (before, TextEdit::new(""));
+    }
 }
 
 fn follow_up(s: &mut App, said: &str) {

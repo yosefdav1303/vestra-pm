@@ -32,6 +32,8 @@ pub struct Chat {
     pub edit: super::assistant_more::Edit,
     /// What the last answer button did, shown under the conversation.
     pub said: Option<String>,
+    /// The conversation as it was before Regenerate, put back if the new answer fails.
+    pub before: Option<Vec<(bool, String)>>,
     /// How hard a subscription agent should think: off, low, medium or high.
     pub reasoning: String,
     /// Documents staged for the next question.
@@ -57,6 +59,7 @@ impl Default for Chat {
             wide: false,
             edit: Default::default(),
             said: None,
+            before: None,
             reasoning: "off".to_owned(),
             docs: Vec::new(),
             waiting: None,
@@ -372,8 +375,14 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
             Err(error) => s.chat.error = Some(error),
         },
         Ok(text) => s.chat.thread.push((false, text)),
-        Err(error) => s.chat.error = Some(error),
+        Err(error) => {
+            s.chat.error = Some(error);
+            if let Some(before) = s.chat.before.take() {
+                s.chat.thread = before;
+            }
+        }
     }
+    s.chat.before = None;
     save_chats(s);
     true
 }
