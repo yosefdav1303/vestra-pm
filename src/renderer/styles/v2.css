@@ -5995,6 +5995,9 @@ html.win-frameless.win-max #root {
   .cv-sticky.emerald {
     background: #9be7c1;
   }
+  .cv-sticky.zinc {
+    background: #e8eaf0;
+  }
   .cv-sticky.cv-sel {
     box-shadow:
       0 0 0 3px oklch(0.72 0.14 250 / 38%),
