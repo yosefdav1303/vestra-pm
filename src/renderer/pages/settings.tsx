@@ -51,6 +51,7 @@ import { dateLocale, getLang, plural, setLang, t } from "@/renderer/lib/i18n";
 import {
   aiCustomDeleteKey,
   aiCustomKey,
+  aiCustomModels,
   aiCustomSaveKey,
 } from "@/renderer/lib/ipc/ai";
 import { call, isDesktop } from "@/renderer/lib/ipc/client";
@@ -177,47 +178,15 @@ function Switch({
   );
 }
 
-function providerModelsUrl(settings: ProviderSettings): string {
-  const base = settings.url.replace(/\/+$/, "");
-  if (settings.kind === "ollama") return `${base}/api/tags`;
-  return `${base}/models`;
-}
-
 async function detectProviderModels(
   settings: ProviderSettings,
   key: string,
 ): Promise<string[]> {
-  const url = new URL(providerModelsUrl(settings));
-  if (settings.kind === "google" && key) url.searchParams.set("key", key);
-  const headers: Record<string, string> = {};
-  if (key && settings.kind !== "google") {
-    if (settings.kind === "anthropic") {
-      headers["x-api-key"] = key;
-      headers["anthropic-version"] = "2023-06-01";
-    } else headers.authorization = `Bearer ${key}`;
-  }
-  const response = await fetch(url, { headers });
-  if (!response.ok) return [];
-  const data: unknown = await response.json();
-  if (typeof data !== "object" || data === null) return [];
-  const record = data as Record<string, unknown>;
-  const rows =
-    settings.kind === "ollama" ? record.models : (record.data ?? record.models);
-  if (!Array.isArray(rows)) return [];
-  return rows
-    .map((item) => {
-      if (typeof item !== "object" || item === null) return "";
-      const row = item as { id?: unknown; name?: unknown };
-      const value =
-        typeof row.id === "string"
-          ? row.id
-          : typeof row.name === "string"
-            ? row.name
-            : "";
-      return value.replace(/^models\//, "");
-    })
-    .filter(Boolean)
-    .sort();
+  return aiCustomModels(settings.kind, settings.url, key || undefined);
+}
+
+function sameProviderEndpoint(first: string, second: string): boolean {
+  return first.replace(/\/+$/, "") === second.replace(/\/+$/, "");
 }
 
 function SetRow({
@@ -338,6 +307,7 @@ export function SettingsPage() {
     url: providerPresets.openai.url,
   });
   const [detectedModels, setDetectedModels] = useState<string[]>([]);
+  const [keyEditedFor, setKeyEditedFor] = useState("");
   const [skillRepo, setSkillRepo] = useState("");
   const [assistantSkills, setAssistantSkills] = useState<Skill[]>(() =>
     readCustomSkills(),
@@ -565,12 +535,17 @@ export function SettingsPage() {
   useEffect(() => {
     if (section !== "provider" || !form.url.trim()) return;
     const timer = window.setTimeout(() => {
-      void detectProviderModels(form, apiKey.trim())
+      const savedPair =
+        provider.data?.kind === form.kind &&
+        sameProviderEndpoint(provider.data.url, form.url);
+      const typedForEndpoint = keyEditedFor === `${form.kind}|${form.url}`;
+      const key = savedPair || typedForEndpoint ? apiKey.trim() : "";
+      void detectProviderModels(form, key)
         .then(setDetectedModels)
         .catch(() => setDetectedModels([]));
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [section, form, apiKey]);
+  }, [section, form, apiKey, provider.data, keyEditedFor]);
 
   const exportAllNotesPdf = async () => {
     const notes = (await listNotes()).filter((note) => !note.deletedAt);
@@ -1698,7 +1673,10 @@ export function SettingsPage() {
                   aria-label="API key"
                   type="password"
                   value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
+                  onChange={(event) => {
+                    setApiKey(event.target.value);
+                    setKeyEditedFor(`${form.kind}|${form.url}`);
+                  }}
                   placeholder={t("Saved securely")}
                   autoComplete="off"
                 />
