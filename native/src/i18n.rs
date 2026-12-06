@@ -770,6 +770,8 @@ pub fn t(source: &str) -> &str {
             "Semua data tersimpan di komputer ini. Tidak perlu akun."
         }
         "Theme" => "Tema",
+        "Dark" => "Gelap",
+        "Light" => "Terang",
         "Workspace" => "Workspace",
         "Workspace folder" => "Folder workspace",
         "Change the folder in the Vestra desktop app. This window follows it." => {

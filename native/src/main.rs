@@ -261,25 +261,32 @@ fn workspace(notch: bool) -> App {
     app
 }
 
-/// The desktop app's dark tokens (`v2.css`), as it paints them.
-fn kit() -> Kit {
+/// The desktop app's tokens (`v2.css`), dark or light, as it paints them.
+fn kit(light: bool) -> Kit {
+    ui::set_light(false);
+    let (bg, fg, muted, faint) = if light {
+        ("#ffffff", "#1a1a1a", "#5c5c5c", "#666666")
+    } else {
+        ("#08090b", "#fafafa", "#a1a1a1", "#8e8e8e")
+    };
     let mut k = Kit::from_palette(PaletteSeed {
-        bg: ui::rgb("#08090b"),
-        fg: ui::rgb("#fafafa"),
-        accent: ui::rgb("#e5e5e5"),
+        bg: ui::rgb(bg),
+        fg: ui::rgb(fg),
+        accent: ui::rgb(if light { "#1c1c1c" } else { "#e5e5e5" }),
     });
-    let white = |alpha: f32| Color::WHITE.alpha(alpha);
+    ui::set_light(light);
+    let tint = |alpha: f32| if light { Color::BLACK } else { Color::WHITE }.alpha(alpha);
     k.c.layer_01 = ui::rgb("#111112");
     k.c.layer_02 = ui::rgb("#171b23");
-    k.c.text_base = ui::rgb("#fafafa");
-    k.c.text_muted = ui::rgb("#a1a1a1");
-    k.c.text_faint = ui::rgb("#8e8e8e");
+    k.c.text_base = ui::rgb(fg);
+    k.c.text_muted = ui::rgb(muted);
+    k.c.text_faint = ui::rgb(faint);
     k.c.icon_base = k.c.text_base;
     k.c.icon_muted = k.c.text_muted;
     k.c.icon_faint = k.c.text_faint;
-    k.c.border_muted = white(0.10);
-    k.c.border_base = white(0.34);
-    k.c.hover = white(0.05);
+    k.c.border_muted = tint(0.10);
+    k.c.border_base = tint(if light { 0.42 } else { 0.34 });
+    k.c.hover = tint(0.05);
     k.radius.sm = 7.0;
     k.radius.md = 7.0;
     k.radius.lg = 12.0;
@@ -619,7 +626,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let k = kit();
+    // The Notch always stays dark.
+    let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
+    let k = kit(light);
     if s.notch {
         cx.zoom(s.island.shell.prefs.zoom);
         return pages::notch(s, &k);

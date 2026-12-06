@@ -7,7 +7,33 @@ use vestra_core::Task;
 
 use crate::i18n::t;
 
+thread_local! {
+    static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Says which theme the view being built paints in.
+pub fn set_light(on: bool) {
+    LIGHT.with(|light| light.set(on));
+}
+
+pub fn light() -> bool {
+    LIGHT.with(std::cell::Cell::get)
+}
+
+/// The light theme's value for one of the dark theme's surface colours.
+pub fn light_of(value: &str) -> &str {
+    match value {
+        "#e5e5e5" => "#1c1c1c",
+        "#171717" => "#fafafa",
+        "#0c0e11" => "#f5f5f5",
+        "#111112" | "#10141d" => "#fafafa",
+        "#171b23" | "#171d2a" | "#1c1f26" => "#ececec",
+        other => other,
+    }
+}
+
 pub fn rgb(value: &str) -> Color {
+    let value = if light() { light_of(value) } else { value };
     rune::color::hex(value).unwrap_or(Color::WHITE)
 }
 
