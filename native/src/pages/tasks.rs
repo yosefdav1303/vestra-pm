@@ -100,7 +100,7 @@ fn add_task(s: &mut App, _: &mut Tx) {
     if title.is_empty() {
         return;
     }
-    let project = s.project_filter;
+    let project = s.project_filter.filter(|id| s.store.projects.iter().any(|project| project.id == *id && project.status != "archived"));
     let made = s.store.write(|connection| {
         vestra_core::create_task(connection, title, String::new(), "medium".into(), project, None)
     });
