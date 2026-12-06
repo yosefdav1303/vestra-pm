@@ -209,6 +209,7 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
         .center_y()
         .child(row().grow(1.0).child(
             TextInput::new(&s.chat.key)
+                .secure()
                 .placeholder(t("API key for this provider (kept in the system keychain)"))
                 .width(None)
                 .on_edit(|s: &mut App| &mut s.chat.key)
