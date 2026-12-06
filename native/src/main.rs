@@ -199,7 +199,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let reload = Button::new(t("Reload"))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
-        .on_press(|s: &mut App| s.store = Store::open())
+        .on_press(|s: &mut App| {
+            let store = Store::open();
+            // Ids picked in one workspace mean nothing in another.
+            if store.root != s.store.root {
+                (s.project_filter, s.sprint, s.detail, s.open) = (None, None, None, None);
+                s.timer.task = None;
+            }
+            s.store = store;
+        })
         .build(&k)
         .key("reload");
     let shell = SplitView::new(body.scroll(rune::ScrollSpec::default()).h_full().min_h(0.0))
