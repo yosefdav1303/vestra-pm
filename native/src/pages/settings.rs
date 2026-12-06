@@ -23,6 +23,12 @@ pub struct SettingsView {
     pub loaded: bool,
     pub advanced: bool,
     pub said: Option<String>,
+    /// The newest release, as last heard.
+    pub update: crate::update::State,
+    /// The startup entry is there; read when Settings opens.
+    pub autostart: bool,
+    /// The updates setting asked for a check when the app started, and it was made.
+    pub auto_checked: bool,
 }
 
 const NAV: [(&str, &[(&str, &Icon)]); 3] = [
@@ -86,11 +92,11 @@ pub fn section_name(s: &App) -> &'static str {
         .map_or("", |(name, _)| t(name))
 }
 
-fn saved(s: &App, key: &str, fallback: &str) -> String {
+pub(super) fn saved(s: &App, key: &str, fallback: &str) -> String {
     s.store.setting(key).unwrap_or_else(|| fallback.to_owned())
 }
 
-fn on(s: &App, key: &str, fallback: bool) -> bool {
+pub(super) fn on(s: &App, key: &str, fallback: bool) -> bool {
     match s.store.setting(key).as_deref() {
         Some("true") => true,
         Some("false") => false,
@@ -98,7 +104,7 @@ fn on(s: &App, key: &str, fallback: bool) -> bool {
     }
 }
 
-fn save(s: &mut App, key: &'static str, value: &str) {
+pub(super) fn save(s: &mut App, key: &'static str, value: &str) {
     let value = value.to_owned();
     s.store
         .write(move |connection| vestra_core::write_setting(connection, key, &value));
@@ -108,7 +114,7 @@ fn save(s: &mut App, key: &'static str, value: &str) {
 }
 
 /// The React `.set-row`: a title with a note, then the control.
-fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El {
+pub(super) fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El {
     let mut words = col().grow(1.0).w(0.0).child(
         text(title.to_owned())
             .font(face(12.5, 600.0).lh(18.0))
@@ -136,7 +142,7 @@ fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El {
     item
 }
 
-fn head(title: &str, about: &str, k: &Kit) -> El {
+pub(super) fn head(title: &str, about: &str, k: &Kit) -> El {
     col()
         .w_full()
         .child(
@@ -145,16 +151,18 @@ fn head(title: &str, about: &str, k: &Kit) -> El {
                 .color(k.c.text_base),
         )
         .child(
-            el().pt(4.0).pb(14.0).child(
-                text(about.to_owned())
-                    .font(face(12.5, 400.0).lh(18.0))
-                    .color(k.c.text_muted)
-                    .wrap(),
+            row().w_full().pt(4.0).pb(14.0).child(
+                col().grow(1.0).w(0.0).child(
+                    text(about.to_owned())
+                        .font(face(12.5, 400.0).lh(18.0))
+                        .color(k.c.text_muted)
+                        .wrap(),
+                ),
             ),
         )
 }
 
-fn chip(words: &str, picked: bool, k: &Kit) -> El {
+pub(super) fn chip(words: &str, picked: bool, k: &Kit) -> El {
     let mut item = el()
         .h(19.0)
         .px(7.0)
@@ -189,13 +197,12 @@ fn tint(words: String, ink: Color) -> El {
         .child(text(words).font(face(10.5, 650.0)).color(ink))
 }
 
-fn muted(words: String, k: &Kit) -> El {
+pub(super) fn muted(words: String, k: &Kit) -> El {
     text(words).font(face(12.5, 400.0)).color(k.c.text_muted)
 }
 
-/// The React `.sw` switch.
-fn switch(s: &App, key: &'static str, fallback: bool, label: &str, k: &Kit) -> El {
-    let lit = on(s, key, fallback);
+/// The React `.sw` switch, drawn `lit` or not.
+pub(super) fn toggle(lit: bool, label: &str, k: &Kit) -> El {
     row()
         .size(30.0, 17.0)
         .radius(9.0)
@@ -208,6 +215,11 @@ fn switch(s: &App, key: &'static str, fallback: bool, label: &str, k: &Kit) -> E
         .press_on_return()
         .child(el().w(if lit { 13.0 } else { 0.0 }))
         .child(el().size(13.0, 13.0).radius(7.0).fill(Color::WHITE))
+}
+
+fn switch(s: &App, key: &'static str, fallback: bool, label: &str, k: &Kit) -> El {
+    let lit = on(s, key, fallback);
+    toggle(lit, label, k)
         .key(format!("set-switch-{key}"))
         .on_press(move |s: &mut App| save(s, key, if lit { "false" } else { "true" }))
 }
@@ -403,9 +415,10 @@ fn notch(s: &App, k: &Kit) -> El {
         .w_full()
         .child(head(
             "Notch",
-            t("What the pill at the top of the screen shows."),
+            t("Control what the notch at the top center of the screen shows and does. Applies immediately."),
             k,
         ))
+        .children(super::settings_system::startup(s, k))
         .child(line(
             t("Overdue tasks in the pill"),
             t("Highest priority when collapsed"),
@@ -543,7 +556,7 @@ fn shortcuts(k: &Kit) -> El {
     page
 }
 
-fn root(s: &App) -> String {
+pub(super) fn root(s: &App) -> String {
     s.store
         .root
         .as_ref()
@@ -551,7 +564,7 @@ fn root(s: &App) -> String {
         .unwrap_or_else(|| "—".to_owned())
 }
 
-fn open_folder(s: &mut App, inside: &str) {
+pub(super) fn open_folder(s: &mut App, inside: &str) {
     if let Some(root) = s.store.root.clone() {
         let target = if inside.is_empty() {
             root
@@ -564,53 +577,11 @@ fn open_folder(s: &mut App, inside: &str) {
     }
 }
 
-fn schema(s: &App) -> String {
-    s.store
-        .setting("schema_version")
-        .map_or_else(|| "—".to_owned(), |version| format!("v{version}"))
-}
-
-fn workspace(s: &App, k: &Kit) -> El {
-    let database = s.store.root.as_ref().map_or_else(
-        || "—".to_owned(),
-        |root| vestra_core::display_path(&vestra_core::database_path(root)),
-    );
-    let folders = ["Notes", "Projects", "Files", "Exports"]
-        .iter()
-        .fold(row().gap(6.0).pt(14.0), |line, name| {
-            line.child(chip(name, false, k))
-        });
-    col()
-        .w_full()
-        .child(head(
-            "Workspace",
-            t("All data is stored locally in this folder."),
-            k,
-        ))
-        .child(line("Root", "", Some(muted(root(s), k)), k))
-        .child(line("Database", "", Some(muted(database, k)), k))
-        .child(line(
-            t("SQLite schema"),
-            "",
-            Some(chip(&schema(s), false, k)),
-            k,
-        ))
-        .child(
-            row()
-                .gap(8.0)
-                .pt(14.0)
-                .child(
-                    btn(None, t("Open folder"), Look::Outline, false, k)
-                        .key("set-open-root")
-                        .on_press(|s: &mut App| open_folder(s, "")),
-                )
-                .child(
-                    btn(None, t("Open Exports"), Look::Outline, false, k)
-                        .key("set-open-exports")
-                        .on_press(|s: &mut App| open_folder(s, "Exports")),
-                ),
-        )
-        .child(folders)
+pub(super) fn schema(s: &App) -> String {
+    if s.store.root.is_none() {
+        return "—".to_owned();
+    }
+    format!("v{}", vestra_core::SCHEMA_VERSION)
 }
 
 /// Writes a consistent copy of the database into `Exports/`.
@@ -853,50 +824,6 @@ fn provider(s: &App, k: &Kit) -> El {
     page
 }
 
-fn updates(s: &App, k: &Kit) -> El {
-    col()
-        .w_full()
-        .child(head(
-            t("Updates"),
-            t("Vestra downloads new versions from GitHub Releases."),
-            k,
-        ))
-        .child(line(
-            t("Installed version"),
-            "",
-            Some(chip(&format!("v{}", env!("CARGO_PKG_VERSION")), false, k)),
-            k,
-        ))
-        .child(line(
-            t("Latest version"),
-            t("Opens the download page in your browser"),
-            Some(
-                btn(None, t("Open download page"), Look::Outline, false, k)
-                    .key("set-update-open")
-                    .on_press(|s: &mut App| {
-                        if let Err(error) = vestra_core::open_in_os(std::path::Path::new(
-                            "https://github.com/yosefdav1303/vestra-pm/releases/latest",
-                        )) {
-                            s.store.error = Some(error);
-                        }
-                    }),
-            ),
-            k,
-        ))
-        .child(line(
-            t("Check automatically"),
-            t("Looks for a new version when Vestra starts"),
-            Some(switch(
-                s,
-                "updates.auto",
-                true,
-                t("Check for updates automatically"),
-                k,
-            )),
-            k,
-        ))
-}
-
 fn about(k: &Kit) -> El {
     col()
         .w_full()
@@ -1034,6 +961,7 @@ pub fn load_settings(s: &mut App) {
     if !s.set.loaded {
         s.set.name = TextEdit::new(&saved(s, NAME, ""));
         s.set.city = TextEdit::new(&saved(s, CITY, ""));
+        s.set.autostart = crate::autostart::enabled();
         s.set.loaded = true;
     }
 }
@@ -1092,10 +1020,10 @@ pub fn settings(s: &App, k: &Kit) -> El {
         0 => appearance(s, k),
         1 => notch(s, k),
         2 => shortcuts(k),
-        3 => workspace(s, k),
+        3 => super::settings_system::workspace(s, k),
         4 => backup(s, k),
         5 => provider(s, k),
-        6 => updates(s, k),
+        6 => super::settings_system::updates(s, k),
         _ => about(k),
     };
     let main = col()

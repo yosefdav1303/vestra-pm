@@ -61,6 +61,50 @@ fn workspace_root() -> Option<PathBuf> {
 }
 
 impl Store {
+    /// The workspace is in a folder picked in Settings, not the default one.
+    pub fn custom_root(&self) -> bool {
+        if std::env::var_os("VESTRA_WORKSPACE_ROOT").is_some() {
+            return false;
+        }
+        match (&self.root, app_data_dir()) {
+            (Some(root), Some(data)) => *root != data.join("workspace"),
+            _ => false,
+        }
+    }
+
+    /// Copies the workspace to `target` (the default folder for `None`), points the app at
+    /// the copy and opens it. The old folder is left as it is. Says whether a workspace
+    /// already in `target` was taken instead of copying.
+    pub fn move_to(&mut self, target: Option<&std::path::Path>) -> Result<bool, String> {
+        if std::env::var("VESTRA_WORKSPACE_ROOT").is_ok_and(|value| !value.trim().is_empty()) {
+            return Err("The workspace location is fixed by VESTRA_WORKSPACE_ROOT".to_owned());
+        }
+        let current = self.root.clone().ok_or("No workspace folder found")?;
+        let data = app_data_dir().ok_or("No workspace folder found")?;
+        let default = data.join("workspace");
+        let (root, adopted) = match target {
+            Some(target) => vestra_core::relocate_workspace(&current, target)?,
+            None if current == default => {
+                return Err("The workspace is already in the default folder".to_owned());
+            }
+            None => vestra_core::relocate_workspace(&current, &default)?,
+        };
+        let pointer = data.join("workspace-location.txt");
+        if root == default {
+            if pointer.exists() {
+                std::fs::remove_file(&pointer).map_err(|error| error.to_string())?;
+            }
+        } else {
+            std::fs::create_dir_all(&data).map_err(|error| error.to_string())?;
+            std::fs::write(&pointer, root.display().to_string())
+                .map_err(|error| error.to_string())?;
+        }
+        let canvas = self.canvas;
+        *self = Store::at(Some(root));
+        self.canvas = canvas;
+        Ok(adopted)
+    }
+
     /// Opens the workspace, creating it only at the default location.
     pub fn open() -> Store {
         Store::at(workspace_root())

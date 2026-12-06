@@ -5,11 +5,15 @@ mod canvas;
 mod design;
 mod files;
 mod notes;
+mod relocate;
+#[cfg(test)]
+mod relocate_tests;
 
 pub use canvas::*;
 pub use design::*;
 pub use files::*;
 pub use notes::*;
+pub use relocate::*;
 
 use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, TimeZone, Weekday};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -809,7 +813,12 @@ pub fn list_projects(connection: &Connection) -> Result<Vec<Project>, String> {
         .map_err(|error| error.to_string())
 }
 
-pub fn create_project(connection: &Connection, name: String, description: String, color: Option<String>) -> Result<Project, String> {
+pub fn create_project(
+    connection: &Connection,
+    name: String,
+    description: String,
+    color: Option<String>,
+) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("A project needs a name".to_string());
@@ -842,7 +851,13 @@ pub fn create_project(connection: &Connection, name: String, description: String
     })
 }
 
-pub fn update_project(connection: &Connection, project_id: i64, name: String, description: String, color: Option<String>) -> Result<Project, String> {
+pub fn update_project(
+    connection: &Connection,
+    project_id: i64,
+    name: String,
+    description: String,
+    color: Option<String>,
+) -> Result<Project, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("A project needs a name".to_string());
@@ -875,7 +890,11 @@ pub fn update_project(connection: &Connection, project_id: i64, name: String, de
         .map_err(|error| error.to_string())
 }
 
-pub fn set_project_status(connection: &Connection, project_id: i64, status: String) -> Result<(), String> {
+pub fn set_project_status(
+    connection: &Connection,
+    project_id: i64,
+    status: String,
+) -> Result<(), String> {
     if !matches!(status.as_str(), "planned" | "active" | "paused" | "done") {
         return Err("Unknown project status".to_string());
     }
@@ -947,7 +966,14 @@ pub fn list_trashed_tasks(connection: &Connection) -> Result<Vec<Task>, String> 
         .map_err(|error| error.to_string())
 }
 
-pub fn create_task(connection: &mut Connection, title: String, description: String, priority: String, project_id: Option<i64>, sprint_id: Option<i64>) -> Result<Task, String> {
+pub fn create_task(
+    connection: &mut Connection,
+    title: String,
+    description: String,
+    priority: String,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+) -> Result<Task, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
         return Err("A task needs a title".to_string());
@@ -976,7 +1002,13 @@ pub fn create_task(connection: &mut Connection, title: String, description: Stri
     get_task(&connection, id)
 }
 
-pub fn create_capture_task(connection: &mut Connection, title: String, priority: String, due_date: Option<i64>, recurrence: String) -> Result<Task, String> {
+pub fn create_capture_task(
+    connection: &mut Connection,
+    title: String,
+    priority: String,
+    due_date: Option<i64>,
+    recurrence: String,
+) -> Result<Task, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
         return Err("A task needs a title".to_string());
@@ -1005,7 +1037,21 @@ pub fn create_capture_task(connection: &mut Connection, title: String, priority:
     get_task(&connection, id)
 }
 
-pub fn update_task(connection: &Connection, task_id: i64, title: String, description: String, priority: String, owner: String, estimate: String, requirement: String, project_id: Option<i64>, sprint_id: Option<i64>, due_date: Option<i64>, start_date: Option<i64>, recurrence_anchor: Option<i64>) -> Result<Task, String> {
+pub fn update_task(
+    connection: &Connection,
+    task_id: i64,
+    title: String,
+    description: String,
+    priority: String,
+    owner: String,
+    estimate: String,
+    requirement: String,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+    due_date: Option<i64>,
+    start_date: Option<i64>,
+    recurrence_anchor: Option<i64>,
+) -> Result<Task, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
         return Err("A task needs a title".to_string());
@@ -1051,7 +1097,11 @@ pub fn update_task(connection: &Connection, task_id: i64, title: String, descrip
     get_task(&connection, task_id)
 }
 
-pub fn create_subtask(connection: &Connection, parent_id: i64, title: String) -> Result<Task, String> {
+pub fn create_subtask(
+    connection: &Connection,
+    parent_id: i64,
+    title: String,
+) -> Result<Task, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
         return Err("A subtask needs a title".to_string());
@@ -1072,7 +1122,10 @@ pub fn create_subtask(connection: &Connection, parent_id: i64, title: String) ->
     get_task(&connection, id)
 }
 
-pub fn list_task_comments(connection: &Connection, task_id: i64) -> Result<Vec<TaskComment>, String> {
+pub fn list_task_comments(
+    connection: &Connection,
+    task_id: i64,
+) -> Result<Vec<TaskComment>, String> {
     get_task(&connection, task_id)?;
     let mut statement = connection
         .prepare(
@@ -1086,7 +1139,11 @@ pub fn list_task_comments(connection: &Connection, task_id: i64) -> Result<Vec<T
         .map_err(|error| error.to_string())
 }
 
-pub fn add_task_comment(connection: &Connection, task_id: i64, body: String) -> Result<TaskComment, String> {
+pub fn add_task_comment(
+    connection: &Connection,
+    task_id: i64,
+    body: String,
+) -> Result<TaskComment, String> {
     let body = body.trim().to_string();
     if body.is_empty() {
         return Err("A comment needs text".to_string());
@@ -1112,7 +1169,11 @@ pub fn add_task_comment(connection: &Connection, task_id: i64, body: String) -> 
         .map_err(|error| error.to_string())
 }
 
-pub fn set_task_recurrence(connection: &Connection, task_id: i64, recurrence: String) -> Result<Task, String> {
+pub fn set_task_recurrence(
+    connection: &Connection,
+    task_id: i64,
+    recurrence: String,
+) -> Result<Task, String> {
     let recurrence = normalized_recurrence(&recurrence)?;
     let changed = connection
         .execute(
@@ -1126,7 +1187,11 @@ pub fn set_task_recurrence(connection: &Connection, task_id: i64, recurrence: St
     get_task(&connection, task_id)
 }
 
-pub fn set_task_dependencies(connection: &Connection, task_id: i64, depends_on: Vec<i64>) -> Result<Task, String> {
+pub fn set_task_dependencies(
+    connection: &Connection,
+    task_id: i64,
+    depends_on: Vec<i64>,
+) -> Result<Task, String> {
     get_task(&connection, task_id)?;
     let depends_on = normalize_dependency_ids(&connection, task_id, depends_on)?;
     connection
@@ -1138,7 +1203,11 @@ pub fn set_task_dependencies(connection: &Connection, task_id: i64, depends_on: 
     get_task(&connection, task_id)
 }
 
-pub fn set_task_custom_fields(connection: &Connection, task_id: i64, custom_fields: String) -> Result<Task, String> {
+pub fn set_task_custom_fields(
+    connection: &Connection,
+    task_id: i64,
+    custom_fields: String,
+) -> Result<Task, String> {
     let value: serde_json::Value = serde_json::from_str(&custom_fields)
         .map_err(|_| "Custom fields must be valid JSON".to_string())?;
     if !value.is_object() {
@@ -1156,7 +1225,12 @@ pub fn set_task_custom_fields(connection: &Connection, task_id: i64, custom_fiel
     get_task(&connection, task_id)
 }
 
-pub fn restore_task_state(connection: &mut Connection, task_id: i64, status: String, completed_at: Option<i64>) -> Result<Task, String> {
+pub fn restore_task_state(
+    connection: &mut Connection,
+    task_id: i64,
+    status: String,
+    completed_at: Option<i64>,
+) -> Result<Task, String> {
     if !matches!(
         status.as_str(),
         "todo" | "in_progress" | "blocked" | "done" | "cancelled"
@@ -1194,7 +1268,11 @@ pub fn restore_task_state(connection: &mut Connection, task_id: i64, status: Str
     get_task(&connection, task_id)
 }
 
-pub fn set_task_status(connection: &mut Connection, task_id: i64, next_status: String) -> Result<Task, String> {
+pub fn set_task_status(
+    connection: &mut Connection,
+    task_id: i64,
+    next_status: String,
+) -> Result<Task, String> {
     let next_status = next_status.trim().to_string();
     {
         let transaction = connection
@@ -1254,7 +1332,11 @@ pub fn set_task_status(connection: &mut Connection, task_id: i64, next_status: S
         .map_err(|error| error.to_string())
 }
 
-pub fn set_task_sprint(connection: &Connection, task_id: i64, sprint_id: Option<i64>) -> Result<Task, String> {
+pub fn set_task_sprint(
+    connection: &Connection,
+    task_id: i64,
+    sprint_id: Option<i64>,
+) -> Result<Task, String> {
     if let Some(sprint_id) = sprint_id {
         let exists: bool = connection
             .query_row(
@@ -1281,7 +1363,14 @@ pub fn set_task_sprint(connection: &Connection, task_id: i64, sprint_id: Option<
         .map_err(|error| error.to_string())
 }
 
-pub fn triage_task(connection: &Connection, task_id: i64, project_id: Option<i64>, sprint_id: Option<i64>, owner: Option<String>, due_date: Option<i64>) -> Result<Task, String> {
+pub fn triage_task(
+    connection: &Connection,
+    task_id: i64,
+    project_id: Option<i64>,
+    sprint_id: Option<i64>,
+    owner: Option<String>,
+    due_date: Option<i64>,
+) -> Result<Task, String> {
     connection
         .execute(
             "UPDATE tasks SET project_id = ?1, sprint_id = ?2, needs_triage = 0, owner = COALESCE(?3, owner), due_date = COALESCE(?4, due_date), updated_at = ?5 WHERE id = ?6",
@@ -1341,7 +1430,9 @@ pub fn delete_task(connection: &Connection, task_id: i64) -> Result<(), String> 
 }
 
 pub fn purge_task(connection: &Connection, task_id: i64) -> Result<(), String> {
-    immediate_write(&connection, |connection| purge_task_row(connection, task_id))
+    immediate_write(&connection, |connection| {
+        purge_task_row(connection, task_id)
+    })
 }
 
 pub fn list_sprints(connection: &Connection) -> Result<Vec<Sprint>, String> {
@@ -1366,7 +1457,12 @@ pub fn list_sprints(connection: &Connection) -> Result<Vec<Sprint>, String> {
         .map_err(|error| error.to_string())
 }
 
-pub fn set_sprint_dates(connection: &Connection, sprint_id: i64, starts_at: Option<i64>, ends_at: Option<i64>) -> Result<Sprint, String> {
+pub fn set_sprint_dates(
+    connection: &Connection,
+    sprint_id: i64,
+    starts_at: Option<i64>,
+    ends_at: Option<i64>,
+) -> Result<Sprint, String> {
     if let (Some(start), Some(end)) = (starts_at, ends_at) {
         if end < start {
             return Err("Sprint end must not be before its start".to_string());
@@ -1419,7 +1515,12 @@ pub fn list_focus_sessions(connection: &Connection) -> Result<Vec<FocusSession>,
         .map_err(|error| error.to_string())
 }
 
-pub fn add_focus_session(connection: &Connection, task_id: Option<i64>, started_at: i64, seconds: i64) -> Result<FocusSession, String> {
+pub fn add_focus_session(
+    connection: &Connection,
+    task_id: Option<i64>,
+    started_at: i64,
+    seconds: i64,
+) -> Result<FocusSession, String> {
     if seconds <= 0 || seconds > 24 * 3600 {
         return Err("Focus session length is out of range".to_string());
     }
@@ -1468,7 +1569,12 @@ pub fn add_focus_session(connection: &Connection, task_id: Option<i64>, started_
     })
 }
 
-pub fn create_sprint(connection: &Connection, name: String, goal: String, project_id: Option<i64>) -> Result<Sprint, String> {
+pub fn create_sprint(
+    connection: &Connection,
+    name: String,
+    goal: String,
+    project_id: Option<i64>,
+) -> Result<Sprint, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("A sprint needs a name".to_string());

@@ -57,7 +57,11 @@ pub fn get_note(connection: &rusqlite::Connection, note_id: i64) -> Result<Note,
         .map_err(|error| error.to_string())
 }
 
-pub fn record_note_version(connection: &Connection, note_id: i64, force: bool) -> Result<(), String> {
+pub fn record_note_version(
+    connection: &Connection,
+    note_id: i64,
+    force: bool,
+) -> Result<(), String> {
     let note = get_note(connection, note_id)?;
     let latest = connection
         .query_row(
@@ -125,7 +129,11 @@ pub fn purge_note_row(connection: &Connection, note_id: i64) -> Result<(), Strin
 }
 
 pub fn list_notes(connection: &Connection, trashed: bool) -> Result<Vec<Note>, String> {
-    let filter = if trashed { "deleted_at IS NOT NULL" } else { "deleted_at IS NULL" };
+    let filter = if trashed {
+        "deleted_at IS NOT NULL"
+    } else {
+        "deleted_at IS NULL"
+    };
     let mut statement = connection
         .prepare(&format!(
             "SELECT {NOTE_COLS} FROM notes WHERE {filter} ORDER BY updated_at DESC, id DESC"
@@ -250,7 +258,8 @@ mod tests {
     fn workspace() -> Connection {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("vestra-notes-{}-{index}.db", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("vestra-notes-{}-{index}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         crate::open_database(&path).unwrap()
     }
@@ -258,19 +267,62 @@ mod tests {
     #[test]
     fn update_keeps_a_version_and_defaults_the_folder() {
         let mut connection = workspace();
-        let note = create_note(&connection, "Plan".into(), String::new(), String::new(), "one".into(), None, None).unwrap();
+        let note = create_note(
+            &connection,
+            "Plan".into(),
+            String::new(),
+            String::new(),
+            "one".into(),
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(note.folder, "Inbox");
-        let saved = update_note(&mut connection, note.id, "Plan".into(), " ".into(), String::new(), "two".into()).unwrap();
-        assert_eq!((saved.folder.as_str(), saved.body.as_str()), ("Inbox", "two"));
-        let versions: i64 = connection.query_row("SELECT COUNT(*) FROM note_versions WHERE note_id = ?1", [note.id], |row| row.get(0)).unwrap();
+        let saved = update_note(
+            &mut connection,
+            note.id,
+            "Plan".into(),
+            " ".into(),
+            String::new(),
+            "two".into(),
+        )
+        .unwrap();
+        assert_eq!(
+            (saved.folder.as_str(), saved.body.as_str()),
+            ("Inbox", "two")
+        );
+        let versions: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM note_versions WHERE note_id = ?1",
+                [note.id],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(versions, 1);
-        assert!(update_note(&mut connection, note.id, " ".into(), String::new(), String::new(), "x".into()).is_err());
+        assert!(update_note(
+            &mut connection,
+            note.id,
+            " ".into(),
+            String::new(),
+            String::new(),
+            "x".into()
+        )
+        .is_err());
     }
 
     #[test]
     fn only_trashed_notes_can_be_purged() {
         let connection = workspace();
-        let note = create_note(&connection, "Plan".into(), String::new(), String::new(), "one".into(), None, None).unwrap();
+        let note = create_note(
+            &connection,
+            "Plan".into(),
+            String::new(),
+            String::new(),
+            "one".into(),
+            None,
+            None,
+        )
+        .unwrap();
         assert!(purge_note_row(&connection, note.id).is_err());
         delete_note(&connection, note.id).unwrap();
         assert!(list_notes(&connection, false).unwrap().is_empty());

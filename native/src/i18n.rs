@@ -20,12 +20,71 @@ pub fn is_indonesian() -> bool {
     INDONESIAN.load(Ordering::Relaxed)
 }
 
-pub fn t(source: &'static str) -> &'static str {
+pub fn t(source: &str) -> &str {
     if !is_indonesian() {
         return source;
     }
     match source {
         "Overdue" => "Terlambat",
+        "Control what the notch at the top center of the screen shows and does. Applies immediately." => {
+            "Atur apa yang ditampilkan dan dilakukan notch di tengah atas layar. Langsung berlaku."
+        }
+        "Start with Windows" => "Jalan saat Windows menyala",
+        "After sign-in Vestra runs in the background and only the Notch appears." => {
+            "Setelah login, Vestra jalan di latar belakang dan hanya Notch yang muncul."
+        }
+        "Start Vestra when Windows starts" => "Jalankan Vestra saat Windows menyala",
+        "Change location…" => "Ubah lokasi…",
+        "Use default folder" => "Pakai folder bawaan",
+        "Changing the location copies your notes, files, and database to the new folder. The old folder is kept as a backup." => {
+            "Mengubah lokasi menyalin notes, file, dan database ke folder baru. Folder lama tetap disimpan sebagai cadangan."
+        }
+        "Now using the workspace already in" => "Sekarang memakai workspace yang sudah ada di",
+        "Workspace copied to" => "Workspace disalin ke",
+        "Stop the focus timer before changing the location" => {
+            "Hentikan timer fokus sebelum mengubah lokasi"
+        }
+        "AI provider saved" => "Provider AI tersimpan",
+        "yes" => "ya",
+        "not yet" => "belum",
+        "New versions come from GitHub Releases. Updating keeps your notes and workspace." => {
+            "Versi baru diambil dari GitHub Releases. Update tidak mengubah notes dan workspace."
+        }
+        "Version" => "Versi",
+        "is ready to install" => "siap dipasang",
+        "Vestra is up to date" => "Vestra sudah versi terbaru",
+        "Not checked yet" => "Belum dicek",
+        "Check for updates" => "Cek update",
+        "Checking…" => "Mengecek…",
+        "Install update" => "Pasang update",
+        "Downloads the installer" => "Mengunduh installer",
+        "closes Vestra, installs, and opens it again" => {
+            "menutup Vestra, memasang, lalu membukanya lagi"
+        }
+        "Downloading…" => "Mengunduh…",
+        "Update now" => "Update sekarang",
+        "What's new in this version" => "Yang baru di versi ini",
+        "No detailed notes are available for this release." => {
+            "Belum ada catatan detail untuk rilis ini."
+        }
+        "The workspace is already in the default folder" => "Workspace sudah ada di folder bawaan",
+        "The workspace is already in this folder" => "Workspace sudah ada di folder ini",
+        "Choose a folder outside the current workspace" => {
+            "Pilih folder di luar workspace sekarang"
+        }
+        "The folder already has files in it. Choose an empty folder" => {
+            "Folder itu sudah berisi file. Pilih folder kosong"
+        }
+        "GitHub is limiting requests right now. Try again in an hour." => {
+            "GitHub sedang membatasi permintaan. Coba lagi satu jam lagi."
+        }
+        "The download is incomplete. Try again." => "Unduhan tidak lengkap. Coba lagi.",
+        "The release has no checksum, so it was not installed." => {
+            "Rilis ini tidak punya checksum, jadi tidak dipasang."
+        }
+        "The download does not match the release checksum." => {
+            "Unduhan tidak cocok dengan checksum rilis."
+        }
         "Feels" => "Terasa",
         "H" => "T",
         "L" => "R",

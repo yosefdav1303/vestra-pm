@@ -2,6 +2,8 @@
 ; the Tauri app used and takes over the Vestra shortcuts; an installed Tauri build is
 ; left in place for the user to remove.
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -33,8 +35,37 @@ InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+Var Reopen
+
+; "/P" installs without the pages and "/R" opens Vestra afterwards: what the app passes
+; when it updates itself.
+Function .onInit
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/P" $R1
+  ${IfNot} ${Errors}
+    SetSilent silent
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/R" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Reopen 1
+  ${EndIf}
+FunctionEnd
+
 Section "Install"
   SetOutPath "$INSTDIR"
+  ; The app that started the update is still closing: wait for it to let go of the file.
+  StrCpy $R2 0
+  ${Do}
+    ClearErrors
+    Delete "$INSTDIR\Vestra.exe"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    IntOp $R2 $R2 + 1
+    Sleep 500
+  ${LoopUntil} $R2 >= 40
   File "/oname=Vestra.exe" "${BINARY}"
   File "assets\OFL-DMSans.txt"
   File "assets\OFL-Manrope.txt"
@@ -49,6 +80,9 @@ Section "Install"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  ${If} $Reopen == 1
+    Exec '"$INSTDIR\Vestra.exe"'
+  ${EndIf}
 SectionEnd
 
 ; The workspace lives in %APPDATA% and is never removed.

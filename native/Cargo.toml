@@ -10,11 +10,12 @@ name = "vestra-native"
 path = "src/main.rs"
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "2bf132a94b371bb2d2657555952eedc1f541d433" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "2bf132a94b371bb2d2657555952eedc1f541d433", features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "2bf132a94b371bb2d2657555952eedc1f541d433", default-features = false, features = ["markdown"] }
 vestra-core = { path = "../core" }
 serde_json = "1"
 ureq = { version = "2", features = ["json"] }
+sha2 = "0.10"
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }

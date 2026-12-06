@@ -388,7 +388,7 @@ fn link(words: &'static str) -> El {
     el().child(hint(format!("{} ↗", t(words))))
         .role("button")
         .label(t(words))
-        .on_press_tx(|_: &mut App, tx| tx.focus_window("main"))
+        .on_press_tx(|_: &mut App, tx| crate::show_main(tx))
 }
 
 /// A bordered field with a leading icon, as the desktop Notch draws its inputs.
@@ -1215,7 +1215,7 @@ pub(super) fn action(glyph: &'static Icon, name: &'static str) -> El {
         .child(text(t(name)).font(face(11.5, 650.0)).color(ink(1.0)))
         .role("button")
         .label(t(name))
-        .on_press_tx(|_: &mut App, tx| tx.focus_window("main"))
+        .on_press_tx(|_: &mut App, tx| crate::show_main(tx))
         .key(name)
 }
 

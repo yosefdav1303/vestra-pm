@@ -2,11 +2,13 @@
 //! Vestra on Rune: a native window over the same SQLite workspace as the Tauri app,
 //! through `vestra-core`. Run `-- --snap out.png [page]` for a headless still.
 
+mod autostart;
 mod desk;
 mod i18n;
 mod pages;
 mod store;
 mod ui;
+mod update;
 
 use std::time::Instant;
 
@@ -799,6 +801,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
+    changed |= pages::tick_update(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
@@ -898,9 +901,26 @@ fn quit_on_close(s: &mut App, tx: &mut Tx) {
     tx.quit();
 }
 
+fn main_window() -> WindowSpec<App> {
+    WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
+        .titlebar(bar())
+        .state(workspace(false))
+        .on_focus(reread)
+        .on_close(quit_on_close)
+}
+
+/// Brings the main window forward, opening it first when the app started without it.
+pub fn show_main(tx: &mut Tx) {
+    rune::open_window(main_window());
+    tx.focus_window("main");
+}
+
 fn main() {
     // Headless stills and other tooling flags drive one window.
-    if std::env::args().skip(1).any(|arg| arg.starts_with("--")) {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg.starts_with("--") && arg != autostart::FLAG)
+    {
         let size = if is_notch() {
             pages::notch_size(&workspace(true))
         } else {
@@ -913,13 +933,10 @@ fn main() {
             .run();
     }
     rune::run_windows(|displays| {
-        vec![
-            WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
-                .titlebar(bar())
-                .state(workspace(false))
-                .on_focus(reread)
-                .on_close(quit_on_close),
-            notch_window(displays),
-        ]
+        // Started at sign-in, only the Notch shows; it opens the main window when asked.
+        if autostart::launched_at_login() {
+            return vec![notch_window(displays)];
+        }
+        vec![main_window(), notch_window(displays)]
     });
 }

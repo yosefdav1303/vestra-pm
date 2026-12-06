@@ -1,0 +1,336 @@
+//! App updates from GitHub Releases: the installer is downloaded over HTTPS and its SHA-256
+//! is matched with the digest GitHub records for the asset before it is run.
+
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use sha2::{Digest, Sha256};
+
+const RELEASES_API: &str = "https://api.github.com/repos/yosefdav1303/vestra-pm/releases/latest";
+pub const RELEASES_PAGE: &str = "https://github.com/yosefdav1303/vestra-pm/releases/latest";
+const DOWNLOAD_PREFIX: &str = "https://github.com/yosefdav1303/vestra-pm/releases/download/";
+const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
+const LARGEST: u64 = 400 * 1024 * 1024;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Info {
+    pub latest: String,
+    pub available: bool,
+    /// The app can install it itself: Windows, a per-user install, an installer in the release.
+    pub installable: bool,
+    pub notes: String,
+    pub page: String,
+    pub size: u64,
+    url: String,
+    digest: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum State {
+    #[default]
+    Unchecked,
+    Checking,
+    Known(Info),
+    /// The check or the download failed; what was known before is kept.
+    Failed(String, Option<Info>),
+    Downloading(Info),
+    /// The installer is running: the app closes so it can replace the files.
+    Installing,
+}
+
+impl State {
+    pub fn info(&self) -> Option<&Info> {
+        match self {
+            State::Known(info) | State::Downloading(info) => Some(info),
+            State::Failed(_, info) => info.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(
+            self,
+            State::Checking | State::Downloading(_) | State::Installing
+        )
+    }
+}
+
+static STATE: Mutex<State> = Mutex::new(State::Unchecked);
+
+pub fn read() -> State {
+    STATE.lock().map(|state| state.clone()).unwrap_or_default()
+}
+
+fn set(state: State, changed: &impl Fn()) {
+    if let Ok(mut held) = STATE.lock() {
+        *held = state;
+    }
+    changed();
+}
+
+/// "v0.3.10" is [0, 3, 10]; a tail such as "-beta" is left out.
+pub fn parse_version(text: &str) -> Option<Vec<u64>> {
+    let core = text.trim().trim_start_matches(['v', 'V']);
+    let core = core.split(['-', '+']).next()?;
+    let parts = core
+        .split('.')
+        .map(|part| part.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    (!parts.is_empty()).then_some(parts)
+}
+
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    match (parse_version(latest), parse_version(current)) {
+        (Some(mut latest), Some(mut current)) => {
+            let length = latest.len().max(current.len());
+            latest.resize(length, 0);
+            current.resize(length, 0);
+            latest > current
+        }
+        _ => false,
+    }
+}
+
+/// The installer puts the app in `%LOCALAPPDATA%`; an install anywhere else is not replaced.
+fn per_user_install() -> bool {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return false;
+    };
+    std::env::current_exe().is_ok_and(|exe| exe.starts_with(PathBuf::from(local)))
+}
+
+pub fn describe(release: &serde_json::Value, current: &str) -> Info {
+    let words = |key: &str| release[key].as_str().unwrap_or_default().to_owned();
+    let tag = words("tag_name");
+    let asset = release["assets"].as_array().and_then(|assets| {
+        assets.iter().find(|asset| {
+            asset["name"]
+                .as_str()
+                .is_some_and(|name| name.ends_with(INSTALLER_SUFFIX))
+                && asset["browser_download_url"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with(DOWNLOAD_PREFIX))
+        })
+    });
+    Info {
+        latest: tag.trim_start_matches(['v', 'V']).to_owned(),
+        available: is_newer(&tag, current),
+        installable: cfg!(windows) && asset.is_some() && per_user_install(),
+        notes: words("body"),
+        page: words("html_url"),
+        size: asset.and_then(|asset| asset["size"].as_u64()).unwrap_or(0),
+        url: asset
+            .and_then(|asset| asset["browser_download_url"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        digest: asset
+            .and_then(|asset| asset["digest"].as_str())
+            .map(str::to_owned),
+    }
+}
+
+fn agent(seconds: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .user_agent(concat!("Vestra/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(seconds))
+        .build()
+}
+
+fn latest() -> Result<Info, String> {
+    let response = agent(20)
+        .get(RELEASES_API)
+        .set("Accept", "application/vnd.github+json")
+        .set("X-GitHub-Api-Version", "2022-11-28")
+        .call();
+    let release: serde_json::Value = match response {
+        Ok(response) => response
+            .into_json()
+            .map_err(|error| format!("Could not read the release: {error}"))?,
+        Err(ureq::Error::Status(403 | 429, _)) => {
+            return Err("GitHub is limiting requests right now. Try again in an hour.".to_owned());
+        }
+        Err(ureq::Error::Status(code, _)) => {
+            return Err(format!("GitHub returned HTTP {code}. Try again later."));
+        }
+        Err(error) => return Err(format!("Could not reach GitHub: {error}")),
+    };
+    Ok(describe(&release, env!("CARGO_PKG_VERSION")))
+}
+
+/// Looks for a newer release; `changed` is called when the answer is in.
+pub fn check(changed: impl Fn() + Send + 'static) {
+    let before = read();
+    if before.busy() {
+        return;
+    }
+    set(State::Checking, &changed);
+    std::thread::spawn(move || {
+        let state = match latest() {
+            Ok(info) => State::Known(info),
+            Err(error) => State::Failed(error, before.info().cloned()),
+        };
+        set(state, &changed);
+    });
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub fn verify_download(bytes: &[u8], size: u64, digest: Option<&str>) -> Result<(), String> {
+    if bytes.len() as u64 != size {
+        return Err("The download is incomplete. Try again.".to_owned());
+    }
+    let expected = digest
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .ok_or_else(|| "The release has no checksum, so it was not installed.".to_owned())?;
+    if !sha256_hex(bytes).eq_ignore_ascii_case(expected) {
+        return Err("The download does not match the release checksum.".to_owned());
+    }
+    Ok(())
+}
+
+fn fetch(info: &Info) -> Result<PathBuf, String> {
+    let failed = |error: &dyn std::fmt::Display| format!("Download failed: {error}");
+    let response = agent(600)
+        .get(&info.url)
+        .call()
+        .map_err(|error| failed(&error))?;
+    let mut bytes = Vec::with_capacity(info.size as usize);
+    response
+        .into_reader()
+        .take(LARGEST)
+        .read_to_end(&mut bytes)
+        .map_err(|error| failed(&error))?;
+    verify_download(&bytes, info.size, info.digest.as_deref())?;
+    let folder = std::env::temp_dir().join("vestra-update");
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let installer = folder.join("Vestra-setup.exe");
+    std::fs::write(&installer, &bytes).map_err(|error| error.to_string())?;
+    Ok(installer)
+}
+
+/// Runs the installer without its pages and has it open Vestra again when it is done.
+fn launch(installer: &std::path::Path) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("In-app updates are only available on Windows.".to_owned());
+    }
+    std::process::Command::new(installer)
+        .args(["/P", "/R"])
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// Downloads the newer release and starts its installer. The state turns `Installing`
+/// once the installer runs, and the app closes then.
+pub fn install(changed: impl Fn() + Send + 'static) {
+    let State::Known(info) = read() else {
+        return;
+    };
+    if !info.available || !info.installable {
+        return;
+    }
+    set(State::Downloading(info.clone()), &changed);
+    std::thread::spawn(move || {
+        let state = match fetch(&info).and_then(|installer| launch(&installer)) {
+            Ok(()) => State::Installing,
+            Err(error) => State::Failed(error, Some(info)),
+        };
+        set(state, &changed);
+    });
+}
+
+/// A release's Markdown as titled groups of plain lines.
+pub fn notes(markdown: &str) -> Vec<(String, Vec<String>)> {
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    let mut fence = 0;
+    for raw in markdown.lines() {
+        let line = raw.trim();
+        let ticks = line.chars().take_while(|c| *c == '`').count();
+        if ticks >= 3 {
+            if fence == 0 {
+                fence = ticks;
+            } else if ticks >= fence {
+                fence = 0;
+            }
+            continue;
+        }
+        if fence > 0 || line.is_empty() || (line.len() >= 3 && line.chars().all(|c| c == '-')) {
+            continue;
+        }
+        let hashes = line.chars().take_while(|c| *c == '#').count();
+        if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
+            let title = plain(&line[hashes..]);
+            groups.push((
+                if title.is_empty() {
+                    "Highlights".to_owned()
+                } else {
+                    title
+                },
+                Vec::new(),
+            ));
+            continue;
+        }
+        let item = plain(bullet(line));
+        if item.is_empty() {
+            continue;
+        }
+        if groups.is_empty() {
+            groups.push(("Highlights".to_owned(), Vec::new()));
+        }
+        if let Some((_, items)) = groups.last_mut() {
+            items.push(item);
+        }
+    }
+    groups.retain(|(_, items)| !items.is_empty());
+    groups
+}
+
+fn bullet(line: &str) -> &str {
+    for mark in ["- ", "* ", "+ "] {
+        if let Some(rest) = line.strip_prefix(mark) {
+            return rest;
+        }
+    }
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    let rest = &line[digits..];
+    if digits > 0 && (rest.starts_with(". ") || rest.starts_with(") ")) {
+        return &rest[2..];
+    }
+    line
+}
+
+/// Drops images and the marks of links, code and emphasis.
+fn plain(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let image = open > 0 && rest[..open].ends_with('!');
+        let Some(close) = rest[open..].find("](").map(|at| at + open) else {
+            break;
+        };
+        let Some(end) = rest[close..].find(')').map(|at| at + close) else {
+            break;
+        };
+        out.push_str(&rest[..open - usize::from(image)]);
+        if !image {
+            out.push_str(&rest[open + 1..close]);
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out.replace("**", "")
+        .replace("__", "")
+        .replace(['`', '*'], "")
+        .trim()
+        .to_owned()
+}
+
+#[cfg(test)]
+#[path = "update_tests.rs"]
+mod tests;
