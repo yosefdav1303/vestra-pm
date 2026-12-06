@@ -109,6 +109,9 @@ pub fn log_focus(s: &mut App, started_at: i64, seconds: i64) {
     if seconds > 0 {
         s.store.write(|connection| vestra_core::add_focus_session(connection, task, started_at, seconds));
     }
+    if !task.and_then(|id| s.store.task(id)).is_some_and(is_open) {
+        s.timer.task = None;
+    }
 }
 
 pub fn focus(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
