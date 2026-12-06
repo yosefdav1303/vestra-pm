@@ -135,6 +135,11 @@ pub(super) fn tell(s: &mut App, outcome: Result<&str, String>) {
     name_route(s);
 }
 
+/// Shows words that are already in the reader's language.
+pub(super) fn say(s: &mut App, words: String) {
+    (s.set.ai.said, s.set.ai.error) = (Some(words), None);
+}
+
 pub(super) fn choose(s: &mut App, id: &str) {
     s.chat.provider = id.to_owned();
     write(s, CHOICE, id);
@@ -384,7 +389,7 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
     body.key(format!("ai-card-{}", maker.id))
 }
 
-fn sub(title: &str, about: &str, k: &Kit) -> El {
+pub(super) fn sub(title: &str, about: &str, k: &Kit) -> El {
     col()
         .w_full()
         .pt(22.0)
@@ -527,9 +532,9 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
     let (words, color) = match (&form.error, &form.said) {
         (Some(error), _) => (error.clone(), k.c.danger.fg),
         (None, Some(said)) => (said.clone(), ui::rgb(OK)),
-        (None, None) => return page,
+        (None, None) => return page.child(super::skills::section(s, k)),
     };
-    page = page.child(
+    page.child(
         el().pt(10.0).child(
             text(words)
                 .font(face(12.0, 500.0))
@@ -537,6 +542,6 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
                 .wrap()
                 .key("ai-said"),
         ),
-    );
-    page
+    )
+    .child(super::skills::section(s, k))
 }

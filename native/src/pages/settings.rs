@@ -31,6 +31,7 @@ pub struct SettingsView {
     pub auto_checked: bool,
     pub safety: super::settings_backup::Safety,
     pub ai: super::settings_ai::Form,
+    pub pack: super::skills::Pack,
 }
 
 const NAV: [(&str, &[(&str, &Icon)]); 3] = [

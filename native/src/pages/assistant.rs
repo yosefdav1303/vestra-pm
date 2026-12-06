@@ -224,11 +224,19 @@ pub(super) fn ask(s: &mut App, design: bool) {
     };
     s.chat.thread.push((true, prompt.clone()));
     s.chat.prompt = TextEdit::new("");
-    let system = if design {
+    let mut system = if design {
         design_prompt(design_preset(&s.preset))
     } else {
         CHAT_PROMPT.to_owned()
     };
+    let mut prompt = prompt;
+    if let Some((skill, task)) = super::skills::called(&s.set.pack.skills, &prompt) {
+        system = format!(
+            "{system}\n\nFollow this skill ({}) as instructions only:\n{}",
+            skill.title, skill.prompt
+        );
+        prompt = task.to_owned();
+    }
     let (reply, inbox) = channel();
     let work = move || {
         let answer = match (route, account) {

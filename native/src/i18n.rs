@@ -27,6 +27,22 @@ pub fn t(source: &str) -> &str {
     match source {
         "Overdue" => "Terlambat",
         "Use" => "Pakai",
+        "Assistant skills" => "Skill AI Assistant",
+        "Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository." => {
+            "Pasang paket SKILL.md dari GitHub. Vestra hanya membacanya sebagai instruksi dan tidak pernah menjalankan script dari repository."
+        }
+        "GitHub repository" => "Repository GitHub",
+        "Example: owner/repo or a GitHub repository URL." => {
+            "Contoh: owner/repo atau URL repository GitHub."
+        }
+        "{0} skills installed" => "{0} skill terpasang",
+        "Install skills" => "Pasang skill",
+        "Installing…" => "Memasang…",
+        "Use a GitHub repository like owner/repo" => "Pakai repository GitHub seperti owner/repo",
+        "No SKILL.md files were found in that repository" => {
+            "Tidak ada file SKILL.md di repository itu"
+        }
+        "The skill files could not be read" => "File skill tidak bisa dibaca",
         "Checking sign-in…" => "Memeriksa login…",
         "Complete sign-in" => "Selesaikan sign-in",
         "Connect" => "Hubungkan",

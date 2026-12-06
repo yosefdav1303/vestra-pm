@@ -241,6 +241,7 @@ fn workspace(notch: bool) -> App {
     pages::load_settings(&mut app);
     pages::load_chats(&mut app);
     pages::load_ai(&mut app);
+    pages::load_skills(&mut app);
     app
 }
 
@@ -805,6 +806,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
     changed |= pages::tick_update(s, tx);
     changed |= pages::tick_ai(s, tx);
+    changed |= pages::tick_skills(s);
     pages::tick_backup(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
