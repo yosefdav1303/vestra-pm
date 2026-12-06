@@ -138,7 +138,7 @@ fn page_body(s: &App, k: &Kit) -> El {
             t("Nothing due today"),
         ),
         Page::Tasks => (
-            ["in_progress", "todo", "blocked", "done", "cancelled"]
+            ["in_progress", "todo", "blocked", "done"]
                 .into_iter()
                 .map(|status| (status_label(status), pick(&|task| task.status == status)))
                 .collect(),

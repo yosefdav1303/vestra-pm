@@ -51,7 +51,7 @@ fn read(connection: &Connection) -> rusqlite::Result<Workspace> {
     let mut statement = connection.prepare(
         "SELECT t.id, t.title, t.status, t.priority, p.name, t.due_date
          FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
-         WHERE t.deleted_at IS NULL AND t.dismissed_at IS NULL
+         WHERE t.deleted_at IS NULL AND t.status != 'cancelled'
          ORDER BY t.due_date IS NULL, t.due_date, t.updated_at DESC",
     )?;
     let tasks = statement
