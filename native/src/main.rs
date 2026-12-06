@@ -779,7 +779,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let body = if s.page == Page::Today {
         pages::today(s, &k)
     } else if s.page == Page::Tasks {
-        pages::tasks(s, &k)
+        pages::tasks(s, &k, &mut layer)
     } else if s.page == Page::Scrum {
         pages::scrum(s, &k)
     } else if s.page == Page::Projects {
