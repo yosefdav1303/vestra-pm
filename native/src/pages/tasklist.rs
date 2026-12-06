@@ -383,7 +383,7 @@ fn groups(s: &App) -> Vec<Group<'_>> {
         .filter(|task| match view.filter {
             1 => true,
             2 => task.status == "done",
-            _ => task.status != "done",
+            _ => !matches!(task.status.as_str(), "done" | "cancelled"),
         })
         .collect();
     match view.sort {

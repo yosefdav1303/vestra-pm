@@ -28,6 +28,10 @@ pub fn light_of(value: &str) -> &str {
         "#0c0e11" => "#f5f5f5",
         "#111112" | "#10141d" => "#fafafa",
         "#171b23" | "#171d2a" | "#1c1f26" => "#ececec",
+        "#6bbfe8" => "#1f66b3",
+        "#f2716b" => "#c8312f",
+        "#edbe5a" => "#99660f",
+        "#4fcf8c" | "#4ade80" => "#0f7a43",
         other => other,
     }
 }

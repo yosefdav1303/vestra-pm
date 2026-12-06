@@ -209,7 +209,10 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
             .font(face(12.5, 600.0).lh(17.5))
             .color(c.text_base)
             .wrap()
-            .on_press(move |s: &mut App| s.edit_task(id)),
+            .on_press(move |s: &mut App| s.edit_task(id))
+            .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
+                super::scrum_drag::drag_card(s, id, drag, tx)
+            }),
     );
     if task.status == "blocked" {
         body = body.child(
