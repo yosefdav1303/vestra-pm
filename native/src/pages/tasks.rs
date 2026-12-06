@@ -193,35 +193,6 @@ fn sections(s: &App, k: &Kit, mut body: El, groups: Vec<(&str, Vec<&Task>)>, emp
     body
 }
 
-pub fn today_page(s: &App, k: &Kit, body: El) -> El {
-    let now = ui::today();
-    let due_on = |task: &Task| task.due_date.and_then(day_of);
-    let pick = |keep: &dyn Fn(&Task) -> bool| {
-        s.store
-            .tasks
-            .iter()
-            .filter(|task| keep(task))
-            .collect::<Vec<_>>()
-    };
-    let groups = vec![
-        (
-            t("Overdue"),
-            pick(&|task| is_open(task) && due_on(task).is_some_and(|day| day < now)),
-        ),
-        (
-            t("Due today"),
-            pick(&|task| is_open(task) && due_on(task) == Some(now)),
-        ),
-        (
-            t("In progress"),
-            pick(&|task| {
-                task.status == "in_progress" && !due_on(task).is_some_and(|day| day <= now)
-            }),
-        ),
-    ];
-    sections(s, k, body, groups, t("Nothing due today"))
-}
-
 pub fn project_options(s: &App, none: &'static str) -> Vec<SelectOption> {
     let mut options = vec![SelectOption::new("", none)];
     options.extend(

@@ -193,7 +193,7 @@ fn capture(s: &mut App, _: &mut Tx) {
 }
 
 /// A saved reminder, kept as JSON in the `notch.reminders` setting.
-fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
+pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
     let saved = s.store.setting(REMINDERS).unwrap_or_default();
     let Ok(serde_json::Value::Array(items)) = serde_json::from_str(&saved) else {
         return Vec::new();
@@ -244,12 +244,22 @@ fn add_reminder(s: &mut App, at: Option<i64>) {
         return;
     }
     let at = at.or_else(|| time_in(&words));
+    if add_reminder_at(s, words, at) {
+        s.new_task = rune::TextEdit::new("");
+    }
+}
+
+pub fn add_reminder_at(s: &mut App, words: String, at: Option<i64>) -> bool {
     let mut items = reminders(s);
     let id = items.iter().map(|item| item.0).max().unwrap_or(0) + 1;
     items.push((id, words, at));
-    if save_reminders(s, &items) {
-        s.new_task = rune::TextEdit::new("");
-    }
+    save_reminders(s, &items)
+}
+
+pub fn remove_reminder(s: &mut App, id: i64) {
+    let mut items = reminders(s);
+    items.retain(|item| item.0 != id);
+    save_reminders(s, &items);
 }
 
 fn pill(s: &App) -> El {
@@ -596,7 +606,7 @@ fn keycap(words: &str) -> El {
 
 fn capture_tab(s: &App, k: &Kit, accent: Color) -> El {
     const KINDS: [(&str, &str, &Icon); 3] = [
-        ("Task", "to Tasks", &ui::TASKS),
+        ("Task", "to Tasks", &ui::SQUARE_CHECK),
         ("Note", "to Notes", &ui::NOTES),
         ("Reminder", "stays here", &ui::BELL),
     ];
@@ -1241,7 +1251,7 @@ fn system_tab(s: &App) -> El {
         .child(
             row()
                 .gap(6.0)
-                .child(action(&ui::HOME, "Open Vestra"))
+                .child(action(&ui::WINDOW, "Open Vestra"))
                 .child(action(&ui::SETTINGS, "Notch settings")),
         )
         .child(el().grow(1.0))

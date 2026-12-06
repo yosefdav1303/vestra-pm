@@ -11,6 +11,7 @@ mod notch;
 mod notes;
 mod plan;
 mod tasks;
+mod today;
 
 pub use archive::{archive, files};
 pub use assistant::{Chat, assistant, poll_chat};
@@ -23,4 +24,5 @@ pub use notch::{
 };
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, notes, open_note};
 pub use plan::{calendar, focus, log_focus, settings};
-pub use tasks::{detail_dialog, tasks, today_page as today};
+pub use tasks::{detail_dialog, tasks};
+pub use today::{Day, today};
