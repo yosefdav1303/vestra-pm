@@ -328,6 +328,26 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             })
             .build(k, layer),
         )
+        .child(
+            select(
+                s,
+                "chat-reasoning",
+                vec![
+                    SelectOption::new("off", t("Reasoning off")),
+                    SelectOption::new("low", t("Reasoning low")),
+                    SelectOption::new("medium", t("Reasoning medium")),
+                    SelectOption::new("high", t("Reasoning high")),
+                ],
+                Some(&s.chat.reasoning),
+                |s, value| {
+                    s.chat.reasoning = value.to_owned();
+                    s.store.write(|connection| {
+                        vestra_core::write_setting(connection, super::assistant::REASONING, value)
+                    });
+                },
+            )
+            .build(k, layer),
+        )
         .child(super::assistant_attach::button(k))
         .child(spacer())
         .child(

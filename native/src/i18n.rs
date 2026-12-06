@@ -478,6 +478,10 @@ pub fn t(source: &str) -> &str {
         "Only text documents can be attached here: Markdown, text, CSV, JSON, HTML, and XML." => {
             "Hanya dokumen teks yang bisa dilampirkan di sini: Markdown, teks, CSV, JSON, HTML, dan XML."
         }
+        "Reasoning off" => "Reasoning mati",
+        "Reasoning low" => "Reasoning rendah",
+        "Reasoning medium" => "Reasoning sedang",
+        "Reasoning high" => "Reasoning tinggi",
         "Recently opened" => "Terakhir dibuka",
         "All" => "Semua",
         "Open Focus" => "Buka Focus",

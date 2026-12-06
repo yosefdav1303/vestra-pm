@@ -32,6 +32,8 @@ pub struct Chat {
     pub edit: super::assistant_more::Edit,
     /// What the last answer button did, shown under the conversation.
     pub said: Option<String>,
+    /// How hard a subscription agent should think: off, low, medium or high.
+    pub reasoning: String,
     /// Documents staged for the next question.
     pub docs: Vec<super::assistant_attach::Doc>,
     /// The request in flight, and whether its answer is a screen to draw.
@@ -55,6 +57,7 @@ impl Default for Chat {
             wide: false,
             edit: Default::default(),
             said: None,
+            reasoning: "off".to_owned(),
             docs: Vec::new(),
             waiting: None,
             counted: None,
@@ -71,7 +74,12 @@ pub struct SavedChat {
 
 const CHATS: &str = "native.chats";
 
+pub const REASONING: &str = "assistant.reasoning";
+
 pub fn load_chats(s: &mut App) {
+    if let Some(level) = s.store.setting(REASONING) {
+        s.chat.reasoning = level;
+    }
     let saved: serde_json::Value = s
         .store
         .setting(CHATS)
@@ -272,15 +280,19 @@ pub(super) fn ask(s: &mut App, design: bool) {
                 .find(|maker| maker.id == s.chat.provider)
                 .map(|maker| maker.id)
         });
+    let reasoning = s.chat.reasoning.clone();
     let (reply, inbox) = channel();
     let work = move || {
         let answer = match (route, account) {
             (Some(route), _) => super::ai::send(&route, &system, &prompt),
-            (None, Some((index, root))) => crate::acp::ask(
+            (None, Some((index, root))) => crate::acp::ask_stream(
                 &root,
                 super::ai::MAKERS[index].id,
                 "",
+                &reasoning,
                 &format!("{system}\n\n{prompt}"),
+                &[],
+                None,
             )
             .map(|answer| (answer.text, answer.tokens)),
             (None, None) => Err("No provider chosen".to_owned()),
