@@ -178,6 +178,8 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(detail) = &s.detail else { return };
     let Some(task) = s.store.task(detail.id) else { return };
     let id = detail.id;
+    // Menus join the layer after the dialog so they draw above it.
+    let mut menus = Vec::new();
     let due = |pick: fn() -> Option<i64>, name: &'static str| {
         Button::new(name)
             .variant(ButtonVariant::Outline)
@@ -208,7 +210,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 let next = value.to_owned();
                 s.store.write(|connection| vestra_core::set_task_status(connection, id, next));
             })
-            .build(k, layer),
+            .build(k, &mut menus),
             k,
         ))
         .child(field(
@@ -218,7 +220,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     detail.priority = value.to_owned();
                 }
             })
-            .build(k, layer),
+            .build(k, &mut menus),
             k,
         ))
         .child(field(
@@ -228,7 +230,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     detail.project_id = value.parse().ok();
                 }
             })
-            .build(k, layer),
+            .build(k, &mut menus),
             k,
         ))
         .child(field(
@@ -238,7 +240,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     detail.sprint_id = value.parse().ok();
                 }
             })
-            .build(k, layer),
+            .build(k, &mut menus),
             k,
         ));
     let dates = row()
@@ -308,4 +310,5 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         })
         .child(form)
         .build(k, layer);
+    layer.append(&mut menus);
 }
