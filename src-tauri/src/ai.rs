@@ -201,6 +201,16 @@ pub async fn ai_custom_models(
     let path = if kind == "ollama" { "api/tags" } else { "models" };
     let endpoint = reqwest::Url::parse(&format!("{root}/{path}"))
         .map_err(|error| error.to_string())?;
+    let has_key = key.as_deref().is_some_and(|value| !value.trim().is_empty());
+    if has_key && base.scheme() == "http" {
+        let loopback = matches!(
+            base.host_str(),
+            Some("localhost" | "127.0.0.1" | "::1")
+        );
+        if !loopback {
+            return Err("API keys require HTTPS or a loopback provider URL".to_string());
+        }
+    }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(12))
         .build()
