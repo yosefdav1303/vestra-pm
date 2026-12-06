@@ -50,5 +50,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: vestra-rune-windows-x64
-          path: native/Vestra-Rune-*-setup.exe
+          path: native/Vestra_*_x64-setup.exe
           if-no-files-found: error

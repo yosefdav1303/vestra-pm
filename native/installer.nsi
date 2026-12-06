@@ -1,5 +1,6 @@
-; Vestra (Rune) installer. Per-user, no admin rights. Installs beside the Tauri app
-; and opens the same workspace.
+; Vestra installer for the Rune app. Per-user, no admin rights. It opens the workspace
+; the Tauri app used and takes over the Vestra shortcuts; an installed Tauri build is
+; left in place for the user to remove.
 !include "MUI2.nsh"
 
 !ifndef VERSION
@@ -9,10 +10,10 @@
   !define BINARY "target\release\vestra-native.exe"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "Vestra-Rune-${VERSION}-setup.exe"
+  !define OUTFILE "Vestra_${VERSION}_x64-setup.exe"
 !endif
 
-!define APP "Vestra (Rune)"
+!define APP "Vestra"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VestraRune"
 
 Name "${APP}"
