@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use rusqlite::Connection;
-use vestra_core::{FileAsset, FocusSession, Note, Project, Sprint, Task};
+use vestra_core::{Canvas, CanvasItem, FileAsset, FocusSession, Note, Project, Sprint, Task};
 
 const APP_ID: &str = "com.vestra.productivity";
 
@@ -20,6 +20,10 @@ pub struct Store {
     pub trashed_notes: Vec<Note>,
     pub trashed_tasks: Vec<Task>,
     pub files: Vec<FileAsset>,
+    pub canvases: Vec<Canvas>,
+    /// The canvas being shown, and its items.
+    pub canvas: i64,
+    pub canvas_items: Vec<CanvasItem>,
     pub error: Option<String>,
 }
 
@@ -86,6 +90,10 @@ impl Store {
             let trashed_notes = vestra_core::list_notes(connection, true)?;
             let trashed_tasks = vestra_core::list_trashed_tasks(connection)?;
             let files = vestra_core::list_file_assets(root, connection)?;
+            let canvases = vestra_core::list_canvases(connection)?;
+            let canvas = if canvases.iter().any(|canvas| canvas.id == self.canvas) { self.canvas } else { 1 };
+            let canvas_items = vestra_core::list_canvas_items(connection, canvas)?;
+            (self.canvases, self.canvas, self.canvas_items) = (canvases, canvas, canvas_items);
             (self.tasks, self.projects, self.sprints, self.focus) = (tasks, projects, sprints, focus);
             (self.notes, self.trashed_notes, self.trashed_tasks, self.files) = (notes, trashed_notes, trashed_tasks, files);
             Ok(())

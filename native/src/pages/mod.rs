@@ -2,12 +2,15 @@
 
 mod archive;
 mod board;
+mod canvas;
+mod mockup;
 mod notes;
 mod plan;
 mod tasks;
 
 pub use archive::{archive, files};
 pub use board::{projects, scrum};
+pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, notes};
 pub use plan::{calendar, focus, log_focus, settings};
 pub use tasks::{detail_dialog, tasks, today_page as today};

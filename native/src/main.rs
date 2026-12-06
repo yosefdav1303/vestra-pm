@@ -25,12 +25,13 @@ pub enum Page {
     Calendar,
     Focus,
     Notes,
+    Canvas,
     Files,
     Archive,
     Settings,
 }
 
-const PAGES: [(Page, &str, &Icon); 10] = [
+const PAGES: [(Page, &str, &Icon); 11] = [
     (Page::Today, "Today", &ui::TODAY),
     (Page::Tasks, "Tasks", &ui::TASKS),
     (Page::Scrum, "Scrum", &ui::SCRUM),
@@ -38,6 +39,7 @@ const PAGES: [(Page, &str, &Icon); 10] = [
     (Page::Calendar, "Calendar", &ui::CALENDAR),
     (Page::Focus, "Focus", &ui::FOCUS),
     (Page::Notes, "Notes", &ui::NOTES),
+    (Page::Canvas, "Canvas", &ui::CANVAS),
     (Page::Files, "Files", &ui::FILES),
     (Page::Archive, "Archive", &ui::ARCHIVE),
     (Page::Settings, "Settings", &ui::SETTINGS),
@@ -85,6 +87,9 @@ pub struct App {
     pub trash_tab: bool,
     /// The row whose permanent delete waits for a second press.
     pub confirm: Option<String>,
+    pub board: pages::Board,
+    /// Id of the design preset mockups are drawn with.
+    pub preset: String,
 }
 
 impl App {
@@ -126,7 +131,8 @@ fn init() -> App {
         .iter()
         .find(|note| note.folder != pages::ARCHIVE_FOLDER)
         .map(|note| (note.id, note.title.clone(), note.body.clone()));
-    App {
+    let preset = vestra_core::design_preset(&store.setting(pages::PRESET_SETTING).unwrap_or_default()).id.to_owned();
+    let mut app = App {
         sidebar: PaneState::new(220.0).range(160.0, 360.0),
         page,
         store,
@@ -148,7 +154,13 @@ fn init() -> App {
         note_reading: wanted.iter().any(|arg| arg == "read"),
         trash_tab: wanted.iter().any(|arg| arg == "trash"),
         confirm: None,
-    }
+        board: pages::Board::default(),
+        preset,
+    };
+    // Canvas opens on the newest canvas, where the Assistant puts a design.
+    let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
+    pages::show_canvas(&mut app, newest);
+    app
 }
 
 /// Vestra's dark tokens from DESIGN.md: canvas, primary text, neutral accent.
@@ -224,6 +236,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Calendar => pages::calendar(s, &k, body),
         Page::Focus => pages::focus(s, &k, &mut layer, body),
         Page::Notes => pages::notes(s, &k, body),
+        Page::Canvas => pages::canvas(s, &k, &mut layer, body),
         Page::Files => pages::files(s, &k, body),
         Page::Archive => pages::archive(s, &k, body),
         Page::Settings => pages::settings(s, &k, body),

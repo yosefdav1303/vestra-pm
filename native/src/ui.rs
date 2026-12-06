@@ -105,3 +105,4 @@ icon!(SETTINGS, "vestra-settings", r#"<path d="M3 5H8M11 5H13M3 11H5M8 11H13" st
 icon!(NOTES, "vestra-notes", r#"<path d="M4 2.5H10L12.5 5V13.5H4ZM6 7H10.5M6 9.5H10.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 icon!(FILES, "vestra-files", r#"<path d="M9 2.5L4.5 7A2.1 2.1 0 0 0 7.5 10L11.5 6A1.4 1.4 0 0 0 9.5 4L5.5 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" transform="translate(0 1.5)"/>"#);
 icon!(ARCHIVE, "vestra-archive", r#"<path d="M2.5 3.5H13.5V6H2.5ZM3.5 6V12.5H12.5V6M6.5 8.5H9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(CANVAS, "vestra-canvas", r#"<path d="M2.5 3.5H8.5V8.5H2.5ZM10 9.5H13.5V12.5H10ZM8.5 6H11.75V9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
