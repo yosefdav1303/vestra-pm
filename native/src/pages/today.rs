@@ -188,7 +188,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
         );
     line = if focusing {
         line.child(chip(
-            format!("{} {}", t("focus"), super::plan::clock(s.timer.shown)),
+            format!("{} {}", t("focus"), super::focus::clock(s.timer.shown)),
             ui::rgb(AMBER),
         ))
     } else {
@@ -596,7 +596,7 @@ fn schedule(s: &App, k: &Kit) -> El {
             let sub = format!(
                 "{} · {} {}",
                 hhmm(started_at),
-                super::plan::clock(s.timer.shown),
+                super::focus::clock(s.timer.shown),
                 t("left")
             );
             sched = sched.child(block(

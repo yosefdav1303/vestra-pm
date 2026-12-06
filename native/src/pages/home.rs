@@ -110,9 +110,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .on_press_tx(|s: &mut App, tx| {
                     s.page = Page::Focus;
                     if s.timer.running.is_none() {
-                        (s.timer.minutes, s.timer.shown) = (25, 25 * 60);
-                        s.timer.running =
-                            Some((std::time::Instant::now(), Local::now().timestamp()));
+                        s.timer.start();
                         tx.request_poll();
                     }
                 })

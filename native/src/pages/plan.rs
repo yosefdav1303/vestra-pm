@@ -1,15 +1,13 @@
 //! Calendar, Focus and Settings.
 
-use std::time::Instant;
-
-use chrono::{Datelike, Duration, Local, Months, NaiveDate, TimeZone};
+use chrono::{Datelike, Duration, Months, NaiveDate};
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, SelectOption, Switch};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, Switch};
 use vestra_core::Task;
 
+use crate::App;
 use crate::i18n::{self, t};
 use crate::ui::{self, day_of, is_open, today};
-use crate::{App, select};
 
 const MONTHS_EN: [&str; 12] = [
     "January",
@@ -182,159 +180,6 @@ pub fn calendar(s: &App, k: &Kit, body: El) -> El {
         grid = grid.child(week);
     }
     body.child(head).child(grid)
-}
-
-pub(super) fn clock(seconds: i64) -> String {
-    format!("{:02}:{:02}", seconds / 60, seconds % 60)
-}
-
-/// Writes the finished session and resets the timer.
-pub fn log_focus(s: &mut App, started_at: i64, seconds: i64) {
-    let task = s.timer.task;
-    s.timer.running = None;
-    s.timer.shown = s.timer.minutes * 60;
-    if seconds > 0 {
-        s.store.write(|connection| {
-            vestra_core::add_focus_session(connection, task, started_at, seconds)
-        });
-    }
-    if !task.and_then(|id| s.store.task(id)).is_some_and(is_open) {
-        s.timer.task = None;
-    }
-}
-
-pub fn focus(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
-    const LENGTHS: [i64; 3] = [15, 25, 50];
-    let running = s.timer.running.is_some();
-    let mut tasks = vec![SelectOption::new("", t("No task"))];
-    tasks.extend(
-        s.store
-            .tasks
-            .iter()
-            .filter(|task| is_open(task))
-            .map(|task| SelectOption::new(task.id.to_string(), task.title.clone())),
-    );
-    let picked = s.timer.task.map(|id| id.to_string());
-    let labels: Vec<String> = LENGTHS
-        .iter()
-        .map(|minutes| format!("{minutes} {}", t("min")))
-        .collect();
-    let toggle = if running {
-        Button::new(t("Stop and log"))
-            .variant(ButtonVariant::Outline)
-            .on_press(|s: &mut App| {
-                if let Some((started, started_at)) = s.timer.running {
-                    log_focus(s, started_at, started.elapsed().as_secs() as i64);
-                }
-            })
-    } else {
-        Button::new(t("Start"))
-            .variant(ButtonVariant::Submit)
-            .on_press_tx(|s: &mut App, tx| {
-                s.timer.running = Some((Instant::now(), Local::now().timestamp()));
-                tx.request_poll();
-            })
-    };
-    let mut setup = row().gap(16.0).center_y();
-    if !running {
-        setup = setup.child(
-            SegmentedControl::new(
-                &labels,
-                LENGTHS
-                    .iter()
-                    .position(|minutes| *minutes == s.timer.minutes),
-            )
-            .label(t("Length"))
-            .on_pick(|s: &mut App, index, _| {
-                s.timer.minutes = LENGTHS[index];
-                s.timer.shown = LENGTHS[index] * 60;
-            })
-            .build(k),
-        );
-    }
-    let setup = setup
-        .child(
-            select(
-                s,
-                "focus-task",
-                tasks,
-                Some(picked.as_deref().unwrap_or("")),
-                |s, value| s.timer.task = value.parse().ok(),
-            )
-            .build(k, layer),
-        )
-        .child(toggle.build(k));
-    let timer = ui::card(k)
-        .w_full()
-        .padding(24.0)
-        .gap(16.0)
-        .child(
-            text(clock(s.timer.shown))
-                .font(rune::TextStyle::new(56.0, 500.0).lh(64.0))
-                .color(k.c.text_base),
-        )
-        .child(setup);
-    let start_of_day = Local
-        .from_local_datetime(&today().and_hms_opt(0, 0, 0).unwrap_or_default())
-        .earliest()
-        .map_or(0, |moment| moment.timestamp());
-    let focused: i64 = s
-        .store
-        .focus
-        .iter()
-        .filter(|session| session.started_at >= start_of_day)
-        .map(|session| session.seconds)
-        .sum();
-    let mut recent = col().w_full().gap(4.0);
-    for session in s.store.focus.iter().take(8) {
-        let name = session
-            .task_id
-            .and_then(|id| s.store.task(id))
-            .map_or(t("No task"), |task| task.title.as_str());
-        let when = Local
-            .timestamp_opt(session.started_at, 0)
-            .single()
-            .map(|moment| moment.format("%d %b %H:%M").to_string())
-            .unwrap_or_default();
-        recent = recent.child(
-            row()
-                .key(format!("session-{}", session.id))
-                .w_full()
-                .h(36.0)
-                .px(12.0)
-                .gap(12.0)
-                .center_y()
-                .radius(k.radius.md)
-                .fill(k.c.layer_01)
-                .border(1.0, k.c.border_muted)
-                .child(
-                    text(name.to_owned())
-                        .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .grow(1.0),
-                )
-                .child(ui::label(when, k))
-                .child(ui::label(
-                    format!("{} {}", (session.seconds + 30) / 60, t("min")),
-                    k,
-                )),
-        );
-    }
-    if s.store.focus.is_empty() {
-        recent = recent.child(ui::muted(t("No sessions yet"), k));
-    }
-    body.child(timer)
-        .child(ui::label(
-            format!("{}: {} {}", t("Focused today"), focused / 60, t("min")),
-            k,
-        ))
-        .child(
-            col()
-                .w_full()
-                .gap(8.0)
-                .child(ui::heading(t("Recent sessions"), s.store.focus.len(), k))
-                .child(recent),
-        )
 }
 
 fn setting(name: &str, detail: impl Into<String>, control: Option<El>, k: &Kit) -> El {

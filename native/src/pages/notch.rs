@@ -1,14 +1,12 @@
 //! Notch: the pill at the top centre of the screen that opens into a panel on hover, as in
 //! the desktop app (`notch.tsx`, `notch.css`). It is a second window over the same workspace.
 
-use std::time::Instant;
-
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
-use super::plan::clock;
+use super::focus::clock;
 use crate::App;
 use crate::i18n::t;
 use crate::ui::{self, day_of, is_open};
@@ -409,8 +407,7 @@ fn tile(count: usize, name: &'static str, tone: Option<&str>) -> El {
 fn start_focus(s: &mut App, task: Option<i64>, tx: &mut Tx) {
     s.timer.task = task;
     if s.timer.running.is_none() {
-        s.timer.shown = s.timer.minutes * 60;
-        s.timer.running = Some((Instant::now(), Local::now().timestamp()));
+        s.timer.start();
     }
     s.island.tab = 2;
     tx.request_poll();
@@ -788,8 +785,8 @@ fn focus_tab(s: &App) -> El {
         }
     });
     let reset = round(&ui::RESET, "Reset").on_press(|s: &mut App| {
-        s.timer.running = None;
-        s.timer.shown = s.timer.minutes * 60;
+        s.timer.on_break = false;
+        s.timer.clear();
     });
     let side = col()
         .grow(1.0)
@@ -831,7 +828,7 @@ fn focus_tab(s: &App) -> El {
                 .label(format!("{work} min"))
                 .on_press(move |s: &mut App| {
                     if s.timer.running.is_none() {
-                        (s.timer.minutes, s.timer.shown) = (work, work * 60);
+                        s.timer.set_preset(work, rest);
                     }
                 })
                 .key(format!("notch-length-{work}")),

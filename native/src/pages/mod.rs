@@ -3,6 +3,7 @@
 mod archive;
 mod assistant;
 mod canvas;
+mod focus;
 mod home;
 mod library;
 mod mockup;
@@ -18,13 +19,14 @@ mod today;
 pub use archive::{archive, files};
 pub use assistant::{Chat, assistant, poll_chat};
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
+pub use focus::{Timer, focus, log_focus, tick_focus};
 pub use home::home;
 pub use library::{new_note, search, templates};
 pub use notch::{
     Island, NOTCH_REFRESH, NOTCH_SIZE, fit as fit_notch, notch, wanted_size as notch_size,
 };
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, notes, open_note};
-pub use plan::{calendar, focus, log_focus, settings};
+pub use plan::{calendar, settings};
 pub use projects::{ProjectsView, projects};
 pub use scrum::{ScrumView, scrum, scrum_crumbs};
 pub use tasklist::{TaskView, tasks, work_tabs};

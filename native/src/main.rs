@@ -66,13 +66,7 @@ pub struct Detail {
     pub due: Option<i64>,
 }
 
-pub struct Timer {
-    pub minutes: i64,
-    pub task: Option<i64>,
-    /// When the running session started: the monotonic clock for counting, wall time for the log.
-    pub running: Option<(Instant, i64)>,
-    pub shown: i64,
-}
+pub use pages::Timer;
 
 pub struct App {
     pub page: Page,
@@ -197,12 +191,7 @@ fn workspace(notch: bool) -> App {
         new_sprint: TextEdit::new(""),
         new_project: TextEdit::new(""),
         month: ui::today(),
-        timer: Timer {
-            minutes: 25,
-            task: None,
-            running: None,
-            shown: 25 * 60,
-        },
+        timer: Timer::default(),
         note: latest.as_ref().map(|note| note.0),
         note_title: TextEdit::new(latest.as_ref().map_or(String::new(), |note| note.1.clone())),
         note_body: TextEdit::new(latest.map_or(String::new(), |note| note.2)),
@@ -550,6 +539,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             | Page::Tasks
             | Page::Scrum
             | Page::Projects
+            | Page::Focus
             | Page::Home
             | Page::Notes
             | Page::Canvas
@@ -581,7 +571,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Scrum => body,
         Page::Projects => body,
         Page::Calendar => pages::calendar(s, &k, body),
-        Page::Focus => pages::focus(s, &k, &mut layer, body),
+        Page::Focus => pages::focus(s, &k, &mut layer),
         Page::Notes => pages::notes(s, &k, body),
         Page::Canvas => pages::canvas(s, &k, &mut layer, body),
         Page::Assistant => pages::assistant(s, &k, &mut layer, body),
@@ -716,6 +706,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         pages::scrum(s, &k)
     } else if s.page == Page::Projects {
         pages::projects(s, &k)
+    } else if s.page == Page::Focus {
+        body
     } else {
         body.scroll(rune::ScrollSpec::default())
     };
@@ -753,19 +745,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             tx.wake_after(pages::NOTE_SAVE_DELAY);
         }
     }
-    let Some((started, started_at)) = s.timer.running else {
-        return changed;
-    };
-    let elapsed = started.elapsed().as_secs() as i64;
-    let left = (s.timer.minutes * 60 - elapsed).max(0);
-    if left == 0 {
-        pages::log_focus(s, started_at, elapsed);
-        return true;
-    }
-    tx.wake_after(std::time::Duration::from_millis(250));
-    changed |= left != s.timer.shown;
-    s.timer.shown = left;
-    changed
+    pages::tick_focus(s, tx) || changed
 }
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {
