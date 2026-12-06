@@ -10,6 +10,9 @@ mod assistant_more;
 #[cfg(test)]
 mod assistant_more_tests;
 mod assistant_view;
+mod assistant_web;
+#[cfg(test)]
+mod assistant_web_tests;
 mod calendar;
 mod calendar_drag;
 #[cfg(test)]

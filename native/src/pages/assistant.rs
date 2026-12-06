@@ -274,6 +274,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         );
         prompt = task.to_owned();
     }
+    let web = (!design && super::assistant_web::wants(&prompt)).then(|| prompt.clone());
     let prompt = super::assistant_attach::outgoing(&earlier, &docs, &prompt);
     s.chat.counted = super::settings_sub::chosen(&s.chat.provider)
         .map(|index| super::ai::MAKERS[index].id)
@@ -286,6 +287,15 @@ pub(super) fn ask(s: &mut App, design: bool) {
     let reasoning = s.chat.reasoning.clone();
     let (reply, inbox) = channel();
     let work = move || {
+        let hits = match web.as_deref().map(super::assistant_web::search) {
+            Some(Ok(hits)) => hits,
+            Some(Err(error)) => {
+                reply.send(Err(error)).ok();
+                return super::focus::wake_windows();
+            }
+            None => Vec::new(),
+        };
+        let prompt = super::assistant_web::context(&hits, &prompt);
         let answer = match (route, account) {
             (Some(route), _) => super::ai::send(&route, &system, &prompt),
             (None, Some((index, root))) => crate::acp::ask_stream(
@@ -300,6 +310,8 @@ pub(super) fn ask(s: &mut App, design: bool) {
             .map(|answer| (answer.text, answer.tokens)),
             (None, None) => Err("No provider chosen".to_owned()),
         };
+        let answer =
+            answer.map(|(text, tokens)| (super::assistant_web::cited(text, &hits), tokens));
         reply.send(answer).ok();
         super::focus::wake_windows();
     };

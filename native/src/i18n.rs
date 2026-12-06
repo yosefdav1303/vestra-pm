@@ -482,6 +482,8 @@ pub fn t(source: &str) -> &str {
         "Reasoning low" => "Reasoning rendah",
         "Reasoning medium" => "Reasoning sedang",
         "Reasoning high" => "Reasoning tinggi",
+        "Answer sources" => "Sumber jawaban",
+        "Web search failed" => "Pencarian web gagal",
         "Recently opened" => "Terakhir dibuka",
         "All" => "Semua",
         "Open Focus" => "Buka Focus",
