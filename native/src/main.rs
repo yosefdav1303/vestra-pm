@@ -230,6 +230,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .center_y()
             .radius(7.0)
             .hover_fill(k.c.hover)
+            .role("button")
+            .label(t(name))
+            .focusable(true)
             .child(icon(glyph, 15.0).color(ink))
             .child(text(t(name)).font(TextStyle::new(12.5, 550.0).lh(16.0)).color(ink))
             .on_press(move |s: &mut App| {
@@ -244,7 +247,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         item
     };
     let mark = row().size(22.0, 22.0).center().radius(6.0).fill(ui::rgb("#e5e5e5")).child(text("V").font(ui::display(12.0, 800.0)).color(ui::rgb("#171717")));
-    let mut nav = col().w_full().grow(1.0).min_h(0.0).gap(1.0).child(
+    let mut nav = col().key("nav").w_full().grow(1.0).min_h(0.0).gap(1.0).scroll(rune::ScrollSpec::default()).child(
         row().px(6.0).py(5.0).gap(8.0).center_y().child(mark).child(text("Vestra").font(ui::display(13.0, 800.0)).color(k.c.text_base)),
     );
     let mut group = "";

@@ -109,7 +109,8 @@ fn sections(s: &App, k: &Kit, mut body: El, groups: Vec<(&str, Vec<&Task>)>, emp
         }
     }
     if any {
-        return body.child(table);
+        // Narrower than its columns, the table scrolls sideways instead of losing them.
+        return body.child(row().w_full().scroll_x().child(table.grow(1.0).min_w(760.0)));
     }
     if s.store.error.is_none() {
         body = body.child(ui::muted(empty, k));
@@ -179,8 +180,8 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
             .build(k, layer),
         );
     let shown = |task: &&Task| s.project_filter.is_none() || task.project_id == s.project_filter;
-    // Grouped by project, as the desktop app's default view; done tasks stay out of it.
-    let open = |task: &&Task| task.status != "done";
+    // Grouped by project, as the desktop app's default view, with done tasks in a group of their own.
+    let open = |task: &&Task| matches!(task.status.as_str(), "todo" | "in_progress" | "blocked");
     let mut groups: Vec<(&str, Vec<&Task>)> = s
         .store
         .projects
@@ -188,6 +189,7 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>, body: El) -> El {
         .map(|project| (project.name.as_str(), s.store.tasks.iter().filter(open).filter(shown).filter(|task| task.project_id == Some(project.id)).collect()))
         .collect();
     groups.insert(0, (t("No project"), s.store.tasks.iter().filter(open).filter(shown).filter(|task| task.project_id.is_none()).collect()));
+    groups.push((t("Done"), s.store.tasks.iter().filter(|task| task.status == "done").filter(shown).collect()));
     sections(s, k, body.child(top), groups, t("No tasks yet"))
 }
 
