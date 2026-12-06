@@ -193,7 +193,14 @@ fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
             let round = if item.text.contains("ellipse") { w.min(h) / 2.0 } else { 6.0 * z };
             el().size(w, h).radius(round).border(2.0, ink(&item.color))
         }
-        "component" => mockup(&parse_canvas_ui(&item.text)?, design_preset(&s.preset), z),
+        // The item's size wins over the one saved in the payload: a resize only changes the item.
+        "component" => {
+            let mut element = parse_canvas_ui(&item.text)?;
+            if item.w > 0.0 && item.h > 0.0 {
+                (element.w, element.h) = (item.w, item.h);
+            }
+            mockup(&element, design_preset(&s.preset), z)
+        }
         "stroke" => {
             let points: Vec<(f32, f32)> = serde_json::from_str::<Vec<(f32, f32)>>(&item.text).ok()?;
             let step = points.len().div_ceil(48).max(1);
