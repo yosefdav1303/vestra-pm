@@ -5664,10 +5664,21 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "vestra-core",
  "webview2-com",
  "windows",
  "wmi",
  "zip",
+]
+
+[[package]]
+name = "vestra-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
