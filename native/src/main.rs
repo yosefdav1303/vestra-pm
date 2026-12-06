@@ -82,6 +82,7 @@ pub struct App {
     pub new_task: TextEdit,
     pub query: TextEdit,
     pub project_filter: Option<i64>,
+    pub tasks: pages::TaskView,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
@@ -184,6 +185,7 @@ fn workspace(notch: bool) -> App {
         new_task: TextEdit::new(""),
         query: TextEdit::new(""),
         project_filter: None,
+        tasks: pages::TaskView::default(),
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
@@ -281,7 +283,7 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
             .w_full()
             .px(8.0)
             .pt(12.0)
-            .pb(4.0)
+            .pb(5.0)
             .center_y()
             .child(ui::eyebrow(t("Pages"), k))
             .child(spacer())
@@ -343,7 +345,8 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
 /// `lights` leaves room above the workspace name for macOS's window buttons.
 fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
     let row_for = |page: Page, name: &'static str, glyph: &'static Icon| {
-        let on = s.page == page;
+        // Scrum is a view of Tasks, so the Tasks row stays lit on it.
+        let on = s.page == page || (page == Page::Tasks && s.page == Page::Scrum);
         let ink = if on { k.c.text_base } else { k.c.text_muted };
         let mut item = row()
             .key(name)
@@ -398,7 +401,6 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(1.0)
         .scroll(rune::ScrollSpec::default())
         .child(
             row()
@@ -435,7 +437,10 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         })
         .count();
     let mut group = "";
-    for (page, name, glyph, heading) in PAGES.iter().filter(|entry| entry.3 != "System") {
+    for (page, name, glyph, heading) in PAGES
+        .iter()
+        .filter(|entry| entry.3 != "System" && entry.0 != Page::Scrum)
+    {
         if *heading != group {
             group = heading;
             nav = nav.child(
@@ -531,7 +536,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     if !matches!(
         s.page,
-        Page::Today | Page::Home | Page::Notes | Page::Canvas | Page::Assistant
+        Page::Today | Page::Tasks | Page::Home | Page::Notes | Page::Canvas | Page::Assistant
     ) {
         let mut head = row().gap(10.0).child(
             text(t(title))
@@ -548,6 +553,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             );
             head = head.child(text(count).font(k.ty.ui).color(k.c.text_muted));
         }
+        if s.page == Page::Scrum {
+            body = body.child(row().child(pages::work_tabs(s, &k)));
+        }
         body = body.child(head.center_y());
     }
     body = match s.page {
@@ -555,7 +563,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Templates => pages::templates(&k, body),
         Page::Home => pages::home(s, &k, body),
         Page::Today => body,
-        Page::Tasks => pages::tasks(s, &k, &mut layer, body),
+        Page::Tasks => body,
         Page::Scrum => pages::scrum(s, &k, &mut layer, body),
         Page::Projects => pages::projects(s, &k, &mut layer, body),
         Page::Calendar => pages::calendar(s, &k, body),
@@ -578,8 +586,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     if !group.is_empty() && group != "System" {
         crumbs = crumbs
             .child(crumb(t(group), k.c.text_muted))
-            .child(crumb("›", k.c.text_faint));
+            .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
     }
+    let title = match s.page {
+        Page::Tasks | Page::Scrum => {
+            crumbs = crumbs
+                .child(crumb("Tasks", k.c.text_muted))
+                .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
+            if s.page == Page::Tasks { "List" } else { title }
+        }
+        _ => title,
+    };
     let top = row()
         .w_full()
         .h(44.0)
@@ -669,6 +686,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(el().w((cx.chrome_insets().trailing - 16.0 + 4.0).max(0.0)));
     let body = if s.page == Page::Today {
         pages::today(s, &k)
+    } else if s.page == Page::Tasks {
+        pages::tasks(s, &k)
     } else {
         body.scroll(rune::ScrollSpec::default())
     };

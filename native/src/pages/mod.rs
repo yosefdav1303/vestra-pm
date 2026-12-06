@@ -10,6 +10,7 @@ mod mockup;
 mod notch;
 mod notes;
 mod plan;
+mod tasklist;
 mod tasks;
 mod today;
 
@@ -24,5 +25,6 @@ pub use notch::{
 };
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, notes, open_note};
 pub use plan::{calendar, focus, log_focus, settings};
-pub use tasks::{detail_dialog, tasks};
+pub use tasklist::{TaskView, tasks, work_tabs};
+pub use tasks::detail_dialog;
 pub use today::{Day, today};
