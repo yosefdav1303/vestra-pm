@@ -121,6 +121,7 @@ fn edit_block(s: &mut App, index: usize) {
     };
     s.nv.prefix = line[..marker].to_owned();
     s.nv.line = TextEdit::new(&line[marker..]);
+    s.nv.line.focused = true;
     s.nv.block = Some(index);
     s.nv.titling = false;
 }
@@ -138,6 +139,7 @@ fn typed(s: &mut App) {
         if marker > 0 && found != Kind::Table && marker <= raw.len() {
             s.nv.prefix = raw[..marker].to_owned();
             s.nv.line = TextEdit::new(&raw[marker..]);
+            s.nv.line.focused = true;
         }
     }
     all[index] = raw;
@@ -583,6 +585,7 @@ fn document(s: &App, note: &Note, k: &Kit) -> El {
             .key("note-title")
             .on_press(|s: &mut App| {
                 s.nv.titling = true;
+                s.note_title.focused = true;
                 s.nv.block = None;
             })
             .child(
@@ -938,6 +941,7 @@ pub fn notes_actions(s: &App, k: &Kit) -> El {
             super::new_note(s, "Untitled", "", "", "");
             s.nv.block = None;
             s.nv.titling = true;
+            s.note_title.focused = true;
         });
     let Some(id) = s.note.filter(|id| s.store.note(*id).is_some()) else {
         return row()
