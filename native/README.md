@@ -8,9 +8,9 @@ The Tauri app stays the only writer until this frontend reaches parity.
 
 ```sh
 cd native
-cargo run --release                          # opens the window
-cargo run -- --snap today.png                # headless still of Today
-cargo run -- --snap tasks.png tasks          # headless still of Tasks
+cargo run --release                   # opens the window
+cargo run -- --snap today.png         # headless still of Today (debug builds only)
+cargo run -- --snap tasks.png tasks   # headless still of Tasks
 ```
 
 `VESTRA_WORKSPACE_ROOT` picks the workspace folder, as in the Tauri backend. The
