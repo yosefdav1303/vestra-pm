@@ -210,6 +210,13 @@ impl Store {
         self.notes.iter().find(|note| note.id == id)
     }
 
+    pub fn comments(&self, task: i64) -> Vec<vestra_core::TaskComment> {
+        self.connection
+            .as_ref()
+            .and_then(|connection| vestra_core::list_task_comments(connection, task).ok())
+            .unwrap_or_default()
+    }
+
     pub fn task(&self, id: i64) -> Option<&Task> {
         self.tasks.iter().find(|task| task.id == id)
     }

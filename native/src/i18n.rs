@@ -536,6 +536,35 @@ pub fn t(source: &str) -> &str {
         "Font for notes" => "Font untuk catatan",
         "Default font" => "Font bawaan",
         "AI plan" => "Rencana AI",
+        "Task details" => "Detail task",
+        "Does not repeat" => "Tidak berulang",
+        "Daily" => "Harian",
+        "Weekdays" => "Hari kerja",
+        "Weekly" => "Mingguan",
+        "Monthly" => "Bulanan",
+        "No subtasks yet" => "Belum ada subtask",
+        "Subtasks" => "Subtask",
+        "Add subtask" => "Tambah subtask",
+        "Move to" => "Pindah ke",
+        "Repeat" => "Ulangi",
+        "Start date" => "Tanggal mulai",
+        "not set" => "belum ditentukan",
+        "5 hours" => "5 jam",
+        "Requirement" => "Requirement",
+        "Custom fields" => "Custom field",
+        "One per line: client: Acme" => "Satu per baris: client: Acme",
+        "Comments" => "Komentar",
+        "No comments yet. Write progress, blockers, or decisions here." => {
+            "Belum ada komentar. Tulis progres, blocker, atau keputusan di sini."
+        }
+        "Write a progress comment…" => "Tulis komentar progres…",
+        "Post" => "Kirim",
+        "Saved when this closes" => "Tersimpan saat ditutup",
+        "Subtask of" => "Subtask dari",
+        "A title is required — the previous title is kept when saving" => {
+            "Judul wajib diisi — judul sebelumnya dipakai saat menyimpan"
+        }
+        "Context, scenarios, recovery path…" => "Konteks, skenario, jalur pemulihan…",
         "Minimize" => "Kecilkan",
         "Maximize" => "Maksimalkan",
         "Close" => "Tutup",

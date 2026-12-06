@@ -64,7 +64,7 @@ const PAGES: [(Page, &str, &Icon, &str); 16] = [
     (Page::Settings, "Settings", &ui::SETTINGS, "System"),
 ];
 
-/// The task being edited in the dialog. Nothing is written until Save.
+/// The task being edited in the dialog. Its fields are written when the dialog closes.
 pub struct Detail {
     pub id: i64,
     pub priority: String,
@@ -100,6 +100,7 @@ pub struct App {
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
+    pub edits: pages::TaskEdits,
     pub sprint: Option<i64>,
     pub new_sprint: TextEdit,
     pub new_project: TextEdit,
@@ -132,6 +133,7 @@ impl App {
         };
         self.detail_title = TextEdit::new(task.title.clone());
         self.detail_description = TextEdit::new(task.description.clone());
+        self.edits = pages::task_edits(self, task);
         self.detail = Some(Detail {
             id,
             priority: task.priority.clone(),
@@ -221,6 +223,7 @@ fn workspace(notch: bool) -> App {
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
+        edits: pages::TaskEdits::default(),
         sprint: None,
         new_sprint: TextEdit::new(""),
         new_project: TextEdit::new(""),
