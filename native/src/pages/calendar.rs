@@ -52,6 +52,7 @@ pub struct CalendarView {
     pub reminder: bool,
     pub text: rune::TextEdit,
     pub time: rune::TextEdit,
+    pub hand: super::calendar_drag::Hand,
 }
 
 impl Default for CalendarView {
@@ -64,6 +65,7 @@ impl Default for CalendarView {
             reminder: false,
             text: rune::TextEdit::new(""),
             time: rune::TextEdit::new("09:00"),
+            hand: Default::default(),
         }
     }
 }
@@ -87,7 +89,7 @@ impl Entry<'_> {
     }
 }
 
-fn face(size: f32, weight: f32) -> TextStyle {
+pub(super) fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
 }
 
@@ -383,6 +385,13 @@ fn event(entry: &Entry, day: NaiveDate, k: &Kit) -> El {
                 s.cal.selected = day;
                 s.edit_task(id);
             });
+        if !entry.projected {
+            item = item.on_drag(
+                move |s: &mut App, drag: &mut rune::Drag, tx: &mut rune::Tx| {
+                    super::calendar_drag::drag_task(s, id, drag, tx)
+                },
+            );
+        }
     }
     item
 }
@@ -422,8 +431,13 @@ fn cell(
         .focusable(true)
         .press_on_return()
         .on_press(move |s: &mut App| s.cal.selected = day)
+        .on_layout(move |s: &mut App, rect| {
+            s.cal.hand.days.insert(day, rect);
+        })
         .child(row().pb(1.0).child(number));
-    if day == s.cal.selected {
+    if super::calendar_drag::target(s) == Some(day) {
+        item = item.fill(c.text_base.alpha(0.10));
+    } else if day == s.cal.selected {
         item = item.fill(c.text_base.alpha(0.05));
     } else if index % 7 > 4 {
         item = item.fill(c.text_base.alpha(0.015));
@@ -911,6 +925,11 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                     let due = ui::noon(s.cal.selected);
                     set_due(s, id, due);
                 })
+                .on_drag(
+                    move |s: &mut App, drag: &mut rune::Drag, tx: &mut rune::Tx| {
+                        super::calendar_drag::drag_task(s, id, drag, tx)
+                    },
+                )
                 .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
                 .child(
                     text(task.title.clone())
@@ -988,6 +1007,8 @@ pub fn calendar(s: &App, k: &Kit) -> El {
         .key("page")
         .w_full()
         .h_full()
+        .on_layout(|s: &mut App, rect| s.cal.hand.page = rect)
         .child(main)
         .child(side(s, &map, k))
+        .children(super::calendar_drag::ghost(s, k))
 }

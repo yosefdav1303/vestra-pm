@@ -5,6 +5,9 @@ mod archive;
 mod assistant;
 mod assistant_view;
 mod calendar;
+mod calendar_drag;
+#[cfg(test)]
+mod calendar_drag_tests;
 mod canvas;
 mod files;
 mod focus;
