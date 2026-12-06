@@ -14,7 +14,7 @@ use rune::{
     AppSpec, Color, Cx, El, Icon, TextEdit, TextStyle, Tx, WindowSpec, col, el, icon, row, spacer,
     text,
 };
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, PaletteSeed, Select, SelectOption};
+use rune_kit::{Kit, PaletteSeed, Select, SelectOption};
 
 use i18n::t;
 use store::Store;
@@ -419,6 +419,21 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 .child(spacer())
                 .child(icon(&ui::PANEL, 15.0).color(k.c.text_faint)),
         );
+    // Open tasks due today or earlier, as the React sidebar counts them.
+    let today = ui::today();
+    let due = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| {
+            !matches!(task.status.as_str(), "done" | "cancelled")
+                && task.deleted_at.is_none()
+                && task
+                    .due_date
+                    .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+                    .is_some_and(|at| at.with_timezone(&chrono::Local).date_naive() <= today)
+        })
+        .count();
     let mut group = "";
     for (page, name, glyph, heading) in PAGES.iter().filter(|entry| entry.3 != "System") {
         if *heading != group {
@@ -434,6 +449,13 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         let mut item = row_for(*page, name, glyph);
         if *page == Page::Search {
             item = item.child(spacer()).child(kbd.clone());
+        }
+        if *page == Page::Today && due > 0 {
+            item = item.child(spacer()).child(
+                text(due.to_string())
+                    .font(TextStyle::new(10.5, 600.0))
+                    .color(k.c.text_faint),
+            );
         }
         nav = nav.child(item);
         if *page == Page::Assistant {

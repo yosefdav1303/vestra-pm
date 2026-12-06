@@ -360,6 +360,11 @@ icon!(
     r#"<path d="M18 6 6 18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m6 6 12 12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    CALENDAR_PLAIN,
+    "vestra-calendar",
+    r#"<path d="M8 2v3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M16 2v3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     MARK,
     "vestra-mark",
     r#"<path d="M3.5 4.5H9.3L12.9 14.2L17.6 2.5H20.5L13.4 19.5H9.6Z" fill="currentColor"/>"#

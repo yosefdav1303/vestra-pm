@@ -13,6 +13,7 @@ use crate::{App, Page};
 const ROW: f32 = 66.0;
 const ROWS: i64 = 10;
 const RED: &str = "#f2716b";
+const BLUE: &str = "#6bbfe8";
 const AMBER: &str = "#edbe5a";
 const OK: &str = "#4fcf8c";
 
@@ -146,21 +147,28 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
     let id = task.id;
     let focusing = s.timer.running.is_some() && s.timer.task == Some(id);
     let mut line = row()
-        .w_full()
         .min_h(42.0)
         .gap(10.0)
-        .px(10.0)
+        .px(8.0)
+        .py(4.0)
+        .mx(-8.0)
         .center_y()
         .radius(12.0)
-        .fill(k.c.layer_01)
+        .hover_group()
+        .fill(if focusing {
+            ui::rgb(AMBER).alpha(0.15)
+        } else {
+            k.c.layer_01.alpha(0.55)
+        })
         .border(
             1.0,
             if focusing {
-                ui::rgb(AMBER).alpha(0.45)
+                ui::rgb(AMBER).alpha(0.38)
             } else {
-                k.c.border_muted
+                Color::TRANSPARENT
             },
         )
+        .hover_border(k.c.border_muted)
         .child(check(task, k))
         .child(
             el().grow(1.0)
@@ -191,6 +199,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
                     s.page = Page::Focus;
                 }
             })
+            .group_opacity(0.0, 1.0)
             .key(format!("today-focus-{id}")),
         )
     };
@@ -199,14 +208,30 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
             .due_date
             .and_then(day_of)
             .map_or(0, |day| (ui::today() - day).num_days());
-        line.child(chip(format!("{days}{}", t("d late")), ui::rgb(RED)))
-    } else {
-        let ink = match task.priority.as_str() {
-            "urgent" => k.c.danger.fg,
-            "high" => k.c.warning.fg,
-            _ => k.c.info.fg,
+        let unit = if crate::i18n::is_indonesian() {
+            "hari"
+        } else if days == 1 {
+            "day"
+        } else {
+            "days"
         };
-        line.child(chip(ui::priority_label(&task.priority).to_owned(), ink))
+        line.child(chip(format!("{days} {unit}"), ui::rgb(RED)))
+    } else {
+        // The React chip prints the stored priority as is.
+        let words = task.priority.clone();
+        match task.priority.as_str() {
+            "urgent" => line.child(chip(words, ui::rgb(RED))),
+            "high" => line.child(chip(words, ui::rgb(AMBER))),
+            "medium" => line.child(chip(words, ui::rgb(BLUE))),
+            _ => line.child(
+                el().h(19.0)
+                    .px(7.0)
+                    .center()
+                    .radius(9.5)
+                    .fill(k.c.layer_02)
+                    .child(text(words).font(face(10.5, 650.0)).color(k.c.text_muted)),
+            ),
+        }
     };
     if !task.estimate.is_empty() {
         line = line.child(
@@ -215,14 +240,33 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
                 .color(k.c.text_muted),
         );
     }
-    let (words, days) = if late { ("Reschedule", 0) } else { ("Tomorrow", 1) };
-    line.child(
-        button(t(words).to_owned(), k)
+    let small = |words: &'static str| {
+        row()
             .h(24.0)
             .px(8.0)
-            .on_press(move |s: &mut App| move_to(s, id, days))
-            .key(format!("today-move-{id}")),
-    )
+            .gap(6.0)
+            .center()
+            .radius(7.0)
+            .border(1.0, k.c.text_base.alpha(0.16))
+            .hover_fill(k.c.hover)
+            .role("button")
+            .label(t(words))
+            .focusable(true)
+            .press_on_return()
+    };
+    let words = |words: &'static str| text(t(words)).font(face(11.5, 650.0)).color(k.c.text_base);
+    let mover = if late {
+        small("Reschedule")
+            .child(icon(&ui::CALENDAR_PLAIN, 15.0).color(k.c.text_base))
+            .child(words("Reschedule"))
+            .on_press(move |s: &mut App| move_to(s, id, 0))
+    } else {
+        small("Tomorrow")
+            .child(words("Tomorrow"))
+            .group_opacity(0.0, 1.0)
+            .on_press(move |s: &mut App| move_to(s, id, 1))
+    };
+    line.child(mover.key(format!("today-move-{id}")))
     .key(format!("today-task-{id}"))
 }
 
@@ -301,7 +345,7 @@ fn main_column(s: &App, k: &Kit) -> El {
         .gap(6.0)
         .child(head.center_y());
     if !overdue.is_empty() {
-        body = body.child(el().pt(6.0).child(eyebrow(t("Overdue"), ui::rgb(RED))));
+        body = body.child(el().pt(6.0).child(eyebrow(t("Overdue"), k.c.text_faint)));
         for task in overdue.iter() {
             body = body.child(card(s, task, true, k));
         }
@@ -486,24 +530,25 @@ fn schedule(s: &App, k: &Kit) -> El {
     }
     let block = |title: String, sub: String, at: f32, seconds: i64, ink: Color, key: String| {
         let height = (seconds as f32 / 3600.0 * ROW - 4.0).max(30.0);
-        let mut inner = col().child(
-            text(title)
-                .font(face(12.0, 700.0))
-                .color(k.c.text_base)
-                .truncate(),
-        );
-        if height >= 44.0 {
-            inner = inner.child(note(sub, k).truncate());
-        }
+        let name = text(title)
+            .font(face(12.0, 700.0))
+            .color(k.c.text_base)
+            .truncate();
+        // A block too short for two lines puts its time beside the title.
+        let inner = if height >= 44.0 {
+            col().py(6.0).child(name).child(note(sub, k).truncate())
+        } else {
+            row().gap(8.0).center_y().child(name).child(note(sub, k).truncate())
+        };
         row()
             .absolute(48.0, top(at) + 2.0)
-            .w(330.0)
+            .w(346.0)
             .h(height)
             .radius(8.0)
             .clip_corners([8.0; 4])
             .fill(ink.alpha(0.14))
             .child(el().w(3.0).h_full().fill(ink))
-            .child(inner.grow(1.0).min_w(0.0).px(10.0).py(6.0))
+            .child(inner.grow(1.0).min_w(0.0).px(10.0))
             .key(key)
     };
     let mut sched = el().w_full().child(grid);
