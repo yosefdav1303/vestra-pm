@@ -16,6 +16,9 @@ mod files;
 mod files_actions;
 mod focus;
 mod home;
+mod home_widgets;
+#[cfg(test)]
+mod home_widgets_tests;
 mod island;
 mod library;
 mod mockup;
