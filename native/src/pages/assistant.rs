@@ -12,19 +12,12 @@ use super::show_canvas;
 use crate::i18n::t;
 use crate::{App, Page};
 
-/// The keyring service the Tauri app stores provider keys under.
-const SERVICE: &str = "Vestra AI";
-pub(super) const PROVIDERS: [(&str, &str, &str); 3] = [
-    ("chatgpt", "ChatGPT", "gpt-4o-mini"),
-    ("claude", "Claude", "claude-sonnet-4-5"),
-    ("antigravity", "Gemini", "gemini-2.5-flash"),
-];
 const CHAT_PROMPT: &str = "You are the assistant inside Vestra, a local-first notes and tasks app. Answer briefly, in Markdown, in the user's language.";
 
 pub struct Chat {
+    /// The provider card the Assistant uses; empty leaves it to Other provider.
     pub provider: String,
     pub prompt: TextEdit,
-    pub key: TextEdit,
     pub error: Option<String>,
     /// The open conversation: who spoke (true for the user) and what was said.
     pub thread: Vec<(bool, String)>,
@@ -43,9 +36,8 @@ pub struct Chat {
 impl Default for Chat {
     fn default() -> Self {
         Chat {
-            provider: "chatgpt".into(),
+            provider: String::new(),
             prompt: TextEdit::new(""),
-            key: TextEdit::new(""),
             error: None,
             thread: Vec::new(),
             chats: Vec::new(),
@@ -207,100 +199,13 @@ impl Chat {
     }
 }
 
-fn stored_key(provider: &str) -> Result<Option<String>, String> {
-    match keyring::Entry::new(SERVICE, provider).and_then(|entry| entry.get_password()) {
-        Ok(key) => Ok(Some(key)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// The request body and where it goes, per provider (the shapes `src-tauri/src/ai.rs` sends).
-fn request(provider: &str, model: &str, system: &str, prompt: &str) -> (String, serde_json::Value) {
-    match provider {
-        "claude" => (
-            "https://api.anthropic.com/v1/messages".into(),
-            serde_json::json!({ "model": model, "max_tokens": 4096, "system": system, "messages": [{ "role": "user", "content": prompt }] }),
-        ),
-        "antigravity" => (
-            format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            ),
-            serde_json::json!({ "systemInstruction": { "parts": [{ "text": system }] }, "contents": [{ "role": "user", "parts": [{ "text": prompt }] }] }),
-        ),
-        _ => (
-            "https://api.openai.com/v1/chat/completions".into(),
-            serde_json::json!({ "model": model, "messages": [{ "role": "system", "content": system }, { "role": "user", "content": prompt }] }),
-        ),
-    }
-}
-
-fn answer_text(provider: &str, data: &serde_json::Value) -> String {
-    let parts = match provider {
-        "claude" => data["content"].as_array(),
-        "antigravity" => data["candidates"][0]["content"]["parts"].as_array(),
-        _ => {
-            return data["choices"][0]["message"]["content"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-        }
-    };
-    parts
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default()
-}
-
-fn send(
-    provider: &str,
-    key: &str,
-    model: &str,
-    system: &str,
-    prompt: &str,
-) -> Result<String, String> {
-    let (url, body) = request(provider, model, system, prompt);
-    let call = ureq::post(&url).timeout(std::time::Duration::from_secs(120));
-    let call = match provider {
-        "claude" => call
-            .set("x-api-key", key)
-            .set("anthropic-version", "2023-06-01"),
-        "antigravity" => call.set("x-goog-api-key", key),
-        _ => call.set("authorization", &format!("Bearer {key}")),
-    };
-    let data: serde_json::Value = match call.send_json(body) {
-        Ok(response) => response.into_json().map_err(|error| error.to_string())?,
-        Err(ureq::Error::Status(code, response)) => {
-            let data: serde_json::Value = response.into_json().unwrap_or_default();
-            let message = data["error"]["message"].as_str().or(data["error"].as_str());
-            return Err(
-                message.map_or_else(|| format!("Provider returned HTTP {code}"), str::to_owned)
-            );
-        }
-        Err(error) => return Err(error.to_string()),
-    };
-    Some(answer_text(provider, &data))
-        .filter(|text| !text.is_empty())
-        .ok_or_else(|| "Provider returned no text.".to_owned())
-}
-
-pub(super) fn has_key(s: &App) -> bool {
-    matches!(stored_key(&s.chat.provider), Ok(Some(_)))
-}
-
 pub(super) fn ask(s: &mut App, design: bool) {
     let prompt = s.chat.prompt.text.trim().to_owned();
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
-    let provider = s.chat.provider.clone();
-    let key = match stored_key(&provider) {
-        Ok(Some(key)) => key,
+    let route = match super::ai::route(s) {
+        Ok(Some(route)) => route,
         Ok(None) if design => {
             return s.chat.error = Some(t("No API key saved for this provider yet").into());
         }
@@ -311,14 +216,10 @@ pub(super) fn ask(s: &mut App, design: bool) {
             (s.chat.prompt, s.chat.error) = (TextEdit::new(""), None);
             return save_chats(s);
         }
-        Err(error) => return s.chat.error = Some(error),
+        Err(error) => return s.chat.error = Some(t(&error).to_owned()),
     };
     s.chat.thread.push((true, prompt.clone()));
     s.chat.prompt = TextEdit::new("");
-    let model = PROVIDERS
-        .iter()
-        .find(|(id, _, _)| *id == provider)
-        .map_or("gpt-4o-mini", |(_, _, model)| *model);
     let system = if design {
         design_prompt(design_preset(&s.preset))
     } else {
@@ -326,9 +227,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     };
     let (reply, inbox) = channel();
     let work = move || {
-        reply
-            .send(send(&provider, &key, model, &system, &prompt))
-            .ok();
+        reply.send(super::ai::send(&route, &system, &prompt)).ok();
     };
     if let Err(error) = std::thread::Builder::new()
         .name("assistant".into())
@@ -400,59 +299,4 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     }
     save_chats(s);
     true
-}
-
-pub(super) fn save_key(s: &mut App, _: &mut Tx) {
-    let key = s.chat.key.text.trim().to_owned();
-    if key.is_empty() {
-        return;
-    }
-    match keyring::Entry::new(SERVICE, &s.chat.provider).and_then(|entry| entry.set_password(&key))
-    {
-        Ok(()) => (s.chat.key, s.chat.error) = (TextEdit::new(""), None),
-        Err(error) => s.chat.error = Some(error.to_string()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_provider_gets_its_own_request_and_answer_shape() {
-        let (url, body) = request("claude", "m", "sys", "hi");
-        assert!(
-            url.contains("anthropic")
-                && body["system"] == "sys"
-                && body["messages"][0]["content"] == "hi"
-        );
-        let (url, body) = request("antigravity", "m", "sys", "hi");
-        assert!(
-            url.ends_with("/models/m:generateContent")
-                && body["contents"][0]["parts"][0]["text"] == "hi"
-        );
-        let (url, body) = request("chatgpt", "m", "sys", "hi");
-        assert!(url.contains("openai") && body["messages"][1]["content"] == "hi");
-        assert_eq!(
-            answer_text(
-                "claude",
-                &serde_json::json!({ "content": [{ "text": "a" }, { "text": "b" }] })
-            ),
-            "a\nb"
-        );
-        assert_eq!(
-            answer_text(
-                "antigravity",
-                &serde_json::json!({ "candidates": [{ "content": { "parts": [{ "text": "g" }] } }] })
-            ),
-            "g"
-        );
-        assert_eq!(
-            answer_text(
-                "chatgpt",
-                &serde_json::json!({ "choices": [{ "message": { "content": "o" } }] })
-            ),
-            "o"
-        );
-    }
 }

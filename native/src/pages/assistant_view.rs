@@ -5,7 +5,7 @@ use rune_kit::{Kit, Markdown, SelectOption, TextArea, TextInput};
 use vestra_core::DESIGN_PRESETS;
 
 use super::PRESET_SETTING;
-use super::assistant::{ask, has_key, save_chats};
+use super::assistant::{ask, save_chats};
 use super::parts::{Look, btn, face, square_chip};
 use crate::i18n::t;
 use crate::{App, Page, select, ui};
@@ -368,11 +368,6 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .iter()
         .map(|preset| SelectOption::new(preset.id, preset.name))
         .collect();
-    let keyed = has_key(s);
-    let provider = super::assistant::PROVIDERS
-        .iter()
-        .find(|(id, _, _)| *id == s.chat.provider)
-        .map_or("", |(_, name, _)| *name);
     let tools = row()
         .w_full()
         .gap(8.0)
@@ -399,11 +394,13 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         .child(spacer())
         .child(
-            text(if keyed {
-                provider.to_owned()
-            } else {
-                t("Local mode").to_owned()
-            })
+            text(
+                s.set
+                    .ai
+                    .using
+                    .clone()
+                    .unwrap_or_else(|| t("Local mode").to_owned()),
+            )
             .font(face(11.5, 400.0))
             .color(c.text_faint),
         )
@@ -470,7 +467,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(card)
         .child(
             col().w_full().pt(8.0).items_center().child(
-                text(if keyed {
+                text(if s.set.ai.using.is_some() {
                     t("Answers cite the local notes and tasks they used.")
                 } else {
                     t("Without a provider, answers come from local search.")

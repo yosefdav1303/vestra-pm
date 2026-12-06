@@ -239,6 +239,7 @@ fn workspace(notch: bool) -> App {
     pages::show_canvas(&mut app, newest);
     pages::load_settings(&mut app);
     pages::load_chats(&mut app);
+    pages::load_ai(&mut app);
     app
 }
 

@@ -1,0 +1,266 @@
+//! Where an Assistant question goes: the provider, its address, its model and its key.
+
+use crate::App;
+
+/// The keyring service the Tauri app stores provider keys under.
+const SERVICE: &str = "Vestra AI";
+/// The keyring account of Settings → Other provider.
+pub const CUSTOM_KEY: &str = "custom-provider";
+pub const CHOICE: &str = "ai.choice";
+
+/// A provider with a card of its own in Settings.
+pub struct Maker {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub key_label: &'static str,
+    pub key_url: &'static str,
+    pub model: &'static str,
+}
+
+pub const MAKERS: [Maker; 3] = [
+    Maker {
+        id: "chatgpt",
+        name: "ChatGPT",
+        kind: "openai",
+        key_label: "OpenAI API key",
+        key_url: "https://platform.openai.com/api-keys",
+        model: "gpt-4o-mini",
+    },
+    Maker {
+        id: "claude",
+        name: "Claude",
+        kind: "anthropic",
+        key_label: "Anthropic API key",
+        key_url: "https://console.anthropic.com/settings/keys",
+        model: "claude-sonnet-4-5",
+    },
+    Maker {
+        id: "antigravity",
+        name: "Antigravity",
+        kind: "google",
+        key_label: "Gemini API key",
+        key_url: "https://aistudio.google.com/apikey",
+        model: "gemini-2.5-flash",
+    },
+];
+
+/// Kinds of Other provider: id, name, model and address it starts with.
+pub const KINDS: [(&str, &str, &str, &str); 4] = [
+    (
+        "openai",
+        "OpenAI",
+        "gpt-4o-mini",
+        "https://api.openai.com/v1",
+    ),
+    (
+        "anthropic",
+        "Anthropic",
+        "claude-sonnet-4-5",
+        "https://api.anthropic.com/v1",
+    ),
+    (
+        "google",
+        "Google",
+        "gemini-2.0-flash",
+        "https://generativelanguage.googleapis.com/v1beta",
+    ),
+    ("ollama", "Ollama", "llama3.1", "http://localhost:11434"),
+];
+
+pub fn kind_base(kind: &str) -> &'static str {
+    KINDS
+        .iter()
+        .find(|(id, ..)| *id == kind)
+        .map_or(KINDS[0].3, |(.., url)| *url)
+}
+
+pub fn model_setting(maker: &str) -> String {
+    format!("ai.model.{maker}")
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Route {
+    pub name: String,
+    pub kind: String,
+    pub base: String,
+    pub model: String,
+    pub key: Option<String>,
+}
+
+fn entry(account: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(SERVICE, account).map_err(|error| error.to_string())
+}
+
+pub fn key(account: &str) -> Result<Option<String>, String> {
+    match entry(account)?.get_password() {
+        Ok(key) => Ok(Some(key)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+pub fn save_key(account: &str, key: &str) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("API key is empty".to_owned());
+    }
+    entry(account)?
+        .set_password(key)
+        .map_err(|error| error.to_string())
+}
+
+pub fn delete_key(account: &str) -> Result<(), String> {
+    match entry(account)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// A key leaves this computer only over HTTPS; plain HTTP is for a provider on this computer.
+pub fn safe(base: &str, keyed: bool) -> Result<(), String> {
+    let base = base.trim();
+    let rest = if let Some(rest) = base.strip_prefix("https://") {
+        return if rest.is_empty() {
+            Err("Provider URL is not valid".to_owned())
+        } else {
+            Ok(())
+        };
+    } else if let Some(rest) = base.strip_prefix("http://") {
+        rest
+    } else {
+        return Err("Provider URL must use HTTP or HTTPS".to_owned());
+    };
+    let host = rest.split('/').next().unwrap_or_default();
+    let host = if let Some(inner) = host.strip_prefix('[') {
+        inner.split(']').next().unwrap_or_default()
+    } else {
+        host.rsplit_once(':').map_or(host, |(name, _)| name)
+    };
+    if host.is_empty() {
+        return Err("Provider URL is not valid".to_owned());
+    }
+    if keyed && !matches!(host, "localhost" | "127.0.0.1" | "::1") {
+        return Err("API keys require HTTPS or a loopback provider URL".to_owned());
+    }
+    Ok(())
+}
+
+/// The provider the Assistant uses now: the chosen card, else Other provider; `None` is local mode.
+pub fn route(s: &App) -> Result<Option<Route>, String> {
+    let choice = s.chat.provider.as_str();
+    if let Some(maker) = MAKERS.iter().find(|maker| maker.id == choice) {
+        let Some(key) = key(maker.id)? else {
+            return Ok(None);
+        };
+        let model = s
+            .store
+            .setting(&model_setting(maker.id))
+            .filter(|model| !model.trim().is_empty())
+            .unwrap_or_else(|| maker.model.to_owned());
+        return Ok(Some(Route {
+            name: maker.name.to_owned(),
+            kind: maker.kind.to_owned(),
+            base: kind_base(maker.kind).to_owned(),
+            model,
+            key: Some(key),
+        }));
+    }
+    if !choice.is_empty() {
+        return Ok(None);
+    }
+    let Some(kind) = s.store.setting("provider.kind") else {
+        return Ok(None);
+    };
+    let key = key(CUSTOM_KEY)?;
+    if key.is_none() && kind != "ollama" {
+        return Ok(None);
+    }
+    let base = s.store.setting("provider.url").unwrap_or_default();
+    safe(&base, key.is_some())?;
+    Ok(Some(Route {
+        name: s.store.setting("provider.name").unwrap_or_default(),
+        kind,
+        base,
+        model: s.store.setting("provider.model").unwrap_or_default(),
+        key,
+    }))
+}
+
+/// The request body and where it goes, per kind (the shapes `src-tauri/src/ai.rs` sends).
+pub fn request(route: &Route, system: &str, prompt: &str) -> (String, serde_json::Value) {
+    let base = route.base.trim().trim_end_matches('/');
+    let model = route.model.as_str();
+    match route.kind.as_str() {
+        "anthropic" => (
+            format!("{base}/messages"),
+            serde_json::json!({ "model": model, "max_tokens": 4096, "system": system, "messages": [{ "role": "user", "content": prompt }] }),
+        ),
+        "google" => (
+            format!("{base}/models/{model}:generateContent"),
+            serde_json::json!({ "systemInstruction": { "parts": [{ "text": system }] }, "contents": [{ "role": "user", "parts": [{ "text": prompt }] }] }),
+        ),
+        kind => (
+            if kind == "ollama" {
+                format!("{base}/v1/chat/completions")
+            } else {
+                format!("{base}/chat/completions")
+            },
+            serde_json::json!({ "model": model, "messages": [{ "role": "system", "content": system }, { "role": "user", "content": prompt }] }),
+        ),
+    }
+}
+
+pub fn answer_text(kind: &str, data: &serde_json::Value) -> String {
+    let parts = match kind {
+        "anthropic" => data["content"].as_array(),
+        "google" => data["candidates"][0]["content"]["parts"].as_array(),
+        _ => {
+            return data["choices"][0]["message"]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+        }
+    };
+    parts
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+pub fn send(route: &Route, system: &str, prompt: &str) -> Result<String, String> {
+    let (url, body) = request(route, system, prompt);
+    let mut call = ureq::post(&url).timeout(std::time::Duration::from_secs(120));
+    if let Some(key) = &route.key {
+        call = match route.kind.as_str() {
+            "anthropic" => call
+                .set("x-api-key", key)
+                .set("anthropic-version", "2023-06-01"),
+            "google" => call.set("x-goog-api-key", key),
+            _ => call.set("authorization", &format!("Bearer {key}")),
+        };
+    }
+    let data: serde_json::Value = match call.send_json(body) {
+        Ok(response) => response.into_json().map_err(|error| error.to_string())?,
+        Err(ureq::Error::Status(code, response)) => {
+            let data: serde_json::Value = response.into_json().unwrap_or_default();
+            let message = data["error"]["message"].as_str().or(data["error"].as_str());
+            return Err(
+                message.map_or_else(|| format!("Provider returned HTTP {code}"), str::to_owned)
+            );
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    Some(answer_text(&route.kind, &data))
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| "Provider returned no text.".to_owned())
+}
+
+#[cfg(test)]
+#[path = "ai_tests.rs"]
+mod tests;

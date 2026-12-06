@@ -1,5 +1,6 @@
 //! One function per page. Each takes the page column and returns it filled.
 
+mod ai;
 mod archive;
 mod assistant;
 mod assistant_view;
@@ -20,6 +21,7 @@ mod parts;
 mod projects;
 mod scrum;
 mod settings;
+mod settings_ai;
 mod settings_backup;
 mod settings_system;
 mod tasklist;
@@ -43,6 +45,7 @@ pub use palette::{PaletteView, open_palette, palette};
 pub use projects::{ProjectsView, projects};
 pub use scrum::{ScrumView, scrum, scrum_crumbs};
 pub use settings::{SettingsView, load_settings, section_name, settings};
+pub use settings_ai::load_ai;
 pub use settings_backup::tick_backup;
 pub use settings_system::tick_update;
 pub use tasklist::{TaskView, tasks, work_tabs};

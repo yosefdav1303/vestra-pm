@@ -4,7 +4,7 @@ use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, TextInput};
 
-use super::parts::{Look, btn, face};
+use super::parts::face;
 use crate::App;
 use crate::i18n::{self, t};
 use crate::ui;
@@ -30,6 +30,7 @@ pub struct SettingsView {
     /// The updates setting asked for a check when the app started, and it was made.
     pub auto_checked: bool,
     pub safety: super::settings_backup::Safety,
+    pub ai: super::settings_ai::Form,
 }
 
 const NAV: [(&str, &[(&str, &Icon)]); 3] = [
@@ -585,64 +586,6 @@ pub(super) fn schema(s: &App) -> String {
     format!("v{}", vestra_core::SCHEMA_VERSION)
 }
 
-fn provider(s: &App, k: &Kit) -> El {
-    let picker = super::assistant::PROVIDERS.iter().fold(
-        row().gap(5.0).center_y(),
-        |line, (id, name, _)| {
-            let id = *id;
-            line.child(
-                chip(name, s.chat.provider == id, k)
-                    .key(format!("set-provider-{id}"))
-                    .on_press(move |s: &mut App| s.chat.provider = id.to_owned()),
-            )
-        },
-    );
-    let model = super::assistant::PROVIDERS
-        .iter()
-        .find(|(id, _, _)| *id == s.chat.provider)
-        .map_or("", |(_, _, model)| *model);
-    let mut page = col()
-        .w_full()
-        .child(head(
-            t("AI provider"),
-            t("The Assistant answers through the provider you pick here."),
-            k,
-        ))
-        .child(line("Provider", "", Some(picker), k))
-        .child(line("Model", "", Some(chip(model, false, k)), k))
-        .child(line(
-            "API key",
-            t("Saved in this computer's credential store."),
-            Some(
-                field(&s.chat.key, t("Saved securely"), 260.0, k)
-                    .secure()
-                    .on_edit(|s: &mut App| &mut s.chat.key)
-                    .on_submit(super::assistant::save_key)
-                    .build(k)
-                    .key("set-provider-key"),
-            ),
-            k,
-        ))
-        .child(
-            row().pt(14.0).child(
-                btn(None, t("Save provider"), Look::Primary, false, k)
-                    .key("set-provider-save")
-                    .on_press_tx(super::assistant::save_key),
-            ),
-        );
-    if let Some(error) = &s.chat.error {
-        page = page.child(
-            el().pt(10.0).child(
-                text(error.clone())
-                    .font(face(12.0, 500.0))
-                    .color(k.c.danger.fg)
-                    .wrap(),
-            ),
-        );
-    }
-    page
-}
-
 fn about(k: &Kit) -> El {
     col()
         .w_full()
@@ -844,7 +787,7 @@ pub fn settings(s: &App, k: &Kit) -> El {
         2 => shortcuts(k),
         3 => super::settings_system::workspace(s, k),
         4 => super::settings_backup::backup(s, k),
-        5 => provider(s, k),
+        5 => super::settings_ai::provider(s, k),
         6 => super::settings_system::updates(s, k),
         _ => about(k),
     };

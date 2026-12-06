@@ -26,6 +26,40 @@ pub fn t(source: &str) -> &str {
     }
     match source {
         "Overdue" => "Terlambat",
+        "Use" => "Pakai",
+        " (optional)" => " (tidak wajib)",
+        "AI provider" => "Penyedia AI",
+        "API key is empty" => "API key kosong",
+        "API key removed" => "API key dihapus",
+        "API key saved" => "API key tersimpan",
+        "API keys require HTTPS or a loopback provider URL" => {
+            "API key butuh HTTPS atau URL provider di komputer ini"
+        }
+        "Assistant no longer uses these providers" => "Assistant tidak lagi memakai provider ini",
+        "Assistant now uses this provider" => "Assistant sekarang memakai provider ini",
+        "For Ollama or a custom URL. This API key is stored in this computer's credential store." => {
+            "Untuk Ollama atau URL sendiri. API key ini disimpan di penyimpanan kredensial komputer ini."
+        }
+        "Get a key" => "Ambil key",
+        "Only used by Assistant. Each API key is stored in this computer's credential store." => {
+            "Hanya dipakai Assistant. Tiap API key disimpan di penyimpanan kredensial komputer ini."
+        }
+        "Other provider" => "Penyedia lain",
+        "Paste the key here" => "Tempel key di sini",
+        "Pay per use. Stored in this computer's credential store." => {
+            "Bayar per pemakaian. Disimpan di penyimpanan kredensial komputer ini."
+        }
+        "Provider URL is not valid" => "URL provider tidak valid",
+        "Provider URL must use HTTP or HTTPS" => "URL provider harus memakai HTTP atau HTTPS",
+        "Provider saved" => "Provider disimpan",
+        "Remove key" => "Hapus key",
+        "Save provider" => "Simpan provider",
+        "Saved in this computer's credential store." => {
+            "Tersimpan di penyimpanan kredensial komputer ini."
+        }
+        "Saved securely" => "Tersimpan aman",
+        "Stop using these in Assistant" => "Berhenti memakai ini di Assistant",
+        "Used by Assistant" => "Dipakai Assistant",
         "Automatic restore points run in the background. Portable exports include the database and workspace files." => {
             "Titik pemulihan otomatis berjalan di latar belakang. Ekspor portabel berisi database dan file workspace."
         }
