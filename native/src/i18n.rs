@@ -536,6 +536,8 @@ pub fn t(source: &str) -> &str {
         "Font for notes" => "Font untuk catatan",
         "Default font" => "Font bawaan",
         "AI plan" => "Rencana AI",
+        "Expand sidebar" => "Perluas sidebar",
+        "Collapse sidebar" => "Ciutkan sidebar",
         "No saved views yet" => "Belum ada tampilan tersimpan",
         "Name this saved view" => "Beri nama tampilan ini",
         "Quick add" => "Quick add",

@@ -80,6 +80,8 @@ pub struct App {
     pub store: Store,
     /// Key of the select that is open, if any.
     pub open: Option<String>,
+    /// The sidebar folded to a rail of icons.
+    pub slim: bool,
     pub new_task: TextEdit,
     pub query: TextEdit,
     pub project_filter: Option<i64>,
@@ -201,6 +203,7 @@ fn workspace(notch: bool) -> App {
         query: TextEdit::new(""),
         project_filter: None,
         tasks: pages::TaskView::default(),
+        slim: false,
         scrum: pages::ScrumView::default(),
         projects: pages::ProjectsView::default(),
         cal: pages::CalendarView::default(),
@@ -395,28 +398,32 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .press_on_return()
             .label(t(name))
             .focusable(true)
-            .child(icon(glyph, 15.0).color(ink))
-            .child(
+            .child(icon(glyph, 15.0).color(ink));
+        item = if s.slim {
+            item.px(0.0).center()
+        } else {
+            item.child(
                 text(t(name))
                     .font(TextStyle::new(12.5, 550.0).lh(16.0))
                     .color(ink),
             )
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                if page == Page::Search {
-                    return pages::open_palette(s, tx);
-                }
-                s.palette.open = false;
-                pages::flush_note(s);
-                if page == Page::Notes {
-                    (s.note, s.nv.block) = (None, None);
-                }
-                if page == Page::Projects {
-                    pages::close_project(s);
-                }
-                s.page = page;
-                s.open = None;
-                s.confirm = None;
-            });
+        };
+        let mut item = item.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            if page == Page::Search {
+                return pages::open_palette(s, tx);
+            }
+            s.palette.open = false;
+            pages::flush_note(s);
+            if page == Page::Notes {
+                (s.note, s.nv.block) = (None, None);
+            }
+            if page == Page::Projects {
+                pages::close_project(s);
+            }
+            s.page = page;
+            s.open = None;
+            s.confirm = None;
+        });
         if on {
             item = item.fill(k.c.layer_02);
         }
@@ -428,6 +435,24 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .radius(6.0)
         .fill(ui::rgb("#e5e5e5"))
         .child(icon(&ui::MARK, 15.0).color(ui::rgb("#171717")));
+    let mark_again = mark.clone();
+    let name = if s.slim {
+        t("Expand sidebar")
+    } else {
+        t("Collapse sidebar")
+    };
+    let fold = row()
+        .key("side-fold")
+        .size(24.0, 24.0)
+        .center()
+        .radius(6.0)
+        .hover_fill(k.c.hover)
+        .role("button")
+        .press_on_return()
+        .label(name)
+        .focusable(true)
+        .child(icon(&ui::PANEL, 15.0).color(k.c.text_faint))
+        .on_press(|s: &mut App| s.slim = !s.slim);
     let kbd = row()
         .h(20.0)
         .px(5.0)
@@ -463,8 +488,28 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 )
                 .child(icon(&ui::CHEVRONS, 15.0).color(k.c.text_base))
                 .child(spacer())
-                .child(icon(&ui::PANEL, 15.0).color(k.c.text_faint)),
+                .child(fold.clone()),
         );
+    if s.slim {
+        nav = col()
+            .key("nav")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(1.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(
+                col()
+                    .w_full()
+                    .py(5.0)
+                    .mb(6.0)
+                    .gap(8.0)
+                    .items_center()
+                    .window_drag()
+                    .child(mark_again)
+                    .child(fold),
+            );
+    }
     // Open tasks due today or earlier, as the React sidebar counts them.
     let today = ui::today();
     let due = s
@@ -485,7 +530,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .iter()
         .filter(|entry| entry.3 != "System" && !matches!(entry.0, Page::Scrum | Page::Timeline))
     {
-        if *heading != group {
+        if *heading != group && !s.slim {
             group = heading;
             nav = nav.child(
                 row()
@@ -496,10 +541,10 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             );
         }
         let mut item = row_for(*page, name, glyph);
-        if *page == Page::Search {
+        if *page == Page::Search && !s.slim {
             item = item.child(spacer()).child(kbd.clone());
         }
-        if *page == Page::Today && due > 0 {
+        if *page == Page::Today && due > 0 && !s.slim {
             item = item.child(spacer()).child(
                 text(due.to_string())
                     .font(TextStyle::new(10.5, 600.0))
@@ -507,7 +552,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             );
         }
         nav = nav.child(item);
-        if *page == Page::Assistant {
+        if *page == Page::Assistant && !s.slim {
             nav = pages_tree(s, k, nav);
         }
     }
@@ -537,8 +582,11 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .pt(8.0)
         .gap(2.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
-        .child(row_for(Page::Settings, "Settings", &ui::SETTINGS))
-        .child(
+        .child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
+    let foot = if s.slim {
+        foot
+    } else {
+        foot.child(
             row()
                 .px(8.0)
                 .py(4.0)
@@ -550,9 +598,10 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                         .font(TextStyle::new(11.0, 400.0))
                         .color(k.c.text_faint),
                 ),
-        );
+        )
+    };
     col()
-        .w(236.0)
+        .w(if s.slim { 52.0 } else { 236.0 })
         .h_full()
         .px(8.0)
         .pb(10.0)
