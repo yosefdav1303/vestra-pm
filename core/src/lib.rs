@@ -1,9 +1,13 @@
 //! Vestra workspace storage shared by the Tauri app and the native frontend.
 //! Every function takes an open connection, so neither frontend owns the logic.
 
+mod canvas;
+mod design;
 mod files;
 mod notes;
 
+pub use canvas::*;
+pub use design::*;
 pub use files::*;
 pub use notes::*;
 

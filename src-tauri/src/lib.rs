@@ -46,22 +46,6 @@ pub struct WorkspaceStatus {
 
 
 #[derive(Debug, Serialize)]
-pub struct CanvasItem {
-    pub id: i64,
-    pub kind: String,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-    pub text: String,
-    pub color: String,
-    pub from_id: Option<i64>,
-    pub to_id: Option<i64>,
-    pub updated_at: i64,
-}
-
-
-#[derive(Debug, Serialize)]
 pub struct FilePreview {
     pub id: i64,
     pub name: String,
@@ -2094,47 +2078,13 @@ fn bootstrap_workspace<R: Runtime>(app: AppHandle<R>) -> Result<WorkspaceStatus,
     })
 }
 
-const CANVAS_COLS: &str = "id, kind, x, y, w, h, text, color, from_id, to_id, updated_at";
-
-fn map_canvas_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanvasItem> {
-    Ok(CanvasItem {
-        id: row.get(0)?,
-        kind: row.get(1)?,
-        x: row.get(2)?,
-        y: row.get(3)?,
-        w: row.get(4)?,
-        h: row.get(5)?,
-        text: row.get(6)?,
-        color: row.get(7)?,
-        from_id: row.get(8)?,
-        to_id: row.get(9)?,
-        updated_at: row.get(10)?,
-    })
-}
-
-fn valid_canvas_kind(kind: &str) -> bool {
-    matches!(
-        kind,
-        "sticky" | "frame" | "task" | "connector" | "stroke" | "shape" | "text" | "component"
-    )
-}
-
 #[tauri::command]
 fn list_canvas_items<R: Runtime>(
     app: AppHandle<R>,
     canvas_id: Option<i64>,
 ) -> Result<Vec<CanvasItem>, String> {
     let (_, connection) = open_workspace_database(&app)?;
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT {CANVAS_COLS} FROM canvas_items WHERE canvas_id = ?1 ORDER BY id ASC"
-        ))
-        .map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map(params![canvas_id.unwrap_or(1)], map_canvas_row)
-        .map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())
+    vestra_core::list_canvas_items(&connection, canvas_id.unwrap_or(1))
 }
 
 #[tauri::command]
@@ -2151,28 +2101,9 @@ fn create_canvas_item<R: Runtime>(
     to_id: Option<i64>,
     canvas_id: Option<i64>,
 ) -> Result<CanvasItem, String> {
-    if !valid_canvas_kind(&kind) {
-        return Err("Unknown canvas item kind".to_string());
-    }
-    if kind == "connector" && (from_id.is_none() || to_id.is_none() || from_id == to_id) {
-        return Err("A connector needs two different endpoints".to_string());
-    }
     let (_, connection) = open_workspace_database(&app)?;
-    let updated_at = now_unix();
-    connection
-        .execute(
-            "INSERT INTO canvas_items(kind, x, y, w, h, text, color, from_id, to_id, updated_at, canvas_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![kind, x, y, w, h, text, color, from_id, to_id, updated_at, canvas_id.unwrap_or(1)],
-        )
-        .map_err(|error| error.to_string())?;
-    let id = connection.last_insert_rowid();
-    connection
-        .query_row(
-            &format!("SELECT {CANVAS_COLS} FROM canvas_items WHERE id = ?1"),
-            params![id],
-            map_canvas_row,
-        )
-        .map_err(|error| error.to_string())
+    let placement = CanvasPlacement { x, y, w, h, text, color };
+    vestra_core::create_canvas_item(&connection, canvas_id.unwrap_or(1), kind, placement, from_id, to_id)
 }
 
 #[tauri::command]
@@ -2187,76 +2118,19 @@ fn update_canvas_item<R: Runtime>(
     color: String,
 ) -> Result<CanvasItem, String> {
     let (_, connection) = open_workspace_database(&app)?;
-    let changed = connection
-        .execute(
-            "UPDATE canvas_items SET x = ?1, y = ?2, w = ?3, h = ?4, text = ?5, color = ?6, updated_at = ?7 WHERE id = ?8",
-            params![x, y, w, h, text, color, now_unix(), item_id],
-        )
-        .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Canvas item not found".to_string());
-    }
-    connection
-        .query_row(
-            &format!("SELECT {CANVAS_COLS} FROM canvas_items WHERE id = ?1"),
-            params![item_id],
-            map_canvas_row,
-        )
-        .map_err(|error| error.to_string())
-}
-
-#[derive(Debug, Serialize)]
-pub struct Canvas {
-    pub id: i64,
-    pub name: String,
-    pub items: i64,
-}
-
-fn clean_canvas_name(name: &str) -> Result<String, String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("Canvas name cannot be empty".to_string());
-    }
-    Ok(name.chars().take(80).collect())
+    vestra_core::update_canvas_item(&connection, item_id, CanvasPlacement { x, y, w, h, text, color })
 }
 
 #[tauri::command]
 fn list_canvases<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Canvas>, String> {
     let (_, connection) = open_workspace_database(&app)?;
-    let mut statement = connection
-        .prepare(
-            "SELECT c.id, c.name, (SELECT COUNT(*) FROM canvas_items i WHERE i.canvas_id = c.id AND i.kind != 'connector')
-             FROM canvases c ORDER BY c.id ASC",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(Canvas {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                items: row.get(2)?,
-            })
-        })
-        .map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())
+    vestra_core::list_canvases(&connection)
 }
 
 #[tauri::command]
 fn create_canvas<R: Runtime>(app: AppHandle<R>, name: String) -> Result<Canvas, String> {
-    let name = clean_canvas_name(&name)?;
     let (_, connection) = open_workspace_database(&app)?;
-    connection
-        .execute(
-            "INSERT INTO canvases(name, created_at) VALUES (?1, ?2)",
-            params![name, now_unix()],
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(Canvas {
-        id: connection.last_insert_rowid(),
-        name,
-        items: 0,
-    })
+    vestra_core::create_canvas(&connection, &name)
 }
 
 #[tauri::command]
@@ -2265,56 +2139,20 @@ fn rename_canvas<R: Runtime>(
     canvas_id: i64,
     name: String,
 ) -> Result<(), String> {
-    let name = clean_canvas_name(&name)?;
     let (_, connection) = open_workspace_database(&app)?;
-    let changed = connection
-        .execute(
-            "UPDATE canvases SET name = ?1 WHERE id = ?2",
-            params![name, canvas_id],
-        )
-        .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Canvas not found".to_string());
-    }
-    Ok(())
+    vestra_core::rename_canvas(&connection, canvas_id, &name)
 }
 
-/// Menghapus canvas beserta isinya. Canvas pertama tidak bisa dihapus supaya
-/// selalu ada satu canvas.
 #[tauri::command]
 fn delete_canvas<R: Runtime>(app: AppHandle<R>, canvas_id: i64) -> Result<(), String> {
-    if canvas_id == 1 {
-        return Err("The main canvas cannot be deleted".to_string());
-    }
     let (_, mut connection) = open_workspace_database(&app)?;
-    let transaction = connection
-        .transaction()
-        .map_err(|error| error.to_string())?;
-    transaction
-        .execute(
-            "DELETE FROM canvas_items WHERE canvas_id = ?1",
-            params![canvas_id],
-        )
-        .map_err(|error| error.to_string())?;
-    let changed = transaction
-        .execute("DELETE FROM canvases WHERE id = ?1", params![canvas_id])
-        .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Canvas not found".to_string());
-    }
-    transaction.commit().map_err(|error| error.to_string())
+    vestra_core::delete_canvas(&mut connection, canvas_id)
 }
 
 #[tauri::command]
 fn delete_canvas_item<R: Runtime>(app: AppHandle<R>, item_id: i64) -> Result<(), String> {
     let (_, connection) = open_workspace_database(&app)?;
-    let changed = connection
-        .execute("DELETE FROM canvas_items WHERE id = ?1", params![item_id])
-        .map_err(|error| error.to_string())?;
-    if changed == 0 {
-        return Err("Canvas item not found".to_string());
-    }
-    Ok(())
+    vestra_core::delete_canvas_item(&connection, item_id)
 }
 
 #[tauri::command]
