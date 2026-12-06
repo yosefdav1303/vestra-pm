@@ -37,6 +37,10 @@ fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
 }
 
 fn new_chat(s: &mut App) {
+    // An answer on its way belongs to the open conversation, so it stays open until then.
+    if s.chat.busy() {
+        return;
+    }
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
 }
 
@@ -73,6 +77,9 @@ fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
                 .w(0.0),
         )
         .on_press(move |s: &mut App| {
+            if s.chat.busy() {
+                return;
+            }
             if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
                 s.chat.thread = chat.turns.clone();
                 s.chat.current = Some(id);
@@ -85,7 +92,16 @@ fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
                 .size(20.0, 20.0)
                 .key(format!("chat-archive-{id}"))
                 .on_press(move |s: &mut App| {
-                    s.chat.chats.retain(|chat| chat.id != id);
+                    if s.chat.busy() {
+                        return;
+                    }
+                    if let Some(at) = s.chat.chats.iter().position(|chat| chat.id == id) {
+                        let chat = s.chat.chats.remove(at);
+                        s.chat.archived.insert(
+                            0,
+                            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns }),
+                        );
+                    }
                     new_chat(s);
                     save_chats(s);
                 }),

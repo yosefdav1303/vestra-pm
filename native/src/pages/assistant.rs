@@ -30,6 +30,8 @@ pub struct Chat {
     pub thread: Vec<(bool, String)>,
     /// Saved conversations, newest first: id, title, folder, turns.
     pub chats: Vec<SavedChat>,
+    /// Archived conversations, kept as saved so they can be restored.
+    pub archived: Vec<serde_json::Value>,
     pub current: Option<i64>,
     pub folder: TextEdit,
     pub folders: Vec<String>,
@@ -47,6 +49,7 @@ impl Default for Chat {
             error: None,
             thread: Vec::new(),
             chats: Vec::new(),
+            archived: Vec::new(),
             current: None,
             folder: TextEdit::new(""),
             folders: Vec::new(),
@@ -80,6 +83,7 @@ pub fn load_chats(s: &mut App) {
                 .collect()
         })
         .unwrap_or_default();
+    s.chat.archived = saved["archived"].as_array().cloned().unwrap_or_default();
     s.chat.chats = saved["chats"]
         .as_array()
         .map(|chats| {
@@ -149,7 +153,8 @@ pub(super) fn save_chats(s: &mut App) {
             serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns })
         })
         .collect();
-    let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats }).to_string();
+    let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived })
+        .to_string();
     s.store
         .write(|connection| vestra_core::write_setting(connection, CHATS, &raw));
 }
