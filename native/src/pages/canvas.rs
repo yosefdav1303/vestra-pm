@@ -111,6 +111,8 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
         Phase::Up => {
             s.board.grab = None;
             if !drag.cancelled() && moved != (0.0, 0.0) {
+                // Read again first: the desktop app may have moved or deleted items since.
+                s.store.reload();
                 let ids = carried(s, id);
                 let moves: Vec<(i64, f64, f64)> = s
                     .store
