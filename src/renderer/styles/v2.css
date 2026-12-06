@@ -5706,3 +5706,407 @@ html.win-frameless.win-max #root {
   background: var(--panel);
   color: var(--tx);
 }
+
+/* DESIGN.md rollout: dark surface ladder, sparse accent, keyboard-first chrome. */
+:root {
+  --ai-sky: #7cc7ff;
+  --ai-lavender: #7c83ff;
+  --status-working: #ff9f43;
+  --status-live: #ffe27a;
+}
+
+/* Linear/Raycast surface ladder for the dark product shell. */
+:root {
+  --bg: #08090b;
+  --side: #0c0e11;
+  --card: #11141a;
+  --sec: #171b23;
+  --pop: #202635;
+}
+
+@layer components {
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--ai-sky);
+    outline-offset: 2px;
+  }
+
+  /* Gemini/Perplexity-inspired assistant composer: raised, calm, softly lit. */
+  .asst {
+    background:
+      radial-gradient(
+        circle at 68% -10%,
+        oklch(0.7 0.14 230 / 7%),
+        transparent 34%
+      ),
+      var(--bg);
+  }
+  .asst-nav {
+    background: var(--side);
+  }
+  .asst-thread {
+    max-width: 720px;
+  }
+  .asst-empty {
+    align-items: center;
+    text-align: center;
+    gap: 12px;
+    padding: 52px 20px;
+  }
+  .asst-empty .pg-ic {
+    color: var(--ai-sky);
+    background: oklch(0.72 0.14 250 / 10%);
+    border: 1px solid oklch(0.72 0.14 250 / 24%);
+    border-radius: 18px;
+  }
+  .asst-empty .h2 {
+    letter-spacing: -0.03em;
+  }
+  .asst-user {
+    background: #27314a;
+    border: 1px solid #3b496b;
+    color: #eef3ff;
+    border-radius: 16px 16px 5px 16px;
+  }
+  .asst-input {
+    max-width: 760px;
+    padding-bottom: 24px;
+  }
+  .asst-input form.card {
+    position: relative;
+    border-radius: 19px;
+    border-color: #3d4b68;
+    background: linear-gradient(180deg, #171d2a 0%, #10141d 100%);
+    box-shadow:
+      0 0 0 5px oklch(0.72 0.14 250 / 4%),
+      0 22px 70px oklch(0.55 0.18 250 / 12%);
+    padding: 14px 15px 12px;
+  }
+  .asst-input form.card:focus-within {
+    border-color: var(--ai-sky);
+    box-shadow:
+      0 0 0 4px oklch(0.72 0.14 250 / 11%),
+      0 24px 80px oklch(0.55 0.18 250 / 18%);
+  }
+  .asst-input textarea {
+    min-height: 54px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .asst-send {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+  .asst-reasoning {
+    border-radius: 999px;
+  }
+  .asst-context {
+    border: 1px solid oklch(0.72 0.14 250 / 20%);
+    background: oklch(0.72 0.14 250 / 7%);
+    border-radius: 999px;
+    padding: 3px 7px;
+  }
+  .asst-src,
+  .asst-doc-card {
+    background: var(--sec);
+    border: 1px solid var(--bd);
+    box-shadow: none;
+  }
+  .asst-src:hover {
+    border-color: oklch(0.72 0.14 250 / 32%);
+  }
+  .asst-chat {
+    min-height: 32px;
+  }
+  .asst-chat.on {
+    background: oklch(var(--tint) / 10%);
+    box-shadow: inset 2px 0 0 var(--ai-lavender);
+  }
+
+  /* Raycast/Superhuman command surface: tonal depth, keycaps, no chrome noise. */
+  .np {
+    background: #07080a;
+    border-color: #242728;
+  }
+  .np-head {
+    background: #050607;
+    border-bottom: 1px solid #20242d;
+  }
+  .np-in {
+    height: 42px;
+    border-radius: 14px;
+    background: #11141a;
+    border-color: #32394a;
+    color: oklch(var(--tint) / 62%);
+    box-shadow: inset 0 1px 0 oklch(1 0 0 / 4%);
+  }
+  .np-row {
+    min-height: 38px;
+    border-color: transparent;
+    background: transparent;
+  }
+  .np-row:hover,
+  .np-row.on {
+    background: #171b23;
+    border-color: #2a303d;
+  }
+  .np-k,
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 5px;
+    border: 1px solid var(--bd2);
+    border-bottom-width: 2px;
+    background: oklch(var(--tint) / 6%);
+    color: var(--mut);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  /* Todoist quiet-room treatment for Today. */
+  .today-main {
+    padding: 28px 34px;
+  }
+  .today-row {
+    border: 1px solid transparent;
+    border-radius: 12px;
+    padding: 4px 8px;
+    margin-left: -8px;
+    margin-right: -8px;
+  }
+  .today-row:hover {
+    background: oklch(var(--tint) / 3.5%);
+    border-color: var(--bd);
+  }
+  .today-row.now {
+    background: var(--amber-bg);
+    border-color: oklch(0.83 0.14 84 / 38%);
+  }
+  .today .card {
+    border-radius: 14px;
+    box-shadow: none;
+  }
+  .quick-add,
+  .today-rem-add {
+    border: 1px solid var(--bd);
+    background: var(--card);
+    border-radius: 13px;
+    box-shadow: none;
+  }
+
+  /* monday status discipline + Linear board surfaces. */
+  .quick-add {
+    min-height: 42px;
+    padding: 5px 8px;
+  }
+  .quick-add input {
+    min-height: 30px;
+  }
+  table.db {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  table.db th {
+    color: var(--dim);
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+  }
+  table.db td {
+    border-bottom-color: var(--bd);
+  }
+  table.db tr:hover td {
+    background: oklch(var(--tint) / 2.5%);
+  }
+  table.db td.grp {
+    background: var(--side);
+    color: var(--mut);
+    font-size: 11px;
+    letter-spacing: 0.02em;
+  }
+  .chip.status,
+  .chip.sq.red,
+  .chip.sq.amber,
+  .chip.sq.blue,
+  .chip.sq.g {
+    border-radius: 999px;
+    font-weight: 750;
+  }
+  .board {
+    gap: 14px;
+  }
+  .kcol {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: 15px;
+    box-shadow: none;
+  }
+  .kcard {
+    background: var(--sec);
+    border: 1px solid var(--bd);
+    border-radius: 12px;
+    box-shadow: none;
+  }
+  .kcard:hover {
+    background: var(--pop);
+    border-color: var(--bd2);
+  }
+
+  /* Miro warmth is content-only: pastel sticky notes on a disciplined dark board. */
+  .cv-sticky {
+    border-radius: 12px;
+    color: #17202a;
+    border: 0;
+    box-shadow: 0 16px 34px oklch(0 0 0 / 24%);
+    font-weight: 650;
+  }
+  .cv-sticky .cv-shape-label,
+  .cv-sticky .cv-text-out,
+  .cv-sticky .cv-text-in {
+    color: #17202a;
+  }
+  .cv-sticky.amber {
+    background: #ffe27a;
+  }
+  .cv-sticky.red,
+  .cv-sticky.pink {
+    background: #ffb3c2;
+  }
+  .cv-sticky.blue {
+    background: #a8d8ff;
+  }
+  .cv-sticky.violet {
+    background: #cabffd;
+  }
+  .cv-sticky.orange {
+    background: #ffc38f;
+  }
+  .cv-sticky.emerald {
+    background: #9be7c1;
+  }
+  .cv-sticky.cv-sel {
+    box-shadow:
+      0 0 0 3px oklch(0.72 0.14 250 / 38%),
+      0 16px 34px oklch(0 0 0 / 24%);
+  }
+  .cv-tools,
+  .cv-zoom,
+  .cv-bottom,
+  .cv-fly,
+  .cv-minimap {
+    border-color: #2a303d;
+    background: #11141acc;
+    backdrop-filter: blur(10px);
+  }
+
+  /* Notion-like readable document measure and Linear system-card discipline. */
+  .doc {
+    max-width: 860px;
+  }
+  .doc h1 {
+    letter-spacing: -0.035em;
+  }
+  .notes-side {
+    background: var(--side);
+  }
+  .notes-main {
+    background: var(--bg);
+  }
+  .set-main .card,
+  .notes-main .card,
+  .doc-card {
+    box-shadow: none;
+  }
+  .prop,
+  .chip.sq {
+    border-radius: 999px;
+  }
+
+  html[data-theme="light"] {
+    .asst-input form.card {
+      background: linear-gradient(180deg, #ffffff 0%, #f4f7ff 100%);
+      border-color: #b9c9ee;
+    }
+    .asst-user {
+      background: #dbe7ff;
+      border-color: #b8cdef;
+      color: #17202a;
+    }
+    .np,
+    .np-head,
+    .np-in {
+      color-scheme: dark;
+    }
+  }
+}
+
+@layer components {
+  /* Home: quiet command capture and calm widget cards. */
+  .home .card {
+    border-radius: 16px;
+    box-shadow: none;
+  }
+  .capture {
+    min-height: 48px;
+    border-radius: 15px;
+    border-color: var(--bd);
+    background: linear-gradient(180deg, var(--sec), var(--card));
+  }
+  .capture:focus-within {
+    border-color: var(--ai-sky);
+    box-shadow: 0 0 0 3px oklch(0.72 0.14 250 / 10%);
+  }
+  .capture input {
+    font-size: 13.5px;
+  }
+  .ask {
+    min-height: 40px;
+    border-radius: 12px;
+    background: var(--sec);
+    border-color: var(--bd);
+  }
+  .ask:focus-within {
+    border-color: var(--ai-sky);
+    box-shadow: 0 0 0 3px oklch(0.72 0.14 250 / 9%);
+  }
+
+  /* Motion stays functional: quick state feedback, no decorative spring. */
+  .btn,
+  .ib,
+  .card,
+  .lr,
+  .chip,
+  .np-row,
+  .kcard,
+  .today-row {
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      box-shadow 140ms ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn,
+    .ib,
+    .card,
+    .lr,
+    .chip,
+    .np-row,
+    .kcard,
+    .today-row {
+      transition: none;
+    }
+  }
+}
