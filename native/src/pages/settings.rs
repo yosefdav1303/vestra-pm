@@ -102,6 +102,9 @@ fn save(s: &mut App, key: &'static str, value: &str) {
     let value = value.to_owned();
     s.store
         .write(move |connection| vestra_core::write_setting(connection, key, &value));
+    if key.starts_with("notch.") {
+        super::island::prefs_saved();
+    }
 }
 
 /// The React `.set-row`: a title with a note, then the control.

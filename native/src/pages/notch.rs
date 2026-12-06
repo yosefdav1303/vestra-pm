@@ -7,6 +7,7 @@ use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
 use super::focus::clock;
+use super::island::{self, Mode, Pill, Shell, Style};
 use crate::App;
 use crate::i18n::t;
 use crate::ui::{self, day_of, is_open};
@@ -39,7 +40,8 @@ const CITY: &str = "notch.weather_city";
 /// What the Notch window shows, apart from the workspace it shares with the main window.
 #[derive(Default)]
 pub struct Island {
-    pub open: bool,
+    /// Pill, tucked, stepped aside or open, and the choices from Settings.
+    pub shell: Shell,
     pub tab: usize,
     /// What Capture saves: a task, a note or a reminder.
     pub kind: usize,
@@ -48,16 +50,18 @@ pub struct Island {
     /// The city typed into the weather row.
     pub city: rune::TextEdit,
     pub day: Option<NaiveDate>,
-    /// The size the window was last asked to take.
-    size: (f32, f32),
 }
 
 impl Island {
     /// The panel state named on the command line: `open`, then a tab name.
     pub fn shown(words: &[String]) -> Self {
         let named = |name: &str| words.iter().any(|word| word.eq_ignore_ascii_case(name));
+        let mut shell = Shell::default();
+        if named("open") {
+            shell.mode = Mode::Open;
+        }
         Self {
-            open: named("open"),
+            shell,
             tab: TABS
                 .iter()
                 .position(|(name, _, _)| named(name))
@@ -106,28 +110,15 @@ fn buckets(tasks: &[Task]) -> Buckets<'_> {
     }
 }
 
-/// The size the window should have for what it shows now.
-pub fn wanted_size(s: &App) -> (f32, f32) {
-    if s.island.open {
-        return PANEL_SIZE;
-    }
-    let width = if s.timer.running.is_some() {
-        250.0
-    } else if !buckets(&s.store.tasks).overdue.is_empty() {
-        236.0
-    } else {
-        NOTCH_SIZE.0
-    };
-    (width, NOTCH_SIZE.1)
+/// How many open tasks are overdue and due today.
+pub(super) fn due_counts(s: &App) -> (usize, usize) {
+    let found = buckets(&s.store.tasks);
+    (found.overdue.len(), found.today.len())
 }
 
-/// Resizes the window when the pill changes width or the panel opens.
-pub fn fit(s: &mut App, tx: &mut Tx) {
-    let size = wanted_size(s);
-    if size != s.island.size {
-        s.island.size = size;
-        tx.resize_window_instant(size);
-    }
+/// The size the window should have for what it shows now.
+pub fn wanted_size(s: &App) -> (f32, f32) {
+    s.island.shell.window(island::pill(s))
 }
 
 /// The open task to do next: in progress first, then the earliest due date.
@@ -260,55 +251,94 @@ pub fn remove_reminder(s: &mut App, id: i64) {
     save_reminders(s, &items);
 }
 
+/// The dark surface the pill and the panel share, by the style picked in Settings.
+fn surface(shape: El, style: Style, round: f32) -> El {
+    match style {
+        Style::Bar => shape.corners([0.0, 0.0, round, round]),
+        Style::Island => shape.radius(round).border(1.0, ink(0.09)),
+        Style::Glass => shape.radius(round).border(1.0, ink(0.2)).linear_gradient(
+            std::f32::consts::PI,
+            [
+                (0.0, ui::rgb("#262830").alpha(0.62)),
+                (1.0, ui::rgb("#0e0f13").alpha(0.72)),
+            ],
+        ),
+    }
+}
+
 fn pill(s: &App) -> El {
     let found = buckets(&s.store.tasks);
     let strong = |words: String| text(words).font(face(11.5, 650.0)).color(ui::rgb(INK));
     let small = |words: String| text(words).font(face(10.5, 500.0)).color(ink(0.5));
     let mut line = row().gap(8.0).center_y();
-    if s.timer.running.is_some() {
-        let title = s
-            .timer
-            .task
-            .and_then(|id| s.store.task(id))
-            .map_or_else(|| t("Free session").to_owned(), |task| task.title.clone());
-        let total = (s.timer.minutes * 60).max(1) as f32;
-        let done = 1.0 - s.timer.shown as f32 / total;
-        line = line
-            .child(icon(&ui::TIMER, 12.0).color(ink(0.9)))
-            .child(strong(clock(s.timer.shown)).color(ui::rgb(AMBER)))
-            .child(el().grow(1.0).min_w(0.0).child(small(title).truncate()))
-            .child(
-                el().size(34.0, 3.0).radius(2.0).fill(ink(0.15)).child(
-                    el().size(34.0 * done.clamp(0.0, 1.0), 3.0)
-                        .radius(2.0)
-                        .fill(ui::rgb(AMBER)),
-                ),
-            );
-    } else if !found.overdue.is_empty() {
-        line = line
-            .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(RED)))
-            .child(strong(format!("{} {}", found.overdue.len(), t("overdue"))));
-        if !found.today.is_empty() {
-            line = line.child(small(format!("· {} {}", found.today.len(), t("today"))));
+    match island::pill(s) {
+        Pill::Focus => {
+            let title = s
+                .timer
+                .task
+                .and_then(|id| s.store.task(id))
+                .map_or_else(|| t("Free session").to_owned(), |task| task.title.clone());
+            let total = s.timer.total().max(1) as f32;
+            let done = 1.0 - s.timer.shown as f32 / total;
+            line = line
+                .child(icon(&ui::TIMER, 12.0).color(ink(0.9)))
+                .child(strong(clock(s.timer.shown)).color(ui::rgb(AMBER)))
+                .child(el().grow(1.0).min_w(0.0).child(small(title).truncate()))
+                .child(
+                    el().size(34.0, 3.0).radius(2.0).fill(ink(0.15)).child(
+                        el().size(34.0 * done.clamp(0.0, 1.0), 3.0)
+                            .radius(2.0)
+                            .fill(ui::rgb(AMBER)),
+                    ),
+                );
         }
-    } else {
-        let now = Local::now();
-        line = line
-            .child(strong(now.format("%H:%M").to_string()))
-            .child(small(now.format("%a").to_string()));
+        Pill::Overdue => {
+            line = line
+                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(RED)))
+                .child(strong(format!("{} {}", found.overdue.len(), t("overdue"))));
+            if !found.today.is_empty() {
+                line = line.child(small(format!("· {} {}", found.today.len(), t("today"))));
+            }
+        }
+        Pill::Agenda => {
+            line = line
+                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(OK)))
+                .child(strong(format!(
+                    "{} {}",
+                    found.today.len(),
+                    t("tasks today")
+                )));
+        }
+        Pill::Idle => {
+            let now = Local::now();
+            line = line
+                .child(strong(now.format("%H:%M").to_string()))
+                .child(small(now.format("%a").to_string()));
+        }
     }
-    row()
-        .w_full()
-        .h(NOTCH_SIZE.1)
-        .px(12.0)
-        .center()
-        .fill(ui::rgb("#000000"))
-        .corners([0.0, 0.0, 16.0, 16.0])
-        .child(line)
-        .on_press_tx(|s: &mut App, tx| {
-            s.island.open = true;
-            fit(s, tx);
-        })
+    let style = s.island.shell.prefs.style;
+    let shape = row().w_full().h(NOTCH_SIZE.1).px(12.0).center();
+    let shape = if style == Style::Glass {
+        shape
+    } else {
+        shape.fill(ui::rgb("#000000"))
+    };
+    surface(shape, style, if style == Style::Bar { 16.0 } else { 18.0 }).child(line)
+}
+
+/// The thin line a tucked or stepped-aside Notch leaves; a click brings the pill back.
+fn handle() -> El {
+    el().w_full()
+        .h_full()
+        .fill(Color::BLACK.alpha(0.01))
+        .child(
+            row().w_full().center().child(
+                el().size(44.0, 3.0)
+                    .corners([0.0, 0.0, 3.0, 3.0])
+                    .fill(ink(0.45)),
+            ),
+        )
+        .on_press_tx(island::handle)
 }
 
 fn kicker(words: impl Into<String>) -> El {
@@ -1316,10 +1346,7 @@ fn panel(s: &App, k: &Kit) -> El {
         )
         .child(
             tool(&ui::CHEVRON_UP, t("Close notch").to_owned())
-                .on_press_tx(|s: &mut App, tx| {
-                    s.island.open = false;
-                    fit(s, tx);
-                })
+                .on_press_tx(island::handle)
                 .key("notch-close"),
         );
     let body = match tab {
@@ -1384,26 +1411,40 @@ fn panel(s: &App, k: &Kit) -> El {
                 .color(ui::rgb(RED)),
         );
     }
-    col()
-        .w_full()
-        .h_full()
-        .fill(panel_fill)
-        .corners([0.0, 0.0, 26.0, 26.0])
-        .clip_corners([0.0, 0.0, 26.0, 26.0])
-        .border_sides([0.0, 1.0, 1.0, 1.0], ink(0.09))
+    let style = s.island.shell.prefs.style;
+    let shape = col().w_full().h(PANEL_SIZE.1);
+    let shape = match style {
+        Style::Bar => shape
+            .fill(panel_fill)
+            .clip_corners([0.0, 0.0, 26.0, 26.0])
+            .border_sides([0.0, 1.0, 1.0, 1.0], ink(0.09)),
+        Style::Island => shape.fill(panel_fill).clip_corners([26.0; 4]),
+        Style::Glass => shape.clip_corners([26.0; 4]),
+    };
+    surface(shape, style, 26.0)
         .child(head)
         .child(inner.child(body))
         .child(rail)
 }
 
-/// The Notch window: the pill, or the panel while the pointer is over it.
+/// The Notch window: the pill, the thin line it leaves, or the panel.
 pub fn notch(s: &App, k: &Kit) -> El {
+    let shell = &s.island.shell;
+    let (body, gap) = match shell.mode {
+        Mode::Open => (panel(s, k), shell.prefs.gap()),
+        Mode::Pill => (pill(s), shell.prefs.gap()),
+        Mode::Tucked | Mode::Dodged => (handle(), 0.0),
+    };
     el().w_full()
         .h_full()
-        .child(if s.island.open { panel(s, k) } else { pill(s) })
+        .pt(gap)
+        .child(body)
         .on_hover_change(|s: &mut App, over, tx| {
-            s.island.open = over;
-            fit(s, tx);
+            if over {
+                island::entered(s, tx);
+            } else {
+                island::left(s, tx);
+            }
         })
 }
 

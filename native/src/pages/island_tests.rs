@@ -1,0 +1,106 @@
+use super::*;
+
+fn shell(behavior: Behavior) -> Shell {
+    Shell {
+        prefs: Prefs {
+            behavior,
+            ..Prefs::default()
+        },
+        ..Shell::default()
+    }
+}
+
+#[test]
+fn step_aside_dodges_from_below_and_opens_from_the_top_edge() {
+    let mut notch = shell(Behavior::Dodge);
+    notch.step(Event::Entered(Some(20.0)), true);
+    assert_eq!(notch.mode, Mode::Dodged);
+    notch.step(
+        Event::Pointer {
+            near_pill: true,
+            on_panel: true,
+        },
+        true,
+    );
+    assert_eq!(notch.mode, Mode::Dodged);
+    notch.step(Event::Entered(Some(1.0)), true);
+    assert_eq!(notch.mode, Mode::Open);
+    notch.step(Event::Left, true);
+    assert_eq!(notch.mode, Mode::Pill);
+
+    let mut notch = shell(Behavior::Dodge);
+    notch.step(Event::Entered(None), true);
+    notch.step(
+        Event::Pointer {
+            near_pill: false,
+            on_panel: false,
+        },
+        true,
+    );
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.step(Event::Entered(Some(2.0)), true);
+    assert_eq!(notch.mode, Mode::Open);
+}
+
+#[test]
+fn open_on_hover_opens_at_once_and_closes_when_the_pointer_is_off_the_panel() {
+    let mut notch = shell(Behavior::Always);
+    notch.step(Event::Entered(Some(20.0)), true);
+    assert_eq!(notch.mode, Mode::Open);
+    notch.step(
+        Event::Pointer {
+            near_pill: false,
+            on_panel: true,
+        },
+        true,
+    );
+    assert_eq!(notch.mode, Mode::Open);
+    notch.step(
+        Event::Pointer {
+            near_pill: false,
+            on_panel: false,
+        },
+        true,
+    );
+    assert_eq!(notch.mode, Mode::Pill);
+}
+
+#[test]
+fn hide_when_idle_tucks_only_an_idle_untouched_pill() {
+    let mut notch = shell(Behavior::Hide);
+    notch.since = Instant::now() - TUCK_AFTER;
+    notch.step(Event::Tick, false);
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.step(Event::Tick, true);
+    assert_eq!(notch.mode, Mode::Tucked);
+    notch.step(Event::Entered(None), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.since = Instant::now() - OPEN_AFTER;
+    notch.step(Event::Tick, true);
+    assert_eq!(notch.mode, Mode::Open);
+}
+
+#[test]
+fn settings_set_the_window_size_and_the_pill() {
+    let prefs = Prefs::read(|key| {
+        match key {
+            "notch.style" => Some("island"),
+            "notch.size" => Some("1.4"),
+            "notch.pill_overdue" => Some("false"),
+            _ => None,
+        }
+        .map(str::to_owned)
+    });
+    assert_eq!((prefs.style, prefs.zoom), (Style::Island, 1.4));
+    assert_eq!(Pill::pick(&prefs, 2, 1, false), Pill::Agenda);
+    assert_eq!(Pill::pick(&Prefs::default(), 2, 1, true), Pill::Overdue);
+    let mut notch = Shell {
+        prefs,
+        ..Shell::default()
+    };
+    assert_eq!(notch.window(Pill::Idle), (148.0 * 1.4, 44.0 * 1.4));
+    notch.mode = Mode::Open;
+    assert_eq!(notch.window(Pill::Idle), (420.0 * 1.4, 398.0 * 1.4));
+    notch.mode = Mode::Dodged;
+    assert_eq!(notch.window(Pill::Idle), (148.0 * 1.4, 3.0));
+}

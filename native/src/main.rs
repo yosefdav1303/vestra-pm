@@ -549,6 +549,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = kit();
     if s.notch {
+        cx.zoom(s.island.shell.prefs.zoom);
         return pages::notch(s, &k);
     }
     let mut layer = Vec::new();
@@ -798,7 +799,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
     if s.notch {
-        pages::fit_notch(s, tx);
+        changed |= pages::tick_notch(s, tx);
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
             s.store.reload();
@@ -840,6 +841,11 @@ fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
         .or(displays.first())
         .map(|display| {
             let pill = (f64::from(width) * display.scale).round() as i32;
+            pages::hang_notch(
+                display.position.0 + display.size.0 as i32 / 2,
+                display.position.1,
+                display.scale,
+            );
             (
                 display.position.0 + (display.size.0 as i32 - pill) / 2,
                 display.position.1,
@@ -871,6 +877,7 @@ fn bar() -> rune::Titlebar {
 fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<App> {
     AppSpec {
         poll: Some(poll),
+        setup: Some(pages::share_wakes),
         fonts: FONTS,
         families: ("DM Sans", "ui-monospace"),
         ..AppSpec::new(title, size, init, view)

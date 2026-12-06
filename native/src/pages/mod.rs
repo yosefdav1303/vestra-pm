@@ -8,6 +8,7 @@ mod canvas;
 mod files;
 mod focus;
 mod home;
+mod island;
 mod library;
 mod mockup;
 mod notch;
@@ -29,12 +30,10 @@ pub use assistant_view::{assistant, chat_name};
 pub use calendar::{CalendarView, calendar};
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use files::{FilesView, files};
-pub use focus::{Timer, focus, log_focus, tick_focus};
+pub use focus::{Timer, focus, log_focus, share_wakes, tick_focus};
 pub use home::home;
 pub use library::new_note;
-pub use notch::{
-    Island, NOTCH_REFRESH, NOTCH_SIZE, fit as fit_notch, notch, wanted_size as notch_size,
-};
+pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, wanted_size as notch_size};
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
 pub use notes_page::{NotesView, notes, notes_actions};
 pub use palette::{PaletteView, open_palette, palette};
@@ -45,3 +44,5 @@ pub use tasklist::{TaskView, tasks, work_tabs};
 pub use tasks::detail_dialog;
 pub use templates::templates;
 pub use today::{Day, today};
+
+pub use island::{hang as hang_notch, tick as tick_notch};
