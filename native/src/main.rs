@@ -846,7 +846,9 @@ fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
             )
         });
     let options = rune::WindowOptions {
-        transparent: true,
+        // An X11 session without a compositor shows nothing of a transparent window, so
+        // VESTRA_NOTCH_OPAQUE=1 trades the rounded lower corners for a window that draws.
+        transparent: std::env::var_os("VESTRA_NOTCH_OPAQUE").is_none(),
         borderless: true,
         always_on_top: true,
         resizable: false,
