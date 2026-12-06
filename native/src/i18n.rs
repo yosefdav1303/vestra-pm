@@ -529,6 +529,12 @@ pub fn t(source: &str) -> &str {
         "Undo restores the prior workspace state where possible." => {
             "Undo mengembalikan keadaan workspace sebelumnya sebisa mungkin."
         }
+        "Table cell" => "Sel tabel",
+        "Add row below" => "Tambah baris di bawah",
+        "Delete row" => "Hapus baris",
+        "Row" => "Baris",
+        "Font for notes" => "Font untuk catatan",
+        "Default font" => "Font bawaan",
         "AI plan" => "Rencana AI",
         "Understand the request and recent chat" => "Memahami permintaan dan chat terakhir",
         "Gather workspace evidence" => "Mengumpulkan bukti workspace",

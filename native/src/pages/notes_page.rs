@@ -14,6 +14,63 @@ const AMBER: &str = "#edbe5a";
 const OK: &str = "#4fcf8c";
 const FOLDERS: [&str; 4] = ["Work", "Personal", "Research", "Inbox"];
 
+/// The typeface of a page's text, kept per workspace.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Font {
+    #[default]
+    Plain,
+    Serif,
+    Mono,
+}
+
+impl Font {
+    const SETTING: &str = "notes.font";
+
+    pub fn saved(s: &App) -> Self {
+        match s.store.setting(Self::SETTING).as_deref() {
+            Some("serif") => Self::Serif,
+            Some("mono") => Self::Mono,
+            _ => Self::Plain,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "Default font",
+            Self::Serif => "Serif",
+            Self::Mono => "Mono",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Plain => Self::Serif,
+            Self::Serif => Self::Mono,
+            Self::Mono => Self::Plain,
+        }
+    }
+
+    /// The style in this typeface; headings keep their own size.
+    pub(super) fn on(self, style: TextStyle, body: bool) -> TextStyle {
+        match self {
+            Self::Plain => style,
+            Self::Serif => TextStyle {
+                family: rune::Family::Named(
+                    "Georgia, Iowan Old Style, Times New Roman, DejaVu Serif, Liberation Serif",
+                ),
+                ..style
+            },
+            Self::Mono => TextStyle {
+                family: rune::Family::Named(
+                    "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
+                ),
+                size: if body { 13.0 } else { style.size },
+                ..style
+            },
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct NotesView {
     pub query: TextEdit,
@@ -22,6 +79,9 @@ pub struct NotesView {
     pub block: Option<usize>,
     pub prefix: String,
     pub line: TextEdit,
+    /// The table column being typed in, when the edited line is a table row.
+    pub cell: Option<usize>,
+    pub font: Font,
     pub titling: bool,
     pub rail_hidden: bool,
     pub tools: super::notes_tools::Tools,
@@ -116,6 +176,10 @@ pub(super) fn edit_block(s: &mut App, index: usize) {
     let all = lines(s);
     let Some(line) = all.get(index) else { return };
     let (found, marker) = kind(line);
+    s.nv.cell = None;
+    if found == Kind::Table {
+        return super::notes_table::edit_cell(s, index, 0);
+    }
     let marker = if matches!(found, Kind::Table | Kind::Divider) {
         0
     } else {
@@ -364,7 +428,10 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
     let soft = c.text_base.alpha(0.86);
     let (found, marker) = kind(line);
     let words = line.get(marker..).unwrap_or("");
-    if s.nv.block == Some(index) {
+    if found == Kind::Table && super::notes_table::is_rule(line) {
+        return el().key(format!("block-{index}"));
+    }
+    if s.nv.block == Some(index) && found != Kind::Table {
         let lead = match found {
             Kind::Text | Kind::Table | Kind::Divider => String::new(),
             _ => s.nv.prefix.trim_end().to_owned(),
@@ -408,7 +475,10 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
     }
     let plain = |style: TextStyle, ink: Color| {
         text(words.to_owned())
-            .font(style)
+            .font(
+                s.nv.font
+                    .on(style, !matches!(found, Kind::H1 | Kind::H2 | Kind::H3)),
+            )
             .color(ink)
             .w_full()
             .wrap()
@@ -510,36 +580,7 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .w_full()
             .py(10.0)
             .child(el().w_full().h(1.0).fill(c.border_muted)),
-        Kind::Table => {
-            let cells: Vec<&str> = line.trim().trim_matches('|').split('|').collect();
-            let rule = cells.iter().all(|cell| {
-                !cell.trim().is_empty() && cell.trim().chars().all(|c| "-: ".contains(c))
-            });
-            if rule {
-                return el();
-            }
-            let head = index == 0 || !lines(s)[index - 1].starts_with('|');
-            let mut cols = row()
-                .w_full()
-                .border_sides([if head { 1.0 } else { 0.0 }, 0.0, 1.0, 1.0], c.border_base);
-            for cell in cells {
-                cols = cols.child(
-                    el().grow(1.0)
-                        .w(0.0)
-                        .px(10.0)
-                        .py(7.0)
-                        .border_sides([0.0, 1.0, 0.0, 0.0], c.border_base)
-                        .child(
-                            text(cell.trim().to_owned())
-                                .font(face(13.0, if head { 700.0 } else { 400.0 }).lh(19.0))
-                                .color(if head { c.text_base } else { soft })
-                                .w_full()
-                                .wrap(),
-                        ),
-                );
-            }
-            cols
-        }
+        Kind::Table => super::notes_table::view(s, index, line, k),
         Kind::Text => {
             if words.is_empty() {
                 el().w_full().h(24.0)
@@ -573,7 +614,11 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             col()
                 .grow(1.0)
                 .w(0.0)
-                .on_press(move |s: &mut App| edit_block(s, index))
+                .on_press(move |s: &mut App| {
+                    if found != Kind::Table {
+                        edit_block(s, index);
+                    }
+                })
                 .child(body)
                 .children(tools::link_chips(s, line, k)),
         )
@@ -1051,6 +1096,34 @@ pub fn notes_actions(s: &App, k: &Kit) -> El {
                     flush_note(s);
                     close_note(s);
                 }),
+        )
+        .child(
+            el().h(26.0)
+                .px(8.0)
+                .center()
+                .radius(7.0)
+                .border(1.0, k.c.border_base)
+                .hover_fill(k.c.hover)
+                .key("note-font")
+                .role("button")
+                .label(t("Font for notes"))
+                .focusable(true)
+                .on_press(|s: &mut App| {
+                    s.nv.font = s.nv.font.next();
+                    let saved = match s.nv.font {
+                        Font::Plain => "default",
+                        Font::Serif => "serif",
+                        Font::Mono => "mono",
+                    };
+                    s.store.write(|connection| {
+                        vestra_core::write_setting(connection, Font::SETTING, saved)
+                    });
+                })
+                .child(
+                    text(t(s.nv.font.name()).to_owned())
+                        .font(face(11.5, 500.0))
+                        .color(k.c.text_muted),
+                ),
         )
         .child(
             tool(&ui::PANEL, t("Toggle page details"), k)

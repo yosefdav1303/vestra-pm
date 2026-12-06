@@ -59,6 +59,9 @@ mod notes_images;
 #[cfg(test)]
 mod notes_images_tests;
 mod notes_page;
+mod notes_table;
+#[cfg(test)]
+mod notes_table_tests;
 mod notes_tools;
 #[cfg(test)]
 mod notes_tools_tests;
