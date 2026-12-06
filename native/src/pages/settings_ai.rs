@@ -29,6 +29,7 @@ pub struct Form {
     said: Option<String>,
     error: Option<String>,
     pub subs: super::settings_sub::Subs,
+    pub meters: [super::settings_usage::Meter; 3],
 }
 
 impl Default for Form {
@@ -49,6 +50,7 @@ impl Default for Form {
             said: None,
             error: None,
             subs: super::settings_sub::Subs::default(),
+            meters: Default::default(),
         }
     }
 }
@@ -383,6 +385,9 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
         .gap(10.0)
         .child(title)
         .child(super::settings_sub::way(s, index, k));
+    if super::settings_sub::signed(s, index) {
+        body = body.child(super::settings_usage::way(s, index, k));
+    }
     if keyed {
         body = body.child(way);
     }
@@ -416,6 +421,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
         let _ = maker;
         cards = cards.child(card(s, index, k));
     }
+    cards = cards.child(super::settings_usage::card(s, k));
     if !s.chat.provider.is_empty() {
         cards = cards.child(
             row().child(
@@ -461,7 +467,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
         );
     }
     let unfinished = form.model.text.trim().is_empty() || form.url.text.trim().is_empty();
-    let mut page = col()
+    let page = col()
         .w_full()
         .child(head(
             t("AI provider"),

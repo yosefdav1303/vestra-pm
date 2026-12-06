@@ -797,4 +797,5 @@ pub fn deliver_auth_redirect(url: &str) -> Result<u16, String> {
 }
 
 mod client;
+pub mod usage;
 pub use client::*;

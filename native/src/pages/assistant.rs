@@ -30,7 +30,9 @@ pub struct Chat {
     pub folders: Vec<String>,
     pub wide: bool,
     /// The request in flight, and whether its answer is a screen to draw.
-    waiting: Option<(Receiver<Result<String, String>>, bool)>,
+    waiting: Option<(Receiver<Result<(String, Option<u64>), String>>, bool)>,
+    /// The provider the pending answer is counted for in this month's usage.
+    counted: Option<&'static str>,
 }
 
 impl Default for Chat {
@@ -47,6 +49,7 @@ impl Default for Chat {
             folders: Vec::new(),
             wide: false,
             waiting: None,
+            counted: None,
         }
     }
 }
@@ -237,6 +240,14 @@ pub(super) fn ask(s: &mut App, design: bool) {
         );
         prompt = task.to_owned();
     }
+    s.chat.counted = super::settings_sub::chosen(&s.chat.provider)
+        .map(|index| super::ai::MAKERS[index].id)
+        .or_else(|| {
+            super::ai::MAKERS
+                .iter()
+                .find(|maker| maker.id == s.chat.provider)
+                .map(|maker| maker.id)
+        });
     let (reply, inbox) = channel();
     let work = move || {
         let answer = match (route, account) {
@@ -247,7 +258,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
                 "",
                 &format!("{system}\n\n{prompt}"),
             )
-            .map(|answer| answer.text),
+            .map(|answer| (answer.text, answer.tokens)),
             (None, None) => Err("No provider chosen".to_owned()),
         };
         reply.send(answer).ok();
@@ -310,6 +321,12 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
         Err(TryRecvError::Disconnected) => Err("The request stopped before it answered".to_owned()),
     };
     s.chat.waiting = None;
+    let reply = reply.map(|(text, tokens)| {
+        if let Some(id) = s.chat.counted.take() {
+            super::settings_usage::count(s, id, tokens);
+        }
+        text
+    });
     match reply {
         Ok(text) if design => match draw(s, &text) {
             Ok(()) => s

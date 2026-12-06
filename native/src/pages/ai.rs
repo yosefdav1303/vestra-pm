@@ -211,6 +211,19 @@ pub fn request(route: &Route, system: &str, prompt: &str) -> (String, serde_json
     }
 }
 
+/// Tokens the provider says the answer cost, when it says.
+pub fn tokens_used(kind: &str, data: &serde_json::Value) -> Option<u64> {
+    match kind {
+        "anthropic" => {
+            let usage = &data["usage"];
+            Some(usage["input_tokens"].as_u64()? + usage["output_tokens"].as_u64()?)
+        }
+        "google" => data["usageMetadata"]["totalTokenCount"].as_u64(),
+        "ollama" => Some(data["prompt_eval_count"].as_u64()? + data["eval_count"].as_u64()?),
+        _ => data["usage"]["total_tokens"].as_u64(),
+    }
+}
+
 pub fn answer_text(kind: &str, data: &serde_json::Value) -> String {
     let parts = match kind {
         "anthropic" => data["content"].as_array(),
@@ -233,7 +246,7 @@ pub fn answer_text(kind: &str, data: &serde_json::Value) -> String {
         .unwrap_or_default()
 }
 
-pub fn send(route: &Route, system: &str, prompt: &str) -> Result<String, String> {
+pub fn send(route: &Route, system: &str, prompt: &str) -> Result<(String, Option<u64>), String> {
     let (url, body) = request(route, system, prompt);
     let mut call = ureq::post(&url).timeout(std::time::Duration::from_secs(120));
     if let Some(key) = &route.key {
@@ -256,8 +269,10 @@ pub fn send(route: &Route, system: &str, prompt: &str) -> Result<String, String>
         }
         Err(error) => return Err(error.to_string()),
     };
+    let tokens = tokens_used(&route.kind, &data);
     Some(answer_text(&route.kind, &data))
         .filter(|text| !text.is_empty())
+        .map(|text| (text, tokens))
         .ok_or_else(|| "Provider returned no text.".to_owned())
 }
 

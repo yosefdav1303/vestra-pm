@@ -27,6 +27,25 @@ pub fn t(source: &str) -> &str {
     match source {
         "Overdue" => "Terlambat",
         "Use" => "Pakai",
+        "Reading usage…" => "Membaca pemakaian…",
+        "Sign in to see usage." => "Login untuk melihat pemakaian.",
+        "This provider did not report usage." => "Penyedia ini tidak melaporkan pemakaian.",
+        "Used in Vestra" => "Dipakai di Vestra",
+        "This month" => "Bulan ini",
+        "No answers from an AI provider yet this month." => {
+            "Belum ada jawaban dari penyedia AI bulan ini."
+        }
+        "{0} answers" => "{0} jawaban",
+        "{0} tokens" => "{0} token",
+        "Tokens not reported" => "Token tidak dilaporkan",
+        "Counted from the answers Vestra received. Kept on this computer only." => {
+            "Dihitung dari jawaban yang diterima Vestra. Hanya disimpan di komputer ini."
+        }
+        "Resets {0}" => "Reset {0}",
+        "5-hour limit" => "Batas 5 jam",
+        "Weekly limit" => "Batas mingguan",
+        "Usage" => "Pemakaian",
+        "Refresh" => "Muat ulang",
         "Assistant skills" => "Skill AI Assistant",
         "Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository." => {
             "Pasang paket SKILL.md dari GitHub. Vestra hanya membacanya sebagai instruksi dan tidak pernah menjalankan script dari repository."

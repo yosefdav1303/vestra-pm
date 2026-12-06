@@ -807,6 +807,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     changed |= pages::tick_update(s, tx);
     changed |= pages::tick_ai(s, tx);
     changed |= pages::tick_skills(s);
+    changed |= pages::tick_usage(s);
     pages::tick_backup(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
