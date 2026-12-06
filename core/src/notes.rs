@@ -251,6 +251,169 @@ pub fn restore_note(connection: &Connection, note_id: i64) -> Result<Note, Strin
     get_note(connection, note_id)
 }
 
+pub fn list_note_versions(
+    connection: &Connection,
+    note_id: i64,
+) -> Result<Vec<NoteVersion>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT id, note_id, title, created_at, length(body), substr(replace(body, char(10), ' '), 1, 160) FROM note_versions WHERE note_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 30",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(params![note_id], |row| {
+            Ok(NoteVersion {
+                id: row.get(0)?,
+                note_id: row.get(1)?,
+                title: row.get(2)?,
+                created_at: row.get(3)?,
+                size_bytes: row.get(4)?,
+                preview: row.get(5)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+pub fn restore_note_version(
+    connection: &Connection,
+    note_id: i64,
+    version_id: i64,
+) -> Result<Note, String> {
+    let (title, folder, tags, body) = connection
+        .query_row(
+            "SELECT title, folder, tags, body FROM note_versions WHERE id = ?1 AND note_id = ?2",
+            params![version_id, note_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .map_err(|_| "Note version not found".to_string())?;
+    // Snapshot kondisi saat ini dulu supaya restore sendiri bisa di-undo.
+    record_note_version(connection, note_id, true)?;
+    connection
+        .execute(
+            "UPDATE notes SET title = ?1, folder = ?2, tags = ?3, body = ?4, updated_at = ?5 WHERE id = ?6",
+            params![title, folder, tags, body, now_unix(), note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    get_note(connection, note_id)
+}
+
+pub fn set_note_project(
+    connection: &Connection,
+    note_id: i64,
+    project_id: Option<i64>,
+) -> Result<Note, String> {
+    if let Some(project_id) = project_id {
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+                params![project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            return Err("Project not found".to_string());
+        }
+    }
+    let changed = connection
+        .execute(
+            "UPDATE notes SET project_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![project_id, now_unix(), note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    get_note(connection, note_id)
+}
+
+/// Changes the parent and the favorite mark without touching the note body.
+pub fn set_note_meta(
+    connection: &Connection,
+    note_id: i64,
+    parent_id: Option<i64>,
+    favorite: bool,
+) -> Result<Note, String> {
+    // Cegah siklus: induk baru tidak boleh note itu sendiri atau turunannya.
+    let mut cursor = parent_id;
+    let mut depth = 0;
+    while let Some(current) = cursor {
+        if current == note_id {
+            return Err("A note cannot be nested inside itself".to_string());
+        }
+        depth += 1;
+        if depth > 64 {
+            return Err("Note nesting is too deep".to_string());
+        }
+        cursor = connection
+            .query_row(
+                "SELECT parent_id FROM notes WHERE id = ?1",
+                params![current],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Parent note not found".to_string())?;
+    }
+    let changed = connection
+        .execute(
+            "UPDATE notes SET parent_id = ?1, favorite = ?2 WHERE id = ?3",
+            params![parent_id, favorite as i64, note_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Note not found".to_string());
+    }
+    get_note(connection, note_id)
+}
+
+pub fn convert_note_to_task(connection: &Connection, note_id: i64) -> Result<crate::Task, String> {
+    if let Some(existing) = connection
+        .query_row(
+            "SELECT id FROM tasks WHERE source_note_id = ?1 ORDER BY id LIMIT 1",
+            params![note_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+    {
+        return connection
+            .query_row(
+                &crate::task_select("id = ?1"),
+                params![existing],
+                crate::map_task_row,
+            )
+            .map_err(|error| error.to_string());
+    }
+    let (title, body): (String, String) = connection
+        .query_row(
+            "SELECT title, body FROM notes WHERE id = ?1",
+            params![note_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|error| error.to_string())?;
+    let now = now_unix();
+    connection
+        .execute("INSERT INTO tasks(title, description, status, priority, needs_triage, source_note_id, created_at, updated_at) VALUES (?1, ?2, 'todo', 'medium', 1, ?3, ?4, ?4)", params![title, body, note_id, now])
+        .map_err(|error| error.to_string())?;
+    let task_id = connection.last_insert_rowid();
+    connection
+        .query_row(
+            &crate::task_select("id = ?1"),
+            params![task_id],
+            crate::map_task_row,
+        )
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

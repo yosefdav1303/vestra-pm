@@ -60,6 +60,9 @@ pub fn open_note(s: &mut App, id: i64) {
     s.note_body = TextEdit::new(note.body.clone());
     s.note = Some(id);
     (s.nv.block, s.nv.titling) = (None, false);
+    s.nv.tools.history = None;
+    s.nv.tools.tagging = false;
+    s.nv.tools.rows.clear();
 }
 
 pub(super) fn close_note(s: &mut App) {

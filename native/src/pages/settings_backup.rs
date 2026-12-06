@@ -87,7 +87,7 @@ fn run(s: &mut App, said: &'static str, work: impl FnOnce(&Path) -> Result<Strin
     refresh(s);
 }
 
-fn pick(
+pub(super) fn pick(
     tx: &mut Tx,
     kind: &'static str,
     extensions: &'static [&'static str],
@@ -131,7 +131,7 @@ pub(super) fn page_name(path: &Path) -> String {
     }
 }
 
-fn import_pages(s: &mut App, paths: Vec<PathBuf>) {
+pub(super) fn import_pages(s: &mut App, paths: Vec<PathBuf>) {
     let pages: Vec<(String, String)> = paths
         .iter()
         .filter_map(|path| {

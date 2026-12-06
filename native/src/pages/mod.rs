@@ -16,6 +16,9 @@ mod notch;
 mod notch_desk;
 mod notes;
 mod notes_page;
+mod notes_tools;
+#[cfg(test)]
+mod notes_tools_tests;
 mod palette;
 mod parts;
 mod projects;
