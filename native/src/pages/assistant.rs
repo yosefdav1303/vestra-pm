@@ -306,6 +306,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         system = format!("{system}\n\n{known}");
     }
     let prompt = super::assistant_attach::outgoing(&earlier, &docs, &prompt);
+    let images = super::assistant_attach::images(&docs);
     s.chat.counted = super::settings_sub::chosen(&s.chat.provider)
         .map(|index| super::ai::MAKERS[index].id)
         .or_else(|| {
@@ -327,14 +328,14 @@ pub(super) fn ask(s: &mut App, design: bool) {
         };
         let prompt = super::assistant_web::context(&hits, &prompt);
         let answer = match (route, account) {
-            (Some(route), _) => super::ai::send(&route, &system, &prompt),
+            (Some(route), _) => super::ai::send(&route, &system, &prompt, &images),
             (None, Some((index, root))) => crate::acp::ask_stream(
                 &root,
                 super::ai::MAKERS[index].id,
                 "",
                 &reasoning,
                 &format!("{system}\n\n{prompt}"),
-                &[],
+                &images,
                 None,
             )
             .map(|answer| (answer.text, answer.tokens)),

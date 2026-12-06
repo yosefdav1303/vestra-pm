@@ -113,7 +113,7 @@ pub fn xlsx(bytes: Vec<u8>) -> Result<String, String> {
         .map(|xml| {
             pieces(&xml, "sheet")
                 .into_iter()
-                .filter_map(|sheet| attribute(sheet, "name").map(|name| plain(name)))
+                .filter_map(|sheet| attribute(sheet, "name").map(plain))
                 .collect()
         })
         .unwrap_or_default();

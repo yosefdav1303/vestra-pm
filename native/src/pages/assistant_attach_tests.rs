@@ -4,6 +4,7 @@ fn doc(name: &str, text: &str) -> Doc {
     Doc {
         name: name.to_owned(),
         text: text.to_owned(),
+        image: None,
     }
 }
 

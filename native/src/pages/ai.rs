@@ -246,8 +246,41 @@ pub fn answer_text(kind: &str, data: &serde_json::Value) -> String {
         .unwrap_or_default()
 }
 
-pub fn send(route: &Route, system: &str, prompt: &str) -> Result<(String, Option<u64>), String> {
-    let (url, body) = request(route, system, prompt);
+/// Adds pictures to the user's turn, in the shape each kind of provider reads.
+pub fn picture(kind: &str, body: &mut serde_json::Value, images: &[crate::acp::AiImageInput]) {
+    if images.is_empty() {
+        return;
+    }
+    let images = images.iter().take(4);
+    match kind {
+        "anthropic" => {
+            let words = body["messages"][0]["content"].take();
+            let mut parts = vec![serde_json::json!({ "type": "text", "text": words })];
+            parts.extend(images.map(|image| serde_json::json!({ "type": "image", "source": { "type": "base64", "media_type": image.mime_type, "data": image.data } })));
+            body["messages"][0]["content"] = parts.into();
+        }
+        "google" => {
+            if let Some(parts) = body["contents"][0]["parts"].as_array_mut() {
+                parts.extend(images.map(|image| serde_json::json!({ "inline_data": { "mime_type": image.mime_type, "data": image.data } })));
+            }
+        }
+        _ => {
+            let words = body["messages"][1]["content"].take();
+            let mut parts = vec![serde_json::json!({ "type": "text", "text": words })];
+            parts.extend(images.map(|image| serde_json::json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{}", image.mime_type, image.data) } })));
+            body["messages"][1]["content"] = parts.into();
+        }
+    }
+}
+
+pub fn send(
+    route: &Route,
+    system: &str,
+    prompt: &str,
+    images: &[crate::acp::AiImageInput],
+) -> Result<(String, Option<u64>), String> {
+    let (url, mut body) = request(route, system, prompt);
+    picture(&route.kind, &mut body, images);
     let mut call = ureq::post(&url).timeout(std::time::Duration::from_secs(120));
     if let Some(key) = &route.key {
         call = match route.kind.as_str() {

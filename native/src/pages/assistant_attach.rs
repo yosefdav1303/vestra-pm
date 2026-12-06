@@ -20,6 +20,27 @@ const TURN_CHARS: usize = 2_000;
 pub struct Doc {
     pub name: String,
     pub text: String,
+    /// Set for a picture, which goes to the provider as an image instead of text.
+    pub image: Option<Image>,
+}
+
+pub type Image = crate::acp::AiImageInput;
+
+const IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+fn mime(name: &str) -> Option<&'static str> {
+    let lower = name.to_lowercase();
+    match lower.rsplit_once('.')?.1 {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+pub fn images(docs: &[Doc]) -> Vec<Image> {
+    docs.iter().filter_map(|doc| doc.image.clone()).collect()
 }
 
 fn cut(words: &str, most: usize) -> String {
@@ -32,8 +53,28 @@ pub fn read(path: &Path) -> Result<Doc, String> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    if let Some(mime) = mime(&name) {
+        if bytes.len() > IMAGE_BYTES {
+            return Err(t("Images larger than 5 MB are not supported.").to_owned());
+        }
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let image = Some(Image {
+            mime_type: mime.to_owned(),
+            data,
+        });
+        return Ok(Doc {
+            name,
+            text: String::new(),
+            image,
+        });
+    }
     let text = super::assistant_docs::text(&name, bytes)?;
-    Ok(Doc { name, text })
+    Ok(Doc {
+        name,
+        text,
+        image: None,
+    })
 }
 
 pub fn add_paths(s: &mut App, paths: &[PathBuf]) {
@@ -93,6 +134,7 @@ pub fn outgoing(earlier: &[(bool, String)], docs: &[Doc], prompt: &str) -> Strin
             .collect();
         parts.push(format!("Earlier in this chat:\n{}", turns.join("\n")));
     }
+    let docs: Vec<&Doc> = docs.iter().filter(|doc| doc.image.is_none()).collect();
     if !docs.is_empty() {
         let each = (BUDGET / docs.len()).max(4_000);
         let mut left = BUDGET;
@@ -124,7 +166,7 @@ pub fn button(k: &Kit) -> El {
         .radius(7.0)
         .hover_fill(k.c.layer_02)
         .role("button")
-        .label(t("Attach document"))
+        .label(t("Attach image or document"))
         .focusable(true)
         .press_on_return()
         .key("chat-attach")

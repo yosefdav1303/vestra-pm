@@ -552,6 +552,8 @@ pub fn t(source: &str) -> &str {
         "Supported documents are PDF, DOCX, Excel (.xlsx), Markdown, text, CSV, JSON, HTML, and XML." => {
             "Dokumen yang didukung: PDF, DOCX, Excel (.xlsx), Markdown, teks, CSV, JSON, HTML, dan XML."
         }
+        "Images larger than 5 MB are not supported." => "Gambar di atas 5 MB tidak didukung.",
+        "Attach image or document" => "Lampirkan gambar atau dokumen",
         "Answer sources" => "Sumber jawaban",
         "Web search failed" => "Pencarian web gagal",
         "Recently opened" => "Terakhir dibuka",
