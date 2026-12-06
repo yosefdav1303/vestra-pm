@@ -442,15 +442,41 @@ fn quick_add(s: &mut App, _: &mut Tx) {
     if title.is_empty() {
         return;
     }
+    let quick = super::quickadd::parse(&title, chrono::Local::now());
     let made = s.store.write(|connection| {
-        vestra_core::create_task(
+        let task = vestra_core::create_task(
             connection,
-            title,
+            if quick.title.is_empty() {
+                title
+            } else {
+                quick.title
+            },
             String::new(),
-            "medium".into(),
+            quick.priority.into(),
             None,
             None,
-        )
+        )?;
+        if quick.due.is_some() {
+            vestra_core::update_task(
+                connection,
+                task.id,
+                task.title.clone(),
+                String::new(),
+                task.priority.clone(),
+                String::new(),
+                String::new(),
+                String::new(),
+                None,
+                None,
+                quick.due,
+                None,
+                None,
+            )?;
+        }
+        if !quick.repeat.is_empty() {
+            vestra_core::set_task_recurrence(connection, task.id, quick.repeat.into())?;
+        }
+        Ok(())
     });
     if made.is_some() {
         s.tasks.quick = rune::TextEdit::new("");
