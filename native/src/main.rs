@@ -578,7 +578,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             | Page::Archive
             | Page::Templates
             | Page::Home
-            | Page::Canvas
             | Page::Assistant
     ) {
         let mut head = row().gap(10.0).child(
@@ -609,7 +608,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Calendar => pages::calendar(s, &k),
         Page::Focus => pages::focus(s, &k, &mut layer),
         Page::Notes => pages::notes(s, &k),
-        Page::Canvas => pages::canvas(s, &k, &mut layer, body),
+        Page::Canvas => pages::canvas(s, &k),
         Page::Assistant => pages::assistant(s, &k, &mut layer),
         Page::Files => pages::files(s, &k),
         Page::Archive => pages::archive(s, &k, body),
