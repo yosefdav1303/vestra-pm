@@ -3,6 +3,9 @@
 mod ai;
 mod archive;
 mod assistant;
+mod assistant_act;
+#[cfg(test)]
+mod assistant_act_tests;
 mod assistant_attach;
 #[cfg(test)]
 mod assistant_attach_tests;
@@ -48,6 +51,9 @@ mod project_page;
 mod project_page_tests;
 mod project_tabs;
 mod projects;
+mod quickadd;
+#[cfg(test)]
+mod quickadd_tests;
 mod scrum;
 mod scrum_drag;
 #[cfg(test)]

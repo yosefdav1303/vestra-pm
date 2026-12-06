@@ -482,6 +482,53 @@ pub fn t(source: &str) -> &str {
         "Reasoning low" => "Reasoning rendah",
         "Reasoning medium" => "Reasoning sedang",
         "Reasoning high" => "Reasoning tinggi",
+        "I can tidy the active Canvas layout after your approval. Existing positions are checkpointed first, and nothing has been written yet." => {
+            "Saya bisa merapikan tata letak Canvas aktif setelah Anda setuju. Posisi yang ada disimpan dulu, dan belum ada yang ditulis."
+        }
+        "Tidy active Canvas layout" => "Rapikan tata letak Canvas aktif",
+        "I could not find an active task matching {0}." => {
+            "Saya tidak menemukan task aktif yang cocok dengan {0}."
+        }
+        "I can split this task after your approval. Nothing has been written yet." => {
+            "Saya bisa memecah task ini setelah Anda setuju. Belum ada yang ditulis."
+        }
+        "I need an active task name and a clear date or time to schedule it." => {
+            "Saya butuh nama task aktif dan tanggal atau jam yang jelas untuk menjadwalkannya."
+        }
+        "I can schedule this task after your approval. Nothing has been written yet." => {
+            "Saya bisa menjadwalkan task ini setelah Anda setuju. Belum ada yang ditulis."
+        }
+        "I can create this task after your approval. Nothing has been written yet." => {
+            "Saya bisa membuat task ini setelah Anda setuju. Belum ada yang ditulis."
+        }
+        "Created by Assistant after approval." => "Dibuat oleh Assistant setelah disetujui.",
+        "The schedule request is incomplete." => "Permintaan jadwal belum lengkap.",
+        "No loose Canvas items need alignment." => {
+            "Tidak ada item Canvas lepas yang perlu dirapikan."
+        }
+        "Workspace change applied" => "Perubahan workspace diterapkan",
+        "Assistant action undone" => "Aksi Assistant dibatalkan",
+        "Approval required" => "Perlu persetujuan",
+        "Dismissed" => "Diabaikan",
+        "Undone" => "Dibatalkan",
+        "Applied" => "Diterapkan",
+        "Create task" => "Buat task",
+        "Split task" => "Pecah task",
+        "Schedule task" => "Jadwalkan task",
+        "Canvas tool" => "Alat Canvas",
+        "read workspace" => "baca workspace",
+        "create task" => "buat task",
+        "create subtasks" => "buat subtask",
+        "update schedule" => "ubah jadwal",
+        "read canvas" => "baca canvas",
+        "update canvas layout" => "ubah tata letak canvas",
+        "Permissions" => "Izin",
+        "Repeats {0}" => "Berulang {0}",
+        "Accept" => "Terima",
+        "Dismiss" => "Abaikan",
+        "Undo restores the prior workspace state where possible." => {
+            "Undo mengembalikan keadaan workspace sebelumnya sebisa mungkin."
+        }
         "Answer sources" => "Sumber jawaban",
         "Web search failed" => "Pencarian web gagal",
         "Recently opened" => "Terakhir dibuka",

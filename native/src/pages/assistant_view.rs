@@ -43,6 +43,7 @@ fn new_chat(s: &mut App) {
         return;
     }
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
+    s.chat.acts.clear();
 }
 
 fn add_folder(s: &mut App, _: &mut Tx) {
@@ -266,6 +267,7 @@ fn thread(s: &App, k: &Kit) -> El {
                         .w(0.0)
                         .gap(8.0)
                         .child(Markdown::new(words.clone()).build(k))
+                        .children(super::assistant_act::card(s, index, k))
                         .child(answer_tools(index, &said, k)),
                 ),
         );

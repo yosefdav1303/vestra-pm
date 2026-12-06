@@ -35,6 +35,7 @@ fn open(s: &mut App, id: i64) {
     }
     if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
         s.chat.thread = chat.turns.clone();
+        s.chat.acts.clear();
         s.chat.current = Some(id);
         (s.chat.error, s.chat.said) = (None, None);
     }
@@ -66,6 +67,7 @@ fn archive(s: &mut App, id: i64) {
         );
     }
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
+    s.chat.acts.clear();
     save_chats(s);
 }
 

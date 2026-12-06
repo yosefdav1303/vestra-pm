@@ -36,6 +36,8 @@ pub struct Chat {
     pub before: Option<Vec<(bool, String)>>,
     /// How hard a subscription agent should think: off, low, medium or high.
     pub reasoning: String,
+    /// Workspace changes proposed in the open conversation.
+    pub acts: Vec<super::assistant_act::Act>,
     /// Documents staged for the next question.
     pub docs: Vec<super::assistant_attach::Doc>,
     /// The request in flight, and whether its answer is a screen to draw.
@@ -61,6 +63,7 @@ impl Default for Chat {
             said: None,
             before: None,
             reasoning: "off".to_owned(),
+            acts: Vec::new(),
             docs: Vec::new(),
             waiting: None,
             counted: None,
@@ -234,6 +237,23 @@ pub(super) fn ask(s: &mut App, design: bool) {
         return;
     }
     s.chat.said = None;
+    if let Some((answer, act)) = (!design)
+        .then(|| super::assistant_act::plan(s, &prompt))
+        .flatten()
+    {
+        s.chat.thread.push((true, prompt));
+        s.chat.thread.push((false, answer));
+        if let Some((title, kind)) = act {
+            s.chat.acts.push(super::assistant_act::Act {
+                turn: s.chat.thread.len() - 1,
+                title,
+                kind,
+                state: super::assistant_act::State::Pending,
+            });
+        }
+        (s.chat.prompt, s.chat.error) = (TextEdit::new(""), None);
+        return save_chats(s);
+    }
     let account = super::settings_sub::chosen(&s.chat.provider)
         .filter(|index| super::settings_sub::signed(s, *index) || !s.set.ai.subs.known(*index))
         .zip(super::settings_sub::root());
