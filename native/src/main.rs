@@ -199,7 +199,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let reload = Button::new(t("Reload"))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
-        .on_press(|s: &mut App| s.store.reload())
+        .on_press(|s: &mut App| s.store = Store::open())
         .build(&k)
         .key("reload");
     let shell = SplitView::new(body.scroll(rune::ScrollSpec::default()).h_full().min_h(0.0))
