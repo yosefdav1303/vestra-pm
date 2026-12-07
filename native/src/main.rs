@@ -1078,7 +1078,11 @@ fn window_controls(k: &Kit, maximized: bool) -> El {
         .child(
             button("win-close", "Close", &ui::CLOSE)
                 .hover_fill(ui::rgb("#e5484d"))
-                .on_press_tx(|_: &mut App, tx: &mut Tx| tx.close_window()),
+                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    if ask_close(s, tx) == rune::CloseResponse::Close {
+                        tx.close_window();
+                    }
+                }),
         )
 }
 
@@ -1151,11 +1155,24 @@ fn quit_on_close(s: &mut App, tx: &mut Tx) {
     tx.quit();
 }
 
+/// An Assistant reply still on its way is saved only by this window, so it minimizes instead.
+fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
+    if s.chat.busy() {
+        tx.minimize();
+        rune::CloseResponse::Defer
+    } else {
+        rune::CloseResponse::Close
+    }
+}
+
 /// Closing the main window leaves Vestra running with the Notch and the tray, as in React;
-/// the tray's Quit ends it.
-fn close_main(s: &mut App, _: &mut Tx) {
+/// the tray's Quit ends it. Without a tray (Linux) closing quits.
+fn close_main(s: &mut App, tx: &mut Tx) {
     MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
     pages::flush_note(s);
+    if !cfg!(windows) {
+        quit_on_close(s, tx);
+    }
 }
 
 fn main_window() -> WindowSpec<App> {
@@ -1164,6 +1181,7 @@ fn main_window() -> WindowSpec<App> {
         .titlebar(bar())
         .state(workspace(false))
         .on_focus(reread)
+        .on_close_request(ask_close)
         .on_close(close_main)
 }
 
