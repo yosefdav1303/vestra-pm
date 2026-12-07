@@ -204,6 +204,8 @@ pub struct Shell {
     size: (f32, f32),
     /// The visible part of the window, the only part that takes the pointer on Windows.
     shape: (f32, f32),
+    /// The shape changed in a handler: the next poll draws it before the clip shrinks to it.
+    redraw: bool,
     /// The task counts are giving the pill to the rest since `turned`.
     resting: bool,
     turned: Instant,
@@ -219,6 +221,7 @@ impl Default for Shell {
             checked: Instant::now(),
             size: (0.0, 0.0),
             shape: (0.0, 0.0),
+            redraw: false,
             resting: false,
             turned: Instant::now(),
         }
@@ -497,13 +500,14 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
     let shape = s.island.shell.window(pill);
     let before = s.island.shell.shape;
     s.island.shell.shape = shape;
-    // A change of mode from a hover handler must still be drawn: nothing resizes the window now.
-    tx.invalidate();
+    if shape != before {
+        // Nothing resizes the window any more, so ask for the frame that draws the new shape.
+        s.island.shell.redraw = true;
+        tx.wake_after(Duration::ZERO);
+    }
+    // Grow the clip at once; shrink it only once the smaller shape is drawn (`tick`).
     if shape.0 >= before.0 && shape.1 >= before.1 {
         clip(s);
-    } else {
-        // Shrink the clip only once the smaller shape is drawn, so no frame shows a cut-off panel.
-        tx.wake_after(Duration::from_millis(40));
     }
 }
 
@@ -517,13 +521,18 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     if PREFS_STALE.swap(false, Ordering::Relaxed) {
         s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
     }
-    let mut changed = false;
+    let redraw = std::mem::take(&mut s.island.shell.redraw);
+    let mut changed = redraw;
     if let Ok(anchor) = ANCHOR.lock()
         && let Some((center, top, _)) = *anchor
     {
         crate::corners::hang_notch(center, top);
     }
-    clip(s);
+    if redraw {
+        tx.wake_after(Duration::from_millis(40));
+    } else {
+        clip(s);
+    }
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
     let desk = crate::desk::read();
