@@ -560,6 +560,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         crate::corners::hang_notch(center, top);
     }
     if redraw {
+        crate::corners::repaint_notch();
         tx.wake_after(Duration::from_millis(40));
     } else {
         clip(s);

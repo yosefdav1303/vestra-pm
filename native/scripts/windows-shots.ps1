@@ -33,6 +33,7 @@ function Point([int]$x, [int]$y, [int]$wait = 900) {
 }
 $middle = [int]($screen.Width / 2)
 $env:VESTRA_NOTCH_LOG = "1"
+$env:RUNE_GPU_LOG = "1"
 $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch.log")
 Start-Sleep -Seconds 15
 if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }

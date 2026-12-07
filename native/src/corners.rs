@@ -176,24 +176,28 @@ pub fn clip_notch(frame: (f32, f32), shape: (f32, f32)) {
     if window.is_null() {
         return;
     }
-    let mut bounds = windows_sys::Win32::Foundation::RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: `window` is this process's Notch window and `bounds` outlives the call.
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(window, &mut bounds) };
-    // The window's own pixels per point, so the clip follows a change of display scaling.
-    let whole = bounds.right - bounds.left;
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
+    let (mut outer, mut client) = (RECT { left: 0, top: 0, right: 0, bottom: 0 }, RECT { left: 0, top: 0, right: 0, bottom: 0 });
+    let mut origin = POINT { x: 0, y: 0 };
+    // SAFETY: `window` is this process's Notch window and the out-parameters outlive the calls.
+    unsafe {
+        GetWindowRect(window, &mut outer);
+        GetClientRect(window, &mut client);
+        windows_sys::Win32::Graphics::Gdi::ClientToScreen(window, &mut origin);
+    }
+    // The client area's own pixels per point, so the clip follows a change of display scaling;
+    // a region is in window coordinates, which start at the frame the system keeps around it.
+    let whole = client.right - client.left;
     if whole <= 0 || frame.0 <= 0.0 {
         return;
     }
+    let (dx, dy) = (origin.x - outer.left, origin.y - outer.top);
     let scale = f64::from(whole) / f64::from(frame.0);
     let pixels = |points: f32| (f64::from(points) * scale).round() as i32;
     let width = pixels(shape.0).min(whole);
-    let left = (whole - width) / 2;
-    let rect = [left, 0, left + width, pixels(shape.1).max(1)];
+    let left = dx + (whole - width) / 2;
+    let rect = [left, dy, left + width, dy + pixels(shape.1).max(1)];
     let Ok(mut last) = CLIP.lock() else {
         return;
     };
@@ -212,10 +216,27 @@ pub fn clip_notch(frame: (f32, f32), shape: (f32, f32)) {
         }
     }
     *last = Some(rect);
+    repaint_notch();
     if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
-        eprintln!("notch clip: {rect:?} of {whole} px");
+        // SAFETY: reads a style of this process's window.
+        let style = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongW(window, windows_sys::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE) };
+        eprintln!("notch clip: {rect:?} of {whole} px, ex style {style:#x}");
     }
 }
+
+/// Asks the system to have the whole Notch painted again, so what a grown clip uncovers is the
+/// frame drawn last rather than what the window showed before.
+#[cfg(windows)]
+pub fn repaint_notch() {
+    let window = notch_window();
+    if !window.is_null() {
+        // SAFETY: invalidates this process's own window; no rectangle passed.
+        unsafe { windows_sys::Win32::Graphics::Gdi::InvalidateRect(window, std::ptr::null(), 0) };
+    }
+}
+
+#[cfg(not(windows))]
+pub fn repaint_notch() {}
 
 #[cfg(not(windows))]
 pub fn clip_notch(_: (f32, f32), _: (f32, f32)) {}
