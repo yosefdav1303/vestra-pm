@@ -516,15 +516,19 @@ pub fn handle(s: &mut App, tx: &mut Tx) {
 /// Resizes the window when the size setting changed, and shows the shape of the current mode.
 pub fn fit(s: &mut App, tx: &mut Tx) {
     let pill = pill_of(s);
-    let frame = s.island.shell.frame(pill);
+    let mut frame = s.island.shell.frame(pill);
+    let (shape, before) = (s.island.shell.window(pill), s.island.shell.shape);
+    // A Notch cut down to a sliver can be called occluded, and Rune then stops drawing it until
+    // the window resizes; a one-pixel nudge as it grows back has it draw the new shape at once.
+    if cfg!(windows) && (shape.0 > before.0 || shape.1 > before.1) && frame == s.island.shell.size {
+        frame.1 += 1.0;
+    }
     if frame != s.island.shell.size {
         s.island.shell.size = frame;
         tx.resize_window_instant(frame);
         // Look again once the window has its new size, to hang it back on the middle.
         tx.wake_after(Duration::from_millis(60));
     }
-    let shape = s.island.shell.window(pill);
-    let before = s.island.shell.shape;
     s.island.shell.shape = shape;
     if shape != before {
         // Nothing resizes the window any more, so ask for the frame that draws the new shape.
