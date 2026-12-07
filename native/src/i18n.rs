@@ -215,6 +215,7 @@ pub fn t(source: &str) -> &str {
         }
         " (optional)" => " (tidak wajib)",
         "AI provider" => "Penyedia AI",
+        "API key" => "API key",
         "API key is empty" => "API key kosong",
         "API key removed" => "API key dihapus",
         "API key saved" => "API key tersimpan",
@@ -478,6 +479,10 @@ pub fn t(source: &str) -> &str {
         "Only text documents can be attached here: Markdown, text, CSV, JSON, HTML, and XML." => {
             "Hanya dokumen teks yang bisa dilampirkan di sini: Markdown, teks, CSV, JSON, HTML, dan XML."
         }
+        "AI model" => "Model AI",
+        "Default model" => "Model default",
+        "Local mode" => "Mode lokal",
+        "Reasoning mode" => "Mode reasoning",
         "Reasoning off" => "Reasoning mati",
         "Reasoning low" => "Reasoning rendah",
         "Reasoning medium" => "Reasoning sedang",

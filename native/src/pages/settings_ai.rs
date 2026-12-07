@@ -57,7 +57,43 @@ impl Default for Form {
     }
 }
 
-fn write(s: &mut App, key: &str, value: &str) {
+impl Form {
+    pub(super) fn holds_key(&self, index: usize) -> bool {
+        self.held[index]
+    }
+
+    pub(super) fn key_model(&self, index: usize) -> String {
+        let model = self.models[index].text.trim();
+        if model.is_empty() {
+            MAKERS[index].model.to_owned()
+        } else {
+            model.to_owned()
+        }
+    }
+
+    pub(super) fn set_key_model(&mut self, index: usize, model: &str) {
+        self.models[index] = TextEdit::new(model);
+    }
+}
+
+/// The fallback choice in the Assistant picker: Other provider when it can answer, else local mode.
+pub(super) fn custom_label(s: &App) -> String {
+    let kind = s.store.setting("provider.kind").unwrap_or_default();
+    let ready = s.set.ai.custom_held || kind == "ollama";
+    if !kind.is_empty() && ready {
+        let name = s.store.setting("provider.name").unwrap_or_default();
+        let model = s.store.setting("provider.model").unwrap_or_default();
+        if model.is_empty() {
+            name
+        } else {
+            format!("{name} · {model}")
+        }
+    } else {
+        t("Local mode").to_owned()
+    }
+}
+
+pub(super) fn write(s: &mut App, key: &str, value: &str) {
     let (key, value) = (key.to_owned(), value.to_owned());
     s.store
         .write(move |connection| vestra_core::write_setting(connection, &key, &value));

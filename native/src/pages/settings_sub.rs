@@ -53,6 +53,8 @@ struct Seen {
 pub struct Subs {
     seen: [Seen; 3],
     sign: [Sign; 3],
+    models: [Vec<acp::AiModel>; 3],
+    current: [String; 3],
     redirect: [TextEdit; 3],
     looked: bool,
 }
@@ -62,6 +64,8 @@ impl Default for Subs {
         Subs {
             seen: Default::default(),
             sign: Default::default(),
+            models: std::array::from_fn(|_| Vec::new()),
+            current: std::array::from_fn(|_| String::new()),
             redirect: std::array::from_fn(|_| TextEdit::new("")),
             looked: false,
         }
@@ -73,10 +77,20 @@ impl Subs {
     pub fn known(&self, index: usize) -> bool {
         !matches!(self.sign[index], Sign::Unknown | Sign::Checking)
     }
+
+    /// Models the signed-in agent offers, when the last check reported them.
+    pub fn models(&self, index: usize) -> &[acp::AiModel] {
+        &self.models[index]
+    }
+
+    /// The model the agent itself is on, used until the user picks one.
+    pub fn current(&self, index: usize) -> &str {
+        &self.current[index]
+    }
 }
 
 enum Reply {
-    Status(Result<bool, String>),
+    Status(Result<acp::AiStatus, String>),
     Installed(Result<(), String>),
     Login(Result<(), String>),
     Redirect(Result<u16, String>),
@@ -137,9 +151,7 @@ fn work(index: usize, job: impl FnOnce(PathBuf, &'static str) -> Reply + Send + 
 
 fn check(s: &mut App, index: usize) {
     s.set.ai.subs.sign[index] = Sign::Checking;
-    work(index, |root, id| {
-        Reply::Status(acp::status(&root, id).map(|status| status.signed_in))
-    });
+    work(index, |root, id| Reply::Status(acp::status(&root, id)));
 }
 
 fn install(s: &mut App, index: usize) {
@@ -201,9 +213,15 @@ fn use_account(s: &mut App, index: usize) {
 
 fn land(s: &mut App, index: usize, reply: Reply) {
     match reply {
-        Reply::Status(Ok(signed)) => {
-            s.set.ai.subs.sign[index] = if signed { Sign::In } else { Sign::Out };
-            if !signed && chosen(&s.chat.provider) == Some(index) {
+        Reply::Status(Ok(status)) => {
+            s.set.ai.subs.sign[index] = if status.signed_in {
+                Sign::In
+            } else {
+                Sign::Out
+            };
+            s.set.ai.subs.models[index] = status.models;
+            s.set.ai.subs.current[index] = status.current;
+            if !status.signed_in && chosen(&s.chat.provider) == Some(index) {
                 super::settings_ai::choose(s, "");
             }
             super::settings_ai::name_route(s);
@@ -235,7 +253,8 @@ pub fn tick_ai(s: &mut App, tx: &mut Tx) -> bool {
     for (index, reply) in replies {
         land(s, index, reply);
     }
-    let shown = s.page == crate::Page::Settings && s.set.section == 5;
+    let shown =
+        (s.page == crate::Page::Settings && s.set.section == 5) || s.page == crate::Page::Assistant;
     let busy = s
         .set
         .ai

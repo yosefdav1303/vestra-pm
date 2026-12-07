@@ -534,7 +534,7 @@ pub struct AiModel {
     pub name: String,
 }
 
-#[derive(Serialize, Debug, Default, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct AiStatus {
     pub signed_in: bool,
     pub models: Vec<AiModel>,
