@@ -493,6 +493,10 @@ pub(super) fn pop_on(base: El, k: &Kit) -> El {
 
 /// The wheel zooms at the pointer, as in React, on the board and on the pen layer over it.
 pub fn wheel_zoom(s: &mut App, wheel: WheelEvent, tx: &mut Tx) -> bool {
+    // A stroke being drawn keeps its points on screen until it lands, at the zoom it began at.
+    if !s.board.tools.points.is_empty() {
+        return true;
+    }
     zoom_at(s, (wheel.dy * 0.0015).exp(), (wheel.x, wheel.y));
     tx.instant();
     true
