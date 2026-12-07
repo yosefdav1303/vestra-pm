@@ -928,7 +928,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             true
         })
         .child(sidebar(s, &k, cfg!(target_os = "macos")))
-        .child(main);
+        .child(main)
+        .children(resize_edges(cx.is_maximized()));
     rune_kit::root(shell, layer)
 }
 
@@ -1045,6 +1046,31 @@ fn bar() -> rune::Titlebar {
     rune::Titlebar::new(44.0)
         .own_frame(true)
         .controls(!OWN_CONTROLS)
+}
+
+/// The round cut-out on Windows (`corners::round_main`) leaves out the resize border Windows
+/// keeps outside the client area, so the window's sides and lower corners resize from here.
+fn resize_edges(maximized: bool) -> Vec<El> {
+    use rune::ResizeEdge::{East, South, SouthEast, SouthWest, West};
+    const EDGE: f32 = 5.0;
+    const CORNER: f32 = 14.0;
+    if !cfg!(windows) || maximized {
+        return Vec::new();
+    }
+    let band = |key: &'static str, edge, pin: [Option<f32>; 4], w: Option<f32>, h: Option<f32>| {
+        let [left, top, right, bottom] = pin;
+        let part = el().key(key).pin(left, top, right, bottom).window_resize(edge);
+        let part = w.map_or(part.clone(), |w| part.w(w));
+        h.map_or(part.clone(), |h| part.h(h))
+    };
+    let (near, far) = (Some(0.0), None);
+    vec![
+        band("edge-w", West, [near, near, far, near], Some(EDGE), None),
+        band("edge-e", East, [far, near, near, near], Some(EDGE), None),
+        band("edge-s", South, [near, far, near, near], None, Some(EDGE)),
+        band("edge-sw", SouthWest, [near, far, far, near], Some(CORNER), Some(CORNER)),
+        band("edge-se", SouthEast, [far, far, near, near], Some(CORNER), Some(CORNER)),
+    ]
 }
 
 fn window_controls(k: &Kit, maximized: bool) -> El {
