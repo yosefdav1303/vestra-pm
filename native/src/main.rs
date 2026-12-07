@@ -1040,10 +1040,11 @@ fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
 /// The bar draws the three buttons the frameless React window has, as React did on Windows
 /// and Linux. macOS keeps its own.
 const OWN_CONTROLS: bool = !cfg!(target_os = "macos");
+const BAR_H: f32 = 44.0;
 
 /// The top bar is the titlebar, as in the frameless React window.
 fn bar() -> rune::Titlebar {
-    rune::Titlebar::new(44.0)
+    rune::Titlebar::new(BAR_H)
         .own_frame(true)
         .controls(!OWN_CONTROLS)
 }
@@ -1059,17 +1060,38 @@ fn resize_edges(maximized: bool) -> Vec<El> {
     }
     let band = |key: &'static str, edge, pin: [Option<f32>; 4], w: Option<f32>, h: Option<f32>| {
         let [left, top, right, bottom] = pin;
-        let part = el().key(key).pin(left, top, right, bottom).window_resize(edge);
+        let part = el()
+            .key(key)
+            .pin(left, top, right, bottom)
+            .window_resize(edge);
         let part = w.map_or(part.clone(), |w| part.w(w));
         h.map_or(part.clone(), |h| part.h(h))
     };
     let (near, far) = (Some(0.0), None);
     vec![
         band("edge-w", West, [near, near, far, near], Some(EDGE), None),
-        band("edge-e", East, [far, near, near, near], Some(EDGE), None),
+        band(
+            "edge-e",
+            East,
+            [far, Some(BAR_H), near, near],
+            Some(EDGE),
+            None,
+        ),
         band("edge-s", South, [near, far, near, near], None, Some(EDGE)),
-        band("edge-sw", SouthWest, [near, far, far, near], Some(CORNER), Some(CORNER)),
-        band("edge-se", SouthEast, [far, far, near, near], Some(CORNER), Some(CORNER)),
+        band(
+            "edge-sw",
+            SouthWest,
+            [near, far, far, near],
+            Some(CORNER),
+            Some(CORNER),
+        ),
+        band(
+            "edge-se",
+            SouthEast,
+            [far, far, near, near],
+            Some(CORNER),
+            Some(CORNER),
+        ),
     ]
 }
 
