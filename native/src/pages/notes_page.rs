@@ -417,6 +417,19 @@ fn list(s: &App, k: &Kit) -> El {
         )
 }
 
+/// A heading's text style, shown alike while the line is edited and once it is not.
+fn heading(found: Kind) -> Option<TextStyle> {
+    match found {
+        Kind::H1 => Some(TextStyle {
+            tracking: -0.52,
+            ..ui::display(26.0, 800.0).lh(32.5)
+        }),
+        Kind::H2 => Some(ui::display(19.0, 750.0).lh(24.7)),
+        Kind::H3 => Some(ui::display(15.5, 700.0).lh(21.7)),
+        _ => None,
+    }
+}
+
 fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
     let c = &k.c;
     let soft = c.text_base.alpha(0.86);
@@ -427,9 +440,12 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
     }
     if s.nv.block == Some(index) && found != Kind::Table {
         let lead = match found {
-            Kind::Text | Kind::Table | Kind::Divider => String::new(),
+            Kind::Text | Kind::Table | Kind::Divider | Kind::H1 | Kind::H2 | Kind::H3 => {
+                String::new()
+            }
             _ => s.nv.prefix.trim_end().to_owned(),
         };
+        let typed_as = heading(found).map(|style| s.nv.font.on(style, false));
         let line = row()
             .w_full()
             .min_h(30.0)
@@ -437,11 +453,15 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .center_y()
             .radius(6.0)
             .fill(c.text_base.alpha(0.03))
-            .child(text(lead).font(face(12.5, 600.0)).color(c.text_faint))
+            .children(
+                (!lead.is_empty())
+                    .then(|| text(lead).font(face(12.5, 600.0)).color(c.text_faint)),
+            )
             .child(
                 el().grow(1.0).w(0.0).child(
-                    TextInput::new(&s.nv.line)
-                        .plain()
+                    typed_as
+                        .into_iter()
+                        .fold(TextInput::new(&s.nv.line).plain(), TextInput::text_style)
                         .placeholder(t("Type / for blocks"))
                         .width(None)
                         .autofocus()
@@ -481,7 +501,25 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .children(tools::under(s, k));
     }
     let plain = |style: TextStyle, ink: Color| {
-        text(words.to_owned())
+        let (styled, hidden) = super::notes_inline::inline(words);
+        let spans: Vec<rune::Span> = styled
+            .into_iter()
+            .map(|(range, how)| {
+                let mut span = rune::Span::new(range.start, range.end);
+                match how {
+                    super::notes_inline::Style::Bold => span.weight = Some(700.0),
+                    super::notes_inline::Style::Italic => span.italic = true,
+                    super::notes_inline::Style::Code => {
+                        span.mono = true;
+                        span.bg = Some(c.text_base.alpha(0.08));
+                        span.bg_pad = 2.0;
+                    }
+                }
+                span
+            })
+            .collect();
+        rune::rich(words.to_owned(), spans)
+            .conceal(hidden)
             .font(
                 s.nv.font
                     .on(style, !matches!(found, Kind::H1 | Kind::H2 | Kind::H3)),
@@ -494,21 +532,14 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
         _ if super::notes_images::reference(line).is_some() => {
             super::notes_images::picture(s, line, k)
         }
-        Kind::H1 => el().w_full().pt(8.0).child(plain(
-            TextStyle {
-                tracking: -0.52,
-                ..ui::display(26.0, 800.0).lh(32.5)
-            },
-            c.text_base,
-        )),
-        Kind::H2 => el()
+        Kind::H1 | Kind::H2 | Kind::H3 => el()
             .w_full()
-            .pt(6.0)
-            .child(plain(ui::display(19.0, 750.0).lh(24.7), c.text_base)),
-        Kind::H3 => el()
-            .w_full()
-            .pt(4.0)
-            .child(plain(ui::display(15.5, 700.0).lh(21.7), c.text_base)),
+            .pt(match found {
+                Kind::H1 => 8.0,
+                Kind::H2 => 6.0,
+                _ => 4.0,
+            })
+            .child(plain(heading(found).unwrap_or(face(14.5, 400.0).lh(24.0)), c.text_base)),
         Kind::Todo(done) => {
             let mut check = el()
                 .size(15.0, 15.0)

@@ -1036,9 +1036,9 @@ fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
         .resize_anchor(rune::ResizeAnchor::Top)
 }
 
-/// Linux desktops name their own caption buttons (GNOME: close alone), so the bar draws the
-/// three the React window has. Windows and macOS keep the system's.
-const OWN_CONTROLS: bool = cfg!(target_os = "linux");
+/// The bar draws the three buttons the frameless React window has, as React did on Windows
+/// and Linux. macOS keeps its own.
+const OWN_CONTROLS: bool = !cfg!(target_os = "macos");
 
 /// The top bar is the titlebar, as in the frameless React window.
 fn bar() -> rune::Titlebar {
