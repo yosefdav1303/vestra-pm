@@ -89,16 +89,14 @@ pub fn round_main() {
 #[cfg(not(windows))]
 pub fn round_main() {}
 
-/// Puts the Notch window back under `center` at `top` (screen pixels) when a resize or a change
-/// of display scale left it off the middle.
+/// This process's Notch window, found once by its title.
 #[cfg(windows)]
-pub fn hang_notch(center: i32, top: i32) {
+fn notch_window() -> windows_sys::Win32::Foundation::HWND {
     use std::sync::atomic::{AtomicIsize, Ordering};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SWP_NOACTIVATE,
-        SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId,
     };
 
     static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -124,7 +122,19 @@ pub fn hang_notch(center: i32, top: i32) {
         // SAFETY: `each` matches WNDENUMPROC and uses no state beyond the static.
         unsafe { EnumWindows(Some(each), 0) };
     }
-    let window = WINDOW.load(Ordering::Relaxed) as HWND;
+    WINDOW.load(Ordering::Relaxed) as HWND
+}
+
+/// Puts the Notch window back under `center` at `top` (screen pixels) when a resize or a change
+/// of display scale left it off the middle.
+#[cfg(windows)]
+pub fn hang_notch(center: i32, top: i32) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+
+    let window = notch_window();
     if window.is_null() {
         return;
     }
@@ -152,6 +162,47 @@ pub fn hang_notch(center: i32, top: i32) {
         }
     }
 }
+
+/// Lets only the Notch's visible `shape` (points, hanging from the top centre of a `frame`
+/// points wide) show and take the pointer, so the rest of the window passes clicks through and
+/// a change of mode never resizes the window itself.
+#[cfg(windows)]
+pub fn clip_notch(frame: (f32, f32), shape: (f32, f32), scale: f64) {
+    use std::sync::Mutex;
+    use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+
+    static CLIP: Mutex<Option<[i32; 4]>> = Mutex::new(None);
+    let window = notch_window();
+    if window.is_null() {
+        return;
+    }
+    let pixels = |points: f32| (f64::from(points) * scale).round() as i32;
+    let whole = pixels(frame.0);
+    let width = pixels(shape.0).min(whole);
+    let left = (whole - width) / 2;
+    let rect = [left, 0, left + width, pixels(shape.1).max(1)];
+    let Ok(mut last) = CLIP.lock() else {
+        return;
+    };
+    if *last == Some(rect) {
+        return;
+    }
+    // SAFETY: the region is handed to the system on success and deleted here otherwise.
+    unsafe {
+        let region = CreateRectRgn(rect[0], rect[1], rect[2], rect[3]);
+        if region.is_null() {
+            return;
+        }
+        if SetWindowRgn(window, region, 1) == 0 {
+            DeleteObject(region);
+            return;
+        }
+    }
+    *last = Some(rect);
+}
+
+#[cfg(not(windows))]
+pub fn clip_notch(_: (f32, f32), _: (f32, f32), _: f64) {}
 
 #[cfg(not(windows))]
 pub fn hang_notch(_: i32, _: i32) {}

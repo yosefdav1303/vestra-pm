@@ -443,6 +443,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             )
         };
         let mut item = item.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            tx.instant();
             if page == Page::Search {
                 return pages::open_palette(s, tx);
             }
@@ -647,8 +648,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    // Pages and the Notch change in place: nothing slides or grows on the way.
-    cx.reduced_motion(true);
+    // Pages change in place; the Notch keeps the React client's idle motion (bars, weather).
+    cx.reduced_motion(!s.notch);
     // The Notch always stays dark.
     let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
     let palette = (!s.notch)
@@ -897,10 +898,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .child(top)
         .child(body.grow(1.0).min_h(0.0));
+    // Pages and sections change in place: nothing the window gains or loses fades.
     let shell = row()
         .w_full()
         .h_full()
         .fill(k.c.page)
+        .instant_changes()
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
             if key.is_command('s') {
                 pages::flush_note(s);

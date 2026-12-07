@@ -14,6 +14,8 @@ const PANEL: (f32, f32) = (420.0, 390.0);
 const TUCKED_HEIGHT: f32 = 6.0;
 /// The strip at the top edge of the screen that opens the panel.
 const TOP_EDGE: f32 = 3.0;
+/// The smallest and largest Notch size the Settings slider offers.
+pub const ZOOM: (f32, f32) = (0.6, 1.6);
 /// The gap a floating island keeps from the top edge.
 const GAP: f32 = 8.0;
 const MARGIN: f32 = 12.0;
@@ -85,8 +87,8 @@ impl Prefs {
             },
             zoom: setting("notch.size")
                 .and_then(|size| size.parse::<f32>().ok())
-                .filter(|size| [0.85, 1.0, 1.2, 1.4].contains(size))
-                .unwrap_or(1.0),
+                .filter(|size| size.is_finite())
+                .map_or(1.0, |size| size.clamp(ZOOM.0, ZOOM.1)),
             first_tab: setting("notch.default_tab")
                 .and_then(|tab| tab.parse().ok())
                 .filter(|tab| *tab < 8)
@@ -157,7 +159,7 @@ impl Pill {
             Pill::Idle => PILL.0,
             Pill::Sky => 204.0,
             Pill::Overdue | Pill::Agenda => 236.0,
-            Pill::Focus => 250.0,
+            Pill::Focus => 200.0,
             Pill::Lyric => 280.0,
         }
     }
@@ -201,6 +203,8 @@ pub struct Shell {
     since: Instant,
     checked: Instant,
     size: (f32, f32),
+    /// The visible part of the window, the only part that takes the pointer on Windows.
+    shape: (f32, f32),
     /// The task counts are giving the pill to the rest since `turned`.
     resting: bool,
     turned: Instant,
@@ -215,6 +219,7 @@ impl Default for Shell {
             since: Instant::now(),
             checked: Instant::now(),
             size: (0.0, 0.0),
+            shape: (0.0, 0.0),
             resting: false,
             turned: Instant::now(),
         }
@@ -326,6 +331,17 @@ impl Shell {
     }
 
     /// The window's size in screen points for this mode.
+    /// The window's own size. On Windows it stays the open panel's size and only the visible
+    /// shape takes the pointer, so changing mode never resizes the window under the pointer.
+    pub fn frame(&self, pill: Pill) -> (f32, f32) {
+        if cfg!(windows) {
+            let zoom = self.prefs.zoom;
+            (PANEL.0 * zoom, (PANEL.1 + self.prefs.gap()) * zoom)
+        } else {
+            self.window(pill)
+        }
+    }
+
     pub fn window(&self, pill: Pill) -> (f32, f32) {
         let (zoom, gap) = (self.prefs.zoom, self.prefs.gap());
         match self.mode {
@@ -469,14 +485,25 @@ pub fn handle(s: &mut App, tx: &mut Tx) {
     apply(s, Event::Handle, tx, "handle");
 }
 
-/// Resizes the window when its mode, the pill's width or the size setting changed.
+/// Resizes the window when the size setting changed, and shows the shape of the current mode.
 pub fn fit(s: &mut App, tx: &mut Tx) {
-    let size = s.island.shell.window(pill_of(s));
-    if size != s.island.shell.size {
-        s.island.shell.size = size;
-        tx.resize_window_instant(size);
+    let pill = pill_of(s);
+    let frame = s.island.shell.frame(pill);
+    if frame != s.island.shell.size {
+        s.island.shell.size = frame;
+        tx.resize_window_instant(frame);
         // Look again once the window has its new size, to hang it back on the middle.
         tx.wake_after(Duration::from_millis(60));
+    }
+    s.island.shell.shape = s.island.shell.window(pill);
+    clip(s);
+}
+
+fn clip(s: &App) {
+    if let Ok(anchor) = ANCHOR.lock()
+        && let Some((_, _, scale)) = *anchor
+    {
+        crate::corners::clip_notch(s.island.shell.size, s.island.shell.shape, scale);
     }
 }
 
@@ -492,6 +519,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     {
         crate::corners::hang_notch(center, top);
     }
+    clip(s);
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
     let desk = crate::desk::read();

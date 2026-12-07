@@ -19,6 +19,14 @@ function Shot([string]$name) {
   $bitmap.Save((Join-Path $Out "$name.png"))
   $graphics.Dispose(); $bitmap.Dispose()
 }
+function Burst([string]$name) {
+  $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2) - 300), 0, 600, 480
+  $bitmap = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+  $bitmap.Save((Join-Path $Out "$name.png"))
+  $graphics.Dispose(); $bitmap.Dispose()
+}
 function Point([int]$x, [int]$y, [int]$wait = 900) {
   [Mouse]::SetCursorPos($x, $y) | Out-Null
   Start-Sleep -Milliseconds $wait
@@ -31,6 +39,9 @@ if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitC
 Point 200 600; Shot "01-idle"
 # From below, as a pointer on its way to a browser tab would come.
 Point $middle 120 300; Point $middle 60 300; Point $middle 20; Shot "02-from-below"
+# Frame by frame while it opens from the top edge: the shape must never show as a box.
+[Mouse]::SetCursorPos($middle, 0) | Out-Null
+foreach ($frame in 1..12) { Burst ("03-opening-{0:d2}" -f $frame) }
 Point $middle 0; Shot "03-top-edge"
 Point $middle 150; Shot "04-inside-panel"
 Point ($middle - 150) 370 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"

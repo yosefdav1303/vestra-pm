@@ -125,7 +125,7 @@ pub(super) fn due_counts(s: &App) -> (usize, usize) {
 
 /// The size the window should have for what it shows now.
 pub fn wanted_size(s: &App) -> (f32, f32) {
-    s.island.shell.window(island::pill(s))
+    s.island.shell.frame(island::pill(s))
 }
 
 /// The open task to do next: in progress first, then the earliest due date.
@@ -306,12 +306,16 @@ fn pill(s: &App) -> El {
             let total = s.timer.total().max(1) as f32;
             let done = 1.0 - s.timer.shown as f32 / total;
             line = line
-                .child(icon(&ui::TIMER, 12.0).color(ink(0.9)))
-                .child(strong(clock(s.timer.shown)).color(ui::rgb(AMBER)))
+                .child(icon(&ui::TIMER, 13.0).color(ui::rgb(AMBER)))
+                .child(
+                    text(clock(s.timer.shown))
+                        .font(face(13.0, 700.0))
+                        .color(ui::rgb(AMBER)),
+                )
                 .child(el().grow(1.0).min_w(0.0).child(small(title).truncate()))
                 .child(
-                    el().size(34.0, 3.0).radius(2.0).fill(ink(0.15)).child(
-                        el().size(34.0 * done.clamp(0.0, 1.0), 3.0)
+                    el().size(28.0, 3.0).radius(2.0).fill(ink(0.25)).child(
+                        el().size(28.0 * done.clamp(0.0, 1.0), 3.0)
                             .radius(2.0)
                             .fill(ui::rgb(AMBER)),
                     ),
@@ -1463,16 +1467,32 @@ fn panel(s: &App, k: &Kit) -> El {
         .child(rail)
 }
 
-/// The Notch window: the pill, the thin line it leaves, or the panel.
+/// The panel's arrival each time it opens, as the React client's `notch-in`.
+static ARRIVE: [rune::Beat; 2] = [
+    rune::Beat::new(0.0).opacity(0.0).translate(0.0, -6.0).scale(0.97),
+    rune::Beat::new(0.22),
+];
+
+/// The Notch window: the pill, the thin line it leaves, or the panel, hanging from the top
+/// centre of a window that may be wider than it.
 pub fn notch(s: &App, k: &Kit) -> El {
     let shell = &s.island.shell;
     let (body, gap) = match shell.mode {
-        Mode::Open => (panel(s, k), shell.prefs.gap()),
+        Mode::Open => (
+            el().w_full()
+                .child(panel(s, k))
+                .sequence(rune::Sequence::new(&ARRIVE))
+                .key("notch-panel"),
+            shell.prefs.gap(),
+        ),
         Mode::Pill => (pill(s), shell.prefs.gap()),
         Mode::Tucked | Mode::Dodged => (handle(), 0.0),
     };
-    el().w_full()
-        .h_full()
+    let zoom = shell.prefs.zoom;
+    let (width, height) = shell.window(island::pill(s));
+    let shape = el()
+        .w(width / zoom)
+        .h(height / zoom)
         .pt(gap)
         .child(body)
         .on_hover_change(|s: &mut App, over, tx| {
@@ -1481,7 +1501,8 @@ pub fn notch(s: &App, k: &Kit) -> El {
             } else {
                 island::left(s, tx);
             }
-        })
+        });
+    row().w_full().h_full().justify_center().child(shape)
 }
 
 #[cfg(test)]

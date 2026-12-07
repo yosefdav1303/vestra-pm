@@ -11,6 +11,13 @@ use crate::i18n::t;
 use crate::{App, ui};
 
 /// The icon for a WMO weather code.
+/// The weather icon's slow float, as the React client's `wx-float`.
+static FLOAT: [rune::Beat; 3] = [
+    rune::Beat::new(0.0),
+    rune::Beat::new(1.6).translate(0.0, -2.0),
+    rune::Beat::new(3.2),
+];
+
 pub(super) fn sky_icon(code: i64, day: bool) -> &'static Icon {
     match code {
         0 | 1 if day => &ui::SUN,
@@ -90,7 +97,12 @@ fn known(weather: &Weather) -> El {
         weather.humidity.round() as i64
     ));
     let head = band(Some((weather.code, weather.day)))
-        .child(icon(sky_icon(weather.code, weather.day), 24.0).color(ui::rgb(INK)))
+        .child(
+            icon(sky_icon(weather.code, weather.day), 24.0)
+                .color(ui::rgb(INK))
+                .sequence(rune::Sequence::new(&FLOAT).repeating())
+                .key("notch-sky-float"),
+        )
         .child(
             text(degrees(weather.temperature))
                 .font(ui::display(22.0, 800.0))
@@ -463,13 +475,33 @@ pub(super) fn system_tab(s: &App) -> El {
 }
 
 /// The three bars a playing song shows in the pill.
+/// One equalizer bar's beat, as the React client's `eq` keyframes: down to 3 points and back.
+const fn eq_beats(tall: f32) -> [rune::Beat; 3] {
+    [
+        rune::Beat::new(0.0),
+        rune::Beat::new(0.9).translate(0.0, tall - 3.0),
+        rune::Beat::new(1.8),
+    ]
+}
+
+static EQ: [[rune::Beat; 3]; 3] = [eq_beats(5.0), eq_beats(11.0), eq_beats(7.0)];
+const EQ_TALL: [f32; 3] = [5.0, 11.0, 7.0];
+
+/// The three bars beside a lyric, bouncing like the React client's equalizer.
 pub(super) fn bars() -> El {
-    let bar = |tall: f32| el().size(2.0, tall).radius(1.0).fill(ui::rgb(INK));
-    row()
-        .gap(2.0)
-        .h(12.0)
-        .center_y()
-        .child(bar(6.0))
-        .child(bar(11.0))
-        .child(bar(8.0))
+    let bar = |index: usize| {
+        let tall = EQ_TALL[index];
+        el().size(2.0, 11.0).clip_rounded(1.0).pt(11.0 - tall).child(
+            el().size(2.0, tall)
+                .radius(1.0)
+                .fill(ui::rgb(OK))
+                .sequence(
+                    rune::Sequence::new(&EQ[index])
+                        .delay(index as f64 * 0.2)
+                        .repeating(),
+                )
+                .key(format!("notch-eq-{index}")),
+        )
+    };
+    row().gap(2.0).h(11.0).child(bar(0)).child(bar(1)).child(bar(2))
 }
