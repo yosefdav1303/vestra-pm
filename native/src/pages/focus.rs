@@ -179,7 +179,7 @@ impl Timer {
         self.shown = self.from;
     }
 
-    fn pause(&mut self) {
+    pub fn pause(&mut self) {
         if self.running.is_some() {
             let left = self.left().max(1);
             self.running = None;
@@ -344,7 +344,10 @@ pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
         if was_break {
             crate::tray::notify("Vestra Focus", t("Break finished — ready to focus."));
         } else {
-            crate::tray::notify("Vestra Focus", t("Focus session finished — time for a break."));
+            crate::tray::notify(
+                "Vestra Focus",
+                t("Focus session finished — time for a break."),
+            );
         }
         sync_timer(s);
         s.store.reload();

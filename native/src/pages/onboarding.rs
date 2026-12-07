@@ -17,7 +17,10 @@ const LONGEST: usize = 40;
 
 /// The welcome still has to be answered: it never was, and no name is saved.
 pub fn due(s: &App) -> bool {
-    s.store.error.is_none() && pending(s.store.setting(DONE), s.store.setting(NAME))
+    // A workspace the Tauri app filled is not a first launch, though it saved no name here.
+    let used =
+        !(s.store.tasks.is_empty() && s.store.notes.is_empty() && s.store.projects.is_empty());
+    s.store.error.is_none() && !used && pending(s.store.setting(DONE), s.store.setting(NAME))
 }
 
 pub fn pending(done: Option<String>, name: Option<String>) -> bool {

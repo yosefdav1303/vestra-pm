@@ -110,6 +110,7 @@ pub fn load_chats(s: &mut App) {
         .store
         .setting(CHATS)
         .and_then(|raw| serde_json::from_str(&raw).ok())
+        .or_else(|| super::assistant_old::read(s.store.root.as_deref()?))
         .unwrap_or_default();
     s.chat.folders = saved["folders"]
         .as_array()

@@ -32,6 +32,8 @@ pub struct Tools {
     pub history: Option<Vec<NoteVersion>>,
     pub quick: TextEdit,
     pub pictures: super::notes_images::Pictures,
+    /// The `/` menu row the arrow keys are on.
+    pub pick: usize,
 }
 
 pub struct Slash {
@@ -225,13 +227,32 @@ pub fn enter_picks(s: &mut App) -> bool {
     if !s.nv.prefix.is_empty() {
         return false;
     }
-    match slash(&s.nv.line.text).as_deref() {
-        Some([first, ..]) => {
-            choose(s, *first);
+    match slash(&s.nv.line.text) {
+        Some(found) if !found.is_empty() => {
+            let at = s.nv.tools.pick.min(found.len() - 1);
+            s.nv.tools.pick = 0;
+            choose(s, found[at]);
             true
         }
         _ => false,
     }
+}
+
+/// Up and down move through the `/` menu while it is open; true when the key was taken.
+pub fn arrows(s: &mut App, down: bool) -> bool {
+    if !s.nv.prefix.is_empty() {
+        return false;
+    }
+    let Some(found) = slash(&s.nv.line.text).filter(|found| !found.is_empty()) else {
+        return false;
+    };
+    let at = s.nv.tools.pick.min(found.len() - 1);
+    s.nv.tools.pick = if down {
+        (at + 1) % found.len()
+    } else {
+        (at + found.len() - 1) % found.len()
+    };
+    true
 }
 
 fn menu(k: &Kit) -> El {
@@ -281,7 +302,8 @@ pub fn under(s: &App, k: &Kit) -> Option<El> {
                 ),
             );
         }
-        for index in found {
+        let picked = s.nv.tools.pick.min(found.len().saturating_sub(1));
+        for (place, index) in found.into_iter().enumerate() {
             let entry = &SLASH[index];
             list = list.child(
                 item(
@@ -290,6 +312,11 @@ pub fn under(s: &App, k: &Kit) -> Option<El> {
                     t(entry.hint).to_owned(),
                     k,
                 )
+                .fill(if place == picked {
+                    k.c.hover
+                } else {
+                    rune::Color::TRANSPARENT
+                })
                 .key(format!("slash-{index}"))
                 .on_press(move |s: &mut App| choose(s, index)),
             );
@@ -394,13 +421,13 @@ pub fn block_tools(index: usize, k: &Kit) -> El {
         )
 }
 
-/// The grip that shows beside a hovered block; dragging it moves the block.
-pub fn grip(index: usize, k: &Kit) -> El {
+/// The grip that shows beside a hovered block, or the one being edited (`shown`); dragging it moves the block.
+pub fn grip(index: usize, shown: bool, k: &Kit) -> El {
     el().w(18.0)
         .h(24.0)
         .center()
         .radius(5.0)
-        .group_opacity(0.0, 1.0)
+        .group_opacity(if shown { 1.0 } else { 0.0 }, 1.0)
         .hover_fill(k.c.hover)
         .key(format!("block-grip-{index}"))
         .label(t("Drag to move"))

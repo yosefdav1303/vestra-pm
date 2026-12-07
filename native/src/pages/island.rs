@@ -183,6 +183,10 @@ pub enum Event {
     Pointer {
         near_pill: bool,
         on_panel: bool,
+        /// At the very top of the screen, over the pill's place.
+        at_edge: bool,
+        /// Over the pill itself.
+        on_pill: bool,
     },
     Blind,
     Tick,
@@ -238,7 +242,12 @@ impl Shell {
                 self.since = Instant::now();
                 match (behavior, self.mode) {
                     (_, Mode::Open) => {}
-                    (Behavior::Dodge, Mode::Dodged) => self.turn(Mode::Open),
+                    // Where the screen tells the pointer's place, only the top edge opens.
+                    (Behavior::Dodge, Mode::Dodged) => {
+                        if depth.is_none_or(|depth| depth <= TOP_EDGE) {
+                            self.turn(Mode::Open);
+                        }
+                    }
                     (Behavior::Dodge, _) => {
                         let at_edge = depth.is_some_and(|depth| depth <= TOP_EDGE);
                         self.turn(if at_edge { Mode::Open } else { Mode::Dodged });
@@ -258,11 +267,35 @@ impl Shell {
             Event::Pointer {
                 near_pill,
                 on_panel,
-            } => match self.mode {
-                Mode::Dodged if !near_pill => self.turn(Mode::Pill),
-                Mode::Open if !on_panel => {
+                at_edge,
+                on_pill,
+            } => match (self.mode, behavior) {
+                (Mode::Dodged, _) if at_edge => {
+                    self.hovered = true;
+                    self.turn(Mode::Open);
+                }
+                (Mode::Dodged, _) if !near_pill => self.turn(Mode::Pill),
+                (Mode::Open, _) if !on_panel => {
                     self.hovered = false;
                     self.turn(Mode::Pill);
+                }
+                // A window that changed size under a still pointer hears no enter: the
+                // screen's word for where the pointer is stands in for it.
+                (Mode::Pill, Behavior::Dodge) if at_edge => {
+                    self.hovered = true;
+                    self.turn(Mode::Open);
+                }
+                (Mode::Pill, Behavior::Dodge) if on_pill => self.turn(Mode::Dodged),
+                (Mode::Pill, Behavior::Always) if on_pill => {
+                    self.hovered = true;
+                    self.turn(Mode::Open);
+                }
+                (Mode::Pill | Mode::Tucked, Behavior::Hide) if on_pill != self.hovered => {
+                    self.hovered = on_pill;
+                    self.since = Instant::now();
+                    if on_pill {
+                        self.turn(Mode::Pill);
+                    }
                 }
                 _ => {}
             },
@@ -308,6 +341,8 @@ impl Shell {
         match self.mode {
             Mode::Dodged => Some(DODGE_CHECK),
             Mode::Open => Some(OPEN_CHECK),
+            // Windows tells where the pointer is, so the pill looks for it itself.
+            Mode::Pill | Mode::Tucked if cfg!(windows) => Some(DODGE_CHECK),
             Mode::Pill if self.prefs.behavior == Behavior::Hide && (idle || self.hovered) => {
                 Some(Duration::from_millis(120))
             }
@@ -392,9 +427,11 @@ pub fn pill(s: &App) -> Pill {
 fn trace(s: &App, what: &str) {
     if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
         eprintln!(
-            "notch {what}: {:?} {:?}",
+            "notch {what}: {:?} {:?} pointer {:?} {:?}",
             s.island.shell.mode,
-            s.island.shell.window(pill_of(s))
+            s.island.shell.window(pill_of(s)),
+            pointer(),
+            s.island.shell.prefs.behavior
         );
     }
 }
@@ -406,6 +443,7 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     if before != s.island.shell.mode {
         if s.island.shell.open() {
             s.island.tab = s.island.shell.prefs.first_tab;
+            s.store.reload();
         }
         trace(s, what);
     }
@@ -418,6 +456,12 @@ pub fn entered(s: &mut App, tx: &mut Tx) {
 }
 
 pub fn left(s: &mut App, tx: &mut Tx) {
+    // Resizing the window under a still pointer reports a leave: the screen says where it is.
+    let panel = s.island.shell.window(Pill::Idle);
+    let inside = pointer().is_some_and(|(x, y)| x.abs() <= panel.0 / 2.0 && y <= panel.1);
+    if s.island.shell.open() && inside {
+        return;
+    }
     apply(s, Event::Left, tx, "left");
 }
 
@@ -431,6 +475,8 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
     if size != s.island.shell.size {
         s.island.shell.size = size;
         tx.resize_window_instant(size);
+        // Look again once the window has its new size, to hang it back on the middle.
+        tx.wake_after(Duration::from_millis(60));
     }
 }
 
@@ -441,6 +487,11 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
     }
     let mut changed = false;
+    if let Ok(anchor) = ANCHOR.lock()
+        && let Some((center, top, _)) = *anchor
+    {
+        crate::corners::hang_notch(center, top);
+    }
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
     let desk = crate::desk::read();
@@ -472,7 +523,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     let due = match shell.mode {
         Mode::Dodged => shell.checked.elapsed() >= DODGE_CHECK,
         Mode::Open => shell.checked.elapsed() >= OPEN_CHECK,
-        _ => false,
+        Mode::Pill | Mode::Tucked => cfg!(windows) && shell.checked.elapsed() >= DODGE_CHECK,
     };
     let event = if !due {
         Event::Tick
@@ -483,9 +534,17 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
                 let zoom = shell.prefs.zoom;
                 let pill = pill_of(s).width() * zoom / 2.0 + MARGIN;
                 let panel = shell.window(Pill::Idle);
+                // A pointer above the top edge is on a display stacked over this one.
+                let below = y >= 0.0;
                 Event::Pointer {
-                    near_pill: x.abs() <= pill && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
-                    on_panel: x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
+                    near_pill: below
+                        && x.abs() <= pill
+                        && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
+                    on_panel: below && x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
+                    at_edge: below && x.abs() <= pill && y <= TOP_EDGE,
+                    on_pill: below
+                        && x.abs() <= pill - MARGIN
+                        && y <= shell.window(pill_of(s)).1.max(TOP_EDGE),
                 }
             }
             None => Event::Blind,
