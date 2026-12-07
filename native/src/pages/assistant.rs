@@ -100,7 +100,11 @@ pub fn load_chats(s: &mut App) {
     s.chat.current = None;
     s.chat.acts.clear();
     s.chat.before = None;
-    s.chat.reasoning = s.store.setting(REASONING).unwrap_or_default();
+    s.chat.reasoning = s
+        .store
+        .setting(REASONING)
+        .filter(|value| matches!(value.as_str(), "off" | "low" | "medium" | "high"))
+        .unwrap_or_else(|| "off".to_owned());
     s.chat.memory.facts = s
         .store
         .setting(super::assistant_side::MEMORY)
@@ -308,6 +312,16 @@ pub(super) fn ask(s: &mut App, design: bool) {
     let account = super::settings_sub::chosen(&s.chat.provider)
         .filter(|index| super::settings_sub::signed(s, *index) || !s.set.ai.subs.known(*index))
         .zip(super::settings_sub::root());
+    let subscription_model = account
+        .as_ref()
+        .map(|(index, _)| {
+            s.store
+                .setting(&super::ai::subscription_model_setting(
+                    super::ai::MAKERS[*index].id,
+                ))
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
     let route = match super::ai::route(s) {
         _ if account.is_some() => None,
         Ok(Some(route)) => Some(route),
@@ -395,7 +409,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
             (None, Some((index, root))) => crate::acp::ask_stream(
                 &root,
                 super::ai::MAKERS[index].id,
-                "",
+                &subscription_model,
                 &reasoning,
                 &format!("{system}\n\n{prompt}"),
                 &images,

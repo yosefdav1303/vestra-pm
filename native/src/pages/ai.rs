@@ -81,6 +81,12 @@ pub fn model_setting(maker: &str) -> String {
     format!("ai.model.{maker}")
 }
 
+/// The subscription model is separate because its ids come from the agent,
+/// while `ai.model.*` is the editable model used with an API key.
+pub fn subscription_model_setting(maker: &str) -> String {
+    format!("ai.subscription.model.{maker}")
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
     pub name: String,

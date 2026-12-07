@@ -5,6 +5,7 @@ use rune_kit::{Kit, Markdown, SelectOption, TextArea, TextInput};
 use vestra_core::DESIGN_PRESETS;
 
 use super::PRESET_SETTING;
+use super::ai::MAKERS;
 use super::assistant::{ask, save_chats};
 use super::assistant_more::{answer_tools, archived, chat_row};
 use super::parts::{Look, btn, face, square_chip};
@@ -179,6 +180,11 @@ fn bot_icon(k: &Kit) -> El {
         .child(icon(&ui::ASSISTANT, 14.0).color(ui::rgb("#60a5fa")))
 }
 
+fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
+    ask(s, design);
+    tx.scroll_to_bottom("chat-thread-scroll");
+}
+
 fn thread(s: &App, k: &Kit) -> El {
     let c = &k.c;
     let mut list = col().w_full().max_w(680.0).py(26.0).gap(18.0);
@@ -194,9 +200,9 @@ fn thread(s: &App, k: &Kit) -> El {
                             .label(t(prompt).to_owned())
                             .focusable(true)
                             .key(format!("chat-prompt-{prompt}"))
-                            .on_press(move |s: &mut App| {
+                            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
                                 s.chat.prompt = TextEdit::new(t(prompt));
-                                ask(s, false);
+                                ask_latest(s, tx, false);
                             }),
                     )
                 })
@@ -300,12 +306,141 @@ fn thread(s: &App, k: &Kit) -> El {
     list
 }
 
+fn encode_model_choice(provider: &str, via: &str, model: &str) -> String {
+    format!("{provider}|{via}|{model}")
+}
+
+fn split_model_choice(value: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = value.splitn(3, '|');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(provider), Some(via), Some(model)) if !provider.is_empty() => {
+            Some((provider, via, model))
+        }
+        _ => None,
+    }
+}
+
+fn saved_subscription_model(s: &App, index: usize) -> String {
+    s.store
+        .setting(&super::ai::subscription_model_setting(MAKERS[index].id))
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(|| s.set.ai.subs.current(index).to_owned())
+}
+
+fn saved_key_model(s: &App, index: usize) -> String {
+    s.store
+        .setting(&super::ai::model_setting(MAKERS[index].id))
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(|| MAKERS[index].model.to_owned())
+}
+
+fn current_model_choice(s: &App) -> String {
+    if let Some(index) = super::settings_sub::chosen(&s.chat.provider) {
+        return encode_model_choice(
+            MAKERS[index].id,
+            "subscription",
+            &saved_subscription_model(s, index),
+        );
+    }
+    if let Some(index) = MAKERS.iter().position(|maker| maker.id == s.chat.provider) {
+        return encode_model_choice(MAKERS[index].id, "key", &saved_key_model(s, index));
+    }
+    String::new()
+}
+
+fn model_label(provider: &str, via: &str, model: &str) -> String {
+    let name = MAKERS
+        .iter()
+        .find(|maker| maker.id == provider)
+        .map_or(provider, |maker| maker.name);
+    let model = if model.is_empty() {
+        t("Default model")
+    } else {
+        model
+    };
+    if via == "key" {
+        format!("{name} · {model} · {}", t("API key"))
+    } else {
+        format!("{name} · {model}")
+    }
+}
+
+fn model_picks(s: &App) -> (Vec<SelectOption>, String) {
+    let mut options = vec![SelectOption::new("", super::settings_ai::custom_label(s))];
+    for (index, maker) in MAKERS.iter().enumerate() {
+        if super::settings_sub::signed(s, index) {
+            let models = s.set.ai.subs.models(index);
+            if models.is_empty() {
+                let model = saved_subscription_model(s, index);
+                let value = encode_model_choice(maker.id, "subscription", &model);
+                options.push(
+                    SelectOption::new(
+                        value,
+                        if model.is_empty() {
+                            t("Default model").to_owned()
+                        } else {
+                            model
+                        },
+                    )
+                    .group(maker.name),
+                );
+            } else {
+                for model in models {
+                    let value = encode_model_choice(maker.id, "subscription", &model.id);
+                    options.push(SelectOption::new(value, model.name.clone()).group(maker.name));
+                }
+            }
+        }
+        if s.set.ai.holds_key(index) {
+            let model = saved_key_model(s, index);
+            let value = encode_model_choice(maker.id, "key", &model);
+            options.push(
+                SelectOption::new(value, format!("{model} · {}", t("API key"))).group(maker.name),
+            );
+        }
+    }
+    let current = current_model_choice(s);
+    if !current.is_empty() && !options.iter().any(|option| option.id() == current) {
+        if let Some((provider, via, model)) = split_model_choice(&current) {
+            options.push(SelectOption::new(
+                current.clone(),
+                model_label(provider, via, model),
+            ));
+        }
+    }
+    (options, current)
+}
+
+fn pick_model(s: &mut App, value: &str) {
+    if value.is_empty() {
+        super::settings_ai::choose(s, "");
+        super::settings_ai::name_route(s);
+        return;
+    }
+    let Some((provider, via, model)) = split_model_choice(value) else {
+        return;
+    };
+    let Some(index) = MAKERS.iter().position(|maker| maker.id == provider) else {
+        return;
+    };
+    if via == "subscription" {
+        super::settings_ai::choose(s, &format!("{}{}", provider, super::settings_sub::VIA));
+        super::settings_ai::write(s, &super::ai::subscription_model_setting(provider), model);
+    } else if via == "key" {
+        super::settings_ai::choose(s, provider);
+        super::settings_ai::write(s, &super::ai::model_setting(provider), model);
+        s.set.ai.set_key_model(index, model);
+    }
+    super::settings_ai::name_route(s);
+}
+
 fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let presets = DESIGN_PRESETS
         .iter()
         .map(|preset| SelectOption::new(preset.id, preset.name))
         .collect();
+    let (model_options, model_choice) = model_picks(s);
     let tools = row()
         .w_full()
         .flex_wrap()
@@ -320,7 +455,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 k,
             )
             .key("design")
-            .on_press(|s: &mut App| ask(s, true)),
+            .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, true)),
         )
         .child(
             select(s, "chat-preset", presets, Some(&s.preset), |s, value| {
@@ -329,6 +464,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     vestra_core::write_setting(connection, PRESET_SETTING, value)
                 });
             })
+            .label(t("Design preset"))
             .build(k, layer),
         )
         .child(
@@ -349,21 +485,22 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     });
                 },
             )
+            .label(t("Reasoning mode"))
+            .build(k, layer),
+        )
+        .child(
+            select(
+                s,
+                "chat-model",
+                model_options,
+                Some(&model_choice),
+                pick_model,
+            )
+            .label(t("AI model"))
             .build(k, layer),
         )
         .child(super::assistant_attach::button(k))
         .child(spacer())
-        .child(
-            text(
-                s.set
-                    .ai
-                    .using
-                    .clone()
-                    .unwrap_or_else(|| t("Local mode").to_owned()),
-            )
-            .font(face(11.5, 400.0))
-            .color(c.text_faint),
-        )
         .child(
             tool(&ui::SETTINGS, t("Set up provider"), k)
                 .key("chat-provider")
@@ -386,7 +523,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .focusable(true)
                 .key("ask")
                 .child(icon(&ui::ARROW_UP, 14.0).color(ui::rgb("#171717")))
-                .on_press(|s: &mut App| ask(s, false)),
+                .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, false)),
         );
     let card = col()
         .w_full()
@@ -409,11 +546,11 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .placeholder(t("Ask, or type / for skills…"))
                 .on_edit(|s: &mut App| &mut s.chat.prompt)
                 // Enter sends; Shift+Enter keeps its newline.
-                .on_key(|s: &mut App, key: &rune::KeyEvent, _: &mut Tx| {
+                .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
                     if key.key != rune::Key::Enter || key.mods.shift {
                         return false;
                     }
-                    ask(s, false);
+                    ask_latest(s, tx, false);
                     true
                 })
                 .build(k)
@@ -473,6 +610,7 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .px(20.0)
                 .items_center()
                 .scroll(rune::ScrollSpec::stick_bottom())
+                .key("chat-thread-scroll")
                 .child(thread(s, k)),
         )
     };
