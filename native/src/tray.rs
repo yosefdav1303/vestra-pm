@@ -19,7 +19,11 @@ fn queue(action: Action) {
     crate::pages::wake_windows();
 }
 
-pub fn take_action() -> Option<Action> {
+pub fn take_action(allow_quit: bool) -> Option<Action> {
+    let current = PENDING.load(Ordering::SeqCst);
+    if current == 2 && !allow_quit {
+        return None;
+    }
     match PENDING.swap(0, Ordering::SeqCst) {
         1 => Some(Action::Open),
         2 => Some(Action::Quit),
@@ -394,10 +398,11 @@ mod tests {
     #[test]
     fn tray_actions_round_trip_and_clear() {
         queue(Action::Open);
-        assert_eq!(take_action(), Some(Action::Open));
-        assert_eq!(take_action(), None);
+        assert_eq!(take_action(false), Some(Action::Open));
+        assert_eq!(take_action(true), None);
         queue(Action::Quit);
-        assert_eq!(take_action(), Some(Action::Quit));
-        assert_eq!(take_action(), None);
+        assert_eq!(take_action(false), None);
+        assert_eq!(take_action(true), Some(Action::Quit));
+        assert_eq!(take_action(true), None);
     }
 }

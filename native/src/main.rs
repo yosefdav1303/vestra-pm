@@ -959,7 +959,8 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             tx.wake_after(pages::NOTE_SAVE_DELAY);
         }
     }
-    if let Some(action) = tray::take_action() {
+    let allow_quit = !s.notch || !MAIN_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(action) = tray::take_action(allow_quit) {
         match action {
             tray::Action::Open => show_main(tx),
             tray::Action::Quit => quit_on_close(s, tx),
@@ -1126,12 +1127,18 @@ fn reread(s: &mut App, focused: bool, _: &mut Tx) {
     }
 }
 
+static MAIN_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn quit_on_close(s: &mut App, tx: &mut Tx) {
+    if !s.notch {
+        MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     save_on_exit(s, tx);
     tx.quit();
 }
 
 fn main_window() -> WindowSpec<App> {
+    MAIN_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
     WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
         .titlebar(bar())
         .state(workspace(false))
