@@ -183,6 +183,8 @@ pub enum Event {
     Pointer {
         near_pill: bool,
         on_panel: bool,
+        /// At the very top of the screen, over the pill's place.
+        at_edge: bool,
     },
     Blind,
     Tick,
@@ -258,7 +260,12 @@ impl Shell {
             Event::Pointer {
                 near_pill,
                 on_panel,
+                at_edge,
             } => match self.mode {
+                Mode::Dodged if at_edge => {
+                    self.hovered = true;
+                    self.turn(Mode::Open);
+                }
                 Mode::Dodged if !near_pill => self.turn(Mode::Pill),
                 Mode::Open if !on_panel => {
                     self.hovered = false;
@@ -406,6 +413,7 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     if before != s.island.shell.mode {
         if s.island.shell.open() {
             s.island.tab = s.island.shell.prefs.first_tab;
+            s.store.reload();
         }
         trace(s, what);
     }
@@ -418,6 +426,12 @@ pub fn entered(s: &mut App, tx: &mut Tx) {
 }
 
 pub fn left(s: &mut App, tx: &mut Tx) {
+    // Resizing the window under a still pointer reports a leave: the screen says where it is.
+    let panel = s.island.shell.window(Pill::Idle);
+    let inside = pointer().is_some_and(|(x, y)| x.abs() <= panel.0 / 2.0 && y <= panel.1);
+    if s.island.shell.open() && inside {
+        return;
+    }
     apply(s, Event::Left, tx, "left");
 }
 
@@ -486,6 +500,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
                 Event::Pointer {
                     near_pill: x.abs() <= pill && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
                     on_panel: x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
+                    at_edge: x.abs() <= pill && y <= TOP_EDGE,
                 }
             }
             None => Event::Blind,

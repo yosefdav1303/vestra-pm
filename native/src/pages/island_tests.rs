@@ -19,6 +19,7 @@ fn step_aside_dodges_from_below_and_opens_from_the_top_edge() {
         Event::Pointer {
             near_pill: true,
             on_panel: true,
+            at_edge: false,
         },
         true,
     );
@@ -34,6 +35,7 @@ fn step_aside_dodges_from_below_and_opens_from_the_top_edge() {
         Event::Pointer {
             near_pill: false,
             on_panel: false,
+            at_edge: false,
         },
         true,
     );
@@ -51,6 +53,7 @@ fn open_on_hover_opens_at_once_and_closes_when_the_pointer_is_off_the_panel() {
         Event::Pointer {
             near_pill: false,
             on_panel: true,
+            at_edge: false,
         },
         true,
     );
@@ -59,6 +62,7 @@ fn open_on_hover_opens_at_once_and_closes_when_the_pointer_is_off_the_panel() {
         Event::Pointer {
             near_pill: false,
             on_panel: false,
+            at_edge: false,
         },
         true,
     );
@@ -115,4 +119,21 @@ fn settings_set_the_window_size_and_the_pill() {
     assert_eq!(notch.window(Pill::Idle), (420.0 * 1.4, 398.0 * 1.4));
     notch.mode = Mode::Dodged;
     assert_eq!(notch.window(Pill::Idle), (148.0 * 1.4, 3.0));
+}
+
+#[test]
+fn step_aside_opens_when_the_screen_says_the_pointer_is_at_the_top_edge() {
+    let mut notch = shell(Behavior::Dodge);
+    notch.step(Event::Entered(Some(20.0)), true);
+    notch.step(Event::Left, true);
+    assert_eq!(notch.mode, Mode::Dodged);
+    notch.step(
+        Event::Pointer {
+            near_pill: true,
+            on_panel: true,
+            at_edge: true,
+        },
+        true,
+    );
+    assert_eq!(notch.mode, Mode::Open);
 }

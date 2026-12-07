@@ -311,7 +311,11 @@ fn pill(s: &App) -> El {
                 .child(strong(format!(
                     "{} {}",
                     found.today.len(),
-                    t("tasks today")
+                    t(if found.today.len() == 1 {
+                        "task today"
+                    } else {
+                        "tasks today"
+                    })
                 )));
         }
         Pill::Lyric => {
@@ -330,6 +334,7 @@ fn pill(s: &App) -> El {
             let now = Local::now();
             line = line
                 .child(strong(now.format("%H:%M").to_string()))
+                .child(el().grow(1.0))
                 .child(small(now.format("%a").to_string()));
             if let crate::desk::Sky::Known(weather) = &s.island.desk.sky {
                 line = line.child(
@@ -796,19 +801,22 @@ fn focus_tab(s: &App) -> El {
         .center()
         .radius(8.0)
         .fill(ink(1.0))
-        .child(icon(&ui::PLAY, 14.0).color(ui::rgb("#000000")))
+        .child(icon(if running { &ui::PAUSE } else { &ui::PLAY }, 14.0).color(ui::rgb("#000000")))
         .child(
-            text(t(if running { "Stop" } else { "Start" }))
+            text(t(if running { "Pause" } else { "Start" }))
                 .font(face(11.5, 600.0))
                 .color(ui::rgb("#000000")),
         )
         .role("button")
-        .label(t(if running { "Stop" } else { "Start" }))
-        .on_press_tx(|s: &mut App, tx| match s.timer.running {
-            Some((started, started_at)) => {
-                super::log_focus(s, started_at, started.elapsed().as_secs() as i64);
-            }
-            None => {
+        .label(t(if running {
+            "Pause focus timer"
+        } else {
+            "Start focus timer"
+        }))
+        .on_press_tx(|s: &mut App, tx| {
+            if s.timer.running.is_some() {
+                s.timer.pause();
+            } else {
                 let task = s.timer.task;
                 start_focus(s, task, tx);
             }
@@ -1276,7 +1284,7 @@ fn panel(s: &App, k: &Kit) -> El {
             t("today")
         ),
         1 => t("save without opening Vestra").to_owned(),
-        2 => format!("{} {}", t("session"), s.store.focus.len() + 1),
+        2 => format!("{} {}", t("session"), s.timer.rounds + 1),
         3 => match &s.island.desk.media {
             Some(media) if media.artist.is_empty() => "media".to_owned(),
             Some(media) => media.artist.clone(),
