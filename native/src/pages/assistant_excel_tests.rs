@@ -29,6 +29,7 @@ fn workbook() -> (std::path::PathBuf, Target) {
 #[test]
 fn imperative_excel_requests_are_edits_but_advisory_questions_are_not() {
     assert!(wants_edit("oke tambahkan di excelnya", true));
+    assert!(wants_edit("masukin rekomendasinya ke sheet baru", true));
     assert!(wants_edit("update workbook ini dengan analisa", true));
     assert!(!wants_edit("apa yang perlu ditambahkan di excelnya?", true));
     assert!(!wants_edit("oke tambahkan di excelnya", false));
