@@ -322,6 +322,13 @@ fn saved_subscription_model(s: &App, index: usize) -> String {
         .unwrap_or_else(|| s.set.ai.subs.current(index).to_owned())
 }
 
+fn saved_key_model(s: &App, index: usize) -> String {
+    s.store
+        .setting(&super::ai::model_setting(MAKERS[index].id))
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(|| MAKERS[index].model.to_owned())
+}
+
 fn current_model_choice(s: &App) -> String {
     if let Some(index) = super::settings_sub::chosen(&s.chat.provider) {
         return encode_model_choice(
@@ -331,7 +338,7 @@ fn current_model_choice(s: &App) -> String {
         );
     }
     if let Some(index) = MAKERS.iter().position(|maker| maker.id == s.chat.provider) {
-        return encode_model_choice(MAKERS[index].id, "key", &s.set.ai.key_model(index));
+        return encode_model_choice(MAKERS[index].id, "key", &saved_key_model(s, index));
     }
     String::new()
 }
@@ -380,7 +387,7 @@ fn model_picks(s: &App) -> (Vec<SelectOption>, String) {
             }
         }
         if s.set.ai.holds_key(index) {
-            let model = s.set.ai.key_model(index);
+            let model = saved_key_model(s, index);
             let value = encode_model_choice(maker.id, "key", &model);
             options.push(
                 SelectOption::new(value, format!("{model} · {}", t("API key"))).group(maker.name),

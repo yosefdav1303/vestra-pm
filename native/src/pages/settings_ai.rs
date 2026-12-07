@@ -62,15 +62,6 @@ impl Form {
         self.held[index]
     }
 
-    pub(super) fn key_model(&self, index: usize) -> String {
-        let model = self.models[index].text.trim();
-        if model.is_empty() {
-            MAKERS[index].model.to_owned()
-        } else {
-            model.to_owned()
-        }
-    }
-
     pub(super) fn set_key_model(&mut self, index: usize, model: &str) {
         self.models[index] = TextEdit::new(model);
     }
