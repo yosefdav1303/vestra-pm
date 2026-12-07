@@ -406,11 +406,7 @@ fn board(s: &App, k: &Kit) -> El {
         .absolute(0.0, 0.0)
         .size(BOARD.0, BOARD.1)
         .on_drag(drag_board)
-        .on_wheel(|s: &mut App, wheel: WheelEvent, tx: &mut Tx| {
-            zoom_at(s, (wheel.dy * 0.0015).exp(), (wheel.x, wheel.y));
-            tx.instant();
-            true
-        });
+        .on_wheel(wheel_zoom);
     // The dot grid thins out when zoomed far out, so the count stays bounded.
     let mut step = 22.0 * z;
     while step < 20.0 {
@@ -495,7 +491,14 @@ pub(super) fn pop_on(base: El, k: &Kit) -> El {
         .shadow(8.0, 24.0, Color::BLACK.alpha(0.35))
 }
 
-/// The wheel zooms at the pointer, as in React: the point under it stays put.
+/// The wheel zooms at the pointer, as in React, on the board and on the pen layer over it.
+pub fn wheel_zoom(s: &mut App, wheel: WheelEvent, tx: &mut Tx) -> bool {
+    zoom_at(s, (wheel.dy * 0.0015).exp(), (wheel.x, wheel.y));
+    tx.instant();
+    true
+}
+
+/// Zooms by `factor` keeping the point under `at` put.
 fn zoom_at(s: &mut App, factor: f32, at: (f32, f32)) {
     let before = s.board.zoom;
     s.board.zoom = (before * factor).clamp(0.2, 3.0);
