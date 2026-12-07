@@ -20,6 +20,7 @@ fn step_aside_dodges_from_below_and_opens_from_the_top_edge() {
             near_pill: true,
             on_panel: true,
             at_edge: false,
+            on_pill: false,
         },
         true,
     );
@@ -36,6 +37,7 @@ fn step_aside_dodges_from_below_and_opens_from_the_top_edge() {
             near_pill: false,
             on_panel: false,
             at_edge: false,
+            on_pill: false,
         },
         true,
     );
@@ -54,6 +56,7 @@ fn open_on_hover_opens_at_once_and_closes_when_the_pointer_is_off_the_panel() {
             near_pill: false,
             on_panel: true,
             at_edge: false,
+            on_pill: false,
         },
         true,
     );
@@ -63,6 +66,7 @@ fn open_on_hover_opens_at_once_and_closes_when_the_pointer_is_off_the_panel() {
             near_pill: false,
             on_panel: false,
             at_edge: false,
+            on_pill: false,
         },
         true,
     );
@@ -132,8 +136,40 @@ fn step_aside_opens_when_the_screen_says_the_pointer_is_at_the_top_edge() {
             near_pill: true,
             on_panel: true,
             at_edge: true,
+            on_pill: true,
         },
         true,
     );
+    assert_eq!(notch.mode, Mode::Open);
+}
+
+fn look(on_pill: bool, at_edge: bool) -> Event {
+    Event::Pointer {
+        near_pill: on_pill || at_edge,
+        on_panel: on_pill || at_edge,
+        at_edge,
+        on_pill,
+    }
+}
+
+#[test]
+fn step_aside_follows_the_screen_when_no_enter_arrives() {
+    let mut notch = shell(Behavior::Dodge);
+    // Entered from far below, then let back: the pointer now rests on the pill unheard.
+    notch.step(Event::Entered(Some(60.0)), true);
+    notch.step(look(false, false), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.step(look(true, false), true);
+    assert_eq!(notch.mode, Mode::Dodged);
+    notch.step(Event::Entered(Some(20.0)), true);
+    assert_eq!(notch.mode, Mode::Dodged);
+    notch.step(look(true, true), true);
+    assert_eq!(notch.mode, Mode::Open);
+}
+
+#[test]
+fn open_on_hover_follows_the_screen_too() {
+    let mut notch = shell(Behavior::Always);
+    notch.step(look(true, false), true);
     assert_eq!(notch.mode, Mode::Open);
 }

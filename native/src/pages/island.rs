@@ -185,6 +185,8 @@ pub enum Event {
         on_panel: bool,
         /// At the very top of the screen, over the pill's place.
         at_edge: bool,
+        /// Over the pill itself.
+        on_pill: bool,
     },
     Blind,
     Tick,
@@ -240,7 +242,12 @@ impl Shell {
                 self.since = Instant::now();
                 match (behavior, self.mode) {
                     (_, Mode::Open) => {}
-                    (Behavior::Dodge, Mode::Dodged) => self.turn(Mode::Open),
+                    // Where the screen tells the pointer's place, only the top edge opens.
+                    (Behavior::Dodge, Mode::Dodged) => {
+                        if depth.is_none_or(|depth| depth <= TOP_EDGE) {
+                            self.turn(Mode::Open);
+                        }
+                    }
                     (Behavior::Dodge, _) => {
                         let at_edge = depth.is_some_and(|depth| depth <= TOP_EDGE);
                         self.turn(if at_edge { Mode::Open } else { Mode::Dodged });
@@ -261,15 +268,34 @@ impl Shell {
                 near_pill,
                 on_panel,
                 at_edge,
-            } => match self.mode {
-                Mode::Dodged if at_edge => {
+                on_pill,
+            } => match (self.mode, behavior) {
+                (Mode::Dodged, _) if at_edge => {
                     self.hovered = true;
                     self.turn(Mode::Open);
                 }
-                Mode::Dodged if !near_pill => self.turn(Mode::Pill),
-                Mode::Open if !on_panel => {
+                (Mode::Dodged, _) if !near_pill => self.turn(Mode::Pill),
+                (Mode::Open, _) if !on_panel => {
                     self.hovered = false;
                     self.turn(Mode::Pill);
+                }
+                // A window that changed size under a still pointer hears no enter: the
+                // screen's word for where the pointer is stands in for it.
+                (Mode::Pill, Behavior::Dodge) if at_edge => {
+                    self.hovered = true;
+                    self.turn(Mode::Open);
+                }
+                (Mode::Pill, Behavior::Dodge) if on_pill => self.turn(Mode::Dodged),
+                (Mode::Pill, Behavior::Always) if on_pill => {
+                    self.hovered = true;
+                    self.turn(Mode::Open);
+                }
+                (Mode::Pill | Mode::Tucked, Behavior::Hide) if on_pill != self.hovered => {
+                    self.hovered = on_pill;
+                    self.since = Instant::now();
+                    if on_pill {
+                        self.turn(Mode::Pill);
+                    }
                 }
                 _ => {}
             },
@@ -315,6 +341,8 @@ impl Shell {
         match self.mode {
             Mode::Dodged => Some(DODGE_CHECK),
             Mode::Open => Some(OPEN_CHECK),
+            // Windows tells where the pointer is, so the pill looks for it itself.
+            Mode::Pill | Mode::Tucked if cfg!(windows) => Some(DODGE_CHECK),
             Mode::Pill if self.prefs.behavior == Behavior::Hide && (idle || self.hovered) => {
                 Some(Duration::from_millis(120))
             }
@@ -495,7 +523,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     let due = match shell.mode {
         Mode::Dodged => shell.checked.elapsed() >= DODGE_CHECK,
         Mode::Open => shell.checked.elapsed() >= OPEN_CHECK,
-        _ => false,
+        Mode::Pill | Mode::Tucked => cfg!(windows) && shell.checked.elapsed() >= DODGE_CHECK,
     };
     let event = if !due {
         Event::Tick
@@ -510,6 +538,8 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
                     near_pill: x.abs() <= pill && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
                     on_panel: x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
                     at_edge: x.abs() <= pill && y <= TOP_EDGE,
+                    on_pill: x.abs() <= pill - MARGIN
+                        && y <= shell.window(pill_of(s)).1.max(TOP_EDGE),
                 }
             }
             None => Event::Blind,
