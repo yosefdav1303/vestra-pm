@@ -651,7 +651,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.reduced_motion(true);
     // The Notch always stays dark.
     let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
-    let palette = (!s.notch).then(|| s.store.setting("native.palette")).flatten();
+    let palette = (!s.notch)
+        .then(|| s.store.setting("native.palette"))
+        .flatten();
     let k = kit(light, palette.as_deref());
     if s.notch {
         cx.zoom(s.island.shell.prefs.zoom);
@@ -931,6 +933,13 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
     changed |= pages::tick_update(s, tx);
     // Settings lives in the main window; the Notch window must not take its answers.
+    if s.store.stale() {
+        if !s.notch {
+            pages::flush_note(s);
+        }
+        s.store.reload();
+        changed = true;
+    }
     if !s.notch {
         corners::round_main();
         changed |= apply_notch_jump(s);

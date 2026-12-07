@@ -55,6 +55,8 @@ pub struct Island {
     /// The song, weather and device as last read.
     pub desk: crate::desk::Desk,
     pub day: Option<NaiveDate>,
+    /// What Capture saved last, newest first: its kind and first line.
+    pub captured: Vec<(usize, String)>,
 }
 
 impl Island {
@@ -140,11 +142,29 @@ pub fn next_task(tasks: &[Task]) -> Option<&Task> {
         })
 }
 
-fn capture(s: &mut App, _: &mut Tx) {
+fn capture(s: &mut App, tx: &mut Tx) {
     let title = s.new_task.text.trim().to_owned();
     if title.is_empty() {
         return;
     }
+    let kind = if s.island.tab == 6 {
+        2
+    } else {
+        s.island.kind.min(2)
+    };
+    save_capture(s);
+    if s.new_task.text.is_empty() {
+        let first = title.lines().next().unwrap_or_default().to_owned();
+        s.island.captured.insert(0, (kind, first));
+        s.island.captured.truncate(3);
+        // The main window shows what was saved without waiting for its next look.
+        super::focus::wake_windows();
+        tx.request_poll();
+    }
+}
+
+fn save_capture(s: &mut App) {
+    let title = s.new_task.text.trim().to_owned();
     if s.island.kind == 2 || s.island.tab == 6 {
         return add_reminder(s, None);
     }
@@ -743,6 +763,7 @@ fn capture_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .child(el().grow(1.0).min_w(0.0).child(hint(t(saved)).truncate()))
                 .child(save),
         )
+        .children(just_captured(s))
         .child(el().grow(1.0))
         .child(
             row()
@@ -755,6 +776,47 @@ fn capture_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .child(keycap("Esc"))
                 .child(hint(t("close"))),
         )
+}
+
+/// The last two things Capture saved, each opening where it went.
+fn just_captured(s: &App) -> Vec<El> {
+    let mut rows = Vec::new();
+    if !s.island.captured.is_empty() {
+        rows.push(hint(t("Just captured")));
+    }
+    for (index, (kind, words)) in s.island.captured.iter().take(2).enumerate() {
+        let kind = *kind;
+        let glyph = [&ui::SQUARE_CHECK, &ui::NOTES, &ui::BELL][kind.min(2)];
+        rows.push(
+            row()
+                .w_full()
+                .h(28.0)
+                .px(9.0)
+                .gap(8.0)
+                .center_y()
+                .radius(8.0)
+                .fill(ink(0.04))
+                .child(icon(glyph, 13.0).color(ink(0.6)))
+                .child(
+                    el().grow(1.0).min_w(0.0).child(
+                        text(words.clone())
+                            .font(face(11.5, 650.0))
+                            .color(ink(1.0))
+                            .truncate(),
+                    ),
+                )
+                .child(icon(&ui::ARROW_UP_RIGHT, 12.0).color(ink(0.4)))
+                .role("button")
+                .label(words.clone())
+                .on_press_tx(move |s: &mut App, tx| match kind {
+                    0 => crate::open_in_main(crate::NotchJump::Page(crate::Page::Tasks), tx),
+                    1 => crate::open_in_main(crate::NotchJump::Page(crate::Page::Notes), tx),
+                    _ => s.island.tab = 6,
+                })
+                .key(format!("notch-captured-{index}")),
+        );
+    }
+    rows
 }
 
 fn chip(words: String, on: bool) -> El {

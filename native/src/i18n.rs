@@ -904,6 +904,7 @@ pub fn t(source: &str) -> &str {
         "overdue" => "terlambat",
         "tasks today" | "task today" => "task hari ini",
         "Pause focus timer" => "Jeda timer fokus",
+        "Just captured" => "Baru disimpan",
         "Start focus timer" => "Mulai timer fokus",
         "save" => "simpan",
         "to Notes" => "ke Notes",

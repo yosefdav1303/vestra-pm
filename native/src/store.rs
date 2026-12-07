@@ -9,11 +9,14 @@ use vestra_core::{Canvas, CanvasItem, FileAsset, FocusSession, Note, Project, Sp
 
 const APP_ID: &str = "com.vestra.productivity";
 static WORKSPACE_GEN: AtomicU64 = AtomicU64::new(0);
+/// Counts saves by any window, so the other window knows to read again.
+static WRITES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 pub struct Store {
     connection: Option<Connection>,
     location_gen: u64,
+    read_at: u64,
     pub root: Option<PathBuf>,
     pub tasks: Vec<Task>,
     pub projects: Vec<Project>,
@@ -149,7 +152,13 @@ impl Store {
         store
     }
 
+    /// True when another window saved something since this store last read.
+    pub fn stale(&self) -> bool {
+        self.read_at != WRITES.load(Ordering::Relaxed)
+    }
+
     pub fn reload(&mut self) {
+        self.read_at = WRITES.load(Ordering::Relaxed);
         if self.location_changed() {
             let canvas = self.canvas;
             *self = Store::open();
@@ -198,7 +207,9 @@ impl Store {
         let connection = self.connection.as_mut()?;
         match action(connection) {
             Ok(value) => {
+                WRITES.fetch_add(1, Ordering::Relaxed);
                 self.reload();
+                crate::pages::wake_windows();
                 Some(value)
             }
             Err(error) => {
