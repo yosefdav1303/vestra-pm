@@ -501,7 +501,11 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .children(tools::under(s, k));
     }
     let plain = |style: TextStyle, ink: Color| {
-        let (styled, hidden) = super::notes_inline::inline(words);
+        let (styled, hidden) = if found == Kind::Code {
+            Default::default()
+        } else {
+            super::notes_inline::inline(words)
+        };
         let spans: Vec<rune::Span> = styled
             .into_iter()
             .map(|(range, how)| {
