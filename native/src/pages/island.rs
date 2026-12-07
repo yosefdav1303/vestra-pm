@@ -570,6 +570,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     } else {
         clip(s);
     }
+    crate::corners::pass_clicks();
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
     let desk = crate::desk::read();

@@ -204,6 +204,15 @@ pub fn clip_notch(frame: (f32, f32), shape: (f32, f32)) {
     if *last == Some(rect) {
         return;
     }
+    if std::env::var_os("VESTRA_NOTCH_PASS").is_some() {
+        pass_layered(window);
+        if let Ok(mut shown) = SHOWN.lock() {
+            *shown = Some([outer.left + rect[0], outer.top + rect[1], outer.left + rect[2], outer.top + rect[3]]);
+        }
+        *last = Some(rect);
+        pass_clicks();
+        return;
+    }
     // SAFETY: the region is handed to the system on success and deleted here otherwise.
     unsafe {
         let region = CreateRectRgn(rect[0], rect[1], rect[2], rect[3]);
@@ -243,6 +252,64 @@ pub fn clip_notch(_: (f32, f32), _: (f32, f32)) {}
 
 #[cfg(not(windows))]
 pub fn hang_notch(_: i32, _: i32) {}
+
+/// The visible Notch in screen pixels, when clicks pass by toggling `WS_EX_TRANSPARENT`.
+#[cfg(windows)]
+static SHOWN: std::sync::Mutex<Option<[i32; 4]>> = std::sync::Mutex::new(None);
+
+#[cfg(windows)]
+fn pass_layered(window: windows_sys::Win32::Foundation::HWND) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongW,
+        WS_EX_LAYERED,
+    };
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: style changes on this process's Notch window.
+    unsafe {
+        let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+        SetWindowLongW(window, GWL_EXSTYLE, (style | WS_EX_LAYERED) as i32);
+        SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+    }
+}
+
+/// Lets clicks through the whole Notch window while the pointer is off its visible shape.
+#[cfg(windows)]
+pub fn pass_clicks() {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetCursorPos, GetWindowLongW, SetWindowLongW, WS_EX_TRANSPARENT,
+    };
+    let Some(shown) = SHOWN.lock().ok().and_then(|shown| *shown) else {
+        return;
+    };
+    let window = notch_window();
+    if window.is_null() {
+        return;
+    }
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: style reads and writes on this process's Notch window; `at` outlives the call.
+    unsafe {
+        if GetCursorPos(&mut at) == 0 {
+            return;
+        }
+        let over = at.x >= shown[0] && at.x < shown[2] && at.y >= shown[1] && at.y < shown[3];
+        let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+        let want = if over { style & !WS_EX_TRANSPARENT } else { style | WS_EX_TRANSPARENT };
+        if want != style {
+            SetWindowLongW(window, GWL_EXSTYLE, want as i32);
+            if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
+                eprintln!("notch pass: over {over} {shown:?}");
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pass_clicks() {}
 
 /// With `VESTRA_NOTCH_LOG`, the Notch's frame bounds and every shown window above it in the
 /// z-order, the ones Rune's occlusion walk weighs when it decides the Notch is covered.

@@ -69,9 +69,10 @@ c.commit()
 '{"chats":[{"id":1,"title":"Old chat","at":1,"messages":[{"id":1,"role":"user","text":"hi"},{"id":2,"role":"assistant","text":"hello from 0.6"}]}],"archived":[],"activeId":1,"folders":[]}' |
   Out-File -Encoding utf8NoBOM (Join-Path $workspace ".vestra\assistant-history.json")
 $number = 7
-foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @("bar", "1.4", "dodge"), @("island", "1", "always"), @("bar", "1", "dodge"))) {
+foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @("bar", "1.4", "dodge"), @("island", "1", "always"), @("bar", "1", "dodge"), @("bar", "1", "dodge", "pass"), @("island", "1", "always", "pass"))) {
   Setting $case[0] $case[1] $case[2]
   $name = "{0}-{1}-{2}" -f $case[0], $case[1], $case[2]
+  if ($case.Count -gt 3) { $env:VESTRA_NOTCH_PASS = "1"; $name += "-pass" } else { Remove-Item Env:VESTRA_NOTCH_PASS -ErrorAction SilentlyContinue }
   $env:RUNE_FRAME_LOG = Join-Path $Out "frames-$name.jsonl"
   $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch-$name.log")
   Start-Sleep -Seconds 12
