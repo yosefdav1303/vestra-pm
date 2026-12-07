@@ -387,8 +387,14 @@ pub(super) fn ask(s: &mut App, design: bool) {
         true => (Want::Design, prompt.as_str()),
         false => super::assistant_make::wanted(&prompt),
     };
-    if excel_target.is_some() {
+    if let Some(target) = &excel_target {
         want = Want::Chat;
+        if !s.chat.attachments.iter().any(|doc| doc.path == target.path) {
+            s.chat.attachments.push(super::assistant_attach::DocRef {
+                name: target.name.clone(),
+                path: target.path.clone(),
+            });
+        }
     }
     let mut prompt = task.to_owned();
     if let Some(made) = super::assistant_make::system(want) {

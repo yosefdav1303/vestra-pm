@@ -103,13 +103,14 @@ pub(super) fn mentioned_name<'a>(thread: &[(bool, String)], names: &[&'a str]) -
 /// written before attachment paths were stored.
 pub fn workspace_target(s: &crate::App) -> Option<Target> {
     let root = s.store.root.as_ref()?;
-    let names: Vec<&str> = s
+    let mut names: Vec<&str> = s
         .store
         .files
         .iter()
         .filter(|file| is_excel(&file.name) && file.availability != "missing")
         .map(|file| file.name.as_str())
         .collect();
+    names.sort_by_key(|name| std::cmp::Reverse(name.len()));
     let name = mentioned_name(&s.chat.thread, &names)?;
     let file = s.store.files.iter().find(|file| file.name == name)?;
     let path = vestra_core::file_asset_path(root, &file.relative_path).ok()?;
