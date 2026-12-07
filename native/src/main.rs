@@ -649,7 +649,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Pages change in place; the Notch keeps the React client's idle motion (bars, weather).
-    cx.reduced_motion(!s.notch);
+    cx.reduced_motion(!s.notch || cx.system_reduced_motion());
     // The Notch always stays dark.
     let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
     let palette = (!s.notch)
