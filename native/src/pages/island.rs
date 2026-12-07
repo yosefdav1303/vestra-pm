@@ -499,11 +499,7 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
 }
 
 fn clip(s: &App) {
-    if let Ok(anchor) = ANCHOR.lock()
-        && let Some((_, _, scale)) = *anchor
-    {
-        crate::corners::clip_notch(s.island.shell.size, s.island.shell.shape, scale);
-    }
+    crate::corners::clip_notch(s.island.shell.size, s.island.shell.shape);
 }
 
 /// The Notch's turn in `poll`: rereads saved settings, follows the pointer; true on a change.

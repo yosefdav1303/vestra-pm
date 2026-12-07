@@ -167,7 +167,7 @@ pub fn hang_notch(center: i32, top: i32) {
 /// points wide) show and take the pointer, so the rest of the window passes clicks through and
 /// a change of mode never resizes the window itself.
 #[cfg(windows)]
-pub fn clip_notch(frame: (f32, f32), shape: (f32, f32), scale: f64) {
+pub fn clip_notch(frame: (f32, f32), shape: (f32, f32)) {
     use std::sync::Mutex;
     use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
 
@@ -176,8 +176,21 @@ pub fn clip_notch(frame: (f32, f32), shape: (f32, f32), scale: f64) {
     if window.is_null() {
         return;
     }
+    let mut bounds = windows_sys::Win32::Foundation::RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `window` is this process's Notch window and `bounds` outlives the call.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(window, &mut bounds) };
+    // The window's own pixels per point, so the clip follows a change of display scaling.
+    let whole = bounds.right - bounds.left;
+    if whole <= 0 || frame.0 <= 0.0 {
+        return;
+    }
+    let scale = f64::from(whole) / f64::from(frame.0);
     let pixels = |points: f32| (f64::from(points) * scale).round() as i32;
-    let whole = pixels(frame.0);
     let width = pixels(shape.0).min(whole);
     let left = (whole - width) / 2;
     let rect = [left, 0, left + width, pixels(shape.1).max(1)];
@@ -202,7 +215,7 @@ pub fn clip_notch(frame: (f32, f32), shape: (f32, f32), scale: f64) {
 }
 
 #[cfg(not(windows))]
-pub fn clip_notch(_: (f32, f32), _: (f32, f32), _: f64) {}
+pub fn clip_notch(_: (f32, f32), _: (f32, f32)) {}
 
 #[cfg(not(windows))]
 pub fn hang_notch(_: i32, _: i32) {}
