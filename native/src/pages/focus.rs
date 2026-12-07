@@ -63,7 +63,7 @@ pub fn share_wakes(_: &mut App, waker: rune::Waker) {
     }
 }
 
-pub(super) fn wake_windows() {
+pub fn wake_windows() {
     if let Ok(wakers) = WAKERS.lock() {
         wakers.iter().for_each(|wake| wake());
     }
@@ -266,18 +266,86 @@ fn chime() {
 #[cfg(not(windows))]
 fn chime() {}
 
+#[cfg(windows)]
+fn desktop_locked() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenInputDesktop(dwflags: u32, finherit: i32, dwdesiredaccess: u32) -> *mut c_void;
+        fn GetUserObjectInformationW(
+            hobj: *mut c_void,
+            nindex: i32,
+            pvinfo: *mut c_void,
+            nlength: u32,
+            lpnlengthneeded: *mut u32,
+        ) -> i32;
+        fn CloseDesktop(hdesktop: *mut c_void) -> i32;
+    }
+    const DESKTOP_READOBJECTS: u32 = 0x0001;
+    const UOI_NAME: i32 = 2;
+    let desktop = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
+    if desktop.is_null() {
+        return true;
+    }
+    let mut name = [0u16; 64];
+    let mut needed = 0u32;
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            desktop,
+            UOI_NAME,
+            name.as_mut_ptr().cast(),
+            (name.len() * 2) as u32,
+            &mut needed,
+        )
+    };
+    unsafe { CloseDesktop(desktop) };
+    if ok == 0 {
+        return false;
+    }
+    let len = name.iter().position(|&c| c == 0).unwrap_or(0);
+    !String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("Default")
+}
+
+#[cfg(not(windows))]
+fn desktop_locked() -> bool {
+    false
+}
+
+fn should_check_lock() -> bool {
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let Ok(mut guard) = LAST.lock() else {
+        return false;
+    };
+    if guard.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2)) {
+        return false;
+    }
+    *guard = Some(Instant::now());
+    true
+}
+
 /// Counts the running timer down; true when what is shown changed.
 pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
     let taken = sync_timer(s);
     if s.timer.running.is_none() {
         return taken;
     }
+    if should_check_lock() && desktop_locked() {
+        s.timer.pause();
+        sync_timer(s);
+        return true;
+    }
     let left = s.timer.left();
     if left == 0 {
         // The window that sees the end first logs the session; the other takes its result.
+        let was_break = s.timer.on_break;
         let whole = s.timer.total();
         turn(s, whole, false);
         chime();
+        if was_break {
+            crate::tray::notify("Vestra Focus", t("Break finished — ready to focus."));
+        } else {
+            crate::tray::notify("Vestra Focus", t("Focus session finished — time for a break."));
+        }
         sync_timer(s);
         s.store.reload();
         return true;

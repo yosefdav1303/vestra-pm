@@ -9,6 +9,7 @@ mod desk;
 mod i18n;
 mod pages;
 mod store;
+mod tray;
 mod ui;
 mod update;
 
@@ -958,11 +959,19 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             tx.wake_after(pages::NOTE_SAVE_DELAY);
         }
     }
+    if let Some(action) = tray::take_action() {
+        match action {
+            tray::Action::Open => show_main(tx),
+            tray::Action::Quit => quit_on_close(s, tx),
+        }
+        changed = true;
+    }
     pages::tick_focus(s, tx) || changed
 }
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {
     pages::flush_note(s);
+    tray::stop();
 }
 
 /// The desktop app's faces: DM Sans for text, Manrope for headings (both OFL, see `assets/`).
@@ -1161,6 +1170,7 @@ fn main() {
             .on_quit(save_on_exit)
             .run();
     }
+    tray::start();
     rune::run_windows(|displays| {
         // Started at sign-in, only the Notch shows; it opens the main window when asked.
         if autostart::launched_at_login() {
