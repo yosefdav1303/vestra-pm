@@ -373,15 +373,7 @@ impl Shell {
     }
 }
 
-/// Where the Notch hangs: the screen's top centre in device pixels, and the screen's scale.
-static ANCHOR: Mutex<Option<(i32, i32, f64)>> = Mutex::new(None);
 static PREFS_STALE: AtomicBool = AtomicBool::new(true);
-
-pub fn hang(center: i32, top: i32, scale: f64) {
-    if let Ok(mut anchor) = ANCHOR.lock() {
-        *anchor = Some((center, top, scale));
-    }
-}
 
 /// Says the Notch settings were saved, so the Notch window rereads them at once.
 pub fn prefs_saved() {
@@ -403,9 +395,9 @@ fn screen_pointer() -> Option<(i32, i32)> {
     None
 }
 
-/// The pointer in screen points, from the screen's top centre.
-fn pointer() -> Option<(f32, f32)> {
-    let (center, top, scale) = (*ANCHOR.lock().ok()?)?;
+/// The pointer in this monitor's points, from this Notch window's top centre.
+fn pointer(s: &App) -> Option<(f32, f32)> {
+    let (center, top, scale) = s.island.anchor?;
     let (x, y) = screen_pointer()?;
     Some((
         (f64::from(x - center) / scale) as f32,
@@ -466,7 +458,7 @@ fn trace(s: &App, what: &str) {
             "notch {what}: {:?} {:?} pointer {:?} {:?}",
             s.island.shell.mode,
             s.island.shell.window(pill_of(s)),
-            pointer(),
+            pointer(s),
             s.island.shell.prefs.behavior
         );
     }
@@ -487,7 +479,7 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
 }
 
 pub fn entered(s: &mut App, tx: &mut Tx) {
-    let depth = pointer().map(|(_, y)| y);
+    let depth = pointer(s).map(|(_, y)| y);
     queue(s, Event::Entered(depth), tx);
 }
 
@@ -502,7 +494,7 @@ fn queue(s: &mut App, event: Event, tx: &mut Tx) {
 pub fn left(s: &mut App, tx: &mut Tx) {
     // Resizing the window under a still pointer reports a leave: the screen says where it is.
     let panel = s.island.shell.window(Pill::Idle);
-    let inside = pointer().is_some_and(|(x, y)| x.abs() <= panel.0 / 2.0 && y <= panel.1);
+    let inside = pointer(s).is_some_and(|(x, y)| x.abs() <= panel.0 / 2.0 && y <= panel.1);
     if s.island.shell.open() && inside {
         return;
     }
@@ -537,7 +529,7 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
 }
 
 fn clip(s: &App) {
-    crate::corners::clip_notch(s.island.shell.size, s.island.shell.shape);
+    crate::corners::clip_notch(&s.island.key, s.island.shell.size, s.island.shell.shape);
 }
 
 /// The Notch's turn in `poll`: rereads saved settings, follows the pointer; true on a change.
@@ -553,18 +545,16 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     }
     let redraw = std::mem::take(&mut s.island.shell.redraw);
     let mut changed = redraw;
-    if let Ok(anchor) = ANCHOR.lock()
-        && let Some((center, top, _)) = *anchor
-    {
-        crate::corners::hang_notch(center, top);
+    if let Some((center, top, _)) = s.island.anchor {
+        crate::corners::hang_notch(&s.island.key, center, top);
     }
     if redraw {
-        crate::corners::repaint_notch();
+        crate::corners::repaint_notch(&s.island.key);
         tx.wake_after(Duration::from_millis(40));
     } else {
         clip(s);
     }
-    crate::corners::pass_clicks();
+    crate::corners::pass_clicks(&s.island.key);
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
     let desk = crate::desk::read();
@@ -602,7 +592,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         Event::Tick
     } else {
         s.island.shell.checked = Instant::now();
-        match pointer() {
+        match pointer(s) {
             Some((x, y)) => {
                 let zoom = shell.prefs.zoom;
                 let pill = pill_of(s).width() * zoom / 2.0 + MARGIN;

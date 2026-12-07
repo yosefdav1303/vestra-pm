@@ -8,13 +8,13 @@ fn custom_fields_round_trip_through_lines() {
 }
 
 #[test]
-fn a_typed_date_clears_keeps_or_moves() {
+fn a_picked_date_clears_keeps_or_moves() {
     let before = ui::noon(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()).map(|at| at + 3600);
-    assert_eq!(typed_date("", before), None);
-    assert_eq!(typed_date("7 Dec", before), before);
-    assert_eq!(typed_date("2026-12-07", before), before);
+    assert_eq!(picked_date(None, before), None);
+    let same = DateValue::new(2026, 12, 7);
+    assert_eq!(picked_date(same, before), before);
     assert_eq!(
-        typed_date("2026-12-09", before),
+        picked_date(DateValue::new(2026, 12, 9), before),
         ui::noon(NaiveDate::from_ymd_opt(2026, 12, 9).unwrap())
     );
 }

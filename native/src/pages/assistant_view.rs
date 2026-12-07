@@ -2,9 +2,7 @@
 
 use rune::{El, TextEdit, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, Markdown, SelectOption, TextArea, TextInput};
-use vestra_core::DESIGN_PRESETS;
 
-use super::PRESET_SETTING;
 use super::ai::MAKERS;
 use super::assistant::{ask, save_chats};
 use super::assistant_more::{answer_tools, archived, chat_row};
@@ -46,6 +44,8 @@ fn new_chat(s: &mut App) {
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
     s.chat.acts.clear();
     s.chat.attachments.clear();
+    s.chat.context_used = None;
+    s.chat.context_size = None;
 }
 
 fn add_folder(s: &mut App, _: &mut Tx) {
@@ -435,12 +435,39 @@ fn pick_model(s: &mut App, value: &str) {
     super::settings_ai::name_route(s);
 }
 
+fn context_badge(s: &App, k: &Kit) -> Option<El> {
+    let (used, size) = (s.chat.context_used?, s.chat.context_size?);
+    if size == 0 {
+        return None;
+    }
+    let percent = (used as f64 / size as f64 * 100.0)
+        .clamp(0.0, 100.0)
+        .round() as u64;
+    let ink = if percent >= 80 {
+        k.c.danger.fg
+    } else if percent >= 60 {
+        ui::rgb("#edbe5a")
+    } else {
+        k.c.text_muted
+    };
+    Some(
+        row()
+            .h(24.0)
+            .px(8.0)
+            .center_y()
+            .radius(7.0)
+            .fill(k.c.layer_02)
+            .label(format!("{} {percent}%", t("Context")))
+            .child(
+                text(format!("{} {percent}%", t("Context")))
+                    .font(face(10.5, 700.0))
+                    .color(ink),
+            ),
+    )
+}
+
 fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
-    let presets = DESIGN_PRESETS
-        .iter()
-        .map(|preset| SelectOption::new(preset.id, preset.name))
-        .collect();
     let (model_options, model_choice) = model_picks(s);
     let tools = row()
         .w_full()
@@ -457,16 +484,6 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .key("design")
             .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, true)),
-        )
-        .child(
-            select(s, "chat-preset", presets, Some(&s.preset), |s, value| {
-                s.preset = value.to_owned();
-                s.store.write(|connection| {
-                    vestra_core::write_setting(connection, PRESET_SETTING, value)
-                });
-            })
-            .label(t("Design preset"))
-            .build(k, layer),
         )
         .child(
             select(
@@ -500,6 +517,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .label(t("AI model"))
             .build(k, layer),
         )
+        .children(context_badge(s, k))
         .child(super::assistant_attach::button(k))
         .child(spacer())
         .child(
@@ -533,11 +551,8 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .pb(12.0)
         .gap(8.0)
         .radius(19.0)
-        .linear_gradient(
-            std::f32::consts::PI,
-            [(0.0, ui::rgb("#171d2a")), (1.0, ui::rgb("#10141d"))],
-        )
-        .border(1.0, ui::rgb("#3d4b68"))
+        .fill(c.layer_01)
+        .border(1.0, c.border_muted)
         .children(super::assistant_attach::chips(s, k))
         .child(
             TextArea::new(&s.chat.prompt)

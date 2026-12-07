@@ -40,6 +40,7 @@ pub fn t(source: &str) -> &str {
             "Auto layout belum tersedia untuk grup berbingkai"
         }
         "Auto layout" => "Rapikan otomatis",
+        "Context" => "Konteks",
         "Canvas exported:" => "Canvas diekspor:",
         "Canvas layout tidied" => "Tata letak canvas dirapikan",
         "Canvas minimap" => "Minimap canvas",

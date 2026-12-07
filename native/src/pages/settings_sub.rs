@@ -245,11 +245,12 @@ fn land(s: &mut App, index: usize, reply: Reply) {
 
 /// Lands finished agent work and follows an install or sign-in while one runs.
 pub fn tick_ai(s: &mut App, tx: &mut Tx) -> bool {
+    let custom_saved = super::settings_ai::tick_custom_save(s, tx);
     let replies = REPLIES
         .lock()
         .map(|mut replies| std::mem::take(&mut *replies))
         .unwrap_or_default();
-    let mut changed = !replies.is_empty();
+    let mut changed = custom_saved || !replies.is_empty();
     for (index, reply) in replies {
         land(s, index, reply);
     }

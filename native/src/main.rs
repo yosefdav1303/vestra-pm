@@ -929,8 +929,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             true
         })
         .child(sidebar(s, &k, cfg!(target_os = "macos")))
-        .child(main)
-        .children(resize_edges(cx.is_maximized()));
+        .child(main);
     rune_kit::root(shell, layer)
 }
 
@@ -950,7 +949,6 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if !s.notch {
-        corners::round_main();
         changed |= apply_notch_jump(s);
         changed |= pages::tick_ai(s, tx);
         changed |= pages::tick_skills(s);
@@ -1006,24 +1004,16 @@ fn is_notch() -> bool {
 }
 
 /// The Notch window: transparent, bare, on top, hanging from the top centre of the main display.
-fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
+/// One Notch window at the top centre of `display`. The primary display keeps the key
+/// `notch`, so the tray and shortcuts keep finding it; the others count up from `notch-2`.
+fn notch_window(display: &rune::Display, key: &str) -> WindowSpec<App> {
     let (width, height) = pages::NOTCH_SIZE;
-    let position = displays
-        .iter()
-        .find(|display| display.primary)
-        .or(displays.first())
-        .map(|display| {
-            let pill = (f64::from(width) * display.scale).round() as i32;
-            pages::hang_notch(
-                display.position.0 + display.size.0 as i32 / 2,
-                display.position.1,
-                display.scale,
-            );
-            (
-                display.position.0 + (display.size.0 as i32 - pill) / 2,
-                display.position.1,
-            )
-        });
+    let pill = (f64::from(width) * display.scale).round() as i32;
+    let center = display.position.0 + display.size.0 as i32 / 2;
+    let position = Some((display.position.0 + (display.size.0 as i32 - pill) / 2, display.position.1));
+    let mut state = workspace(true);
+    state.island.key = key.to_owned();
+    state.island.anchor = Some((center, display.position.1, display.scale));
     let options = rune::WindowOptions {
         // An X11 session without a compositor shows nothing of a transparent window, so
         // VESTRA_NOTCH_OPAQUE=1 trades the rounded lower corners for a window that draws.
@@ -1036,10 +1026,33 @@ fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
         ..rune::WindowOptions::default()
     }
     .windows(rune::WindowsWindowOptions::default().skip_taskbar(true));
-    WindowSpec::new("notch", spec("Vestra Notch", (width, height)))
-        .state(workspace(true))
+    WindowSpec::new(key, spec("Vestra Notch", (width, height)))
+        .state(state)
         .configured_options(options)
         .resize_anchor(rune::ResizeAnchor::Top)
+        .on_window(corners::register_notch)
+        .on_window_released(corners::release_notch)
+}
+
+/// A Notch for every display: the primary first, then the others left to right.
+fn notch_windows(displays: &[rune::Display]) -> Vec<WindowSpec<App>> {
+    let mut ordered: Vec<&rune::Display> = displays.iter().collect();
+    ordered.sort_by_key(|display| (!display.primary, display.position.0));
+    if ordered.is_empty() {
+        return Vec::new();
+    }
+    ordered
+        .into_iter()
+        .enumerate()
+        .map(|(index, display)| {
+            let key = if index == 0 {
+                "notch".to_owned()
+            } else {
+                format!("notch-{}", index + 1)
+            };
+            notch_window(display, &key)
+        })
+        .collect()
 }
 
 /// The bar draws the three buttons the frameless React window has, as React did on Windows
@@ -1052,52 +1065,6 @@ fn bar() -> rune::Titlebar {
     rune::Titlebar::new(BAR_H)
         .own_frame(true)
         .controls(!OWN_CONTROLS)
-}
-
-/// The round cut-out on Windows (`corners::round_main`) leaves out the resize border Windows
-/// keeps outside the client area, so the window's sides and lower corners resize from here.
-fn resize_edges(maximized: bool) -> Vec<El> {
-    use rune::ResizeEdge::{East, South, SouthEast, SouthWest, West};
-    const EDGE: f32 = 5.0;
-    const CORNER: f32 = 14.0;
-    if !cfg!(windows) || maximized {
-        return Vec::new();
-    }
-    let band = |key: &'static str, edge, pin: [Option<f32>; 4], w: Option<f32>, h: Option<f32>| {
-        let [left, top, right, bottom] = pin;
-        let part = el()
-            .key(key)
-            .pin(left, top, right, bottom)
-            .window_resize(edge);
-        let part = w.map_or(part.clone(), |w| part.w(w));
-        h.map_or(part.clone(), |h| part.h(h))
-    };
-    let (near, far) = (Some(0.0), None);
-    vec![
-        band("edge-w", West, [near, near, far, near], Some(EDGE), None),
-        band(
-            "edge-e",
-            East,
-            [far, Some(BAR_H), near, near],
-            Some(EDGE),
-            None,
-        ),
-        band("edge-s", South, [near, far, near, near], None, Some(EDGE)),
-        band(
-            "edge-sw",
-            SouthWest,
-            [near, far, far, near],
-            Some(CORNER),
-            Some(CORNER),
-        ),
-        band(
-            "edge-se",
-            SouthEast,
-            [far, far, near, near],
-            Some(CORNER),
-            Some(CORNER),
-        ),
-    ]
 }
 
 fn window_controls(k: &Kit, maximized: bool) -> El {
@@ -1277,9 +1244,11 @@ fn main() {
     rune::run_windows(|displays| {
         // Started at sign-in, only the Notch shows; it opens the main window when asked.
         if autostart::launched_at_login() {
-            return vec![notch_window(displays)];
+            return notch_windows(displays);
         }
-        vec![main_window(), notch_window(displays)]
+        let mut windows = vec![main_window()];
+        windows.extend(notch_windows(displays));
+        windows
     });
     drop(claim);
 }

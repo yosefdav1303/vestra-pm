@@ -1,9 +1,11 @@
 //! The task detail dialog: every field on the left, subtasks and comments beside them, as the
 //! React task sheet. Edits are written when the dialog closes.
 
-use chrono::{Local, NaiveDate, TimeZone};
+use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, SelectOption, TextArea, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, DateField, DateValue, Dialog, Kit, SelectOption, TextArea, TextInput,
+};
 use vestra_core::{Task, TaskComment};
 
 use super::project_options;
@@ -23,8 +25,8 @@ const REPEATS: [(&str, &str); 5] = [
 /// The typed fields of the open task, and what was read for it.
 #[derive(Default)]
 pub struct Edits {
-    pub start: TextEdit,
-    pub due: TextEdit,
+    pub start: rune_kit::DateFieldState,
+    pub due: rune_kit::DateFieldState,
     pub owner: TextEdit,
     pub estimate: TextEdit,
     pub requirement: TextEdit,
@@ -34,11 +36,23 @@ pub struct Edits {
     pub comments: Vec<TaskComment>,
 }
 
-fn date_text(timestamp: Option<i64>) -> String {
-    timestamp
-        .and_then(day_of)
-        .map(|day| day.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
+fn date_value(timestamp: Option<i64>) -> Option<DateValue> {
+    let day = timestamp.and_then(day_of)?;
+    DateValue::new(day.year(), day.month() as u8, day.day() as u8)
+}
+
+fn naive_date(value: DateValue) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(value.year(), value.month().into(), value.day().into())
+}
+
+/// The timestamp for a picked date. An empty field clears it and the same day keeps
+/// `before`'s time of day.
+pub fn picked_date(value: Option<DateValue>, before: Option<i64>) -> Option<i64> {
+    let day = value.and_then(naive_date)?;
+    if before.and_then(day_of) == Some(day) {
+        return before;
+    }
+    ui::noon(day)
 }
 
 /// `client: Acme` lines for a custom fields object.
@@ -66,22 +80,6 @@ pub fn custom_json(lines: &str) -> String {
     serde_json::Value::Object(map).to_string()
 }
 
-/// The timestamp for a typed date. An empty field clears it, a date that can't be read keeps
-/// `before`, and the same day keeps `before`'s time of day.
-pub fn typed_date(typed: &str, before: Option<i64>) -> Option<i64> {
-    let typed = typed.trim();
-    if typed.is_empty() {
-        return None;
-    }
-    let Ok(day) = NaiveDate::parse_from_str(typed, "%Y-%m-%d") else {
-        return before;
-    };
-    if before.and_then(day_of) == Some(day) {
-        return before;
-    }
-    ui::noon(day)
-}
-
 /// A start after the due date moves the due date to it.
 pub fn ordered(start: Option<i64>, due: Option<i64>) -> (Option<i64>, Option<i64>) {
     match (start, due) {
@@ -92,8 +90,8 @@ pub fn ordered(start: Option<i64>, due: Option<i64>) -> (Option<i64>, Option<i64
 
 pub fn edits(s: &App, task: &Task) -> Edits {
     Edits {
-        start: TextEdit::new(date_text(task.start_date)),
-        due: TextEdit::new(date_text(task.due_date)),
+        start: rune_kit::DateFieldState::new(date_value(task.start_date)),
+        due: rune_kit::DateFieldState::new(date_value(task.due_date)),
         owner: TextEdit::new(task.owner.clone()),
         estimate: TextEdit::new(task.estimate.clone()),
         requirement: TextEdit::new(task.requirement.clone()),
@@ -117,8 +115,8 @@ fn save(s: &mut App) -> bool {
         typed => typed.to_owned(),
     };
     let (start, due) = ordered(
-        typed_date(&s.edits.start.text, task.start_date),
-        typed_date(&s.edits.due.text, task.due_date),
+        picked_date(s.edits.start.value(), task.start_date),
+        picked_date(s.edits.due.value(), task.due_date),
     );
     let custom = custom_json(&s.edits.custom.text);
     let custom_changed = custom_lines(&task.custom_fields) != custom_lines(&custom);
@@ -576,24 +574,22 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .child(pair(
             field(
                 t("Start date"),
-                input(
-                    &s.edits.start,
-                    "detail-start",
-                    "YYYY-MM-DD",
-                    |s| &mut s.edits.start,
-                    k,
-                ),
+                DateField::new(&s.edits.start)
+                    .width(None)
+                    .today(date_value(Some(Local::now().timestamp())).unwrap())
+                    .on_edit(|s: &mut App| &mut s.edits.start)
+                    .key("detail-start")
+                    .build(k, &mut menus),
                 k,
             ),
             field(
                 t("Due date"),
-                input(
-                    &s.edits.due,
-                    "detail-due",
-                    "YYYY-MM-DD",
-                    |s| &mut s.edits.due,
-                    k,
-                ),
+                DateField::new(&s.edits.due)
+                    .width(None)
+                    .today(date_value(Some(Local::now().timestamp())).unwrap())
+                    .on_edit(|s: &mut App| &mut s.edits.due)
+                    .key("detail-due")
+                    .build(k, &mut menus),
                 k,
             ),
         ))

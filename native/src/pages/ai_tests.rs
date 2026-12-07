@@ -7,6 +7,7 @@ fn route(kind: &str, base: &str) -> Route {
         base: base.to_owned(),
         model: "m".to_owned(),
         key: None,
+        context_size: None,
     }
 }
 

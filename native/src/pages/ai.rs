@@ -94,6 +94,8 @@ pub struct Route {
     pub base: String,
     pub model: String,
     pub key: Option<String>,
+    /// Context window tokens when the provider or model metadata says it.
+    pub context_size: Option<u64>,
 }
 
 fn entry(account: &str) -> Result<keyring::Entry, String> {
@@ -116,13 +118,6 @@ pub fn save_key(account: &str, key: &str) -> Result<(), String> {
     entry(account)?
         .set_password(key)
         .map_err(|error| error.to_string())
-}
-
-pub fn delete_key(account: &str) -> Result<(), String> {
-    match entry(account)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
 }
 
 fn normalize_url(url: &str) -> String {
@@ -153,12 +148,6 @@ pub fn save_custom_url(url: &str) -> Result<(), String> {
 pub fn save_custom_key(url: &str, secret: &str) -> Result<(), String> {
     save_key(CUSTOM_KEY, secret)?;
     save_custom_url(url)
-}
-
-pub fn delete_custom_key() -> Result<(), String> {
-    delete_key(CUSTOM_KEY)?;
-    let _ = delete_key(CUSTOM_URL);
-    Ok(())
 }
 
 /// Returns the saved custom provider key only when `base` matches the URL bound in the keyring.
@@ -201,6 +190,25 @@ pub fn safe(base: &str, keyed: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Conservative context sizes for common first-party models. Router metadata is preferred;
+/// these cover provider lists that do not report a window.
+pub fn known_context_size(kind: &str, model: &str) -> Option<u64> {
+    let model = model.to_ascii_lowercase();
+    if kind == "google" && model.contains("gemini") {
+        return Some(1_000_000);
+    }
+    if kind == "anthropic" && model.contains("claude") {
+        return Some(200_000);
+    }
+    if kind == "openai" && model.starts_with("gpt-4o") {
+        return Some(128_000);
+    }
+    if kind == "ollama" && model.starts_with("llama3.1") {
+        return Some(128_000);
+    }
+    None
+}
+
 /// The provider the Assistant uses now: the chosen card, else Other provider; `None` is local mode.
 pub fn route(s: &App) -> Result<Option<Route>, String> {
     let choice = s.chat.provider.as_str();
@@ -213,12 +221,14 @@ pub fn route(s: &App) -> Result<Option<Route>, String> {
             .setting(&model_setting(maker.id))
             .filter(|model| !model.trim().is_empty())
             .unwrap_or_else(|| maker.model.to_owned());
+        let context_size = known_context_size(maker.kind, &model);
         return Ok(Some(Route {
             name: maker.name.to_owned(),
             kind: maker.kind.to_owned(),
             base: kind_base(maker.kind).to_owned(),
             model,
             key: Some(key),
+            context_size,
         }));
     }
     if !choice.is_empty() {
@@ -233,12 +243,20 @@ pub fn route(s: &App) -> Result<Option<Route>, String> {
         return Ok(None);
     }
     safe(&base, true)?;
+    let model = s.store.setting("provider.model").unwrap_or_default();
+    let context_size = s
+        .store
+        .setting("provider.context")
+        .and_then(|size| size.parse::<u64>().ok())
+        .filter(|size| *size > 0)
+        .or_else(|| known_context_size(&kind, &model));
     Ok(Some(Route {
         name: s.store.setting("provider.name").unwrap_or_default(),
         kind,
         base,
-        model: s.store.setting("provider.model").unwrap_or_default(),
+        model,
         key,
+        context_size,
     }))
 }
 

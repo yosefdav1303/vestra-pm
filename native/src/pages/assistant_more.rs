@@ -34,10 +34,18 @@ fn open(s: &mut App, id: i64) {
         return;
     }
     if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
-        (s.chat.thread, s.chat.acts, s.chat.attachments) = (
+        (
+            s.chat.thread,
+            s.chat.acts,
+            s.chat.attachments,
+            s.chat.context_used,
+            s.chat.context_size,
+        ) = (
             chat.turns.clone(),
             chat.acts.clone(),
             chat.attachments.clone(),
+            chat.context_used,
+            chat.context_size,
         );
         s.chat.current = Some(id);
         s.chat.used.clear();
@@ -68,12 +76,14 @@ fn archive(s: &mut App, id: i64) {
         let chat = s.chat.chats.remove(at);
         s.chat.archived.insert(
             0,
-            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts, "attachments": chat.attachments }),
+            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts, "attachments": chat.attachments, "context_used": chat.context_used, "context_size": chat.context_size }),
         );
     }
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
     s.chat.acts.clear();
     s.chat.attachments.clear();
+    s.chat.context_used = None;
+    s.chat.context_size = None;
     save_chats(s);
 }
 
