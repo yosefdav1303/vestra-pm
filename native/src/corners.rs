@@ -1,5 +1,5 @@
-//! Windows 11 rounds a window's corners only when the window keeps its native caption. The
-//! main window draws its own top bar, so it asks the compositor for rounded corners itself.
+//! The main window draws its own top bar, and Windows rounds such a window at most 8 px, so it
+//! cuts its own rounder corners.
 
 /// Asks on the first frame that finds the main window. The Notch draws its own shape.
 #[cfg(windows)]
@@ -7,7 +7,7 @@ pub fn round_main() {
     use std::sync::atomic::{AtomicI32, AtomicIsize, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows_sys::Win32::Graphics::Dwm::{
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
     };
     use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -15,10 +15,11 @@ pub fn round_main() {
         EnumWindows, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsZoomed,
     };
 
-    /// The main window once found, and the size its cut-out was last made for (Windows 10 only).
+    /// The main window once found, and the size its cut-out was last made for.
     static WINDOW: AtomicIsize = AtomicIsize::new(0);
     static CUT: AtomicI32 = AtomicI32::new(-1);
-    const NO_CUT: i32 = -2;
+    /// Windows 11's own rounding is a fixed 8 px; the cut-out rounds further, at any DPI.
+    const RADIUS: f64 = 14.0;
 
     unsafe extern "system" fn each(window: HWND, _: LPARAM) -> i32 {
         let mut owner = 0;
@@ -33,9 +34,9 @@ pub fn round_main() {
         if owner != unsafe { GetCurrentProcessId() } || named != "Vestra" {
             return 1;
         }
-        let round = DWMWCP_ROUND;
+        let round = DWMWCP_DONOTROUND;
         // SAFETY: the attribute takes one DWM_WINDOW_CORNER_PREFERENCE of this size.
-        let result = unsafe {
+        unsafe {
             DwmSetWindowAttribute(
                 window,
                 DWMWA_WINDOW_CORNER_PREFERENCE as u32,
@@ -43,10 +44,6 @@ pub fn round_main() {
                 size_of_val(&round) as u32,
             )
         };
-        // Windows 11 rounds the window itself; Windows 10 refuses, and gets a cut-out instead.
-        if result == 0 {
-            CUT.store(NO_CUT, Ordering::Relaxed);
-        }
         WINDOW.store(window as isize, Ordering::Relaxed);
         0
     }
@@ -56,7 +53,7 @@ pub fn round_main() {
         unsafe { EnumWindows(Some(each), 0) };
     }
     let window = WINDOW.load(Ordering::Relaxed) as HWND;
-    if window.is_null() || CUT.load(Ordering::Relaxed) == NO_CUT {
+    if window.is_null() {
         return;
     }
     let mut frame = RECT {
@@ -71,6 +68,9 @@ pub fn round_main() {
         IsZoomed(window) != 0
     };
     let (wide, tall) = (frame.right - frame.left, frame.bottom - frame.top);
+    // SAFETY: `window` is a live window of this process.
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(window) }.max(96);
+    let across = (RADIUS * 2.0 * f64::from(dpi) / 96.0).round() as i32;
     let size = if zoomed { 0 } else { wide * 65536 + tall };
     if CUT.swap(size, Ordering::Relaxed) == size {
         return;
@@ -80,7 +80,7 @@ pub fn round_main() {
         let region = if zoomed {
             std::ptr::null_mut()
         } else {
-            CreateRoundRectRgn(0, 0, wide + 1, tall + 1, 24, 24)
+            CreateRoundRectRgn(0, 0, wide + 1, tall + 1, across, across)
         };
         SetWindowRgn(window, region, 1);
     }
