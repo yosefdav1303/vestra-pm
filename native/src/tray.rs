@@ -187,7 +187,11 @@ mod imp {
 
     fn copy_wide<const N: usize>(dst: &mut [u16; N], text: &str) {
         dst.fill(0);
-        for (slot, unit) in dst.iter_mut().take(N.saturating_sub(1)).zip(text.encode_utf16()) {
+        for (slot, unit) in dst
+            .iter_mut()
+            .take(N.saturating_sub(1))
+            .zip(text.encode_utf16())
+        {
             *slot = unit;
         }
     }

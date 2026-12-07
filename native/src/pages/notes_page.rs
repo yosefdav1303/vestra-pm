@@ -186,6 +186,7 @@ pub(super) fn edit_block(s: &mut App, index: usize) {
 }
 
 pub(super) fn typed(s: &mut App) {
+    s.nv.tools.pick = 0;
     let Some(index) = s.nv.block else { return };
     let mut all = lines(s);
     if index >= all.len() {
@@ -458,11 +459,24 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                 ),
             )
             .child(tools::block_tools(index, k));
+        let line = row()
+            .ml(-22.0)
+            .gap(4.0)
+            .center_y()
+            .child(tools::grip(index, true, k))
+            .child(el().grow(1.0).w(0.0).child(line));
         return col()
             .key(format!("block-{index}"))
             .w_full()
             .gap(4.0)
             .on_layout(move |s: &mut App, rect| tools::placed(s, index, rect))
+            .on_key_preview(
+                |s: &mut App, key: &rune::KeyEvent, _: &mut Tx| match key.key {
+                    rune::Key::Down => tools::arrows(s, true),
+                    rune::Key::Up => tools::arrows(s, false),
+                    _ => false,
+                },
+            )
             .child(line)
             .children(tools::under(s, k));
     }
@@ -602,7 +616,7 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             },
         )
         .on_layout(move |s: &mut App, rect| tools::placed(s, index, rect))
-        .child(tools::grip(index, k))
+        .child(tools::grip(index, false, k))
         .child(
             col()
                 .grow(1.0)
