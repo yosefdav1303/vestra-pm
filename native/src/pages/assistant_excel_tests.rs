@@ -1,4 +1,4 @@
-use super::assistant_excel::{Target, apply, finish, parse, wants_edit};
+use super::assistant_excel::{Target, apply, finish, mentioned_name, parse, wants_edit};
 
 fn workbook() -> (std::path::PathBuf, Target) {
     let dir = std::env::temp_dir().join(format!(
@@ -33,6 +33,29 @@ fn imperative_excel_requests_are_edits_but_advisory_questions_are_not() {
     assert!(wants_edit("update workbook ini dengan analisa", true));
     assert!(!wants_edit("apa yang perlu ditambahkan di excelnya?", true));
     assert!(!wants_edit("oke tambahkan di excelnya", false));
+}
+
+#[test]
+fn the_newest_user_mentioned_workbook_wins() {
+    let thread = vec![
+        (true, "baca ini dong\n\nTerlampir: first.xlsx".to_owned()),
+        (false, "siap".to_owned()),
+        (true, "oke tambahkan di excelnya".to_owned()),
+    ];
+    assert_eq!(
+        mentioned_name(&thread, &["first.xlsx", "second.xlsx"]),
+        Some("first.xlsx")
+    );
+    let newer = vec![
+        (true, "baca first.xlsx".to_owned()),
+        (false, "siap".to_owned()),
+        (true, "sekarang pakai second.xlsx".to_owned()),
+    ];
+    assert_eq!(
+        mentioned_name(&newer, &["first.xlsx", "second.xlsx"]),
+        Some("second.xlsx")
+    );
+    assert_eq!(mentioned_name(&[], &["first.xlsx"]), None);
 }
 
 #[test]

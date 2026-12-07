@@ -86,6 +86,39 @@ pub fn is_excel(name: &str) -> bool {
     name.to_lowercase().ends_with(".xlsx")
 }
 
+/// The newest workbook name mentioned in a user turn, searching backward through the chat.
+pub(super) fn mentioned_name<'a>(thread: &[(bool, String)], names: &[&'a str]) -> Option<&'a str> {
+    for (mine, words) in thread.iter().rev() {
+        if !mine {
+            continue;
+        }
+        if let Some(name) = names.iter().find(|name| words.contains(*name)) {
+            return Some(*name);
+        }
+    }
+    None
+}
+
+/// Finds a workbook named in the chat among the workspace files. This covers chats
+/// written before attachment paths were stored.
+pub fn workspace_target(s: &crate::App) -> Option<Target> {
+    let root = s.store.root.as_ref()?;
+    let names: Vec<&str> = s
+        .store
+        .files
+        .iter()
+        .filter(|file| is_excel(&file.name) && file.availability != "missing")
+        .map(|file| file.name.as_str())
+        .collect();
+    let name = mentioned_name(&s.chat.thread, &names)?;
+    let file = s.store.files.iter().find(|file| file.name == name)?;
+    let path = vestra_core::file_asset_path(root, &file.relative_path).ok()?;
+    path.is_file().then(|| Target {
+        name: file.name.clone(),
+        path,
+    })
+}
+
 /// True for an imperative workbook edit, not a question asking whether something should be added.
 pub fn wants_edit(prompt: &str, has_target: bool) -> bool {
     if !has_target {

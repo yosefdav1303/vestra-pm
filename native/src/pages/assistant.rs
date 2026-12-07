@@ -367,20 +367,22 @@ pub(super) fn ask(s: &mut App, design: bool) {
     } else {
         CHAT_PROMPT.to_owned()
     };
-    let excel_target = (!design)
-        .then(|| {
-            s.chat
-                .attachments
-                .iter()
-                .rev()
-                .find(|doc| super::assistant_excel::is_excel(&doc.name))
-                .map(|doc| super::assistant_excel::Target {
-                    name: doc.name.clone(),
-                    path: doc.path.clone(),
-                })
+    let remembered = s
+        .chat
+        .attachments
+        .iter()
+        .rev()
+        .find(|doc| super::assistant_excel::is_excel(&doc.name))
+        .map(|doc| super::assistant_excel::Target {
+            name: doc.name.clone(),
+            path: doc.path.clone(),
         })
-        .flatten()
-        .filter(|_| super::assistant_excel::wants_edit(&prompt, true));
+        .filter(|target| target.path.is_file());
+    let excel_target = match design {
+        true => None,
+        false => remembered.or_else(|| super::assistant_excel::workspace_target(s)),
+    }
+    .filter(|_| super::assistant_excel::wants_edit(&prompt, true));
     let (mut want, task) = match design {
         true => (Want::Design, prompt.as_str()),
         false => super::assistant_make::wanted(&prompt),
