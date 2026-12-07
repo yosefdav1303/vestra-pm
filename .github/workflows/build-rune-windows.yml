@@ -37,6 +37,17 @@ jobs:
           "Working set: {0:N0} MiB" -f ((Get-Process -Id $process.Id).WorkingSet64 / 1MB) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           Stop-Process -Id $process.Id
 
+      - name: Photograph the Notch on Windows
+        shell: pwsh
+        run: native\scripts\windows-shots.ps1
+
+      - name: Upload Windows screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vestra-rune-windows-shots
+          path: shots
+
       - name: Build installer
         shell: pwsh
         working-directory: native

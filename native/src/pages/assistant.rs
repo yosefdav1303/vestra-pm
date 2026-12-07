@@ -8,23 +8,17 @@ use vestra_core::{
     CanvasPlacement, design_preset, design_prompt, encode_canvas_ui, parse_ui_design,
 };
 
+use super::assistant_make::Want;
 use super::show_canvas;
 use crate::i18n::t;
 use crate::{App, Page};
 
-/// The keyring service the Tauri app stores provider keys under.
-const SERVICE: &str = "Vestra AI";
-pub(super) const PROVIDERS: [(&str, &str, &str); 3] = [
-    ("chatgpt", "ChatGPT", "gpt-4o-mini"),
-    ("claude", "Claude", "claude-sonnet-4-5"),
-    ("antigravity", "Gemini", "gemini-2.5-flash"),
-];
 const CHAT_PROMPT: &str = "You are the assistant inside Vestra, a local-first notes and tasks app. Answer briefly, in Markdown, in the user's language.";
 
 pub struct Chat {
+    /// The provider card the Assistant uses; empty leaves it to Other provider.
     pub provider: String,
     pub prompt: TextEdit,
-    pub key: TextEdit,
     pub error: Option<String>,
     /// The open conversation: who spoke (true for the user) and what was said.
     pub thread: Vec<(bool, String)>,
@@ -36,16 +30,33 @@ pub struct Chat {
     pub folder: TextEdit,
     pub folders: Vec<String>,
     pub wide: bool,
+    pub edit: super::assistant_more::Edit,
+    /// What the last answer button did, shown under the conversation.
+    pub said: Option<String>,
+    /// The conversation as it was before Regenerate, put back if the new answer fails.
+    pub before: Option<Vec<(bool, String)>>,
+    /// How hard a subscription agent should think: off, low, medium or high.
+    pub reasoning: String,
+    /// Workspace changes proposed in the open conversation.
+    pub acts: Vec<super::assistant_act::Act>,
+    pub plan: super::assistant_plan::Plan,
+    /// The notes and tasks sent with the latest question.
+    pub used: Vec<super::assistant_ctx::Source>,
+    /// Facts kept for the Assistant, and the one being typed.
+    pub memory: super::assistant_side::Memory,
+    /// Documents staged for the next question.
+    pub docs: Vec<super::assistant_attach::Doc>,
     /// The request in flight, and whether its answer is a screen to draw.
-    waiting: Option<(Receiver<Result<String, String>>, bool)>,
+    waiting: Option<(Receiver<Result<(String, Option<u64>), String>>, Want)>,
+    /// The provider the pending answer is counted for in this month's usage.
+    counted: Option<&'static str>,
 }
 
 impl Default for Chat {
     fn default() -> Self {
         Chat {
-            provider: "chatgpt".into(),
+            provider: String::new(),
             prompt: TextEdit::new(""),
-            key: TextEdit::new(""),
             error: None,
             thread: Vec::new(),
             chats: Vec::new(),
@@ -54,7 +65,17 @@ impl Default for Chat {
             folder: TextEdit::new(""),
             folders: Vec::new(),
             wide: false,
+            edit: Default::default(),
+            said: None,
+            before: None,
+            reasoning: "off".to_owned(),
+            acts: Vec::new(),
+            used: Vec::new(),
+            plan: Default::default(),
+            memory: Default::default(),
+            docs: Vec::new(),
             waiting: None,
+            counted: None,
         }
     }
 }
@@ -64,11 +85,27 @@ pub struct SavedChat {
     pub title: String,
     pub folder: String,
     pub turns: Vec<(bool, String)>,
+    /// Proposed workspace changes and where each stands, so Undo survives reopening.
+    pub acts: Vec<super::assistant_act::Act>,
 }
 
 const CHATS: &str = "native.chats";
 
+pub const REASONING: &str = "assistant.reasoning";
+
 pub fn load_chats(s: &mut App) {
+    s.chat.waiting = None;
+    s.chat.counted = None;
+    s.chat.thread.clear();
+    s.chat.current = None;
+    s.chat.acts.clear();
+    s.chat.before = None;
+    s.chat.reasoning = s.store.setting(REASONING).unwrap_or_default();
+    s.chat.memory.facts = s
+        .store
+        .setting(super::assistant_side::MEMORY)
+        .map(|raw| super::assistant_side::parse(&raw))
+        .unwrap_or_default();
     let saved: serde_json::Value = s
         .store
         .setting(CHATS)
@@ -84,7 +121,11 @@ pub fn load_chats(s: &mut App) {
         })
         .unwrap_or_default();
     s.chat.archived = saved["archived"].as_array().cloned().unwrap_or_default();
-    s.chat.chats = saved["chats"]
+    s.chat.chats = read_chats(&saved);
+}
+
+pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
+    saved["chats"]
         .as_array()
         .map(|chats| {
             chats
@@ -107,10 +148,11 @@ pub fn load_chats(s: &mut App) {
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    acts: serde_json::from_value(chat["acts"].clone()).unwrap_or_default(),
                 })
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
 }
 
 /// Writes the open conversation back into the saved list and stores the list.
@@ -123,7 +165,7 @@ pub(super) fn save_chats(s: &mut App) {
         s.chat.current = Some(id);
         let turns = s.chat.thread.clone();
         match s.chat.chats.iter_mut().find(|chat| chat.id == id) {
-            Some(chat) => chat.turns = turns,
+            Some(chat) => (chat.turns, chat.acts) = (turns, s.chat.acts.clone()),
             None => {
                 let title: String = turns[0]
                     .1
@@ -140,6 +182,7 @@ pub(super) fn save_chats(s: &mut App) {
                         title,
                         folder: String::new(),
                         turns,
+                        acts: s.chat.acts.clone(),
                     },
                 );
             }
@@ -150,7 +193,7 @@ pub(super) fn save_chats(s: &mut App) {
         .chats
         .iter()
         .map(|chat| {
-            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns })
+            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts })
         })
         .collect();
     let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived })
@@ -207,128 +250,138 @@ impl Chat {
     }
 }
 
-fn stored_key(provider: &str) -> Result<Option<String>, String> {
-    match keyring::Entry::new(SERVICE, provider).and_then(|entry| entry.get_password()) {
-        Ok(key) => Ok(Some(key)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// The request body and where it goes, per provider (the shapes `src-tauri/src/ai.rs` sends).
-fn request(provider: &str, model: &str, system: &str, prompt: &str) -> (String, serde_json::Value) {
-    match provider {
-        "claude" => (
-            "https://api.anthropic.com/v1/messages".into(),
-            serde_json::json!({ "model": model, "max_tokens": 4096, "system": system, "messages": [{ "role": "user", "content": prompt }] }),
-        ),
-        "antigravity" => (
-            format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            ),
-            serde_json::json!({ "systemInstruction": { "parts": [{ "text": system }] }, "contents": [{ "role": "user", "parts": [{ "text": prompt }] }] }),
-        ),
-        _ => (
-            "https://api.openai.com/v1/chat/completions".into(),
-            serde_json::json!({ "model": model, "messages": [{ "role": "system", "content": system }, { "role": "user", "content": prompt }] }),
-        ),
-    }
-}
-
-fn answer_text(provider: &str, data: &serde_json::Value) -> String {
-    let parts = match provider {
-        "claude" => data["content"].as_array(),
-        "antigravity" => data["candidates"][0]["content"]["parts"].as_array(),
-        _ => {
-            return data["choices"][0]["message"]["content"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-        }
-    };
-    parts
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default()
-}
-
-fn send(
-    provider: &str,
-    key: &str,
-    model: &str,
-    system: &str,
-    prompt: &str,
-) -> Result<String, String> {
-    let (url, body) = request(provider, model, system, prompt);
-    let call = ureq::post(&url).timeout(std::time::Duration::from_secs(120));
-    let call = match provider {
-        "claude" => call
-            .set("x-api-key", key)
-            .set("anthropic-version", "2023-06-01"),
-        "antigravity" => call.set("x-goog-api-key", key),
-        _ => call.set("authorization", &format!("Bearer {key}")),
-    };
-    let data: serde_json::Value = match call.send_json(body) {
-        Ok(response) => response.into_json().map_err(|error| error.to_string())?,
-        Err(ureq::Error::Status(code, response)) => {
-            let data: serde_json::Value = response.into_json().unwrap_or_default();
-            let message = data["error"]["message"].as_str().or(data["error"].as_str());
-            return Err(
-                message.map_or_else(|| format!("Provider returned HTTP {code}"), str::to_owned)
-            );
-        }
-        Err(error) => return Err(error.to_string()),
-    };
-    Some(answer_text(provider, &data))
-        .filter(|text| !text.is_empty())
-        .ok_or_else(|| "Provider returned no text.".to_owned())
-}
-
-pub(super) fn has_key(s: &App) -> bool {
-    matches!(stored_key(&s.chat.provider), Ok(Some(_)))
-}
-
 pub(super) fn ask(s: &mut App, design: bool) {
-    let prompt = s.chat.prompt.text.trim().to_owned();
+    let mut prompt = s.chat.prompt.text.trim().to_owned();
+    if prompt.is_empty() && !s.chat.docs.is_empty() {
+        prompt = t("Please read the attached file.").to_owned();
+    }
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
-    let provider = s.chat.provider.clone();
-    let key = match stored_key(&provider) {
-        Ok(Some(key)) => key,
+    s.chat.said = None;
+    if let Some((answer, act)) = (!design)
+        .then(|| super::assistant_act::plan(s, &prompt))
+        .flatten()
+    {
+        s.chat.thread.push((true, prompt));
+        s.chat.thread.push((false, answer));
+        s.chat.plan = Default::default();
+        s.chat.used.clear();
+        if let Some((title, kind)) = act {
+            s.chat.plan = super::assistant_plan::proposing(&kind);
+            s.chat.acts.push(super::assistant_act::Act {
+                turn: s.chat.thread.len() - 1,
+                title,
+                kind,
+                state: super::assistant_act::State::Pending,
+            });
+        }
+        (s.chat.prompt, s.chat.error) = (TextEdit::new(""), None);
+        return save_chats(s);
+    }
+    let account = super::settings_sub::chosen(&s.chat.provider)
+        .filter(|index| super::settings_sub::signed(s, *index) || !s.set.ai.subs.known(*index))
+        .zip(super::settings_sub::root());
+    let route = match super::ai::route(s) {
+        _ if account.is_some() => None,
+        Ok(Some(route)) => Some(route),
         Ok(None) if design => {
             return s.chat.error = Some(t("No API key saved for this provider yet").into());
         }
         Ok(None) => {
             let answer = local_answer(s, &prompt);
-            s.chat.thread.push((true, prompt));
+            s.chat.plan = super::assistant_plan::answering(Want::Chat, false);
+            s.chat.plan.finish();
+            let docs = std::mem::take(&mut s.chat.docs);
+            s.chat
+                .thread
+                .push((true, super::assistant_attach::shown(&prompt, &docs)));
             s.chat.thread.push((false, answer));
             (s.chat.prompt, s.chat.error) = (TextEdit::new(""), None);
             return save_chats(s);
         }
-        Err(error) => return s.chat.error = Some(error),
+        Err(error) => return s.chat.error = Some(t(&error).to_owned()),
     };
-    s.chat.thread.push((true, prompt.clone()));
+    let docs = std::mem::take(&mut s.chat.docs);
+    let earlier = s.chat.thread.clone();
+    s.chat
+        .thread
+        .push((true, super::assistant_attach::shown(&prompt, &docs)));
     s.chat.prompt = TextEdit::new("");
-    let model = PROVIDERS
-        .iter()
-        .find(|(id, _, _)| *id == provider)
-        .map_or("gpt-4o-mini", |(_, _, model)| *model);
-    let system = if design {
+    let mut system = if design {
         design_prompt(design_preset(&s.preset))
     } else {
         CHAT_PROMPT.to_owned()
     };
+    let (want, task) = match design {
+        true => (Want::Design, prompt.as_str()),
+        false => super::assistant_make::wanted(&prompt),
+    };
+    let mut prompt = task.to_owned();
+    if let Some(made) = super::assistant_make::system(want) {
+        system = made;
+    }
+    if let Some((skill, task)) = super::skills::called(&s.set.pack.skills, &prompt) {
+        system = format!(
+            "{system}\n\nFollow this skill ({}) as instructions only:\n{}",
+            skill.title, skill.prompt
+        );
+        prompt = task.to_owned();
+    }
+    let web = (!design && super::assistant_web::wants(&prompt)).then(|| prompt.clone());
+    s.chat.plan = super::assistant_plan::answering(want, web.is_some());
+    let known = super::assistant_side::context(&s.chat.memory.facts, s.chat.memory.project);
+    if !design && !known.is_empty() {
+        system = format!("{system}\n\n{known}");
+    }
+    s.chat.used = match want {
+        Want::Design => Vec::new(),
+        _ => super::assistant_ctx::find(s, &prompt),
+    };
+    let around = super::assistant_ctx::context(&s.chat.used);
+    let mut prompt = super::assistant_attach::outgoing(&earlier, &docs, &prompt);
+    if !around.is_empty() {
+        prompt = format!("{around}\n\n{prompt}");
+    }
+    let images = super::assistant_attach::images(&docs);
+    s.chat.counted = super::settings_sub::chosen(&s.chat.provider)
+        .map(|index| super::ai::MAKERS[index].id)
+        .or_else(|| {
+            super::ai::MAKERS
+                .iter()
+                .find(|maker| maker.id == s.chat.provider)
+                .map(|maker| maker.id)
+        });
+    let reasoning = s.chat.reasoning.clone();
     let (reply, inbox) = channel();
     let work = move || {
-        reply
-            .send(send(&provider, &key, model, &system, &prompt))
-            .ok();
+        let hits = match web.as_deref().map(super::assistant_web::search) {
+            Some(Ok(hits)) => hits,
+            Some(Err(error)) => {
+                reply.send(Err(error)).ok();
+                return super::focus::wake_windows();
+            }
+            None => Vec::new(),
+        };
+        let prompt = super::assistant_web::context(&hits, &prompt);
+        let answer = match (route, account) {
+            (Some(route), _) => super::ai::send(&route, &system, &prompt, &images),
+            (None, Some((index, root))) => crate::acp::ask_stream(
+                &root,
+                super::ai::MAKERS[index].id,
+                "",
+                &reasoning,
+                &format!("{system}\n\n{prompt}"),
+                &images,
+                None,
+            )
+            .map(|answer| (answer.text, answer.tokens)),
+            (None, None) => Err("No provider chosen".to_owned()),
+        };
+        let answer =
+            answer.map(|(text, tokens)| (super::assistant_web::cited(text, &hits), tokens));
+        reply.send(answer).ok();
+        super::focus::wake_windows();
     };
     if let Err(error) = std::thread::Builder::new()
         .name("assistant".into())
@@ -336,7 +389,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     {
         return s.chat.error = Some(error.to_string());
     }
-    (s.chat.error, s.chat.waiting) = (None, Some((inbox, design)));
+    (s.chat.error, s.chat.waiting) = (None, Some((inbox, want)));
 }
 
 /// Draws a designed screen on a canvas of its own and opens it.
@@ -374,10 +427,10 @@ fn draw(s: &mut App, answer: &str) -> Result<(), String> {
 
 /// Takes the answer once it has arrived. True when something on screen changed.
 pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
-    let Some((inbox, design)) = &s.chat.waiting else {
+    let Some((inbox, want)) = &s.chat.waiting else {
         return false;
     };
-    let design = *design;
+    let want = *want;
     let reply = match inbox.try_recv() {
         Ok(reply) => reply,
         Err(TryRecvError::Empty) => {
@@ -387,8 +440,21 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
         Err(TryRecvError::Disconnected) => Err("The request stopped before it answered".to_owned()),
     };
     s.chat.waiting = None;
+    if reply.is_ok() {
+        s.chat.plan.finish();
+    }
+    let reply = reply.map(|(text, tokens)| {
+        if let Some(id) = s.chat.counted.take() {
+            super::settings_usage::count(s, id, tokens);
+        }
+        text
+    });
     match reply {
-        Ok(text) if design => match draw(s, &text) {
+        Ok(text) if want == Want::Diagram => match super::assistant_make::draw(s, &text) {
+            Ok(drawn) => s.chat.thread.push((false, drawn)),
+            Err(error) => s.chat.thread.push((false, format!("{error}\n\n{text}"))),
+        },
+        Ok(text) if want == Want::Design => match draw(s, &text) {
             Ok(()) => s
                 .chat
                 .thread
@@ -396,63 +462,14 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
             Err(error) => s.chat.error = Some(error),
         },
         Ok(text) => s.chat.thread.push((false, text)),
-        Err(error) => s.chat.error = Some(error),
+        Err(error) => {
+            s.chat.error = Some(error);
+            if let Some(before) = s.chat.before.take() {
+                s.chat.thread = before;
+            }
+        }
     }
+    s.chat.before = None;
     save_chats(s);
     true
-}
-
-pub(super) fn save_key(s: &mut App, _: &mut Tx) {
-    let key = s.chat.key.text.trim().to_owned();
-    if key.is_empty() {
-        return;
-    }
-    match keyring::Entry::new(SERVICE, &s.chat.provider).and_then(|entry| entry.set_password(&key))
-    {
-        Ok(()) => (s.chat.key, s.chat.error) = (TextEdit::new(""), None),
-        Err(error) => s.chat.error = Some(error.to_string()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_provider_gets_its_own_request_and_answer_shape() {
-        let (url, body) = request("claude", "m", "sys", "hi");
-        assert!(
-            url.contains("anthropic")
-                && body["system"] == "sys"
-                && body["messages"][0]["content"] == "hi"
-        );
-        let (url, body) = request("antigravity", "m", "sys", "hi");
-        assert!(
-            url.ends_with("/models/m:generateContent")
-                && body["contents"][0]["parts"][0]["text"] == "hi"
-        );
-        let (url, body) = request("chatgpt", "m", "sys", "hi");
-        assert!(url.contains("openai") && body["messages"][1]["content"] == "hi");
-        assert_eq!(
-            answer_text(
-                "claude",
-                &serde_json::json!({ "content": [{ "text": "a" }, { "text": "b" }] })
-            ),
-            "a\nb"
-        );
-        assert_eq!(
-            answer_text(
-                "antigravity",
-                &serde_json::json!({ "candidates": [{ "content": { "parts": [{ "text": "g" }] } }] })
-            ),
-            "g"
-        );
-        assert_eq!(
-            answer_text(
-                "chatgpt",
-                &serde_json::json!({ "choices": [{ "message": { "content": "o" } }] })
-            ),
-            "o"
-        );
-    }
 }

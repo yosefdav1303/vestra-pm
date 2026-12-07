@@ -5,6 +5,7 @@ use rune::{El, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
+use super::home_widgets as widgets;
 use super::parts::{Look, btn, face, page_icon, square_chip};
 use crate::i18n::t;
 use crate::ui::{self, day_of, is_open};
@@ -197,7 +198,13 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 false,
                 k,
             )
-            .key("home-widgets"),
+            .key("home-widgets")
+            .on_press(|s: &mut App| {
+                s.open = match s.open.as_deref() {
+                    Some(widgets::MENU) => None,
+                    _ => Some(widgets::MENU.to_owned()),
+                };
+            }),
         );
     let kinds = ["/task", "/note", "/remind"].iter().enumerate().fold(
         row().gap(8.0).center_y(),
@@ -772,22 +779,68 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                             .placeholder(t("Ask about your workspace…"))
                             .width(None)
                             .on_edit(|s: &mut App| &mut s.chat.prompt)
-                            .on_submit(|s: &mut App, _: &mut Tx| s.page = Page::Assistant)
+                            .on_submit(|s: &mut App, _: &mut Tx| {
+                                s.page = Page::Assistant;
+                                if !s.chat.prompt.text.trim().is_empty() {
+                                    super::assistant::ask(s, false);
+                                }
+                            })
                             .build(k)
                             .key("home-ask"),
                     ),
                 )
-                .child(icon(&ui::ARROW_UP, 15.0).color(c.text_muted)),
+                .child(
+                    el().size(24.0, 24.0)
+                        .center()
+                        .radius(12.0)
+                        .hover_fill(c.hover)
+                        .role("button")
+                        .label(t("Ask Assistant"))
+                        .focusable(true)
+                        .press_on_return()
+                        .child(icon(&ui::ARROW_UP, 15.0).color(c.text_muted))
+                        .key("home-ask-send")
+                        .on_press(|s: &mut App| {
+                            s.page = Page::Assistant;
+                            if !s.chat.prompt.text.trim().is_empty() {
+                                super::assistant::ask(s, false);
+                            }
+                        }),
+                ),
         );
 
     let column = |basis: f32| col().grow(basis).w(0.0).min_w(0.0).gap(14.0);
-    let grid = row()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(14.0)
-        .child(column(1.25).child(today))
-        .child(column(1.0).child(sprint).child(recent))
-        .child(column(1.0).child(focus).child(agenda).child(assistant));
-    body.child(head).child(bar).child(grid)
+    let off = widgets::hidden(s);
+    let show = |id: &str| !off.iter().any(|item| item == id);
+    let mut grid = row().w_full().grow(1.0).min_h(0.0).gap(14.0);
+    if show("today") {
+        grid = grid.child(column(1.25).child(today));
+    }
+    if show("sprint") || show("recent") {
+        let mut middle = column(1.0);
+        if show("sprint") {
+            middle = middle.child(sprint);
+        }
+        if show("recent") {
+            middle = middle.child(recent);
+        }
+        grid = grid.child(middle);
+    }
+    if show("focus") || show("agenda") || show("assistant") {
+        let mut right = column(1.0);
+        if show("focus") {
+            right = right.child(focus);
+        }
+        if show("agenda") {
+            right = right.child(agenda);
+        }
+        if show("assistant") {
+            right = right.child(assistant);
+        }
+        grid = grid.child(right);
+    }
+    body.child(head)
+        .child(bar)
+        .child(grid)
+        .children(widgets::menu(s, k))
 }

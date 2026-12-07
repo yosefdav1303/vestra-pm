@@ -1,6 +1,6 @@
 //! Canvases and the items placed on them.
 
-use rusqlite::{Connection, params};
+use rusqlite::{params, Connection};
 use serde::Serialize;
 
 use crate::now_unix;
@@ -56,21 +56,36 @@ fn map_canvas_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanvasItem> {
 }
 
 fn valid_canvas_kind(kind: &str) -> bool {
-    matches!(kind, "sticky" | "frame" | "task" | "connector" | "stroke" | "shape" | "text" | "component")
+    matches!(
+        kind,
+        "sticky" | "frame" | "task" | "connector" | "stroke" | "shape" | "text" | "component"
+    )
 }
 
 fn canvas_item(connection: &Connection, item_id: i64) -> Result<CanvasItem, String> {
     connection
-        .query_row(&format!("SELECT {CANVAS_COLS} FROM canvas_items WHERE id = ?1"), params![item_id], map_canvas_row)
+        .query_row(
+            &format!("SELECT {CANVAS_COLS} FROM canvas_items WHERE id = ?1"),
+            params![item_id],
+            map_canvas_row,
+        )
         .map_err(|error| error.to_string())
 }
 
-pub fn list_canvas_items(connection: &Connection, canvas_id: i64) -> Result<Vec<CanvasItem>, String> {
+pub fn list_canvas_items(
+    connection: &Connection,
+    canvas_id: i64,
+) -> Result<Vec<CanvasItem>, String> {
     let mut statement = connection
-        .prepare(&format!("SELECT {CANVAS_COLS} FROM canvas_items WHERE canvas_id = ?1 ORDER BY id ASC"))
+        .prepare(&format!(
+            "SELECT {CANVAS_COLS} FROM canvas_items WHERE canvas_id = ?1 ORDER BY id ASC"
+        ))
         .map_err(|error| error.to_string())?;
-    let rows = statement.query_map(params![canvas_id], map_canvas_row).map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
+    let rows = statement
+        .query_map(params![canvas_id], map_canvas_row)
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
 }
 
 pub fn create_canvas_item(
@@ -87,7 +102,14 @@ pub fn create_canvas_item(
     if kind == "connector" && (from_id.is_none() || to_id.is_none() || from_id == to_id) {
         return Err("A connector needs two different endpoints".to_string());
     }
-    let CanvasPlacement { x, y, w, h, text, color } = placement;
+    let CanvasPlacement {
+        x,
+        y,
+        w,
+        h,
+        text,
+        color,
+    } = placement;
     connection
         .execute(
             "INSERT INTO canvas_items(kind, x, y, w, h, text, color, from_id, to_id, updated_at, canvas_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -97,8 +119,19 @@ pub fn create_canvas_item(
     canvas_item(connection, connection.last_insert_rowid())
 }
 
-pub fn update_canvas_item(connection: &Connection, item_id: i64, placement: CanvasPlacement) -> Result<CanvasItem, String> {
-    let CanvasPlacement { x, y, w, h, text, color } = placement;
+pub fn update_canvas_item(
+    connection: &Connection,
+    item_id: i64,
+    placement: CanvasPlacement,
+) -> Result<CanvasItem, String> {
+    let CanvasPlacement {
+        x,
+        y,
+        w,
+        h,
+        text,
+        color,
+    } = placement;
     let changed = connection
         .execute(
             "UPDATE canvas_items SET x = ?1, y = ?2, w = ?3, h = ?4, text = ?5, color = ?6, updated_at = ?7 WHERE id = ?8",
@@ -114,10 +147,15 @@ pub fn update_canvas_item(connection: &Connection, item_id: i64, placement: Canv
 /// Moves items to new positions and touches nothing else about them, so a text or
 /// size change made elsewhere since they were read is kept. All or none move.
 pub fn move_canvas_items(connection: &Connection, moves: &[(i64, f64, f64)]) -> Result<(), String> {
-    let transaction = connection.unchecked_transaction().map_err(|error| error.to_string())?;
+    let transaction = connection
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
     for (id, x, y) in moves {
         transaction
-            .execute("UPDATE canvas_items SET x = ?1, y = ?2, updated_at = ?3 WHERE id = ?4", params![x, y, now_unix(), id])
+            .execute(
+                "UPDATE canvas_items SET x = ?1, y = ?2, updated_at = ?3 WHERE id = ?4",
+                params![x, y, now_unix(), id],
+            )
             .map_err(|error| error.to_string())?;
     }
     transaction.commit().map_err(|error| error.to_string())
@@ -149,23 +187,40 @@ pub fn list_canvases(connection: &Connection) -> Result<Vec<Canvas>, String> {
         )
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([], |row| Ok(Canvas { id: row.get(0)?, name: row.get(1)?, items: row.get(2)? }))
+        .query_map([], |row| {
+            Ok(Canvas {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                items: row.get(2)?,
+            })
+        })
         .map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
 }
 
 pub fn create_canvas(connection: &Connection, name: &str) -> Result<Canvas, String> {
     let name = clean_canvas_name(name)?;
     connection
-        .execute("INSERT INTO canvases(name, created_at) VALUES (?1, ?2)", params![name, now_unix()])
+        .execute(
+            "INSERT INTO canvases(name, created_at) VALUES (?1, ?2)",
+            params![name, now_unix()],
+        )
         .map_err(|error| error.to_string())?;
-    Ok(Canvas { id: connection.last_insert_rowid(), name, items: 0 })
+    Ok(Canvas {
+        id: connection.last_insert_rowid(),
+        name,
+        items: 0,
+    })
 }
 
 pub fn rename_canvas(connection: &Connection, canvas_id: i64, name: &str) -> Result<(), String> {
     let name = clean_canvas_name(name)?;
     let changed = connection
-        .execute("UPDATE canvases SET name = ?1 WHERE id = ?2", params![name, canvas_id])
+        .execute(
+            "UPDATE canvases SET name = ?1 WHERE id = ?2",
+            params![name, canvas_id],
+        )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
         return Err("Canvas not found".to_string());
@@ -178,9 +233,14 @@ pub fn delete_canvas(connection: &mut Connection, canvas_id: i64) -> Result<(), 
     if canvas_id == 1 {
         return Err("The main canvas cannot be deleted".to_string());
     }
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
     transaction
-        .execute("DELETE FROM canvas_items WHERE canvas_id = ?1", params![canvas_id])
+        .execute(
+            "DELETE FROM canvas_items WHERE canvas_id = ?1",
+            params![canvas_id],
+        )
         .map_err(|error| error.to_string())?;
     let changed = transaction
         .execute("DELETE FROM canvases WHERE id = ?1", params![canvas_id])

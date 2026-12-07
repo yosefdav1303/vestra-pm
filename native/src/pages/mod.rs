@@ -1,26 +1,107 @@
 //! One function per page. Each takes the page column and returns it filled.
 
+mod ai;
 mod archive;
 mod assistant;
+mod assistant_act;
+#[cfg(test)]
+mod assistant_act_tests;
+mod assistant_attach;
+#[cfg(test)]
+mod assistant_attach_tests;
+mod assistant_ctx;
+#[cfg(test)]
+mod assistant_ctx_tests;
+mod assistant_docs;
+#[cfg(test)]
+mod assistant_docs_tests;
+mod assistant_make;
+#[cfg(test)]
+mod assistant_make_tests;
+mod assistant_more;
+#[cfg(test)]
+mod assistant_more_tests;
+mod assistant_plan;
+#[cfg(test)]
+mod assistant_plan_tests;
+mod assistant_side;
+#[cfg(test)]
+mod assistant_side_tests;
 mod assistant_view;
+mod assistant_web;
+#[cfg(test)]
+mod assistant_web_tests;
 mod calendar;
+mod calendar_drag;
+#[cfg(test)]
+mod calendar_drag_tests;
 mod canvas;
+mod canvas_link;
+#[cfg(test)]
+mod canvas_link_tests;
+mod canvas_tools;
+#[cfg(test)]
+mod canvas_tools_tests;
 mod files;
+mod files_actions;
 mod focus;
 mod home;
+mod home_widgets;
+#[cfg(test)]
+mod home_widgets_tests;
+mod island;
 mod library;
+mod menu;
 mod mockup;
 mod notch;
+mod notch_desk;
 mod notes;
+mod notes_images;
+#[cfg(test)]
+mod notes_images_tests;
 mod notes_page;
+mod notes_table;
+#[cfg(test)]
+mod notes_table_tests;
+mod notes_tools;
+#[cfg(test)]
+mod notes_tools_tests;
+mod onboarding;
 mod palette;
 mod parts;
+mod project_page;
+#[cfg(test)]
+mod project_page_tests;
+mod project_tabs;
 mod projects;
+mod quick_sheet;
+mod quickadd;
+#[cfg(test)]
+mod quickadd_tests;
 mod scrum;
+mod scrum_drag;
+#[cfg(test)]
+mod scrum_drag_tests;
 mod settings;
+mod settings_ai;
+mod settings_backup;
+mod settings_models;
+mod settings_sub;
+mod settings_system;
+mod settings_usage;
+mod skills;
+mod task_bulk;
+mod task_detail;
+mod task_views;
 mod tasklist;
 mod tasks;
 mod templates;
+mod templates_mine;
+#[cfg(test)]
+mod templates_mine_tests;
+mod timeline;
+#[cfg(test)]
+mod timeline_tests;
 mod today;
 
 pub use archive::{LibraryView, archive};
@@ -29,19 +110,31 @@ pub use assistant_view::{assistant, chat_name};
 pub use calendar::{CalendarView, calendar};
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use files::{FilesView, files};
-pub use focus::{Timer, focus, log_focus, tick_focus};
+pub use focus::{Timer, focus, log_focus, share_wakes, tick_focus};
 pub use home::home;
 pub use library::new_note;
-pub use notch::{
-    Island, NOTCH_REFRESH, NOTCH_SIZE, fit as fit_notch, notch, wanted_size as notch_size,
-};
+pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, wanted_size as notch_size};
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
 pub use notes_page::{NotesView, notes, notes_actions};
+pub use onboarding::{due as welcome_due, onboarding};
 pub use palette::{PaletteView, open_palette, palette};
+pub use project_page::close_project;
 pub use projects::{ProjectsView, projects};
+pub use quick_sheet::{Sheet, Tab as SheetTab, open as open_sheet, sheet};
 pub use scrum::{ScrumView, scrum, scrum_crumbs};
 pub use settings::{SettingsView, load_settings, section_name, settings};
+pub use settings_ai::load_ai;
+pub use settings_backup::tick_backup;
+pub use settings_models::tick_models;
+pub use settings_sub::tick_ai;
+pub use settings_system::tick_update;
+pub use settings_usage::tick_usage;
+pub use skills::{load_skills, tick_skills};
+pub use task_detail::{Edits as TaskEdits, detail_dialog, edits as task_edits};
 pub use tasklist::{TaskView, tasks, work_tabs};
-pub use tasks::detail_dialog;
+pub use tasks::project_options;
 pub use templates::templates;
+pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
+
+pub use island::{hang as hang_notch, tick as tick_notch};

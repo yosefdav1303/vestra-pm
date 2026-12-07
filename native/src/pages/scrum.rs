@@ -27,9 +27,11 @@ pub struct ScrumView {
     pub goal: rune::TextEdit,
     /// One "Add a task" line per column.
     pub adds: [rune::TextEdit; 4],
+    pub carry: super::scrum_drag::Carry,
+    pub lanes: super::scrum_drag::Lanes,
 }
 
-fn face(size: f32, weight: f32) -> TextStyle {
+pub(super) fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
 }
 
@@ -100,6 +102,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
     let id = task.id;
     let done = task.status == "done";
     let fade = if done { 0.6 } else { 1.0 };
+    let held = matches!(s.scrum.carry, super::scrum_drag::Carry::Held { id: carried, .. } if carried == id);
     let code = if task.requirement.is_empty() {
         format!("TSK-{id:03}")
     } else {
@@ -173,7 +176,10 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
         .radius(12.0)
         .fill(c.layer_02)
         .border(1.0, c.border_muted)
-        .opacity(fade)
+        .opacity(if held { 0.35 } else { fade })
+        .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
+            super::scrum_drag::drag_card(s, id, drag, tx)
+        })
         .child(top);
     if mixed
         && let Some(project) = s
@@ -203,7 +209,10 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
             .font(face(12.5, 600.0).lh(17.5))
             .color(c.text_base)
             .wrap()
-            .on_press(move |s: &mut App| s.edit_task(id)),
+            .on_press(move |s: &mut App| s.edit_task(id))
+            .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
+                super::scrum_drag::drag_card(s, id, drag, tx)
+            }),
     );
     if task.status == "blocked" {
         body = body.child(
@@ -223,8 +232,16 @@ fn add_to(s: &mut App, index: usize) {
         return;
     }
     let status = ui::STATUSES[index];
-    let project = s.scrum.project.flatten();
-    let sprint = current(s).map(|sprint| sprint.id);
+    // A project's own board adds to that project, outside any sprint.
+    let inside = (s.page == crate::Page::Projects)
+        .then_some(s.projects.open)
+        .flatten();
+    let project = inside.or(s.scrum.project.flatten());
+    let sprint = if inside.is_some() {
+        None
+    } else {
+        current(s).map(|sprint| sprint.id)
+    };
     let made = s.store.write(|connection| {
         let task = vestra_core::create_task(
             connection,
@@ -280,6 +297,11 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
             .child(el().grow(1.0))
             .child(chip(format!("WIP {} / 3", list.len()), ink));
     }
+    let (lane_fill, lane_edge) = match super::scrum_drag::verdict(s, index) {
+        super::scrum_drag::Verdict::Elsewhere => (c.layer_01, c.border_muted),
+        super::scrum_drag::Verdict::Accepts => (c.hover, c.border_strong),
+        super::scrum_drag::Verdict::Denies => (c.layer_01, ui::rgb(RED)),
+    };
     let mut body = col()
         .key(format!("column-{status}"))
         .grow(1.0)
@@ -289,8 +311,9 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         .py(10.0)
         .gap(8.0)
         .radius(15.0)
-        .fill(c.layer_01)
-        .border(1.0, c.border_muted)
+        .fill(lane_fill)
+        .border(1.0, lane_edge)
+        .on_layout(move |s: &mut App, rect| s.scrum.lanes.columns[index] = rect)
         .child(head);
     let shown = if status == "done" && !s.scrum.all_done {
         list.len().min(3)
@@ -368,6 +391,20 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
                     .on_press(move |s: &mut App| add_to(s, index)),
             ),
     )
+}
+
+/// The four status columns, with the card being dragged drawn on top.
+pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
+    let mut board = row()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(14.0)
+        .on_layout(|s: &mut App, rect| s.scrum.lanes.board = rect);
+    for index in 0..ui::STATUSES.len() {
+        board = board.child(column(s, index, items, k));
+    }
+    board.children(super::scrum_drag::ghost(s, k))
 }
 
 /// The sprint on the board: the picked one, else the active one, else the first.
@@ -520,7 +557,7 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
     )
 }
 
-pub fn scrum(s: &App, k: &Kit) -> El {
+pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let view = &s.scrum;
     let sprint = current(s);
@@ -568,39 +605,49 @@ pub fn scrum(s: &App, k: &Kit) -> El {
         )
     });
     let (shown, _) = scrum_crumbs(s);
+    let sprint_menu = super::menu::menu(
+        s,
+        k,
+        layer,
+        row()
+            .key("sprint-pick")
+            .gap(7.0)
+            .center_y()
+            .role("button")
+            .label(t("Choose sprint"))
+            .focusable(true)
+            .press_on_return()
+            .child(
+                text(sprint.map_or_else(|| t("No sprint yet").to_owned(), |x| x.name.clone()))
+                    .font(TextStyle {
+                        tracking: -0.39,
+                        ..face(13.0, 600.0)
+                    })
+                    .color(c.text_base),
+            )
+            .child(icon(&ui::CHEVRON_DOWN, 15.0).color(c.text_muted)),
+        super::menu::Menu {
+            key: "sprint-menu",
+            label: t("Choose sprint"),
+            choices: s
+                .store
+                .sprints
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.name.clone(),
+                        sprint.is_some_and(|shown| shown.id == entry.id),
+                    )
+                })
+                .collect(),
+            pick: |s, at| s.sprint = s.store.sprints.get(at).map(|sprint| sprint.id),
+        },
+    );
     let mut pick = row()
         .min_h(26.0)
         .gap(8.0)
         .center_y()
-        .child(
-            row()
-                .key("sprint-pick")
-                .gap(7.0)
-                .center_y()
-                .role("button")
-                .label(t("Choose sprint"))
-                .focusable(true)
-                .press_on_return()
-                .child(
-                    text(sprint.map_or_else(|| t("No sprint yet").to_owned(), |x| x.name.clone()))
-                        .font(TextStyle {
-                            tracking: -0.39,
-                            ..face(13.0, 600.0)
-                        })
-                        .color(c.text_base),
-                )
-                .child(icon(&ui::CHEVRON_DOWN, 15.0).color(c.text_muted))
-                .on_press(|s: &mut App| {
-                    // Each press shows the next sprint.
-                    let ids: Vec<i64> = s.store.sprints.iter().map(|sprint| sprint.id).collect();
-                    let at = current(s)
-                        .and_then(|sprint| ids.iter().position(|id| *id == sprint.id))
-                        .unwrap_or(0);
-                    if !ids.is_empty() {
-                        s.sprint = Some(ids[(at + 1) % ids.len()]);
-                    }
-                }),
-        )
+        .child(sprint_menu)
         .child(
             row()
                 .h(19.0)
@@ -1002,12 +1049,6 @@ pub fn scrum(s: &App, k: &Kit) -> El {
             }
             list
         }
-        _ => {
-            let mut board = row().w_full().grow(1.0).min_h(0.0).gap(14.0);
-            for index in 0..ui::STATUSES.len() {
-                board = board.child(column(s, index, &visible, k));
-            }
-            board
-        }
+        _ => board(s, &visible, k),
     })
 }

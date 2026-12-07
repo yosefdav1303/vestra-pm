@@ -2,15 +2,18 @@
 //! `vestra-core`, the same storage code the Tauri app runs.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::Connection;
 use vestra_core::{Canvas, CanvasItem, FileAsset, FocusSession, Note, Project, Sprint, Task};
 
 const APP_ID: &str = "com.vestra.productivity";
+static WORKSPACE_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 pub struct Store {
     connection: Option<Connection>,
+    location_gen: u64,
     pub root: Option<PathBuf>,
     pub tasks: Vec<Task>,
     pub projects: Vec<Project>,
@@ -20,6 +23,8 @@ pub struct Store {
     pub trashed_notes: Vec<Note>,
     pub trashed_tasks: Vec<Task>,
     pub files: Vec<FileAsset>,
+    /// Workspace folders on disk, for the Files page.
+    pub folders: Vec<String>,
     pub canvases: Vec<Canvas>,
     /// The canvas being shown, and its items.
     pub canvas: i64,
@@ -27,7 +32,7 @@ pub struct Store {
     pub error: Option<String>,
 }
 
-fn app_data_dir() -> Option<PathBuf> {
+pub fn app_data_dir() -> Option<PathBuf> {
     let var = |name: &str| {
         std::env::var_os(name)
             .filter(|v| !v.is_empty())
@@ -61,6 +66,56 @@ fn workspace_root() -> Option<PathBuf> {
 }
 
 impl Store {
+    /// The workspace is in a folder picked in Settings, not the default one.
+    pub fn custom_root(&self) -> bool {
+        if std::env::var_os("VESTRA_WORKSPACE_ROOT").is_some() {
+            return false;
+        }
+        match (&self.root, app_data_dir()) {
+            (Some(root), Some(data)) => *root != data.join("workspace"),
+            _ => false,
+        }
+    }
+
+    /// Copies the workspace to `target` (the default folder for `None`), points the app at
+    /// the copy and opens it. The old folder is left as it is. Says whether a workspace
+    /// already in `target` was taken instead of copying.
+    pub fn move_to(&mut self, target: Option<&std::path::Path>) -> Result<bool, String> {
+        if std::env::var("VESTRA_WORKSPACE_ROOT").is_ok_and(|value| !value.trim().is_empty()) {
+            return Err("The workspace location is fixed by VESTRA_WORKSPACE_ROOT".to_owned());
+        }
+        let current = self.root.clone().ok_or("No workspace folder found")?;
+        let data = app_data_dir().ok_or("No workspace folder found")?;
+        let default = data.join("workspace");
+        let (root, adopted) = match target {
+            Some(target) => vestra_core::relocate_workspace(&current, target)?,
+            None if current == default => {
+                return Err("The workspace is already in the default folder".to_owned());
+            }
+            None => vestra_core::relocate_workspace(&current, &default)?,
+        };
+        let pointer = data.join("workspace-location.txt");
+        if root == default {
+            if pointer.exists() {
+                std::fs::remove_file(&pointer).map_err(|error| error.to_string())?;
+            }
+        } else {
+            std::fs::create_dir_all(&data).map_err(|error| error.to_string())?;
+            std::fs::write(&pointer, root.display().to_string())
+                .map_err(|error| error.to_string())?;
+        }
+        WORKSPACE_GEN.fetch_add(1, Ordering::Relaxed);
+        let canvas = self.canvas;
+        *self = Store::at(Some(root));
+        self.canvas = canvas;
+        Ok(adopted)
+    }
+
+    /// True when another window moved the workspace since this store opened.
+    pub fn location_changed(&self) -> bool {
+        self.location_gen != WORKSPACE_GEN.load(Ordering::Relaxed)
+    }
+
     /// Opens the workspace, creating it only at the default location.
     pub fn open() -> Store {
         Store::at(workspace_root())
@@ -69,6 +124,7 @@ impl Store {
     fn at(root: Option<PathBuf>) -> Store {
         let mut store = Store {
             root,
+            location_gen: WORKSPACE_GEN.load(Ordering::Relaxed),
             ..Store::default()
         };
         let Some(root) = store.root.clone() else {
@@ -94,6 +150,12 @@ impl Store {
     }
 
     pub fn reload(&mut self) {
+        if self.location_changed() {
+            let canvas = self.canvas;
+            *self = Store::open();
+            self.canvas = canvas;
+            return;
+        }
         let (Some(connection), Some(root)) = (&self.connection, &self.root) else {
             return;
         };
@@ -106,6 +168,7 @@ impl Store {
             let trashed_notes = vestra_core::list_notes(connection, true)?;
             let trashed_tasks = vestra_core::list_trashed_tasks(connection)?;
             let files = vestra_core::list_file_assets(root, connection)?;
+            self.folders = vestra_core::list_file_folders(root);
             let canvases = vestra_core::list_canvases(connection)?;
             let canvas = if canvases.iter().any(|canvas| canvas.id == self.canvas) {
                 self.canvas
@@ -161,6 +224,13 @@ impl Store {
 
     pub fn note(&self, id: i64) -> Option<&Note> {
         self.notes.iter().find(|note| note.id == id)
+    }
+
+    pub fn comments(&self, task: i64) -> Vec<vestra_core::TaskComment> {
+        self.connection
+            .as_ref()
+            .and_then(|connection| vestra_core::list_task_comments(connection, task).ok())
+            .unwrap_or_default()
     }
 
     pub fn task(&self, id: i64) -> Option<&Task> {

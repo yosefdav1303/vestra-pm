@@ -20,12 +20,403 @@ pub fn is_indonesian() -> bool {
     INDONESIAN.load(Ordering::Relaxed)
 }
 
-pub fn t(source: &'static str) -> &'static str {
+pub fn t(source: &str) -> &str {
     if !is_indonesian() {
         return source;
     }
     match source {
         "Overdue" => "Terlambat",
+        "Activity" => "Aktivitas",
+        "Add a short description" => "Tambahkan deskripsi singkat",
+        "Add a task, press Enter…" => "Tambah task, tekan Enter…",
+        "Add task" => "Tambah task",
+        "All notes" => "Semua note",
+        "All tasks" => "Semua task",
+        "1 selected" => "1 dipilih",
+        "Add shape" => "Tambah bentuk",
+        "Add task card" => "Tambah kartu task",
+        "Arrow" => "Panah",
+        "Auto layout is not available for framed groups yet" => {
+            "Auto layout belum tersedia untuk grup berbingkai"
+        }
+        "Auto layout" => "Rapikan otomatis",
+        "Canvas exported:" => "Canvas diekspor:",
+        "Canvas layout tidied" => "Tata letak canvas dirapikan",
+        "Canvas minimap" => "Minimap canvas",
+        "Click two items to connect them" => "Klik dua item untuk menghubungkannya",
+        "Color" => "Warna",
+        "Delete selected item" => "Hapus item terpilih",
+        "Diamond" => "Belah ketupat",
+        "Ellipse" => "Elips",
+        "Eraser: click or drag across items" => "Penghapus: klik atau seret melewati item",
+        "Export PNG" => "Ekspor PNG",
+        "Export SVG" => "Ekspor SVG",
+        "Fit to screen" => "Paskan ke layar",
+        "Freehand (pen)" => "Gambar bebas (pena)",
+        "Place a shape on the canvas" => "Taruh bentuk di canvas",
+        "Place a task on the canvas" => "Taruh task di canvas",
+        "Rectangle" => "Persegi panjang",
+        "Redo" => "Ulangi",
+        "Resize" => "Ubah ukuran",
+        "Select" => "Pilih",
+        "Switch canvas" => "Ganti canvas",
+        "Text: click the canvas and type" => "Teks: klik canvas lalu ketik",
+        "Undo" => "Urungkan",
+        "Zoom in" => "Perbesar",
+        "Zoom out" => "Perkecil",
+        "item" => "item",
+        "items" => "item",
+        "Add files" => "Tambah file",
+        "Add folder" => "Tambah folder",
+        "Copy location" => "Salin lokasi",
+        "Delete" => "Hapus",
+        "Delete from disk?" => "Hapus dari disk?",
+        "Drop files here or click · goes to folder" => {
+            "Taruh file di sini atau klik · masuk ke folder"
+        }
+        "Enter to save" => "Enter untuk menyimpan",
+        "File name" => "Nama file",
+        "Folder name, then Enter" => "Nama folder, lalu Enter",
+        "Location copied" => "Lokasi disalin",
+        "New folder" => "Folder baru",
+        "Rename" => "Ganti nama",
+        "Only files can be dropped here. Use Add folder for a folder." => {
+            "Hanya file yang bisa ditaruh di sini. Pakai Tambah folder untuk folder."
+        }
+        "This folder is already inside the Vestra workspace" => {
+            "Folder ini sudah ada di dalam workspace Vestra"
+        }
+        "A file needs a name" => "File butuh nama",
+        "Save page as template" => "Simpan halaman sebagai template",
+        "Choose a page…" => "Pilih halaman…",
+        "Save template" => "Simpan template",
+        "From note" => "Dari note",
+        "Delete template" => "Hapus template",
+        "Empty template." => "Template kosong.",
+        "You have no templates of your own yet. Save a page as a template with the button at the top right." => {
+            "Kamu belum punya template sendiri. Simpan halaman sebagai template lewat tombol di kanan atas."
+        }
+        "Archive project" => "Arsipkan project",
+        "Archive?" => "Arsipkan?",
+        "Back to projects" => "Kembali ke project",
+        "Days left" => "Hari tersisa",
+        "Days past target" => "Hari lewat target",
+        "Milestones" => "Milestone",
+        "Next up" => "Berikutnya",
+        "No activity yet." => "Belum ada aktivitas.",
+        "No dates yet. Give a task a start or due date to see it on the timeline." => {
+            "Belum ada tanggal. Beri task tanggal mulai atau tenggat agar muncul di timeline."
+        }
+        "No due dates yet" => "Belum ada tenggat",
+        "No files in this project." => "Belum ada file di project ini.",
+        "No notes in this project." => "Belum ada note di project ini.",
+        "No open tasks." => "Tidak ada task terbuka.",
+        "No tasks here." => "Tidak ada task di sini.",
+        "Notes in this project." => "Note di project ini.",
+        "Nothing overdue" => "Tidak ada yang terlambat",
+        "Open Files" => "Buka Files",
+        "Open as board" => "Buka sebagai board",
+        "Overview" => "Ringkasan",
+        "Progress" => "Progres",
+        "Project color" => "Warna project",
+        "Target" => "Target",
+        "Tasks with a due date in this project show up as milestones." => {
+            "Task bertenggat di project ini muncul sebagai milestone."
+        }
+        "just now" => "baru saja",
+        "tasks without dates are not shown." => "task tanpa tanggal tidak ditampilkan.",
+        "Group:" => "Grup:",
+        "Task with a due date" => "Task dengan tenggat",
+        "Task name" => "Nama task",
+        "Sprint name" => "Nama sprint",
+        "Pick valid dates first" => "Pilih tanggal yang benar dulu",
+        "set dates" => "atur tanggal",
+        "No dates yet. Click the sprint name on the left." => {
+            "Belum punya tanggal: klik nama sprint di kiri."
+        }
+        "Nothing here yet. Use Add to put a task or sprint on the timeline." => {
+            "Belum ada apa-apa. Pakai Tambah untuk menaruh task atau sprint di timeline."
+        }
+        "Add" => "Tambah",
+        "Back" => "Kembali",
+        "Forward" => "Maju",
+        "off" => "mati",
+        "Quarter" => "Kuartal",
+        "Use" => "Pakai",
+        "Reading usage…" => "Membaca pemakaian…",
+        "Sign in to see usage." => "Login untuk melihat pemakaian.",
+        "This provider did not report usage." => "Penyedia ini tidak melaporkan pemakaian.",
+        "Used in Vestra" => "Dipakai di Vestra",
+        "This month" => "Bulan ini",
+        "No answers from an AI provider yet this month." => {
+            "Belum ada jawaban dari penyedia AI bulan ini."
+        }
+        "{0} answers" => "{0} jawaban",
+        "{0} tokens" => "{0} token",
+        "Tokens not reported" => "Token tidak dilaporkan",
+        "Counted from the answers Vestra received. Kept on this computer only." => {
+            "Dihitung dari jawaban yang diterima Vestra. Hanya disimpan di komputer ini."
+        }
+        "Resets {0}" => "Reset {0}",
+        "5-hour limit" => "Batas 5 jam",
+        "Weekly limit" => "Batas mingguan",
+        "Usage" => "Pemakaian",
+        "Refresh" => "Muat ulang",
+        "Assistant skills" => "Skill AI Assistant",
+        "Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository." => {
+            "Pasang paket SKILL.md dari GitHub. Vestra hanya membacanya sebagai instruksi dan tidak pernah menjalankan script dari repository."
+        }
+        "GitHub repository" => "Repository GitHub",
+        "Example: owner/repo or a GitHub repository URL." => {
+            "Contoh: owner/repo atau URL repository GitHub."
+        }
+        "{0} skills installed" => "{0} skill terpasang",
+        "Install skills" => "Pasang skill",
+        "Installing…" => "Memasang…",
+        "Use a GitHub repository like owner/repo" => "Pakai repository GitHub seperti owner/repo",
+        "No SKILL.md files were found in that repository" => {
+            "Tidak ada file SKILL.md di repository itu"
+        }
+        "The skill files could not be read" => "File skill tidak bisa dibaca",
+        "Checking sign-in…" => "Memeriksa login…",
+        "Complete sign-in" => "Selesaikan sign-in",
+        "Connect" => "Hubungkan",
+        "Copy sign-in URL" => "Salin URL sign-in",
+        "Downloading… {0}% of {1}" => "Mengunduh… {0}% dari {1}",
+        "Finish signing in in your browser." => "Selesaikan login di browser.",
+        "Finish signing in in your browser…" => "Selesaikan login di browser…",
+        "Get Node.js" => "Ambil Node.js",
+        "Google account" => "Akun Google",
+        "If the browser cannot load localhost, copy the full address bar URL here." => {
+            "Kalau browser tidak bisa membuka localhost, salin seluruh URL di address bar ke sini."
+        }
+        "Install" => "Pasang",
+        "Installed. Sign in to use your subscription." => {
+            "Terpasang. Login untuk memakai langganan."
+        }
+        "Installing… this can take several minutes." => "Memasang… bisa beberapa menit.",
+        "Installs the official {0} agent (about {1})." => "Memasang agen resmi {0} (sekitar {1}).",
+        "Needs Node.js on this computer first." => "Butuh Node.js di komputer ini dulu.",
+        "Not available for this computer." => "Tidak tersedia untuk komputer ini.",
+        "Not available for this computer. Use an API key." => {
+            "Tidak tersedia untuk komputer ini. Pakai API key."
+        }
+        "Open sign-in page" => "Buka halaman sign-in",
+        "Paste the failed localhost redirect" => "Tempel redirect localhost yang gagal",
+        "Redirect delivered. Finishing sign-in." => "Redirect terkirim: menyelesaikan sign-in.",
+        "Sign in" => "Login",
+        "Sign-in URL copied" => "URL sign-in tersalin",
+        "Signed in with your {0} account." => "Sudah login dengan akun {0}.",
+        "Subscription" => "Langganan",
+        "The sign-in listener rejected that redirect." => "Listener sign-in menolak redirect itu.",
+        "Waiting for the sign-in page…" => "Menunggu halaman sign-in…",
+        "{0} is already on this computer. Connect it to use it here (about {1})." => {
+            "{0} sudah ada di komputer ini. Sambungkan untuk memakainya di sini (sekitar {1})."
+        }
+        " (optional)" => " (tidak wajib)",
+        "AI provider" => "Penyedia AI",
+        "API key is empty" => "API key kosong",
+        "API key removed" => "API key dihapus",
+        "API key saved" => "API key tersimpan",
+        "API keys require HTTPS or a loopback provider URL" => {
+            "API key butuh HTTPS atau URL provider di komputer ini"
+        }
+        "Assistant no longer uses these providers" => "Assistant tidak lagi memakai provider ini",
+        "Assistant now uses this provider" => "Assistant sekarang memakai provider ini",
+        "For Ollama or a custom URL. This API key is stored in this computer's credential store." => {
+            "Untuk Ollama atau URL sendiri. API key ini disimpan di penyimpanan kredensial komputer ini."
+        }
+        "Get a key" => "Ambil key",
+        "Only used by Assistant. Each API key is stored in this computer's credential store." => {
+            "Hanya dipakai Assistant. Tiap API key disimpan di penyimpanan kredensial komputer ini."
+        }
+        "Other provider" => "Penyedia lain",
+        "Paste the key here" => "Tempel key di sini",
+        "Pay per use. Stored in this computer's credential store." => {
+            "Bayar per pemakaian. Disimpan di penyimpanan kredensial komputer ini."
+        }
+        "Provider URL is not valid" => "URL provider tidak valid",
+        "Provider URL must use HTTP or HTTPS" => "URL provider harus memakai HTTP atau HTTPS",
+        "Provider saved" => "Provider disimpan",
+        "Remove key" => "Hapus key",
+        "Save provider" => "Simpan provider",
+        "Saved in this computer's credential store." => {
+            "Tersimpan di penyimpanan kredensial komputer ini."
+        }
+        "Saved securely" => "Tersimpan aman",
+        "Stop using these in Assistant" => "Berhenti memakai ini di Assistant",
+        "Used by Assistant" => "Dipakai Assistant",
+        "Automatic restore points run in the background. Portable exports include the database and workspace files." => {
+            "Titik pemulihan otomatis berjalan di latar belakang. Ekspor portabel berisi database dan file workspace."
+        }
+        "Export" => "Ekspor",
+        "Preview" => "Pratinjau",
+        "Updates" => "Update",
+        "days" => "hari",
+        "snapshots" => "snapshot",
+        "Advanced restore, import, and recovery" => "Restore, import, dan recovery lanjutan",
+        "All data is stored locally in this folder." => "Semua data tersimpan lokal di folder ini.",
+        "Attachments:" => "Lampiran:",
+        "Automatic backups" => "Backup otomatis",
+        "Back up & export" => "Backup & export",
+        "Back up now" => "Backup sekarang",
+        "Backup restored to" => "Backup dipulihkan ke",
+        "CSV tasks" => "Task CSV",
+        "Check automatically" => "Cek otomatis",
+        "Check for updates automatically" => "Cek update otomatis",
+        "Choose backup file" => "Pilih file backup",
+        "Choose the Markdown files from the export zip." => "Pilih file Markdown dari zip export.",
+        "Columns: title, description, priority." => "Kolom: title, description, priority.",
+        "Complete machine-readable snapshot." => "Snapshot lengkap yang bisa dibaca mesin.",
+        "Current tasks with project and sprint fields, as CSV." => {
+            "Task saat ini dengan kolom project dan sprint, sebagai CSV."
+        }
+        "Data safety center" => "Pusat keamanan data",
+        "Excel tasks" => "Task Excel",
+        "Export center" => "Pusat export",
+        "Import center" => "Pusat import",
+        "Import notes or a Notion Markdown export." => "Import notes atau export Markdown Notion.",
+        "Installed version" => "Versi terpasang",
+        "Integrity check:" => "Cek integritas:",
+        "Integrity:" => "Integritas:",
+        "JSON workspace" => "Workspace JSON",
+        "Large imports create a restore point automatically before merging." => {
+            "Import besar otomatis membuat restore point sebelum digabung."
+        }
+        "Last backup" => "Backup terakhir",
+        "Latest snapshot" => "Snapshot terbaru",
+        "Latest version" => "Versi terbaru",
+        "Looks for a new version when Vestra starts" => "Mencari versi baru saat Vestra dibuka",
+        "Markdown files" => "File Markdown",
+        "Markdown zip" => "Zip Markdown",
+        "Missing attachments:" => "Lampiran hilang:",
+        "No restore points yet." => "Belum ada titik pemulihan.",
+        "Notes as Markdown files in folders." => "Notes sebagai file Markdown dalam folder.",
+        "Notion export" => "Export Notion",
+        "Open Exports" => "Buka Exports",
+        "Open backup folder" => "Buka folder backup",
+        "Open folder" => "Buka folder",
+        "Opens the download page in your browser" => "Membuka halaman unduhan di browser",
+        "Portable export coverage" => "Cakupan export portable",
+        "Portable formats for backup and migration." => "Format portable untuk backup dan migrasi.",
+        "Portable workspace exported:" => "Workspace portabel diekspor:",
+        "Preview before restoring. Existing data is never overwritten silently." => {
+            "Preview sebelum restore. Data yang ada tidak pernah ditimpa diam-diam."
+        }
+        "Recovery tools" => "Alat pemulihan",
+        "Repair database" => "Perbaiki database",
+        "Restore creates a separate workspace copy and never overwrites current data." => {
+            "Restore membuat salinan workspace terpisah dan tidak pernah menimpa data saat ini."
+        }
+        "Restore into a separate safe folder." => "Restore ke folder terpisah yang aman.",
+        "Restore point saved:" => "Titik pemulihan tersimpan:",
+        "Restore points" => "Restore point",
+        "Restore points kept" => "Restore point disimpan",
+        "SQLite backup" => "Backup SQLite",
+        "SQLite backup created:" => "Backup SQLite dibuat:",
+        "SQLite schema" => "Skema SQLite",
+        "Snapshot restored to" => "Snapshot dipulihkan ke",
+        "Source:" => "Sumber:",
+        "Tasks export created:" => "Ekspor task dibuat:",
+        "The CSV file does not contain tasks" => "File CSV tidak berisi task",
+        "The CSV file needs a title column" => "File CSV perlu kolom title",
+        "Use only if the workspace fails to open." => "Gunakan hanya jika workspace gagal dibuka.",
+        "Vestra backup" => "Backup Vestra",
+        "Workspace copy" => "Salinan workspace",
+        "Workspace copy created:" => "Salinan workspace dibuat:",
+        "files could not be imported." => "file tidak bisa diimpor.",
+        "pages imported." => "halaman diimpor.",
+        "tasks imported." => "task diimpor.",
+        "Control what the notch at the top center of the screen shows and does. Applies immediately." => {
+            "Atur apa yang ditampilkan dan dilakukan notch di tengah atas layar. Langsung berlaku."
+        }
+        "Start with Windows" => "Jalan saat Windows menyala",
+        "After sign-in Vestra runs in the background and only the Notch appears." => {
+            "Setelah login, Vestra jalan di latar belakang dan hanya Notch yang muncul."
+        }
+        "Start Vestra when Windows starts" => "Jalankan Vestra saat Windows menyala",
+        "Change location…" => "Ubah lokasi…",
+        "Use default folder" => "Pakai folder bawaan",
+        "Changing the location copies your notes, files, and database to the new folder. The old folder is kept as a backup." => {
+            "Mengubah lokasi menyalin notes, file, dan database ke folder baru. Folder lama tetap disimpan sebagai cadangan."
+        }
+        "Now using the workspace already in" => "Sekarang memakai workspace yang sudah ada di",
+        "Workspace copied to" => "Workspace disalin ke",
+        "Stop the focus timer before changing the location" => {
+            "Hentikan timer fokus sebelum mengubah lokasi"
+        }
+        "AI provider saved" => "Provider AI tersimpan",
+        "yes" => "ya",
+        "not yet" => "belum",
+        "New versions come from GitHub Releases. Updating keeps your notes and workspace." => {
+            "Versi baru diambil dari GitHub Releases. Update tidak mengubah notes dan workspace."
+        }
+        "Version" => "Versi",
+        "is ready to install" => "siap dipasang",
+        "Vestra is up to date" => "Vestra sudah versi terbaru",
+        "Not checked yet" => "Belum dicek",
+        "Check for updates" => "Cek update",
+        "Checking…" => "Mengecek…",
+        "Install update" => "Pasang update",
+        "Downloads the installer" => "Mengunduh installer",
+        "closes Vestra, installs, and opens it again" => {
+            "menutup Vestra, memasang, lalu membukanya lagi"
+        }
+        "Downloading…" => "Mengunduh…",
+        "Update now" => "Update sekarang",
+        "What's new in this version" => "Yang baru di versi ini",
+        "No detailed notes are available for this release." => {
+            "Belum ada catatan detail untuk rilis ini."
+        }
+        "The workspace is already in the default folder" => "Workspace sudah ada di folder bawaan",
+        "The workspace is already in this folder" => "Workspace sudah ada di folder ini",
+        "Choose a folder outside the current workspace" => {
+            "Pilih folder di luar workspace sekarang"
+        }
+        "The folder already has files in it. Choose an empty folder" => {
+            "Folder itu sudah berisi file. Pilih folder kosong"
+        }
+        "GitHub is limiting requests right now. Try again in an hour." => {
+            "GitHub sedang membatasi permintaan. Coba lagi satu jam lagi."
+        }
+        "The download is incomplete. Try again." => "Unduhan tidak lengkap. Coba lagi.",
+        "The release has no checksum, so it was not installed." => {
+            "Rilis ini tidak punya checksum, jadi tidak dipasang."
+        }
+        "The download does not match the release checksum." => {
+            "Unduhan tidak cocok dengan checksum rilis."
+        }
+        "Feels" => "Terasa",
+        "H" => "T",
+        "L" => "R",
+        "Humidity" => "Lembap",
+        "was not found. Try the nearest city, e.g. Jakarta." => {
+            "tidak ditemukan. Coba kota terdekat, mis. Jakarta."
+        }
+        "Loading weather…" => "Memuat cuaca…",
+        "Looking for lyrics…" => "Mencari lirik…",
+        "No lyrics available for this song." => "Lirik tidak tersedia untuk lagu ini.",
+        "Unknown artist" => "Artis tidak diketahui",
+        "Untitled" => "Tanpa judul",
+        "on battery" => "memakai baterai",
+        "charging" => "sedang cas",
+        "active device" => "perangkat aktif",
+        "Active device" => "Perangkat aktif",
+        "Mostly clear" => "Cerah berawan",
+        "Partly cloudy" => "Berawan sebagian",
+        "Showers" => "Hujan lokal",
+        "Thunderstorm" => "Badai petir",
+        "Drizzle" => "Gerimis",
+        "Fog" => "Kabut",
+        "Cloudy" => "Berawan",
+        "Snow" => "Salju",
+        "Rain" => "Hujan",
+        "Pause" => "Jeda",
+        "Play" => "Putar",
+        "Cancel" => "Batal",
+        "Could not load the weather. Check the internet connection, then press Save again." => {
+            "Cuaca gagal dimuat. Periksa koneksi internet, lalu tekan Simpan lagi."
+        }
         "Meeting notes" => "Notulen rapat",
         "Agenda, decisions, and follow-ups." => "Agenda, keputusan, dan tindak lanjut.",
         "Daily journal" => "Jurnal harian",
@@ -68,6 +459,190 @@ pub fn t(source: &'static str) -> &'static str {
         "No sprint yet. Create one in Scrum to see its progress here." => {
             "Belum ada sprint. Buat di Scrum untuk melihat progresnya di sini."
         }
+        "Answer copied" => "Jawaban disalin",
+        "Archived chats" => "Chat diarsipkan",
+        "Chat title" => "Judul chat",
+        "Copy answer" => "Salin jawaban",
+        "Create follow-up task" => "Buat task lanjutan",
+        "Follow-up task created" => "Task lanjutan dibuat",
+        "Move chat to folder" => "Pindahkan chat ke folder",
+        "No folder" => "Tanpa folder",
+        "Regenerate" => "Buat ulang",
+        "Rename chat" => "Ganti nama chat",
+        "Restore chat" => "Pulihkan chat",
+        "Attach document" => "Lampirkan dokumen",
+        "Attached" => "Terlampir",
+        "Remove attachment" => "Hapus lampiran",
+        "You can attach up to 4 files." => "Maksimal 4 file bisa dilampirkan.",
+        "Please read the attached file." => "Tolong baca file terlampir.",
+        "Only text documents can be attached here: Markdown, text, CSV, JSON, HTML, and XML." => {
+            "Hanya dokumen teks yang bisa dilampirkan di sini: Markdown, teks, CSV, JSON, HTML, dan XML."
+        }
+        "Reasoning off" => "Reasoning mati",
+        "Reasoning low" => "Reasoning rendah",
+        "Reasoning medium" => "Reasoning sedang",
+        "Reasoning high" => "Reasoning tinggi",
+        "I can tidy the active Canvas layout after your approval. Existing positions are checkpointed first, and nothing has been written yet." => {
+            "Saya bisa merapikan tata letak Canvas aktif setelah Anda setuju. Posisi yang ada disimpan dulu, dan belum ada yang ditulis."
+        }
+        "Tidy active Canvas layout" => "Rapikan tata letak Canvas aktif",
+        "I could not find an active task matching {0}." => {
+            "Saya tidak menemukan task aktif yang cocok dengan {0}."
+        }
+        "I can split this task after your approval. Nothing has been written yet." => {
+            "Saya bisa memecah task ini setelah Anda setuju. Belum ada yang ditulis."
+        }
+        "I need an active task name and a clear date or time to schedule it." => {
+            "Saya butuh nama task aktif dan tanggal atau jam yang jelas untuk menjadwalkannya."
+        }
+        "I can schedule this task after your approval. Nothing has been written yet." => {
+            "Saya bisa menjadwalkan task ini setelah Anda setuju. Belum ada yang ditulis."
+        }
+        "I can create this task after your approval. Nothing has been written yet." => {
+            "Saya bisa membuat task ini setelah Anda setuju. Belum ada yang ditulis."
+        }
+        "Created by Assistant after approval." => "Dibuat oleh Assistant setelah disetujui.",
+        "The schedule request is incomplete." => "Permintaan jadwal belum lengkap.",
+        "No loose Canvas items need alignment." => {
+            "Tidak ada item Canvas lepas yang perlu dirapikan."
+        }
+        "Workspace change applied" => "Perubahan workspace diterapkan",
+        "Assistant action undone" => "Aksi Assistant dibatalkan",
+        "Approval required" => "Perlu persetujuan",
+        "Dismissed" => "Diabaikan",
+        "Undone" => "Dibatalkan",
+        "Applied" => "Diterapkan",
+        "Create task" => "Buat task",
+        "Split task" => "Pecah task",
+        "Schedule task" => "Jadwalkan task",
+        "Canvas tool" => "Alat Canvas",
+        "read workspace" => "baca workspace",
+        "create task" => "buat task",
+        "create subtasks" => "buat subtask",
+        "update schedule" => "ubah jadwal",
+        "read canvas" => "baca canvas",
+        "update canvas layout" => "ubah tata letak canvas",
+        "Permissions" => "Izin",
+        "Repeats {0}" => "Berulang {0}",
+        "Accept" => "Terima",
+        "Dismiss" => "Abaikan",
+        "Undo restores the prior workspace state where possible." => {
+            "Undo mengembalikan keadaan workspace sebelumnya sebisa mungkin."
+        }
+        "Table cell" => "Sel tabel",
+        "Add row below" => "Tambah baris di bawah",
+        "Delete row" => "Hapus baris",
+        "Row" => "Baris",
+        "Font for notes" => "Font untuk catatan",
+        "Default font" => "Font bawaan",
+        "AI plan" => "Rencana AI",
+        "Task details" => "Detail task",
+        "Does not repeat" => "Tidak berulang",
+        "Daily" => "Harian",
+        "Weekdays" => "Hari kerja",
+        "Weekly" => "Mingguan",
+        "Monthly" => "Bulanan",
+        "No subtasks yet" => "Belum ada subtask",
+        "Subtasks" => "Subtask",
+        "Add subtask" => "Tambah subtask",
+        "Move to" => "Pindah ke",
+        "Repeat" => "Ulangi",
+        "Start date" => "Tanggal mulai",
+        "not set" => "belum ditentukan",
+        "5 hours" => "5 jam",
+        "Requirement" => "Requirement",
+        "Custom fields" => "Custom field",
+        "One per line: client: Acme" => "Satu per baris: client: Acme",
+        "Comments" => "Komentar",
+        "No comments yet. Write progress, blockers, or decisions here." => {
+            "Belum ada komentar. Tulis progres, blocker, atau keputusan di sini."
+        }
+        "Write a progress comment…" => "Tulis komentar progres…",
+        "Post" => "Kirim",
+        "Saved when this closes" => "Tersimpan saat ditutup",
+        "Subtask of" => "Subtask dari",
+        "A title is required — the previous title is kept when saving" => {
+            "Judul wajib diisi — judul sebelumnya dipakai saat menyimpan"
+        }
+        "Context, scenarios, recovery path…" => "Konteks, skenario, jalur pemulihan…",
+        "Minimize" => "Kecilkan",
+        "Maximize" => "Maksimalkan",
+        "Close" => "Tutup",
+        "Expand sidebar" => "Perluas sidebar",
+        "Collapse sidebar" => "Ciutkan sidebar",
+        "No saved views yet" => "Belum ada tampilan tersimpan",
+        "Name this saved view" => "Beri nama tampilan ini",
+        "Quick add" => "Quick add",
+        "Everything created here goes straight into local SQLite." => {
+            "Semua yang dibuat di sini langsung masuk ke SQLite lokal."
+        }
+        "What's on your mind?" => "Apa yang ada di pikiranmu?",
+        "Body" => "Isi",
+        "Context, a decision, or a short observation…" => {
+            "Konteks, keputusan, atau observasi singkat…"
+        }
+        "Save note" => "Simpan note",
+        "What needs to move forward?" => "Apa yang perlu maju?",
+        "Definition of done, sources, or notes…" => "Definisi selesai, sumber, atau catatan…",
+        "Destination folder" => "Folder tujuan",
+        "Choose files (max 50 MB each)" => "Pilih file (maks 50 MB per file)",
+        "The title can stay empty. Ctrl+Enter saves and opens the note in the editor." => {
+            "Judul boleh kosong. Ctrl+Enter menyimpan dan membuka note di editor."
+        }
+        "New tasks show up in Tasks as Todo." => "Task baru muncul di Tasks sebagai Todo.",
+        "Parsed" => "Terparse",
+        "Saved to" => "Tersimpan di",
+        "Understand the request and recent chat" => "Memahami permintaan dan chat terakhir",
+        "Gather workspace evidence" => "Mengumpulkan bukti workspace",
+        "Search the web" => "Mencari di web",
+        "Design the diagram" => "Merancang diagram",
+        "Design the UI/UX mockup" => "Desain mockup UI/UX",
+        "Draft the document" => "Menyusun dokumen",
+        "Write the answer" => "Menulis jawaban",
+        "Understand the Canvas tool request" => "Pahami permintaan tool Canvas",
+        "Prepare guarded layout changes" => "Siapkan perubahan layout terproteksi",
+        "Wait for approval before writing data" => "Menunggu approval sebelum menulis data",
+        "Understand the workspace change request" => "Memahami permintaan perubahan workspace",
+        "Find the parent task" => "Temukan task induk",
+        "Parse the schedule" => "Baca jadwal",
+        "Parse task details" => "Mem-parse detail task",
+        "Approval received" => "Approval diterima",
+        "Create undo checkpoint" => "Membuat checkpoint undo",
+        "Create subtasks in workspace" => "Buat subtask di workspace",
+        "Update the task schedule" => "Perbarui jadwal task",
+        "Update Canvas layout" => "Perbarui layout Canvas",
+        "Create task in workspace" => "Membuat task di workspace",
+        "Answer sources ·" => "Sumber jawaban ·",
+        "Sources show up after an answer." => "Sumber muncul setelah ada jawaban.",
+        "Web" => "Web",
+        "Undo center" => "Pusat undo",
+        "Applied AI workspace changes appear here." => {
+            "Perubahan workspace oleh AI yang sudah diterapkan muncul di sini."
+        }
+        "Project memory" => "Memori project",
+        "General memory" => "Memori umum",
+        "Remember a project fact…" => "Ingat satu fakta project…",
+        "Save memory" => "Simpan memori",
+        "Remove memory" => "Hapus memori",
+        "Memory saved" => "Memori tersimpan",
+        "Documents larger than 12 MB are not supported." => "Dokumen di atas 12 MB tidak didukung.",
+        "The DOCX document content was not found." => "Isi dokumen DOCX tidak ditemukan.",
+        "The Excel workbook has no readable sheets." => {
+            "Workbook Excel tidak punya sheet yang bisa dibaca."
+        }
+        "This PDF has no readable text." => "PDF ini tidak punya teks yang bisa dibaca.",
+        "This PDF could not be read." => "PDF ini tidak bisa dibaca.",
+        "Supported documents are PDF, DOCX, Excel (.xlsx), Markdown, text, CSV, JSON, HTML, and XML." => {
+            "Dokumen yang didukung: PDF, DOCX, Excel (.xlsx), Markdown, teks, CSV, JSON, HTML, dan XML."
+        }
+        "The model did not return a diagram. Try again or pick another model." => {
+            "Model tidak mengembalikan diagram. Coba lagi atau pilih model lain."
+        }
+        "Diagram" => "Diagram",
+        "Images larger than 5 MB are not supported." => "Gambar di atas 5 MB tidak didukung.",
+        "Attach image or document" => "Lampirkan gambar atau dokumen",
+        "Answer sources" => "Sumber jawaban",
+        "Web search failed" => "Pencarian web gagal",
         "Recently opened" => "Terakhir dibuka",
         "All" => "Semua",
         "Open Focus" => "Buka Focus",
@@ -149,6 +724,11 @@ pub fn t(source: &'static str) -> &'static str {
         "Clear" => "Hapus",
         "Save" => "Simpan",
         "Archive" => "Arsipkan",
+        "Apply" => "Terapkan",
+        "Change status" => "Ubah status",
+        "Move sprint" => "Pindah sprint",
+        "Preview bulk edit" => "Preview bulk edit",
+        "Undo last bulk edit" => "Undo bulk edit terakhir",
         "Move to trash" => "Pindahkan ke sampah",
         "Edit task" => "Edit task",
         "Low" => "Rendah",
@@ -179,6 +759,19 @@ pub fn t(source: &'static str) -> &'static str {
         "No sessions yet" => "Belum ada sesi",
         "Length" => "Durasi",
         "Language" => "Bahasa",
+        "Welcome to Vestra" => "Selamat datang di Vestra",
+        "Three quick choices. You can change them later in Settings." => {
+            "Tiga pilihan singkat. Bisa diubah nanti di Settings."
+        }
+        "What should we call you?" => "Siapa nama panggilanmu?",
+        "Your name" => "Nama kamu",
+        "Start using Vestra" => "Mulai pakai Vestra",
+        "Everything stays on this computer. No account needed." => {
+            "Semua data tersimpan di komputer ini. Tidak perlu akun."
+        }
+        "Theme" => "Tema",
+        "Dark" => "Gelap",
+        "Light" => "Terang",
         "Workspace" => "Workspace",
         "Workspace folder" => "Folder workspace",
         "Change the folder in the Vestra desktop app. This window follows it." => {
@@ -314,6 +907,38 @@ pub fn t(source: &'static str) -> &'static str {
         "to Tasks" => "ke Tasks",
         "today" => "hari ini",
         "Focus" => "Focus",
+        "Plain paragraph" => "Paragraf biasa",
+        "Large heading" => "Judul besar",
+        "Medium heading" => "Judul sedang",
+        "Small heading" => "Judul kecil",
+        "List with checkboxes" => "Daftar dengan checkbox",
+        "Bulleted list" => "Daftar berpoin",
+        "List with numbers" => "Daftar bernomor",
+        "Highlighted note" => "Catatan yang disorot",
+        "Quotation" => "Kutipan",
+        "Program code or a query" => "Kode program atau query",
+        "Rows and columns" => "Baris dan kolom",
+        "Dividing line" => "Garis pembatas",
+        "Text" => "Teks",
+        "Column" => "Kolom",
+        "No block matches." => "Tidak ada blok yang cocok.",
+        "No page with that name." => "Tidak ada halaman dengan nama itu.",
+        "Move up" => "Naikkan",
+        "Move down" => "Turunkan",
+        "Duplicate" => "Duplikat",
+        "Delete block" => "Hapus blok",
+        "Drag to move" => "Seret untuk memindahkan",
+        "Tags, separated by commas" => "Tag, dipisah koma",
+        "Edit tags" => "Ubah tag",
+        "Subpages" => "Subhalaman",
+        "New subpage" => "Sub-halaman baru",
+        "Version history" => "Riwayat versi",
+        "Image not found:" => "Gambar tidak ditemukan:",
+        "No earlier versions yet." => "Belum ada versi sebelumnya.",
+        "Quick add: type a note, press Enter" => "Quick add: ketik catatan, tekan Enter",
+        "Favorite" => "Favorit",
+        "Turn into task" => "Jadikan task",
+        "Import" => "Impor",
         other => other,
     }
 }

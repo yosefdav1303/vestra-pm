@@ -5,6 +5,7 @@ use rune_kit::{Dialog, Kit};
 
 use super::library::{TEMPLATES, new_note};
 use super::parts::{Look, btn, face, page_icon, square_chip, tab, tabs, title};
+use super::templates_mine::{self as mine, Mine};
 use crate::i18n::t;
 use crate::{App, Page, ui};
 
@@ -261,18 +262,79 @@ fn card(
         )
 }
 
+/// A page template as the grid shows it, built in or saved.
+struct PageCard {
+    id: String,
+    glyph: &'static Icon,
+    name: String,
+    about: String,
+    folder: String,
+    tags: String,
+    body: String,
+    mine: bool,
+}
+
+fn pages(saved: Vec<Mine>, builtin: bool, own: bool) -> Vec<PageCard> {
+    let mut list = Vec::new();
+    if own {
+        list.extend(saved.into_iter().map(|item| PageCard {
+            id: item.id,
+            glyph: &ui::NOTES,
+            name: item.name,
+            about: item.about,
+            folder: item.folder,
+            tags: item.tags,
+            body: item.body,
+            mine: true,
+        }));
+    }
+    if builtin {
+        for (index, (name, about, folder, tags, body)) in TEMPLATES.into_iter().enumerate() {
+            list.push(PageCard {
+                id: format!("builtin-{index}"),
+                glyph: PAGE_ICONS[index],
+                name: t(name).to_owned(),
+                about: t(about).to_owned(),
+                folder: folder.to_owned(),
+                tags: tags.to_owned(),
+                body: body.to_owned(),
+                mine: false,
+            });
+        }
+    }
+    list
+}
+
+fn use_page(s: &mut App, id: &str) {
+    let Some(page) = pages(mine::load(s), true, true)
+        .into_iter()
+        .find(|page| page.id == id)
+    else {
+        return;
+    };
+    s.lib.preview = None;
+    new_note(s, &page.name, &page.folder, &page.tags, &page.body);
+}
+
 pub fn templates(s: &App, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
     let on = s.lib.tpl_tab;
-    let head = row().w_full().center_y().child(title(
-        "Templates",
-        t("Start a page from a ready-made structure"),
-        k,
-    ));
+    let saved = mine::load(s);
+    let own = saved.len();
+    let head = row()
+        .w_full()
+        .center_y()
+        .child(title(
+            "Templates",
+            t("Start a page from a ready-made structure"),
+            k,
+        ))
+        .child(spacer())
+        .child(mine::head(s, k, layer));
     let mut strip = tabs(k);
     for (index, (name, count)) in [
-        (t("All"), TEMPLATES.len() + WORK.len()),
+        (t("All"), own + TEMPLATES.len() + WORK.len()),
         (t("Built-in"), TEMPLATES.len()),
-        (t("Mine"), 0),
+        (t("Mine"), own),
         (t("Projects and sprints"), WORK.len()),
     ]
     .into_iter()
@@ -284,33 +346,42 @@ pub fn templates(s: &App, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
                 .on_press(move |s: &mut App| s.lib.tpl_tab = index),
         );
     }
+    let shown = pages(saved, on < 2, on == 0 || on == 2);
     let mut cards = Vec::new();
-    if on < 2 {
-        for (index, (name, about, folder, tags, text_body)) in TEMPLATES.into_iter().enumerate() {
-            let actions = row()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    btn(None, t("Use"), Look::Outline, true, k)
-                        .key(format!("use-{name}"))
-                        .on_press(move |s: &mut App| new_note(s, t(name), folder, tags, text_body)),
-                )
-                .child(
-                    btn(None, t("Preview"), Look::Ghost, true, k)
-                        .key(format!("preview-{name}"))
-                        .on_press(move |s: &mut App| s.lib.preview = Some(index)),
-                );
-            cards.push(card(
-                format!("tpl-{name}"),
-                PAGE_ICONS[index],
-                t(name),
-                folder,
-                t(about),
-                thumb(text_body, k),
-                actions,
-                k,
-            ));
+    for page in &shown {
+        let (id, see, gone) = (page.id.clone(), page.id.clone(), page.id.clone());
+        let mut actions = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                btn(None, t("Use"), Look::Outline, true, k)
+                    .key(format!("use-{}", page.id))
+                    .on_press(move |s: &mut App| use_page(s, &id)),
+            )
+            .child(
+                btn(None, t("Preview"), Look::Ghost, true, k)
+                    .key(format!("preview-{}", page.id))
+                    .on_press(move |s: &mut App| s.lib.preview = Some(see.clone())),
+            );
+        if page.mine {
+            actions = actions.child(spacer()).child(
+                btn(Some(&ui::TRASH), "", Look::Ghost, true, k)
+                    .key(format!("delete-{}", page.id))
+                    .label(format!("{} {}", t("Delete template"), page.name))
+                    .on_press(move |s: &mut App| mine::remove(s, &gone)),
+            );
         }
+        cards.push(card(
+            format!("tpl-{}", page.id),
+            page.glyph,
+            &page.name,
+            &page.folder,
+            &page.about,
+            thumb(&page.body, k),
+            actions,
+            k,
+        ));
     }
     if on == 0 || on == 3 {
         for (index, work) in WORK.iter().enumerate() {
@@ -345,9 +416,11 @@ pub fn templates(s: &App, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
         }
     }
     let mut grid = col().w_full().gap(12.0);
-    if on == 2 {
+    if on == 2 && own == 0 {
         grid = grid.child(
-            text(t("You have no templates of your own yet."))
+            text(t(
+                "You have no templates of your own yet. Save a page as a template with the button at the top right.",
+            ))
                 .font(face(12.5, 400.0))
                 .color(k.c.text_muted),
         );
@@ -360,12 +433,14 @@ pub fn templates(s: &App, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
         }
         grid = grid.child(line);
     }
-    if let Some((name, about, folder, tags, text_body)) = s
-        .lib
-        .preview
-        .and_then(|index| TEMPLATES.get(index).copied())
-    {
-        Dialog::new("template-preview", t(name))
+    if let Some(page) = s.lib.preview.as_ref().and_then(|id| {
+        pages(mine::load(s), true, true)
+            .into_iter()
+            .find(|page| &page.id == id)
+    }) {
+        let (name, about, folder, text_body, id) =
+            (page.name, page.about, page.folder, page.body, page.id);
+        Dialog::new("template-preview", name)
             .width(520.0)
             .fit()
             .open(true)
@@ -378,8 +453,8 @@ pub fn templates(s: &App, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
                         row()
                             .gap(8.0)
                             .center_y()
-                            .child(square_chip(folder.to_owned(), k))
-                            .child(text(t(about)).font(face(12.5, 400.0)).color(k.c.text_muted)),
+                            .child(square_chip(folder, k))
+                            .child(text(about).font(face(12.5, 400.0)).color(k.c.text_muted)),
                     )
                     .child(
                         el().w_full()
@@ -387,21 +462,22 @@ pub fn templates(s: &App, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
                             .radius(8.0)
                             .fill(k.c.layer_02)
                             .child(
-                                text(text_body)
-                                    .font(face(12.0, 400.0).lh(18.0))
-                                    .color(k.c.text_base)
-                                    .w_full()
-                                    .wrap(),
+                                text(if text_body.is_empty() {
+                                    t("Empty template.").to_owned()
+                                } else {
+                                    text_body
+                                })
+                                .font(face(12.0, 400.0).lh(18.0))
+                                .color(k.c.text_base)
+                                .w_full()
+                                .wrap(),
                             ),
                     )
                     .child(
                         row().w_full().child(spacer()).child(
                             btn(None, t("Use template"), Look::Primary, false, k)
                                 .key("preview-use")
-                                .on_press(move |s: &mut App| {
-                                    s.lib.preview = None;
-                                    new_note(s, t(name), folder, tags, text_body);
-                                }),
+                                .on_press(move |s: &mut App| use_page(s, &id)),
                         ),
                     ),
             )

@@ -16,7 +16,10 @@ use crate::ui;
 #[derive(Default)]
 pub struct LibraryView {
     pub tpl_tab: usize,
-    pub preview: Option<usize>,
+    /// The template being previewed: `builtin-<index>` or a saved template's id.
+    pub preview: Option<String>,
+    pub adding: bool,
+    pub source: Option<i64>,
     pub term: rune::TextEdit,
     /// 0 all, 1 pages, 2 tasks.
     pub kind: usize,

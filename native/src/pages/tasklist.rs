@@ -6,6 +6,7 @@ use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
+use super::task_views;
 use crate::i18n::t;
 use crate::ui::{self, day_of, is_open};
 use crate::{App, Page};
@@ -34,6 +35,14 @@ pub struct TaskView {
     pub adding: Option<String>,
     pub title: rune::TextEdit,
     pub quick: rune::TextEdit,
+    /// Column ids the table leaves out.
+    pub hidden: HashSet<&'static str>,
+    /// The name being typed for a saved view.
+    pub naming: rune::TextEdit,
+    /// The status a bulk change is being previewed for.
+    pub bulk: Option<&'static str>,
+    /// What the last bulk status change replaced.
+    pub undo: Vec<super::task_bulk::Snapshot>,
 }
 
 fn face(size: f32, weight: f32) -> TextStyle {
@@ -75,7 +84,7 @@ pub fn work_tabs(s: &App, k: &Kit) -> El {
         .border(1.0, k.c.border_muted)
         .child(tab(Some(Page::Tasks), "List", &ui::TASKS))
         .child(tab(Some(Page::Scrum), "Scrum", &ui::SCRUM))
-        .child(tab(None, "Timeline", &ui::TIMELINE))
+        .child(tab(Some(Page::Timeline), "Timeline", &ui::TIMELINE))
 }
 
 fn button(glyph: &'static Icon, words: String, k: &Kit) -> El {
@@ -148,7 +157,7 @@ fn cell(width: f32, k: &Kit) -> El {
         .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
 }
 
-fn head(k: &Kit) -> El {
+fn head(s: &App, k: &Kit) -> El {
     let name = |glyph: &'static Icon, label: &'static str| {
         row()
             .gap(5.0)
@@ -172,11 +181,19 @@ fn head(k: &Kit) -> El {
         .w_full()
         .h(32.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
-        .child(cell(34.0, k))
-        .child(cell(84.0, k).child(name(&ui::HASH, "ID")))
-        .child(cell(0.0, k).grow(1.0).child(name(&ui::TYPE, "Task")));
-    for ((glyph, label), width) in columns.into_iter().zip(WIDTHS) {
-        line = line.child(cell(width, k).child(name(glyph, label)));
+        .child(cell(34.0, k));
+    if !s.tasks.hidden.contains("id") {
+        line = line.child(cell(84.0, k).child(name(&ui::HASH, "ID")));
+    }
+    line = line.child(cell(0.0, k).grow(1.0).child(name(&ui::TYPE, "Task")));
+    for (((glyph, label), width), (id, _)) in columns
+        .into_iter()
+        .zip(WIDTHS)
+        .zip(task_views::COLUMNS.into_iter().skip(1))
+    {
+        if !s.tasks.hidden.contains(id) {
+            line = line.child(cell(width, k).child(name(glyph, label)));
+        }
     }
     line.child(
         row()
@@ -312,16 +329,29 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
         .h(ROW)
         .hover_fill(c.text_base.alpha(0.025))
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
-        .child(cell(34.0, k).child(tick))
-        .child(cell(84.0, k).child(plain(code, c.text_faint)))
-        .child(cell(0.0, k).grow(1.0).min_w(0.0).child(title))
-        .child(cell(WIDTHS[0], k).child(state))
-        .child(cell(WIDTHS[1], k).child(priority))
-        .child(cell(WIDTHS[2], k).child(due))
-        .child(cell(WIDTHS[3], k).child(owner))
-        .child(cell(WIDTHS[4], k).child(plain(estimate, c.text_muted)))
-        .child(cell(WIDTHS[5], k).child(plain(sprint, c.text_muted)))
-        .child(last);
+        .child(cell(34.0, k).child(tick));
+    if !s.tasks.hidden.contains("id") {
+        line = line.child(cell(84.0, k).child(plain(code, c.text_faint)));
+    }
+    line = line.child(cell(0.0, k).grow(1.0).min_w(0.0).child(title));
+    let cells = [
+        state,
+        priority,
+        due,
+        owner,
+        plain(estimate, c.text_muted),
+        plain(sprint, c.text_muted),
+    ];
+    for ((inner, width), (id, _)) in cells
+        .into_iter()
+        .zip(WIDTHS)
+        .zip(task_views::COLUMNS.into_iter().skip(1))
+    {
+        if !s.tasks.hidden.contains(id) {
+            line = line.child(cell(width, k).child(inner));
+        }
+    }
+    line = line.child(last);
     if on {
         line = line.fill(c.text_base.alpha(0.04));
     }
@@ -353,7 +383,7 @@ fn groups(s: &App) -> Vec<Group<'_>> {
         .filter(|task| match view.filter {
             1 => true,
             2 => task.status == "done",
-            _ => task.status != "done",
+            _ => !matches!(task.status.as_str(), "done" | "cancelled"),
         })
         .collect();
     match view.sort {
@@ -442,15 +472,41 @@ fn quick_add(s: &mut App, _: &mut Tx) {
     if title.is_empty() {
         return;
     }
+    let quick = super::quickadd::parse(&title, chrono::Local::now());
     let made = s.store.write(|connection| {
-        vestra_core::create_task(
+        let task = vestra_core::create_task(
             connection,
-            title,
+            if quick.title.is_empty() {
+                title
+            } else {
+                quick.title
+            },
             String::new(),
-            "medium".into(),
+            quick.priority.into(),
             None,
             None,
-        )
+        )?;
+        if quick.due.is_some() {
+            vestra_core::update_task(
+                connection,
+                task.id,
+                task.title.clone(),
+                String::new(),
+                task.priority.clone(),
+                String::new(),
+                String::new(),
+                String::new(),
+                None,
+                None,
+                quick.due,
+                None,
+                None,
+            )?;
+        }
+        if !quick.repeat.is_empty() {
+            vestra_core::set_task_recurrence(connection, task.id, quick.repeat.into())?;
+        }
+        Ok(())
     });
     if made.is_some() {
         s.tasks.quick = rune::TextEdit::new("");
@@ -459,7 +515,7 @@ fn quick_add(s: &mut App, _: &mut Tx) {
 
 fn table(s: &App, k: &Kit) -> El {
     let c = &k.c;
-    let mut table = col().w_full().child(head(k));
+    let mut table = col().w_full().child(head(s, k));
     for group in groups(s) {
         let closed = s.tasks.closed.contains(&group.key);
         if s.tasks.group != 2 {
@@ -555,7 +611,7 @@ fn table(s: &App, k: &Kit) -> El {
     table
 }
 
-pub fn tasks(s: &App, k: &Kit) -> El {
+pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let view = &s.tasks;
     let live = s.store.tasks.len();
@@ -612,7 +668,11 @@ pub fn tasks(s: &App, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(button(&ui::SHEET, t("Export Excel").into(), k).key("export"))
+        .child(
+            button(&ui::SHEET, t("Export Excel").into(), k)
+                .key("export")
+                .on_press(super::settings_backup::export_tasks_and_open),
+        )
         .child(
             button(layout.0, format!("{} {}", t("Layout:"), layout.1), k)
                 .key("layout")
@@ -633,7 +693,10 @@ pub fn tasks(s: &App, k: &Kit) -> El {
                 .key("group")
                 .on_press(|s: &mut App| s.tasks.group = (s.tasks.group + 1) % 3),
         )
-        .child(
+        .child(task_views::views(
+            s,
+            k,
+            layer,
             row()
                 .key("views")
                 .h(24.0)
@@ -642,15 +705,28 @@ pub fn tasks(s: &App, k: &Kit) -> El {
                 .center()
                 .radius(7.0)
                 .border(1.0, c.text_base.alpha(0.16))
+                .hover_fill(c.hover)
+                .role("button")
+                .label(t("Saved views"))
+                .focusable(true)
+                .press_on_return()
                 .child(
                     text(t("Saved views"))
                         .font(face(12.5, 500.0))
                         .color(c.text_base),
                 )
                 .child(icon(&ui::CHEVRON_DOWN, 14.0).color(c.text_muted)),
-        )
-        .child(button(&ui::SAVE, t("Save view").into(), k).key("save"))
-        .child(
+        ))
+        .child(task_views::naming(
+            s,
+            k,
+            layer,
+            button(&ui::SAVE, t("Save view").into(), k).key("save"),
+        ))
+        .child(task_views::columns(
+            s,
+            k,
+            layer,
             row()
                 .key("properties")
                 .h(24.0)
@@ -658,13 +734,18 @@ pub fn tasks(s: &App, k: &Kit) -> El {
                 .gap(6.0)
                 .center()
                 .radius(7.0)
+                .hover_fill(c.hover)
+                .role("button")
+                .label(t("Properties"))
+                .focusable(true)
+                .press_on_return()
                 .child(icon(&ui::SETTINGS, 14.0).color(c.text_muted))
                 .child(
                     text(t("Properties"))
                         .font(face(11.5, 650.0))
                         .color(c.text_muted),
                 ),
-        );
+        ));
     let late = s
         .store
         .tasks
@@ -697,6 +778,7 @@ pub fn tasks(s: &App, k: &Kit) -> El {
         } else {
             format!("{} {}", view.picked.len(), t("selected"))
         }))
+        .children(super::task_bulk::actions(s, k, layer))
         .child(el().grow(1.0))
         .child(foot_text(format!(
             "{} {estimate} {} {late}",
@@ -732,5 +814,6 @@ pub fn tasks(s: &App, k: &Kit) -> El {
                         .child(table(s, k).grow(1.0).min_w(840.0)),
                 ),
         )
+        .children(super::task_bulk::preview(s, k))
         .child(foot)
 }

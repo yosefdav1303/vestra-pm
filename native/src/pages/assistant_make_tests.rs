@@ -1,0 +1,62 @@
+use super::assistant_make::{Want, parse, wanted};
+
+#[test]
+fn a_request_names_what_to_make() {
+    assert_eq!(
+        wanted("buatkan diagram alur order pelanggan").0,
+        Want::Diagram
+    );
+    assert_eq!(wanted("Draw a flowchart of onboarding").0, Want::Diagram);
+    assert_eq!(
+        wanted("/diagram proses retur"),
+        (Want::Diagram, "proses retur")
+    );
+    assert_eq!(wanted("tulis proposal kerja sama vendor").0, Want::Document);
+    assert_eq!(
+        wanted("/dokumen SOP gudang"),
+        (Want::Document, "SOP gudang")
+    );
+    assert_eq!(wanted("apa isi laporan kemarin?").0, Want::Chat);
+    assert_eq!(wanted("Make it shorter. The report is fine").0, Want::Chat);
+    assert_eq!(wanted("/ringkas catatan ini").0, Want::Chat);
+}
+
+#[test]
+fn a_diagram_answer_becomes_nodes_and_edges_in_columns() {
+    let answer = r#"Here: ```json
+{"title":"Order","nodes":[{"id":"a","label":"Mulai","shape":"ellipse","color":"blue"},
+{"id":"b","label":"Cek stok","shape":"diamond","color":"pink"},{"id":"a","label":"dup"},
+{"id":3,"shape":"rounded"}],
+"edges":[{"from":"a","to":"b","label":"lanjut"},{"from":"b","to":3},{"from":"b","to":"x"},{"from":"a","to":"a"}]}
+```"#;
+    let diagram = parse(answer, "Diagram").unwrap();
+    assert_eq!(diagram.title, "Order");
+    let shapes: Vec<_> = diagram
+        .nodes
+        .iter()
+        .map(|node| (node.label.as_str(), node.shape, node.color.as_str()))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            ("Mulai", "ellipse", "blue"),
+            ("Cek stok", "diamond", "zinc"),
+            ("3", "rect", "zinc")
+        ]
+    );
+    assert_eq!(
+        diagram.edges,
+        [(0, 1, "lanjut".to_owned()), (1, 2, String::new())]
+    );
+    assert!(diagram.nodes[0].x < diagram.nodes[1].x && diagram.nodes[1].x < diagram.nodes[2].x);
+}
+
+#[test]
+fn positions_from_the_model_are_kept_only_when_complete() {
+    let answer = r#"{"nodes":[{"id":"a","x":"40","y":10},{"id":"b","x":300,"y":200}]}"#;
+    let diagram = parse(answer, "Diagram").unwrap();
+    assert_eq!(diagram.title, "Diagram");
+    assert_eq!((diagram.nodes[1].x, diagram.nodes[1].y), (300.0, 200.0));
+    assert_eq!(diagram.nodes[0].x, 40.0);
+    assert!(parse("no diagram here", "Diagram").is_none());
+}

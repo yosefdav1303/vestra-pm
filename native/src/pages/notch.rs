@@ -7,6 +7,8 @@ use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
 use super::focus::clock;
+use super::island::{self, Mode, Pill, Shell, Style};
+use super::notch_desk;
 use crate::App;
 use crate::i18n::t;
 use crate::ui::{self, day_of, is_open};
@@ -28,18 +30,19 @@ const TABS: [(&str, &Icon, &str); 8] = [
     ("System", &ui::GAUGE, "#b8c0cc"),
 ];
 const PANEL: &str = "#0a0a0c";
-const INK: &str = "#e6e9f5";
-const AMBER: &str = "#edbe5a";
+pub(super) const INK: &str = "#e6e9f5";
+pub(super) const AMBER: &str = "#edbe5a";
 const BLUE: &str = "#6bbfe8";
 const RED: &str = "#f2716b";
-const OK: &str = "#4fcf8c";
+pub(super) const OK: &str = "#4fcf8c";
 const REMINDERS: &str = "notch.reminders";
-const CITY: &str = "notch.weather_city";
+pub(super) const CITY: &str = "notch.weather_city";
 
 /// What the Notch window shows, apart from the workspace it shares with the main window.
 #[derive(Default)]
 pub struct Island {
-    pub open: bool,
+    /// Pill, tucked, stepped aside or open, and the choices from Settings.
+    pub shell: Shell,
     pub tab: usize,
     /// What Capture saves: a task, a note or a reminder.
     pub kind: usize,
@@ -47,17 +50,23 @@ pub struct Island {
     pub filter: usize,
     /// The city typed into the weather row.
     pub city: rune::TextEdit,
+    /// The weather row is asking for another city.
+    pub city_edit: bool,
+    /// The song, weather and device as last read.
+    pub desk: crate::desk::Desk,
     pub day: Option<NaiveDate>,
-    /// The size the window was last asked to take.
-    size: (f32, f32),
 }
 
 impl Island {
     /// The panel state named on the command line: `open`, then a tab name.
     pub fn shown(words: &[String]) -> Self {
         let named = |name: &str| words.iter().any(|word| word.eq_ignore_ascii_case(name));
+        let mut shell = Shell::default();
+        if named("open") {
+            shell.mode = Mode::Open;
+        }
         Self {
-            open: named("open"),
+            shell,
             tab: TABS
                 .iter()
                 .position(|(name, _, _)| named(name))
@@ -67,7 +76,7 @@ impl Island {
     }
 }
 
-fn ink(alpha: f32) -> Color {
+pub(super) fn ink(alpha: f32) -> Color {
     Color {
         r: 1.0,
         g: 1.0,
@@ -76,18 +85,18 @@ fn ink(alpha: f32) -> Color {
     }
 }
 
-fn face(size: f32, weight: f32) -> TextStyle {
+pub(super) fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight).lh((size * 1.35).round())
 }
 
-struct Buckets<'a> {
-    overdue: Vec<&'a Task>,
-    today: Vec<&'a Task>,
-    done_today: usize,
-    open: usize,
+pub(super) struct Buckets<'a> {
+    pub overdue: Vec<&'a Task>,
+    pub today: Vec<&'a Task>,
+    pub done_today: usize,
+    pub open: usize,
 }
 
-fn buckets(tasks: &[Task]) -> Buckets<'_> {
+pub(super) fn buckets(tasks: &[Task]) -> Buckets<'_> {
     let now = ui::today();
     let due = |task: &&Task| task.due_date.and_then(day_of);
     let open = || tasks.iter().filter(|task| is_open(task));
@@ -106,28 +115,15 @@ fn buckets(tasks: &[Task]) -> Buckets<'_> {
     }
 }
 
-/// The size the window should have for what it shows now.
-pub fn wanted_size(s: &App) -> (f32, f32) {
-    if s.island.open {
-        return PANEL_SIZE;
-    }
-    let width = if s.timer.running.is_some() {
-        250.0
-    } else if !buckets(&s.store.tasks).overdue.is_empty() {
-        236.0
-    } else {
-        NOTCH_SIZE.0
-    };
-    (width, NOTCH_SIZE.1)
+/// How many open tasks are overdue and due today.
+pub(super) fn due_counts(s: &App) -> (usize, usize) {
+    let found = buckets(&s.store.tasks);
+    (found.overdue.len(), found.today.len())
 }
 
-/// Resizes the window when the pill changes width or the panel opens.
-pub fn fit(s: &mut App, tx: &mut Tx) {
-    let size = wanted_size(s);
-    if size != s.island.size {
-        s.island.size = size;
-        tx.resize_window_instant(size);
-    }
+/// The size the window should have for what it shows now.
+pub fn wanted_size(s: &App) -> (f32, f32) {
+    s.island.shell.window(island::pill(s))
 }
 
 /// The open task to do next: in progress first, then the earliest due date.
@@ -260,58 +256,125 @@ pub fn remove_reminder(s: &mut App, id: i64) {
     save_reminders(s, &items);
 }
 
+/// The dark surface the pill and the panel share, by the style picked in Settings.
+fn surface(shape: El, style: Style, round: f32) -> El {
+    match style {
+        Style::Bar => shape.corners([0.0, 0.0, round, round]),
+        Style::Island => shape.radius(round).border(1.0, ink(0.09)),
+        Style::Glass => shape.radius(round).border(1.0, ink(0.2)).linear_gradient(
+            std::f32::consts::PI,
+            [
+                (0.0, ui::rgb("#262830").alpha(0.62)),
+                (1.0, ui::rgb("#0e0f13").alpha(0.72)),
+            ],
+        ),
+    }
+}
+
 fn pill(s: &App) -> El {
     let found = buckets(&s.store.tasks);
     let strong = |words: String| text(words).font(face(11.5, 650.0)).color(ui::rgb(INK));
     let small = |words: String| text(words).font(face(10.5, 500.0)).color(ink(0.5));
     let mut line = row().gap(8.0).center_y();
-    if s.timer.running.is_some() {
-        let title = s
-            .timer
-            .task
-            .and_then(|id| s.store.task(id))
-            .map_or_else(|| t("Free session").to_owned(), |task| task.title.clone());
-        let total = (s.timer.minutes * 60).max(1) as f32;
-        let done = 1.0 - s.timer.shown as f32 / total;
-        line = line
-            .child(icon(&ui::TIMER, 12.0).color(ink(0.9)))
-            .child(strong(clock(s.timer.shown)).color(ui::rgb(AMBER)))
-            .child(el().grow(1.0).min_w(0.0).child(small(title).truncate()))
-            .child(
-                el().size(34.0, 3.0).radius(2.0).fill(ink(0.15)).child(
-                    el().size(34.0 * done.clamp(0.0, 1.0), 3.0)
-                        .radius(2.0)
-                        .fill(ui::rgb(AMBER)),
+    match island::pill(s) {
+        Pill::Focus => {
+            let title = s
+                .timer
+                .task
+                .and_then(|id| s.store.task(id))
+                .map_or_else(|| t("Free session").to_owned(), |task| task.title.clone());
+            let total = s.timer.total().max(1) as f32;
+            let done = 1.0 - s.timer.shown as f32 / total;
+            line = line
+                .child(icon(&ui::TIMER, 12.0).color(ink(0.9)))
+                .child(strong(clock(s.timer.shown)).color(ui::rgb(AMBER)))
+                .child(el().grow(1.0).min_w(0.0).child(small(title).truncate()))
+                .child(
+                    el().size(34.0, 3.0).radius(2.0).fill(ink(0.15)).child(
+                        el().size(34.0 * done.clamp(0.0, 1.0), 3.0)
+                            .radius(2.0)
+                            .fill(ui::rgb(AMBER)),
+                    ),
+                );
+        }
+        Pill::Overdue => {
+            line = line
+                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(RED)))
+                .child(strong(format!("{} {}", found.overdue.len(), t("overdue"))));
+            if !found.today.is_empty() {
+                line = line.child(small(format!("· {} {}", found.today.len(), t("today"))));
+            }
+        }
+        Pill::Agenda => {
+            line = line
+                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(OK)))
+                .child(strong(format!(
+                    "{} {}",
+                    found.today.len(),
+                    t("tasks today")
+                )));
+        }
+        Pill::Lyric => {
+            let words = s.island.desk.lyric().map_or("", |(_, line, _)| line);
+            line = line.child(notch_desk::bars()).child(
+                el().grow(1.0).min_w(0.0).child(
+                    text(words.to_owned())
+                        .font(face(10.5, 500.0))
+                        .color(ui::rgb(INK))
+                        .truncate()
+                        .align(rune::Align::Center),
                 ),
             );
-    } else if !found.overdue.is_empty() {
-        line = line
-            .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(RED)))
-            .child(strong(format!("{} {}", found.overdue.len(), t("overdue"))));
-        if !found.today.is_empty() {
-            line = line.child(small(format!("· {} {}", found.today.len(), t("today"))));
         }
-    } else {
-        let now = Local::now();
-        line = line
-            .child(strong(now.format("%H:%M").to_string()))
-            .child(small(now.format("%a").to_string()));
+        Pill::Idle | Pill::Sky => {
+            let now = Local::now();
+            line = line
+                .child(strong(now.format("%H:%M").to_string()))
+                .child(small(now.format("%a").to_string()));
+            if let crate::desk::Sky::Known(weather) = &s.island.desk.sky {
+                line = line.child(
+                    row()
+                        .gap(3.0)
+                        .center_y()
+                        .child(
+                            icon(notch_desk::sky_icon(weather.code, weather.day), 12.0)
+                                .color(ink(0.75)),
+                        )
+                        .child(
+                            text(format!("{}°", weather.temperature.round() as i64))
+                                .font(face(10.5, 500.0))
+                                .color(ink(0.75)),
+                        ),
+                );
+            }
+        }
     }
-    row()
-        .w_full()
-        .h(NOTCH_SIZE.1)
-        .px(12.0)
-        .center()
-        .fill(ui::rgb("#000000"))
-        .corners([0.0, 0.0, 16.0, 16.0])
-        .child(line)
-        .on_press_tx(|s: &mut App, tx| {
-            s.island.open = true;
-            fit(s, tx);
-        })
+    let style = s.island.shell.prefs.style;
+    let shape = row().w_full().h(NOTCH_SIZE.1).px(12.0).center();
+    let shape = if style == Style::Glass {
+        shape
+    } else {
+        shape.fill(ui::rgb("#000000"))
+    };
+    surface(shape, style, if style == Style::Bar { 16.0 } else { 18.0 }).child(line)
 }
 
-fn kicker(words: impl Into<String>) -> El {
+/// The thin line a tucked or stepped-aside Notch leaves; a click brings the pill back.
+fn handle() -> El {
+    el().w_full()
+        .h_full()
+        .fill(Color::BLACK.alpha(0.01))
+        .child(
+            row().w_full().center().child(
+                el().size(44.0, 3.0)
+                    .corners([0.0, 0.0, 3.0, 3.0])
+                    .fill(ink(0.45)),
+            ),
+        )
+        .on_press_tx(island::handle)
+}
+
+pub(super) fn kicker(words: impl Into<String>) -> El {
     el().w_full()
         .h(20.0)
         .center()
@@ -321,15 +384,19 @@ fn kicker(words: impl Into<String>) -> El {
         .child(text(words.into()).font(face(9.0, 800.0)).color(ink(0.55)))
 }
 
-fn link(words: &'static str) -> El {
+fn link(words: &'static str, target: crate::Page) -> El {
     el().child(hint(format!("{} ↗", t(words))))
         .role("button")
         .label(t(words))
-        .on_press_tx(|_: &mut App, tx| tx.focus_window("main"))
+        .focusable(true)
+        .press_on_return()
+        .on_press_tx(move |_: &mut App, tx| {
+            crate::open_in_main(crate::NotchJump::Page(target), tx);
+        })
 }
 
 /// A bordered field with a leading icon, as the desktop Notch draws its inputs.
-fn boxed(glyph: &'static Icon, input: TextInput, k: &Kit, tall: f32) -> El {
+pub(super) fn boxed(glyph: &'static Icon, input: TextInput, k: &Kit, tall: f32) -> El {
     row()
         .w_full()
         .h(tall)
@@ -347,7 +414,7 @@ fn boxed(glyph: &'static Icon, input: TextInput, k: &Kit, tall: f32) -> El {
         )
 }
 
-fn hint(words: impl Into<String>) -> El {
+pub(super) fn hint(words: impl Into<String>) -> El {
     text(words.into()).font(face(10.5, 450.0)).color(ink(0.58))
 }
 
@@ -362,14 +429,14 @@ fn empty(first: &'static str, second: &'static str) -> El {
 }
 
 /// The line under a tab: a note on the left and, where the desktop app has one, a link on the right.
-fn foot(left: String, right: Option<&'static str>) -> El {
+fn foot(left: String, right: Option<(&'static str, crate::Page)>) -> El {
     let mut line = row()
         .w_full()
         .center_y()
         .child(hint(left))
         .child(el().grow(1.0));
-    if let Some(words) = right {
-        line = line.child(link(words).key(words));
+    if let Some((words, target)) = right {
+        line = line.child(link(words, target).key(words));
     }
     line
 }
@@ -423,7 +490,7 @@ fn check(id: i64, title: &str) -> El {
         .key(format!("notch-done-{id}"))
 }
 
-fn tool(glyph: &'static Icon, name: String) -> El {
+pub(super) fn tool(glyph: &'static Icon, name: String) -> El {
     el().size(22.0, 22.0)
         .radius(6.0)
         .center()
@@ -489,58 +556,11 @@ fn task_row(task: &Task, late: bool) -> El {
     .key(format!("notch-task-{id}"))
 }
 
-fn save_city(s: &mut App, _: &mut Tx) {
-    let city = s.island.city.text.trim().to_owned();
-    if !city.is_empty()
-        && s.store
-            .write(|connection| vestra_core::write_setting(connection, CITY, &city))
-            .is_some()
-    {
-        s.island.city = rune::TextEdit::new("");
-    }
-}
-
 fn today_tab(s: &App, k: &Kit) -> El {
     let found = buckets(&s.store.tasks);
-    let city = s.store.setting(CITY).unwrap_or_default();
-    let weather = if city.is_empty() {
-        boxed(
-            &ui::CLOUD,
-            TextInput::new(&s.island.city)
-                .placeholder(t("Your city for weather, e.g. Jakarta"))
-                .on_edit(|s: &mut App| &mut s.island.city)
-                .on_submit(save_city),
-            k,
-            34.0,
-        )
-        .child(
-            el().child(
-                text(t("Save"))
-                    .font(face(10.5, 600.0))
-                    .color(ui::rgb(AMBER)),
-            )
-            .role("button")
-            .label(t("Save"))
-            .on_press_tx(save_city)
-            .key("notch-city-save"),
-        )
-    } else {
-        plate(false)
-            .child(icon(&ui::CLOUD, 14.0).color(ink(0.6)))
-            .child(title_of(&city))
-            .child(
-                tool(&ui::RESET, t("Change city").to_owned())
-                    .on_press(|s: &mut App| {
-                        s.store
-                            .write(|connection| vestra_core::write_setting(connection, CITY, ""));
-                    })
-                    .key("notch-city-clear"),
-            )
-    };
+    let weather = notch_desk::weather(s, k);
     let mut body = col()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
         .gap(8.0)
         .child(weather.key("notch-weather"))
         .child(
@@ -578,14 +598,29 @@ fn today_tab(s: &App, k: &Kit) -> El {
         for task in found.today.iter().take(room) {
             body = body.child(task_row(task, false));
         }
-        body = body.child(el().grow(1.0));
     }
     let open = if found.open == 1 {
         t("open task")
     } else {
         t("open tasks")
     };
-    body.child(foot(format!("{} {open}", found.open), Some("Open Today")))
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(8.0)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(body),
+        )
+        .child(foot(
+            format!("{} {open}", found.open),
+            Some(("Open Today", crate::Page::Today)),
+        ))
 }
 
 fn keycap(words: &str) -> El {
@@ -864,20 +899,8 @@ fn focus_tab(s: &App) -> El {
         .count();
     body.child(el().grow(1.0)).child(foot(
         format!("{sessions} {}", t("sessions done")),
-        Some("Stats"),
+        Some(("Stats", crate::Page::Focus)),
     ))
-}
-
-fn media_tab() -> El {
-    col().w_full().grow(1.0).center().child(
-        text(t(
-            "Nothing is playing. Play a song in a Windows music app and its controls show up here.",
-        ))
-        .font(face(10.5, 450.0))
-        .color(ink(0.5))
-        .wrap()
-        .align(rune::Align::Center),
-    )
 }
 
 fn agenda_tab(s: &App, accent: Color) -> El {
@@ -994,7 +1017,7 @@ fn agenda_tab(s: &App, accent: Color) -> El {
     }
     body.child(foot(
         format!("{} · {}", t("Next 7 days"), t("tap a day to filter")),
-        Some("Open Calendar"),
+        Some(("Open Calendar", crate::Page::Calendar)),
     ))
 }
 
@@ -1034,19 +1057,40 @@ fn search_tab(s: &App, k: &Kit) -> El {
         .tasks
         .iter()
         .filter(|task| !needle.is_empty() && matches!(filter, 0 | 1) && has(&task.title))
-        .map(|task| (&ui::TASKS, task.title.clone(), t("Task").to_owned()));
+        .map(|task| {
+            (
+                &ui::TASKS,
+                task.title.clone(),
+                t("Task").to_owned(),
+                crate::NotchJump::Task(task.id),
+            )
+        });
     let notes = s
         .store
         .notes
         .iter()
         .filter(|note| matches!(filter, 0 | 2) && (has(&note.title) || has(&note.body)))
-        .map(|note| (&ui::NOTES, note.title.clone(), note.folder.clone()));
+        .map(|note| {
+            (
+                &ui::NOTES,
+                note.title.clone(),
+                note.folder.clone(),
+                crate::NotchJump::Note(note.id),
+            )
+        });
     let files = s
         .store
         .files
         .iter()
         .filter(|file| !needle.is_empty() && matches!(filter, 0 | 3) && has(&file.name))
-        .map(|file| (&ui::FILES, file.name.clone(), t("File").to_owned()));
+        .map(|file| {
+            (
+                &ui::FILES,
+                file.name.clone(),
+                t("File").to_owned(),
+                crate::NotchJump::File(file.id),
+            )
+        });
     let hits: Vec<_> = tasks.chain(notes).chain(files).take(4).collect();
     if needle.is_empty() {
         body = body
@@ -1057,9 +1101,10 @@ fn search_tab(s: &App, k: &Kit) -> El {
     } else if hits.is_empty() {
         return body.child(empty("Nothing found.", "Try another word."));
     }
-    for (index, (glyph, title, place)) in hits.into_iter().enumerate() {
+    for (index, (glyph, title, place, jump)) in hits.into_iter().enumerate() {
         body = body.child(
             row()
+                .key(format!("notch-hit-{index}"))
                 .fill(ink(if index == 0 { 0.05 } else { 0.0 }))
                 .border(1.0, ink(if index == 0 { 0.14 } else { 0.0 }))
                 .w_full()
@@ -1069,9 +1114,14 @@ fn search_tab(s: &App, k: &Kit) -> El {
                 .center_y()
                 .radius(10.0)
                 .hover_fill(ink(0.09))
+                .role("button")
+                .label(title.clone())
+                .focusable(true)
+                .press_on_return()
                 .child(icon(glyph, 14.0).color(ink(0.6)))
                 .child(title_of(&title))
-                .child(hint(place)),
+                .child(hint(place))
+                .on_press_tx(move |_: &mut App, tx| crate::open_in_main(jump, tx)),
         );
     }
     body
@@ -1166,7 +1216,7 @@ fn reminders_tab(s: &App, k: &Kit) -> El {
     body
 }
 
-fn stat(glyph: &'static Icon, name: &'static str, value: String, note: String) -> El {
+pub(super) fn stat(glyph: &'static Icon, name: &'static str, value: String, note: String) -> El {
     col()
         .grow(1.0)
         .w(0.0)
@@ -1186,7 +1236,7 @@ fn stat(glyph: &'static Icon, name: &'static str, value: String, note: String) -
         .child(hint(note))
 }
 
-fn action(glyph: &'static Icon, name: &'static str) -> El {
+pub(super) fn action(glyph: &'static Icon, name: &'static str) -> El {
     row()
         .h(28.0)
         .px(10.0)
@@ -1199,66 +1249,8 @@ fn action(glyph: &'static Icon, name: &'static str) -> El {
         .child(text(t(name)).font(face(11.5, 650.0)).color(ink(1.0)))
         .role("button")
         .label(t(name))
-        .on_press_tx(|_: &mut App, tx| tx.focus_window("main"))
+        .on_press_tx(|_: &mut App, tx| crate::show_main(tx))
         .key(name)
-}
-
-fn system_tab(s: &App) -> El {
-    let found = buckets(&s.store.tasks);
-    let none = || "—".to_owned();
-    col()
-        .w_full()
-        .grow(1.0)
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(stat(
-                    &ui::BATTERY,
-                    "Battery",
-                    none(),
-                    t("unavailable").into(),
-                ))
-                .child(stat(
-                    &ui::POWER,
-                    "Power",
-                    t("Battery").into(),
-                    t("active power source").into(),
-                )),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(stat(
-                    &ui::AUDIO,
-                    "Audio",
-                    t("None").into(),
-                    t("no output").into(),
-                ))
-                .child(stat(
-                    &ui::TASKS,
-                    "Open tasks",
-                    found.open.to_string(),
-                    format!("{} {}", found.overdue.len(), t("overdue")),
-                )),
-        )
-        .child(kicker(t("Quick actions")))
-        .child(
-            row()
-                .gap(6.0)
-                .child(action(&ui::WINDOW, "Open Vestra"))
-                .child(action(&ui::SETTINGS, "Notch settings")),
-        )
-        .child(el().grow(1.0))
-        .child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(OK)))
-                .child(hint(format!("Local · {}", Local::now().format("%H:%M")))),
-        )
 }
 
 fn mix(over: Color, under: Color, share: f32) -> Color {
@@ -1285,7 +1277,11 @@ fn panel(s: &App, k: &Kit) -> El {
         ),
         1 => t("save without opening Vestra").to_owned(),
         2 => format!("{} {}", t("session"), s.store.focus.len() + 1),
-        3 => t("no media").to_owned(),
+        3 => match &s.island.desk.media {
+            Some(media) if media.artist.is_empty() => "media".to_owned(),
+            Some(media) => media.artist.clone(),
+            None => t("no media").to_owned(),
+        },
         4 => Local::now().format("%A, %-d %B").to_string(),
         5 => t("local workspace").to_owned(),
         6 => format!("{} {}", reminders(s).len(), t("active")),
@@ -1316,21 +1312,18 @@ fn panel(s: &App, k: &Kit) -> El {
         )
         .child(
             tool(&ui::CHEVRON_UP, t("Close notch").to_owned())
-                .on_press_tx(|s: &mut App, tx| {
-                    s.island.open = false;
-                    fit(s, tx);
-                })
+                .on_press_tx(island::handle)
                 .key("notch-close"),
         );
     let body = match tab {
         0 => today_tab(s, k),
         1 => capture_tab(s, k, accent),
         2 => focus_tab(s),
-        3 => media_tab(),
+        3 => notch_desk::media_tab(s, accent),
         4 => agenda_tab(s, accent),
         5 => search_tab(s, k),
         6 => reminders_tab(s, k),
-        _ => system_tab(s),
+        _ => notch_desk::system_tab(s),
     };
     let mut rail = row()
         .w_full()
@@ -1384,26 +1377,40 @@ fn panel(s: &App, k: &Kit) -> El {
                 .color(ui::rgb(RED)),
         );
     }
-    col()
-        .w_full()
-        .h_full()
-        .fill(panel_fill)
-        .corners([0.0, 0.0, 26.0, 26.0])
-        .clip_corners([0.0, 0.0, 26.0, 26.0])
-        .border_sides([0.0, 1.0, 1.0, 1.0], ink(0.09))
+    let style = s.island.shell.prefs.style;
+    let shape = col().w_full().h(PANEL_SIZE.1);
+    let shape = match style {
+        Style::Bar => shape
+            .fill(panel_fill)
+            .clip_corners([0.0, 0.0, 26.0, 26.0])
+            .border_sides([0.0, 1.0, 1.0, 1.0], ink(0.09)),
+        Style::Island => shape.fill(panel_fill).clip_corners([26.0; 4]),
+        Style::Glass => shape.clip_corners([26.0; 4]),
+    };
+    surface(shape, style, 26.0)
         .child(head)
         .child(inner.child(body))
         .child(rail)
 }
 
-/// The Notch window: the pill, or the panel while the pointer is over it.
+/// The Notch window: the pill, the thin line it leaves, or the panel.
 pub fn notch(s: &App, k: &Kit) -> El {
+    let shell = &s.island.shell;
+    let (body, gap) = match shell.mode {
+        Mode::Open => (panel(s, k), shell.prefs.gap()),
+        Mode::Pill => (pill(s), shell.prefs.gap()),
+        Mode::Tucked | Mode::Dodged => (handle(), 0.0),
+    };
     el().w_full()
         .h_full()
-        .child(if s.island.open { panel(s, k) } else { pill(s) })
+        .pt(gap)
+        .child(body)
         .on_hover_change(|s: &mut App, over, tx| {
-            s.island.open = over;
-            fit(s, tx);
+            if over {
+                island::entered(s, tx);
+            } else {
+                island::left(s, tx);
+            }
         })
 }
 

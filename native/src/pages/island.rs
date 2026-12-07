@@ -1,0 +1,504 @@
+//! How the Notch window behaves over other apps, as `notch.tsx` does it: the pill that steps
+//! aside or tucks away, the panel that opens from it, and the style and size from Settings.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use rune::Tx;
+
+use crate::App;
+
+const PILL: (f32, f32) = (148.0, 36.0);
+const PANEL: (f32, f32) = (420.0, 390.0);
+const TUCKED_HEIGHT: f32 = 6.0;
+/// The strip at the top edge of the screen that opens the panel.
+const TOP_EDGE: f32 = 3.0;
+/// The gap a floating island keeps from the top edge.
+const GAP: f32 = 8.0;
+const MARGIN: f32 = 12.0;
+const TUCK_AFTER: Duration = Duration::from_millis(2500);
+const OPEN_AFTER: Duration = Duration::from_millis(350);
+const DODGE_CHECK: Duration = Duration::from_millis(150);
+const OPEN_CHECK: Duration = Duration::from_millis(400);
+/// How long a dodged pill waits when the pointer cannot be read.
+const DODGE_BLIND: Duration = Duration::from_millis(1500);
+/// Task counts stay in the pill this long, then leave it to the rest for `REST_TURN`.
+const TASK_TURN: Duration = Duration::from_secs(5);
+const REST_TURN: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Style {
+    Bar,
+    Island,
+    Glass,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Behavior {
+    Dodge,
+    Hide,
+    Always,
+}
+
+/// The Notch choices made in Settings.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Prefs {
+    pub style: Style,
+    pub behavior: Behavior,
+    pub zoom: f32,
+    pub first_tab: usize,
+    pub overdue: bool,
+    pub focus: bool,
+    pub agenda: bool,
+    pub lyrics: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            style: Style::Bar,
+            behavior: Behavior::Dodge,
+            zoom: 1.0,
+            first_tab: 0,
+            overdue: true,
+            focus: true,
+            agenda: true,
+            lyrics: true,
+        }
+    }
+}
+
+impl Prefs {
+    pub fn read(setting: impl Fn(&str) -> Option<String>) -> Self {
+        let on = |key: &str| setting(key).as_deref() != Some("false");
+        Self {
+            style: match setting("notch.style").as_deref() {
+                Some("island") => Style::Island,
+                Some("glass") => Style::Glass,
+                _ => Style::Bar,
+            },
+            behavior: match setting("notch.behavior").as_deref() {
+                Some("hide") => Behavior::Hide,
+                Some("always") => Behavior::Always,
+                _ => Behavior::Dodge,
+            },
+            zoom: setting("notch.size")
+                .and_then(|size| size.parse::<f32>().ok())
+                .filter(|size| [0.85, 1.0, 1.2, 1.4].contains(size))
+                .unwrap_or(1.0),
+            first_tab: setting("notch.default_tab")
+                .and_then(|tab| tab.parse().ok())
+                .filter(|tab| *tab < 8)
+                .unwrap_or(0),
+            overdue: on("notch.pill_overdue"),
+            focus: on("notch.pill_focus"),
+            agenda: on("notch.pill_agenda"),
+            lyrics: on("notch.pill_lyrics"),
+        }
+    }
+
+    pub fn gap(&self) -> f32 {
+        if self.style == Style::Bar { 0.0 } else { GAP }
+    }
+}
+
+/// What the pill says, most urgent first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pill {
+    Idle,
+    Overdue,
+    Focus,
+    Agenda,
+    Lyric,
+    /// The clock with the weather beside it.
+    Sky,
+}
+
+/// What there is to say in the pill.
+#[derive(Clone, Copy, Default)]
+pub struct Told {
+    pub overdue: usize,
+    pub today: usize,
+    pub timing: bool,
+    pub lyric: bool,
+    pub sky: bool,
+}
+
+impl Pill {
+    pub fn pick(prefs: &Prefs, told: Told) -> Self {
+        if prefs.overdue && told.overdue > 0 {
+            Pill::Overdue
+        } else if prefs.focus && told.timing {
+            Pill::Focus
+        } else if prefs.agenda && told.today > 0 {
+            Pill::Agenda
+        } else if prefs.lyrics && told.lyric {
+            Pill::Lyric
+        } else if told.sky {
+            Pill::Sky
+        } else {
+            Pill::Idle
+        }
+    }
+
+    /// Nothing but the clock to show, so the pill may tuck away.
+    fn idle(self) -> bool {
+        matches!(self, Pill::Idle | Pill::Sky)
+    }
+
+    /// Task counts give the pill back to the timer, the lyric or the clock in turns.
+    fn takes_turns(self) -> bool {
+        matches!(self, Pill::Overdue | Pill::Agenda)
+    }
+
+    fn width(self) -> f32 {
+        match self {
+            Pill::Idle => PILL.0,
+            Pill::Sky => 204.0,
+            Pill::Overdue | Pill::Agenda => 236.0,
+            Pill::Focus => 250.0,
+            Pill::Lyric => 280.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Pill,
+    /// Hidden as a thin line while there is nothing to show.
+    Tucked,
+    /// Out of the pointer's way, so the click reaches the app underneath.
+    Dodged,
+    Open,
+}
+
+pub enum Event {
+    /// The pointer came over the window, this far below the top of the screen when known.
+    Entered(Option<f32>),
+    Left,
+    /// The thin line was clicked.
+    Handle,
+    /// The pointer as read from the screen: over the pill's place, and over the open panel.
+    Pointer {
+        near_pill: bool,
+        on_panel: bool,
+    },
+    Blind,
+    Tick,
+}
+
+/// The window's mode and how long it has held, the one thing `step` changes.
+#[derive(Clone, Copy, Debug)]
+pub struct Shell {
+    pub mode: Mode,
+    pub prefs: Prefs,
+    hovered: bool,
+    since: Instant,
+    checked: Instant,
+    size: (f32, f32),
+    /// The task counts are giving the pill to the rest since `turned`.
+    resting: bool,
+    turned: Instant,
+}
+
+impl Default for Shell {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Pill,
+            prefs: Prefs::default(),
+            hovered: false,
+            since: Instant::now(),
+            checked: Instant::now(),
+            size: (0.0, 0.0),
+            resting: false,
+            turned: Instant::now(),
+        }
+    }
+}
+
+impl Shell {
+    pub fn open(&self) -> bool {
+        self.mode == Mode::Open
+    }
+
+    fn turn(&mut self, mode: Mode) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.since = Instant::now();
+        }
+    }
+
+    /// Moves between modes; `idle` says the pill has nothing but the clock to show.
+    pub fn step(&mut self, event: Event, idle: bool) {
+        let behavior = self.prefs.behavior;
+        match event {
+            Event::Entered(depth) => {
+                self.hovered = true;
+                self.since = Instant::now();
+                match (behavior, self.mode) {
+                    (_, Mode::Open) => {}
+                    (Behavior::Dodge, Mode::Dodged) => self.turn(Mode::Open),
+                    (Behavior::Dodge, _) => {
+                        let at_edge = depth.is_some_and(|depth| depth <= TOP_EDGE);
+                        self.turn(if at_edge { Mode::Open } else { Mode::Dodged });
+                    }
+                    (_, Mode::Tucked) => self.turn(Mode::Pill),
+                    _ => self.turn(Mode::Open),
+                }
+            }
+            Event::Left => {
+                self.hovered = false;
+                if self.mode == Mode::Open {
+                    self.turn(Mode::Pill);
+                }
+                self.since = Instant::now();
+            }
+            Event::Handle => self.turn(Mode::Pill),
+            Event::Pointer {
+                near_pill,
+                on_panel,
+            } => match self.mode {
+                Mode::Dodged if !near_pill => self.turn(Mode::Pill),
+                Mode::Open if !on_panel => {
+                    self.hovered = false;
+                    self.turn(Mode::Pill);
+                }
+                _ => {}
+            },
+            Event::Blind => {
+                if self.mode == Mode::Dodged && self.since.elapsed() >= DODGE_BLIND {
+                    self.turn(Mode::Pill);
+                }
+            }
+            Event::Tick => {}
+        }
+        if behavior != Behavior::Dodge && self.mode == Mode::Dodged {
+            self.turn(Mode::Pill);
+        }
+        let may_tuck = behavior == Behavior::Hide && idle && !self.hovered;
+        match self.mode {
+            Mode::Tucked if !may_tuck && !self.hovered => self.turn(Mode::Pill),
+            Mode::Pill if may_tuck && self.since.elapsed() >= TUCK_AFTER => self.turn(Mode::Tucked),
+            // A pointer that stays on the pill after it came back opens the panel.
+            Mode::Pill
+                if behavior == Behavior::Hide
+                    && self.hovered
+                    && self.since.elapsed() >= OPEN_AFTER =>
+            {
+                self.turn(Mode::Open);
+            }
+            _ => {}
+        }
+    }
+
+    /// The window's size in screen points for this mode.
+    pub fn window(&self, pill: Pill) -> (f32, f32) {
+        let (zoom, gap) = (self.prefs.zoom, self.prefs.gap());
+        match self.mode {
+            Mode::Open => (PANEL.0 * zoom, (PANEL.1 + gap) * zoom),
+            Mode::Dodged => (PILL.0 * zoom, TOP_EDGE),
+            Mode::Tucked => (PILL.0 * zoom, TUCKED_HEIGHT),
+            Mode::Pill => (pill.width() * zoom, (PILL.1 + gap) * zoom),
+        }
+    }
+
+    /// When the window next needs a look without any input.
+    fn wake(&self, idle: bool) -> Option<Duration> {
+        match self.mode {
+            Mode::Dodged => Some(DODGE_CHECK),
+            Mode::Open => Some(OPEN_CHECK),
+            Mode::Pill if self.prefs.behavior == Behavior::Hide && (idle || self.hovered) => {
+                Some(Duration::from_millis(120))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Where the Notch hangs: the screen's top centre in device pixels, and the screen's scale.
+static ANCHOR: Mutex<Option<(i32, i32, f64)>> = Mutex::new(None);
+static PREFS_STALE: AtomicBool = AtomicBool::new(true);
+
+pub fn hang(center: i32, top: i32, scale: f64) {
+    if let Ok(mut anchor) = ANCHOR.lock() {
+        *anchor = Some((center, top, scale));
+    }
+}
+
+/// Says the Notch settings were saved, so the Notch window rereads them at once.
+pub fn prefs_saved() {
+    PREFS_STALE.store(true, Ordering::Relaxed);
+    super::focus::wake_windows();
+}
+
+#[cfg(windows)]
+fn screen_pointer() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: `point` is a valid POINT for the call to fill.
+    (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+}
+
+#[cfg(not(windows))]
+fn screen_pointer() -> Option<(i32, i32)> {
+    None
+}
+
+/// The pointer in screen points, from the screen's top centre.
+fn pointer() -> Option<(f32, f32)> {
+    let (center, top, scale) = (*ANCHOR.lock().ok()?)?;
+    let (x, y) = screen_pointer()?;
+    Some((
+        (f64::from(x - center) / scale) as f32,
+        (f64::from(y - top) / scale) as f32,
+    ))
+}
+
+fn told(s: &App) -> Told {
+    let (overdue, today) = super::notch::due_counts(s);
+    let desk = &s.island.desk;
+    Told {
+        overdue,
+        today,
+        timing: s.timer.running.is_some(),
+        lyric: desk.media.as_ref().is_some_and(|media| media.playing) && desk.lyric().is_some(),
+        sky: matches!(desk.sky, crate::desk::Sky::Known(_)),
+    }
+}
+
+fn pill_of(s: &App) -> Pill {
+    let prefs = &s.island.shell.prefs;
+    let told = told(s);
+    let live = Pill::pick(prefs, told);
+    if live.takes_turns() && s.island.shell.resting {
+        return Pill::pick(
+            prefs,
+            Told {
+                overdue: 0,
+                today: 0,
+                ..told
+            },
+        );
+    }
+    live
+}
+
+pub fn pill(s: &App) -> Pill {
+    pill_of(s)
+}
+
+fn trace(s: &App, what: &str) {
+    if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
+        eprintln!(
+            "notch {what}: {:?} {:?}",
+            s.island.shell.mode,
+            s.island.shell.window(pill_of(s))
+        );
+    }
+}
+
+fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
+    let pill = pill_of(s);
+    let before = s.island.shell.mode;
+    s.island.shell.step(event, pill.idle());
+    if before != s.island.shell.mode {
+        if s.island.shell.open() {
+            s.island.tab = s.island.shell.prefs.first_tab;
+        }
+        trace(s, what);
+    }
+    fit(s, tx);
+}
+
+pub fn entered(s: &mut App, tx: &mut Tx) {
+    let depth = pointer().map(|(_, y)| y);
+    apply(s, Event::Entered(depth), tx, "entered");
+}
+
+pub fn left(s: &mut App, tx: &mut Tx) {
+    apply(s, Event::Left, tx, "left");
+}
+
+pub fn handle(s: &mut App, tx: &mut Tx) {
+    apply(s, Event::Handle, tx, "handle");
+}
+
+/// Resizes the window when its mode, the pill's width or the size setting changed.
+pub fn fit(s: &mut App, tx: &mut Tx) {
+    let size = s.island.shell.window(pill_of(s));
+    if size != s.island.shell.size {
+        s.island.shell.size = size;
+        tx.resize_window_instant(size);
+    }
+}
+
+/// The Notch's turn in `poll`: rereads saved settings, follows the pointer; true on a change.
+pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
+    let before = (s.island.shell.mode, s.island.shell.prefs);
+    if PREFS_STALE.swap(false, Ordering::Relaxed) {
+        s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
+    }
+    let mut changed = false;
+    crate::desk::start(super::focus::wake_windows);
+    crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
+    let desk = crate::desk::read();
+    if desk != s.island.desk {
+        s.island.desk = desk;
+        changed = true;
+    }
+    let live = Pill::pick(&s.island.shell.prefs, told(s));
+    if live.takes_turns() {
+        let turn = if s.island.shell.resting {
+            REST_TURN
+        } else {
+            TASK_TURN
+        };
+        let held = s.island.shell.turned.elapsed();
+        if held >= turn {
+            s.island.shell.resting = !s.island.shell.resting;
+            s.island.shell.turned = Instant::now();
+            changed = true;
+            tx.wake_after(TASK_TURN);
+        } else {
+            tx.wake_after(turn - held);
+        }
+    } else if s.island.shell.resting {
+        s.island.shell.resting = false;
+        changed = true;
+    }
+    let shell = s.island.shell;
+    let due = match shell.mode {
+        Mode::Dodged => shell.checked.elapsed() >= DODGE_CHECK,
+        Mode::Open => shell.checked.elapsed() >= OPEN_CHECK,
+        _ => false,
+    };
+    let event = if !due {
+        Event::Tick
+    } else {
+        s.island.shell.checked = Instant::now();
+        match pointer() {
+            Some((x, y)) => {
+                let zoom = shell.prefs.zoom;
+                let pill = pill_of(s).width() * zoom / 2.0 + MARGIN;
+                let panel = shell.window(Pill::Idle);
+                Event::Pointer {
+                    near_pill: x.abs() <= pill && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
+                    on_panel: x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
+                }
+            }
+            None => Event::Blind,
+        }
+    };
+    apply(s, event, tx, "tick");
+    let pill = pill_of(s);
+    if let Some(wait) = s.island.shell.wake(pill.idle()) {
+        tx.wake_after(wait);
+    }
+    changed || before != (s.island.shell.mode, s.island.shell.prefs)
+}
+
+#[cfg(test)]
+#[path = "island_tests.rs"]
+mod tests;

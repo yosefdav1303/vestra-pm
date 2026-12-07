@@ -163,7 +163,7 @@ fn entries(s: &App) -> Vec<Entry> {
     });
     for (page, name, glyph, _) in PAGES
         .iter()
-        .filter(|entry| !matches!(entry.0, Page::Search | Page::Scrum))
+        .filter(|entry| !matches!(entry.0, Page::Search | Page::Scrum | Page::Timeline))
     {
         let label = t(name);
         if !lower.is_empty() && !has(label) {
@@ -195,25 +195,7 @@ fn run(s: &mut App, action: Run) {
             super::flush_note(s);
             s.page = page;
         }
-        Run::CreateTask => {
-            if needle.is_empty() {
-                s.page = Page::Tasks;
-                return;
-            }
-            let made = s.store.write(|connection| {
-                vestra_core::create_task(
-                    connection,
-                    needle,
-                    String::new(),
-                    "medium".into(),
-                    None,
-                    None,
-                )
-            });
-            if let Some(task) = made {
-                s.edit_task(task.id);
-            }
-        }
+        Run::CreateTask => super::open_sheet(s, super::SheetTab::Task, &needle),
         Run::NewPage => super::new_note(s, "Untitled", "Inbox", "", ""),
         Run::Ask => {
             s.chat.prompt = rune::TextEdit::new(&needle);

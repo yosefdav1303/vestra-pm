@@ -59,7 +59,13 @@ pub fn open_note(s: &mut App, id: i64) {
     s.note_title = TextEdit::new(note.title.clone());
     s.note_body = TextEdit::new(note.body.clone());
     s.note = Some(id);
-    (s.nv.block, s.nv.titling) = (None, false);
+    (s.nv.block, s.nv.cell, s.nv.titling) = (None, None, false);
+    s.nv.font = super::notes_page::Font::saved(s);
+    s.nv.tools.history = None;
+    s.nv.tools.tagging = false;
+    s.nv.tools.rows.clear();
+    s.nv.tools.pictures.clear();
+    super::notes_images::load(s);
 }
 
 pub(super) fn close_note(s: &mut App) {

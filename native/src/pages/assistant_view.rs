@@ -5,7 +5,8 @@ use rune_kit::{Kit, Markdown, SelectOption, TextArea, TextInput};
 use vestra_core::DESIGN_PRESETS;
 
 use super::PRESET_SETTING;
-use super::assistant::{ask, has_key, save_chats};
+use super::assistant::{ask, save_chats};
+use super::assistant_more::{answer_tools, archived, chat_row};
 use super::parts::{Look, btn, face, square_chip};
 use crate::i18n::t;
 use crate::{App, Page, select, ui};
@@ -42,6 +43,7 @@ fn new_chat(s: &mut App) {
         return;
     }
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
+    s.chat.acts.clear();
 }
 
 fn add_folder(s: &mut App, _: &mut Tx) {
@@ -52,62 +54,6 @@ fn add_folder(s: &mut App, _: &mut Tx) {
     s.chat.folders.push(name);
     s.chat.folder = TextEdit::new("");
     save_chats(s);
-}
-
-fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
-    let on = s.chat.current == Some(id);
-    let mut item = row()
-        .key(format!("chat-{id}"))
-        .w_full()
-        .h(27.0)
-        .px(8.0)
-        .gap(8.0)
-        .center_y()
-        .radius(7.0)
-        .hover_fill(k.c.hover)
-        .role("button")
-        .label(title.to_owned())
-        .focusable(true)
-        .child(
-            text(title.to_owned())
-                .font(face(12.5, 550.0))
-                .color(if on { k.c.text_base } else { k.c.text_muted })
-                .truncate()
-                .grow(1.0)
-                .w(0.0),
-        )
-        .on_press(move |s: &mut App| {
-            if s.chat.busy() {
-                return;
-            }
-            if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
-                s.chat.thread = chat.turns.clone();
-                s.chat.current = Some(id);
-                s.chat.error = None;
-            }
-        });
-    if on {
-        item = item.fill(k.c.layer_02).child(
-            tool(&ui::ARCHIVE, t("Archive chat"), k)
-                .size(20.0, 20.0)
-                .key(format!("chat-archive-{id}"))
-                .on_press(move |s: &mut App| {
-                    if s.chat.busy() {
-                        return;
-                    }
-                    if let Some(at) = s.chat.chats.iter().position(|chat| chat.id == id) {
-                        let chat = s.chat.chats.remove(at);
-                        s.chat.archived.insert(
-                            0,
-                            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns }),
-                        );
-                    }
-                    new_chat(s);
-                    save_chats(s);
-                }),
-        );
-    }
-    item
 }
 
 fn nav(s: &App, k: &Kit) -> El {
@@ -161,7 +107,7 @@ fn nav(s: &App, k: &Kit) -> El {
                         .on_press_tx(add_folder),
                 ),
         );
-    if s.chat.chats.is_empty() && s.chat.folders.is_empty() {
+    if s.chat.chats.is_empty() && s.chat.folders.is_empty() && s.chat.archived.is_empty() {
         return list.child(
             el().px(8.0).child(
                 text(t("Your chat history shows up here."))
@@ -222,7 +168,7 @@ fn nav(s: &App, k: &Kit) -> El {
     for chat in loose {
         list = list.child(chat_row(s, chat.id, &chat.title, k));
     }
-    list
+    list.children(archived(s, k))
 }
 
 fn bot_icon(k: &Kit) -> El {
@@ -321,23 +267,8 @@ fn thread(s: &App, k: &Kit) -> El {
                         .w(0.0)
                         .gap(8.0)
                         .child(Markdown::new(words.clone()).build(k))
-                        .child(
-                            row().gap(6.0).child(
-                                btn(Some(&ui::NOTES), t("Save as page"), Look::Outline, true, k)
-                                    .key(format!("chat-save-{index}"))
-                                    .on_press(move |s: &mut App| {
-                                        let title: String = said
-                                            .lines()
-                                            .next()
-                                            .unwrap_or("")
-                                            .trim_start_matches(['#', ' ', '*'])
-                                            .chars()
-                                            .take(60)
-                                            .collect();
-                                        super::new_note(s, &title, "Inbox", "", &said);
-                                    }),
-                            ),
-                        ),
+                        .children(super::assistant_act::card(s, index, k))
+                        .child(answer_tools(index, &said, k)),
                 ),
         );
     }
@@ -348,6 +279,13 @@ fn thread(s: &App, k: &Kit) -> El {
                     .font(face(13.5, 400.0).lh(22.0))
                     .color(c.text_muted),
             ),
+        );
+    }
+    if let Some(said) = &s.chat.said {
+        list = list.child(
+            text(said.clone())
+                .font(face(12.0, 400.0))
+                .color(c.text_faint),
         );
     }
     if let Some(error) = &s.chat.error {
@@ -368,13 +306,9 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .iter()
         .map(|preset| SelectOption::new(preset.id, preset.name))
         .collect();
-    let keyed = has_key(s);
-    let provider = super::assistant::PROVIDERS
-        .iter()
-        .find(|(id, _, _)| *id == s.chat.provider)
-        .map_or("", |(_, name, _)| *name);
     let tools = row()
         .w_full()
+        .flex_wrap()
         .gap(8.0)
         .center_y()
         .child(
@@ -397,13 +331,36 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             })
             .build(k, layer),
         )
+        .child(
+            select(
+                s,
+                "chat-reasoning",
+                vec![
+                    SelectOption::new("off", t("Reasoning off")),
+                    SelectOption::new("low", t("Reasoning low")),
+                    SelectOption::new("medium", t("Reasoning medium")),
+                    SelectOption::new("high", t("Reasoning high")),
+                ],
+                Some(&s.chat.reasoning),
+                |s, value| {
+                    s.chat.reasoning = value.to_owned();
+                    s.store.write(|connection| {
+                        vestra_core::write_setting(connection, super::assistant::REASONING, value)
+                    });
+                },
+            )
+            .build(k, layer),
+        )
+        .child(super::assistant_attach::button(k))
         .child(spacer())
         .child(
-            text(if keyed {
-                provider.to_owned()
-            } else {
-                t("Local mode").to_owned()
-            })
+            text(
+                s.set
+                    .ai
+                    .using
+                    .clone()
+                    .unwrap_or_else(|| t("Local mode").to_owned()),
+            )
             .font(face(11.5, 400.0))
             .color(c.text_faint),
         )
@@ -443,6 +400,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             [(0.0, ui::rgb("#171d2a")), (1.0, ui::rgb("#10141d"))],
         )
         .border(1.0, ui::rgb("#3d4b68"))
+        .children(super::assistant_attach::chips(s, k))
         .child(
             TextArea::new(&s.chat.prompt)
                 .plain()
@@ -470,7 +428,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(card)
         .child(
             col().w_full().pt(8.0).items_center().child(
-                text(if keyed {
+                text(if s.set.ai.using.is_some() {
                     t("Answers cite the local notes and tasks they used.")
                 } else {
                     t("Without a provider, answers come from local search.")
@@ -514,7 +472,7 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .min_h(0.0)
                 .px(20.0)
                 .items_center()
-                .scroll(rune::ScrollSpec::default())
+                .scroll(rune::ScrollSpec::stick_bottom())
                 .child(thread(s, k)),
         )
     };
@@ -523,5 +481,9 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if !s.chat.wide {
         page = page.child(nav(s, k));
     }
-    page.child(main)
+    let page = page.child(main);
+    if s.chat.wide || s.chat.thread.is_empty() {
+        return page;
+    }
+    page.child(super::assistant_side::side(s, k, layer))
 }

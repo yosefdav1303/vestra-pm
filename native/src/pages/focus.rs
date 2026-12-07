@@ -35,6 +35,76 @@ pub struct Timer {
     pub shown: i64,
     pub focus_text: rune::TextEdit,
     pub rest_text: rune::TextEdit,
+    /// The phase this window last shared with the other one, and its turn in the shared order.
+    shared: Option<(u64, Phase)>,
+}
+
+/// What the main window and the Notch must agree on: one timer, shown in both.
+#[derive(Clone, Copy, PartialEq)]
+struct Phase {
+    minutes: i64,
+    rest: i64,
+    on_break: bool,
+    rounds: u32,
+    task: Option<i64>,
+    running: Option<(Instant, i64)>,
+    from: i64,
+    paused: Option<i64>,
+    began: Option<i64>,
+}
+
+static SHARED: std::sync::Mutex<Option<(u64, Phase)>> = std::sync::Mutex::new(None);
+static WAKERS: std::sync::Mutex<Vec<rune::Waker>> = std::sync::Mutex::new(Vec::new());
+
+/// Lets a change to the timer in one window wake the other.
+pub fn share_wakes(_: &mut App, waker: rune::Waker) {
+    if let Ok(mut wakers) = WAKERS.lock() {
+        wakers.push(waker);
+    }
+}
+
+pub(super) fn wake_windows() {
+    if let Ok(wakers) = WAKERS.lock() {
+        wakers.iter().for_each(|wake| wake());
+    }
+}
+
+/// Publishes this window's timer when it changed here, or takes the other window's newer one;
+/// true when what this window shows changed.
+pub fn sync_timer(s: &mut App) -> bool {
+    let Ok(mut shared) = SHARED.lock() else {
+        return false;
+    };
+    let mine = s.timer.phase();
+    let seen = s.timer.shared.map_or(0, |(turn, _)| turn);
+    if s.timer.shared.is_some_and(|(_, last)| last != mine) {
+        let turn = shared.map_or(0, |(turn, _)| turn).max(seen) + 1;
+        *shared = Some((turn, mine));
+        s.timer.shared = Some((turn, mine));
+        drop(shared);
+        wake_windows();
+        return false;
+    }
+    match *shared {
+        Some((turn, theirs)) if turn > seen => {
+            s.timer.shared = Some((turn, theirs));
+            if theirs == mine {
+                return false;
+            }
+            drop(shared);
+            s.timer.take(theirs);
+            if theirs.rounds != mine.rounds {
+                s.store.reload();
+            }
+            true
+        }
+        _ => {
+            if s.timer.shared.is_none() {
+                s.timer.shared = Some((seen, mine));
+            }
+            false
+        }
+    }
 }
 
 impl Default for Timer {
@@ -52,11 +122,38 @@ impl Default for Timer {
             shown: 25 * 60,
             focus_text: rune::TextEdit::new("25"),
             rest_text: rune::TextEdit::new("5"),
+            shared: None,
         }
     }
 }
 
 impl Timer {
+    fn phase(&self) -> Phase {
+        Phase {
+            minutes: self.minutes,
+            rest: self.rest,
+            on_break: self.on_break,
+            rounds: self.rounds,
+            task: self.task,
+            running: self.running,
+            from: self.from,
+            paused: self.paused,
+            began: self.began,
+        }
+    }
+
+    fn take(&mut self, phase: Phase) {
+        if (self.minutes, self.rest) != (phase.minutes, phase.rest) {
+            self.focus_text = rune::TextEdit::new(phase.minutes.to_string());
+            self.rest_text = rune::TextEdit::new(phase.rest.to_string());
+        }
+        (self.minutes, self.rest) = (phase.minutes, phase.rest);
+        (self.on_break, self.rounds, self.task) = (phase.on_break, phase.rounds, phase.task);
+        (self.running, self.from) = (phase.running, phase.from);
+        (self.paused, self.began) = (phase.paused, phase.began);
+        self.shown = self.left();
+    }
+
     pub fn total(&self) -> i64 {
         60 * if self.on_break {
             self.rest
@@ -156,19 +253,23 @@ fn turn(s: &mut App, seconds: i64, keep_running: bool) {
 
 /// Counts the running timer down; true when what is shown changed.
 pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
+    let taken = sync_timer(s);
     if s.timer.running.is_none() {
-        return false;
+        return taken;
     }
     let left = s.timer.left();
     if left == 0 {
+        // The window that sees the end first logs the session; the other takes its result.
         let whole = s.timer.total();
         turn(s, whole, false);
+        sync_timer(s);
+        s.store.reload();
         return true;
     }
     tx.wake_after(std::time::Duration::from_millis(250));
     let changed = left != s.timer.shown;
     s.timer.shown = left;
-    changed
+    changed || taken
 }
 
 fn face(size: f32, weight: f32) -> TextStyle {

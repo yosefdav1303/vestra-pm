@@ -4,7 +4,7 @@ use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, TextInput};
 
-use super::parts::{Look, btn, face};
+use super::parts::face;
 use crate::App;
 use crate::i18n::{self, t};
 use crate::ui;
@@ -23,6 +23,15 @@ pub struct SettingsView {
     pub loaded: bool,
     pub advanced: bool,
     pub said: Option<String>,
+    /// The newest release, as last heard.
+    pub update: crate::update::State,
+    /// The startup entry is there; read when Settings opens.
+    pub autostart: bool,
+    /// The updates setting asked for a check when the app started, and it was made.
+    pub auto_checked: bool,
+    pub safety: super::settings_backup::Safety,
+    pub ai: super::settings_ai::Form,
+    pub pack: super::skills::Pack,
 }
 
 const NAV: [(&str, &[(&str, &Icon)]); 3] = [
@@ -86,11 +95,11 @@ pub fn section_name(s: &App) -> &'static str {
         .map_or("", |(name, _)| t(name))
 }
 
-fn saved(s: &App, key: &str, fallback: &str) -> String {
+pub(super) fn saved(s: &App, key: &str, fallback: &str) -> String {
     s.store.setting(key).unwrap_or_else(|| fallback.to_owned())
 }
 
-fn on(s: &App, key: &str, fallback: bool) -> bool {
+pub(super) fn on(s: &App, key: &str, fallback: bool) -> bool {
     match s.store.setting(key).as_deref() {
         Some("true") => true,
         Some("false") => false,
@@ -98,14 +107,17 @@ fn on(s: &App, key: &str, fallback: bool) -> bool {
     }
 }
 
-fn save(s: &mut App, key: &'static str, value: &str) {
+pub(super) fn save(s: &mut App, key: &'static str, value: &str) {
     let value = value.to_owned();
     s.store
         .write(move |connection| vestra_core::write_setting(connection, key, &value));
+    if key.starts_with("notch.") {
+        super::island::prefs_saved();
+    }
 }
 
 /// The React `.set-row`: a title with a note, then the control.
-fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El {
+pub(super) fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El {
     let mut words = col().grow(1.0).w(0.0).child(
         text(title.to_owned())
             .font(face(12.5, 600.0).lh(18.0))
@@ -133,7 +145,7 @@ fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El {
     item
 }
 
-fn head(title: &str, about: &str, k: &Kit) -> El {
+pub(super) fn head(title: &str, about: &str, k: &Kit) -> El {
     col()
         .w_full()
         .child(
@@ -142,16 +154,18 @@ fn head(title: &str, about: &str, k: &Kit) -> El {
                 .color(k.c.text_base),
         )
         .child(
-            el().pt(4.0).pb(14.0).child(
-                text(about.to_owned())
-                    .font(face(12.5, 400.0).lh(18.0))
-                    .color(k.c.text_muted)
-                    .wrap(),
+            row().w_full().pt(4.0).pb(14.0).child(
+                col().grow(1.0).w(0.0).child(
+                    text(about.to_owned())
+                        .font(face(12.5, 400.0).lh(18.0))
+                        .color(k.c.text_muted)
+                        .wrap(),
+                ),
             ),
         )
 }
 
-fn chip(words: &str, picked: bool, k: &Kit) -> El {
+pub(super) fn chip(words: &str, picked: bool, k: &Kit) -> El {
     let mut item = el()
         .h(19.0)
         .px(7.0)
@@ -186,13 +200,12 @@ fn tint(words: String, ink: Color) -> El {
         .child(text(words).font(face(10.5, 650.0)).color(ink))
 }
 
-fn muted(words: String, k: &Kit) -> El {
+pub(super) fn muted(words: String, k: &Kit) -> El {
     text(words).font(face(12.5, 400.0)).color(k.c.text_muted)
 }
 
-/// The React `.sw` switch.
-fn switch(s: &App, key: &'static str, fallback: bool, label: &str, k: &Kit) -> El {
-    let lit = on(s, key, fallback);
+/// The React `.sw` switch, drawn `lit` or not.
+pub(super) fn toggle(lit: bool, label: &str, k: &Kit) -> El {
     row()
         .size(30.0, 17.0)
         .radius(9.0)
@@ -205,6 +218,11 @@ fn switch(s: &App, key: &'static str, fallback: bool, label: &str, k: &Kit) -> E
         .press_on_return()
         .child(el().w(if lit { 13.0 } else { 0.0 }))
         .child(el().size(13.0, 13.0).radius(7.0).fill(Color::WHITE))
+}
+
+fn switch(s: &App, key: &'static str, fallback: bool, label: &str, k: &Kit) -> El {
+    let lit = on(s, key, fallback);
+    toggle(lit, label, k)
         .key(format!("set-switch-{key}"))
         .on_press(move |s: &mut App| save(s, key, if lit { "false" } else { "true" }))
 }
@@ -400,9 +418,10 @@ fn notch(s: &App, k: &Kit) -> El {
         .w_full()
         .child(head(
             "Notch",
-            t("What the pill at the top of the screen shows."),
+            t("Control what the notch at the top center of the screen shows and does. Applies immediately."),
             k,
         ))
+        .children(super::settings_system::startup(s, k))
         .child(line(
             t("Overdue tasks in the pill"),
             t("Highest priority when collapsed"),
@@ -540,7 +559,7 @@ fn shortcuts(k: &Kit) -> El {
     page
 }
 
-fn root(s: &App) -> String {
+pub(super) fn root(s: &App) -> String {
     s.store
         .root
         .as_ref()
@@ -548,7 +567,7 @@ fn root(s: &App) -> String {
         .unwrap_or_else(|| "—".to_owned())
 }
 
-fn open_folder(s: &mut App, inside: &str) {
+pub(super) fn open_folder(s: &mut App, inside: &str) {
     if let Some(root) = s.store.root.clone() {
         let target = if inside.is_empty() {
             root
@@ -561,337 +580,11 @@ fn open_folder(s: &mut App, inside: &str) {
     }
 }
 
-fn schema(s: &App) -> String {
-    s.store
-        .setting("schema_version")
-        .map_or_else(|| "—".to_owned(), |version| format!("v{version}"))
-}
-
-fn workspace(s: &App, k: &Kit) -> El {
-    let database = s.store.root.as_ref().map_or_else(
-        || "—".to_owned(),
-        |root| vestra_core::display_path(&vestra_core::database_path(root)),
-    );
-    let folders = ["Notes", "Projects", "Files", "Exports"]
-        .iter()
-        .fold(row().gap(6.0).pt(14.0), |line, name| {
-            line.child(chip(name, false, k))
-        });
-    col()
-        .w_full()
-        .child(head(
-            "Workspace",
-            t("All data is stored locally in this folder."),
-            k,
-        ))
-        .child(line("Root", "", Some(muted(root(s), k)), k))
-        .child(line("Database", "", Some(muted(database, k)), k))
-        .child(line(
-            t("SQLite schema"),
-            "",
-            Some(chip(&schema(s), false, k)),
-            k,
-        ))
-        .child(
-            row()
-                .gap(8.0)
-                .pt(14.0)
-                .child(
-                    btn(None, t("Open folder"), Look::Outline, false, k)
-                        .key("set-open-root")
-                        .on_press(|s: &mut App| open_folder(s, "")),
-                )
-                .child(
-                    btn(None, t("Open Exports"), Look::Outline, false, k)
-                        .key("set-open-exports")
-                        .on_press(|s: &mut App| open_folder(s, "Exports")),
-                ),
-        )
-        .child(folders)
-}
-
-/// Writes a consistent copy of the database into `Exports/`.
-fn back_up(s: &mut App) {
-    let Some(root) = s.store.root.clone() else {
-        return;
-    };
-    let name = format!("vestra-backup-{}.db", Local::now().format("%Y%m%d-%H%M%S"));
-    let target = root.join("Exports").join(&name);
-    let path = target.display().to_string();
-    let done = s.store.write(move |connection| {
-        connection
-            .execute("VACUUM INTO ?1", [&path])
-            .map_err(|error| error.to_string())
-    });
-    if done.is_some() {
-        save(
-            s,
-            "native.last_backup",
-            &Local::now().timestamp().to_string(),
-        );
-        s.set.said = Some(format!("{} {name}", t("Backup saved in Exports:")));
+pub(super) fn schema(s: &App) -> String {
+    if s.store.root.is_none() {
+        return "—".to_owned();
     }
-}
-
-fn stat(label: &str, value: String, note: String, k: &Kit) -> El {
-    ui::card(k)
-        .grow(1.0)
-        .w(0.0)
-        .px(16.0)
-        .py(14.0)
-        .gap(6.0)
-        .child(ui::eyebrow(label, k))
-        .child(
-            text(value)
-                .font(ui::display(18.0, 800.0))
-                .color(k.c.text_base),
-        )
-        .child(text(note).font(face(11.5, 400.0)).color(k.c.text_faint))
-}
-
-fn backup(s: &App, k: &Kit) -> El {
-    let last = s
-        .store
-        .setting("native.last_backup")
-        .and_then(|at| at.parse::<i64>().ok());
-    let mut page = col()
-        .w_full()
-        .gap(12.0)
-        .child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .w(0.0)
-                        .gap(4.0)
-                        .child(
-                            text(t("Data safety center"))
-                                .font(ui::display(22.0, 800.0).lh(26.0))
-                                .color(k.c.text_base),
-                        )
-                        .child(
-                            text(t("Back up, export, and restore this workspace."))
-                                .font(face(12.5, 400.0))
-                                .color(k.c.text_muted),
-                        ),
-                )
-                .child(
-                    btn(None, t("Back up & export"), Look::Primary, true, k)
-                        .key("set-backup-now")
-                        .on_press(back_up),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .child(stat(
-                    t("Last backup"),
-                    last.map_or_else(|| t("not yet").to_owned(), super::parts::ago),
-                    if s.store.error.is_none() {
-                        t("Healthy").to_owned()
-                    } else {
-                        t("Check needed").to_owned()
-                    },
-                    k,
-                ))
-                .child(stat(
-                    t("Restore points kept"),
-                    format!("30 {}", t("days")),
-                    t("Copies are written to Exports").to_owned(),
-                    k,
-                ))
-                .child(
-                    ui::card(k)
-                        .grow(1.0)
-                        .w(0.0)
-                        .px(16.0)
-                        .py(14.0)
-                        .gap(8.0)
-                        .child(ui::eyebrow(t("Portable export coverage"), k))
-                        .child(["Notes", "Tasks", "Files"].iter().fold(
-                            row().gap(4.0),
-                            |line, name| {
-                                line.child(
-                                    el().h(19.0)
-                                        .px(7.0)
-                                        .center()
-                                        .radius(5.0)
-                                        .fill(ui::rgb(OK).alpha(0.14))
-                                        .child(
-                                            text((*name).to_owned())
-                                                .font(face(10.5, 650.0))
-                                                .color(ui::rgb(OK)),
-                                        ),
-                                )
-                            },
-                        )),
-                ),
-        );
-    if let Some(said) = &s.set.said {
-        page = page.child(
-            text(said.clone())
-                .font(face(12.0, 500.0))
-                .color(ui::rgb(OK))
-                .wrap(),
-        );
-    }
-    let mut advanced = ui::card(k).w_full().px(16.0).py(14.0).gap(10.0).child(
-        row()
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            .role("button")
-            .label(t("Advanced restore, import, and recovery").to_owned())
-            .focusable(true)
-            .press_on_return()
-            .child(
-                icon(
-                    if s.set.advanced {
-                        &ui::CHEVRON_DOWN
-                    } else {
-                        &ui::CHEVRON_RIGHT
-                    },
-                    13.0,
-                )
-                .color(k.c.text_muted),
-            )
-            .child(
-                text(t("Advanced restore, import, and recovery"))
-                    .font(face(12.5, 700.0))
-                    .color(k.c.text_base),
-            )
-            .key("set-backup-advanced")
-            .on_press(|s: &mut App| s.set.advanced = !s.set.advanced),
-    );
-    if s.set.advanced {
-        advanced = advanced
-            .child(line(
-                t("SQLite backup"),
-                t("A full copy of the workspace database in Exports."),
-                Some(
-                    btn(None, t("Export"), Look::Outline, true, k)
-                        .key("set-backup-sqlite")
-                        .on_press(back_up),
-                ),
-                k,
-            ))
-            .child(line(
-                t("Open backup folder"),
-                t("Copies and exports are kept in the workspace."),
-                Some(
-                    btn(None, t("Open Exports"), Look::Outline, true, k)
-                        .key("set-backup-open")
-                        .on_press(|s: &mut App| open_folder(s, "Exports")),
-                ),
-                k,
-            ));
-    }
-    page.child(advanced)
-}
-
-fn provider(s: &App, k: &Kit) -> El {
-    let picker = super::assistant::PROVIDERS.iter().fold(
-        row().gap(5.0).center_y(),
-        |line, (id, name, _)| {
-            let id = *id;
-            line.child(
-                chip(name, s.chat.provider == id, k)
-                    .key(format!("set-provider-{id}"))
-                    .on_press(move |s: &mut App| s.chat.provider = id.to_owned()),
-            )
-        },
-    );
-    let model = super::assistant::PROVIDERS
-        .iter()
-        .find(|(id, _, _)| *id == s.chat.provider)
-        .map_or("", |(_, _, model)| *model);
-    let mut page = col()
-        .w_full()
-        .child(head(
-            t("AI provider"),
-            t("The Assistant answers through the provider you pick here."),
-            k,
-        ))
-        .child(line("Provider", "", Some(picker), k))
-        .child(line("Model", "", Some(chip(model, false, k)), k))
-        .child(line(
-            "API key",
-            t("Saved in this computer's credential store."),
-            Some(
-                field(&s.chat.key, t("Saved securely"), 260.0, k)
-                    .secure()
-                    .on_edit(|s: &mut App| &mut s.chat.key)
-                    .on_submit(super::assistant::save_key)
-                    .build(k)
-                    .key("set-provider-key"),
-            ),
-            k,
-        ))
-        .child(
-            row().pt(14.0).child(
-                btn(None, t("Save provider"), Look::Primary, false, k)
-                    .key("set-provider-save")
-                    .on_press_tx(super::assistant::save_key),
-            ),
-        );
-    if let Some(error) = &s.chat.error {
-        page = page.child(
-            el().pt(10.0).child(
-                text(error.clone())
-                    .font(face(12.0, 500.0))
-                    .color(k.c.danger.fg)
-                    .wrap(),
-            ),
-        );
-    }
-    page
-}
-
-fn updates(s: &App, k: &Kit) -> El {
-    col()
-        .w_full()
-        .child(head(
-            t("Updates"),
-            t("Vestra downloads new versions from GitHub Releases."),
-            k,
-        ))
-        .child(line(
-            t("Installed version"),
-            "",
-            Some(chip(&format!("v{}", env!("CARGO_PKG_VERSION")), false, k)),
-            k,
-        ))
-        .child(line(
-            t("Latest version"),
-            t("Opens the download page in your browser"),
-            Some(
-                btn(None, t("Open download page"), Look::Outline, false, k)
-                    .key("set-update-open")
-                    .on_press(|s: &mut App| {
-                        if let Err(error) = vestra_core::open_in_os(std::path::Path::new(
-                            "https://github.com/yosefdav1303/vestra-pm/releases/latest",
-                        )) {
-                            s.store.error = Some(error);
-                        }
-                    }),
-            ),
-            k,
-        ))
-        .child(line(
-            t("Check automatically"),
-            t("Looks for a new version when Vestra starts"),
-            Some(switch(
-                s,
-                "updates.auto",
-                true,
-                t("Check for updates automatically"),
-                k,
-            )),
-            k,
-        ))
+    format!("v{}", vestra_core::SCHEMA_VERSION)
 }
 
 fn about(k: &Kit) -> El {
@@ -1031,7 +724,11 @@ pub fn load_settings(s: &mut App) {
     if !s.set.loaded {
         s.set.name = TextEdit::new(&saved(s, NAME, ""));
         s.set.city = TextEdit::new(&saved(s, CITY, ""));
+        s.set.autostart = crate::autostart::enabled();
         s.set.loaded = true;
+    }
+    if s.set.safety.status.is_none() {
+        super::settings_backup::refresh(s);
     }
 }
 
@@ -1089,10 +786,10 @@ pub fn settings(s: &App, k: &Kit) -> El {
         0 => appearance(s, k),
         1 => notch(s, k),
         2 => shortcuts(k),
-        3 => workspace(s, k),
-        4 => backup(s, k),
-        5 => provider(s, k),
-        6 => updates(s, k),
+        3 => super::settings_system::workspace(s, k),
+        4 => super::settings_backup::backup(s, k),
+        5 => super::settings_ai::provider(s, k),
+        6 => super::settings_system::updates(s, k),
         _ => about(k),
     };
     let main = col()

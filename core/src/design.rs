@@ -177,7 +177,10 @@ pub const DESIGN_PRESETS: [DesignPreset; 6] = [
 
 /// The preset with this id, or the first one.
 pub fn design_preset(id: &str) -> &'static DesignPreset {
-    DESIGN_PRESETS.iter().find(|preset| preset.id == id).unwrap_or(&DESIGN_PRESETS[0])
+    DESIGN_PRESETS
+        .iter()
+        .find(|preset| preset.id == id)
+        .unwrap_or(&DESIGN_PRESETS[0])
 }
 
 impl DesignPreset {
@@ -213,12 +216,17 @@ pub struct UiDesign {
 }
 
 const KINDS: [&str; 22] = [
-    "frame", "browser", "phone", "sidebar", "nav", "header", "hero", "heading", "text", "button", "input", "card",
-    "image", "chart", "table", "avatar", "badge", "metric", "list", "progress", "tabs", "divider",
+    "frame", "browser", "phone", "sidebar", "nav", "header", "hero", "heading", "text", "button",
+    "input", "card", "image", "chart", "table", "avatar", "badge", "metric", "list", "progress",
+    "tabs", "divider",
 ];
 
 fn kind_of(value: &str) -> &'static str {
-    let name: String = value.to_lowercase().chars().filter(|c| !matches!(c, ' ' | '_' | '-')).collect();
+    let name: String = value
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '_' | '-'))
+        .collect();
     if let Some(kind) = KINDS.iter().find(|kind| **kind == name) {
         return kind;
     }
@@ -255,8 +263,11 @@ fn words(value: &serde_json::Value, limit: usize) -> String {
 }
 
 fn number(value: &serde_json::Value, low: f64, high: f64, fallback: f64) -> f64 {
-    let read = value.as_f64().or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()));
-    read.filter(|n| n.is_finite() && *n >= low && *n <= high).map_or(fallback, f64::round)
+    let read = value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()));
+    read.filter(|n| n.is_finite() && *n >= low && *n <= high)
+        .map_or(fallback, f64::round)
 }
 
 /// Reads the JSON screen out of a model's answer and repairs what a model
@@ -270,11 +281,22 @@ pub fn parse_ui_design(answer: &str, fallback: &str) -> Option<UiDesign> {
         .iter()
         .take(80)
         .filter_map(|item| {
-            let kind = kind_of(item["kind"].as_str().or(item["type"].as_str()).unwrap_or_default());
-            let label = Some(words(&item["label"], 180)).filter(|text| !text.is_empty()).unwrap_or_else(|| words(&item["text"], 180));
+            let kind = kind_of(
+                item["kind"]
+                    .as_str()
+                    .or(item["type"].as_str())
+                    .unwrap_or_default(),
+            );
+            let label = Some(words(&item["label"], 180))
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| words(&item["text"], 180));
             let detail = Some(words(&item["detail"], 260)).filter(|text| !text.is_empty());
             let items: Option<Vec<String>> = item["items"].as_array().map(|list| {
-                list.iter().map(|entry| words(entry, 90)).filter(|text| !text.is_empty()).take(8).collect()
+                list.iter()
+                    .map(|entry| words(entry, 90))
+                    .filter(|text| !text.is_empty())
+                    .take(8)
+                    .collect()
             });
             let rows = items.as_ref().map_or(0, Vec::len) as f64;
             let floor = match kind {
@@ -294,46 +316,78 @@ pub fn parse_ui_design(answer: &str, fallback: &str) -> Option<UiDesign> {
                 detail,
                 items,
                 variant: Some(words(&item["variant"], 40)).filter(|text| !text.is_empty()),
-                color: Some(words(&item["color"], 20)).filter(|text| !text.is_empty()).unwrap_or_else(|| "zinc".into()),
+                color: Some(words(&item["color"], 20))
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| "zinc".into()),
             })
         })
         .collect();
     if elements.iter().all(|item| is_shell(&item.kind)) {
         return None;
     }
-    let mobile = raw["viewport"].as_str().is_some_and(|name| name.to_lowercase().contains("mobile"));
-    let title = Some(words(&raw["title"], 90)).filter(|text| !text.is_empty()).unwrap_or_else(|| fallback.into());
+    let mobile = raw["viewport"]
+        .as_str()
+        .is_some_and(|name| name.to_lowercase().contains("mobile"));
+    let title = Some(words(&raw["title"], 90))
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| fallback.into());
 
     // Everything sits at or right of the origin.
-    let left = elements.iter().map(|item| item.x).fold(f64::INFINITY, f64::min);
-    let top = elements.iter().map(|item| item.y).fold(f64::INFINITY, f64::min);
+    let left = elements
+        .iter()
+        .map(|item| item.x)
+        .fold(f64::INFINITY, f64::min);
+    let top = elements
+        .iter()
+        .map(|item| item.y)
+        .fold(f64::INFINITY, f64::min);
     for item in &mut elements {
         item.x -= left.min(0.0);
         item.y -= top.min(0.0);
     }
     if !elements.iter().any(|item| is_shell(&item.kind)) {
-        let (x, y) = (elements.iter().map(|i| i.x).fold(f64::INFINITY, f64::min) - 24.0, elements.iter().map(|i| i.y).fold(f64::INFINITY, f64::min) - 24.0);
-        elements.insert(0, UiElement {
-            kind: if mobile { "phone" } else { "browser" }.into(),
-            x,
-            y,
-            w: if mobile { 390.0 } else { 1440.0 },
-            h: if mobile { 844.0 } else { 900.0 },
-            label: title.clone(),
-            detail: None,
-            items: None,
-            variant: None,
-            color: "zinc".into(),
-        });
+        let (x, y) = (
+            elements.iter().map(|i| i.x).fold(f64::INFINITY, f64::min) - 24.0,
+            elements.iter().map(|i| i.y).fold(f64::INFINITY, f64::min) - 24.0,
+        );
+        elements.insert(
+            0,
+            UiElement {
+                kind: if mobile { "phone" } else { "browser" }.into(),
+                x,
+                y,
+                w: if mobile { 390.0 } else { 1440.0 },
+                h: if mobile { 844.0 } else { 900.0 },
+                label: title.clone(),
+                detail: None,
+                items: None,
+                variant: None,
+                color: "zinc".into(),
+            },
+        );
     }
     // The first artboard holds everything drawn after it.
     let at = elements.iter().position(|item| is_shell(&item.kind))?;
-    let right = elements.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, item)| item.x + item.w).fold(0.0, f64::max);
-    let bottom = elements.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, item)| item.y + item.h).fold(0.0, f64::max);
+    let right = elements
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != at)
+        .map(|(_, item)| item.x + item.w)
+        .fold(0.0, f64::max);
+    let bottom = elements
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != at)
+        .map(|(_, item)| item.y + item.h)
+        .fold(0.0, f64::max);
     let shell = &mut elements[at];
     shell.w = shell.w.max(right - shell.x + 24.0);
     shell.h = shell.h.max(bottom - shell.y + 24.0);
-    Some(UiDesign { title, mobile, elements })
+    Some(UiDesign {
+        title,
+        mobile,
+        elements,
+    })
 }
 
 /// The text a canvas item stores for one mockup element (the React app's format).
@@ -361,18 +415,39 @@ mod tests {
     fn reads_the_payload_the_react_app_writes() {
         let text = r#"{"v":1,"kind":"button","x":10,"y":20,"w":120,"h":40,"label":"Save","color":"blue","items":["a"]}"#;
         let element = parse_canvas_ui(text).unwrap();
-        assert_eq!((element.kind.as_str(), element.label.as_str(), element.w), ("button", "Save", 120.0));
+        assert_eq!(
+            (element.kind.as_str(), element.label.as_str(), element.w),
+            ("button", "Save", 120.0)
+        );
         assert_eq!(element.items.as_deref(), Some(&["a".to_string()][..]));
-        assert!(parse_canvas_ui(r#"{"v":2,"kind":"button","x":0,"y":0,"w":1,"h":1,"label":""}"#).is_none());
+        assert!(
+            parse_canvas_ui(r#"{"v":2,"kind":"button","x":0,"y":0,"w":1,"h":1,"label":""}"#)
+                .is_none()
+        );
         assert!(parse_canvas_ui("plain sticky text").is_none());
     }
 
     #[test]
     fn presets_have_unique_ids_and_hex_colors() {
         for (index, preset) in DESIGN_PRESETS.iter().enumerate() {
-            assert!(DESIGN_PRESETS[..index].iter().all(|other| other.id != preset.id));
-            for color in [preset.canvas, preset.surface, preset.hairline, preset.ink, preset.body, preset.mute, preset.accent, preset.on_accent] {
-                assert!(color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit()));
+            assert!(DESIGN_PRESETS[..index]
+                .iter()
+                .all(|other| other.id != preset.id));
+            for color in [
+                preset.canvas,
+                preset.surface,
+                preset.hairline,
+                preset.ink,
+                preset.body,
+                preset.mute,
+                preset.accent,
+                preset.on_accent,
+            ] {
+                assert!(
+                    color.len() == 7
+                        && color.starts_with('#')
+                        && color[1..].chars().all(|c| c.is_ascii_hexdigit())
+                );
             }
             assert!(preset.guidance().contains(preset.accent));
         }
@@ -387,14 +462,29 @@ mod tests {
             {"kind":"data-table","x":1500,"y":200,"w":400,"h":10,"label":"Pesanan","items":["#1|Rina","#2|Dimas"]}]}"##;
         let design = parse_ui_design(answer, "Design").unwrap();
         assert_eq!(design.title, "Toko");
-        let kinds: Vec<&str> = design.elements.iter().map(|item| item.kind.as_str()).collect();
+        let kinds: Vec<&str> = design
+            .elements
+            .iter()
+            .map(|item| item.kind.as_str())
+            .collect();
         assert_eq!(kinds, ["browser", "metric", "table"]);
-        let (shell, metric, table) = (&design.elements[0], &design.elements[1], &design.elements[2]);
+        let (shell, metric, table) = (
+            &design.elements[0],
+            &design.elements[1],
+            &design.elements[2],
+        );
         assert!(metric.x >= 0.0 && metric.h >= 72.0 && table.h >= 96.0);
         assert!(shell.x + shell.w >= table.x + table.w && shell.y + shell.h >= table.y + table.h);
-        assert_eq!(parse_canvas_ui(&encode_canvas_ui(table)).as_ref(), Some(table));
+        assert_eq!(
+            parse_canvas_ui(&encode_canvas_ui(table)).as_ref(),
+            Some(table)
+        );
         assert!(parse_ui_design("no json", "x").is_none());
-        assert!(parse_ui_design(r#"{"elements":[{"kind":"browser","x":0,"y":0,"w":9,"h":9}]}"#, "x").is_none());
+        assert!(parse_ui_design(
+            r#"{"elements":[{"kind":"browser","x":0,"y":0,"w":9,"h":9}]}"#,
+            "x"
+        )
+        .is_none());
         assert!(design_prompt(design_preset("paper")).contains(design_preset("paper").accent));
     }
 }

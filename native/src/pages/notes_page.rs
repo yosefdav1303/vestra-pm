@@ -2,16 +2,67 @@
 
 use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, TextInput};
+use rune_kit::{Kit, SelectOption, TextInput};
 use vestra_core::Note;
 
 use super::notes::{ARCHIVE_FOLDER, close_note, edited, flush_note, open_note};
+use super::notes_tools as tools;
 use crate::i18n::t;
-use crate::{App, Page, ui};
+use crate::{App, Page, select, ui};
 
 const AMBER: &str = "#edbe5a";
 const OK: &str = "#4fcf8c";
 const FOLDERS: [&str; 4] = ["Work", "Personal", "Research", "Inbox"];
+
+/// The typeface of a page's text, kept per workspace.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Font {
+    #[default]
+    Plain,
+    Serif,
+    Mono,
+}
+
+impl Font {
+    const SETTING: &str = "notes.font";
+    const ALL: [Self; 3] = [Self::Plain, Self::Serif, Self::Mono];
+
+    pub fn saved(s: &App) -> Self {
+        match s.store.setting(Self::SETTING).as_deref() {
+            Some("serif") => Self::Serif,
+            Some("mono") => Self::Mono,
+            _ => Self::Plain,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "Default font",
+            Self::Serif => "Serif",
+            Self::Mono => "Mono",
+        }
+    }
+
+    /// The style in this typeface; headings keep their own size.
+    pub(super) fn on(self, style: TextStyle, body: bool) -> TextStyle {
+        match self {
+            Self::Plain => style,
+            Self::Serif => TextStyle {
+                family: rune::Family::Named(
+                    "Georgia, Iowan Old Style, Times New Roman, DejaVu Serif, Liberation Serif",
+                ),
+                ..style
+            },
+            Self::Mono => TextStyle {
+                family: rune::Family::Named(
+                    "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
+                ),
+                size: if body { 13.0 } else { style.size },
+                ..style
+            },
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct NotesView {
@@ -21,8 +72,12 @@ pub struct NotesView {
     pub block: Option<usize>,
     pub prefix: String,
     pub line: TextEdit,
+    /// The table column being typed in, when the edited line is a table row.
+    pub cell: Option<usize>,
+    pub font: Font,
     pub titling: bool,
     pub rail_hidden: bool,
+    pub tools: super::notes_tools::Tools,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -87,7 +142,7 @@ pub fn next_prefix(prefix: &str) -> String {
     }
 }
 
-fn face(size: f32, weight: f32) -> TextStyle {
+pub(super) fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
 }
 
@@ -101,19 +156,23 @@ fn ago(at: i64) -> String {
     }
 }
 
-fn set_body(s: &mut App, lines: &[String]) {
+pub(super) fn set_body(s: &mut App, lines: &[String]) {
     s.note_body = TextEdit::new(lines.join("\n"));
     edited(s);
 }
 
-fn lines(s: &App) -> Vec<String> {
+pub(super) fn lines(s: &App) -> Vec<String> {
     s.note_body.text.split('\n').map(str::to_owned).collect()
 }
 
-fn edit_block(s: &mut App, index: usize) {
+pub(super) fn edit_block(s: &mut App, index: usize) {
     let all = lines(s);
     let Some(line) = all.get(index) else { return };
     let (found, marker) = kind(line);
+    s.nv.cell = None;
+    if found == Kind::Table {
+        return super::notes_table::edit_cell(s, index, 0);
+    }
     let marker = if matches!(found, Kind::Table | Kind::Divider) {
         0
     } else {
@@ -126,7 +185,7 @@ fn edit_block(s: &mut App, index: usize) {
     s.nv.titling = false;
 }
 
-fn typed(s: &mut App) {
+pub(super) fn typed(s: &mut App) {
     let Some(index) = s.nv.block else { return };
     let mut all = lines(s);
     if index >= all.len() {
@@ -147,6 +206,9 @@ fn typed(s: &mut App) {
 }
 
 fn enter(s: &mut App, _: &mut Tx) {
+    if super::notes_tools::enter_picks(s) {
+        return;
+    }
     let Some(index) = s.nv.block else { return };
     let mut all = lines(s);
     if index >= all.len() {
@@ -346,6 +408,7 @@ fn list(s: &App, k: &Kit) -> El {
         .child(head)
         .child(el().h(12.0))
         .child(filters)
+        .child(el().pt(8.0).child(tools::quick_add(s, k)))
         .child(
             rows.grow(1.0)
                 .min_h(0.0)
@@ -358,12 +421,15 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
     let soft = c.text_base.alpha(0.86);
     let (found, marker) = kind(line);
     let words = line.get(marker..).unwrap_or("");
-    if s.nv.block == Some(index) {
+    if found == Kind::Table && super::notes_table::is_rule(line) {
+        return el().key(format!("block-{index}"));
+    }
+    if s.nv.block == Some(index) && found != Kind::Table {
         let lead = match found {
             Kind::Text | Kind::Table | Kind::Divider => String::new(),
             _ => s.nv.prefix.trim_end().to_owned(),
         };
-        return row()
+        let line = row()
             .w_full()
             .min_h(30.0)
             .gap(8.0)
@@ -372,26 +438,48 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .fill(c.text_base.alpha(0.03))
             .child(text(lead).font(face(12.5, 600.0)).color(c.text_faint))
             .child(
-                TextInput::new(&s.nv.line)
-                    .plain()
-                    .placeholder(t("Type / for blocks"))
-                    .width(None)
-                    .autofocus()
-                    .on_edit(|s: &mut App| &mut s.nv.line)
-                    .on_change(|s: &mut App, _| typed(s))
-                    .on_submit(enter)
-                    .build(k)
-                    .key(format!("block-input-{index}")),
-            );
+                el().grow(1.0).w(0.0).child(
+                    TextInput::new(&s.nv.line)
+                        .plain()
+                        .placeholder(t("Type / for blocks"))
+                        .width(None)
+                        .autofocus()
+                        .on_edit(|s: &mut App| &mut s.nv.line)
+                        .on_change(|s: &mut App, _| typed(s))
+                        .on_submit(enter)
+                        .on_input_paste(|s: &mut App, content, _| {
+                            content.text().is_empty()
+                                && content
+                                    .image()
+                                    .is_some_and(|image| super::notes_images::paste(s, image.png()))
+                        })
+                        .build(k)
+                        .key(format!("block-input-{index}")),
+                ),
+            )
+            .child(tools::block_tools(index, k));
+        return col()
+            .key(format!("block-{index}"))
+            .w_full()
+            .gap(4.0)
+            .on_layout(move |s: &mut App, rect| tools::placed(s, index, rect))
+            .child(line)
+            .children(tools::under(s, k));
     }
     let plain = |style: TextStyle, ink: Color| {
         text(words.to_owned())
-            .font(style)
+            .font(
+                s.nv.font
+                    .on(style, !matches!(found, Kind::H1 | Kind::H2 | Kind::H3)),
+            )
             .color(ink)
             .w_full()
             .wrap()
     };
     let body = match found {
+        _ if super::notes_images::reference(line).is_some() => {
+            super::notes_images::picture(s, line, k)
+        }
         Kind::H1 => el().w_full().pt(8.0).child(plain(
             TextStyle {
                 tracking: -0.52,
@@ -485,36 +573,7 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .w_full()
             .py(10.0)
             .child(el().w_full().h(1.0).fill(c.border_muted)),
-        Kind::Table => {
-            let cells: Vec<&str> = line.trim().trim_matches('|').split('|').collect();
-            let rule = cells.iter().all(|cell| {
-                !cell.trim().is_empty() && cell.trim().chars().all(|c| "-: ".contains(c))
-            });
-            if rule {
-                return el();
-            }
-            let head = index == 0 || !lines(s)[index - 1].starts_with('|');
-            let mut cols = row()
-                .w_full()
-                .border_sides([if head { 1.0 } else { 0.0 }, 0.0, 1.0, 1.0], c.border_base);
-            for cell in cells {
-                cols = cols.child(
-                    el().grow(1.0)
-                        .w(0.0)
-                        .px(10.0)
-                        .py(7.0)
-                        .border_sides([0.0, 1.0, 0.0, 0.0], c.border_base)
-                        .child(
-                            text(cell.trim().to_owned())
-                                .font(face(13.0, if head { 700.0 } else { 400.0 }).lh(19.0))
-                                .color(if head { c.text_base } else { soft })
-                                .w_full()
-                                .wrap(),
-                        ),
-                );
-            }
-            cols
-        }
+        Kind::Table => super::notes_table::view(s, index, line, k),
         Kind::Text => {
             if words.is_empty() {
                 el().w_full().h(24.0)
@@ -523,15 +582,39 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             }
         }
     };
-    el().key(format!("block-{index}"))
-        .w_full()
+    row()
+        .key(format!("block-{index}"))
+        .ml(-22.0)
+        .gap(4.0)
         .py(if matches!(found, Kind::Table | Kind::Code) {
             0.0
         } else {
             2.0
         })
-        .on_press(move |s: &mut App| edit_block(s, index))
-        .child(body)
+        .hover_group()
+        .opacity(if tools::held(s, index) { 0.35 } else { 1.0 })
+        .border_sides(
+            [2.0, 0.0, 0.0, 0.0],
+            if tools::lands(s, index) {
+                c.text_base
+            } else {
+                Color::TRANSPARENT
+            },
+        )
+        .on_layout(move |s: &mut App, rect| tools::placed(s, index, rect))
+        .child(tools::grip(index, k))
+        .child(
+            col()
+                .grow(1.0)
+                .w(0.0)
+                .on_press(move |s: &mut App| {
+                    if found != Kind::Table {
+                        edit_block(s, index);
+                    }
+                })
+                .child(body)
+                .children(tools::link_chips(s, line, k)),
+        )
 }
 
 fn property(glyph: &'static Icon, name: &str, value: El, k: &Kit) -> El {
@@ -564,7 +647,7 @@ fn update(s: &mut App, id: i64, change: impl FnOnce(&mut Note)) {
     });
 }
 
-fn document(s: &App, note: &Note, k: &Kit) -> El {
+fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let id = note.id;
     let title = if s.nv.titling {
@@ -607,69 +690,88 @@ fn document(s: &App, note: &Note, k: &Kit) -> El {
                 .wrap(),
             )
     };
-    let pick = |words: String, key: &str| {
-        row()
-            .h(19.0)
-            .px(7.0)
-            .gap(4.0)
-            .center()
-            .radius(5.0)
-            .fill(c.layer_02)
-            .key(key.to_owned())
-            .role("button")
-            .label(words.clone())
-            .focusable(true)
-            .press_on_return()
-            .child(text(words).font(face(10.5, 650.0)).color(c.text_base))
-            .child(icon(&ui::CHEVRON_DOWN, 11.0).color(c.text_muted))
-    };
     let folder = if note.folder.is_empty() {
         "Inbox".to_owned()
     } else {
         note.folder.clone()
     };
-    let parent = note
-        .parent_id
-        .and_then(|parent| s.store.note(parent))
-        .map_or_else(|| t("Top level").to_owned(), |parent| parent.title.clone());
-    let project = s
-        .store
-        .project_name(note.project_id)
-        .map_or_else(|| t("No project").to_owned(), str::to_owned);
-    let tags = if note.tags.trim().is_empty() {
-        text(t("+ add")).font(face(12.5, 400.0)).color(c.text_muted)
-    } else {
-        text(note.tags.clone())
-            .font(face(12.5, 400.0))
-            .color(c.text_base)
-    };
-    let current = folder.clone();
+    let mut folders: Vec<SelectOption> = FOLDERS
+        .iter()
+        .map(|name| SelectOption::new(*name, *name))
+        .collect();
+    if !FOLDERS.contains(&folder.as_str()) {
+        folders.push(SelectOption::new(folder.clone(), folder.clone()));
+    }
+    let mut parents = vec![SelectOption::new("", t("Top level"))];
+    parents.extend(
+        s.store
+            .notes
+            .iter()
+            .filter(|other| other.id != id && other.folder != ARCHIVE_FOLDER)
+            .map(|other| {
+                SelectOption::new(
+                    other.id.to_string(),
+                    if other.title.trim().is_empty() {
+                        t("Untitled").to_owned()
+                    } else {
+                        other.title.clone()
+                    },
+                )
+            }),
+    );
+    let mut projects = vec![SelectOption::new("", t("No project"))];
+    projects.extend(
+        s.store
+            .projects
+            .iter()
+            .map(|project| SelectOption::new(project.id.to_string(), project.name.clone())),
+    );
+    let parent = note.parent_id.map(|parent| parent.to_string());
+    let project = note.project_id.map(|project| project.to_string());
     let props = col()
         .w_full()
         .pt(10.0)
         .child(property(
             &ui::FILES,
             t("Folder"),
-            pick(folder, "note-folder").on_press(move |s: &mut App| {
-                let at = FOLDERS.iter().position(|name| *name == current);
-                let next = FOLDERS[at.map_or(0, |at| (at + 1) % FOLDERS.len())];
-                update(s, id, |note| note.folder = next.to_owned());
-            }),
+            select(s, "note-folder", folders, Some(&folder), move |s, value| {
+                let next = value.to_owned();
+                update(s, id, |note| note.folder = next);
+            })
+            .build(k, layer),
             k,
         ))
         .child(property(
             &ui::ENTER,
             t("Inside"),
-            pick(parent, "note-parent"),
+            select(
+                s,
+                "note-parent",
+                parents,
+                Some(parent.as_deref().unwrap_or("")),
+                move |s, value| tools::set_parent(s, id, value.parse().ok()),
+            )
+            .build(k, layer),
             k,
         ))
         .child(property(
             &ui::PROJECTS,
             "Project",
-            pick(project, "note-project"),
+            select(
+                s,
+                "note-project",
+                projects,
+                Some(project.as_deref().unwrap_or("")),
+                move |s, value| {
+                    let next = value.parse().ok();
+                    s.store
+                        .write(|connection| vestra_core::set_note_project(connection, id, next));
+                },
+            )
+            .build(k, layer),
             k,
         ))
-        .child(property(&ui::HASH, "Tag", tags, k))
+        .child(property(&ui::HASH, "Tag", tools::tags(s, note, k), k))
         .child(property(
             &ui::HISTORY,
             t("Modified"),
@@ -838,6 +940,7 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
                 ),
         );
     }
+    side = tools::rail_sections(s, note, side, k);
     if todos > 0 {
         let percent = done * 100 / todos;
         side = side
@@ -876,15 +979,15 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
     ))
 }
 
-pub fn notes(s: &App, k: &Kit) -> El {
+pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else {
         return list(s, k);
     };
     let mut page = row()
-        .key("page")
+        .key(format!("note-doc-{}", note.id))
         .w_full()
         .h_full()
-        .child(document(s, note, k));
+        .child(document(s, note, k, layer));
     if !s.nv.rail_hidden {
         page = page.child(rail(s, note, k));
     }
@@ -931,7 +1034,7 @@ fn tool(glyph: &'static Icon, label: &str, k: &Kit) -> El {
 }
 
 /// What Notes adds to the top bar: the list's buttons, or the open page's tools.
-pub fn notes_actions(s: &App, k: &Kit) -> El {
+pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if s.page != Page::Notes {
         return el();
     }
@@ -948,6 +1051,18 @@ pub fn notes_actions(s: &App, k: &Kit) -> El {
             .gap(8.0)
             .center_y()
             .child(
+                top_button(&ui::UPLOAD_CLOUD, t("Import"), false, k)
+                    .key("notes-import")
+                    .on_press_tx(|_: &mut App, tx: &mut Tx| {
+                        super::settings_backup::pick(
+                            tx,
+                            "Markdown",
+                            &["md", "markdown", "txt"],
+                            super::settings_backup::import_pages,
+                        )
+                    }),
+            )
+            .child(
                 top_button(&ui::TEMPLATES, t("From template"), false, k)
                     .key("notes-template")
                     .on_press(|s: &mut App| s.page = Page::Templates),
@@ -955,6 +1070,45 @@ pub fn notes_actions(s: &App, k: &Kit) -> El {
             .child(new_page);
     };
     let favorite = s.store.note(id).is_some_and(|note| note.favorite);
+    let font_menu = super::menu::menu(
+        s,
+        k,
+        layer,
+        el().h(26.0)
+            .px(8.0)
+            .center()
+            .radius(7.0)
+            .border(1.0, k.c.border_base)
+            .hover_fill(k.c.hover)
+            .key("note-font")
+            .role("button")
+            .label(t("Font for notes"))
+            .focusable(true)
+            .child(
+                text(t(s.nv.font.name()).to_owned())
+                    .font(face(11.5, 500.0))
+                    .color(k.c.text_muted),
+            ),
+        super::menu::Menu {
+            key: "note-font-menu",
+            label: t("Font for notes"),
+            choices: Font::ALL
+                .iter()
+                .map(|font| (t(font.name()).to_owned(), *font == s.nv.font))
+                .collect(),
+            pick: |s, at| {
+                s.nv.font = Font::ALL[at];
+                let saved = match s.nv.font {
+                    Font::Plain => "default",
+                    Font::Serif => "serif",
+                    Font::Mono => "mono",
+                };
+                s.store.write(|connection| {
+                    vestra_core::write_setting(connection, Font::SETTING, saved)
+                });
+            },
+        },
+    );
     row()
         .gap(6.0)
         .center_y()
@@ -975,6 +1129,7 @@ pub fn notes_actions(s: &App, k: &Kit) -> El {
                     close_note(s);
                 }),
         )
+        .child(font_menu)
         .child(
             tool(&ui::PANEL, t("Toggle page details"), k)
                 .key("note-rail")
@@ -987,7 +1142,20 @@ pub fn notes_actions(s: &App, k: &Kit) -> El {
                 k.c.text_faint
             }))
             .size(26.0, 26.0)
-            .center(),
+            .center()
+            .radius(7.0)
+            .hover_fill(k.c.hover)
+            .key("note-favorite")
+            .role("button")
+            .label(t("Favorite"))
+            .focusable(true)
+            .press_on_return()
+            .on_press(move |s: &mut App| tools::toggle_favorite(s, id)),
+        )
+        .child(
+            tool(&ui::LIST_CHECKS, t("Turn into task"), k)
+                .key("note-to-task")
+                .on_press(move |s: &mut App| tools::to_task(s, id)),
         )
         .child(
             tool(&ui::ARCHIVE, t("Archive"), k)

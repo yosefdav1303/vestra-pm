@@ -117,6 +117,60 @@ pub fn list_file_assets(root: &Path, connection: &Connection) -> Result<Vec<File
         .map_err(|error| error.to_string())
 }
 
+/// A free path in `dir` for `name`: `name`, then `stem (2).ext`, `stem (3).ext` and so on.
+fn free_target(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let path = Path::new(name);
+    let stem = path.file_stem().and_then(|v| v.to_str()).unwrap_or("file");
+    let ext = path.extension().and_then(|v| v.to_str());
+    (2..)
+        .map(|count| {
+            dir.join(match ext {
+                Some(ext) => format!("{stem} ({count}).{ext}"),
+                None => format!("{stem} ({count})"),
+            })
+        })
+        .find(|target| !target.exists())
+        .unwrap_or(first)
+}
+
+/// Writes `bytes` into the workspace folder `folder` under a free name and records the file.
+pub fn import_file_bytes(
+    root: &Path,
+    connection: &Connection,
+    name: &str,
+    mime_type: &str,
+    bytes: &[u8],
+    folder: &str,
+) -> Result<FileAsset, String> {
+    let folder = crate::backup::safe_segment(folder, "Files");
+    let name = crate::backup::safe_segment(name, "file");
+    let dir = root.join(&folder);
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let target = free_target(&dir, &name);
+    fs::write(&target, bytes).map_err(|error| error.to_string())?;
+    let stored = target
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("file")
+        .to_owned();
+    let relative = format!("{folder}/{stored}");
+    connection
+        .execute(
+            "INSERT INTO file_assets(name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'unsupported', 'queued', 'available', ?6, ?6)",
+            rusqlite::params![stored, relative, mime_type, bytes.len() as i64, folder, crate::now_unix()],
+        )
+        .map_err(|error| error.to_string())?;
+    let id = connection.last_insert_rowid();
+    list_file_assets(root, connection)?
+        .into_iter()
+        .find(|file| file.id == id)
+        .ok_or_else(|| "The file was not recorded".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::file_asset_path;

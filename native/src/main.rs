@@ -2,10 +2,15 @@
 //! Vestra on Rune: a native window over the same SQLite workspace as the Tauri app,
 //! through `vestra-core`. Run `-- --snap out.png [page]` for a headless still.
 
+mod acp;
+mod autostart;
+mod corners;
+mod desk;
 mod i18n;
 mod pages;
 mod store;
 mod ui;
+mod update;
 
 use std::time::Instant;
 
@@ -26,6 +31,7 @@ pub enum Page {
     Today,
     Tasks,
     Scrum,
+    Timeline,
     Projects,
     Calendar,
     Focus,
@@ -39,7 +45,7 @@ pub enum Page {
 }
 
 /// The desktop app's sidebar: its order, its labels and its groups ("" has no heading).
-const PAGES: [(Page, &str, &Icon, &str); 15] = [
+const PAGES: [(Page, &str, &Icon, &str); 16] = [
     (Page::Search, "Search", &ui::SEARCH, ""),
     (Page::Home, "Home", &ui::HOME, ""),
     (Page::Notes, "Notes", &ui::NOTES, ""),
@@ -48,6 +54,7 @@ const PAGES: [(Page, &str, &Icon, &str); 15] = [
     (Page::Projects, "Projects", &ui::PROJECTS, "Work"),
     (Page::Tasks, "Tasks", &ui::TASKS, "Work"),
     (Page::Scrum, "Scrum", &ui::SCRUM, "Work"),
+    (Page::Timeline, "Timeline", &ui::TIMELINE, "Work"),
     (Page::Calendar, "Calendar", &ui::CALENDAR, "Work"),
     (Page::Canvas, "Canvas", &ui::CANVAS, "Work"),
     (Page::Focus, "Focus", &ui::FOCUS, "Work"),
@@ -57,7 +64,7 @@ const PAGES: [(Page, &str, &Icon, &str); 15] = [
     (Page::Settings, "Settings", &ui::SETTINGS, "System"),
 ];
 
-/// The task being edited in the dialog. Nothing is written until Save.
+/// The task being edited in the dialog. Its fields are written when the dialog closes.
 pub struct Detail {
     pub id: i64,
     pub priority: String,
@@ -73,6 +80,10 @@ pub struct App {
     pub store: Store,
     /// Key of the select that is open, if any.
     pub open: Option<String>,
+    /// The sidebar folded to a rail of icons.
+    pub slim: bool,
+    /// The name being typed on the welcome card.
+    pub welcome: TextEdit,
     pub new_task: TextEdit,
     pub query: TextEdit,
     pub project_filter: Option<i64>,
@@ -80,15 +91,18 @@ pub struct App {
     pub scrum: pages::ScrumView,
     pub projects: pages::ProjectsView,
     pub cal: pages::CalendarView,
+    pub timeline: pages::TimelineView,
     pub nv: pages::NotesView,
     pub lib: pages::LibraryView,
     pub fv: pages::FilesView,
     pub set: pages::SettingsView,
     pub capture_kind: u8,
     pub palette: pages::PaletteView,
+    pub sheet: pages::Sheet,
     pub detail: Option<Detail>,
     pub detail_title: TextEdit,
     pub detail_description: TextEdit,
+    pub edits: pages::TaskEdits,
     pub sprint: Option<i64>,
     pub new_sprint: TextEdit,
     pub new_project: TextEdit,
@@ -121,6 +135,7 @@ impl App {
         };
         self.detail_title = TextEdit::new(task.title.clone());
         self.detail_description = TextEdit::new(task.description.clone());
+        self.edits = pages::task_edits(self, task);
         self.detail = Some(Detail {
             id,
             priority: task.priority.clone(),
@@ -192,9 +207,12 @@ fn workspace(notch: bool) -> App {
         query: TextEdit::new(""),
         project_filter: None,
         tasks: pages::TaskView::default(),
+        slim: false,
+        welcome: TextEdit::new(""),
         scrum: pages::ScrumView::default(),
         projects: pages::ProjectsView::default(),
         cal: pages::CalendarView::default(),
+        timeline: pages::TimelineView::default(),
         nv: pages::NotesView::default(),
         lib: pages::LibraryView::default(),
         fv: pages::FilesView::default(),
@@ -204,9 +222,11 @@ fn workspace(notch: bool) -> App {
             open: searching,
             ..Default::default()
         },
+        sheet: pages::Sheet::default(),
         detail: None,
         detail_title: TextEdit::new(""),
         detail_description: TextEdit::new(""),
+        edits: pages::TaskEdits::default(),
         sprint: None,
         new_sprint: TextEdit::new(""),
         new_project: TextEdit::new(""),
@@ -236,28 +256,57 @@ fn workspace(notch: bool) -> App {
     pages::show_canvas(&mut app, newest);
     pages::load_settings(&mut app);
     pages::load_chats(&mut app);
+    pages::load_ai(&mut app);
+    pages::load_skills(&mut app);
     app
 }
 
-/// The desktop app's dark tokens (`v2.css`), as it paints them.
-fn kit() -> Kit {
+/// The desktop app's tokens (`v2.css`), dark or light, with the saved palette applied.
+fn palette_colors(name: Option<&str>) -> (&'static str, &'static str) {
+    match name.unwrap_or("vestra") {
+        "troupe" => ("#08090a", "#3b9eff"),
+        "cursor" => ("#181818", "#88c0d0"),
+        "catppuccin" => ("#1e1e2e", "#b4befe"),
+        "dracula" => ("#1d1e28", "#bd93f9"),
+        "nord" => ("#2e3440", "#88c0d0"),
+        "gruvbox" => ("#282828", "#83a598"),
+        "tokyonight" => ("#1a1b26", "#7aa2f7"),
+        "ayu" => ("#0b0e14", "#39bae6"),
+        "one-dark" => ("#282c34", "#61afef"),
+        "github" => ("#0d1117", "#58a6ff"),
+        _ => ("#08090b", "#e5e5e5"),
+    }
+}
+
+fn kit(light: bool, palette: Option<&str>) -> Kit {
+    ui::set_light(false);
+    let (dark_bg, dark_accent) = palette_colors(palette);
+    let (bg, fg, muted, faint) = if light {
+        ("#ffffff", "#1a1a1a", "#5c5c5c", "#666666")
+    } else {
+        (dark_bg, "#fafafa", "#a1a1a1", "#8e8e8e")
+    };
+    let accent = if light { "#1c1c1c" } else { dark_accent };
     let mut k = Kit::from_palette(PaletteSeed {
-        bg: ui::rgb("#08090b"),
-        fg: ui::rgb("#fafafa"),
-        accent: ui::rgb("#e5e5e5"),
+        bg: ui::rgb(bg),
+        fg: ui::rgb(fg),
+        accent: ui::rgb(accent),
     });
-    let white = |alpha: f32| Color::WHITE.alpha(alpha);
-    k.c.layer_01 = ui::rgb("#111112");
-    k.c.layer_02 = ui::rgb("#171b23");
-    k.c.text_base = ui::rgb("#fafafa");
-    k.c.text_muted = ui::rgb("#a1a1a1");
-    k.c.text_faint = ui::rgb("#8e8e8e");
+    ui::set_light(light);
+    let tint = |alpha: f32| if light { Color::BLACK } else { Color::WHITE }.alpha(alpha);
+    if light || matches!(palette, None | Some("vestra") | Some("troupe")) {
+        k.c.layer_01 = ui::rgb("#111112");
+        k.c.layer_02 = ui::rgb("#171b23");
+    }
+    k.c.text_base = ui::rgb(fg);
+    k.c.text_muted = ui::rgb(muted);
+    k.c.text_faint = ui::rgb(faint);
     k.c.icon_base = k.c.text_base;
     k.c.icon_muted = k.c.text_muted;
     k.c.icon_faint = k.c.text_faint;
-    k.c.border_muted = white(0.10);
-    k.c.border_base = white(0.34);
-    k.c.hover = white(0.05);
+    k.c.border_muted = tint(0.10);
+    k.c.border_base = tint(if light { 0.42 } else { 0.34 });
+    k.c.hover = tint(0.05);
     k.radius.sm = 7.0;
     k.radius.md = 7.0;
     k.radius.lg = 12.0;
@@ -366,7 +415,8 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
 fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
     let row_for = |page: Page, name: &'static str, glyph: &'static Icon| {
         // Scrum is a view of Tasks, so the Tasks row stays lit on it.
-        let on = s.page == page || (page == Page::Tasks && s.page == Page::Scrum);
+        let on = s.page == page
+            || (page == Page::Tasks && matches!(s.page, Page::Scrum | Page::Timeline));
         let ink = if on { k.c.text_base } else { k.c.text_muted };
         let mut item = row()
             .key(name)
@@ -381,25 +431,32 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .press_on_return()
             .label(t(name))
             .focusable(true)
-            .child(icon(glyph, 15.0).color(ink))
-            .child(
+            .child(icon(glyph, 15.0).color(ink));
+        item = if s.slim {
+            item.px(0.0).center()
+        } else {
+            item.child(
                 text(t(name))
                     .font(TextStyle::new(12.5, 550.0).lh(16.0))
                     .color(ink),
             )
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                if page == Page::Search {
-                    return pages::open_palette(s, tx);
-                }
-                s.palette.open = false;
-                pages::flush_note(s);
-                if page == Page::Notes {
-                    (s.note, s.nv.block) = (None, None);
-                }
-                s.page = page;
-                s.open = None;
-                s.confirm = None;
-            });
+        };
+        let mut item = item.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            if page == Page::Search {
+                return pages::open_palette(s, tx);
+            }
+            s.palette.open = false;
+            pages::flush_note(s);
+            if page == Page::Notes {
+                (s.note, s.nv.block) = (None, None);
+            }
+            if s.projects.open.is_some() {
+                pages::close_project(s);
+            }
+            s.page = page;
+            s.open = None;
+            s.confirm = None;
+        });
         if on {
             item = item.fill(k.c.layer_02);
         }
@@ -411,6 +468,24 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .radius(6.0)
         .fill(ui::rgb("#e5e5e5"))
         .child(icon(&ui::MARK, 15.0).color(ui::rgb("#171717")));
+    let mark_again = mark.clone();
+    let name = if s.slim {
+        t("Expand sidebar")
+    } else {
+        t("Collapse sidebar")
+    };
+    let fold = row()
+        .key("side-fold")
+        .size(24.0, 24.0)
+        .center()
+        .radius(6.0)
+        .hover_fill(k.c.hover)
+        .role("button")
+        .press_on_return()
+        .label(name)
+        .focusable(true)
+        .child(icon(&ui::PANEL, 15.0).color(k.c.text_faint))
+        .on_press(|s: &mut App| s.slim = !s.slim);
     let kbd = row()
         .h(20.0)
         .px(5.0)
@@ -446,8 +521,28 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 )
                 .child(icon(&ui::CHEVRONS, 15.0).color(k.c.text_base))
                 .child(spacer())
-                .child(icon(&ui::PANEL, 15.0).color(k.c.text_faint)),
+                .child(fold.clone()),
         );
+    if s.slim {
+        nav = col()
+            .key("nav")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(1.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(
+                col()
+                    .w_full()
+                    .py(5.0)
+                    .mb(6.0)
+                    .gap(8.0)
+                    .items_center()
+                    .window_drag()
+                    .child(mark_again)
+                    .child(fold),
+            );
+    }
     // Open tasks due today or earlier, as the React sidebar counts them.
     let today = ui::today();
     let due = s
@@ -466,9 +561,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
     let mut group = "";
     for (page, name, glyph, heading) in PAGES
         .iter()
-        .filter(|entry| entry.3 != "System" && entry.0 != Page::Scrum)
+        .filter(|entry| entry.3 != "System" && !matches!(entry.0, Page::Scrum | Page::Timeline))
     {
-        if *heading != group {
+        if *heading != group && !s.slim {
             group = heading;
             nav = nav.child(
                 row()
@@ -479,10 +574,10 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             );
         }
         let mut item = row_for(*page, name, glyph);
-        if *page == Page::Search {
+        if *page == Page::Search && !s.slim {
             item = item.child(spacer()).child(kbd.clone());
         }
-        if *page == Page::Today && due > 0 {
+        if *page == Page::Today && due > 0 && !s.slim {
             item = item.child(spacer()).child(
                 text(due.to_string())
                     .font(TextStyle::new(10.5, 600.0))
@@ -490,7 +585,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             );
         }
         nav = nav.child(item);
-        if *page == Page::Assistant {
+        if *page == Page::Assistant && !s.slim {
             nav = pages_tree(s, k, nav);
         }
     }
@@ -520,8 +615,11 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .pt(8.0)
         .gap(2.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
-        .child(row_for(Page::Settings, "Settings", &ui::SETTINGS))
-        .child(
+        .child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
+    let foot = if s.slim {
+        foot
+    } else {
+        foot.child(
             row()
                 .px(8.0)
                 .py(4.0)
@@ -533,9 +631,10 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                         .font(TextStyle::new(11.0, 400.0))
                         .color(k.c.text_faint),
                 ),
-        );
+        )
+    };
     col()
-        .w(236.0)
+        .w(if s.slim { 52.0 } else { 236.0 })
         .h_full()
         .px(8.0)
         .pb(10.0)
@@ -547,9 +646,17 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let k = kit();
+    // The Notch always stays dark.
+    let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
+    let palette = (!s.notch).then(|| s.store.setting("native.palette")).flatten();
+    let k = kit(light, palette.as_deref());
     if s.notch {
+        cx.zoom(s.island.shell.prefs.zoom);
         return pages::notch(s, &k);
+    }
+    if pages::welcome_due(s) {
+        let controls = OWN_CONTROLS.then(|| window_controls(&k, cx.is_maximized()));
+        return pages::onboarding(s, &k, controls);
     }
     let mut layer = Vec::new();
     let (title, group) = PAGES
@@ -570,6 +677,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Today
             | Page::Tasks
             | Page::Scrum
+            | Page::Timeline
             | Page::Projects
             | Page::Focus
             | Page::Calendar
@@ -604,10 +712,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Today => body,
         Page::Tasks => body,
         Page::Scrum => body,
+        Page::Timeline => pages::timeline(s, &k, &mut layer),
         Page::Projects => body,
         Page::Calendar => pages::calendar(s, &k),
         Page::Focus => pages::focus(s, &k, &mut layer),
-        Page::Notes => pages::notes(s, &k),
+        Page::Notes => pages::notes(s, &k, &mut layer),
         Page::Canvas => pages::canvas(s, &k),
         Page::Assistant => pages::assistant(s, &k, &mut layer),
         Page::Files => pages::files(s, &k),
@@ -615,6 +724,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Settings => pages::settings(s, &k),
     };
     pages::detail_dialog(s, &k, &mut layer);
+    pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
@@ -634,7 +744,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
     }
     let title = match s.page {
-        Page::Tasks | Page::Scrum => {
+        Page::Tasks | Page::Scrum | Page::Timeline => {
             crumbs = crumbs
                 .child(crumb("Tasks", k.c.text_muted))
                 .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
@@ -646,6 +756,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
             if s.page == Page::Tasks {
                 "List".to_owned()
+            } else if s.page == Page::Timeline {
+                "Timeline".to_owned()
             } else {
                 pages::scrum_crumbs(s).1
             }
@@ -675,7 +787,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
         .child(crumbs.child(crumb(&title, k.c.text_base)))
         .child(spacer())
-        .child(pages::notes_actions(s, &k))
+        .child(pages::notes_actions(s, &k, &mut layer))
         .child(
             row()
                 .key("top-search")
@@ -749,18 +861,23 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                         .font(TextStyle::new(12.0, 650.0))
                         .color(ui::rgb("#171717")),
                 )
-                .on_press(|s: &mut App| pages::new_note(s, "Untitled", "", "", "")),
+                .on_press(|s: &mut App| pages::open_sheet(s, pages::SheetTab::Note, "")),
         )
         // The window's own buttons sit over the bar's trailing edge.
         .child(el().w((cx.chrome_insets().trailing - 16.0 + 4.0).max(0.0)));
+    let top = if OWN_CONTROLS {
+        top.child(window_controls(&k, cx.is_maximized()))
+    } else {
+        top
+    };
     let body = if s.page == Page::Today {
         pages::today(s, &k)
     } else if s.page == Page::Tasks {
-        pages::tasks(s, &k)
+        pages::tasks(s, &k, &mut layer)
     } else if s.page == Page::Scrum {
-        pages::scrum(s, &k)
+        pages::scrum(s, &k, &mut layer)
     } else if s.page == Page::Projects {
-        pages::projects(s, &k)
+        pages::projects(s, &k, &mut layer)
     } else if matches!(
         s.page,
         Page::Focus | Page::Calendar | Page::Notes | Page::Files | Page::Settings
@@ -780,6 +897,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .fill(k.c.page)
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+            if key.is_command('s') {
+                pages::flush_note(s);
+                return true;
+            }
             if !key.is_command('k') {
                 return false;
             }
@@ -797,11 +918,26 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
+    changed |= pages::tick_update(s, tx);
+    // Settings lives in the main window; the Notch window must not take its answers.
+    if !s.notch {
+        corners::round_main();
+        changed |= apply_notch_jump(s);
+        changed |= pages::tick_ai(s, tx);
+        changed |= pages::tick_skills(s);
+        changed |= pages::tick_usage(s);
+        changed |= pages::tick_models(s, tx);
+    }
+    pages::tick_backup(s, tx);
     if s.notch {
-        pages::fit_notch(s, tx);
-        if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
+        changed |= pages::tick_notch(s, tx);
+        let moved = s.store.location_changed();
+        if moved || s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
             s.store.reload();
+            if moved {
+                s.timer.task = None;
+            }
             changed = true;
         }
         tx.wake_after(pages::NOTCH_REFRESH);
@@ -840,6 +976,11 @@ fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
         .or(displays.first())
         .map(|display| {
             let pill = (f64::from(width) * display.scale).round() as i32;
+            pages::hang_notch(
+                display.position.0 + display.size.0 as i32 / 2,
+                display.position.1,
+                display.scale,
+            );
             (
                 display.position.0 + (display.size.0 as i32 - pill) / 2,
                 display.position.1,
@@ -863,18 +1004,100 @@ fn notch_window(displays: &[rune::Display]) -> WindowSpec<App> {
         .resize_anchor(rune::ResizeAnchor::Top)
 }
 
+/// Linux desktops name their own caption buttons (GNOME: close alone), so the bar draws the
+/// three the React window has. Windows and macOS keep the system's.
+const OWN_CONTROLS: bool = cfg!(target_os = "linux");
+
 /// The top bar is the titlebar, as in the frameless React window.
 fn bar() -> rune::Titlebar {
-    rune::Titlebar::new(44.0).own_frame(true)
+    rune::Titlebar::new(44.0)
+        .own_frame(true)
+        .controls(!OWN_CONTROLS)
+}
+
+fn window_controls(k: &Kit, maximized: bool) -> El {
+    let button = |key: &'static str, name: &'static str, glyph: &'static rune::Icon| {
+        row()
+            .key(key)
+            .w(42.0)
+            .h(44.0)
+            .center()
+            .hover_fill(k.c.hover)
+            .role("button")
+            .label(t(name))
+            .child(icon(glyph, 13.0).color(k.c.text_faint))
+    };
+    let (name, glyph) = if maximized {
+        ("Restore", &ui::COPY)
+    } else {
+        ("Maximize", &ui::MAXIMIZE)
+    };
+    row()
+        .ml(4.0)
+        .mr(-16.0)
+        .child(
+            button("win-min", "Minimize", &ui::MINUS)
+                .on_press_tx(|_: &mut App, tx: &mut Tx| tx.minimize()),
+        )
+        .child(
+            button("win-max", name, glyph)
+                .on_press_tx(|_: &mut App, tx: &mut Tx| tx.toggle_maximized()),
+        )
+        .child(
+            button("win-close", "Close", &ui::CLOSE)
+                .hover_fill(ui::rgb("#e5484d"))
+                .on_press_tx(quit_on_close),
+        )
 }
 
 fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<App> {
     AppSpec {
         poll: Some(poll),
+        setup: Some(pages::share_wakes),
         fonts: FONTS,
         families: ("DM Sans", "ui-monospace"),
         ..AppSpec::new(title, size, init, view)
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum NotchJump {
+    Page(Page),
+    Task(i64),
+    Note(i64),
+    File(i64),
+}
+
+static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
+
+fn take_notch_jump() -> Option<NotchJump> {
+    PENDING_JUMP.lock().ok().and_then(|mut slot| slot.take())
+}
+
+fn apply_notch_jump(s: &mut App) -> bool {
+    let Some(jump) = take_notch_jump() else {
+        return false;
+    };
+    s.store.reload();
+    pages::flush_note(s);
+    match jump {
+        NotchJump::Page(page) => {
+            s.page = page;
+        }
+        NotchJump::Task(id) => {
+            s.page = Page::Tasks;
+            s.edit_task(id);
+        }
+        NotchJump::Note(id) => {
+            s.page = Page::Notes;
+            pages::open_note(s, id);
+        }
+        NotchJump::File(id) => {
+            s.page = Page::Files;
+            s.fv.picked = Some(id);
+        }
+    }
+    true
 }
 
 /// Picks up what the Notch saved while the main window was in the background.
@@ -882,6 +1105,7 @@ fn reread(s: &mut App, focused: bool, _: &mut Tx) {
     if focused {
         pages::flush_note(s);
         s.store.reload();
+        apply_notch_jump(s);
     }
 }
 
@@ -890,9 +1114,34 @@ fn quit_on_close(s: &mut App, tx: &mut Tx) {
     tx.quit();
 }
 
+fn main_window() -> WindowSpec<App> {
+    WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
+        .titlebar(bar())
+        .state(workspace(false))
+        .on_focus(reread)
+        .on_close(quit_on_close)
+}
+
+/// Brings the main window forward, opening it first when the app started without it.
+pub fn show_main(tx: &mut Tx) {
+    rune::open_window(main_window());
+    tx.focus_window("main");
+}
+
+/// Focuses the main window and navigates it to a page, task, note, or file chosen in the Notch.
+pub fn open_in_main(jump: NotchJump, tx: &mut Tx) {
+    if let Ok(mut slot) = PENDING_JUMP.lock() {
+        *slot = Some(jump);
+    }
+    show_main(tx);
+}
+
 fn main() {
     // Headless stills and other tooling flags drive one window.
-    if std::env::args().skip(1).any(|arg| arg.starts_with("--")) {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg.starts_with("--") && arg != autostart::FLAG)
+    {
         let size = if is_notch() {
             pages::notch_size(&workspace(true))
         } else {
@@ -905,13 +1154,33 @@ fn main() {
             .run();
     }
     rune::run_windows(|displays| {
-        vec![
-            WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
-                .titlebar(bar())
-                .state(workspace(false))
-                .on_focus(reread)
-                .on_close(quit_on_close),
-            notch_window(displays),
-        ]
+        // Started at sign-in, only the Notch shows; it opens the main window when asked.
+        if autostart::launched_at_login() {
+            return vec![notch_window(displays)];
+        }
+        vec![main_window(), notch_window(displays)]
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_colors_apply_named_palettes_and_default_to_vestra() {
+        assert_eq!(palette_colors(None), ("#08090b", "#e5e5e5"));
+        assert_eq!(palette_colors(Some("vestra")), ("#08090b", "#e5e5e5"));
+        assert_eq!(palette_colors(Some("nord")), ("#2e3440", "#88c0d0"));
+        assert_eq!(palette_colors(Some("tokyonight")), ("#1a1b26", "#7aa2f7"));
+        assert_eq!(palette_colors(Some("unknown")), ("#08090b", "#e5e5e5"));
+    }
+
+    #[test]
+    fn notch_jump_round_trips_through_pending_slot() {
+        if let Ok(mut slot) = PENDING_JUMP.lock() {
+            *slot = Some(NotchJump::Page(Page::Calendar));
+        }
+        assert!(take_notch_jump() == Some(NotchJump::Page(Page::Calendar)));
+        assert!(take_notch_jump().is_none());
+    }
 }
