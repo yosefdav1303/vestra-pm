@@ -1078,7 +1078,7 @@ fn window_controls(k: &Kit, maximized: bool) -> El {
         .child(
             button("win-close", "Close", &ui::CLOSE)
                 .hover_fill(ui::rgb("#e5484d"))
-                .on_press_tx(quit_on_close),
+                .on_press_tx(|_: &mut App, tx: &mut Tx| tx.close_window()),
         )
 }
 
@@ -1151,13 +1151,20 @@ fn quit_on_close(s: &mut App, tx: &mut Tx) {
     tx.quit();
 }
 
+/// Closing the main window leaves Vestra running with the Notch and the tray, as in React;
+/// the tray's Quit ends it.
+fn close_main(s: &mut App, _: &mut Tx) {
+    MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
+    pages::flush_note(s);
+}
+
 fn main_window() -> WindowSpec<App> {
     MAIN_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
     WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
         .titlebar(bar())
         .state(workspace(false))
         .on_focus(reread)
-        .on_close(quit_on_close)
+        .on_close(close_main)
 }
 
 /// Brings the main window forward, opening it first when the app started without it.

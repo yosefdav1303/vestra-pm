@@ -1487,6 +1487,7 @@ pub fn notch(s: &App, k: &Kit) -> El {
     };
     let zoom = shell.prefs.zoom;
     let (width, height) = shell.window(island::pill(s));
+    island::trace_view(shell.mode, (width, height));
     let shape = el()
         .w(width / zoom)
         .h(height / zoom)

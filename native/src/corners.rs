@@ -212,6 +212,9 @@ pub fn clip_notch(frame: (f32, f32), shape: (f32, f32)) {
         }
     }
     *last = Some(rect);
+    if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
+        eprintln!("notch clip: {rect:?} of {whole} px");
+    }
 }
 
 #[cfg(not(windows))]

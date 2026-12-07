@@ -446,6 +446,20 @@ pub fn pill(s: &App) -> Pill {
     pill_of(s)
 }
 
+/// Logs each shape the Notch view builds, once per change, for the Windows CI shots.
+pub fn trace_view(mode: Mode, shape: (f32, f32)) {
+    static LAST: Mutex<Option<(Mode, (f32, f32))>> = Mutex::new(None);
+    if std::env::var_os("VESTRA_NOTCH_LOG").is_none() {
+        return;
+    }
+    if let Ok(mut last) = LAST.lock()
+        && *last != Some((mode, shape))
+    {
+        *last = Some((mode, shape));
+        eprintln!("notch view: {mode:?} {shape:?}");
+    }
+}
+
 fn trace(s: &App, what: &str) {
     if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
         eprintln!(
