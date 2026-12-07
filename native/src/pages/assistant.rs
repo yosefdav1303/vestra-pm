@@ -100,13 +100,11 @@ pub fn load_chats(s: &mut App) {
     s.chat.current = None;
     s.chat.acts.clear();
     s.chat.before = None;
-    if let Some(reasoning) = s
+    s.chat.reasoning = s
         .store
         .setting(REASONING)
         .filter(|value| matches!(value.as_str(), "off" | "low" | "medium" | "high"))
-    {
-        s.chat.reasoning = reasoning;
-    }
+        .unwrap_or_else(|| "off".to_owned());
     s.chat.memory.facts = s
         .store
         .setting(super::assistant_side::MEMORY)
