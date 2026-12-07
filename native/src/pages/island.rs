@@ -399,9 +399,11 @@ pub fn pill(s: &App) -> Pill {
 fn trace(s: &App, what: &str) {
     if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
         eprintln!(
-            "notch {what}: {:?} {:?}",
+            "notch {what}: {:?} {:?} pointer {:?} {:?}",
             s.island.shell.mode,
-            s.island.shell.window(pill_of(s))
+            s.island.shell.window(pill_of(s)),
+            pointer(),
+            s.island.shell.prefs.behavior
         );
     }
 }
