@@ -180,6 +180,11 @@ fn bot_icon(k: &Kit) -> El {
         .child(icon(&ui::ASSISTANT, 14.0).color(ui::rgb("#60a5fa")))
 }
 
+fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
+    ask(s, design);
+    tx.scroll_to_bottom("chat-thread-scroll");
+}
+
 fn thread(s: &App, k: &Kit) -> El {
     let c = &k.c;
     let mut list = col().w_full().max_w(680.0).py(26.0).gap(18.0);
@@ -195,9 +200,9 @@ fn thread(s: &App, k: &Kit) -> El {
                             .label(t(prompt).to_owned())
                             .focusable(true)
                             .key(format!("chat-prompt-{prompt}"))
-                            .on_press(move |s: &mut App| {
+                            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
                                 s.chat.prompt = TextEdit::new(t(prompt));
-                                ask(s, false);
+                                ask_latest(s, tx, false);
                             }),
                     )
                 })
@@ -450,7 +455,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 k,
             )
             .key("design")
-            .on_press(|s: &mut App| ask(s, true)),
+            .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, true)),
         )
         .child(
             select(s, "chat-preset", presets, Some(&s.preset), |s, value| {
@@ -518,7 +523,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .focusable(true)
                 .key("ask")
                 .child(icon(&ui::ARROW_UP, 14.0).color(ui::rgb("#171717")))
-                .on_press(|s: &mut App| ask(s, false)),
+                .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, false)),
         );
     let card = col()
         .w_full()
@@ -541,11 +546,11 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .placeholder(t("Ask, or type / for skills…"))
                 .on_edit(|s: &mut App| &mut s.chat.prompt)
                 // Enter sends; Shift+Enter keeps its newline.
-                .on_key(|s: &mut App, key: &rune::KeyEvent, _: &mut Tx| {
+                .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
                     if key.key != rune::Key::Enter || key.mods.shift {
                         return false;
                     }
-                    ask(s, false);
+                    ask_latest(s, tx, false);
                     true
                 })
                 .build(k)
@@ -605,6 +610,7 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .px(20.0)
                 .items_center()
                 .scroll(rune::ScrollSpec::stick_bottom())
+                .key("chat-thread-scroll")
                 .child(thread(s, k)),
         )
     };
