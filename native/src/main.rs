@@ -9,6 +9,7 @@ mod desk;
 mod i18n;
 mod pages;
 mod store;
+mod tray;
 mod ui;
 mod update;
 
@@ -958,11 +959,20 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             tx.wake_after(pages::NOTE_SAVE_DELAY);
         }
     }
+    let allow_quit = !s.notch || !MAIN_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(action) = tray::take_action(allow_quit) {
+        match action {
+            tray::Action::Open => show_main(tx),
+            tray::Action::Quit => quit_on_close(s, tx),
+        }
+        changed = true;
+    }
     pages::tick_focus(s, tx) || changed
 }
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {
     pages::flush_note(s);
+    tray::stop();
 }
 
 /// The desktop app's faces: DM Sans for text, Manrope for headings (both OFL, see `assets/`).
@@ -1117,12 +1127,18 @@ fn reread(s: &mut App, focused: bool, _: &mut Tx) {
     }
 }
 
+static MAIN_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn quit_on_close(s: &mut App, tx: &mut Tx) {
+    if !s.notch {
+        MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     save_on_exit(s, tx);
     tx.quit();
 }
 
 fn main_window() -> WindowSpec<App> {
+    MAIN_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
     WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
         .titlebar(bar())
         .state(workspace(false))
@@ -1161,6 +1177,7 @@ fn main() {
             .on_quit(save_on_exit)
             .run();
     }
+    tray::start();
     rune::run_windows(|displays| {
         // Started at sign-in, only the Notch shows; it opens the main window when asked.
         if autostart::launched_at_login() {

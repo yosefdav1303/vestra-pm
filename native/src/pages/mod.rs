@@ -110,7 +110,7 @@ pub use assistant_view::{assistant, chat_name};
 pub use calendar::{CalendarView, calendar};
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use files::{FilesView, files};
-pub use focus::{Timer, focus, log_focus, share_wakes, tick_focus};
+pub use focus::{Timer, focus, log_focus, share_wakes, tick_focus, wake_windows};
 pub use home::home;
 pub use library::new_note;
 pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, wanted_size as notch_size};
