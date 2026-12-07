@@ -59,7 +59,11 @@ FunctionEnd
     Delete "$INSTDIR\Vestra.exe"
     ${If} ${Errors}
       System::Call 'kernel32::SetEnvironmentVariable(t "VESTRA_TARGET", t "$INSTDIR\Vestra.exe")'
-      nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name Vestra -ErrorAction SilentlyContinue | Where-Object { $$_.Path -ieq $$env:VESTRA_TARGET } | ForEach-Object { $$_.CloseMainWindow() | Out-Null }"`
+      StrCpy $R4 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+      ${IfNot} ${FileExists} $R4
+        StrCpy $R4 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+      ${EndIf}
+      nsExec::ExecToLog `"$R4" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name Vestra -ErrorAction SilentlyContinue | Where-Object { $$_.Path -ieq $$env:VESTRA_TARGET } | ForEach-Object { $$_.CloseMainWindow() | Out-Null }"`
       Pop $R3
       StrCpy $R2 0
       ${Do}
@@ -72,7 +76,7 @@ FunctionEnd
         IntOp $R2 $R2 + 1
       ${LoopUntil} $R2 >= 12
       ${If} ${FileExists} "$INSTDIR\Vestra.exe"
-        nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name Vestra -ErrorAction SilentlyContinue | Where-Object { $$_.Path -ieq $$env:VESTRA_TARGET } | ForEach-Object { Stop-Process -Id $$_.Id -Force -ErrorAction SilentlyContinue }"`
+        nsExec::ExecToLog `"$R4" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name Vestra -ErrorAction SilentlyContinue | Where-Object { $$_.Path -ieq $$env:VESTRA_TARGET } | ForEach-Object { Stop-Process -Id $$_.Id -Force -ErrorAction SilentlyContinue }"`
         Pop $R3
         StrCpy $R2 0
         ${Do}
