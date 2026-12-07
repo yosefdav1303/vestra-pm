@@ -207,9 +207,6 @@ pub struct Shell {
     shape: (f32, f32),
     /// The shape changed in a handler: the next poll draws it before the clip shrinks to it.
     redraw: bool,
-    /// Frames still to draw after the shape changed: Windows can leave the first frame drawn
-    /// under a new clip off screen until another one comes, so a few more follow it.
-    pub repaints: u8,
     /// The pointer's last enter or leave, applied by the next poll (`tick`), which draws it.
     hover: Option<Event>,
     /// The task counts are giving the pill to the rest since `turned`.
@@ -228,7 +225,6 @@ impl Default for Shell {
             size: (0.0, 0.0),
             shape: (0.0, 0.0),
             redraw: false,
-            repaints: 0,
             hover: None,
             resting: false,
             turned: Instant::now(),
@@ -521,8 +517,13 @@ pub fn handle(s: &mut App, tx: &mut Tx) {
 /// Resizes the window when the size setting changed, and shows the shape of the current mode.
 pub fn fit(s: &mut App, tx: &mut Tx) {
     let pill = pill_of(s);
-    let frame = s.island.shell.frame(pill);
+    let mut frame = s.island.shell.frame(pill);
     let (shape, before) = (s.island.shell.window(pill), s.island.shell.shape);
+    // A Notch cut down to a sliver can be called occluded, and Rune then stops drawing it until
+    // the window resizes; a one-pixel nudge as it grows back has it draw the new shape at once.
+    if cfg!(windows) && (shape.0 > before.0 || shape.1 > before.1) && frame == s.island.shell.size {
+        frame.1 += 1.0;
+    }
     if frame != s.island.shell.size {
         s.island.shell.size = frame;
         tx.resize_window_instant(frame);
@@ -533,7 +534,6 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
     if shape != before {
         // Nothing resizes the window any more, so ask for the frame that draws the new shape.
         s.island.shell.redraw = true;
-        s.island.shell.repaints = REPAINTS;
         tx.wake_after(Duration::ZERO);
     }
     // Grow the clip at once; shrink it only once the smaller shape is drawn (`tick`).
@@ -547,10 +547,6 @@ fn clip(s: &App) {
 }
 
 /// The Notch's turn in `poll`: rereads saved settings, follows the pointer; true on a change.
-/// How many frames follow a shape change, `REPAINT_GAP` apart.
-const REPAINTS: u8 = 3;
-const REPAINT_GAP: Duration = Duration::from_millis(90);
-
 pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     let before = (s.island.shell.mode, s.island.shell.prefs);
     if PREFS_STALE.swap(false, Ordering::Relaxed) {
@@ -573,11 +569,6 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(40));
     } else {
         clip(s);
-        if s.island.shell.repaints > 0 {
-            s.island.shell.repaints -= 1;
-            changed = true;
-            tx.wake_after(REPAINT_GAP);
-        }
     }
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());

@@ -1500,16 +1500,11 @@ pub fn notch(s: &App, k: &Kit) -> El {
                 island::left(s, tx);
             }
         });
-    // Changes by a hair with each repaint (`Shell::repaints`), so each one is a frame Windows shows.
-    let mark = el()
-        .absolute(0.0, 0.0)
-        .size(1.0, 1.0)
-        .fill(Color::BLACK.alpha(if shell.repaints % 2 == 0 { 0.0 } else { 0.004 }));
     row()
         .w_full()
         .h_full()
         .justify_center()
-        .child(shape.child(mark))
+        .child(shape)
         .sequence(rune::Sequence::new(&ARRIVE))
         .key("notch-shell")
 }
