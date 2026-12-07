@@ -445,6 +445,8 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
     if size != s.island.shell.size {
         s.island.shell.size = size;
         tx.resize_window_instant(size);
+        // Look again once the window has its new size, to hang it back on the middle.
+        tx.wake_after(Duration::from_millis(60));
     }
 }
 
@@ -455,6 +457,11 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
     }
     let mut changed = false;
+    if let Ok(anchor) = ANCHOR.lock()
+        && let Some((center, top, _)) = *anchor
+    {
+        crate::corners::hang_notch(center, top);
+    }
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
     let desk = crate::desk::read();
