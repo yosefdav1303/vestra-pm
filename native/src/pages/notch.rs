@@ -38,9 +38,12 @@ pub(super) const OK: &str = "#4fcf8c";
 const REMINDERS: &str = "notch.reminders";
 pub(super) const CITY: &str = "notch.weather_city";
 
-/// What the Notch window shows, apart from the workspace it shares with the main window.
-#[derive(Default)]
+/// What one Notch window shows, apart from the workspace it shares with the main window.
 pub struct Island {
+    /// The window's key: `notch` on the primary display, `notch-2`, ... on the others.
+    pub key: String,
+    /// Where this Notch hangs: its display's top centre in device pixels, and the display's scale.
+    pub anchor: Option<(i32, i32, f64)>,
     /// Pill, tucked, stepped aside or open, and the choices from Settings.
     pub shell: Shell,
     pub tab: usize,
@@ -57,6 +60,24 @@ pub struct Island {
     pub day: Option<NaiveDate>,
     /// What Capture saved last, newest first: its kind and first line.
     pub captured: Vec<(usize, String)>,
+}
+
+impl Default for Island {
+    fn default() -> Self {
+        Self {
+            key: "notch".to_owned(),
+            anchor: None,
+            shell: Shell::default(),
+            tab: 0,
+            kind: 0,
+            filter: 0,
+            city: rune::TextEdit::default(),
+            city_edit: false,
+            desk: crate::desk::Desk::default(),
+            day: None,
+            captured: Vec::new(),
+        }
+    }
 }
 
 impl Island {
@@ -1469,7 +1490,10 @@ fn panel(s: &App, k: &Kit) -> El {
 
 /// The Notch's arrival once, when its window shows, as the React client's `notch-in`.
 static ARRIVE: [rune::Beat; 2] = [
-    rune::Beat::new(0.0).opacity(0.0).translate(0.0, -6.0).scale(0.97),
+    rune::Beat::new(0.0)
+        .opacity(0.0)
+        .translate(0.0, -6.0)
+        .scale(0.97),
     rune::Beat::new(0.22),
 ];
 
@@ -1478,10 +1502,7 @@ static ARRIVE: [rune::Beat; 2] = [
 pub fn notch(s: &App, k: &Kit) -> El {
     let shell = &s.island.shell;
     let (body, gap) = match shell.mode {
-        Mode::Open => (
-            el().w_full().child(panel(s, k)),
-            shell.prefs.gap(),
-        ),
+        Mode::Open => (el().w_full().child(panel(s, k)), shell.prefs.gap()),
         Mode::Pill => (pill(s), shell.prefs.gap()),
         Mode::Tucked | Mode::Dodged => (handle(), 0.0),
     };

@@ -15,6 +15,14 @@ use crate::{App, Page};
 
 const CHAT_PROMPT: &str = "You are the assistant inside Vestra, a local-first notes and tasks app. Answer briefly, in Markdown, in the user's language.";
 
+/// One provider answer, with the context use it reported when known.
+pub struct Answer {
+    pub text: String,
+    pub tokens: Option<u64>,
+    pub context_used: Option<u64>,
+    pub context_size: Option<u64>,
+}
+
 pub struct Chat {
     /// The provider card the Assistant uses; empty leaves it to Other provider.
     pub provider: String,
@@ -48,8 +56,12 @@ pub struct Chat {
     pub docs: Vec<super::assistant_attach::Doc>,
     /// Spreadsheet attachments already sent in this conversation.
     pub attachments: Vec<super::assistant_attach::DocRef>,
+    /// Context use of the latest answer in this conversation, when the provider reports it
+    /// or returns token counts plus a known context window.
+    pub context_used: Option<u64>,
+    pub context_size: Option<u64>,
     /// The request in flight, and whether its answer is a screen to draw.
-    waiting: Option<(Receiver<Result<(String, Option<u64>), String>>, Want)>,
+    waiting: Option<(Receiver<Result<Answer, String>>, Want)>,
     /// The provider the pending answer is counted for in this month's usage.
     counted: Option<&'static str>,
 }
@@ -77,6 +89,8 @@ impl Default for Chat {
             memory: Default::default(),
             docs: Vec::new(),
             attachments: Vec::new(),
+            context_used: None,
+            context_size: None,
             waiting: None,
             counted: None,
         }
@@ -92,6 +106,8 @@ pub struct SavedChat {
     pub acts: Vec<super::assistant_act::Act>,
     /// Spreadsheet attachments sent in this conversation.
     pub attachments: Vec<super::assistant_attach::DocRef>,
+    pub context_used: Option<u64>,
+    pub context_size: Option<u64>,
 }
 
 const CHATS: &str = "native.chats";
@@ -105,6 +121,8 @@ pub fn load_chats(s: &mut App) {
     s.chat.current = None;
     s.chat.acts.clear();
     s.chat.attachments.clear();
+    s.chat.context_used = None;
+    s.chat.context_size = None;
     s.chat.before = None;
     s.chat.reasoning = s
         .store
@@ -162,6 +180,8 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
                     acts: serde_json::from_value(chat["acts"].clone()).unwrap_or_default(),
                     attachments: serde_json::from_value(chat["attachments"].clone())
                         .unwrap_or_default(),
+                    context_used: chat["context_used"].as_u64(),
+                    context_size: chat["context_size"].as_u64(),
                 })
                 .collect()
         })
@@ -179,8 +199,19 @@ pub(super) fn save_chats(s: &mut App) {
         let turns = s.chat.thread.clone();
         match s.chat.chats.iter_mut().find(|chat| chat.id == id) {
             Some(chat) => {
-                (chat.turns, chat.acts, chat.attachments) =
-                    (turns, s.chat.acts.clone(), s.chat.attachments.clone())
+                (
+                    chat.turns,
+                    chat.acts,
+                    chat.attachments,
+                    chat.context_used,
+                    chat.context_size,
+                ) = (
+                    turns,
+                    s.chat.acts.clone(),
+                    s.chat.attachments.clone(),
+                    s.chat.context_used,
+                    s.chat.context_size,
+                )
             }
             None => {
                 let title: String = turns[0]
@@ -200,6 +231,8 @@ pub(super) fn save_chats(s: &mut App) {
                         turns,
                         acts: s.chat.acts.clone(),
                         attachments: s.chat.attachments.clone(),
+                        context_used: s.chat.context_used,
+                        context_size: s.chat.context_size,
                     },
                 );
             }
@@ -210,7 +243,7 @@ pub(super) fn save_chats(s: &mut App) {
         .chats
         .iter()
         .map(|chat| {
-            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts, "attachments": chat.attachments })
+            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts, "attachments": chat.attachments, "context_used": chat.context_used, "context_size": chat.context_size })
         })
         .collect();
     let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived })
@@ -457,7 +490,14 @@ pub(super) fn ask(s: &mut App, design: bool) {
             }
         }
         let answer = match (route, account) {
-            (Some(route), _) => super::ai::send(&route, &system, &prompt, &images),
+            (Some(route), _) => {
+                super::ai::send(&route, &system, &prompt, &images).map(|(text, tokens)| Answer {
+                    text,
+                    tokens,
+                    context_used: tokens,
+                    context_size: route.context_size,
+                })
+            }
             (None, Some((index, root))) => crate::acp::ask_stream(
                 &root,
                 super::ai::MAKERS[index].id,
@@ -467,14 +507,20 @@ pub(super) fn ask(s: &mut App, design: bool) {
                 &images,
                 None,
             )
-            .map(|answer| (answer.text, answer.tokens)),
+            .map(|answer| Answer {
+                text: answer.text,
+                tokens: answer.tokens,
+                context_used: answer.used,
+                context_size: answer.size,
+            }),
             (None, None) => Err("No provider chosen".to_owned()),
         };
-        let answer = answer.and_then(|(text, tokens)| match excel_target.as_ref() {
-            Some(target) => {
-                super::assistant_excel::finish(target, &text).map(|text| (text, tokens))
-            }
-            None => Ok((super::assistant_web::cited(text, &hits), tokens)),
+        let answer = answer.and_then(|mut answer| {
+            answer.text = match excel_target.as_ref() {
+                Some(target) => super::assistant_excel::finish(target, &answer.text)?,
+                None => super::assistant_web::cited(answer.text, &hits),
+            };
+            Ok(answer)
         });
         reply.send(answer).ok();
         super::focus::wake_windows();
@@ -539,11 +585,13 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     if reply.is_ok() {
         s.chat.plan.finish();
     }
-    let reply = reply.map(|(text, tokens)| {
+    let reply = reply.map(|answer| {
         if let Some(id) = s.chat.counted.take() {
-            super::settings_usage::count(s, id, tokens);
+            super::settings_usage::count(s, id, answer.tokens);
         }
-        text
+        s.chat.context_used = answer.context_used;
+        s.chat.context_size = answer.context_size;
+        answer.text
     });
     match reply {
         Ok(text) if want == Want::Diagram => match super::assistant_make::draw(s, &text) {

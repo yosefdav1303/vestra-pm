@@ -15,13 +15,64 @@ const SHOWN: usize = 14;
 /// Provider kind and base URL the models belong to.
 type Pair = (String, String);
 
+/// A model id and, when the provider says it, its context window in tokens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub context: Option<u64>,
+}
+
+fn token_count(value: &Value) -> Option<u64> {
+    if let Some(count) = value.as_u64() {
+        return (count > 0).then_some(count);
+    }
+    let text = value.as_str()?.trim().to_ascii_lowercase();
+    let multiplier = if text.ends_with('m') {
+        1_000_000
+    } else if text.ends_with('k') {
+        1_000
+    } else {
+        1
+    };
+    let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u64>().ok()?.checked_mul(multiplier)
+}
+
+/// Context-window fields used by OpenRouter, Google, and OpenAI-compatible routers.
+fn context_size(item: &Value) -> Option<u64> {
+    const KEYS: [&str; 9] = [
+        "context_length",
+        "context_window",
+        "contextWindow",
+        "context_window_tokens",
+        "context_size",
+        "max_context_tokens",
+        "max_input_tokens",
+        "input_token_limit",
+        "inputTokenLimit",
+    ];
+    for key in KEYS {
+        if let Some(count) = token_count(&item[key]) {
+            return Some(count);
+        }
+    }
+    for parent in ["top_provider", "limits", "metadata"] {
+        for key in KEYS {
+            if let Some(count) = token_count(&item[parent][key]) {
+                return Some(count);
+            }
+        }
+    }
+    None
+}
+
 #[derive(Default)]
 pub enum Models {
     #[default]
     Idle,
     Due(Pair, f64),
     Asking(Pair),
-    Found(Pair, Vec<String>),
+    Found(Pair, Vec<ModelInfo>),
 }
 
 impl Models {
@@ -33,10 +84,10 @@ impl Models {
     }
 }
 
-static FOUND: Mutex<Option<(Pair, Vec<String>)>> = Mutex::new(None);
+static FOUND: Mutex<Option<(Pair, Vec<ModelInfo>)>> = Mutex::new(None);
 
 /// Model names out of a provider's list answer, sorted and without repeats.
-pub fn listed(kind: &str, data: &Value) -> Vec<String> {
+pub fn listed(kind: &str, data: &Value) -> Vec<ModelInfo> {
     let rows = if kind == "ollama" {
         data["models"].as_array()
     } else {
@@ -44,7 +95,7 @@ pub fn listed(kind: &str, data: &Value) -> Vec<String> {
             .as_array()
             .or_else(|| data["models"].as_array())
     };
-    let mut models: Vec<String> = rows
+    let mut models: Vec<ModelInfo> = rows
         .into_iter()
         .flatten()
         .filter_map(|item| {
@@ -60,15 +111,18 @@ pub fn listed(kind: &str, data: &Value) -> Vec<String> {
             item["id"]
                 .as_str()
                 .or_else(|| item["name"].as_str())
-                .map(|name| name.trim_start_matches("models/").to_owned())
+                .map(|name| ModelInfo {
+                    id: name.trim_start_matches("models/").to_owned(),
+                    context: context_size(item),
+                })
         })
         .collect();
-    models.sort();
-    models.dedup();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
     models
 }
 
-fn ask(kind: &str, url: &str, key: Option<&str>) -> Vec<String> {
+fn ask(kind: &str, url: &str, key: Option<&str>) -> Vec<ModelInfo> {
     if ai::safe(url, key.is_some()).is_err() {
         return Vec::new();
     }
@@ -179,12 +233,17 @@ pub(super) fn choices(s: &App, k: &Kit) -> Option<El> {
     }
     let current = s.set.ai.model.text.trim();
     let mut chips = row().w_full().gap(5.0).pt(8.0).pb(8.0).flex_wrap();
-    for model in list.iter().take(SHOWN) {
-        let name = model.clone();
+    for info in list.iter().take(SHOWN) {
+        let name = info.id.clone();
+        let context = info.context;
         chips = chips.child(
-            chip(model, current == model, k)
-                .key(format!("ai-model-{model}"))
-                .on_press(move |s: &mut App| s.set.ai.model = rune::TextEdit::new(&name)),
+            chip(&info.id, current == info.id, k)
+                .key(format!("ai-model-{}", info.id))
+                .on_press(move |s: &mut App| {
+                    s.set.ai.model = rune::TextEdit::new(&name);
+                    s.set.ai.context_size = context;
+                    super::settings_ai::dirty_custom(s);
+                }),
         );
     }
     Some(chips)

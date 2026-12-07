@@ -61,9 +61,9 @@ mod notch;
 mod notch_desk;
 mod notes;
 mod notes_images;
-mod notes_inline;
 #[cfg(test)]
 mod notes_images_tests;
+mod notes_inline;
 mod notes_page;
 mod notes_table;
 #[cfg(test)]
@@ -142,4 +142,4 @@ pub use templates::templates;
 pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
 
-pub use island::{hang as hang_notch, tick as tick_notch};
+pub use island::tick as tick_notch;

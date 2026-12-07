@@ -1,7 +1,9 @@
 //! Settings → AI provider: a card per provider with its API key and model, and Other
 //! provider for Ollama or a custom address.
 
-use rune::{El, TextEdit, Tx, col, el, icon, row, spacer, text};
+use std::time::{Duration, Instant};
+
+use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
 use super::ai::{self, CHOICE, CUSTOM_KEY, KINDS, MAKERS};
@@ -26,6 +28,10 @@ pub struct Form {
     custom_held: bool,
     /// The provider the Assistant answers through now, by name.
     pub using: Option<String>,
+    /// Context window tokens the picked model reported, when known.
+    pub context_size: Option<u64>,
+    /// Latest Other provider edit waiting for its short autosave pause.
+    save_dirty: Option<Instant>,
     said: Option<String>,
     error: Option<String>,
     pub subs: super::settings_sub::Subs,
@@ -48,6 +54,8 @@ impl Default for Form {
             key: blank(),
             custom_held: false,
             using: None,
+            context_size: None,
+            save_dirty: None,
             said: None,
             error: None,
             subs: super::settings_sub::Subs::default(),
@@ -124,6 +132,11 @@ pub fn load_ai(s: &mut App) {
     form.name = saved("provider.name", preset.1);
     form.url = saved("provider.url", preset.3);
     form.kind = kind;
+    form.context_size = s
+        .store
+        .setting("provider.context")
+        .and_then(|size| size.parse::<u64>().ok())
+        .filter(|size| *size > 0);
     // A key saved before the choice existed keeps answering.
     s.chat.provider = s.store.setting(CHOICE).unwrap_or_else(|| {
         MAKERS
@@ -186,17 +199,6 @@ fn save_card_key(s: &mut App, index: usize) {
     tell(s, outcome);
 }
 
-fn remove_card_key(s: &mut App, index: usize) {
-    let outcome = ai::delete_key(MAKERS[index].id).map(|()| {
-        s.set.ai.held[index] = false;
-        "API key removed"
-    });
-    if outcome.is_ok() && s.chat.provider == MAKERS[index].id {
-        choose(s, "");
-    }
-    tell(s, outcome);
-}
-
 fn save_card_model(s: &mut App, index: usize) -> bool {
     let model = s.set.ai.models[index].text.trim().to_owned();
     if model.is_empty() {
@@ -222,6 +224,29 @@ fn pick_kind(s: &mut App, kind: &'static str) {
     form.name = TextEdit::new(preset.1);
     form.model = TextEdit::new(preset.2);
     form.url = TextEdit::new(preset.3);
+    form.context_size = None;
+    dirty_custom(s);
+}
+
+const CUSTOM_SAVE_DELAY: Duration = Duration::from_millis(900);
+
+pub(super) fn dirty_custom(s: &mut App) {
+    s.set.ai.save_dirty = Some(Instant::now());
+}
+
+/// Saves the Other provider after typing settles, so the form has no Save button.
+pub fn tick_custom_save(s: &mut App, tx: &mut Tx) -> bool {
+    let Some(edited) = s.set.ai.save_dirty else {
+        return false;
+    };
+    let left = CUSTOM_SAVE_DELAY.saturating_sub(edited.elapsed());
+    if !left.is_zero() {
+        tx.wake_after(left);
+        return false;
+    }
+    s.set.ai.save_dirty = None;
+    save_custom(s, tx);
+    true
 }
 
 fn save_custom(s: &mut App, _: &mut Tx) {
@@ -253,23 +278,22 @@ fn save_custom(s: &mut App, _: &mut Tx) {
         s.set.ai.key = TextEdit::new("");
         s.set.ai.custom_held = true;
     }
+    let context = s
+        .set
+        .ai
+        .context_size
+        .map(|size| size.to_string())
+        .unwrap_or_default();
     for (setting, value) in [
-        ("provider.kind", &kind),
-        ("provider.name", &name),
-        ("provider.model", &model),
-        ("provider.url", &url),
+        ("provider.kind", kind.as_str()),
+        ("provider.name", name.as_str()),
+        ("provider.model", model.as_str()),
+        ("provider.url", url.as_str()),
+        ("provider.context", context.as_str()),
     ] {
         write(s, setting, value);
     }
     tell(s, Ok("Provider saved"));
-}
-
-fn remove_custom_key(s: &mut App) {
-    let outcome = ai::delete_custom_key().map(|()| {
-        s.set.ai.custom_held = false;
-        "API key removed"
-    });
-    tell(s, outcome);
 }
 
 pub(super) fn input(edit: &TextEdit, hint: &str, width: f32) -> TextInput {
@@ -344,23 +368,15 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
                 }),
         );
     let controls = if held {
-        row()
-            .gap(6.0)
-            .center_y()
-            .child(
-                input(&form.models[index], maker.model, 220.0)
-                    .on_edit(move |s: &mut App| &mut s.set.ai.models[index])
-                    .on_submit(move |s: &mut App, _: &mut Tx| {
-                        save_card_model(s, index);
-                    })
-                    .build(k)
-                    .key(format!("ai-model-{}", maker.id)),
-            )
-            .child(
-                btn(None, t("Remove key"), Look::Outline, false, k)
-                    .key(format!("ai-remove-{}", maker.id))
-                    .on_press(move |s: &mut App| remove_card_key(s, index)),
-            )
+        row().gap(6.0).center_y().child(
+            input(&form.models[index], maker.model, 220.0)
+                .on_edit(move |s: &mut App| &mut s.set.ai.models[index])
+                .on_submit(move |s: &mut App, _: &mut Tx| {
+                    save_card_model(s, index);
+                })
+                .build(k)
+                .key(format!("ai-model-{}", maker.id)),
+        )
     } else {
         row()
             .gap(6.0)
@@ -482,22 +498,22 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
     } else {
         "API key".to_owned()
     };
-    let mut key_row = row().gap(6.0).center_y().child(
-        input(&form.key, t("Saved securely"), 260.0)
+    let key_hint = if form.custom_held {
+        "********"
+    } else {
+        t("Paste the key here")
+    };
+    let key_row = row().gap(6.0).center_y().child(
+        input(&form.key, key_hint, 260.0)
             .secure()
-            .on_edit(|s: &mut App| &mut s.set.ai.key)
+            .on_edit(|s: &mut App| {
+                dirty_custom(s);
+                &mut s.set.ai.key
+            })
             .on_submit(save_custom)
             .build(k)
             .key("ai-custom-key"),
     );
-    if form.custom_held {
-        key_row = key_row.child(
-            btn(None, t("Remove key"), Look::Outline, false, k)
-                .key("ai-custom-remove")
-                .on_press(remove_custom_key),
-        );
-    }
-    let unfinished = form.model.text.trim().is_empty() || form.url.text.trim().is_empty();
     let page = col()
         .w_full()
         .child(head(
@@ -517,7 +533,11 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             "",
             Some(
                 input(&form.model, "gpt-4o-mini", 260.0)
-                    .on_edit(|s: &mut App| &mut s.set.ai.model)
+                    .on_edit(|s: &mut App| {
+                        s.set.ai.context_size = None;
+                        dirty_custom(s);
+                        &mut s.set.ai.model
+                    })
                     .on_submit(save_custom)
                     .build(k)
                     .key("ai-custom-model"),
@@ -530,7 +550,10 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             "",
             Some(
                 input(&form.name, "OpenAI", 260.0)
-                    .on_edit(|s: &mut App| &mut s.set.ai.name)
+                    .on_edit(|s: &mut App| {
+                        dirty_custom(s);
+                        &mut s.set.ai.name
+                    })
                     .on_submit(save_custom)
                     .build(k)
                     .key("ai-custom-name"),
@@ -542,7 +565,10 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             "",
             Some(
                 input(&form.url, "https://api.openai.com/v1", 260.0)
-                    .on_edit(|s: &mut App| &mut s.set.ai.url)
+                    .on_edit(|s: &mut App| {
+                        dirty_custom(s);
+                        &mut s.set.ai.url
+                    })
                     .on_submit(save_custom)
                     .build(k)
                     .key("ai-custom-url"),
@@ -554,19 +580,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             t("Saved in this computer's credential store."),
             Some(key_row),
             k,
-        ))
-        .child(
-            row()
-                .pt(14.0)
-                .gap(10.0)
-                .center_y()
-                .child(
-                    btn(None, t("Save provider"), Look::Primary, unfinished, k)
-                        .key("ai-custom-save")
-                        .on_press_tx(save_custom),
-                )
-                .child(spacer()),
-        );
+        ));
     let (words, color) = match (&form.error, &form.said) {
         (Some(error), _) => (error.clone(), k.c.danger.fg),
         (None, Some(said)) => (said.clone(), ui::rgb(OK)),
