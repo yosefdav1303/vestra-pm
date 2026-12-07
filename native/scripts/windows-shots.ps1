@@ -6,6 +6,10 @@ Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class Mouse {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
+  [StructLayout(LayoutKind.Sequential)] public struct P { public int X; public int Y; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder s, int n);
+  public static string Under(int x, int y) { var s = new System.Text.StringBuilder(256); GetWindowText(WindowFromPoint(new P { X = x, Y = y }), s, 256); return s.ToString(); }
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   public static void Click() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
 }
@@ -34,7 +38,6 @@ function Point([int]$x, [int]$y, [int]$wait = 900) {
 $middle = [int]($screen.Width / 2)
 $env:VESTRA_NOTCH_LOG = "1"
 $env:RUNE_GPU_LOG = "1"
-$env:RUNE_FRAME_LOG = Join-Path $Out "frames.jsonl"
 $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch.log")
 Start-Sleep -Seconds 15
 if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
@@ -69,11 +72,9 @@ c.commit()
 '{"chats":[{"id":1,"title":"Old chat","at":1,"messages":[{"id":1,"role":"user","text":"hi"},{"id":2,"role":"assistant","text":"hello from 0.6"}]}],"archived":[],"activeId":1,"folders":[]}' |
   Out-File -Encoding utf8NoBOM (Join-Path $workspace ".vestra\assistant-history.json")
 $number = 7
-foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @("bar", "1.4", "dodge"), @("island", "1", "always"), @("bar", "1", "dodge"), @("bar", "1", "dodge", "pass"), @("island", "1", "always", "pass"))) {
+foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @("bar", "1.4", "dodge"), @("island", "1", "always"), @("bar", "1", "dodge"))) {
   Setting $case[0] $case[1] $case[2]
   $name = "{0}-{1}-{2}" -f $case[0], $case[1], $case[2]
-  if ($case.Count -gt 3) { $env:VESTRA_NOTCH_PASS = "1"; $name += "-pass" } else { Remove-Item Env:VESTRA_NOTCH_PASS -ErrorAction SilentlyContinue }
-  $env:RUNE_FRAME_LOG = Join-Path $Out "frames-$name.jsonl"
   $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch-$name.log")
   Start-Sleep -Seconds 12
   if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
@@ -82,6 +83,8 @@ foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @(
   Point $middle 0 1200; Shot ("{0:d2}-{1}-top-edge" -f ($number + 2), $name)
   Point $middle 150 1200; Shot ("{0:d2}-{1}-inside" -f ($number + 3), $name)
   Point 200 600 4000; Shot ("{0:d2}-{1}-left" -f ($number + 4), $name)
+  # Below the pill, inside the Notch window's frame: the click must reach the window behind.
+  "{0}: under ({1}, 200) is '{2}'" -f $name, $middle, [Mouse]::Under($middle, 200) | Out-File -Append (Join-Path $Out "click-through.txt")
   $number += 5
   Stop-Process -Id $process.Id
   Start-Sleep -Seconds 2
