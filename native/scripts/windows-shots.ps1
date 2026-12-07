@@ -35,5 +35,40 @@ Point $middle 0; Shot "03-top-edge"
 Point $middle 150; Shot "04-inside-panel"
 Point ($middle - 150) 370 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"
 Point 200 600 1500; Shot "06-left"
-"Screen: $($screen.Width)x$($screen.Height)" | Out-File (Join-Path $Out "info.txt")
 Stop-Process -Id $process.Id
+
+# Each Notch setting in turn, on a workspace the old app left a project and a chat in.
+$workspace = Join-Path $env:APPDATA "com.vestra.productivity\workspace"
+function Setting([string]$style, [string]$size, [string]$behavior) {
+  $code = @"
+import sqlite3, sys, time
+c = sqlite3.connect(sys.argv[1])
+now = int(time.time())
+for key, value in zip(('notch.style', 'notch.size', 'notch.behavior'), sys.argv[2:5]):
+    c.execute('INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', (key, value, now))
+if not c.execute('SELECT 1 FROM projects').fetchone():
+    c.execute('INSERT INTO projects(name, created_at, updated_at) VALUES (?, ?, ?)', ('Old project', now, now))
+c.commit()
+"@
+  python -c $code (Join-Path $workspace ".vestra\workspace.db") $style $size $behavior
+  if ($LASTEXITCODE -ne 0) { throw "could not write the Notch settings" }
+}
+'{"chats":[{"id":1,"title":"Old chat","at":1,"messages":[{"id":1,"role":"user","text":"hi"},{"id":2,"role":"assistant","text":"hello from 0.6"}]}],"archived":[],"activeId":1,"folders":[]}' |
+  Out-File -Encoding utf8NoBOM (Join-Path $workspace ".vestra\assistant-history.json")
+$number = 7
+foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @("bar", "1.4", "dodge"), @("island", "1", "always"))) {
+  Setting $case[0] $case[1] $case[2]
+  $name = "{0}-{1}-{2}" -f $case[0], $case[1], $case[2]
+  $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch-$name.log")
+  Start-Sleep -Seconds 12
+  if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
+  Point 200 600; Shot ("{0:d2}-{1}-idle" -f $number, $name)
+  Point $middle 120 300; Point $middle 60 300; Point $middle 20 1200; Shot ("{0:d2}-{1}-from-below" -f ($number + 1), $name)
+  Point $middle 0 1200; Shot ("{0:d2}-{1}-top-edge" -f ($number + 2), $name)
+  Point $middle 150 1200; Shot ("{0:d2}-{1}-inside" -f ($number + 3), $name)
+  Point 200 600 4000; Shot ("{0:d2}-{1}-left" -f ($number + 4), $name)
+  $number += 5
+  Stop-Process -Id $process.Id
+  Start-Sleep -Seconds 2
+}
+"Screen: $($screen.Width)x$($screen.Height)" | Out-File (Join-Path $Out "info.txt")

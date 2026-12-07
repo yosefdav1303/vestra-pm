@@ -647,6 +647,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
+    // Pages and the Notch change in place: nothing slides or grows on the way.
+    cx.reduced_motion(true);
     // The Notch always stays dark.
     let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
     let palette = (!s.notch).then(|| s.store.setting("native.palette")).flatten();
