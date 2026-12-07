@@ -35,7 +35,7 @@ pub fn take_action(allow_quit: bool) -> Option<Action> {
 mod imp {
     use std::ffi::c_void;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
     use super::{Action, queue};
 
@@ -67,6 +67,7 @@ mod imp {
     const TRAY_ID: u32 = 1;
 
     static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+    static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
     static NEXT_NOTE: Mutex<Option<(String, String)>> = Mutex::new(None);
 
     #[repr(C)]
@@ -125,6 +126,7 @@ mod imp {
 
     #[link(name = "user32")]
     unsafe extern "system" {
+        fn RegisterWindowMessageW(lpstring: *const u16) -> u32;
         fn RegisterClassW(lpwndclass: *const WndClassW) -> u16;
         fn CreateWindowExW(
             dwexstyle: u32,
@@ -210,6 +212,19 @@ mod imp {
         }
     }
 
+    unsafe fn add_icon(hwnd: *mut c_void) {
+        let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
+        let mut icon = unsafe { LoadIconW(hinst, 1usize as *const u16) };
+        if icon.is_null() {
+            icon = unsafe { LoadIconW(std::ptr::null_mut(), 32512usize as *const u16) };
+        }
+        let mut nid = blank_nid(hwnd);
+        nid.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.h_icon = icon;
+        copy_wide(&mut nid.sz_tip, "Vestra");
+        unsafe { Shell_NotifyIconW(NIM_ADD, &mut nid) };
+    }
+
     unsafe fn show_menu(hwnd: *mut c_void) {
         let menu = unsafe { CreatePopupMenu() };
         if menu.is_null() {
@@ -284,6 +299,10 @@ mod imp {
                 unsafe { PostQuitMessage(0) };
                 0
             }
+            m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+                unsafe { add_icon(hwnd) };
+                0
+            }
             _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         }
     }
@@ -328,15 +347,9 @@ mod imp {
                     return;
                 }
                 TRAY_HWND.store(hwnd as isize, Ordering::SeqCst);
-                let mut icon = LoadIconW(hinst, 1usize as *const u16);
-                if icon.is_null() {
-                    icon = LoadIconW(std::ptr::null_mut(), 32512usize as *const u16);
-                }
-                let mut nid = blank_nid(hwnd);
-                nid.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-                nid.h_icon = icon;
-                copy_wide(&mut nid.sz_tip, "Vestra");
-                Shell_NotifyIconW(NIM_ADD, &mut nid);
+                let created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
+                TASKBAR_CREATED.store(created, Ordering::Relaxed);
+                add_icon(hwnd);
 
                 let mut msg = Msg {
                     hwnd: std::ptr::null_mut(),
