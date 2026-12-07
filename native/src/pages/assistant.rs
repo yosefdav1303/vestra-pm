@@ -204,12 +204,19 @@ pub(super) fn save_chats(s: &mut App) {
 
 /// What the workspace itself can say without a provider: matching notes, tasks, projects, and files.
 fn local_answer(s: &App, prompt: &str) -> String {
-    let words: Vec<String> = prompt
-        .to_lowercase()
+    let lower = prompt.to_lowercase();
+    let mut words: Vec<String> = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| word.len() > 3)
         .map(str::to_owned)
         .collect();
+    if words.is_empty() {
+        words = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.len() >= 2)
+            .map(str::to_owned)
+            .collect();
+    }
     let hit = |text: &str| {
         let text = text.to_lowercase();
         words.iter().any(|word| text.contains(word))
