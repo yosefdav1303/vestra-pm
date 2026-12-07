@@ -61,6 +61,7 @@ mod notch;
 mod notch_desk;
 mod notes;
 mod notes_images;
+mod notes_inline;
 #[cfg(test)]
 mod notes_images_tests;
 mod notes_page;
