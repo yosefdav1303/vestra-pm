@@ -494,8 +494,17 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
         // Look again once the window has its new size, to hang it back on the middle.
         tx.wake_after(Duration::from_millis(60));
     }
-    s.island.shell.shape = s.island.shell.window(pill);
-    clip(s);
+    let shape = s.island.shell.window(pill);
+    let before = s.island.shell.shape;
+    s.island.shell.shape = shape;
+    // A change of mode from a hover handler must still be drawn: nothing resizes the window now.
+    tx.invalidate();
+    if shape.0 >= before.0 && shape.1 >= before.1 {
+        clip(s);
+    } else {
+        // Shrink the clip only once the smaller shape is drawn, so no frame shows a cut-off panel.
+        tx.wake_after(Duration::from_millis(40));
+    }
 }
 
 fn clip(s: &App) {
