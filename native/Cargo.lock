@@ -2954,6 +2954,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "procwatch"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=2bf132a94b371bb2d2657555952eedc1f541d433#2bf132a94b371bb2d2657555952eedc1f541d433"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3248,6 +3256,7 @@ dependencies = [
  "parley",
  "png",
  "pollster",
+ "procwatch",
  "raw-window-handle",
  "rfd",
  "rune-core",

@@ -34,6 +34,7 @@ function Point([int]$x, [int]$y, [int]$wait = 900) {
 $middle = [int]($screen.Width / 2)
 $env:VESTRA_NOTCH_LOG = "1"
 $env:RUNE_GPU_LOG = "1"
+$env:RUNE_FRAME_LOG = Join-Path $Out "frames.jsonl"
 $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch.log")
 Start-Sleep -Seconds 15
 if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
@@ -71,6 +72,7 @@ $number = 7
 foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @("bar", "1.4", "dodge"), @("island", "1", "always"), @("bar", "1", "dodge"))) {
   Setting $case[0] $case[1] $case[2]
   $name = "{0}-{1}-{2}" -f $case[0], $case[1], $case[2]
+  $env:RUNE_FRAME_LOG = Join-Path $Out "frames-$name.jsonl"
   $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch-$name.log")
   Start-Sleep -Seconds 12
   if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
