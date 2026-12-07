@@ -62,16 +62,23 @@ pub fn round_main() {
         right: 0,
         bottom: 0,
     };
-    // SAFETY: `window` is this process's main window and `frame` outlives the call.
+    let mut client = frame;
+    let mut origin = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    // SAFETY: `window` is this process's main window and the out-parameters outlive the calls.
     let zoomed = unsafe {
         GetWindowRect(window, &mut frame);
+        windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(window, &mut client);
+        windows_sys::Win32::Graphics::Gdi::ClientToScreen(window, &mut origin);
         IsZoomed(window) != 0
     };
-    let (wide, tall) = (frame.right - frame.left, frame.bottom - frame.top);
+    // The cut-out follows the client area: the resize border Windows keeps around it is
+    // invisible only while the window has no region, and would show as a pale edge.
+    let (left, top) = (origin.x - frame.left, origin.y - frame.top);
+    let (wide, tall) = (client.right - client.left, client.bottom - client.top);
     // SAFETY: `window` is a live window of this process.
     let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(window) }.max(96);
     let across = (RADIUS * 2.0 * f64::from(dpi) / 96.0).round() as i32;
-    let size = if zoomed { 0 } else { wide * 65536 + tall };
+    let size = if zoomed { 0 } else { (wide * 65536 + tall) ^ (left << 12 | top) };
     if CUT.swap(size, Ordering::Relaxed) == size {
         return;
     }
@@ -80,7 +87,7 @@ pub fn round_main() {
         let region = if zoomed {
             std::ptr::null_mut()
         } else {
-            CreateRoundRectRgn(0, 0, wide + 1, tall + 1, across, across)
+            CreateRoundRectRgn(left, top, left + wide + 1, top + tall + 1, across, across)
         };
         SetWindowRgn(window, region, 1);
     }
