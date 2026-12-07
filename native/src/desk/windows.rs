@@ -30,10 +30,29 @@ pub fn now_playing() -> Option<Media> {
     }
     let seconds = |ticks: i64| (ticks as f64 / 10_000_000.0).max(0.0);
     let (position, duration) = session.GetTimelineProperties().map_or((0.0, 0.0), |line| {
-        (
-            line.Position().map_or(0.0, |span| seconds(span.Duration)),
-            line.EndTime().map_or(0.0, |span| seconds(span.Duration)),
-        )
+        let position = line.Position().map_or(0.0, |span| seconds(span.Duration));
+        // `Position` is where the song was at `LastUpdatedTime`, not when it is read: apps
+        // like Spotify only refresh their timeline now and then. Count the reading on to now
+        // while the song plays, or lyrics drift off the music by the age of the snapshot.
+        let age = line.LastUpdatedTime().map_or(0.0, |stamp| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            // A Windows FILETIME counts 100 ns ticks since 1601; Unix time starts in 1970.
+            let ticks = 116_444_736_000_000_000
+                + now.as_secs() as i64 * 10_000_000
+                + i64::from(now.subsec_nanos() / 100);
+            seconds(ticks - stamp.UniversalTime)
+        });
+        let playing = status == Status::Playing;
+        let end = line.EndTime().map_or(0.0, |span| seconds(span.Duration));
+        let position = if playing {
+            let counted = position + age;
+            if end > 0.0 { counted.min(end) } else { counted }
+        } else {
+            position
+        };
+        (position, end)
     });
     let words = |value: windows::core::Result<windows::core::HSTRING>| {
         value.map(|value| value.to_string()).unwrap_or_default()

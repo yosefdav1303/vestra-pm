@@ -370,22 +370,35 @@ fn lyrics(artist: &str, title: &str, duration: f64) -> Result<Vec<(f64, String)>
     if !synced.trim().is_empty() {
         return Ok(parse_lrc(synced));
     }
-    // Untimed lyrics are spread evenly over the song.
+    // Untimed lyrics have no true timing, but spreading them over the whole song puts the
+    // first line at 0:00 where the intro plays, so every line runs ahead of the singing.
+    // Voices rarely fill the record: keep the lines inside the middle of it instead.
     let plain: Vec<&str> = words("plainLyrics")
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect();
-    let step = if plain.len() > 1 {
-        duration.max(0.0) / plain.len() as f64
+    Ok(spread_plain(plain.len(), duration)
+        .into_iter()
+        .zip(plain)
+        .map(|(time, line)| (time, line.to_owned()))
+        .collect())
+}
+
+/// Even times for `count` untimed lines, inside the song's middle rather than edge to edge:
+/// intros and outros are instrumental in most records.
+pub fn spread_plain(count: usize, duration: f64) -> Vec<f64> {
+    if count == 0 || duration <= 0.0 {
+        return Vec::new();
+    }
+    let start = duration * 0.07;
+    let span = duration * 0.86;
+    let step = if count > 1 {
+        span / (count - 1) as f64
     } else {
         0.0
     };
-    Ok(plain
-        .into_iter()
-        .enumerate()
-        .map(|(index, line)| (index as f64 * step, line.to_owned()))
-        .collect())
+    (0..count).map(|index| start + index as f64 * step).collect()
 }
 
 /// The names to look a city up by, most exact first: Open-Meteo doesn't know "Jakarta Selatan"

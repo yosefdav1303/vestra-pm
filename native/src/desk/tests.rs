@@ -61,3 +61,13 @@ fn reads_an_open_meteo_forecast() {
     assert_eq!(sky_name(weather.hours[0].code), "Rain");
     assert!(weather_from("Jakarta", &serde_json::json!({})).is_none());
 }
+
+#[test]
+fn untimed_lines_stay_inside_the_songs_middle() {
+    let times = spread_plain(10, 200.0);
+    assert_eq!(times.len(), 10);
+    assert!((times[0] - 14.0).abs() < 0.001);
+    assert!((times[9] - 186.0).abs() < 0.001);
+    assert!(spread_plain(0, 200.0).is_empty());
+    assert!(spread_plain(3, 0.0).is_empty());
+}
