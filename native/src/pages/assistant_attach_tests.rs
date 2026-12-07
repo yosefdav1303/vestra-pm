@@ -1,10 +1,12 @@
 use super::assistant_attach::{Doc, outgoing, shown};
+use std::path::PathBuf;
 
 fn doc(name: &str, text: &str) -> Doc {
     Doc {
         name: name.to_owned(),
         text: text.to_owned(),
         image: None,
+        source: None,
     }
 }
 
@@ -31,4 +33,25 @@ fn long_documents_are_cut_to_the_shared_budget() {
     let sent = outgoing(&[], &[doc("a.txt", &long), doc("b.txt", &long)], "sum");
     assert!(sent.len() < 25_000);
     assert!(sent.contains("[b.txt]"));
+}
+
+#[test]
+fn spreadsheet_attachment_metadata_round_trips_through_saved_chats() {
+    let saved = serde_json::json!({
+        "chats": [{
+            "id": 7,
+            "title": "Excel",
+            "folder": "",
+            "turns": [],
+            "acts": [],
+            "attachments": [{ "name": "budget.xlsx", "path": "/tmp/budget.xlsx" }]
+        }]
+    });
+    let chats = super::assistant::read_chats(&saved);
+    assert_eq!(chats[0].attachments.len(), 1);
+    assert_eq!(chats[0].attachments[0].name, "budget.xlsx");
+    assert_eq!(
+        chats[0].attachments[0].path,
+        PathBuf::from("/tmp/budget.xlsx")
+    );
 }

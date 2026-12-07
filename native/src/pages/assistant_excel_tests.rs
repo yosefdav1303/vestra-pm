@@ -1,0 +1,80 @@
+use super::assistant_excel::{Target, apply, finish, parse, wants_edit};
+
+fn workbook() -> (std::path::PathBuf, Target) {
+    let dir = std::env::temp_dir().join(format!(
+        "vestra-excel-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("input.xlsx");
+    let mut book = umya_spreadsheet::new_file();
+    let sheet = book.active_sheet_mut();
+    sheet.set_name("Data");
+    sheet.cell_mut("A1").set_value_string("Item");
+    sheet.cell_mut("B1").set_value_string("Qty");
+    sheet.cell_mut("A2").set_value_string("Invoice");
+    sheet.cell_mut("B2").set_value_number(4);
+    umya_spreadsheet::writer::xlsx::write(&book, &path).unwrap();
+    let target = Target {
+        name: "input.xlsx".into(),
+        path: path.clone(),
+    };
+    (dir, target)
+}
+
+#[test]
+fn imperative_excel_requests_are_edits_but_advisory_questions_are_not() {
+    assert!(wants_edit("oke tambahkan di excelnya", true));
+    assert!(wants_edit("update workbook ini dengan analisa", true));
+    assert!(!wants_edit("apa yang perlu ditambahkan di excelnya?", true));
+    assert!(!wants_edit("oke tambahkan di excelnya", false));
+}
+
+#[test]
+fn an_edit_plan_is_written_to_a_copy_not_the_original() {
+    let (dir, target) = workbook();
+    let plan = parse(
+        r#"{"summary":"Tambah sheet QA dan kolom risiko.","operations":[
+          {"type":"create_sheet","name":"QA_Saran"},
+          {"type":"set_row","sheet":"QA_Saran","row":1,"values":["Area","Saran"]},
+          {"type":"append_row","sheet":"QA_Saran","values":["Invoice","Perlu audit qty"]},
+          {"type":"add_column","sheet":"Data","header":"Risk","values":["High"]},
+          {"type":"set_cell","sheet":"Data","cell":"D2","value":"=B2*2"}
+        ]}"#,
+    )
+    .unwrap();
+    let output = apply(&target, &plan).unwrap();
+    assert_ne!(output, target.path);
+    assert!(output.exists());
+
+    let edited = umya_spreadsheet::reader::xlsx::read(&output).unwrap();
+    let qa = edited.sheet_by_name("QA_Saran").unwrap();
+    assert_eq!(qa.value("A1"), "Area");
+    assert_eq!(qa.value("B2"), "Perlu audit qty");
+    let data = edited.sheet_by_name("Data").unwrap();
+    assert_eq!(data.value("C1"), "Risk");
+    assert_eq!(data.value("C2"), "High");
+    assert_eq!(data.cell("D2").unwrap().formula(), "B2*2");
+
+    let original = umya_spreadsheet::reader::xlsx::read(&target.path).unwrap();
+    assert!(original.sheet_by_name("QA_Saran").is_err());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn finish_reports_the_copy_and_preserves_the_original_notice() {
+    let (dir, target) = workbook();
+    let answer = r#"{"summary":"Analisa QA ditambahkan.","operations":[
+      {"type":"create_sheet","name":"QA"},
+      {"type":"set_cell","sheet":"QA","cell":"A1","value":"OK"}
+    ]}"#;
+    let text = finish(&target, answer).unwrap();
+    assert!(text.contains("Analisa QA ditambahkan."));
+    assert!(text.contains("Updated Excel copy") || text.contains("Salinan Excel"));
+    assert!(text.contains("_vestra.xlsx"));
+    std::fs::remove_dir_all(dir).ok();
+}

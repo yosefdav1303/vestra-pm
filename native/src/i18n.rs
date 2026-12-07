@@ -635,6 +635,27 @@ pub fn t(source: &str) -> &str {
         "The Excel workbook has no readable sheets." => {
             "Workbook Excel tidak punya sheet yang bisa dibaca."
         }
+        "The Excel file could not be read: {0}" => "File Excel tidak bisa dibaca: {0}",
+        "The Excel workbook could not be opened: {0}" => "Workbook Excel tidak bisa dibuka: {0}",
+        "The updated Excel workbook could not be written: {0}" => {
+            "Workbook Excel hasil edit tidak bisa ditulis: {0}"
+        }
+        "The provider did not return an Excel edit plan." => {
+            "Provider tidak mengembalikan rencana edit Excel."
+        }
+        "The provider returned an invalid Excel edit plan." => {
+            "Provider mengembalikan rencana edit Excel yang tidak valid."
+        }
+        "The Excel edit plan is too large." => "Rencana edit Excel terlalu besar.",
+        "The provider did not propose any Excel change." => {
+            "Provider tidak mengusulkan perubahan Excel apa pun."
+        }
+        "The Excel sheet name is not valid." => "Nama sheet Excel tidak valid.",
+        "The Excel sheet was not found: {0}" => "Sheet Excel tidak ditemukan: {0}",
+        "The Excel cell address is not valid." => "Alamat sel Excel tidak valid.",
+        "I updated the workbook copy." => "Aku sudah memperbarui salinan workbook.",
+        "Updated Excel copy" => "Salinan Excel hasil edit",
+        "The original file was left unchanged." => "File asli tidak diubah.",
         "This PDF has no readable text." => "PDF ini tidak punya teks yang bisa dibaca.",
         "This PDF could not be read." => "PDF ini tidak bisa dibaca.",
         "Supported documents are PDF, DOCX, Excel (.xlsx), Markdown, text, CSV, JSON, HTML, and XML." => {

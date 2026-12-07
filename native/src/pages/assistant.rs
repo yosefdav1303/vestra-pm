@@ -46,6 +46,8 @@ pub struct Chat {
     pub memory: super::assistant_side::Memory,
     /// Documents staged for the next question.
     pub docs: Vec<super::assistant_attach::Doc>,
+    /// Spreadsheet attachments already sent in this conversation.
+    pub attachments: Vec<super::assistant_attach::DocRef>,
     /// The request in flight, and whether its answer is a screen to draw.
     waiting: Option<(Receiver<Result<(String, Option<u64>), String>>, Want)>,
     /// The provider the pending answer is counted for in this month's usage.
@@ -74,6 +76,7 @@ impl Default for Chat {
             plan: Default::default(),
             memory: Default::default(),
             docs: Vec::new(),
+            attachments: Vec::new(),
             waiting: None,
             counted: None,
         }
@@ -87,6 +90,8 @@ pub struct SavedChat {
     pub turns: Vec<(bool, String)>,
     /// Proposed workspace changes and where each stands, so Undo survives reopening.
     pub acts: Vec<super::assistant_act::Act>,
+    /// Spreadsheet attachments sent in this conversation.
+    pub attachments: Vec<super::assistant_attach::DocRef>,
 }
 
 const CHATS: &str = "native.chats";
@@ -99,6 +104,7 @@ pub fn load_chats(s: &mut App) {
     s.chat.thread.clear();
     s.chat.current = None;
     s.chat.acts.clear();
+    s.chat.attachments.clear();
     s.chat.before = None;
     s.chat.reasoning = s
         .store
@@ -154,6 +160,8 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
                         })
                         .unwrap_or_default(),
                     acts: serde_json::from_value(chat["acts"].clone()).unwrap_or_default(),
+                    attachments: serde_json::from_value(chat["attachments"].clone())
+                        .unwrap_or_default(),
                 })
                 .collect()
         })
@@ -170,7 +178,10 @@ pub(super) fn save_chats(s: &mut App) {
         s.chat.current = Some(id);
         let turns = s.chat.thread.clone();
         match s.chat.chats.iter_mut().find(|chat| chat.id == id) {
-            Some(chat) => (chat.turns, chat.acts) = (turns, s.chat.acts.clone()),
+            Some(chat) => {
+                (chat.turns, chat.acts, chat.attachments) =
+                    (turns, s.chat.acts.clone(), s.chat.attachments.clone())
+            }
             None => {
                 let title: String = turns[0]
                     .1
@@ -188,6 +199,7 @@ pub(super) fn save_chats(s: &mut App) {
                         folder: String::new(),
                         turns,
                         acts: s.chat.acts.clone(),
+                        attachments: s.chat.attachments.clone(),
                     },
                 );
             }
@@ -198,7 +210,7 @@ pub(super) fn save_chats(s: &mut App) {
         .chats
         .iter()
         .map(|chat| {
-            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts })
+            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts, "attachments": chat.attachments })
         })
         .collect();
     let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived })
@@ -333,6 +345,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
             s.chat.plan = super::assistant_plan::answering(Want::Chat, false);
             s.chat.plan.finish();
             let docs = std::mem::take(&mut s.chat.docs);
+            super::assistant_attach::remember(s, &docs);
             s.chat
                 .thread
                 .push((true, super::assistant_attach::shown(&prompt, &docs)));
@@ -343,6 +356,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         Err(error) => return s.chat.error = Some(t(&error).to_owned()),
     };
     let docs = std::mem::take(&mut s.chat.docs);
+    super::assistant_attach::remember(s, &docs);
     let earlier = s.chat.thread.clone();
     s.chat
         .thread
@@ -353,10 +367,27 @@ pub(super) fn ask(s: &mut App, design: bool) {
     } else {
         CHAT_PROMPT.to_owned()
     };
-    let (want, task) = match design {
+    let excel_target = (!design)
+        .then(|| {
+            s.chat
+                .attachments
+                .iter()
+                .rev()
+                .find(|doc| super::assistant_excel::is_excel(&doc.name))
+                .map(|doc| super::assistant_excel::Target {
+                    name: doc.name.clone(),
+                    path: doc.path.clone(),
+                })
+        })
+        .flatten()
+        .filter(|_| super::assistant_excel::wants_edit(&prompt, true));
+    let (mut want, task) = match design {
         true => (Want::Design, prompt.as_str()),
         false => super::assistant_make::wanted(&prompt),
     };
+    if excel_target.is_some() {
+        want = Want::Chat;
+    }
     let mut prompt = task.to_owned();
     if let Some(made) = super::assistant_make::system(want) {
         system = made;
@@ -403,7 +434,20 @@ pub(super) fn ask(s: &mut App, design: bool) {
             }
             None => Vec::new(),
         };
-        let prompt = super::assistant_web::context(&hits, &prompt);
+        let mut prompt = super::assistant_web::context(&hits, &prompt);
+        let mut system = system;
+        if let Some(target) = excel_target.as_ref() {
+            match super::assistant_excel::planner_input(target, &prompt) {
+                Ok(input) => {
+                    system = super::assistant_excel::PROMPT.to_owned();
+                    prompt = input;
+                }
+                Err(error) => {
+                    reply.send(Err(error)).ok();
+                    return super::focus::wake_windows();
+                }
+            }
+        }
         let answer = match (route, account) {
             (Some(route), _) => super::ai::send(&route, &system, &prompt, &images),
             (None, Some((index, root))) => crate::acp::ask_stream(
@@ -418,8 +462,12 @@ pub(super) fn ask(s: &mut App, design: bool) {
             .map(|answer| (answer.text, answer.tokens)),
             (None, None) => Err("No provider chosen".to_owned()),
         };
-        let answer =
-            answer.map(|(text, tokens)| (super::assistant_web::cited(text, &hits), tokens));
+        let answer = answer.and_then(|(text, tokens)| match excel_target.as_ref() {
+            Some(target) => {
+                super::assistant_excel::finish(target, &text).map(|text| (text, tokens))
+            }
+            None => Ok((super::assistant_web::cited(text, &hits), tokens)),
+        });
         reply.send(answer).ok();
         super::focus::wake_windows();
     };

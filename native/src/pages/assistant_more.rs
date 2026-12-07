@@ -34,7 +34,11 @@ fn open(s: &mut App, id: i64) {
         return;
     }
     if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
-        (s.chat.thread, s.chat.acts) = (chat.turns.clone(), chat.acts.clone());
+        (s.chat.thread, s.chat.acts, s.chat.attachments) = (
+            chat.turns.clone(),
+            chat.acts.clone(),
+            chat.attachments.clone(),
+        );
         s.chat.current = Some(id);
         s.chat.used.clear();
         s.chat.plan = Default::default();
@@ -64,11 +68,12 @@ fn archive(s: &mut App, id: i64) {
         let chat = s.chat.chats.remove(at);
         s.chat.archived.insert(
             0,
-            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts }),
+            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts, "attachments": chat.attachments }),
         );
     }
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
     s.chat.acts.clear();
+    s.chat.attachments.clear();
     save_chats(s);
 }
 
