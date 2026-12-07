@@ -551,8 +551,11 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .pb(12.0)
         .gap(8.0)
         .radius(19.0)
-        .fill(c.layer_01)
-        .border(1.0, c.border_muted)
+        .linear_gradient(
+            std::f32::consts::PI,
+            [(0.0, ui::rgb("#171d2a")), (1.0, ui::rgb("#10141d"))],
+        )
+        .border(1.0, ui::rgb("#3d4b68"))
         .children(super::assistant_attach::chips(s, k))
         .child(
             TextArea::new(&s.chat.prompt)
