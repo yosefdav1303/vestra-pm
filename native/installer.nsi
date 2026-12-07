@@ -54,42 +54,25 @@ Function .onInit
 FunctionEnd
 
 !macro CloseRunningVestra
+  StrCpy $R4 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  ${IfNot} ${FileExists} $R4
+    StrCpy $R4 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${EndIf}
+  ; The old Tauri install keeps the same process name and startup entry. Close every copy
+  ; before migration, not only the copy in this install folder, so both versions cannot run.
+  nsExec::ExecToLog `"$R4" -NoProfile -NonInteractive -WindowStyle Hidden -Command "$$running = Get-Process -Name Vestra -ErrorAction SilentlyContinue; $$running | ForEach-Object { $$_.CloseMainWindow() | Out-Null }; Start-Sleep -Milliseconds 1500; Get-Process -Name Vestra -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue"`
+  Pop $R3
   ${If} ${FileExists} "$INSTDIR\Vestra.exe"
-    ClearErrors
-    Delete "$INSTDIR\Vestra.exe"
-    ${If} ${Errors}
-      System::Call 'kernel32::SetEnvironmentVariable(t "VESTRA_TARGET", t "$INSTDIR\Vestra.exe")'
-      StrCpy $R4 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
-      ${IfNot} ${FileExists} $R4
-        StrCpy $R4 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+    StrCpy $R2 0
+    ${Do}
+      Sleep 250
+      ClearErrors
+      Delete "$INSTDIR\Vestra.exe"
+      ${IfNot} ${Errors}
+        ${ExitDo}
       ${EndIf}
-      nsExec::ExecToLog `"$R4" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name Vestra -ErrorAction SilentlyContinue | Where-Object { $$_.Path -ieq $$env:VESTRA_TARGET } | ForEach-Object { $$_.CloseMainWindow() | Out-Null }"`
-      Pop $R3
-      StrCpy $R2 0
-      ${Do}
-        Sleep 250
-        ClearErrors
-        Delete "$INSTDIR\Vestra.exe"
-        ${IfNot} ${Errors}
-          ${ExitDo}
-        ${EndIf}
-        IntOp $R2 $R2 + 1
-      ${LoopUntil} $R2 >= 12
-      ${If} ${FileExists} "$INSTDIR\Vestra.exe"
-        nsExec::ExecToLog `"$R4" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name Vestra -ErrorAction SilentlyContinue | Where-Object { $$_.Path -ieq $$env:VESTRA_TARGET } | ForEach-Object { Stop-Process -Id $$_.Id -Force -ErrorAction SilentlyContinue }"`
-        Pop $R3
-        StrCpy $R2 0
-        ${Do}
-          Sleep 250
-          ClearErrors
-          Delete "$INSTDIR\Vestra.exe"
-          ${IfNot} ${Errors}
-            ${ExitDo}
-          ${EndIf}
-          IntOp $R2 $R2 + 1
-        ${LoopUntil} $R2 >= 20
-      ${EndIf}
-    ${EndIf}
+      IntOp $R2 $R2 + 1
+    ${LoopUntil} $R2 >= 20
   ${EndIf}
 !macroend
 
@@ -116,6 +99,12 @@ Section "Install"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  ; Preserve an existing Start with Windows choice, but move it from the old Tauri binary
+  ; to this Rune binary. A missing value means the user turned autostart off, so keep it off.
+  ReadRegStr $R5 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Vestra"
+  ${If} $R5 != ""
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Vestra" '"$INSTDIR\Vestra.exe" --autostart'
+  ${EndIf}
   ${If} $Reopen == 1
     Exec '"$INSTDIR\Vestra.exe"'
   ${EndIf}
