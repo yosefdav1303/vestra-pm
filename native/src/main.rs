@@ -901,6 +901,14 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 pages::flush_note(s);
                 return true;
             }
+            if matches!(key.key, rune::Key::Enter)
+                && (key.mods.cmd || key.mods.ctrl)
+                && !s.palette.open
+                && !s.sheet.open
+            {
+                pages::open_sheet(s, pages::SheetTab::Task, "");
+                return true;
+            }
             if !key.is_command('k') {
                 return false;
             }

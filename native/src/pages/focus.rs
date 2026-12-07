@@ -251,6 +251,21 @@ fn turn(s: &mut App, seconds: i64, keep_running: bool) {
     }
 }
 
+#[cfg(windows)]
+fn chime() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBeep(utype: u32) -> i32;
+    }
+    const MB_ICONASTERISK: u32 = 0x0000_0040;
+    unsafe {
+        MessageBeep(MB_ICONASTERISK);
+    }
+}
+
+#[cfg(not(windows))]
+fn chime() {}
+
 /// Counts the running timer down; true when what is shown changed.
 pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
     let taken = sync_timer(s);
@@ -262,6 +277,7 @@ pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
         // The window that sees the end first logs the session; the other takes its result.
         let whole = s.timer.total();
         turn(s, whole, false);
+        chime();
         sync_timer(s);
         s.store.reload();
         return true;

@@ -202,14 +202,21 @@ pub(super) fn save_chats(s: &mut App) {
         .write(|connection| vestra_core::write_setting(connection, CHATS, &raw));
 }
 
-/// What the workspace itself can say without a provider: the notes and tasks that mention the words.
+/// What the workspace itself can say without a provider: matching notes, tasks, projects, and files.
 fn local_answer(s: &App, prompt: &str) -> String {
-    let words: Vec<String> = prompt
-        .to_lowercase()
+    let lower = prompt.to_lowercase();
+    let mut words: Vec<String> = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| word.len() > 3)
         .map(str::to_owned)
         .collect();
+    if words.is_empty() {
+        words = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.len() >= 2)
+            .map(str::to_owned)
+            .collect();
+    }
     let hit = |text: &str| {
         let text = text.to_lowercase();
         words.iter().any(|word| text.contains(word))
@@ -237,8 +244,26 @@ fn local_answer(s: &App, prompt: &str) -> String {
             t(crate::ui::status_label(&task.status))
         ));
     }
+    for project in s
+        .store
+        .projects
+        .iter()
+        .filter(|project| hit(&project.name) || hit(&project.description))
+        .take(5)
+    {
+        lines.push(format!("- **{}** ({})", project.name, t("Projects")));
+    }
+    for file in s
+        .store
+        .files
+        .iter()
+        .filter(|file| hit(&file.name) || hit(&file.folder))
+        .take(5)
+    {
+        lines.push(format!("- **{}** ({})", file.name, t("Files")));
+    }
     if lines.is_empty() {
-        t("Nothing in local notes or tasks matches that. Set up a provider in Settings for full answers.").to_owned()
+        t("Nothing in local notes, tasks, projects, or files matches that. Set up a provider in Settings for full answers.").to_owned()
     } else {
         format!("{}\n\n{}", t("From your workspace:"), lines.join("\n"))
     }
