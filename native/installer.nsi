@@ -53,19 +53,55 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-Section "Install"
-  SetOutPath "$INSTDIR"
-  ; The app that started the update is still closing: wait for it to let go of the file.
-  StrCpy $R2 0
-  ${Do}
+!macro CloseRunningVestra
+  ${If} ${FileExists} "$INSTDIR\Vestra.exe"
     ClearErrors
     Delete "$INSTDIR\Vestra.exe"
-    ${IfNot} ${Errors}
-      ${ExitDo}
+    ${If} ${Errors}
+      System::Call 'kernel32::SetEnvironmentVariable(t "VESTRA_TARGET", t "$INSTDIR\Vestra.exe")'
+      StrCpy $R4 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+      ${IfNot} ${FileExists} $R4
+        StrCpy $R4 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+      ${EndIf}
+      nsExec::ExecToLog `"$R4" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name Vestra -ErrorAction SilentlyContinue | Where-Object { $$_.Path -ieq $$env:VESTRA_TARGET } | ForEach-Object { $$_.CloseMainWindow() | Out-Null }"`
+      Pop $R3
+      StrCpy $R2 0
+      ${Do}
+        Sleep 250
+        ClearErrors
+        Delete "$INSTDIR\Vestra.exe"
+        ${IfNot} ${Errors}
+          ${ExitDo}
+        ${EndIf}
+        IntOp $R2 $R2 + 1
+      ${LoopUntil} $R2 >= 12
+      ${If} ${FileExists} "$INSTDIR\Vestra.exe"
+        nsExec::ExecToLog `"$R4" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name Vestra -ErrorAction SilentlyContinue | Where-Object { $$_.Path -ieq $$env:VESTRA_TARGET } | ForEach-Object { Stop-Process -Id $$_.Id -Force -ErrorAction SilentlyContinue }"`
+        Pop $R3
+        StrCpy $R2 0
+        ${Do}
+          Sleep 250
+          ClearErrors
+          Delete "$INSTDIR\Vestra.exe"
+          ${IfNot} ${Errors}
+            ${ExitDo}
+          ${EndIf}
+          IntOp $R2 $R2 + 1
+        ${LoopUntil} $R2 >= 20
+      ${EndIf}
     ${EndIf}
-    IntOp $R2 $R2 + 1
-    Sleep 500
-  ${LoopUntil} $R2 >= 40
+  ${EndIf}
+!macroend
+
+Section "Install"
+  SetOutPath "$INSTDIR"
+  ; Close any running Vestra instance (main window or Notch) before replacing the binary.
+  !insertmacro CloseRunningVestra
+  IfFileExists "$INSTDIR\Vestra.exe" 0 install_files
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Close Vestra, then run the installer again." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  install_files:
   File "/oname=Vestra.exe" "${BINARY}"
   File "assets\OFL-DMSans.txt"
   File "assets\OFL-Manrope.txt"
@@ -87,9 +123,8 @@ SectionEnd
 
 ; The workspace lives in %APPDATA% and is never removed.
 Section "Uninstall"
-  ClearErrors
-  Delete "$INSTDIR\Vestra.exe"
-  IfErrors 0 removed
+  !insertmacro CloseRunningVestra
+  IfFileExists "$INSTDIR\Vestra.exe" 0 removed
     MessageBox MB_OK|MB_ICONEXCLAMATION "Close Vestra, then run the uninstaller again." /SD IDOK
     SetErrorLevel 1
     Abort
