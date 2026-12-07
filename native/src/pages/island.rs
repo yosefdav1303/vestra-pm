@@ -469,6 +469,7 @@ fn trace(s: &App, what: &str) {
             pointer(),
             s.island.shell.prefs.behavior
         );
+        crate::corners::log_cover();
     }
 }
 

@@ -243,3 +243,57 @@ pub fn clip_notch(_: (f32, f32), _: (f32, f32)) {}
 
 #[cfg(not(windows))]
 pub fn hang_notch(_: i32, _: i32) {}
+
+/// With `VESTRA_NOTCH_LOG`, the Notch's frame bounds and every shown window above it in the
+/// z-order, the ones Rune's occlusion walk weighs when it decides the Notch is covered.
+#[cfg(windows)]
+pub fn log_cover() {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetWindowLongW, GetWindowRect,
+        IsWindowVisible,
+    };
+    let target = notch_window();
+    if target.is_null() {
+        return;
+    }
+    fn bounds(window: HWND) -> (RECT, i32) {
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: `r` is a RECT, as the size says.
+        let hr = unsafe {
+            DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS as u32, (&raw mut r).cast(), size_of::<RECT>() as u32)
+        };
+        (r, hr)
+    }
+    let (r, hr) = bounds(target);
+    eprintln!("notch bounds: {:?} hr {hr:#x}", (r.left, r.top, r.right, r.bottom));
+    unsafe extern "system" fn each(window: HWND, data: LPARAM) -> i32 {
+        if window == data as HWND {
+            return 0;
+        }
+        // SAFETY: plain queries on a window EnumWindows handed over; the buffer outlives them.
+        unsafe {
+            if IsWindowVisible(window) == 0 {
+                return 1;
+            }
+            let mut class = [0u16; 64];
+            let length = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetWindowRect(window, &mut r);
+            eprintln!(
+                "  above: {} {:?} style {:#x} ex {:#x}",
+                String::from_utf16_lossy(&class[..length.max(0) as usize]),
+                (r.left, r.top, r.right, r.bottom),
+                GetWindowLongW(window, GWL_STYLE),
+                GetWindowLongW(window, GWL_EXSTYLE)
+            );
+        }
+        1
+    }
+    // SAFETY: `each` matches WNDENUMPROC and reads only the handle passed.
+    unsafe { EnumWindows(Some(each), target as LPARAM) };
+}
+
+#[cfg(not(windows))]
+pub fn log_cover() {}
