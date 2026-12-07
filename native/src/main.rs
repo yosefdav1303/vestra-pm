@@ -8,6 +8,7 @@ mod corners;
 mod desk;
 mod i18n;
 mod pages;
+mod single_instance;
 mod store;
 mod tray;
 mod ui;
@@ -935,6 +936,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = pages::poll_chat(s, tx);
+    if single_instance::take_open_main() {
+        show_main(tx);
+        changed = true;
+    }
     changed |= pages::tick_update(s, tx);
     // Settings lives in the main window; the Notch window must not take its answers.
     if s.store.stale() {
@@ -1264,6 +1269,10 @@ fn main() {
             .on_quit(save_on_exit)
             .run();
     }
+    let claim = single_instance::claim();
+    if matches!(claim, single_instance::Claim::Duplicate) {
+        return;
+    }
     tray::start();
     rune::run_windows(|displays| {
         // Started at sign-in, only the Notch shows; it opens the main window when asked.
@@ -1272,6 +1281,7 @@ fn main() {
         }
         vec![main_window(), notch_window(displays)]
     });
+    drop(claim);
 }
 
 #[cfg(test)]
