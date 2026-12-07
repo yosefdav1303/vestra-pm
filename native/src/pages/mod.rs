@@ -15,6 +15,9 @@ mod assistant_ctx_tests;
 mod assistant_docs;
 #[cfg(test)]
 mod assistant_docs_tests;
+mod assistant_excel;
+#[cfg(test)]
+mod assistant_excel_tests;
 mod assistant_make;
 #[cfg(test)]
 mod assistant_make_tests;

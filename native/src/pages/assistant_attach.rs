@@ -22,6 +22,15 @@ pub struct Doc {
     pub text: String,
     /// Set for a picture, which goes to the provider as an image instead of text.
     pub image: Option<Image>,
+    /// Where the file came from, kept only as conversation metadata after it is sent.
+    pub source: Option<PathBuf>,
+}
+
+/// An attached document whose path must survive follow-up turns in the saved chat.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DocRef {
+    pub name: String,
+    pub path: PathBuf,
 }
 
 pub type Image = crate::acp::AiImageInput;
@@ -67,6 +76,7 @@ pub fn read(path: &Path) -> Result<Doc, String> {
             name,
             text: String::new(),
             image,
+            source: Some(path.to_path_buf()),
         });
     }
     let text = super::assistant_docs::text(&name, bytes)?;
@@ -74,7 +84,27 @@ pub fn read(path: &Path) -> Result<Doc, String> {
         name,
         text,
         image: None,
+        source: Some(path.to_path_buf()),
     })
+}
+
+/// Remember spreadsheet attachments with the conversation, so a follow-up like
+/// "add it to the Excel" still has a concrete file target after the staged docs are consumed.
+pub fn remember(s: &mut App, docs: &[Doc]) {
+    for doc in docs {
+        let Some(path) = &doc.source else {
+            continue;
+        };
+        if !super::assistant_excel::is_excel(&doc.name)
+            || s.chat.attachments.iter().any(|known| known.path == *path)
+        {
+            continue;
+        }
+        s.chat.attachments.push(DocRef {
+            name: doc.name.clone(),
+            path: path.clone(),
+        });
+    }
 }
 
 pub fn add_paths(s: &mut App, paths: &[PathBuf]) {

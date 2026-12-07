@@ -45,6 +45,7 @@ fn new_chat(s: &mut App) {
     }
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
     s.chat.acts.clear();
+    s.chat.attachments.clear();
 }
 
 fn add_folder(s: &mut App, _: &mut Tx) {
