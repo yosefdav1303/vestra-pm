@@ -174,6 +174,7 @@ pub enum Mode {
     Open,
 }
 
+#[derive(Clone, Copy, Debug)]
 pub enum Event {
     /// The pointer came over the window, this far below the top of the screen when known.
     Entered(Option<f32>),
@@ -206,6 +207,8 @@ pub struct Shell {
     shape: (f32, f32),
     /// The shape changed in a handler: the next poll draws it before the clip shrinks to it.
     redraw: bool,
+    /// The pointer's last enter or leave, applied by the next poll (`tick`), which draws it.
+    hover: Option<Event>,
     /// The task counts are giving the pill to the rest since `turned`.
     resting: bool,
     turned: Instant,
@@ -222,6 +225,7 @@ impl Default for Shell {
             size: (0.0, 0.0),
             shape: (0.0, 0.0),
             redraw: false,
+            hover: None,
             resting: false,
             turned: Instant::now(),
         }
@@ -470,7 +474,15 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
 
 pub fn entered(s: &mut App, tx: &mut Tx) {
     let depth = pointer().map(|(_, y)| y);
-    apply(s, Event::Entered(depth), tx, "entered");
+    queue(s, Event::Entered(depth), tx);
+}
+
+/// On Windows a mode changed inside a hover handler is not drawn until the pointer moves
+/// again, while one changed in `poll` is: hand the hover to the next poll.
+fn queue(s: &mut App, event: Event, tx: &mut Tx) {
+    s.island.shell.hover = Some(event);
+    tx.request_poll();
+    tx.wake_after(Duration::ZERO);
 }
 
 pub fn left(s: &mut App, tx: &mut Tx) {
@@ -480,7 +492,7 @@ pub fn left(s: &mut App, tx: &mut Tx) {
     if s.island.shell.open() && inside {
         return;
     }
-    apply(s, Event::Left, tx, "left");
+    queue(s, Event::Left, tx);
 }
 
 pub fn handle(s: &mut App, tx: &mut Tx) {
@@ -520,6 +532,11 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     let before = (s.island.shell.mode, s.island.shell.prefs);
     if PREFS_STALE.swap(false, Ordering::Relaxed) {
         s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
+    }
+    match s.island.shell.hover.take() {
+        Some(event @ Event::Entered(_)) => apply(s, event, tx, "entered"),
+        Some(event) => apply(s, event, tx, "left"),
+        None => {}
     }
     let redraw = std::mem::take(&mut s.island.shell.redraw);
     let mut changed = redraw;
