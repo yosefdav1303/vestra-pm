@@ -1467,7 +1467,7 @@ fn panel(s: &App, k: &Kit) -> El {
         .child(rail)
 }
 
-/// The panel's arrival each time it opens, as the React client's `notch-in`.
+/// The Notch's arrival once, when its window shows, as the React client's `notch-in`.
 static ARRIVE: [rune::Beat; 2] = [
     rune::Beat::new(0.0).opacity(0.0).translate(0.0, -6.0).scale(0.97),
     rune::Beat::new(0.22),
@@ -1479,10 +1479,7 @@ pub fn notch(s: &App, k: &Kit) -> El {
     let shell = &s.island.shell;
     let (body, gap) = match shell.mode {
         Mode::Open => (
-            el().w_full()
-                .child(panel(s, k))
-                .sequence(rune::Sequence::new(&ARRIVE))
-                .key("notch-panel"),
+            el().w_full().child(panel(s, k)),
             shell.prefs.gap(),
         ),
         Mode::Pill => (pill(s), shell.prefs.gap()),
@@ -1502,7 +1499,13 @@ pub fn notch(s: &App, k: &Kit) -> El {
                 island::left(s, tx);
             }
         });
-    row().w_full().h_full().justify_center().child(shape)
+    row()
+        .w_full()
+        .h_full()
+        .justify_center()
+        .child(shape)
+        .sequence(rune::Sequence::new(&ARRIVE))
+        .key("notch-shell")
 }
 
 #[cfg(test)]

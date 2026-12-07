@@ -185,3 +185,8 @@ fn the_size_slider_saves_any_percentage_within_its_range() {
     assert_eq!(zoom("0.1"), 0.6);
     assert_eq!(zoom("NaN"), 1.0);
 }
+
+#[test]
+fn the_weather_pill_stays_as_wide_as_the_idle_pill() {
+    assert_eq!(Pill::Sky.width(), Pill::Idle.width());
+}

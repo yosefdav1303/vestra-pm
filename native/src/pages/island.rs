@@ -156,8 +156,7 @@ impl Pill {
 
     fn width(self) -> f32 {
         match self {
-            Pill::Idle => PILL.0,
-            Pill::Sky => 204.0,
+            Pill::Idle | Pill::Sky => PILL.0,
             Pill::Overdue | Pill::Agenda => 236.0,
             Pill::Focus => 200.0,
             Pill::Lyric => 280.0,
