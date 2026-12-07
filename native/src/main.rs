@@ -443,6 +443,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             )
         };
         let mut item = item.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            tx.instant();
             if page == Page::Search {
                 return pages::open_palette(s, tx);
             }
@@ -647,8 +648,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    // Pages and the Notch change in place: nothing slides or grows on the way.
-    cx.reduced_motion(true);
+    // Pages change in place; the Notch keeps the React client's idle motion (bars, weather).
+    cx.reduced_motion(!s.notch || cx.system_reduced_motion());
     // The Notch always stays dark.
     let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
     let palette = (!s.notch)
@@ -897,10 +898,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .child(top)
         .child(body.grow(1.0).min_h(0.0));
+    // Pages and sections change in place: nothing the window gains or loses fades.
     let shell = row()
         .w_full()
         .h_full()
         .fill(k.c.page)
+        .instant_changes()
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
             if key.is_command('s') {
                 pages::flush_note(s);
@@ -1075,7 +1078,11 @@ fn window_controls(k: &Kit, maximized: bool) -> El {
         .child(
             button("win-close", "Close", &ui::CLOSE)
                 .hover_fill(ui::rgb("#e5484d"))
-                .on_press_tx(quit_on_close),
+                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    if ask_close(s, tx) == rune::CloseResponse::Close {
+                        tx.close_window();
+                    }
+                }),
         )
 }
 
@@ -1148,13 +1155,34 @@ fn quit_on_close(s: &mut App, tx: &mut Tx) {
     tx.quit();
 }
 
+/// An Assistant reply still on its way is saved only by this window, so it minimizes instead.
+fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
+    if s.chat.busy() {
+        tx.minimize();
+        rune::CloseResponse::Defer
+    } else {
+        rune::CloseResponse::Close
+    }
+}
+
+/// Closing the main window leaves Vestra running with the Notch and the tray, as in React;
+/// the tray's Quit ends it. Without a tray (Linux) closing quits.
+fn close_main(s: &mut App, tx: &mut Tx) {
+    MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
+    pages::flush_note(s);
+    if !cfg!(windows) {
+        quit_on_close(s, tx);
+    }
+}
+
 fn main_window() -> WindowSpec<App> {
     MAIN_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
     WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
         .titlebar(bar())
         .state(workspace(false))
         .on_focus(reread)
-        .on_close(quit_on_close)
+        .on_close_request(ask_close)
+        .on_close(close_main)
 }
 
 /// Brings the main window forward, opening it first when the app started without it.

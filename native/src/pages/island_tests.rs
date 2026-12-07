@@ -173,3 +173,20 @@ fn open_on_hover_follows_the_screen_too() {
     notch.step(look(true, false), true);
     assert_eq!(notch.mode, Mode::Open);
 }
+
+#[test]
+fn the_size_slider_saves_any_percentage_within_its_range() {
+    let zoom = |saved: &'static str| {
+        Prefs::read(|key| (key == "notch.size").then(|| saved.to_owned())).zoom
+    };
+    assert_eq!(zoom("1.05"), 1.05);
+    assert_eq!(zoom("0.85"), 0.85);
+    assert_eq!(zoom("3"), 1.6);
+    assert_eq!(zoom("0.1"), 0.6);
+    assert_eq!(zoom("NaN"), 1.0);
+}
+
+#[test]
+fn the_weather_pill_stays_as_wide_as_the_idle_pill() {
+    assert_eq!(Pill::Sky.width(), Pill::Idle.width());
+}

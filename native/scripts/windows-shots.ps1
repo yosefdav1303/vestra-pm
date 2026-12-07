@@ -6,6 +6,10 @@ Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class Mouse {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
+  [StructLayout(LayoutKind.Sequential)] public struct P { public int X; public int Y; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder s, int n);
+  public static string Under(int x, int y) { var s = new System.Text.StringBuilder(256); GetWindowText(WindowFromPoint(new P { X = x, Y = y }), s, 256); return s.ToString(); }
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   public static void Click() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
 }
@@ -19,18 +23,30 @@ function Shot([string]$name) {
   $bitmap.Save((Join-Path $Out "$name.png"))
   $graphics.Dispose(); $bitmap.Dispose()
 }
+function Burst([string]$name) {
+  $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2) - 300), 0, 600, 480
+  $bitmap = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+  $bitmap.Save((Join-Path $Out "$name.png"))
+  $graphics.Dispose(); $bitmap.Dispose()
+}
 function Point([int]$x, [int]$y, [int]$wait = 900) {
   [Mouse]::SetCursorPos($x, $y) | Out-Null
   Start-Sleep -Milliseconds $wait
 }
 $middle = [int]($screen.Width / 2)
 $env:VESTRA_NOTCH_LOG = "1"
+$env:RUNE_GPU_LOG = "1"
 $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch.log")
 Start-Sleep -Seconds 15
 if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
 Point 200 600; Shot "01-idle"
 # From below, as a pointer on its way to a browser tab would come.
 Point $middle 120 300; Point $middle 60 300; Point $middle 20; Shot "02-from-below"
+# Frame by frame while it opens from the top edge: the shape must never show as a box.
+[Mouse]::SetCursorPos($middle, 0) | Out-Null
+foreach ($frame in 1..12) { Burst ("03-opening-{0:d2}" -f $frame) }
 Point $middle 0; Shot "03-top-edge"
 Point $middle 150; Shot "04-inside-panel"
 Point ($middle - 150) 370 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"
@@ -67,6 +83,8 @@ foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @(
   Point $middle 0 1200; Shot ("{0:d2}-{1}-top-edge" -f ($number + 2), $name)
   Point $middle 150 1200; Shot ("{0:d2}-{1}-inside" -f ($number + 3), $name)
   Point 200 600 4000; Shot ("{0:d2}-{1}-left" -f ($number + 4), $name)
+  # Below the pill, inside the Notch window's frame: the click must reach the window behind.
+  "{0}: under ({1}, 200) is '{2}'" -f $name, $middle, [Mouse]::Under($middle, 200) | Out-File -Append (Join-Path $Out "click-through.txt")
   $number += 5
   Stop-Process -Id $process.Id
   Start-Sleep -Seconds 2

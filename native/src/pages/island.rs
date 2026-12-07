@@ -14,6 +14,8 @@ const PANEL: (f32, f32) = (420.0, 390.0);
 const TUCKED_HEIGHT: f32 = 6.0;
 /// The strip at the top edge of the screen that opens the panel.
 const TOP_EDGE: f32 = 3.0;
+/// The smallest and largest Notch size the Settings slider offers.
+pub const ZOOM: (f32, f32) = (0.6, 1.6);
 /// The gap a floating island keeps from the top edge.
 const GAP: f32 = 8.0;
 const MARGIN: f32 = 12.0;
@@ -85,8 +87,8 @@ impl Prefs {
             },
             zoom: setting("notch.size")
                 .and_then(|size| size.parse::<f32>().ok())
-                .filter(|size| [0.85, 1.0, 1.2, 1.4].contains(size))
-                .unwrap_or(1.0),
+                .filter(|size| size.is_finite())
+                .map_or(1.0, |size| size.clamp(ZOOM.0, ZOOM.1)),
             first_tab: setting("notch.default_tab")
                 .and_then(|tab| tab.parse().ok())
                 .filter(|tab| *tab < 8)
@@ -154,10 +156,9 @@ impl Pill {
 
     fn width(self) -> f32 {
         match self {
-            Pill::Idle => PILL.0,
-            Pill::Sky => 204.0,
+            Pill::Idle | Pill::Sky => PILL.0,
             Pill::Overdue | Pill::Agenda => 236.0,
-            Pill::Focus => 250.0,
+            Pill::Focus => 200.0,
             Pill::Lyric => 280.0,
         }
     }
@@ -173,6 +174,7 @@ pub enum Mode {
     Open,
 }
 
+#[derive(Clone, Copy, Debug)]
 pub enum Event {
     /// The pointer came over the window, this far below the top of the screen when known.
     Entered(Option<f32>),
@@ -201,6 +203,12 @@ pub struct Shell {
     since: Instant,
     checked: Instant,
     size: (f32, f32),
+    /// The visible part of the window, the only part that takes the pointer on Windows.
+    shape: (f32, f32),
+    /// The shape changed in a handler: the next poll draws it before the clip shrinks to it.
+    redraw: bool,
+    /// The pointer's last enter or leave, applied by the next poll (`tick`), which draws it.
+    hover: Option<Event>,
     /// The task counts are giving the pill to the rest since `turned`.
     resting: bool,
     turned: Instant,
@@ -215,6 +223,9 @@ impl Default for Shell {
             since: Instant::now(),
             checked: Instant::now(),
             size: (0.0, 0.0),
+            shape: (0.0, 0.0),
+            redraw: false,
+            hover: None,
             resting: false,
             turned: Instant::now(),
         }
@@ -326,6 +337,17 @@ impl Shell {
     }
 
     /// The window's size in screen points for this mode.
+    /// The window's own size. On Windows it stays the open panel's size and only the visible
+    /// shape takes the pointer, so changing mode never resizes the window under the pointer.
+    pub fn frame(&self, pill: Pill) -> (f32, f32) {
+        if cfg!(windows) {
+            let zoom = self.prefs.zoom;
+            (PANEL.0 * zoom, (PANEL.1 + self.prefs.gap()) * zoom)
+        } else {
+            self.window(pill)
+        }
+    }
+
     pub fn window(&self, pill: Pill) -> (f32, f32) {
         let (zoom, gap) = (self.prefs.zoom, self.prefs.gap());
         match self.mode {
@@ -424,6 +446,20 @@ pub fn pill(s: &App) -> Pill {
     pill_of(s)
 }
 
+/// Logs each shape the Notch view builds, once per change, for the Windows CI shots.
+pub fn trace_view(mode: Mode, shape: (f32, f32)) {
+    static LAST: Mutex<Option<(Mode, (f32, f32))>> = Mutex::new(None);
+    if std::env::var_os("VESTRA_NOTCH_LOG").is_none() {
+        return;
+    }
+    if let Ok(mut last) = LAST.lock()
+        && *last != Some((mode, shape))
+    {
+        *last = Some((mode, shape));
+        eprintln!("notch view: {mode:?} {shape:?}");
+    }
+}
+
 fn trace(s: &App, what: &str) {
     if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
         eprintln!(
@@ -452,7 +488,15 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
 
 pub fn entered(s: &mut App, tx: &mut Tx) {
     let depth = pointer().map(|(_, y)| y);
-    apply(s, Event::Entered(depth), tx, "entered");
+    queue(s, Event::Entered(depth), tx);
+}
+
+/// On Windows a mode changed inside a hover handler is not drawn until the pointer moves
+/// again, while one changed in `poll` is: hand the hover to the next poll.
+fn queue(s: &mut App, event: Event, tx: &mut Tx) {
+    s.island.shell.hover = Some(event);
+    tx.request_poll();
+    tx.wake_after(Duration::ZERO);
 }
 
 pub fn left(s: &mut App, tx: &mut Tx) {
@@ -462,22 +506,38 @@ pub fn left(s: &mut App, tx: &mut Tx) {
     if s.island.shell.open() && inside {
         return;
     }
-    apply(s, Event::Left, tx, "left");
+    queue(s, Event::Left, tx);
 }
 
 pub fn handle(s: &mut App, tx: &mut Tx) {
     apply(s, Event::Handle, tx, "handle");
 }
 
-/// Resizes the window when its mode, the pill's width or the size setting changed.
+/// Resizes the window when the size setting changed, and shows the shape of the current mode.
 pub fn fit(s: &mut App, tx: &mut Tx) {
-    let size = s.island.shell.window(pill_of(s));
-    if size != s.island.shell.size {
-        s.island.shell.size = size;
-        tx.resize_window_instant(size);
+    let pill = pill_of(s);
+    let frame = s.island.shell.frame(pill);
+    let (shape, before) = (s.island.shell.window(pill), s.island.shell.shape);
+    if frame != s.island.shell.size {
+        s.island.shell.size = frame;
+        tx.resize_window_instant(frame);
         // Look again once the window has its new size, to hang it back on the middle.
         tx.wake_after(Duration::from_millis(60));
     }
+    s.island.shell.shape = shape;
+    if shape != before {
+        // Nothing resizes the window any more, so ask for the frame that draws the new shape.
+        s.island.shell.redraw = true;
+        tx.wake_after(Duration::ZERO);
+    }
+    // Grow the clip at once; shrink it only once the smaller shape is drawn (`tick`).
+    if shape.0 >= before.0 && shape.1 >= before.1 {
+        clip(s);
+    }
+}
+
+fn clip(s: &App) {
+    crate::corners::clip_notch(s.island.shell.size, s.island.shell.shape);
 }
 
 /// The Notch's turn in `poll`: rereads saved settings, follows the pointer; true on a change.
@@ -486,12 +546,25 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     if PREFS_STALE.swap(false, Ordering::Relaxed) {
         s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
     }
-    let mut changed = false;
+    match s.island.shell.hover.take() {
+        Some(event @ Event::Entered(_)) => apply(s, event, tx, "entered"),
+        Some(event) => apply(s, event, tx, "left"),
+        None => {}
+    }
+    let redraw = std::mem::take(&mut s.island.shell.redraw);
+    let mut changed = redraw;
     if let Ok(anchor) = ANCHOR.lock()
         && let Some((center, top, _)) = *anchor
     {
         crate::corners::hang_notch(center, top);
     }
+    if redraw {
+        crate::corners::repaint_notch();
+        tx.wake_after(Duration::from_millis(40));
+    } else {
+        clip(s);
+    }
+    crate::corners::pass_clicks();
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
     let desk = crate::desk::read();

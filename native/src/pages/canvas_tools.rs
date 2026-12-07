@@ -393,7 +393,8 @@ pub fn pen_layer(s: &App) -> Option<El> {
         .key("pen-layer")
         .absolute(0.0, 0.0)
         .size(BOARD.0, BOARD.1)
-        .on_drag(draw);
+        .on_drag(draw)
+        .on_wheel(super::canvas::wheel_zoom);
     let color = ink(s.board.tools.ink);
     for pair in s.board.tools.points.windows(2) {
         layer = layer.child(segment(pair[0], pair[1], 2.5, color));

@@ -2,7 +2,7 @@
 
 use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, TextInput};
+use rune_kit::{Kit, Slider, TextInput};
 
 use super::parts::face;
 use crate::App;
@@ -18,6 +18,8 @@ const OK: &str = "#4ade80";
 #[derive(Default)]
 pub struct SettingsView {
     pub section: usize,
+    /// The Notch size while its slider is dragged, before it is saved.
+    pub zoom: Option<f32>,
     pub name: TextEdit,
     pub city: TextEdit,
     pub loaded: bool,
@@ -501,13 +503,7 @@ fn notch(s: &App, k: &Kit) -> El {
         .child(line(
             t("Notch size"),
             t("Scales the pill and the panel."),
-            Some(choice(
-                s,
-                "notch.size",
-                "1",
-                &[("0.85", "S"), ("1", "M"), ("1.2", "L"), ("1.4", "XL")],
-                k,
-            )),
+            Some(notch_size(s, k)),
             k,
         ))
         .child(line(
@@ -531,6 +527,43 @@ fn notch(s: &App, k: &Kit) -> El {
             k,
         )))
         .child(tabs)
+}
+
+/// The Notch size as a percentage, dragged like a volume slider; the Notch follows as it moves.
+fn notch_size(s: &App, k: &Kit) -> El {
+    let (least, most) = super::island::ZOOM;
+    let zoom = s.set.zoom.unwrap_or_else(|| {
+        saved(s, "notch.size", "1")
+            .parse::<f32>()
+            .ok()
+            .filter(|zoom| zoom.is_finite())
+            .map_or(1.0, |zoom| zoom.clamp(least, most))
+    });
+    let percent = format!("{:.0}%", zoom * 100.0);
+    row()
+        .gap(10.0)
+        .center_y()
+        .child(
+            Slider::new("set-notch-size", zoom * 100.0)
+                .range(least * 100.0..=most * 100.0)
+                .step(5.0)
+                .label(t("Notch size"))
+                .hide_label()
+                .value_text(percent.clone())
+                .width(180.0)
+                .on_change(|s: &mut App, value: f32, done: bool| {
+                    let zoom = (value / 5.0).round() * 5.0 / 100.0;
+                    s.set.zoom = (!done).then_some(zoom);
+                    save(s, "notch.size", &format!("{zoom:.2}"));
+                })
+                .build(k),
+        )
+        .child(
+            text(percent)
+                .font(face(11.5, 600.0))
+                .color(k.c.text_base)
+                .w(38.0),
+        )
 }
 
 fn shortcuts(k: &Kit) -> El {
@@ -774,7 +807,8 @@ pub fn settings(s: &App, k: &Kit) -> El {
             }
             nav = nav.child(
                 item.key(format!("set-nav-{here}"))
-                    .on_press(move |s: &mut App| {
+                    .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                        tx.instant();
                         s.set.section = here;
                         s.set.said = None;
                     }),
