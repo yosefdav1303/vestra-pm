@@ -534,11 +534,16 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
                 let zoom = shell.prefs.zoom;
                 let pill = pill_of(s).width() * zoom / 2.0 + MARGIN;
                 let panel = shell.window(Pill::Idle);
+                // A pointer above the top edge is on a display stacked over this one.
+                let below = y >= 0.0;
                 Event::Pointer {
-                    near_pill: x.abs() <= pill && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
-                    on_panel: x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
-                    at_edge: x.abs() <= pill && y <= TOP_EDGE,
-                    on_pill: x.abs() <= pill - MARGIN
+                    near_pill: below
+                        && x.abs() <= pill
+                        && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
+                    on_panel: below && x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
+                    at_edge: below && x.abs() <= pill && y <= TOP_EDGE,
+                    on_pill: below
+                        && x.abs() <= pill - MARGIN
                         && y <= shell.window(pill_of(s)).1.max(TOP_EDGE),
                 }
             }
