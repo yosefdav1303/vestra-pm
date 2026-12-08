@@ -204,7 +204,7 @@ fn run(s: &mut App, action: Run) {
     }
 }
 
-fn keys(s: &mut App, key: &KeyEvent, _: &mut Tx) -> bool {
+fn keys(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
     let list = entries(s);
     let pick = |kbd: &str| {
         list.iter()
@@ -213,8 +213,14 @@ fn keys(s: &mut App, key: &KeyEvent, _: &mut Tx) -> bool {
     };
     match &key.key {
         Key::Escape => s.palette.open = false,
-        Key::Down => s.palette.index = (s.palette.index + 1).min(list.len().saturating_sub(1)),
-        Key::Up => s.palette.index = s.palette.index.saturating_sub(1),
+        Key::Down => {
+            s.palette.index = (s.palette.index + 1).min(list.len().saturating_sub(1));
+            tx.scroll_into_view(format!("palette-item-{}", s.palette.index));
+        }
+        Key::Up => {
+            s.palette.index = s.palette.index.saturating_sub(1);
+            tx.scroll_into_view(format!("palette-item-{}", s.palette.index));
+        }
         Key::Tab => {
             if let Some(action) = pick("Tab") {
                 run(s, action);
@@ -303,6 +309,9 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
                         s.palette.index = 0;
                         &mut s.query
                     })
+                    // The input holds the focus while the palette is open, so the arrows,
+                    // Enter and friends are handled here before the editor can take them.
+                    .on_key(keys)
                     .build(k)
                     .key("palette-input")
                     .autofocus(),
