@@ -503,17 +503,24 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
     } else {
         t("Paste the key here")
     };
-    let key_row = row().gap(6.0).center_y().child(
-        input(&form.key, key_hint, 260.0)
-            .secure()
-            .on_edit(|s: &mut App| {
-                dirty_custom(s);
-                &mut s.set.ai.key
-            })
-            .on_submit(save_custom)
-            .build(k)
-            .key("ai-custom-key"),
-    );
+    // The key saves on Enter or the Save button, never on the typing debounce:
+    // autosaving mid-word wiped half-typed keys and stored them half-written.
+    let key_row = row()
+        .gap(6.0)
+        .center_y()
+        .child(
+            input(&form.key, key_hint, 260.0)
+                .secure()
+                .on_edit(|s: &mut App| &mut s.set.ai.key)
+                .on_submit(save_custom)
+                .build(k)
+                .key("ai-custom-key"),
+        )
+        .child(
+            btn(None, t("Save"), Look::Outline, true, k)
+                .key("ai-custom-key-save")
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| save_custom(s, tx)),
+        );
     let page = col()
         .w_full()
         .child(head(

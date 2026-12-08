@@ -1220,6 +1220,9 @@ pub fn open_in_main(jump: NotchJump, tx: &mut Tx) {
 }
 
 fn main() {
+    // The running app's icon for Alt+Tab, the taskbar and window switchers; the
+    // installer's icon only covers shortcuts and the executable itself.
+    let _ = rune::set_app_icon(include_bytes!("../assets/icon.png").to_vec());
     // Headless stills and other tooling flags drive one window.
     if std::env::args()
         .skip(1)
