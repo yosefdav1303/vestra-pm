@@ -75,25 +75,30 @@ pub fn load(s: &mut App) {
 }
 
 /// Saves a pasted PNG to Files and puts its picture at the block being edited.
-pub fn paste(s: &mut App, png: &[u8]) -> bool {
-    let Some(root) = s.store.root.clone() else {
-        return false;
-    };
+/// Saves image bytes of any common type to Files, returning the stored name and id.
+pub fn import(s: &mut App, bytes: &[u8], mime: &str, ext: &str) -> Option<(String, i64)> {
+    let root = s.store.root.clone()?;
     let name = format!(
-        "pasted-{}.png",
+        "pasted-{}.{ext}",
         chrono::Local::now().format("%Y-%m-%d-%H-%M-%S")
     );
-    let Some(file) = s.store.write(|connection| {
-        vestra_core::import_file_bytes(&root, connection, &name, "image/png", png, "Notes")
-    }) else {
+    let file = s.store.write(|connection| {
+        vestra_core::import_file_bytes(&root, connection, &name, mime, bytes, "Notes")
+    })?;
+    Some((file.name, file.id))
+}
+
+pub fn paste(s: &mut App, png: &[u8]) -> bool {
+    let Some((name, id)) = import(s, png, "image/png", "png") else {
         return false;
     };
+    let file = (name, id);
     let mut all = lines(s);
     let at =
         s.nv.block
             .unwrap_or(all.len().saturating_sub(1))
             .min(all.len().saturating_sub(1));
-    let made = image_line(&file.name, file.id);
+    let made = image_line(&file.0, file.1);
     // An empty block being edited becomes the picture.
     let slot = if all.get(at).is_some_and(|line| line.trim().is_empty()) {
         all[at] = made;
