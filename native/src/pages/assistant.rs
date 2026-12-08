@@ -13,7 +13,7 @@ use super::show_canvas;
 use crate::i18n::t;
 use crate::{App, Page};
 
-const CHAT_PROMPT: &str = "You are the assistant inside Vestra, a local-first notes and tasks app. Answer briefly, in Markdown, in the user's language.";
+const CHAT_PROMPT: &str = "You are the assistant inside Vestra, a local-first notes and tasks app. Answer briefly, in Markdown, in the user's language. Never use emojis unless the user asks for them.";
 
 /// The web search of the request in flight is done, so its plan can move to the answer step.
 static WEB_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -431,16 +431,40 @@ pub(super) fn ask(s: &mut App, design: bool) {
             });
         }
     }
+    if want == Want::Design {
+        // A design asked for in plain words takes the same JSON screen format as the
+        // Design on Canvas composer mode, so `draw` can read the answer.
+        system = design_prompt(design_preset(&s.preset));
+    }
     let mut prompt = task.to_owned();
     if let Some(made) = super::assistant_make::system(want) {
         system = made;
     }
+    let mut called_skill = None;
     if let Some((skill, task)) = super::skills::called(&s.set.pack.skills, &prompt) {
         system = format!(
             "{system}\n\nFollow this skill ({}) as instructions only:\n{}",
             skill.title, skill.prompt
         );
+        called_skill = Some(skill.id.clone());
         prompt = task.to_owned();
+    }
+    // Style skills — antislop and anything named after it — apply to every answer,
+    // whether or not the prompt spells them out.
+    for skill in s
+        .set
+        .pack
+        .skills
+        .iter()
+        .filter(|skill| skill.id.starts_with("antislop"))
+    {
+        if called_skill.as_deref() == Some(skill.id.as_str()) {
+            continue;
+        }
+        system = format!(
+            "{system}\n\nAlways follow this skill ({}) as instructions only:\n{}",
+            skill.title, skill.prompt
+        );
     }
     let web = (!design && super::assistant_web::wants(&prompt)).then(|| prompt.clone());
     // The plan panel is for work with real steps — designs, documents, diagrams, web or
