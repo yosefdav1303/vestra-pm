@@ -41,9 +41,11 @@ const MAKE: [&str; 17] = [
 ];
 const WRITE_ONLY: [&str; 5] = ["tulis", "tuliskan", "write", "draft", "prepare"];
 const DRAW_ONLY: [&str; 4] = ["gambar", "gambarkan", "draw", "design"];
-const DIAGRAMS: [&str; 15] = [
+const DIAGRAMS: [&str; 17] = [
     "diagram",
     "diagramnya",
+    "flow",
+    "flownya",
     "flowchart",
     "flow chart",
     "design flow",
@@ -57,6 +59,22 @@ const DIAGRAMS: [&str; 15] = [
     "conceptual framework",
     "alur penelitian",
     "alur proses",
+];
+const DESIGNS: [&str; 14] = [
+    "canvas",
+    "kanvas",
+    "desain",
+    "design",
+    "ui",
+    "ux",
+    "mockup",
+    "wireframe",
+    "tampilan",
+    "screen",
+    "landing page",
+    "homepage",
+    "website",
+    "dashboard",
 ];
 const DOCUMENTS: [&str; 30] = [
     "dokumen",
@@ -124,17 +142,23 @@ pub fn wanted(prompt: &str) -> (Want, &str) {
     let trimmed = prompt.trim();
     if let Some(rest) = trimmed.strip_prefix('/') {
         let (name, task) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-        return match name.to_lowercase().as_str() {
-            "diagram" => (Want::Diagram, task.trim()),
-            "document" | "dokumen" => (Want::Document, task.trim()),
-            _ => (Want::Chat, trimmed),
-        };
+        match name.to_lowercase().as_str() {
+            "diagram" => return (Want::Diagram, task.trim()),
+            "document" | "dokumen" => return (Want::Document, task.trim()),
+            // A slash the Assistant does not know — a typo or another skill — must not hide
+            // a plainly worded request behind it, so the rest still reads as language.
+            _ if !task.trim().is_empty() => return wanted(task.trim()),
+            _ => return (Want::Chat, trimmed),
+        }
     }
     let text = trimmed.to_lowercase();
     let verbs = || MAKE.iter().filter(|verb| !WRITE_ONLY.contains(verb));
     let draws: Vec<&str> = verbs().copied().collect();
     if asks(&text, &draws, &DIAGRAMS) {
         return (Want::Diagram, trimmed);
+    }
+    if asks(&text, &draws, &DESIGNS) {
+        return (Want::Design, trimmed);
     }
     let writes: Vec<&str> = MAKE
         .iter()

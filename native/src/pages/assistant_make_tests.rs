@@ -22,6 +22,24 @@ fn a_request_names_what_to_make() {
 }
 
 #[test]
+fn a_design_request_draws_a_screen() {
+    assert_eq!(wanted("design di canvas dong").0, Want::Design);
+    assert_eq!(wanted("buatkan mockup halaman login").0, Want::Design);
+    assert_eq!(wanted("Draw a dashboard wireframe").0, Want::Design);
+    assert_eq!(wanted("design flow outgoing rtgs").0, Want::Diagram);
+}
+
+#[test]
+fn a_mistyped_slash_still_reads_as_language() {
+    assert_eq!(
+        wanted("/diagrma buatkan dong diagram flownya").0,
+        Want::Diagram
+    );
+    assert_eq!(wanted("/unknown buatkan proposal vendor").0, Want::Document);
+    assert_eq!(wanted("/").0, Want::Chat);
+}
+
+#[test]
 fn a_diagram_answer_becomes_nodes_and_edges_in_columns() {
     let answer = r#"Here: ```json
 {"title":"Order","nodes":[{"id":"a","label":"Mulai","shape":"ellipse","color":"blue"},
