@@ -637,6 +637,11 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             tool(&ui::PANEL, t("Expand chat"), k)
                 .key("chat-wide")
                 .on_press(|s: &mut App| s.chat.wide = !s.chat.wide),
+        )
+        .child(
+            tool(&ui::PANEL_RIGHT, t("Side panel"), k)
+                .key("chat-side-toggle")
+                .on_press(|s: &mut App| super::assistant_side::toggle(s)),
         );
     let empty = s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none();
     let main = col().grow(1.0).w(0.0).h_full().child(tools);
@@ -669,7 +674,7 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         page = page.child(nav(s, k));
     }
     let page = page.child(main);
-    if s.chat.wide || s.chat.thread.is_empty() {
+    if s.chat.wide || s.chat.thread.is_empty() || super::assistant_side::hidden(s) {
         return page;
     }
     page.child(super::assistant_side::side(s, k, layer))

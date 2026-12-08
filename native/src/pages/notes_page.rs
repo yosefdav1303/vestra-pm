@@ -2,7 +2,7 @@
 
 use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, SelectOption, TextArea, TextInput};
+use rune_kit::{Dialog, Kit, SelectOption, TextArea, TextInput};
 use vestra_core::Note;
 
 use super::notes::{ARCHIVE_FOLDER, close_note, edited, flush_note, open_note};
@@ -78,6 +78,10 @@ pub struct NotesView {
     pub titling: bool,
     pub rail_hidden: bool,
     pub tools: super::notes_tools::Tools,
+    /// Every block is selected: the next Backspace clears the note, Ctrl+C copies it whole.
+    pub selecting_all: bool,
+    /// The picture file being previewed large, when one is.
+    pub zoom: Option<i64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -497,6 +501,7 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
     let c = &k.c;
     let soft = c.text_base.alpha(0.86);
     let (found, marker) = kind(line);
+    let picture = super::notes_images::reference(line).map(|(_, id)| id);
     let words = line.get(marker..).unwrap_or("");
     if found == Kind::Table && super::notes_table::is_rule(line) {
         return el().key(format!("block-{index}"));
@@ -535,6 +540,36 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                         // always starts the next block rather than a newline the model
                         // cannot hold.
                         .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+                            // With everything selected the keys mean something else:
+                            // Backspace clears the note, Ctrl+C copies it whole, Escape and
+                            // plain typing drop the selection.
+                            if s.nv.selecting_all {
+                                match key.key {
+                                    rune::Key::Backspace | rune::Key::Delete => {
+                                        set_body(s, &[String::new()]);
+                                        edit_block(s, 0);
+                                        s.nv.selecting_all = false;
+                                        return true;
+                                    }
+                                    rune::Key::Escape => {
+                                        s.nv.selecting_all = false;
+                                        return true;
+                                    }
+                                    _ if key.is_command('c') => {
+                                        tx.copy(lines(s).join("\n"));
+                                        return true;
+                                    }
+                                    _ if key.is_command('a') => return true,
+                                    _ => {
+                                        s.nv.selecting_all = false;
+                                        return false;
+                                    }
+                                }
+                            }
+                            if key.is_command('a') {
+                                s.nv.selecting_all = true;
+                                return true;
+                            }
                             if key.key != rune::Key::Enter {
                                 return false;
                             }
@@ -731,6 +766,11 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             2.0
         })
         .hover_group()
+        .fill(if s.nv.selecting_all {
+            ui::rgb("#3d5a99").alpha(0.28)
+        } else {
+            Color::TRANSPARENT
+        })
         .opacity(if tools::held(s, index) { 0.35 } else { 1.0 })
         .border_sides(
             [2.0, 0.0, 0.0, 0.0],
@@ -747,9 +787,15 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                 .grow(1.0)
                 .w(0.0)
                 .on_press(move |s: &mut App| {
-                    if found != Kind::Table {
-                        edit_block(s, index);
+                    s.nv.selecting_all = false;
+                    if found == Kind::Table {
+                        return;
                     }
+                    if let Some(id) = picture {
+                        s.nv.zoom = Some(id);
+                        return;
+                    }
+                    edit_block(s, index);
                 })
                 .child(body)
                 .children(tools::link_chips(s, line, k)),
@@ -1130,7 +1176,32 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if !s.nv.rail_hidden {
         page = page.child(rail(s, note, k));
     }
+    if let Some(id) = s.nv.zoom {
+        zoom(s, id, k, layer);
+    }
     page
+}
+
+fn zoom(s: &App, id: i64, k: &Kit, layer: &mut Vec<El>) {
+    let mut body = col().w_full().center().child(
+        text(t("This picture is no longer in Files.").to_owned())
+            .font(face(13.0, 400.0))
+            .color(k.c.text_muted),
+    );
+    if let Some(image) = s.nv.tools.pictures.get(id) {
+        body = col().w_full().center().child(
+            el().key(format!("zoom-picture-{id}"))
+                .w_full()
+                .pixels(image.pixels()),
+        );
+    }
+    Dialog::new("note-zoom", t("Picture"))
+        .open(true)
+        .width(900.0)
+        .fit()
+        .on_close(|s: &mut App| s.nv.zoom = None)
+        .child(body)
+        .build(k, layer);
 }
 
 fn top_button(glyph: &'static Icon, label: &str, primary: bool, k: &Kit) -> El {

@@ -25,6 +25,10 @@ impl Pictures {
     pub fn clear(&mut self) {
         self.0.clear();
     }
+
+    pub fn get(&self, id: i64) -> Option<&Image> {
+        self.0.get(&id)
+    }
 }
 
 /// The name and file id an image line points at.
