@@ -346,6 +346,10 @@ fn current_model_choice(s: &App) -> String {
     if let Some(index) = MAKERS.iter().position(|maker| maker.id == s.chat.provider) {
         return encode_model_choice(MAKERS[index].id, "key", &saved_key_model(s, index));
     }
+    let model = s.store.setting("provider.model").unwrap_or_default();
+    if !model.trim().is_empty() {
+        return encode_model_choice("custom", "custom", model.trim());
+    }
     String::new()
 }
 
@@ -367,7 +371,17 @@ fn model_label(provider: &str, via: &str, model: &str) -> String {
 }
 
 fn model_picks(s: &App) -> (Vec<SelectOption>, String) {
-    let mut options = vec![SelectOption::new("", super::settings_ai::custom_label(s))];
+    let custom_models = super::settings_models::saved_models(s);
+    let mut options = Vec::new();
+    if custom_models.is_empty() {
+        options.push(SelectOption::new("", super::settings_ai::custom_label(s)));
+    } else {
+        let group = s.store.setting("provider.name").unwrap_or_default();
+        for model in &custom_models {
+            let value = encode_model_choice("custom", "custom", &model.id);
+            options.push(SelectOption::new(value, model.id.clone()).group(group.clone()));
+        }
+    }
     for (index, maker) in MAKERS.iter().enumerate() {
         if super::settings_sub::signed(s, index) {
             let models = s.set.ai.subs.models(index);
@@ -421,6 +435,22 @@ fn pick_model(s: &mut App, value: &str) {
     let Some((provider, via, model)) = split_model_choice(value) else {
         return;
     };
+    if provider == "custom" {
+        super::settings_ai::choose(s, "");
+        super::settings_ai::write(s, "provider.model", model);
+        s.set.ai.model = TextEdit::new(model);
+        // The list knows many models' context windows; keep the meter honest for this one.
+        if let Some(size) = super::settings_models::saved_models(s)
+            .iter()
+            .find(|held| held.id == model)
+            .and_then(|held| held.context)
+        {
+            super::settings_ai::write(s, "provider.context", &size.to_string());
+            s.set.ai.context_size = Some(size);
+        }
+        super::settings_ai::name_route(s);
+        return;
+    }
     let Some(index) = MAKERS.iter().position(|maker| maker.id == provider) else {
         return;
     };

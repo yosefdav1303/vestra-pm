@@ -245,6 +245,30 @@ pub(super) fn paste_lines(s: &mut App, pasted: &str) {
     s.nv.line.set_caret(caret);
 }
 
+/// Turns the pieces of copied HTML into blocks, fetching the pictures into Files first.
+/// False when nothing usable came out of it, so the plain-text paste can take over.
+fn html_paste(s: &mut App, pieces: &[super::notes_paste::Piece]) -> bool {
+    let mut made: Vec<String> = Vec::new();
+    for piece in pieces {
+        match piece {
+            super::notes_paste::Piece::Line(text) => made.push(text.clone()),
+            super::notes_paste::Piece::Image(src) => {
+                if let Some((bytes, mime, ext)) = super::notes_paste::fetch_image(src) {
+                    if let Some((name, id)) = super::notes_images::import(s, &bytes, &mime, &ext) {
+                        made.push(super::notes_images::image_line(&name, id));
+                    }
+                }
+            }
+        }
+    }
+    if made.is_empty() {
+        return false;
+    }
+    paste_lines(s, &made.join("\n"));
+    super::notes_images::load(s);
+    true
+}
+
 fn enter(s: &mut App, _: &mut Tx) {
     if super::notes_tools::enter_picks(s) {
         return;
@@ -519,6 +543,18 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                         })
                         .on_submit(enter)
                         .on_input_paste(|s: &mut App, content, _| {
+                            // Email and browser copies carry HTML: it keeps the paragraph
+                            // breaks the plain text drops, and the pictures the plain text
+                            // never had.
+                            if let Some(html) = content.html() {
+                                let pieces = super::notes_paste::html_pieces(html);
+                                let rich = pieces.iter().any(|piece| {
+                                    matches!(piece, super::notes_paste::Piece::Image(_))
+                                }) || pieces.len() > 1;
+                                if rich && html_paste(s, &pieces) {
+                                    return true;
+                                }
+                            }
                             if content.text().contains('\n') {
                                 paste_lines(s, content.text());
                                 return true;

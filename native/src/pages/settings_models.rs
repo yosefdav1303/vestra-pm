@@ -86,6 +86,51 @@ impl Models {
 
 static FOUND: Mutex<Option<(Pair, Vec<ModelInfo>)>> = Mutex::new(None);
 
+/// Writes the fetched list so the Assistant's model picker can offer it, keyed by the
+/// endpoint it came from.
+fn persist(s: &mut App, pair: &Pair, list: &[ModelInfo]) {
+    let value = serde_json::json!({
+        "kind": pair.0,
+        "url": pair.1,
+        "models": list.iter().map(|model| {
+            serde_json::json!({"id": model.id, "context": model.context})
+        }).collect::<Vec<_>>(),
+    })
+    .to_string();
+    s.store
+        .write(move |connection| vestra_core::write_setting(connection, "provider.models", &value));
+}
+
+/// The models last fetched for the provider the settings name now, or nothing when the form
+/// has moved to another endpoint since.
+pub fn saved_models(s: &App) -> Vec<ModelInfo> {
+    let Some(stored) = s.store.setting("provider.models") else {
+        return Vec::new();
+    };
+    let Ok(data) = serde_json::from_str::<Value>(&stored) else {
+        return Vec::new();
+    };
+    let kind = s.store.setting("provider.kind").unwrap_or_default();
+    let url = s.store.setting("provider.url").unwrap_or_default();
+    let matches = data["kind"].as_str() == Some(kind.as_str())
+        && same_endpoint(data["url"].as_str().unwrap_or_default(), &url);
+    if !matches {
+        return Vec::new();
+    }
+    data["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(ModelInfo {
+                id: item["id"].as_str()?.to_owned(),
+                context: item["context"].as_u64().filter(|size| *size > 0),
+            })
+        })
+        .filter(|model| !model.id.is_empty())
+        .collect()
+}
+
 /// Model names out of a provider's list answer, sorted and without repeats.
 pub fn listed(kind: &str, data: &Value) -> Vec<ModelInfo> {
     let rows = if kind == "ollama" {
@@ -176,6 +221,9 @@ pub fn tick_models(s: &mut App, tx: &mut Tx) -> bool {
     let mut changed = false;
     if let Some((pair, list)) = found {
         if matches!(&s.set.ai.found, Models::Asking(asked) if *asked == pair) {
+            if !list.is_empty() {
+                persist(s, &pair, &list);
+            }
             s.set.ai.found = Models::Found(pair, list);
             changed = true;
         }
