@@ -82,6 +82,8 @@ pub struct NotesView {
     pub selecting_all: bool,
     /// The picture file being previewed large, when one is.
     pub zoom: Option<i64>,
+    /// A mouse-drag block selection: the two ends, unordered, inclusive.
+    pub drag_sel: Option<[usize; 2]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -163,6 +165,27 @@ fn ago(at: i64) -> String {
 pub(super) fn set_body(s: &mut App, lines: &[String]) {
     s.note_body = TextEdit::new(lines.join("\n"));
     edited(s);
+}
+
+/// Whether the mouse-drag selection covers this block.
+fn in_drag_sel(s: &App, index: usize) -> bool {
+    let Some([a, b]) = s.nv.drag_sel else {
+        return false;
+    };
+    index >= a.min(b) && index <= a.max(b)
+}
+
+/// Drop the selected range, leaving one empty block where it was.
+fn delete_drag_sel(s: &mut App) {
+    let Some([a, b]) = s.nv.drag_sel else {
+        return;
+    };
+    let (lo, hi) = (a.min(b), a.max(b));
+    let mut all = lines(s);
+    all.splice(lo..=hi, [String::new()]);
+    set_body(s, &all);
+    edit_block(s, lo);
+    s.nv.drag_sel = None;
 }
 
 pub(super) fn lines(s: &App) -> Vec<String> {
@@ -766,11 +789,74 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             2.0
         })
         .hover_group()
-        .fill(if s.nv.selecting_all {
+        .fill(if s.nv.selecting_all || in_drag_sel(s, index) {
             ui::rgb("#3d5a99").alpha(0.28)
         } else {
             Color::TRANSPARENT
         })
+        .focusable(true)
+        .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+            let Some([a, b]) = s.nv.drag_sel else {
+                return false;
+            };
+            match key.key {
+                rune::Key::Backspace | rune::Key::Delete => {
+                    delete_drag_sel(s);
+                    true
+                }
+                rune::Key::Escape => {
+                    s.nv.drag_sel = None;
+                    true
+                }
+                _ if key.is_command('c') => {
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    let all = lines(s);
+                    let end = hi.min(all.len().saturating_sub(1));
+                    tx.copy(all[lo.min(end)..=end].join("\n"));
+                    true
+                }
+                _ if key.is_command('a') => {
+                    s.nv.drag_sel = None;
+                    s.nv.selecting_all = true;
+                    true
+                }
+                _ => {
+                    s.nv.drag_sel = None;
+                    false
+                }
+            }
+        })
+        .on_drag(
+            move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| match drag.phase {
+                rune::Phase::Down | rune::Phase::Move => {
+                    if drag.phase == rune::Phase::Down {
+                        return;
+                    }
+                    let at = drag.window_point();
+                    let end = tools::row_at(&s.nv.tools.rows, at[1]).unwrap_or(index);
+                    let start = match s.nv.drag_sel {
+                        Some([st, _]) => st,
+                        None => index,
+                    };
+                    if end != start {
+                        s.nv.drag_sel = Some([start, end]);
+                        s.nv.block = None;
+                        s.nv.selecting_all = false;
+                    }
+                }
+                rune::Phase::Up => {
+                    if drag.cancelled() {
+                        s.nv.drag_sel = None;
+                        return;
+                    }
+                    if let Some([a, b]) = s.nv.drag_sel {
+                        if a != b {
+                            tx.focus(format!("block-{index}"), false);
+                        }
+                    }
+                }
+            },
+        )
         .opacity(if tools::held(s, index) { 0.35 } else { 1.0 })
         .border_sides(
             [2.0, 0.0, 0.0, 0.0],
@@ -788,6 +874,10 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                 .w(0.0)
                 .on_press(move |s: &mut App| {
                     s.nv.selecting_all = false;
+                    if s.nv.drag_sel.is_some() {
+                        s.nv.drag_sel = None;
+                        return;
+                    }
                     if found == Kind::Table {
                         return;
                     }

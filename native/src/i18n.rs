@@ -402,6 +402,7 @@ pub fn t(source: &str) -> &str {
         "Untitled" => "Tanpa judul",
         "Picture" => "Gambar",
         "Side panel" => "Panel samping",
+        "Hide side panel" => "Sembunyikan panel samping",
         "This picture is no longer in Files." => "Gambar ini sudah tidak ada di Files.",
         "on battery" => "memakai baterai",
         "charging" => "sedang cas",

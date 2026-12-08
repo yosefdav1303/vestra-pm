@@ -165,7 +165,23 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .px(16.0)
         .py(16.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
-        .scroll(rune::ScrollSpec::default());
+        .scroll(rune::ScrollSpec::default())
+        .child(
+            row().w_full().justify_end().child(
+                el().key("chat-side-hide")
+                    .h(24.0)
+                    .w(24.0)
+                    .center()
+                    .radius(6.0)
+                    .role("button")
+                    .label(t("Hide side panel").to_owned())
+                    .focusable(true)
+                    .press_on_return()
+                    .hover_fill(c.hover)
+                    .on_press(|s: &mut App| toggle(s))
+                    .child(icon(&ui::PANEL_RIGHT, 13.0).color(c.text_muted)),
+            ),
+        );
     if !s.chat.plan.steps.is_empty() {
         body = body.child(super::assistant_plan::view(&s.chat.plan, k));
     }
