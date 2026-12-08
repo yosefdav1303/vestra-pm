@@ -2,7 +2,7 @@
 
 use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, SelectOption, TextInput};
+use rune_kit::{Kit, SelectOption, TextArea, TextInput};
 use vestra_core::Note;
 
 use super::notes::{ARCHIVE_FOLDER, close_note, edited, flush_note, open_note};
@@ -204,6 +204,45 @@ pub(super) fn typed(s: &mut App) {
     }
     all[index] = raw;
     set_body(s, &all);
+}
+
+/// The lines a multi-line paste turns one block into: the first pasted line joins the text
+/// before the caret, the last joins the text after it, the rest stand alone. Also the index
+/// of the line the caret lands in and the caret's byte inside it.
+pub fn split_paste(
+    prefix: &str,
+    text: &str,
+    lo: usize,
+    hi: usize,
+    pasted: &str,
+) -> (Vec<String>, usize, usize) {
+    let before = text.get(..lo).unwrap_or("");
+    let after = text.get(hi..).unwrap_or("");
+    let pasted = pasted.replace("\r\n", "\n");
+    let parts: Vec<&str> = pasted.split('\n').collect();
+    let first = parts[0];
+    let last = parts[parts.len() - 1];
+    let mut made: Vec<String> = vec![format!("{prefix}{before}{first}")];
+    made.extend(parts[1..parts.len() - 1].iter().map(|part| (*part).to_owned()));
+    made.push(format!("{last}{after}"));
+    (made, parts.len() - 1, last.len())
+}
+
+/// Pastes of several lines become several blocks. Without this a pasted document collapses
+/// into one unreadable single-line block.
+pub(super) fn paste_lines(s: &mut App, pasted: &str) {
+    let Some(index) = s.nv.block else { return };
+    let mut all = lines(s);
+    if index >= all.len() {
+        return;
+    }
+    let lo = s.nv.line.anchor.min(s.nv.line.focus);
+    let hi = s.nv.line.anchor.max(s.nv.line.focus);
+    let (made, target, caret) = split_paste(&s.nv.prefix.clone(), &s.nv.line.text.clone(), lo, hi, pasted);
+    all.splice(index..=index, made);
+    set_body(s, &all);
+    edit_block(s, index + target);
+    s.nv.line.set_caret(caret);
 }
 
 fn enter(s: &mut App, _: &mut Tx) {
@@ -445,7 +484,6 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             }
             _ => s.nv.prefix.trim_end().to_owned(),
         };
-        let typed_as = heading(found).map(|style| s.nv.font.on(style, false));
         let line = row()
             .w_full()
             .min_h(30.0)
@@ -459,16 +497,32 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             )
             .child(
                 el().grow(1.0).w(0.0).child(
-                    typed_as
-                        .into_iter()
-                        .fold(TextInput::new(&s.nv.line).plain(), TextInput::text_style)
+                    TextArea::new(&s.nv.line)
+                        .plain()
                         .placeholder(t("Type / for blocks"))
                         .width(None)
+                        // A block is one logical line, but a long one wraps and grows instead of
+                        // scrolling sideways out of sight.
+                        .auto_grow(1, 40)
                         .autofocus()
                         .on_edit(|s: &mut App| &mut s.nv.line)
                         .on_change(|s: &mut App, _| typed(s))
+                        // A note block is one logical line, so Enter — even with Shift —
+                        // always starts the next block rather than a newline the model
+                        // cannot hold.
+                        .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+                            if key.key != rune::Key::Enter {
+                                return false;
+                            }
+                            enter(s, tx);
+                            true
+                        })
                         .on_submit(enter)
                         .on_input_paste(|s: &mut App, content, _| {
+                            if content.text().contains('\n') {
+                                paste_lines(s, content.text());
+                                return true;
+                            }
                             content.text().is_empty()
                                 && content
                                     .image()
@@ -1236,7 +1290,35 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, kind, next_prefix};
+    use super::{Kind, kind, next_prefix, split_paste};
+
+    #[test]
+    fn a_multiline_paste_splits_into_blocks_around_the_caret() {
+        let (made, target, caret) = split_paste("", "beforeafter", 6, 6, "one\ntwo\nthree");
+        assert_eq!(made, vec!["beforeone", "two", "threeafter"]);
+        assert_eq!(target, 2);
+        assert_eq!(caret, 5);
+    }
+
+    #[test]
+    fn a_multiline_paste_into_an_empty_block_stays_in_place() {
+        let (made, target, caret) = split_paste("", "", 0, 0, "first\nsecond");
+        assert_eq!(made, vec!["first", "second"]);
+        assert_eq!(target, 1);
+        assert_eq!(caret, 6);
+    }
+
+    #[test]
+    fn a_paste_over_a_selection_replaces_it() {
+        let (made, _, _) = split_paste("", "abcdef", 1, 4, "X\nY");
+        assert_eq!(made, vec!["aX", "Yef"]);
+    }
+
+    #[test]
+    fn windows_line_endings_split_the_same_way() {
+        let (made, _, _) = split_paste("", "", 0, 0, "one\r\ntwo");
+        assert_eq!(made, vec!["one", "two"]);
+    }
 
     #[test]
     fn lines_split_into_marker_and_text() {
