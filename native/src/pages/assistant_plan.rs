@@ -80,6 +80,13 @@ pub fn applied(kind: &Kind) -> Plan {
     }
 }
 
+/// The step in hand pulses, so the plan reads as work in progress rather than a static list.
+static PULSE: [rune::Beat; 3] = [
+    rune::Beat::new(0.0).opacity(0.25),
+    rune::Beat::new(0.65).opacity(1.0),
+    rune::Beat::new(1.3).opacity(0.25),
+];
+
 pub fn view(plan: &Plan, k: &Kit) -> El {
     let c = &k.c;
     let mut list = col().key("chat-plan").w_full().gap(7.0).pt(10.0).pb(18.0);
@@ -93,6 +100,13 @@ pub fn view(plan: &Plan, k: &Kit) -> El {
             check = check
                 .fill(c.text_base)
                 .child(icon(&ui::CHECK, 10.0).color(c.page));
+        } else if index == plan.at {
+            check = check.child(
+                el().size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(c.text_base)
+                    .sequence(rune::Sequence::new(&PULSE).repeating()),
+            );
         }
         let color = match index.cmp(&plan.at) {
             std::cmp::Ordering::Less => c.text_muted,

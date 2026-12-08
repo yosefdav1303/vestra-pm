@@ -190,3 +190,13 @@ fn the_size_slider_saves_any_percentage_within_its_range() {
 fn the_weather_pill_stays_as_wide_as_the_idle_pill() {
     assert_eq!(Pill::Sky.width(), Pill::Idle.width());
 }
+
+#[test]
+fn the_turn_phase_flips_on_wall_clock_time() {
+    let (resting, left) = turn_phase();
+    assert!(left <= TASK_TURN + REST_TURN);
+    assert!(left > Duration::ZERO);
+    // The phase boundary is deterministic: two windows reading it moments apart agree.
+    let (again, _) = turn_phase();
+    assert_eq!(resting, again);
+}

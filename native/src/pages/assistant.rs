@@ -15,6 +15,9 @@ use crate::{App, Page};
 
 const CHAT_PROMPT: &str = "You are the assistant inside Vestra, a local-first notes and tasks app. Answer briefly, in Markdown, in the user's language.";
 
+/// The web search of the request in flight is done, so its plan can move to the answer step.
+static WEB_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// One provider answer, with the context use it reported when known.
 pub struct Answer {
     pub text: String,
@@ -375,8 +378,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         }
         Ok(None) => {
             let answer = local_answer(s, &prompt);
-            s.chat.plan = super::assistant_plan::answering(Want::Chat, false);
-            s.chat.plan.finish();
+            s.chat.plan = Default::default();
             let docs = std::mem::take(&mut s.chat.docs);
             super::assistant_attach::remember(s, &docs);
             s.chat
@@ -441,7 +443,18 @@ pub(super) fn ask(s: &mut App, design: bool) {
         prompt = task.to_owned();
     }
     let web = (!design && super::assistant_web::wants(&prompt)).then(|| prompt.clone());
-    s.chat.plan = super::assistant_plan::answering(want, web.is_some());
+    // The plan panel is for work with real steps — designs, documents, diagrams, web or
+    // spreadsheet work. A plain question just gets its answer, no ceremony.
+    s.chat.plan = if want != Want::Chat || web.is_some() || excel_target.is_some() {
+        let mut plan = super::assistant_plan::answering(want, web.is_some());
+        if web.is_some() {
+            // Understanding and evidence are already gathered above; the web search is in hand.
+            plan.at = 2;
+        }
+        plan
+    } else {
+        Default::default()
+    };
     let known = super::assistant_side::context(&s.chat.memory.facts, s.chat.memory.project);
     if !design && !known.is_empty() {
         system = format!("{system}\n\n{known}");
@@ -466,9 +479,13 @@ pub(super) fn ask(s: &mut App, design: bool) {
         });
     let reasoning = s.chat.reasoning.clone();
     let (reply, inbox) = channel();
+    WEB_DONE.store(false, std::sync::atomic::Ordering::Relaxed);
     let work = move || {
         let hits = match web.as_deref().map(super::assistant_web::search) {
-            Some(Ok(hits)) => hits,
+            Some(Ok(hits)) => {
+                WEB_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+                hits
+            }
             Some(Err(error)) => {
                 reply.send(Err(error)).ok();
                 return super::focus::wake_windows();
@@ -576,6 +593,15 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     let reply = match inbox.try_recv() {
         Ok(reply) => reply,
         Err(TryRecvError::Empty) => {
+            // The web search is done and the model is writing: move the plan's pulse along.
+            if WEB_DONE.load(std::sync::atomic::Ordering::Relaxed)
+                && s.chat.plan.at == 2
+                && s.chat.plan.steps.len() > 3
+            {
+                s.chat.plan.at = s.chat.plan.steps.len() - 1;
+                tx.wake_after(std::time::Duration::from_millis(150));
+                return true;
+            }
             tx.wake_after(std::time::Duration::from_millis(150));
             return false;
         }

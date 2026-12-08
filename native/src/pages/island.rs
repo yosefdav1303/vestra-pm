@@ -29,6 +29,23 @@ const DODGE_BLIND: Duration = Duration::from_millis(1500);
 const TASK_TURN: Duration = Duration::from_secs(5);
 const REST_TURN: Duration = Duration::from_secs(30);
 
+/// Which side of the pill rotation the wall clock is in, and how long until it flips:
+/// tasks for `TASK_TURN`, then the rest for `REST_TURN`, repeating since the Unix epoch.
+pub fn turn_phase() -> (bool, Duration) {
+    let cycle = TASK_TURN + REST_TURN;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let cycle_secs = cycle.as_secs().max(1);
+    let at = Duration::from_secs(now.as_secs() % cycle_secs)
+        + Duration::from_nanos(u64::from(now.subsec_nanos()));
+    if at < TASK_TURN {
+        (false, TASK_TURN - at)
+    } else {
+        (true, cycle - at)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
     Bar,
@@ -209,9 +226,8 @@ pub struct Shell {
     redraw: bool,
     /// The pointer's last enter or leave, applied by the next poll (`tick`), which draws it.
     hover: Option<Event>,
-    /// The task counts are giving the pill to the rest since `turned`.
+    /// The task counts are giving the pill to the rest in this side of the wall-clock turn.
     resting: bool,
-    turned: Instant,
 }
 
 impl Default for Shell {
@@ -227,7 +243,6 @@ impl Default for Shell {
             redraw: false,
             hover: None,
             resting: false,
-            turned: Instant::now(),
         }
     }
 }
@@ -563,21 +578,15 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     }
     let live = Pill::pick(&s.island.shell.prefs, told(s));
+    // The turn runs on wall-clock time, not on a per-window timer: every Notch window on
+    // every monitor shows the same side of the rotation at the same moment.
+    let (resting, left) = turn_phase();
     if live.takes_turns() {
-        let turn = if s.island.shell.resting {
-            REST_TURN
-        } else {
-            TASK_TURN
-        };
-        let held = s.island.shell.turned.elapsed();
-        if held >= turn {
-            s.island.shell.resting = !s.island.shell.resting;
-            s.island.shell.turned = Instant::now();
+        if s.island.shell.resting != resting {
+            s.island.shell.resting = resting;
             changed = true;
-            tx.wake_after(TASK_TURN);
-        } else {
-            tx.wake_after(turn - held);
         }
+        tx.wake_after(left);
     } else if s.island.shell.resting {
         s.island.shell.resting = false;
         changed = true;
