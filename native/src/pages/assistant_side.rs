@@ -136,6 +136,18 @@ fn small(glyph: &'static rune::Icon, label: String, k: &Kit) -> El {
         .child(icon(glyph, 13.0).color(k.c.text_muted))
 }
 
+const SIDE_HIDDEN: &str = "assistant.side_hidden";
+
+pub fn hidden(s: &App) -> bool {
+    s.store.setting(SIDE_HIDDEN).as_deref() == Some("1")
+}
+
+pub fn toggle(s: &mut App) {
+    let now = if hidden(s) { "0" } else { "1" };
+    s.store
+        .write(move |connection| vestra_core::write_setting(connection, SIDE_HIDDEN, now));
+}
+
 pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let note = |words: &str| {
