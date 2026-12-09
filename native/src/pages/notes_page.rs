@@ -304,6 +304,62 @@ pub(super) fn paste_lines(s: &mut App, pasted: &str) {
     s.nv.line.set_caret(caret);
 }
 
+/// Everything the clipboard can offer a note, richest first: HTML keeps paragraphs, tables
+/// and pictures; a copied picture carries its own pixels; picture files paste as pictures.
+/// Shared by the editing block's paste hook and the page's paste when no block is focused.
+pub(super) fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
+    if let Some(html) = content.html() {
+        let pieces = super::notes_paste::html_pieces(html);
+        let rich = pieces.iter().any(|piece| {
+            matches!(
+                piece,
+                super::notes_paste::Piece::Image(_) | super::notes_paste::Piece::Table(_)
+            )
+        }) || pieces.len() > 1;
+        if rich && html_paste(s, &pieces) {
+            return true;
+        }
+    }
+    // A copied picture (a screenshot, a browser's copy-image) brings its pixels along;
+    // they matter more than whatever alt text or link came with them.
+    if let Some(image) = content.image() {
+        if super::notes_images::paste(s, image.png()) {
+            return true;
+        }
+    }
+    for path in content.files() {
+        let ext = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
+        let mime = match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "bmp" => "image/bmp",
+            _ => continue,
+        };
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        if let Some((name, id)) = super::notes_images::import(s, &bytes, mime, &ext) {
+            super::notes_images::insert(s, &name, id);
+            return true;
+        }
+    }
+    if let Some(table) = super::notes_paste::tab_table(content.text()) {
+        paste_lines(s, &table.join("\n"));
+        return true;
+    }
+    if content.text().contains('\n') {
+        paste_lines(s, content.text());
+        return true;
+    }
+    false
+}
+
 /// Turns the pieces of copied HTML into blocks, fetching the pictures into Files first.
 /// False when nothing usable came out of it, so the plain-text paste can take over.
 fn html_paste(s: &mut App, pieces: &[super::notes_paste::Piece]) -> bool {
@@ -635,36 +691,7 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                             true
                         })
                         .on_submit(enter)
-                        .on_input_paste(|s: &mut App, content, _| {
-                            // Email and browser copies carry HTML: it keeps the paragraph
-                            // breaks the plain text drops, and the pictures the plain text
-                            // never had.
-                            if let Some(html) = content.html() {
-                                let pieces = super::notes_paste::html_pieces(html);
-                                let rich = pieces.iter().any(|piece| {
-                                    matches!(
-                                        piece,
-                                        super::notes_paste::Piece::Image(_)
-                                            | super::notes_paste::Piece::Table(_)
-                                    )
-                                }) || pieces.len() > 1;
-                                if rich && html_paste(s, &pieces) {
-                                    return true;
-                                }
-                            }
-                            if let Some(table) = super::notes_paste::tab_table(content.text()) {
-                                paste_lines(s, &table.join("\n"));
-                                return true;
-                            }
-                            if content.text().contains('\n') {
-                                paste_lines(s, content.text());
-                                return true;
-                            }
-                            content.text().is_empty()
-                                && content
-                                    .image()
-                                    .is_some_and(|image| super::notes_images::paste(s, image.png()))
-                        })
+                        .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
                         .build(k)
                         .key(format!("block-input-{index}")),
                 ),
@@ -1280,6 +1307,17 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .key(format!("note-doc-{}", note.id))
         .w_full()
         .h_full()
+        // Paste anywhere in the note, even when no block is being edited: the paste lands
+        // at the note's end. A focused block's own paste hook handles the rest.
+        .on_paste_content(|s: &mut App, content, _: &mut Tx| {
+            if s.nv.block.is_none() {
+                let last = lines(s).len().saturating_sub(1);
+                edit_block(s, last);
+                let end = s.nv.line.text.len();
+                s.nv.line.set_caret(end);
+            }
+            paste_content(s, content);
+        })
         .child(document(s, note, k, layer));
     if !s.nv.rail_hidden {
         page = page.child(rail(s, note, k));
@@ -1296,6 +1334,7 @@ fn zoom(s: &App, id: i64, k: &Kit, layer: &mut Vec<El>) {
             .font(face(13.0, 400.0))
             .color(k.c.text_muted),
     );
+    let has_image = s.nv.tools.pictures.get(id).is_some();
     if let Some(image) = s.nv.tools.pictures.get(id) {
         body = col().w_full().center().child(
             el().key(format!("zoom-picture-{id}"))
@@ -1303,12 +1342,48 @@ fn zoom(s: &App, id: i64, k: &Kit, layer: &mut Vec<El>) {
                 .pixels(image.pixels()),
         );
     }
+    let action = |glyph: &'static Icon, label: &str, k: &Kit| {
+        row()
+            .h(28.0)
+            .px(10.0)
+            .gap(6.0)
+            .center()
+            .radius(7.0)
+            .role("button")
+            .label(label.to_owned())
+            .focusable(true)
+            .press_on_return()
+            .border(1.0, k.c.text_base.alpha(0.16))
+            .hover_fill(k.c.hover)
+            .child(icon(glyph, 13.0).color(k.c.text_base))
+            .child(
+                text(label.to_owned())
+                    .font(face(11.5, 650.0))
+                    .color(k.c.text_base),
+            )
+    };
+    let mut actions = row().w_full().pt(10.0).gap(8.0).center_y();
+    if has_image {
+        actions = actions.child(
+            action(&ui::COPY, t("Copy image"), k).on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                if let Some(image) = s.nv.tools.pictures.get(id) {
+                    tx.copy_image(image);
+                }
+            }),
+        );
+    }
+    actions = actions.child(el().grow(1.0)).child(
+        action(&ui::TRASH, t("Delete image"), k).on_press(move |s: &mut App| {
+            super::notes_images::remove(s, id);
+            s.nv.zoom = None;
+        }),
+    );
     Dialog::new("note-zoom", t("Picture"))
         .open(true)
         .width(900.0)
         .fit()
         .on_close(|s: &mut App| s.nv.zoom = None)
-        .child(body)
+        .child(col().w_full().child(body).child(actions))
         .build(k, layer);
 }
 

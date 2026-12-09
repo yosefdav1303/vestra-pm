@@ -974,6 +974,8 @@ pub fn t(source: &str) -> &str {
         "New subpage" => "Sub-halaman baru",
         "Version history" => "Riwayat versi",
         "Image not found:" => "Gambar tidak ditemukan:",
+        "Copy image" => "Salin gambar",
+        "Delete image" => "Hapus gambar",
         "No earlier versions yet." => "Belum ada versi sebelumnya.",
         "Quick add: type a note, press Enter" => "Quick add: ketik catatan, tekan Enter",
         "Favorite" => "Favorit",
