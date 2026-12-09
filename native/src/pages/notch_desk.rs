@@ -443,7 +443,9 @@ pub(super) fn system_tab(s: &App) -> El {
         ),
         None => stat(&ui::AUDIO, "Audio", t("None").into(), t("no output").into()),
     };
-    let body = col()
+    // The stat cards scroll when the panel is short; the Quick actions and their buttons
+    // stay pinned under them so the rail never covers them.
+    let stats = col()
         .w_full()
         .gap(8.0)
         .child(row().w_full().gap(8.0).child(battery).child(source))
@@ -453,7 +455,20 @@ pub(super) fn system_tab(s: &App) -> El {
             found.open.to_string(),
             format!("{} {}", found.overdue.len(), t("overdue")),
         )))
-        .child(row().w_full().gap(8.0).child(speed_card()))
+        .child(row().w_full().gap(8.0).child(speed_card()));
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(8.0)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(stats),
+        )
         .child(
             row()
                 .w_full()
@@ -482,18 +497,6 @@ pub(super) fn system_tab(s: &App) -> El {
                 .child(action(&ui::WINDOW, "Open Vestra"))
                 .child(action(&ui::SETTINGS, "Notch settings"))
                 .child(speed_button()),
-        );
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
-                .child(body),
         )
 }
 
