@@ -188,6 +188,38 @@ fn delete_drag_sel(s: &mut App) {
     s.nv.drag_sel = None;
 }
 
+/// A mouse drag starting on this block: movement past the first block grows a range
+/// selection; letting go keeps it and hands the row the keyboard.
+fn drag_block(s: &mut App, index: usize, drag: &mut rune::Drag, tx: &mut Tx) {
+    match drag.phase {
+        rune::Phase::Down => {}
+        rune::Phase::Move => {
+            let at = drag.window_point();
+            let end = tools::row_at(&s.nv.tools.rows, at[1]).unwrap_or(index);
+            let start = match s.nv.drag_sel {
+                Some([st, _]) => st,
+                None => index,
+            };
+            if end != start {
+                s.nv.drag_sel = Some([start, end]);
+                s.nv.block = None;
+                s.nv.selecting_all = false;
+            }
+        }
+        rune::Phase::Up => {
+            if drag.cancelled() {
+                s.nv.drag_sel = None;
+                return;
+            }
+            if let Some([a, b]) = s.nv.drag_sel {
+                if a != b {
+                    tx.focus(format!("block-{index}"), false);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn lines(s: &App) -> Vec<String> {
     s.note_body.text.split('\n').map(str::to_owned).collect()
 }
@@ -826,37 +858,9 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                 }
             }
         })
-        .on_drag(
-            move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| match drag.phase {
-                rune::Phase::Down | rune::Phase::Move => {
-                    if drag.phase == rune::Phase::Down {
-                        return;
-                    }
-                    let at = drag.window_point();
-                    let end = tools::row_at(&s.nv.tools.rows, at[1]).unwrap_or(index);
-                    let start = match s.nv.drag_sel {
-                        Some([st, _]) => st,
-                        None => index,
-                    };
-                    if end != start {
-                        s.nv.drag_sel = Some([start, end]);
-                        s.nv.block = None;
-                        s.nv.selecting_all = false;
-                    }
-                }
-                rune::Phase::Up => {
-                    if drag.cancelled() {
-                        s.nv.drag_sel = None;
-                        return;
-                    }
-                    if let Some([a, b]) = s.nv.drag_sel {
-                        if a != b {
-                            tx.focus(format!("block-{index}"), false);
-                        }
-                    }
-                }
-            },
-        )
+        .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
+            drag_block(s, index, drag, tx)
+        })
         .opacity(if tools::held(s, index) { 0.35 } else { 1.0 })
         .border_sides(
             [2.0, 0.0, 0.0, 0.0],
@@ -872,6 +876,9 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             col()
                 .grow(1.0)
                 .w(0.0)
+                .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
+                    drag_block(s, index, drag, tx)
+                })
                 .on_press(move |s: &mut App| {
                     s.nv.selecting_all = false;
                     if s.nv.drag_sel.is_some() {
