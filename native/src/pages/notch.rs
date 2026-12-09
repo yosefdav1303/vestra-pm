@@ -344,7 +344,7 @@ fn pill(s: &App) -> El {
     let found = buckets(&s.store.tasks);
     let strong = |words: String| text(words).font(face(11.5, 650.0)).color(ui::rgb(INK));
     let small = |words: String| text(words).font(face(10.5, 500.0)).color(ink(0.5));
-    let mut line = row().gap(8.0).center_y();
+    let mut line = row().w_full().min_w(0.0).gap(8.0).center_y().justify_center();
     match island::pill(s) {
         Pill::Focus => {
             let title = s
@@ -434,7 +434,14 @@ fn pill(s: &App) -> El {
     } else {
         shape.fill(ui::rgb("#000000"))
     };
-    surface(shape, style, if style == Style::Bar { 16.0 } else { 18.0 }).child(line)
+    let round = if style == Style::Bar { 16.0 } else { 18.0 };
+    let shell = surface(shape, style, round);
+    let shell = if style == Style::Bar {
+        shell.clip_corners([0.0, 0.0, round, round])
+    } else {
+        shell.clip_corners([round; 4])
+    };
+    shell.child(line)
 }
 
 /// The thin line a tucked or stepped-aside Notch leaves; a click brings the pill back.
