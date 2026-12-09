@@ -318,6 +318,9 @@ fn html_paste(s: &mut App, pieces: &[super::notes_paste::Piece]) -> bool {
                     }
                 }
             }
+            super::notes_paste::Piece::Table(rows) => {
+                made.extend(super::notes_table::written(rows));
+            }
         }
     }
     if made.is_empty() {
@@ -639,11 +642,19 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                             if let Some(html) = content.html() {
                                 let pieces = super::notes_paste::html_pieces(html);
                                 let rich = pieces.iter().any(|piece| {
-                                    matches!(piece, super::notes_paste::Piece::Image(_))
+                                    matches!(
+                                        piece,
+                                        super::notes_paste::Piece::Image(_)
+                                            | super::notes_paste::Piece::Table(_)
+                                    )
                                 }) || pieces.len() > 1;
                                 if rich && html_paste(s, &pieces) {
                                     return true;
                                 }
+                            }
+                            if let Some(table) = super::notes_paste::tab_table(content.text()) {
+                                paste_lines(s, &table.join("\n"));
+                                return true;
                             }
                             if content.text().contains('\n') {
                                 paste_lines(s, content.text());

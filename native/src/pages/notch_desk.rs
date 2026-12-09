@@ -4,7 +4,7 @@ use rune::{El, Icon, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
 use super::notch::{
-    AMBER, CITY, INK, OK, action, boxed, buckets, face, hint, ink, kicker, stat, tool,
+    AMBER, CITY, INK, OK, action, boxed, buckets, face, hint, ink, stat, tool,
 };
 use crate::desk::{Lyrics, Sky, Weather, sky_name};
 use crate::i18n::t;
@@ -443,9 +443,8 @@ pub(super) fn system_tab(s: &App) -> El {
         ),
         None => stat(&ui::AUDIO, "Audio", t("None").into(), t("no output").into()),
     };
-    col()
+    let body = col()
         .w_full()
-        .grow(1.0)
         .gap(8.0)
         .child(row().w_full().gap(8.0).child(battery).child(source))
         .child(row().w_full().gap(8.0).child(audio).child(stat(
@@ -455,24 +454,46 @@ pub(super) fn system_tab(s: &App) -> El {
             format!("{} {}", found.overdue.len(), t("overdue")),
         )))
         .child(row().w_full().gap(8.0).child(speed_card()))
-        .child(kicker(t("Quick actions")))
+        .child(
+            row()
+                .w_full()
+                .h(20.0)
+                .px(7.0)
+                .center_y()
+                .radius(5.0)
+                .fill(ink(0.06))
+                .border_sides([1.0, 1.0, 2.0, 1.0], ink(0.14))
+                .child(
+                    text(t("Quick actions"))
+                        .font(face(9.0, 800.0))
+                        .color(ink(0.55)),
+                )
+                .child(el().grow(1.0))
+                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(OK)))
+                .child(el().w(4.0))
+                .child(hint(format!(
+                    "Local · {}",
+                    chrono::Local::now().format("%H:%M")
+                ))),
+        )
         .child(
             row()
                 .gap(6.0)
                 .child(action(&ui::WINDOW, "Open Vestra"))
                 .child(action(&ui::SETTINGS, "Notch settings"))
                 .child(speed_button()),
-        )
-        .child(el().grow(1.0))
+        );
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
         .child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(OK)))
-                .child(hint(format!(
-                    "Local · {}",
-                    chrono::Local::now().format("%H:%M")
-                ))),
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(body),
         )
 }
 
