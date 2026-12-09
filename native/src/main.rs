@@ -613,12 +613,53 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         };
         (k.c.success.fg, words)
     };
-    let foot = col()
+    let mut foot = col()
         .w_full()
         .pt(8.0)
         .gap(2.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
-        .child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
+        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted);
+    // A new release means nothing if nobody hears about it: the check runs at launch
+    // but only the Settings page told anyone. The banner makes the update one click.
+    if !s.slim
+        && let Some(info) = s.set.update.info().filter(|info| info.available)
+    {
+        let label = format!("v{} · {}", info.latest, t("Update"));
+        let installable = info.installable;
+        foot = foot.child(
+            row()
+                .key("update-banner")
+                .w_full()
+                .mb(4.0)
+                .px(8.0)
+                .py(6.0)
+                .gap(7.0)
+                .center_y()
+                .radius(8.0)
+                .fill(k.c.success.fg.alpha(0.14))
+                .border(1.0, k.c.success.fg.alpha(0.35))
+                .role("button")
+                .label(label.clone())
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |s: &mut App| {
+                    if installable {
+                        crate::update::install(pages::wake_windows);
+                    } else {
+                        s.page = Page::Settings;
+                    }
+                })
+                .child(el().size(6.0, 6.0).radius(3.0).fill(k.c.success.fg))
+                .child(
+                    text(label)
+                        .font(TextStyle::new(11.5, 650.0))
+                        .color(k.c.success.fg)
+                        .grow(1.0)
+                        .w(0.0)
+                        .truncate(),
+                ),
+        );
+    }
+    foot = foot.child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
     let foot = if s.slim {
         foot
     } else {
