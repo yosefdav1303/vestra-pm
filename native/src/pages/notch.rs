@@ -1,7 +1,7 @@
 //! Notch: the pill at the top centre of the screen that opens into a panel on hover, as in
 //! the desktop app (`notch.tsx`, `notch.css`). It is a second window over the same workspace.
 
-use chrono::{Datelike, Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
@@ -210,19 +210,47 @@ fn save_capture(s: &mut App) {
         }
         return;
     }
-    if s.store
-        .write(|connection| {
-            vestra_core::create_task(
-                connection,
-                title,
-                String::new(),
-                "medium".into(),
-                None,
-                None,
-            )
-        })
-        .is_some()
-    {
+    // Capture reads the sentence like the quick sheet does, and lands in Today
+    // unless the text says another day: that is where everyone looks first.
+    let quick = super::quickadd::parse(&title, chrono::Local::now());
+    if quick.title.is_empty() {
+        return;
+    }
+    let due = quick.due.or_else(|| {
+        let noon = chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap_or_default();
+        let today = chrono::Local::now().date_naive().and_time(noon);
+        chrono::Local
+            .from_local_datetime(&today)
+            .earliest()
+            .map(|moment| moment.timestamp())
+    });
+    let made = s.store.write(|connection| {
+        let task = vestra_core::create_task(
+            connection,
+            quick.title,
+            String::new(),
+            quick.priority.into(),
+            None,
+            None,
+        )?;
+        vestra_core::update_task(
+            connection,
+            task.id,
+            task.title.clone(),
+            task.description.clone(),
+            task.priority.clone(),
+            task.owner.clone(),
+            task.estimate.clone(),
+            task.requirement.clone(),
+            task.project_id,
+            task.sprint_id,
+            due,
+            None,
+            None,
+        )?;
+        Ok(task.id)
+    });
+    if made.is_some() {
         s.new_task = rune::TextEdit::new("");
     }
 }
