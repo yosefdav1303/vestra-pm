@@ -96,13 +96,30 @@ pub fn paste(s: &mut App, png: &[u8]) -> bool {
     let Some((name, id)) = import(s, png, "image/png", "png") else {
         return false;
     };
-    let file = (name, id);
+    insert(s, &name, id);
+    true
+}
+
+/// Drops the note line that points at file `id`; false when the note does not hold it.
+pub fn remove(s: &mut App, id: i64) -> bool {
+    let mut all = lines(s);
+    let Some(at) = all.iter().position(|line| reference(line).is_some_and(|(_, got)| got == id)) else {
+        return false;
+    };
+    all.remove(at);
+    set_body(s, &all);
+    edit_block(s, at.min(all.len().saturating_sub(1)));
+    true
+}
+
+/// Puts the stored picture's line at the block being edited, or at the note's end.
+pub fn insert(s: &mut App, name: &str, id: i64) {
     let mut all = lines(s);
     let at =
         s.nv.block
             .unwrap_or(all.len().saturating_sub(1))
             .min(all.len().saturating_sub(1));
-    let made = image_line(&file.0, file.1);
+    let made = image_line(name, id);
     // An empty block being edited becomes the picture.
     let slot = if all.get(at).is_some_and(|line| line.trim().is_empty()) {
         all[at] = made;
@@ -120,7 +137,6 @@ pub fn paste(s: &mut App, png: &[u8]) -> bool {
     set_body(s, &all);
     load(s);
     edit_block(s, slot + 1);
-    true
 }
 
 /// The picture block for an image line.
