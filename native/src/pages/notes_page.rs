@@ -112,7 +112,6 @@ pub fn kind(line: &str) -> (Kind, usize) {
         ("- [X] ", Kind::Todo(true)),
         ("- ", Kind::Bullet),
         ("> ", Kind::Quote),
-        ("``` ", Kind::Code),
     ] {
         if line.starts_with(marker) {
             return (found, marker.len());
@@ -121,8 +120,15 @@ pub fn kind(line: &str) -> (Kind, usize) {
     if line == "---" {
         return (Kind::Divider, 0);
     }
-    if line == "```" {
-        return (Kind::Code, 3);
+    if line.starts_with("```") {
+        // The language rides the prefix: "```sql code" keeps "sql" in its marker so the
+        // block colours as SQL and Enter continues the same fence.
+        let rest = &line[3..];
+        let marker = match rest.find(' ') {
+            Some(space) => 3 + space + 1,
+            None => line.len(),
+        };
+        return (Kind::Code, marker);
     }
     if line.starts_with('|') {
         return (Kind::Table, 0);
@@ -143,7 +149,7 @@ pub fn next_prefix(prefix: &str) -> String {
             let number: u32 = prefix.trim_end_matches(". ").parse().unwrap_or(0);
             format!("{}. ", number + 1)
         }
-        Kind::Code => "``` ".to_owned(),
+        Kind::Code => prefix.to_owned(),
         _ => String::new(),
     }
 }
@@ -348,6 +354,11 @@ pub(super) fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bo
             super::notes_images::insert(s, &name, id);
             return true;
         }
+    }
+    // A copied query becomes code blocks in its language, not plain paragraphs.
+    if super::notes_code::looks_like_sql(content.text()) {
+        paste_lines(s, &super::notes_code::sql_lines(content.text()).join("\n"));
+        return true;
     }
     if let Some(table) = super::notes_paste::tab_table(content.text()) {
         paste_lines(s, &table.join("\n"));
@@ -724,7 +735,7 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
         } else {
             super::notes_inline::inline(words)
         };
-        let spans: Vec<rune::Span> = styled
+        let mut spans: Vec<rune::Span> = styled
             .into_iter()
             .map(|(range, how)| {
                 let mut span = rune::Span::new(range.start, range.end);
@@ -740,6 +751,12 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                 span
             })
             .collect();
+        if found == Kind::Code {
+            if let Some(lang) = super::notes_code::lang(line) {
+                let theme = rune_kit::syntax::SyntaxTheme::from_kit(k);
+                spans = theme.spans(&rune_kit::syntax::highlight(Some(lang), words), 0);
+            }
+        }
         rune::rich(words.to_owned(), spans)
             .conceal(hidden)
             .font(
@@ -835,7 +852,15 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .px(12.0)
             .py(4.0)
             .fill(c.layer_02)
-            .child(plain(face(12.5, 400.0).lh(20.0), soft)),
+            .child(plain(
+                TextStyle {
+                    family: rune::Family::Named(
+                        "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
+                    ),
+                    ..face(12.5, 400.0).lh(20.0)
+                },
+                soft,
+            )),
         Kind::Divider => el()
             .w_full()
             .py(10.0)
