@@ -3,11 +3,12 @@
 //! pictures vanish. The HTML form is authoritative: block tags split lines and `<img>` tags
 //! keep their sources for the paste to fetch.
 
-/// A piece of a pasted document: a text line, or the source of a picture.
+/// A piece of a pasted document: a text line, the source of a picture, or a table's rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Piece {
     Line(String),
     Image(String),
+    Table(Vec<Vec<String>>),
 }
 
 /// Tags that end the line being gathered, opening or closing.
@@ -129,31 +130,84 @@ fn flush(line: &mut String, pieces: &mut Vec<Piece>) {
     line.clear();
 }
 
-/// The lines and pictures of a copied HTML fragment, in order. Whitespace collapses as HTML
-/// renders it; scripts and styles are dropped.
+fn end_cell(cell: &mut Option<String>, row: &mut Option<Vec<String>>) {
+    if let Some(text) = cell.take() {
+        row.get_or_insert_with(Vec::new).push(text.trim().to_owned());
+    }
+}
+
+fn end_row(row: &mut Option<Vec<String>>, rows: &mut Vec<Vec<String>>) {
+    if let Some(done) = row.take() {
+        if done.iter().any(|cell| !cell.is_empty()) {
+            rows.push(done);
+        }
+    }
+}
+
+fn end_table(rows: &mut Vec<Vec<String>>, pieces: &mut Vec<Piece>) {
+    if rows.is_empty() {
+        return;
+    }
+    let wide = rows.iter().map(Vec::len).max().unwrap_or(1);
+    for row in rows.iter_mut() {
+        row.resize(wide, String::new());
+    }
+    pieces.push(Piece::Table(std::mem::take(rows)));
+}
+
+/// The lines, pictures and tables of a copied HTML fragment, in order. Whitespace collapses
+/// as HTML renders it; scripts and styles are dropped.
 pub fn html_pieces(html: &str) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut line = String::new();
     let mut rest = html;
     let mut skipping = false;
+    let mut in_table = false;
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Option<Vec<String>> = None;
+    let mut cell: Option<String> = None;
     while !rest.is_empty() {
         let Some(at) = rest.find('<') else {
             if !skipping {
-                push_words(&mut line, &entities(rest));
+                let words = entities(rest);
+                if let Some(cell) = cell.as_mut() {
+                    push_words(cell, &words);
+                } else if !in_table {
+                    push_words(&mut line, &words);
+                }
             }
             break;
         };
         if at > 0 {
             if !skipping {
-                push_words(&mut line, &entities(&rest[..at]));
+                let words = entities(&rest[..at]);
+                if let Some(cell) = cell.as_mut() {
+                    push_words(cell, &words);
+                } else if !in_table {
+                    push_words(&mut line, &words);
+                }
             }
             rest = &rest[at..];
+            continue;
+        }
+        if rest.starts_with("<!--") {
+            let Some(end) = rest.find("-->") else { break };
+            rest = &rest[end + 3..];
+            continue;
+        }
+        if rest.starts_with("<!") || rest.starts_with("<?") {
+            let Some(end) = rest.find('>') else { break };
+            rest = &rest[end + 1..];
             continue;
         }
         let Some(tag) = tag(rest) else {
             // A lone `<` is text, not a tag.
             if !skipping {
-                line.push_str("<");
+                if let Some(cell) = cell.as_mut() {
+                    cell.push('<');
+                } else if !in_table {
+                    line.push('<');
+                }
             }
             rest = &rest[1..];
             continue;
@@ -164,12 +218,55 @@ pub fn html_pieces(html: &str) -> Vec<Piece> {
                 skipping = false;
                 continue;
             }
-            if !skipping && BLOCKS.contains(&tag.name.as_str()) {
+            if skipping {
+                continue;
+            }
+            if in_table {
+                match tag.name.as_str() {
+                    "td" | "th" => end_cell(&mut cell, &mut row),
+                    "tr" => {
+                        end_cell(&mut cell, &mut row);
+                        end_row(&mut row, &mut rows);
+                    }
+                    "table" => {
+                        end_cell(&mut cell, &mut row);
+                        end_row(&mut row, &mut rows);
+                        end_table(&mut rows, &mut pieces);
+                        in_table = false;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if BLOCKS.contains(&tag.name.as_str()) {
                 flush(&mut line, &mut pieces);
             }
             continue;
         }
         if skipping {
+            continue;
+        }
+        if !in_table && tag.name == "table" {
+            flush(&mut line, &mut pieces);
+            in_table = true;
+            rows.clear();
+            row = None;
+            cell = None;
+            continue;
+        }
+        if in_table {
+            match tag.name.as_str() {
+                "tr" => {
+                    end_cell(&mut cell, &mut row);
+                    end_row(&mut row, &mut rows);
+                    row = Some(Vec::new());
+                }
+                "td" | "th" => {
+                    end_cell(&mut cell, &mut row);
+                    cell = Some(String::new());
+                }
+                _ => {}
+            }
             continue;
         }
         match tag.name.as_str() {
@@ -184,8 +281,34 @@ pub fn html_pieces(html: &str) -> Vec<Piece> {
             _ => {}
         }
     }
+    end_cell(&mut cell, &mut row);
+    end_row(&mut row, &mut rows);
+    if in_table {
+        end_table(&mut rows, &mut pieces);
+    }
     flush(&mut line, &mut pieces);
     pieces
+}
+
+/// The Markdown lines of a tab-separated paste, when the text is a spreadsheet range.
+pub fn tab_table(text: &str) -> Option<Vec<String>> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = text.trim_matches('\n').split('\n').collect();
+    if lines.is_empty() || !lines.iter().all(|line| line.is_empty() || line.contains('\t')) {
+        return None;
+    }
+    let mut rows: Vec<Vec<String>> = lines
+        .into_iter()
+        .map(|line| line.split('\t').map(|cell| cell.trim().to_owned()).collect())
+        .collect();
+    let wide = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if wide < 2 {
+        return None;
+    }
+    for row in &mut rows {
+        row.resize(wide, String::new());
+    }
+    Some(super::notes_table::written(&rows))
 }
 
 /// Image types a paste keeps, as (mime, extension).

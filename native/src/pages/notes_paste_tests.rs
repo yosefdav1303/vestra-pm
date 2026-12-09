@@ -1,4 +1,4 @@
-use super::{Piece, entities, html_pieces};
+use super::{Piece, entities, html_pieces, tab_table};
 
 #[test]
 fn paragraphs_become_lines() {
@@ -67,4 +67,42 @@ fn scripts_are_dropped() {
 fn whitespace_collapses_as_html_renders() {
     let html = "<p>lots   of\n\n   space</p>";
     assert_eq!(html_pieces(html), vec![Piece::Line("lots of space".to_owned())]);
+}
+
+#[test]
+fn html_tables_keep_their_rows_and_cells() {
+    let html = "<p>before</p><table><tr><th>Name</th><th>Status</th></tr><tr><td>Alpha</td><td>Done</td></tr></table><p>after</p>";
+    assert_eq!(
+        html_pieces(html),
+        vec![
+            Piece::Line("before".to_owned()),
+            Piece::Table(vec![
+                vec!["Name".to_owned(), "Status".to_owned()],
+                vec!["Alpha".to_owned(), "Done".to_owned()],
+            ]),
+            Piece::Line("after".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn tab_separated_text_becomes_table_lines() {
+    assert_eq!(
+        tab_table("Name\tStatus\nAlpha\tDone"),
+        Some(vec![
+            "| Name | Status |".to_owned(),
+            "| --- | --- |".to_owned(),
+            "| Alpha | Done |".to_owned(),
+        ])
+    );
+    assert_eq!(tab_table("plain\ntext"), None);
+}
+
+#[test]
+fn spreadsheet_comments_and_declarations_are_dropped() {
+    let html = "<!DOCTYPE html><!--StartFragment--><table><tr><td>A</td><td>B</td></tr></table><!--EndFragment-->";
+    assert_eq!(
+        html_pieces(html),
+        vec![Piece::Table(vec![vec!["A".to_owned(), "B".to_owned()]])]
+    );
 }
