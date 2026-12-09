@@ -454,12 +454,14 @@ pub(super) fn system_tab(s: &App) -> El {
             found.open.to_string(),
             format!("{} {}", found.overdue.len(), t("overdue")),
         )))
+        .child(row().w_full().gap(8.0).child(speed_card()))
         .child(kicker(t("Quick actions")))
         .child(
             row()
                 .gap(6.0)
                 .child(action(&ui::WINDOW, "Open Vestra"))
-                .child(action(&ui::SETTINGS, "Notch settings")),
+                .child(action(&ui::SETTINGS, "Notch settings"))
+                .child(speed_button()),
         )
         .child(el().grow(1.0))
         .child(
@@ -504,4 +506,45 @@ pub(super) fn bars() -> El {
         )
     };
     row().gap(2.0).h(11.0).child(bar(0)).child(bar(1)).child(bar(2))
+}
+
+/// The speed test stat card: the latest result, or progress while a run is out.
+fn speed_card() -> El {
+    let (value, note) = match super::notch_speed::read() {
+        super::notch_speed::Speed::Idle => ("—".to_owned(), t("tap Run speed test").to_owned()),
+        super::notch_speed::Speed::Running => {
+            ("…".to_owned(), t("measuring download").to_owned())
+        }
+        super::notch_speed::Speed::Done(mbps) => {
+            (format!("{mbps:.1} Mbps"), t("download throughput").to_owned())
+        }
+        super::notch_speed::Speed::Failed => {
+            (t("Failed").to_owned(), t("check the connection").to_owned())
+        }
+    };
+    stat(&ui::GAUGE, "Speed test", value, note)
+}
+
+/// Starts a download measurement; a running test is left alone.
+fn speed_button() -> El {
+    row()
+        .h(28.0)
+        .px(10.0)
+        .gap(7.0)
+        .center()
+        .radius(8.0)
+        .fill(ink(0.07))
+        .border(1.0, ink(0.1))
+        .child(icon(&ui::GAUGE, 14.0).color(ink(0.9)))
+        .child(
+            text(t("Run speed test"))
+                .font(face(11.5, 650.0))
+                .color(ink(1.0)),
+        )
+        .role("button")
+        .label(t("Run speed test"))
+        .focusable(true)
+        .press_on_return()
+        .on_press(|_: &mut App| super::notch_speed::start())
+        .key("notch-speed-test")
 }
