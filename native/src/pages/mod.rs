@@ -59,6 +59,7 @@ mod menu;
 mod mockup;
 mod notch;
 mod notch_desk;
+mod notch_speed;
 mod notes;
 mod notes_images;
 #[cfg(test)]
