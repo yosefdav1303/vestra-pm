@@ -181,6 +181,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
             .on_press(move |s: &mut App| {
                 if s.timer.running.is_none() {
                     s.timer.task = Some(id);
+                    s.timer.start();
                     s.page = Page::Focus;
                 }
             })

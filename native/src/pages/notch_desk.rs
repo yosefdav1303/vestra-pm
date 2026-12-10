@@ -494,8 +494,9 @@ pub(super) fn system_tab(s: &App) -> El {
         .child(
             row()
                 .gap(6.0)
-                .child(action(&ui::WINDOW, "Open Vestra"))
-                .child(action(&ui::SETTINGS, "Notch settings"))
+                .child(action(&ui::WINDOW, "Open Vestra", None))
+                // NAV in settings.rs: App group is Appearance, Notch, Shortcuts — Notch is 1.
+                .child(action(&ui::SETTINGS, "Notch settings", Some(crate::NotchJump::Settings(1))))
                 .child(speed_button()),
         )
 }
