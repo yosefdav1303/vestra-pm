@@ -2,7 +2,7 @@
 //! aside or tucks away, the panel that opens from it, and the style and size from Settings.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rune::Tx;
@@ -228,6 +228,9 @@ pub struct Shell {
     hover: Option<Event>,
     /// The task counts are giving the pill to the rest in this side of the wall-clock turn.
     resting: bool,
+    /// The prefs generation this window last read — each window tracks its own, so every
+    /// monitor's Notch rereads the settings instead of one window swallowing the news.
+    prefs_version: u64,
 }
 
 impl Default for Shell {
@@ -243,6 +246,7 @@ impl Default for Shell {
             redraw: false,
             hover: None,
             resting: false,
+            prefs_version: 0,
         }
     }
 }
@@ -388,11 +392,14 @@ impl Shell {
     }
 }
 
-static PREFS_STALE: AtomicBool = AtomicBool::new(true);
+/// Starts at 1 so every window's first tick reads the saved prefs (each window's own
+/// `prefs_version` starts at 0). Bumped on every save — never consumed, so a save or the
+/// first read reaches the Notch on every monitor, not only the first window to tick.
+static PREFS_VERSION: AtomicU64 = AtomicU64::new(1);
 
-/// Says the Notch settings were saved, so the Notch window rereads them at once.
+/// Says the Notch settings were saved, so the Notch windows reread them at once.
 pub fn prefs_saved() {
-    PREFS_STALE.store(true, Ordering::Relaxed);
+    PREFS_VERSION.fetch_add(1, Ordering::Relaxed);
     super::focus::wake_windows();
 }
 
@@ -550,7 +557,9 @@ fn clip(s: &App) {
 /// The Notch's turn in `poll`: rereads saved settings, follows the pointer; true on a change.
 pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     let before = (s.island.shell.mode, s.island.shell.prefs);
-    if PREFS_STALE.swap(false, Ordering::Relaxed) {
+    let version = PREFS_VERSION.load(Ordering::Relaxed);
+    if version != s.island.shell.prefs_version {
+        s.island.shell.prefs_version = version;
         s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
     }
     match s.island.shell.hover.take() {

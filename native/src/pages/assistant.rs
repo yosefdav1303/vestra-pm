@@ -328,6 +328,14 @@ impl Chat {
     }
 }
 
+/// A cleared composer that keeps the keyboard: sending replaces the draft's TextEdit,
+/// and a fresh one is unfocused, so without this the user has to click the box again.
+pub(super) fn cleared_prompt() -> TextEdit {
+    let mut edit = TextEdit::new("");
+    edit.focused = true;
+    edit
+}
+
 pub(super) fn ask(s: &mut App, design: bool) {
     let mut prompt = s.chat.prompt.text.trim().to_owned();
     if prompt.is_empty() && !s.chat.docs.is_empty() {
@@ -354,7 +362,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
                 state: super::assistant_act::State::Pending,
             });
         }
-        (s.chat.prompt, s.chat.error) = (TextEdit::new(""), None);
+        (s.chat.prompt, s.chat.error) = (cleared_prompt(), None);
         return save_chats(s);
     }
     let account = super::settings_sub::chosen(&s.chat.provider)
@@ -385,7 +393,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
                 .thread
                 .push((true, super::assistant_attach::shown(&prompt, &docs)));
             s.chat.thread.push((false, answer));
-            (s.chat.prompt, s.chat.error) = (TextEdit::new(""), None);
+            (s.chat.prompt, s.chat.error) = (cleared_prompt(), None);
             return save_chats(s);
         }
         Err(error) => return s.chat.error = Some(t(&error).to_owned()),
@@ -396,7 +404,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     s.chat
         .thread
         .push((true, super::assistant_attach::shown(&prompt, &docs)));
-    s.chat.prompt = TextEdit::new("");
+    s.chat.prompt = cleared_prompt();
     let mut system = if design {
         design_prompt(design_preset(&s.preset))
     } else {
