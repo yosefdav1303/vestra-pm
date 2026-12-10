@@ -695,6 +695,7 @@ pub fn t(source: &str) -> &str {
         "Local · saved" => "Lokal · tersimpan",
         "Search or run a command" => "Cari atau jalankan perintah",
         "Show notch" => "Tampilkan notch",
+        "Hide notch" => "Sembunyikan notch",
         "New page" => "Halaman baru",
         "Not saved" => "Belum tersimpan",
         "Due" => "Tenggat",
