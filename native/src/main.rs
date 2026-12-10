@@ -1170,6 +1170,7 @@ pub enum NotchJump {
     Task(i64),
     Note(i64),
     File(i64),
+    Settings(usize),
 }
 
 static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
@@ -1199,6 +1200,10 @@ fn apply_notch_jump(s: &mut App) -> bool {
         NotchJump::File(id) => {
             s.page = Page::Files;
             s.fv.picked = Some(id);
+        }
+        NotchJump::Settings(section) => {
+            s.page = Page::Settings;
+            s.set.section = section;
         }
     }
     true

@@ -1370,7 +1370,7 @@ pub(super) fn stat(glyph: &'static Icon, name: &'static str, value: String, note
         .child(hint(note))
 }
 
-pub(super) fn action(glyph: &'static Icon, name: &'static str) -> El {
+pub(super) fn action(glyph: &'static Icon, name: &'static str, jump: Option<crate::NotchJump>) -> El {
     row()
         .h(28.0)
         .px(10.0)
@@ -1383,7 +1383,10 @@ pub(super) fn action(glyph: &'static Icon, name: &'static str) -> El {
         .child(text(t(name)).font(face(11.5, 650.0)).color(ink(1.0)))
         .role("button")
         .label(t(name))
-        .on_press_tx(|_: &mut App, tx| crate::show_main(tx))
+        .on_press_tx(move |_: &mut App, tx| match jump {
+            Some(jump) => crate::open_in_main(jump, tx),
+            None => crate::show_main(tx),
+        })
         .key(name)
 }
 

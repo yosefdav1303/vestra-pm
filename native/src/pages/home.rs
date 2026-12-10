@@ -564,7 +564,10 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     .child(
                         btn(None, t("Create sprint"), Look::Outline, true, k)
                             .key("home-create-sprint")
-                            .on_press(|s: &mut App| s.page = Page::Scrum),
+                            .on_press(|s: &mut App| {
+                                s.page = Page::Scrum;
+                                s.scrum.form = true;
+                            }),
                     ),
             )
             .child(el().w_full().pt(4.0).child(words(
@@ -791,6 +794,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     .on_press(move |s: &mut App| {
                         s.chat.prompt = rune::TextEdit::new(t(name));
                         s.page = Page::Assistant;
+                        super::assistant::ask(s, false);
                     }),
             )
         })

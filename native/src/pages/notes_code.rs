@@ -30,7 +30,10 @@ pub fn looks_like_sql(text: &str) -> bool {
         " FROM ", " WHERE ", " VALUES", " SET ", " JOIN ", " GROUP BY", " ORDER BY", " INTO ",
         " TABLE ", " LIMIT ",
     ];
-    let padded = format!("{upper} ");
+    // A copied query breaks its keywords onto their own lines, and a newline is not the
+    // space the clause matcher looks for — flatten whitespace so multiline SQL detects.
+    let flat = upper.split_whitespace().collect::<Vec<_>>().join(" ");
+    let padded = format!("{flat} ");
     let clauses = CLAUSES.iter().filter(|clause| padded.contains(*clause)).count();
     if clauses >= 2 {
         return true;
@@ -68,6 +71,11 @@ mod tests {
         assert!(looks_like_sql(
             "with recent as (select * from orders) select * from recent limit 10"
         ));
+    }
+
+    #[test]
+    fn a_multiline_query_is_sql() {
+        assert!(looks_like_sql("SELECT id, name\nFROM users\nWHERE active = 1"));
     }
 
     #[test]
