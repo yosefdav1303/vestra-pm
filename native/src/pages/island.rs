@@ -530,6 +530,16 @@ pub fn handle(s: &mut App, tx: &mut Tx) {
     apply(s, Event::Handle, tx, "handle");
 }
 
+/// A deliberate click on the pill itself: opens the panel, or closes it when open. Hover
+/// alone has always opened it only tentatively; the click is the user's explicit ask.
+pub fn toggle_panel(s: &mut App, tx: &mut Tx) {
+    if s.island.shell.open() {
+        apply(s, Event::Handle, tx, "toggle");
+    } else {
+        apply(s, Event::Entered(None), tx, "toggle");
+    }
+}
+
 /// Resizes the window when the size setting changed, and shows the shape of the current mode.
 pub fn fit(s: &mut App, tx: &mut Tx) {
     let pill = pill_of(s);

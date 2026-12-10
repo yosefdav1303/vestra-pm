@@ -697,6 +697,7 @@ pub fn t(source: &str) -> &str {
         "Show notch" => "Tampilkan notch",
         "Hide notch" => "Sembunyikan notch",
         "Add capture" => "Tambah capture",
+        "Open the notch panel" => "Buka panel notch",
         "New page" => "Halaman baru",
         "Not saved" => "Belum tersimpan",
         "Due" => "Tenggat",
