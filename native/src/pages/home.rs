@@ -110,6 +110,7 @@ fn clear_capture(s: &mut App) {
 
 fn task_line(task: &Task, dated: bool, k: &Kit) -> El {
     let id = task.id;
+    let done = task.status == "done";
     let mut line = row()
         .key(format!("home-task-{id}"))
         .w_full()
@@ -122,23 +123,41 @@ fn task_line(task: &Task, dated: bool, k: &Kit) -> El {
         .child(
             el().size(14.0, 14.0)
                 .radius(4.0)
-                .border(1.5, k.c.text_base.alpha(0.34))
+                .border(
+                    1.5,
+                    if done {
+                        k.c.success.fg
+                    } else {
+                        k.c.text_base.alpha(0.34)
+                    },
+                )
+                .fill(if done {
+                    k.c.success.fg.alpha(0.2)
+                } else {
+                    rune::Color::TRANSPARENT
+                })
                 .role("checkbox")
                 .label(task.title.clone())
                 .focusable(true)
                 .key(format!("home-check-{id}"))
                 .on_press(move |s: &mut App| s.toggle_done(id)),
         )
-        .child(
-            text(task.title.clone())
+        .child({
+            let title = text(task.title.clone())
                 .font(face(12.5, 600.0))
-                .color(k.c.text_base)
+                .color(if done { k.c.text_muted } else { k.c.text_base })
                 .truncate()
                 .grow(1.0)
                 .w(0.0)
-                .key(format!("home-open-{id}"))
-                .on_press(move |s: &mut App| s.edit_task(id)),
-        );
+                .key(format!("home-open-{id}"));
+            if done {
+                title
+                    .strike(0, task.title.len(), None)
+                    .on_press(move |s: &mut App| s.edit_task(id))
+            } else {
+                title.on_press(move |s: &mut App| s.edit_task(id))
+            }
+        });
     if dated {
         let due = task
             .due_date
@@ -308,7 +327,19 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         found
     };
     let overdue = dated(&|day| day < now);
-    let due = dated(&|day| day == now);
+    // Tasks finished today stay on the list, struck through, as Today shows them: a row
+    // that vanishes the moment it is checked feels like the click deleted it.
+    let mut due = dated(&|day| day == now);
+    let mut finished: Vec<&Task> = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| {
+            task.status == "done" && task.due_date.and_then(day_of).is_some_and(|day| day <= now)
+        })
+        .collect();
+    finished.sort_by_key(|task| task.due_date);
+    due.extend(finished);
     let later = dated(&|day| day > now);
     let undated = open.iter().filter(|task| task.due_date.is_none()).count();
     let planned = overdue.len() + due.len();

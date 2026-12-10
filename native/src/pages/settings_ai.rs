@@ -368,15 +368,28 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
                 }),
         );
     let controls = if held {
-        row().gap(6.0).center_y().child(
-            input(&form.models[index], maker.model, 220.0)
-                .on_edit(move |s: &mut App| &mut s.set.ai.models[index])
-                .on_submit(move |s: &mut App, _: &mut Tx| {
-                    save_card_model(s, index);
-                })
-                .build(k)
-                .key(format!("ai-model-{}", maker.id)),
-        )
+        // The saved key keeps its own masked field — swapping it for the model input made
+        // users think their key had turned into a model name. Both stay editable here.
+        row()
+            .gap(6.0)
+            .center_y()
+            .child(
+                input(&form.keys[index], "********", 130.0)
+                    .secure()
+                    .on_edit(move |s: &mut App| &mut s.set.ai.keys[index])
+                    .on_submit(move |s: &mut App, _: &mut Tx| save_card_key(s, index))
+                    .build(k)
+                    .key(format!("ai-key-{}", maker.id)),
+            )
+            .child(
+                input(&form.models[index], maker.model, 150.0)
+                    .on_edit(move |s: &mut App| &mut s.set.ai.models[index])
+                    .on_submit(move |s: &mut App, _: &mut Tx| {
+                        save_card_model(s, index);
+                    })
+                    .build(k)
+                    .key(format!("ai-model-{}", maker.id)),
+            )
     } else {
         row()
             .gap(6.0)

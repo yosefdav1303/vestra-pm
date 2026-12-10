@@ -441,7 +441,11 @@ fn pill(s: &App) -> El {
     } else {
         shell.clip_corners([round; 4])
     };
-    shell.child(line)
+    shell
+        .role("button")
+        .label(t("Open the notch panel"))
+        .child(line)
+        .on_press_tx(island::toggle_panel)
 }
 
 /// The thin line a tucked or stepped-aside Notch leaves; a click brings the pill back.
