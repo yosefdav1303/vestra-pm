@@ -130,6 +130,16 @@ fn flush(line: &mut String, pieces: &mut Vec<Piece>) {
     line.clear();
 }
 
+/// Clipboard fragments copied from the middle of a table are often unbalanced, leaving
+/// real data outside any cell; dropping it loses the user's data silently, so it becomes
+/// its own cell. Whitespace between rows stays ignored.
+fn keep_stray(cell: &mut Option<String>, words: &str) {
+    if words.trim().is_empty() {
+        return;
+    }
+    push_words(cell.get_or_insert_with(String::new), words);
+}
+
 fn end_cell(cell: &mut Option<String>, row: &mut Option<Vec<String>>) {
     if let Some(text) = cell.take() {
         row.get_or_insert_with(Vec::new).push(text.trim().to_owned());
@@ -172,7 +182,9 @@ pub fn html_pieces(html: &str) -> Vec<Piece> {
                 let words = entities(rest);
                 if let Some(cell) = cell.as_mut() {
                     push_words(cell, &words);
-                } else if !in_table {
+                } else if in_table {
+                    keep_stray(&mut cell, &words);
+                } else {
                     push_words(&mut line, &words);
                 }
             }
@@ -183,7 +195,9 @@ pub fn html_pieces(html: &str) -> Vec<Piece> {
                 let words = entities(&rest[..at]);
                 if let Some(cell) = cell.as_mut() {
                     push_words(cell, &words);
-                } else if !in_table {
+                } else if in_table {
+                    keep_stray(&mut cell, &words);
+                } else {
                     push_words(&mut line, &words);
                 }
             }
