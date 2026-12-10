@@ -106,3 +106,46 @@ fn spreadsheet_comments_and_declarations_are_dropped() {
         vec![Piece::Table(vec![vec!["A".to_owned(), "B".to_owned()]])]
     );
 }
+
+#[test]
+fn reconstructed_case37_table() {
+    let html = "<table>\n  <tr><th>Name</th><th>Value</th></tr>\n  <tr><td>alpha</td><td>10</td></tr>\n  <tr><td>beta</td><td>20</td></tr>\n</table>";
+    let pieces = html_pieces(html);
+    assert_eq!(
+        pieces,
+        vec![Piece::Table(vec![
+            vec!["Name".to_owned(), "Value".to_owned()],
+            vec!["alpha".to_owned(), "10".to_owned()],
+            vec!["beta".to_owned(), "20".to_owned()],
+        ])],
+        "well-formed table round-trips"
+    );
+}
+
+#[test]
+fn browser_fragment_wrapper_table() {
+    let html = "<html><body><!--StartFragment--><table><tr><td>alpha</td><td>10</td></tr><tr><td>beta</td><td>20</td></tr></table><!--EndFragment--></body></html>";
+    let pieces = html_pieces(html);
+    assert_eq!(
+        pieces,
+        vec![Piece::Table(vec![
+            vec!["alpha".to_owned(), "10".to_owned()],
+            vec!["beta".to_owned(), "20".to_owned()],
+        ])],
+        "browser fragment wrapper round-trips"
+    );
+}
+
+#[test]
+fn unbalanced_table_text_is_kept_not_dropped() {
+    let html = "<table><tr><td>alpha</td><td>10</td></tr>beta<td>20</td></tr></table>";
+    let pieces = html_pieces(html);
+    match &pieces[..] {
+        [Piece::Table(rows)] => {
+            let flat: Vec<&str> = rows.iter().flatten().map(String::as_str).collect();
+            assert!(flat.contains(&"beta"), "beta survived: {flat:?}");
+            assert!(flat.contains(&"20"), "20 survived: {flat:?}");
+        }
+        other => panic!("expected one table, got {other:?}"),
+    }
+}
