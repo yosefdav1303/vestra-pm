@@ -696,6 +696,7 @@ pub fn t(source: &str) -> &str {
         "Search or run a command" => "Cari atau jalankan perintah",
         "Show notch" => "Tampilkan notch",
         "Hide notch" => "Sembunyikan notch",
+        "Add capture" => "Tambah capture",
         "New page" => "Halaman baru",
         "Not saved" => "Belum tersimpan",
         "Due" => "Tenggat",

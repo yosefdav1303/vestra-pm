@@ -78,12 +78,12 @@ fn capture(s: &mut App, _: &mut Tx) {
     }
     if s.capture_kind == 2 {
         super::notch::add_reminder_at(s, words, None);
-        s.new_task = rune::TextEdit::new("");
+        clear_capture(s);
         return;
     }
     if s.capture_kind == 1 {
         super::new_note(s, &words, "Inbox", "", "");
-        s.new_task = rune::TextEdit::new("");
+        clear_capture(s);
         return;
     }
     let made = s.store.write(|connection| {
@@ -97,8 +97,15 @@ fn capture(s: &mut App, _: &mut Tx) {
         )
     });
     if made.is_some() {
-        s.new_task = rune::TextEdit::new("");
+        clear_capture(s);
     }
+}
+
+/// Empties the capture box but keeps its keyboard focus, so the next thought types straight
+/// in — a fresh TextEdit is unfocused, which used to force a click after every capture.
+fn clear_capture(s: &mut App) {
+    s.new_task = rune::TextEdit::new("");
+    s.new_task.focused = true;
 }
 
 fn task_line(task: &Task, dated: bool, k: &Kit) -> El {
@@ -244,7 +251,18 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
             [(0.0, ui::rgb("#1c1f26")), (1.0, ui::rgb("#111112"))],
         )
         .border(1.0, c.border_muted)
-        .child(icon(&ui::PLUS, 15.0).color(c.text_faint))
+        .child(
+            el().size(20.0, 20.0)
+                .center()
+                .radius(5.0)
+                .hover_fill(c.hover)
+                .role("button")
+                .label(t("Add capture"))
+                .focusable(true)
+                .press_on_return()
+                .child(icon(&ui::PLUS, 15.0).color(c.text_faint))
+                .on_press_tx(capture),
+        )
         .child(
             row().grow(1.0).w(0.0).child(
                 TextInput::new(&s.new_task)
@@ -266,11 +284,17 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .radius(5.0)
                 .fill(c.text_base.alpha(0.04))
                 .border(1.0, c.text_base.alpha(0.16))
+                .role("button")
+                .label(t("Add capture"))
+                .focusable(true)
+                .press_on_return()
+                .hover_fill(c.hover)
                 .child(
                     text("Enter")
                         .font(face(10.0, 600.0).lh(10.0))
                         .color(c.text_muted),
-                ),
+                )
+                .on_press_tx(capture),
         );
 
     let open: Vec<&Task> = s.store.tasks.iter().filter(|task| is_open(task)).collect();
