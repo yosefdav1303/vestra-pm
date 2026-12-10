@@ -231,6 +231,8 @@ pub struct Shell {
     /// The prefs generation this window last read — each window tracks its own, so every
     /// monitor's Notch rereads the settings instead of one window swallowing the news.
     prefs_version: u64,
+    /// The window sits minimized because the user hid the Notch from the main window's top bar.
+    minimized: bool,
 }
 
 impl Default for Shell {
@@ -247,6 +249,7 @@ impl Default for Shell {
             hover: None,
             resting: false,
             prefs_version: 0,
+            minimized: false,
         }
     }
 }
@@ -561,6 +564,18 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     if version != s.island.shell.prefs_version {
         s.island.shell.prefs_version = version;
         s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
+    }
+    // The top bar's Notch button hides the pill by minimizing every Notch window; each
+    // window restores itself through its own key once the setting flips back, because a
+    // hidden window ignores focus asks from the others.
+    let hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
+    if hidden != s.island.shell.minimized {
+        s.island.shell.minimized = hidden;
+        if hidden {
+            tx.minimize();
+        } else {
+            tx.focus_window(s.island.key.clone());
+        }
     }
     match s.island.shell.hover.take() {
         Some(event @ Event::Entered(_)) => apply(s, event, tx, "entered"),

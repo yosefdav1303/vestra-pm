@@ -825,6 +825,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         _ => t(title).to_owned(),
     };
+    let notch_hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
     let top = row()
         .w_full()
         .h(44.0)
@@ -885,10 +886,16 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .hover_fill(k.c.hover)
                 .role("button")
                 .press_on_return()
-                .label(t("Show notch"))
+                .label(t(if notch_hidden { "Show notch" } else { "Hide notch" }))
                 .focusable(true)
                 .child(icon(&ui::MONITOR, 15.0).color(k.c.text_muted))
-                .on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus_window("notch")),
+                .on_press_tx(|s: &mut App, _: &mut Tx| {
+                    let hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
+                    let next = if hidden { "false" } else { "true" };
+                    s.store
+                        .write(move |connection| vestra_core::write_setting(connection, "notch.hidden", next));
+                    pages::prefs_saved();
+                }),
         )
         .child(
             row()
