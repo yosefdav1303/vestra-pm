@@ -257,7 +257,11 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                                 super::notes::open_note(s, id);
                                 s.page = crate::Page::Notes;
                             }
-                            _ => s.page = crate::Page::Tasks,
+                            _ => {
+                                s.page = crate::Page::Tasks;
+                                // Landing on the list is not enough: the source opens.
+                                s.edit_task(id);
+                            }
                         })
                         .child(
                             row()

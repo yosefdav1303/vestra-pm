@@ -774,7 +774,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Projects => body,
         Page::Calendar => pages::calendar(s, &k),
         Page::Focus => pages::focus(s, &k, &mut layer),
-        Page::Notes => pages::notes(s, &k, &mut layer),
+        Page::Notes => pages::notes(s, &k, &mut layer, cx.window_size().1),
         Page::Canvas => pages::canvas(s, &k),
         Page::Assistant => pages::assistant(s, &k, &mut layer),
         Page::Files => pages::files(s, &k),
