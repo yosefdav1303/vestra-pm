@@ -723,7 +723,14 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
                 && from < due
                 && let Some(shape) = bar(scale, Some(from), Some(due), tone, false, k)
             {
-                item = item.child(shape);
+                // The bar itself is the obvious click target, not just the milestone diamond.
+                item = item.child(
+                    shape
+                        .key(format!("tl-bar-{id}"))
+                        .role("button")
+                        .label(task.title.clone())
+                        .on_press(move |s: &mut App| s.edit_task(id)),
+                );
             }
             let index = task_day(task).and_then(|at| scale.index(at));
             if let Some(index) = index.filter(|index| (0..scale.days).contains(index)) {
