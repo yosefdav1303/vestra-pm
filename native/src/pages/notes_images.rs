@@ -13,7 +13,7 @@ use crate::i18n::t;
 
 static CACHE: OnceLock<ImageCache> = OnceLock::new();
 
-fn cache() -> &'static ImageCache {
+pub(super) fn cache() -> &'static ImageCache {
     CACHE.get_or_init(|| ImageCache::new(std::sync::Arc::new(super::focus::wake_windows)))
 }
 

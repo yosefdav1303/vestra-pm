@@ -224,6 +224,30 @@ pub fn pass_clicks(key: &str) {
     }
 }
 
+
+/// Restores and foregrounds a window the Notch asked to open — winit's focus ask is a no-op
+/// while the window is minimized, so the main window needs the native nudge.
+#[cfg(windows)]
+pub fn restore_window(key: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+
+    let window = notch_window(key);
+    if window.is_null() {
+        return;
+    }
+    // SAFETY: `window` is this process's own registered window; the click that led here owns
+    // the foreground, which is what Windows asks of a process moving another window forward.
+    unsafe {
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn restore_window(_: &str) {}
+
 #[cfg(not(windows))]
 pub fn repaint_notch(_: &str) {}
 

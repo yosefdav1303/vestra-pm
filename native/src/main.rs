@@ -80,6 +80,8 @@ pub use pages::Timer;
 pub struct App {
     pub page: Page,
     pub store: Store,
+    /// The page-id and window point of the sidebar's right-click menu, when it is open.
+    pub ctx_menu: Option<(i64, f32, f32)>,
     /// Key of the select that is open, if any.
     pub open: Option<String>,
     /// The sidebar folded to a rail of icons.
@@ -87,6 +89,8 @@ pub struct App {
     /// The name being typed on the welcome card.
     pub welcome: TextEdit,
     pub new_task: TextEdit,
+    /// The clock time Capture's reminder asks for, typed as `14:30`.
+    pub remind_time: TextEdit,
     pub query: TextEdit,
     pub project_filter: Option<i64>,
     pub tasks: pages::TaskView,
@@ -204,8 +208,10 @@ fn workspace(notch: bool) -> App {
     let mut app = App {
         page,
         store,
+        ctx_menu: None,
         open: None,
         new_task: TextEdit::new(""),
+        remind_time: TextEdit::new(""),
         query: TextEdit::new(""),
         project_filter: None,
         tasks: pages::TaskView::default(),
@@ -404,6 +410,9 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
                 s.page = Page::Notes;
                 (s.open, s.confirm) = (None, None);
                 pages::open_note(s, id);
+            })
+            .on_secondary_press(move |s: &mut App, point, _tx| {
+                s.ctx_menu = Some((id, point.x, point.y));
             });
         if on {
             item = item.fill(k.c.layer_02);
@@ -501,31 +510,42 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 .font(TextStyle::new(9.0, 800.0))
                 .color(k.c.text_muted),
         );
+    // The brand sits above the scrollable nav so it stays put while the menu scrolls.
+    let brand = if s.slim {
+        col()
+            .w_full()
+            .py(5.0)
+            .mb(6.0)
+            .gap(8.0)
+            .items_center()
+            .window_drag()
+            .child(mark_again)
+            .child(fold)
+    } else {
+        row()
+            .w_full()
+            .px(6.0)
+            .py(5.0)
+            .mb(6.0)
+            .gap(8.0)
+            .center_y()
+            .window_drag()
+            .child(mark)
+            .child(
+                text("Vestra")
+                    .font(ui::display(13.0, 700.0))
+                    .color(k.c.text_base),
+            )
+            .child(icon(&ui::CHEVRONS, 15.0).color(k.c.text_base))
+            .child(spacer())
+            .child(fold)
+    };
     let mut nav = col()
         .key("nav")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(
-            row()
-                .w_full()
-                .px(6.0)
-                .py(5.0)
-                .mb(6.0)
-                .gap(8.0)
-                .center_y()
-                .window_drag()
-                .child(mark)
-                .child(
-                    text("Vestra")
-                        .font(ui::display(13.0, 700.0))
-                        .color(k.c.text_base),
-                )
-                .child(icon(&ui::CHEVRONS, 15.0).color(k.c.text_base))
-                .child(spacer())
-                .child(fold.clone()),
-        );
+        .scroll(rune::ScrollSpec::default());
     if s.slim {
         nav = col()
             .key("nav")
@@ -533,18 +553,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .grow(1.0)
             .min_h(0.0)
             .gap(1.0)
-            .scroll(rune::ScrollSpec::default())
-            .child(
-                col()
-                    .w_full()
-                    .py(5.0)
-                    .mb(6.0)
-                    .gap(8.0)
-                    .items_center()
-                    .window_drag()
-                    .child(mark_again)
-                    .child(fold),
-            );
+            .scroll(rune::ScrollSpec::default());
     }
     // Open tasks due today or earlier, as the React sidebar counts them.
     let today = ui::today();
@@ -685,6 +694,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .pt(if lights { 38.0 } else { 10.0 })
         .fill(ui::rgb("#0c0e11"))
         .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
+        .child(brand)
         .child(nav)
         .child(foot)
 }
@@ -774,6 +784,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     pages::detail_dialog(s, &k, &mut layer);
     pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
+    pages::ctx_menu(s, &k, &mut layer, cx.window_size().1);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
         text(words.to_owned())
@@ -954,6 +965,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .fill(k.c.page)
         .instant_changes()
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+            if matches!(key.key, rune::Key::Escape) && s.ctx_menu.is_some() {
+                s.ctx_menu = None;
+                return true;
+            }
             if key.is_command('s') {
                 pages::flush_note(s);
                 return true;
@@ -1253,6 +1268,7 @@ fn main_window() -> WindowSpec<App> {
     WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
         .titlebar(bar())
         .state(workspace(false))
+        .on_window(corners::register_notch)
         .on_focus(reread)
         .on_close_request(ask_close)
         .on_close(close_main)
@@ -1262,6 +1278,7 @@ fn main_window() -> WindowSpec<App> {
 pub fn show_main(tx: &mut Tx) {
     rune::open_window(main_window());
     tx.focus_window("main");
+    corners::restore_window("main");
 }
 
 /// Focuses the main window and navigates it to a page, task, note, or file chosen in the Notch.
