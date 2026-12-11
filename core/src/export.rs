@@ -181,8 +181,9 @@ pub fn export_workspace_copy(root: &Path) -> Result<String, String> {
         .map_err(|error| error.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
-    let mut manifest = String::from("{\n  \"format\": \"vestra-workspace-copy-v1\",\n  \"database\": \".vestra/workspace.db\",\n  \"files\": [\n");
-    for (index, relative_path) in files.iter().enumerate() {
+    let mut entries: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for relative_path in &files {
         let relative = Path::new(&relative_path);
         if relative.is_absolute()
             || relative
@@ -192,64 +193,53 @@ pub fn export_workspace_copy(root: &Path) -> Result<String, String> {
             let _ = fs::remove_dir_all(&copy_root);
             return Err("Workspace file path is outside the export root".to_string());
         }
-        let source_file = match file_asset_path(root, relative_path) {
-            Ok(path) => path,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&copy_root);
-                return Err(error);
-            }
-        };
-        let target_file = copy_root.join(relative);
-        if let Some(parent) = target_file.parent() {
-            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        let size = match fs::metadata(&source_file) {
-            Ok(metadata) => metadata.len(),
-            Err(error) => {
-                let _ = fs::remove_dir_all(&copy_root);
-                return Err(error.to_string());
-            }
-        };
-        if let Err(error) = fs::copy(&source_file, &target_file) {
-            let _ = fs::remove_dir_all(&copy_root);
-            return Err(error.to_string());
-        }
-        let copied_size = match fs::metadata(&target_file) {
-            Ok(metadata) => metadata.len(),
-            Err(error) => {
-                let _ = fs::remove_dir_all(&copy_root);
-                return Err(error.to_string());
-            }
-        };
-        if copied_size != size {
-            let _ = fs::remove_dir_all(&copy_root);
-            return Err("Managed file changed while exporting workspace copy".to_string());
-        }
-        let checksum = match sha256_file(&target_file) {
-            Ok(checksum) => checksum,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&copy_root);
-                return Err(error);
-            }
-        };
-        let source_checksum = match sha256_file(&source_file) {
-            Ok(checksum) => checksum,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&copy_root);
-                return Err(error);
-            }
-        };
-        if checksum != source_checksum {
-            let _ = fs::remove_dir_all(&copy_root);
-            return Err("Managed file checksum changed while exporting workspace copy".to_string());
-        }
+        // A file the database lists is not always on the disk anymore — it was
+        // deleted or the drive is gone. One missing file must not kill the copy
+        // of everything else, so it lands in the manifest's missing list instead.
         let escaped = relative_path.replace('\\', "/").replace('"', "\\\"");
-        manifest.push_str(&format!(
-            "    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}{}\n",
-            if index + 1 == files.len() { "" } else { "," }
-        ));
+        let copied = (|| -> Result<Option<String>, String> {
+            let source_file = file_asset_path(root, relative_path)?;
+            if !source_file.is_file() {
+                return Ok(None);
+            }
+            let target_file = copy_root.join(relative);
+            if let Some(parent) = target_file.parent() {
+                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            let size = fs::metadata(&source_file)
+                .map_err(|error| error.to_string())?
+                .len();
+            fs::copy(&source_file, &target_file).map_err(|error| error.to_string())?;
+            let copied_size = fs::metadata(&target_file)
+                .map_err(|error| error.to_string())?
+                .len();
+            if copied_size != size {
+                return Err("Managed file changed while exporting workspace copy".to_string());
+            }
+            let checksum = sha256_file(&target_file)?;
+            if checksum != sha256_file(&source_file)? {
+                return Err("Managed file checksum changed while exporting workspace copy".to_string());
+            }
+            Ok(Some(format!(
+                "    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}"
+            )))
+        })();
+        match copied {
+            Ok(Some(entry)) => entries.push(entry),
+            Ok(None) => missing.push(format!(
+                "    {{\"path\": \"{escaped}\", \"error\": \"file is missing\"}}"
+            )),
+            Err(error) => missing.push(format!(
+                "    {{\"path\": \"{escaped}\", \"error\": \"{}\"}}",
+                error.replace('"', "'")
+            )),
+        }
     }
-    manifest.push_str("  ]\n}\n");
+    let manifest = format!(
+        "{{\n  \"format\": \"vestra-workspace-copy-v1\",\n  \"database\": \".vestra/workspace.db\",\n  \"files\": [\n{}\n  ],\n  \"missing\": [\n{}\n  ]\n}}\n",
+        entries.join(",\n"),
+        missing.join(",\n"),
+    );
     if let Err(error) = fs::write(copy_root.join("manifest.json"), manifest) {
         let _ = fs::remove_dir_all(&copy_root);
         return Err(error.to_string());
