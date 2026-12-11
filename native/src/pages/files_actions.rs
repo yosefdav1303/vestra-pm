@@ -16,6 +16,8 @@ pub enum Edit {
     #[default]
     Idle,
     Folder(TextEdit),
+    /// Renaming a folder: the name it had, and the field with the new one.
+    FolderRename(String, TextEdit),
     Rename(i64, TextEdit),
     /// Delete was pressed once; a second press deletes.
     Delete(i64),
@@ -139,6 +141,34 @@ fn rename(s: &mut App, _: &mut Tx) {
     });
 }
 
+fn rename_folder(s: &mut App, _: &mut Tx) {
+    let Edit::FolderRename(old, name) = std::mem::take(&mut s.fv.edit) else {
+        return;
+    };
+    let typed = name.text.trim().to_owned();
+    if typed.is_empty() || typed == old {
+        return;
+    }
+    // Folders are workspace paths like "Files/RenameProbe", but renaming one means
+    // naming IT — a leaf without slashes keeps the parent it already sits in.
+    let name = if typed.contains('/') {
+        typed
+    } else {
+        match old.rsplit_once('/') {
+            Some((parent, _)) => format!("{parent}/{typed}"),
+            None => typed,
+        }
+    };
+    let old_name = old.clone();
+    if let Some(renamed) = run(s, |root, connection| {
+        vestra_core::rename_file_folder(root, connection, &old, &name)
+    }) {
+        if s.fv.folder.as_deref() == Some(old_name.as_str()) {
+            s.fv.folder = Some(renamed);
+        }
+    }
+}
+
 fn delete(s: &mut App, id: i64) {
     if !matches!(s.fv.edit, Edit::Delete(asked) if asked == id) {
         s.fv.edit = Edit::Delete(id);
@@ -178,6 +208,28 @@ pub fn new_folder(s: &App, k: &Kit) -> El {
                 }),
         ),
     }
+}
+
+/// A folder row in the sidebar: the name field while renaming it.
+pub fn folder_rename_field(s: &App, folder: &str, k: &Kit) -> Option<El> {
+    let Edit::FolderRename(old, name) = &s.fv.edit else {
+        return None;
+    };
+    if old != folder {
+        return None;
+    }
+    Some(el().w_full().py(2.0).child(
+        TextInput::new(name)
+            .placeholder(t("Folder name, then Enter"))
+            .width(None)
+            .on_edit(|s: &mut App| match &mut s.fv.edit {
+                Edit::FolderRename(_, name) => name,
+                _ => &mut s.fv.term,
+            })
+            .on_submit(rename_folder)
+            .build(k)
+            .key("files-folder-rename"),
+    ))
 }
 
 /// The file's name in the details panel, or the field that renames it.

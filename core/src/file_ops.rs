@@ -301,6 +301,76 @@ pub fn delete_file_asset(root: &Path, connection: &Connection, file_id: i64) -> 
     Ok(())
 }
 
+/// Renames a folder on disk and every asset path inside it, nesting included.
+pub fn rename_file_folder(
+    root: &Path,
+    connection: &Connection,
+    old: &str,
+    new: &str,
+) -> Result<String, String> {
+    let new = workspace_file_folder(new);
+    if new.is_empty() {
+        return Err("A folder needs a name".to_owned());
+    }
+    if new == old {
+        return Ok(new);
+    }
+    if new.starts_with(&format!("{old}/")) {
+        return Err("A folder cannot move into itself".to_owned());
+    }
+    if root.join(&new).exists() {
+        return Err(format!("{new} already exists"));
+    }
+    let source_dir = root.join(old);
+    let on_disk = source_dir.is_dir();
+    if on_disk {
+        fs::rename(&source_dir, root.join(&new)).map_err(|error| error.to_string())?;
+    }
+    let rows: Vec<(i64, String, String)> = {
+        let mut statement = connection
+            .prepare("SELECT id, relative_path, folder FROM file_assets")
+            .map_err(|error| error.to_string())?;
+        let mapped = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|error| error.to_string())?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    let prefix = format!("{old}/");
+    let swap = |value: &str| -> Option<String> {
+        if value == old {
+            Some(new.clone())
+        } else {
+            value
+                .strip_prefix(&prefix)
+                .map(|rest| format!("{new}/{rest}"))
+        }
+    };
+    for (id, relative, folder) in rows {
+        let next_relative = swap(&relative);
+        let next_folder = swap(&folder);
+        if next_relative.is_none() && next_folder.is_none() {
+            continue;
+        }
+        if let Err(error) = connection.execute(
+            "UPDATE file_assets SET relative_path = ?1, folder = ?2, updated_at = ?3 WHERE id = ?4",
+            params![
+                next_relative.unwrap_or(relative),
+                next_folder.unwrap_or(folder),
+                crate::now_unix(),
+                id
+            ],
+        ) {
+            if on_disk {
+                let _ = fs::rename(root.join(&new), &source_dir);
+            }
+            return Err(error.to_string());
+        }
+    }
+    Ok(new)
+}
+
 /// Renames a file and/or moves it to another workspace folder.
 pub fn move_file_asset(
     root: &Path,
