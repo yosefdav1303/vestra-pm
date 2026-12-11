@@ -108,7 +108,7 @@ fn clear_capture(s: &mut App) {
     s.new_task.focused = true;
 }
 
-fn task_line(task: &Task, dated: bool, k: &Kit) -> El {
+fn task_line(task: &Task, dated: bool, focusing: bool, timing: &str, k: &Kit) -> El {
     let id = task.id;
     let done = task.status == "done";
     let mut line = row()
@@ -119,6 +119,7 @@ fn task_line(task: &Task, dated: bool, k: &Kit) -> El {
         .gap(10.0)
         .center_y()
         .radius(7.0)
+        .hover_group()
         .hover_fill(k.c.hover)
         .child(
             el().size(14.0, 14.0)
@@ -158,6 +159,46 @@ fn task_line(task: &Task, dated: bool, k: &Kit) -> El {
                 title.on_press(move |s: &mut App| s.edit_task(id))
             }
         });
+    // Today's rows already grow a little timer on hover; Home's do the same (SIT 14).
+    if focusing {
+        line = line.child(
+            row()
+                .h(20.0)
+                .px(6.0)
+                .gap(4.0)
+                .center_y()
+                .radius(6.0)
+                .fill(ui::rgb("#fbbf24").alpha(0.15))
+                .child(icon(&ui::TIMER, 11.0).color(ui::rgb("#fbbf24")))
+                .child(
+                    text(timing.to_owned())
+                        .font(face(10.5, 650.0))
+                        .color(ui::rgb("#fbbf24")),
+                )
+                .key(format!("home-timing-{id}")),
+        );
+    } else if !done {
+        line = line.child(
+            row()
+                .size(22.0, 22.0)
+                .center()
+                .radius(6.0)
+                .hover_fill(k.c.layer_02)
+                .role("button")
+                .label(format!("{}: {}", t("Start focus"), task.title))
+                .focusable(true)
+                .group_opacity(0.0, 1.0)
+                .key(format!("home-focus-{id}"))
+                .child(icon(&ui::TIMER, 13.0).color(k.c.text_muted))
+                .on_press(move |s: &mut App| {
+                    if s.timer.running.is_none() {
+                        s.timer.task = Some(id);
+                        s.timer.start();
+                        s.page = Page::Focus;
+                    }
+                }),
+        );
+    }
     if dated {
         let due = task
             .due_date
@@ -373,6 +414,9 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     .on_press(|s: &mut App| s.page = Page::Today),
             ),
     );
+    let focusing = s.timer.running.is_some();
+    let focus_task = s.timer.task;
+    let timing = super::focus::clock(s.timer.shown);
     if !overdue.is_empty() {
         today = today.child(group(
             format!("{} {}", t("Overdue ·"), overdue.len()),
@@ -382,7 +426,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         today = overdue
             .iter()
             .take(3)
-            .fold(today, |list, task| list.child(task_line(task, false, k)));
+            .fold(today, |list, task| list.child(task_line(task, false, focusing && focus_task == Some(task.id), &timing, k)));
     }
     if !due.is_empty() {
         today = today.child(group(
@@ -393,7 +437,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         today = due
             .iter()
             .take(4)
-            .fold(today, |list, task| list.child(task_line(task, false, k)));
+            .fold(today, |list, task| list.child(task_line(task, false, focusing && focus_task == Some(task.id), &timing, k)));
     }
     if !later.is_empty() {
         today = today.child(group(
@@ -404,7 +448,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         today = later
             .iter()
             .take(3)
-            .fold(today, |list, task| list.child(task_line(task, true, k)));
+            .fold(today, |list, task| list.child(task_line(task, true, focusing && focus_task == Some(task.id), &timing, k)));
     }
     if planned == 0 && later.is_empty() {
         today = today.child(el().w_full().py(8.0).child(words(
@@ -469,7 +513,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 ("Done", done, "#4ade80"),
             ]
             .iter()
-            .fold(row().w_full().gap(14.0).pt(12.0).wrap(), |line, (name, total, tone)| {
+            .fold(row().w_full().gap(14.0).pt(12.0).flex_wrap(), |line, (name, total, tone)| {
                 line.child(
                     row()
                         .gap(6.0)

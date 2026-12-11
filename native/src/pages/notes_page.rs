@@ -1252,7 +1252,11 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
                 .radius(8.0)
                 .hover_fill(c.hover)
                 .key(format!("toc-{index}"))
-                .on_press(move |s: &mut App| edit_block(s, index))
+                .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+                    edit_block(s, index);
+                    // A far-away heading is no use highlighted offscreen — bring it in.
+                    tx.scroll_into_view(format!("block-{index}"));
+                })
                 .child(
                     text(line[marker..].to_owned())
                         .font(face(12.5, 400.0))
