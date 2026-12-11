@@ -1,6 +1,6 @@
 //! Files: folders on the left, the list, and the picked file's details.
 
-use rune::{El, Icon, TextStyle, col, el, icon, row, spacer, text};
+use rune::{El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::FileAsset;
 
@@ -189,13 +189,50 @@ fn nav(s: &App, k: &Kit) -> El {
     }
     names.sort();
     for name in names {
+        if let Some(field) = act::folder_rename_field(s, &name, k) {
+            side = side.child(field);
+            continue;
+        }
         let count = files.iter().filter(|file| inside(file, &name)).count();
         let on = s.fv.folder.as_deref() == Some(&name);
         let pick = name.clone();
+        let editing = name.clone();
         side = side.child(
-            nav_item(&ui::FOLDER, name.clone(), Some(count), on, k)
-                .key(format!("files-folder-{name}"))
-                .on_press(move |s: &mut App| s.fv.folder = Some(pick.clone())),
+            row()
+                .w_full()
+                .center_y()
+                .hover_group()
+                .child(
+                    nav_item(&ui::FOLDER, name.clone(), Some(count), on, k)
+                        .key(format!("files-folder-{name}"))
+                        .grow(1.0)
+                        .w(0.0)
+                        .on_press(move |s: &mut App| s.fv.folder = Some(pick.clone())),
+                )
+                .child(
+                    el().size(20.0, 20.0)
+                        .center()
+                        .radius(5.0)
+                        .hover_fill(k.c.hover)
+                        .role("button")
+                        .label(format!("{} {}", t("Rename"), name))
+                        .focusable(true)
+                        .group_opacity(0.0, 1.0)
+                        .key(format!("files-folder-edit-{name}"))
+                        .child(icon(&ui::PENCIL, 11.0).color(k.c.text_muted))
+                        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                            // The field starts on the folder's own name, not the whole
+                            // path — that is the part a rename changes.
+                            let leaf = editing
+                                .rsplit_once('/')
+                                .map_or(editing.clone(), |(_, leaf)| leaf.to_owned());
+                            s.fv.edit = super::files_actions::Edit::FolderRename(
+                                editing.clone(),
+                                TextEdit::new(leaf),
+                            );
+                            tx.focus("files-folder-rename", false);
+                        }),
+                ),
         );
     }
     side = side.child(act::new_folder(s, k)).child(
