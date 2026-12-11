@@ -469,7 +469,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 ("Done", done, "#4ade80"),
             ]
             .iter()
-            .fold(row().w_full().gap(14.0).pt(12.0).wrap(), |line, (name, total, tone)| {
+            .fold(row().w_full().gap(14.0).pt(12.0).flex_wrap(), |line, (name, total, tone)| {
                 line.child(
                     row()
                         .gap(6.0)
