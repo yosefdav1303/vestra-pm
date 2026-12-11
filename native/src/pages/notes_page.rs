@@ -701,6 +701,11 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                                 s.nv.selecting_all = true;
                                 return true;
                             }
+                            if key.key == rune::Key::Escape {
+                                // Escape steps out of the block, back to reading the note.
+                                s.nv.block = None;
+                                return true;
+                            }
                             if key.key != rune::Key::Enter {
                                 return false;
                             }
@@ -1146,6 +1151,7 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>) -> El {
     body = body.child(
         el().w_full()
             .min_h(60.0)
+            .grow(1.0)
             .key("block-new")
             .on_press(move |s: &mut App| {
                 let mut all = lines(s);
