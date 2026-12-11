@@ -1,6 +1,6 @@
 [package]
 name = "vestra-native"
-version = "0.7.33"
+version = "0.7.34"
 build = "build.rs"
 edition = "2024"
 description = "Vestra native frontend on Rune (no webview)"
