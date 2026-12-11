@@ -585,10 +585,13 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     if hidden != s.island.shell.minimized {
         s.island.shell.minimized = hidden;
         if hidden {
-            // Borderless, non-resizable windows cannot minimize — rune rejects the ask — so
-            // the pill hides by shrinking to nothing instead, which every platform honours.
+            // Borderless, non-resizable windows cannot minimize — rune rejects the ask.
+            // Shrinking to nothing still leaves a few pixels of frame on Windows, so the
+            // window is hidden outright there; the shrink stays as the fallback elsewhere.
+            crate::corners::set_notch_visible(&s.island.key, false);
             tx.resize_window_instant((0.0, 0.0));
         } else {
+            crate::corners::set_notch_visible(&s.island.key, true);
             // Forgetting the size makes the next fit resize the window back into shape.
             s.island.shell.size = (0.0, 0.0);
             tx.wake_after(Duration::ZERO);

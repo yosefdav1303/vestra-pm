@@ -248,6 +248,25 @@ pub fn restore_window(key: &str) {
 #[cfg(not(windows))]
 pub fn restore_window(_: &str) {}
 
+/// Hides a Notch window outright or brings it back. Resizing it to nothing leaves a few
+/// pixels of frame on Windows — a black speck at the screen's top — while SW_HIDE takes
+/// the window off the screen completely. Linux keeps the shrink-to-nothing fallback.
+#[cfg(windows)]
+pub fn set_notch_visible(key: &str, visible: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNA, ShowWindow};
+
+    let window = notch_window(key);
+    if window.is_null() {
+        return;
+    }
+    unsafe {
+        ShowWindow(window, if visible { SW_SHOWNA } else { SW_HIDE });
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_notch_visible(_key: &str, _visible: bool) {}
+
 #[cfg(not(windows))]
 pub fn repaint_notch(_: &str) {}
 
