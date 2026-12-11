@@ -1003,7 +1003,7 @@ fn update(s: &mut App, id: i64, change: impl FnOnce(&mut Note)) {
     });
 }
 
-fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>) -> El {
+fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
     let c = &k.c;
     let id = note.id;
     let title = if s.nv.titling {
@@ -1149,9 +1149,10 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let end = all.len();
     body = body.child(
+        // A scroll column gives its children their natural height, so grow means nothing
+        // here: the filler spans the window itself for the click-anywhere-below feel.
         el().w_full()
-            .min_h(60.0)
-            .grow(1.0)
+            .min_h((window_h - 120.0).max(60.0))
             .key("block-new")
             .on_press(move |s: &mut App| {
                 let mut all = lines(s);
@@ -1336,7 +1337,7 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
     ))
 }
 
-pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else {
         return list(s, k);
     };
@@ -1355,7 +1356,7 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             }
             paste_content(s, content);
         })
-        .child(document(s, note, k, layer));
+        .child(document(s, note, k, layer, window_h));
     if !s.nv.rail_hidden {
         page = page.child(rail(s, note, k));
     }
