@@ -466,6 +466,13 @@ fn board(s: &App, k: &Kit) -> El {
             .absolute(x, y)
             .child(view)
             .on_drag(move |s: &mut App, drag: &mut Drag, tx: &mut Tx| drag_item(s, id, drag, tx));
+        // A task card is a link to the task: one click selects it for moving,
+        // a double click opens the details — the drag gesture owns the single press.
+        if item.kind == "task" {
+            if let Ok(task_id) = item.text.trim().parse::<i64>() {
+                holder = holder.on_double_press(move |s: &mut App| s.edit_task(task_id));
+            }
+        }
         if s.board.pick == Some(id) {
             holder = holder
                 .radius(10.0 * z)
