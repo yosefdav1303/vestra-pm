@@ -587,6 +587,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         .border(1.0, ui::rgb("#3d4b68"))
         .children(super::assistant_attach::chips(s, k))
+        .children(skill_hints(s, k))
         .child(
             TextArea::new(&s.chat.prompt)
                 .plain()
@@ -623,6 +624,72 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .color(c.text_faint),
             ),
         )
+}
+
+/// Slash-command autocomplete over the composer: typing `/ta` lists the commands and
+/// installed skills starting with it. Clicking one writes it into the prompt, ready for
+/// the request itself. Purely derived from the prompt text, so it needs no state.
+fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
+    let prompt = s.chat.prompt.text.trim_start();
+    let Some(fragment) = prompt.strip_prefix('/') else {
+        return Vec::new();
+    };
+    // Once the command is complete and the request is being typed, the hints step away.
+    if fragment.contains(char::is_whitespace) {
+        return Vec::new();
+    }
+    let fragment = fragment.to_lowercase();
+    let mut rows: Vec<El> = Vec::new();
+    let mut add = |id: &str, hint: String, rows: &mut Vec<El>| {
+        if rows.len() >= 6 || !fragment.is_empty() && !id.starts_with(fragment.as_str()) {
+            return;
+        }
+        let written = format!("/{id} ");
+        rows.push(
+            row()
+                .w_full()
+                .min_h(26.0)
+                .px(8.0)
+                .gap(8.0)
+                .center_y()
+                .radius(7.0)
+                .hover_fill(k.c.hover)
+                .role("button")
+                .label(hint.clone())
+                .key(format!("skill-hint-{id}"))
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                    s.chat.prompt = rune::TextEdit::new(written.clone());
+                    tx.focus("chat-input", false);
+                })
+                .child(
+                    text(format!("/{id}"))
+                        .font(face(12.0, 700.0))
+                        .color(ui::rgb("#93c5fd")),
+                )
+                .child(
+                    text(hint)
+                        .font(face(11.5, 400.0))
+                        .color(k.c.text_muted)
+                        .truncate(),
+                ),
+        );
+    };
+    add("diagram", t("Draw the request as a diagram").to_owned(), &mut rows);
+    add("document", t("Write the request as a document").to_owned(), &mut rows);
+    for skill in &s.set.pack.skills {
+        add(&skill.id.clone(), skill.hint.clone(), &mut rows);
+    }
+    if rows.is_empty() {
+        return rows;
+    }
+    vec![col()
+        .w_full()
+        .gap(1.0)
+        .py(4.0)
+        .radius(10.0)
+        .fill(k.c.layer_01.alpha(0.6))
+        .children(rows)
+        .key("skill-hints")]
 }
 
 pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {

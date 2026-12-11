@@ -986,6 +986,8 @@ pub fn t(source: &str) -> &str {
         "Favorite" => "Favorit",
         "Turn into task" => "Jadikan task",
         "Import" => "Impor",
+        "Draw the request as a diagram" => "Gambar permintaan sebagai diagram",
+        "Write the request as a document" => "Tulis permintaan sebagai dokumen",
         other => other,
     }
 }
