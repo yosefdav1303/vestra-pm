@@ -218,13 +218,23 @@ pub(super) fn note(words: &str, k: &Kit) -> El {
 }
 
 fn link(words: &str, k: &Kit) -> El {
-    text(words.to_owned())
-        .font(face(12.0, 600.0))
-        .color(k.c.text_muted)
+    // Bare text never enters the hit-test tree, so a press on it went nowhere:
+    // the link needs a real layout box around the label.
+    row()
+        .min_h(24.0)
+        .px(4.0)
+        .center_y()
+        .radius(6.0)
+        .hover_fill(k.c.hover)
         .role("button")
         .label(words.to_owned())
         .focusable(true)
         .press_on_return()
+        .child(
+            text(words.to_owned())
+                .font(face(12.0, 600.0))
+                .color(k.c.text_muted),
+        )
 }
 
 pub(super) fn tick(task: &Task, k: &Kit) -> El {
