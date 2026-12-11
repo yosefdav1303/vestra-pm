@@ -819,3 +819,107 @@ pub fn quick_add(s: &App, k: &Kit) -> El {
                 .key("notes-quick"),
         )
 }
+
+/// The sidebar pages' right-click menu: the same actions the Tauri sidebar offered, anchored
+/// where the press landed. A full-window catcher behind it closes it on any press.
+pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
+    let Some((id, x, y)) = s.ctx_menu else {
+        return;
+    };
+    let c = &k.c;
+    // Overlay entries only escape the root's normal flow when absolute, as Dialog's layer is.
+    layer.push(
+        el()
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .key("ctx-menu-dismiss")
+            .on_press(|s: &mut App| s.ctx_menu = None)
+            .on_secondary_press(|s: &mut App, _, _| s.ctx_menu = None),
+    );
+    let favorite = s.store.note(id).is_some_and(|note| note.favorite);
+    let item = |glyph: &'static rune::Icon,
+                label: String,
+                danger: bool,
+                work: fn(&mut App, i64),
+                key: &'static str| {
+        let ink = if danger { c.danger.fg } else { c.text_base };
+        row()
+            .key(key)
+            .w_full()
+            .h(28.0)
+            .px(9.0)
+            .gap(8.0)
+            .center_y()
+            .radius(6.0)
+            .hover_fill(c.hover)
+            .role("button")
+            .label(label.clone())
+            .focusable(true)
+            .press_on_return()
+            .child(icon(glyph, 13.0).color(if danger { c.danger.fg } else { c.text_muted }))
+            .child(text(label).font(face(12.0, 500.0)).color(ink))
+            .on_press(move |s: &mut App| {
+                s.ctx_menu = None;
+                work(s, id);
+            })
+    };
+    // Flip up when the menu would cross the window's foot — measured from the real
+    // window height, not a fixed line, because the window can be shorter than the menu.
+    let menu_h = 176.0;
+    let top = if y + menu_h > window_h - 8.0 {
+        (y - menu_h).max(8.0)
+    } else {
+        y
+    };
+    let menu = col()
+        .w(190.0)
+        .padding(4.0)
+        .gap(1.0)
+        .radius(10.0)
+        .fill(c.layer_01)
+        .border(1.0, c.border_muted)
+        .shadow(12.0, 32.0, rune::Color::BLACK.alpha(0.45))
+        .absolute(x.min(760.0), top)
+        .key("ctx-menu")
+        .child(item(&ui::NOTES, t("Open").to_owned(), false, |s, id| {
+            s.page = crate::Page::Notes;
+            super::notes::open_note(s, id);
+        }, "ctx-open"))
+        .child(item(&ui::PLUS, t("New subpage").to_owned(), false, subpage, "ctx-subpage"))
+        .child(item(
+            &ui::STAR,
+            t(if favorite { "Remove from favorites" } else { "Add to favorites" }).to_owned(),
+            false,
+            toggle_favorite,
+            "ctx-favorite",
+        ))
+        .child(el().h(1.0).mx(4.0).my(3.0).fill(c.border_muted))
+        .child(item(&ui::ARCHIVE, t("Archive").to_owned(), false, |s, id| {
+            flush_note(s);
+            if s.store
+                .write(|connection| vestra_core::archive_note(connection, id))
+                .is_some()
+                && s.note == Some(id)
+            {
+                super::notes::close_note(s);
+            }
+        }, "ctx-archive"))
+        .child(item(&ui::TRASH, t("Move to trash").to_owned(), true, |s, id| {
+            flush_note(s);
+            if s.store
+                .write(|connection| vestra_core::delete_note(connection, id))
+                .is_some()
+                && s.note == Some(id)
+            {
+                super::notes::close_note(s);
+            }
+        }, "ctx-trash"));
+    layer.push(
+        el().absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .key("ctx-menu-host")
+            .child(menu),
+    );
+}

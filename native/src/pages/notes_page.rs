@@ -286,6 +286,12 @@ pub fn split_paste(
     let pasted = pasted.replace("\r\n", "\n");
     let parts: Vec<&str> = pasted.split('\n').collect();
     let first = parts[0];
+    // A one-line paste has no middle and no separate last line: first and last are the same
+    // line, so it joins both sides into one block instead of slicing parts[1..0].
+    if parts.len() == 1 {
+        let merged = format!("{prefix}{before}{first}{after}");
+        return (vec![merged], 0, before.len() + first.len());
+    }
     let last = parts[parts.len() - 1];
     let mut made: Vec<String> = vec![format!("{prefix}{before}{first}")];
     made.extend(parts[1..parts.len() - 1].iter().map(|part| (*part).to_owned()));
@@ -1613,6 +1619,22 @@ mod tests {
         assert_eq!(made, vec!["beforeone", "two", "threeafter"]);
         assert_eq!(target, 2);
         assert_eq!(caret, 5);
+    }
+
+    #[test]
+    fn a_single_line_paste_merges_into_one_block() {
+        // The DBeaver force-close: one pasted line sliced parts[1..0] and panicked.
+        let (made, target, caret) = split_paste("", "beforeafter", 6, 6, "SELECT * FROM t");
+        assert_eq!(made, vec!["beforeSELECT * FROM tafter"]);
+        assert_eq!(target, 0);
+        assert_eq!(caret, 21);
+    }
+
+    #[test]
+    fn a_single_line_paste_into_an_empty_block_stays_whole() {
+        let (made, target, _) = split_paste("```sql ", "", 0, 0, "```sql SELECT 1");
+        assert_eq!(made, vec!["```sql ```sql SELECT 1"]);
+        assert_eq!(target, 0);
     }
 
     #[test]

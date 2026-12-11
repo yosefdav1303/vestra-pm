@@ -146,4 +146,5 @@ pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
 
 pub use island::tick as tick_notch;
+pub use notes_tools::ctx_menu;
 pub use island::prefs_saved;

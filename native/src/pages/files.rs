@@ -426,7 +426,29 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
         .padding(12.0)
         .radius(10.0)
         .fill(ui::rgb("#eeeeee"));
-    let paper = match shown {
+    // Pictures never read as text: their preview is the image itself, decoded once by the
+    // shared cache.
+    let picture = if matches!(
+        extension(&file.name).as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"
+    ) {
+        s.store.root.as_ref().and_then(|root| {
+            vestra_core::file_asset_path(root, &file.relative_path)
+                .ok()
+                .and_then(|path| std::fs::read(path).ok())
+        })
+    } else {
+        None
+    };
+    let paper = if let Some(bytes) = picture {
+        let image = super::notes_images::cache().load(bytes);
+        // The pixels element sizes from its width; without a width driver it collapses to
+        // nothing, so it fills the paper up to a cap and keeps the picture's aspect.
+        paper.clip_rounded(10.0).center().child(
+            el().w_full().max_w(280.0).max_h(166.0).pixels(image.pixels()),
+        )
+    } else {
+    match shown {
         Ok(words) => paper.clip_rounded(10.0).child(
             text(words)
                 .font(face(10.0, 400.0).lh(14.5))
@@ -440,6 +462,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
                 .color(ui::rgb("#666666"))
                 .wrap(),
         ),
+    }
     };
     let ext = extension(&file.name).to_uppercase();
     let mut side = col()

@@ -13,7 +13,7 @@ use crate::{App, select};
 
 const AMBER: &str = "#edbe5a";
 const OK: &str = "#4fcf8c";
-const PRESETS: [(i64, i64); 3] = [(25, 5), (50, 10), (90, 15)];
+const PRESETS: [(i64, i64); 3] = [(15, 5), (30, 5), (60, 10)];
 
 /// The focus timer: a focus phase, then a break, counted in rounds.
 pub struct Timer {
@@ -110,7 +110,7 @@ pub fn sync_timer(s: &mut App) -> bool {
 impl Default for Timer {
     fn default() -> Self {
         Timer {
-            minutes: 25,
+            minutes: 15,
             rest: 5,
             on_break: false,
             rounds: 0,
@@ -119,8 +119,8 @@ impl Default for Timer {
             from: 0,
             paused: None,
             began: None,
-            shown: 25 * 60,
-            focus_text: rune::TextEdit::new("25"),
+            shown: 15 * 60,
+            focus_text: rune::TextEdit::new("15"),
             rest_text: rune::TextEdit::new("5"),
             shared: None,
         }

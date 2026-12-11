@@ -696,6 +696,8 @@ pub fn t(source: &str) -> &str {
         "Search or run a command" => "Cari atau jalankan perintah",
         "Show notch" => "Tampilkan notch",
         "Hide notch" => "Sembunyikan notch",
+        "Add to favorites" => "Tambah ke favorit",
+        "Remove from favorites" => "Hapus dari favorit",
         "Add capture" => "Tambah capture",
         "Open the notch panel" => "Buka panel notch",
         "New page" => "Halaman baru",

@@ -306,9 +306,12 @@ fn add_reminder(s: &mut App, at: Option<i64>) {
     if words.is_empty() {
         return;
     }
-    let at = at.or_else(|| time_in(&words));
+    // The little clock field wins over a time written in the sentence itself.
+    let typed = time_in(&s.remind_time.text);
+    let at = at.or(typed).or_else(|| time_in(&words));
     if add_reminder_at(s, words, at) {
         s.new_task = rune::TextEdit::new("");
+        s.remind_time = rune::TextEdit::new("");
     }
 }
 
@@ -825,6 +828,29 @@ fn capture_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .gap(6.0)
                 .center_y()
                 .child(el().grow(1.0).min_w(0.0).child(hint(t(saved)).truncate()))
+                .children(if s.island.kind == 2 {
+                    vec![
+                        el().w(64.0)
+                            .h(26.0)
+                            .px(4.0)
+                            .center_y()
+                            .radius(8.0)
+                            .fill(ink(0.04))
+                            .border(1.0, ink(0.12))
+                            .child(
+                                TextInput::new(&s.remind_time)
+                                    .placeholder("14:30")
+                                    .plain()
+                                    .width(None)
+                                    .on_edit(|s: &mut App| &mut s.remind_time)
+                                    .on_submit(capture)
+                                    .build(k),
+                            )
+                            .key("notch-remind-time"),
+                    ]
+                } else {
+                    Vec::new()
+                })
                 .child(save),
         )
         .children(just_captured(s))
@@ -990,7 +1016,7 @@ fn focus_tab(s: &App) -> El {
                 .child(reset.key("notch-reset")),
         );
     let mut lengths = row().w_full().gap(6.0);
-    for (work, rest) in [(25, 5), (50, 10), (90, 15)] {
+    for (work, rest) in [(15, 5), (30, 5), (60, 10)] {
         lengths = lengths.child(
             chip(format!("{work} / {rest}"), s.timer.minutes == work)
                 .role("button")
@@ -1263,7 +1289,29 @@ fn search_tab(s: &App, k: &Kit) -> El {
 
 fn reminders_tab(s: &App, k: &Kit) -> El {
     let items = reminders(s);
-    let mut quick = row().gap(6.0).center_y().child(hint(t("Remind me")));
+    let mut quick = row()
+        .gap(6.0)
+        .center_y()
+        .child(hint(t("Remind me")))
+        .child(
+            el().w(64.0)
+                .h(22.0)
+                .px(4.0)
+                .center_y()
+                .radius(7.0)
+                .fill(ink(0.04))
+                .border(1.0, ink(0.12))
+                .child(
+                    TextInput::new(&s.remind_time)
+                        .placeholder("14:30")
+                        .plain()
+                        .width(None)
+                        .on_edit(|s: &mut App| &mut s.remind_time)
+                        .on_submit(|s: &mut App, _| add_reminder(s, None))
+                        .build(k),
+                )
+                .key("notch-remind-clock"),
+        );
     let now = Local::now();
     let tomorrow = (now.date_naive() + Duration::days(1))
         .and_hms_opt(9, 0, 0)
