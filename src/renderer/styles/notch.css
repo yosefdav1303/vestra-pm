@@ -420,7 +420,8 @@ textarea.np-area {
     var(--notch-panel);
 }
 .np[data-page="1"],
-.np[data-page="5"] {
+.np[data-page="5"],
+.np[data-page="6"] {
   --np-accent: oklch(0.76 0.12 230);
 }
 .np[data-page="3"] {
@@ -429,10 +430,10 @@ textarea.np-area {
 .np[data-page="4"] {
   --np-accent: oklch(0.75 0.16 155);
 }
-.np[data-page="6"] {
+.np[data-page="7"] {
   --np-accent: oklch(0.75 0.16 22);
 }
-.np[data-page="7"] {
+.np[data-page="8"] {
   --np-accent: oklch(0.8 0.02 250);
 }
 .notch-shell:not(.notch-shell--glass) .np .np-head {
@@ -446,7 +447,9 @@ textarea.np-area {
   padding: 0 8px;
 }
 .np-t {
-  width: 48px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 48px;
   height: 42px;
   display: flex;
   flex-direction: column;
@@ -858,4 +861,132 @@ textarea.np-area {
 }
 .np-body.np-scroll > * {
   flex: none;
+}
+
+/* Notifikasi: banner sesaat di pil + daftar di tab Messages. */
+.napp {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: oklch(1 0 0 / 6%);
+  border: 1px solid oklch(1 0 0 / 7%);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.notch-shell .notch-pill .napp svg,
+.notch-shell .np .napp svg {
+  width: 14px;
+  height: 14px;
+}
+.napp.sm {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: transparent;
+  border-color: transparent;
+}
+.notch-shell .notch-pill .napp.sm svg,
+.notch-shell .np .napp.sm svg {
+  width: 12px;
+  height: 12px;
+}
+.nban {
+  gap: 4px;
+  padding: 0 8px;
+  justify-content: flex-start;
+}
+.nban-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.nban-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.notch-shell .nban .nban-txt b {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #fff;
+}
+.notch-shell .nban .nban-txt > small {
+  font-size: 10.5px;
+  color: oklch(1 0 0 / 55%);
+}
+.notch-shell .nban .nban-txt b small {
+  color: oklch(1 0 0 / 45%);
+  font-weight: 500;
+}
+.nban-x {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: oklch(1 0 0 / 50%);
+}
+.nban-x:hover {
+  background: oklch(1 0 0 / 10%);
+  color: #fff;
+}
+.nmsg {
+  padding: 0 6px 0 8px;
+  gap: 4px;
+}
+.nmsg-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.nmsg-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.notch-shell .nmsg .nmsg-txt b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ndot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: oklch(0.76 0.12 230);
+  flex: none;
+}
+.nmsg-t {
+  flex: none;
+  margin-left: auto;
+}
+.np-t em.cnt {
+  width: auto;
+  height: 12px;
+  min-width: 12px;
+  padding: 0 3px;
+  border-radius: 6px;
+  background: oklch(0.76 0.12 230);
+  color: #06121d;
+  font-size: 8px;
+  font-weight: 800;
+  font-style: normal;
+  display: grid;
+  place-items: center;
+  line-height: 1;
 }

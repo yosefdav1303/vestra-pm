@@ -36,10 +36,14 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
+  "ApplicationModel",
   "Devices_Enumeration",
   "Foundation",
+  "Foundation_Collections",
   "Media_Control",
   "Media_Devices",
+  "UI_Notifications",
+  "UI_Notifications_Management",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
   "Win32_System_Com",
@@ -50,6 +54,7 @@ windows = { version = "0.61", features = [
   "Win32_Security",
   "Win32_Foundation",
   "Win32_System_StationsAndDesktops",
+  "Win32_UI_Shell",
 ] }
 wmi = "0.18"
 webview2-com = "0.38"

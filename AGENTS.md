@@ -22,3 +22,11 @@ English in every language. Before adding or editing a user-facing string, match
 its role's rule; check with `node scripts/scan-casing.mjs src`. UI strings go
 through `t("English source")` with the Indonesian entry in
 `src/renderer/lib/i18n-id.ts`.
+
+## Build & verify (Windows)
+
+- Rust/Tauri: `cd src-tauri && cargo check`
+- Typecheck: `npx.cmd tsc --noEmit -p tsconfig.json` (`npx` without `.cmd` hits a WSL relay error in this shell)
+- Unit tests: `npx.cmd vitest run`
+- Lint/format: `node_modules/.bin/biome.exe check <files>` (bare `npx biome` pulls the wrong package; `notch.css` has pre-existing CRLF/format findings — don't reformat whole file)
+- UI casing: `node scripts/scan-casing.mjs src`

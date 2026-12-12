@@ -13,21 +13,23 @@ const base = {
   focusRunning: false,
   focusPhase: "focus" as const,
   focusTimer: "24:10",
+  unreadNotifs: 0,
   lyric: null,
   time: "09:30",
 };
 
 describe("pillState", () => {
-  it("punya delapan tab", () => {
-    expect(NOTCH_TABS).toHaveLength(8);
+  it("punya sembilan tab", () => {
+    expect(NOTCH_TABS).toHaveLength(9);
   });
 
-  it("mengikuti prioritas terlambat, fokus, agenda, lirik, jam", () => {
+  it("mengikuti prioritas terlambat, fokus, pesan, agenda, lirik, jam", () => {
     const busy = {
       ...base,
       overdue: 2,
       dueToday: 3,
       focusRunning: true,
+      unreadNotifs: 2,
       lyric: "la la",
     };
     expect(pillState(busy)).toEqual({ kind: "overdue", text: "2 overdue" });
@@ -35,9 +37,14 @@ describe("pillState", () => {
     expect(
       pillState({ ...busy, overdue: 0, focusPhase: "break" as const }).kind,
     ).toBe("break");
-    expect(pillState({ ...busy, overdue: 0, focusRunning: false }).kind).toBe(
-      "agenda",
-    );
+    expect(pillState({ ...busy, overdue: 0, focusRunning: false })).toEqual({
+      kind: "notif",
+      text: "2 new",
+    });
+    expect(
+      pillState({ ...busy, overdue: 0, focusRunning: false, unreadNotifs: 0 })
+        .kind,
+    ).toBe("agenda");
     expect(pillState({ ...base, lyric: "la la" }).kind).toBe("lyric");
     expect(pillState(base)).toEqual({ kind: "idle", text: "09:30" });
   });
@@ -45,6 +52,10 @@ describe("pillState", () => {
   it("menghormati pengaturan yang dimatikan", () => {
     const settings = { ...DEFAULT_NOTCH_SETTINGS, pillOverdue: false };
     expect(pillState({ ...base, settings, overdue: 4 }).kind).toBe("idle");
+    const noNotifs = { ...DEFAULT_NOTCH_SETTINGS, pillNotifs: false };
+    expect(
+      pillState({ ...base, settings: noNotifs, unreadNotifs: 3 }).kind,
+    ).toBe("idle");
   });
 });
 

@@ -1694,4 +1694,27 @@ export const ID: Record<string, string> = {
     "File Excel lebih dari 12 MB tidak didukung.",
   "The Excel shared-string table is too large or invalid.":
     "Tabel shared-string Excel terlalu besar atau tidak valid.",
+  "{0} new": "{0} baru",
+  "{0} unread": "{0} belum dibaca",
+  "no new messages": "tidak ada pesan baru",
+  "Dismiss {0}": "Tutup {0}",
+  Earlier: "Sebelumnya",
+  "All read": "Semua dibaca",
+  "Clear all": "Bersihkan semua",
+  now: "baru saja",
+  "Vestra needs permission to read Windows notifications.":
+    "Vestra butuh izin untuk membaca notifikasi Windows.",
+  "Allow it in Windows settings, then messages appear here.":
+    "Izinkan di pengaturan Windows, lalu pesan muncul di sini.",
+  "Open Windows settings": "Buka pengaturan Windows",
+  "Windows notifications are not available on this device.":
+    "Notifikasi Windows tidak tersedia di perangkat ini.",
+  "No notifications yet.": "Belum ada notifikasi.",
+  "New messages from your apps appear here.":
+    "Pesan baru dari aplikasimu muncul di sini.",
+  "Notifications in the pill": "Notifikasi di pil",
+  "Unread count from WhatsApp, Outlook, Discord, Telegram":
+    "Jumlah belum dibaca dari WhatsApp, Outlook, Discord, Telegram",
+  "Show unread notification count in the pill":
+    "Tampilkan jumlah notifikasi belum dibaca di pil",
 };

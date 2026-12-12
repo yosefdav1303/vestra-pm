@@ -24,6 +24,7 @@ mod autostart;
 mod docx;
 mod github_skills;
 mod integrations;
+mod notifications;
 mod system;
 mod updater;
 
@@ -3190,6 +3191,11 @@ fn app_builder<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         integrations::fetch_weather,
         integrations::session_locked,
         resize_notch,
+        notifications::notification_access,
+        notifications::open_notification_app,
+        notifications::open_notification_settings,
+        notifications::dismiss_notification,
+        notifications::snapshot_notifications,
         system::system_status,
         quit_app
     ])
@@ -3272,6 +3278,7 @@ pub fn run() {
             create_notch_window(app.handle())?;
             autostart::enable_once(app.handle());
             system::watch_levels(app.handle().clone());
+            notifications::watch(app.handle().clone());
             let backup_app = app.handle().clone();
             std::thread::spawn(move || loop {
                 if let Ok((_, connection)) = open_workspace_database(&backup_app) {

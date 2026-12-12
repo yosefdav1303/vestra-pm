@@ -6,6 +6,7 @@ export const NOTCH_TABS = [
   "Focus",
   "Media",
   "Agenda",
+  "Messages",
   "Search",
   "Reminders",
   "System",
@@ -18,6 +19,8 @@ export type NotchSettings = {
   pillFocus: boolean;
   pillAgenda: boolean;
   pillLyrics: boolean;
+  /** Jumlah notifikasi belum dibaca di pil kolaps. */
+  pillNotifs: boolean;
   /** Bentuk notch: menempel di tepi atas, pulau melayang, atau pulau kaca. */
   style: NotchStyle;
   behavior: NotchBehavior;
@@ -48,6 +51,7 @@ export const DEFAULT_NOTCH_SETTINGS: NotchSettings = {
   pillFocus: true,
   pillAgenda: true,
   pillLyrics: true,
+  pillNotifs: true,
   style: "bar",
   behavior: "dodge",
   size: 1,
@@ -75,6 +79,7 @@ export function parseNotchSettings(raw: string | null): NotchSettings {
       pillFocus: flag(value.pillFocus, true),
       pillAgenda: flag(value.pillAgenda, true),
       pillLyrics: flag(value.pillLyrics, true),
+      pillNotifs: flag(value.pillNotifs, true),
       style: NOTCH_STYLES.includes(value.style as NotchStyle)
         ? (value.style as NotchStyle)
         : "bar",
@@ -113,11 +118,12 @@ export type PillState =
   | { kind: "overdue"; text: string }
   | { kind: "focus"; text: string }
   | { kind: "break"; text: string }
+  | { kind: "notif"; text: string }
   | { kind: "agenda"; text: string }
   | { kind: "lyric"; text: string }
   | { kind: "idle"; text: string };
 
-/** Isi pil kolaps. Prioritas: terlambat, fokus, agenda, lirik, jam. */
+/** Isi pil kolaps. Prioritas: terlambat, fokus, pesan baru, agenda, lirik, jam. */
 export function pillState(input: {
   settings: NotchSettings;
   overdue: number;
@@ -125,6 +131,7 @@ export function pillState(input: {
   focusRunning: boolean;
   focusPhase: "focus" | "break";
   focusTimer: string;
+  unreadNotifs: number;
   lyric: string | null;
   time: string;
 }): PillState {
@@ -136,6 +143,9 @@ export function pillState(input: {
     return input.focusPhase === "focus"
       ? { kind: "focus", text: t("Focus {0}", input.focusTimer) }
       : { kind: "break", text: t("Break {0}", input.focusTimer) };
+  }
+  if (settings.pillNotifs && input.unreadNotifs > 0) {
+    return { kind: "notif", text: t("{0} new", input.unreadNotifs) };
   }
   if (settings.pillAgenda && input.dueToday > 0) {
     return { kind: "agenda", text: t("{0} tasks today", input.dueToday) };

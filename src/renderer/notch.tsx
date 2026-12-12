@@ -23,6 +23,7 @@ import {
   Headphones,
   Image as ImageIcon,
   ListTodo,
+  MessageCircle,
   Moon,
   Music4,
   Pause,
@@ -43,6 +44,7 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -100,6 +102,7 @@ import "./styles/notch.css";
 export const COLLAPSED_NOTCH = { width: 148, height: 36 } as const;
 export const LYRIC_NOTCH = { width: 280, height: 36 } as const;
 export const EXPANDED_NOTCH = { width: 420, height: 390 } as const;
+export const NOTIF_NOTCH = { width: 324, height: 54 } as const;
 
 /** Lebar pil kolaps per keadaan, mengikuti mockup 19. */
 export const PILL_WIDTH: Record<string, number> = {
@@ -107,11 +110,91 @@ export const PILL_WIDTH: Record<string, number> = {
   overdue: 236,
   focus: 250,
   break: 250,
+  notif: 216,
   agenda: 236,
   lyric: 280,
 };
 
-const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge];
+const TAB_ICONS = [
+  Sun,
+  Plus,
+  Timer,
+  Music4,
+  CalendarDays,
+  MessageCircle,
+  Search,
+  Bell,
+  Gauge,
+];
+
+type NotifItem = {
+  id: number;
+  /** Kunci aplikasi dari Rust: whatsapp, telegram, discord, outlook, other. */
+  app: string;
+  /** AppUserModelId sumber; dipakai untuk membuka aplikasinya. */
+  app_id: string;
+  app_name: string;
+  title: string;
+  body: string;
+  /** Unix milliseconds. */
+  at: number;
+  /** `true` = notifikasi baru yang layak tampil sebagai banner. */
+  fresh: boolean;
+  read: boolean;
+};
+
+// Path ikon dari simple-icons.org; warna brand hanya di ikon, permukaan tetap
+// monokrom sesuai DESIGN.md.
+const APP_ICONS: Record<string, { d: string; color: string }> = {
+  whatsapp: {
+    d: "M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z",
+    color: "#25D366",
+  },
+  telegram: {
+    d: "M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z",
+    color: "#2AABEE",
+  },
+  discord: {
+    d: "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z",
+    color: "#5865F2",
+  },
+  outlook: {
+    d: "M7.88 12.04q0 .45-.11.87-.1.41-.33.74-.22.33-.58.52-.37.2-.87.2t-.85-.2q-.35-.21-.57-.55-.22-.33-.33-.75-.1-.42-.1-.86t.1-.87q.1-.43.34-.76.22-.34.59-.54.36-.2.87-.2t.86.2q.35.21.57.55.22.34.31.77.1.43.1.88zM24 12v9.38q0 .46-.33.8-.33.32-.8.32H7.13q-.46 0-.8-.33-.32-.33-.32-.8V18H1q-.41 0-.7-.3-.3-.29-.3-.7V7q0-.41.3-.7Q.58 6 1 6h6.5V2.55q0-.44.3-.75.3-.3.75-.3h12.9q.44 0 .75.3.3.3.3.75V10.85l1.24.72h.01q.1.07.18.18.07.12.07.25zm-6-8.25v3h3v-3zm0 4.5v3h3v-3zm0 4.5v1.83l3.05-1.83zm-5.25-9v3h3.75v-3zm0 4.5v3h3.75v-3zm0 4.5v2.03l2.41 1.5 1.34-.8v-2.73zM9 3.75V6h2l.13.01.12.04v-2.3zM5.98 15.98q.9 0 1.6-.3.7-.32 1.19-.86.48-.55.73-1.28.25-.74.25-1.61 0-.83-.25-1.55-.24-.71-.71-1.24t-1.15-.83q-.68-.3-1.55-.3-.92 0-1.64.3-.71.3-1.2.85-.5.54-.75 1.3-.25.74-.25 1.63 0 .85.26 1.56.26.72.74 1.23.48.52 1.17.81.69.3 1.56.3zM7.5 21h12.39L12 16.08V17q0 .41-.3.7-.29.3-.7.3H7.5zm15-.13v-7.24l-5.9 3.54Z",
+    color: "#3B9DF5",
+  },
+};
+
+const APP_NAMES: Record<string, string> = {
+  whatsapp: "WhatsApp",
+  telegram: "Telegram",
+  discord: "Discord",
+  outlook: "Outlook",
+};
+
+const NOTIF_ALERT_MS = 4_000;
+const NOTIF_MAX = 50;
+
+function AppIcon({ app }: { app: string }) {
+  const meta = APP_ICONS[app];
+  if (!meta) return <Bell />;
+  return (
+    <svg viewBox="0 0 24 24" fill={meta.color} aria-hidden="true">
+      <path d={meta.d} />
+    </svg>
+  );
+}
+
+/** "baru", "5m", "2h", atau tanggal kalau lebih dari sehari. */
+function agoText(at: number): string {
+  const secs = Math.max(0, (Date.now() - at) / 1000);
+  if (secs < 60) return t("now");
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`;
+  if (secs < 86_400) return `${Math.floor(secs / 3600)}h`;
+  return new Date(at).toLocaleDateString(dateLocale(), {
+    day: "numeric",
+    month: "short",
+  });
+}
 const HIT_ICONS = {
   task: SquareCheck,
   note: FileText,
@@ -268,6 +351,12 @@ function NotchApp() {
   const [captured, setCaptured] = useState<Captured[]>([]);
   const [agendaDay, setAgendaDay] = useState<number | null>(null);
   const notes = useNotes();
+  // Notifikasi Windows yang dimirror Rust: banner singkat di pil, daftar di
+  // tab Messages.
+  const [notifs, setNotifs] = useState<NotifItem[]>([]);
+  const [notifAlert, setNotifAlert] = useState<NotifItem | null>(null);
+  const [notifAccess, setNotifAccess] = useState<string | null>(null);
+  const [notifFilter, setNotifFilter] = useState("all");
 
   // Cuaca: diambil saat kota diatur, lalu disegarkan tiap 15 menit.
   const [weather, setWeather] = useState<Weather | null>(null);
@@ -328,6 +417,61 @@ function NotchApp() {
     return () => {
       window.clearTimeout(timer);
       void stop.then((off) => off()).catch(() => undefined);
+    };
+  }, []);
+
+  // Mirror notifikasi toast Windows. `fresh` = baru datang → banner sesaat;
+  // seed saat startup masuk daftar tanpa menambah unread.
+  useEffect(() => {
+    let alertTimer = 0;
+    const offs = [
+      listen<Omit<NotifItem, "read">>("vestra:notif", (event) => {
+        const item: NotifItem = {
+          ...event.payload,
+          read: !event.payload.fresh,
+        };
+        setNotifs((list) =>
+          [item, ...list.filter((n) => n.id !== item.id)].slice(0, NOTIF_MAX),
+        );
+        if (item.fresh) {
+          setTucked(false);
+          setDodged(false);
+          setNotifAlert(item);
+          window.clearTimeout(alertTimer);
+          alertTimer = window.setTimeout(
+            () => setNotifAlert(null),
+            NOTIF_ALERT_MS,
+          );
+        }
+      }),
+      listen<{ id: number }>("vestra:notif-removed", (event) => {
+        setNotifs((list) => list.filter((n) => n.id !== event.payload.id));
+        setNotifAlert((item) => (item?.id === event.payload.id ? null : item));
+      }),
+      listen<string>("vestra:notif-access", (event) =>
+        setNotifAccess(event.payload),
+      ),
+    ];
+    // Event akses bisa tiba sebelum listener React pasang; tanya sekali,
+    // dan ambil snapshot notifikasi yang terlewat sebelum listener siap.
+    invoke<string>("notification_access")
+      .then(setNotifAccess)
+      .catch(() => undefined);
+    invoke<Omit<NotifItem, "read">[]>("snapshot_notifications")
+      .then((items) =>
+        setNotifs((list) => {
+          const seen = new Set(list.map((n) => n.id));
+          const missed = items
+            .filter((item) => !seen.has(item.id))
+            .map((item) => ({ ...item, read: true }));
+          return [...list, ...missed].slice(0, NOTIF_MAX);
+        }),
+      )
+      .catch(() => undefined);
+    return () => {
+      window.clearTimeout(alertTimer);
+      for (const off of offs)
+        void off.then((stop) => stop()).catch(() => undefined);
     };
   }, []);
 
@@ -424,7 +568,7 @@ function NotchApp() {
       setPage(
         // Pengingat jatuh tempo didahulukan dari pemberitahuan waktu habis.
         reminderAlert.current
-          ? 6
+          ? 7
           : useFocusStore.getState().ended
             ? 2
             : settings.defaultTab,
@@ -468,6 +612,27 @@ function NotchApp() {
   /** Resize hanya saat mode ukuran berubah, bukan setiap posisi media bergerak. */
   const hasLyrics = Boolean(activeMedia && lyrics.length > 0);
   const buckets = useMemo(() => bucketTasks(tasks.data ?? []), [tasks.data]);
+  const unreadNotifs = notifs.reduce(
+    (count, item) => count + (item.read ? 0 : 1),
+    0,
+  );
+  const latestUnread = notifs.find((item) => !item.read);
+  const notifApps = [...new Set(notifs.map((item) => item.app))];
+  const notifChips: [string, string][] = [
+    ["all", t("All")],
+    ...notifApps.map((app): [string, string] => [
+      app,
+      APP_NAMES[app] ?? t("Other"),
+    ]),
+  ];
+  const shownNotifs =
+    notifFilter === "all"
+      ? notifs
+      : notifs.filter((item) => item.app === notifFilter);
+  const freshNotifs = shownNotifs.filter((item) => !item.read);
+  const readNotifs = shownNotifs.filter((item) => item.read);
+  // Banner notifikasi menang atas isi pil; HUD volume/kecerahan tetap didahulukan.
+  const bannerOn = Boolean(notifAlert) && !hud;
   const pillInput = {
     settings,
     overdue: buckets.overdue.length,
@@ -475,6 +640,7 @@ function NotchApp() {
     focusRunning: focus.running,
     focusPhase: focus.phase,
     focusTimer: formatTimer(focusRemaining(focus)),
+    unreadNotifs,
     lyric: hasLyrics
       ? (lyrics[activeLyricIndex(lyricPosition, lyrics)]?.text ?? null)
       : null,
@@ -504,11 +670,13 @@ function NotchApp() {
     : rotates && clockTurn
       ? pillState({ ...pillInput, overdue: 0, dueToday: 0 })
       : livePill;
-  const pillWidth = hud
-    ? HUD_WIDTH
-    : pill.kind === "idle" && weather
-      ? IDLE_WEATHER_WIDTH
-      : (PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width);
+  const pillWidth = bannerOn
+    ? NOTIF_NOTCH.width
+    : hud
+      ? HUD_WIDTH
+      : pill.kind === "idle" && weather
+        ? IDLE_WEATHER_WIDTH
+        : (PILL_WIDTH[pill.kind] ?? COLLAPSED_NOTCH.width);
   // Pulau melayang butuh jarak dari tepi atas layar.
   const gap = settings.style === "bar" ? 0 : ISLAND_GAP;
   const zoom = settings.size;
@@ -552,7 +720,7 @@ function NotchApp() {
         setTucked(false);
         setDodged(false);
         setExpanded(true);
-        setPage(6);
+        setPage(7);
       }
       // Selama masih ada pengingat jatuh tempo yang belum ditangani, panel
       // tetap ditahan terbuka untuk pengingat itu.
@@ -659,14 +827,18 @@ function NotchApp() {
         ? { width: TUCKED_NOTCH.width, height: TOP_EDGE_PX }
         : tucked
           ? TUCKED_NOTCH
-          : { width: pillWidth, height: COLLAPSED_NOTCH.height + gap };
+          : {
+              width: pillWidth,
+              height:
+                (bannerOn ? NOTIF_NOTCH.height : COLLAPSED_NOTCH.height) + gap,
+            };
     // Garis tipis saat menyingkir/tersembunyi tetap setipis aslinya.
     const thin = dodged || tucked;
     void invoke("resize_notch", {
       width: Math.round(size.width * zoom),
       height: thin && !expanded ? size.height : Math.round(size.height * zoom),
     }).catch(() => undefined);
-  }, [expanded, pillWidth, gap, tucked, dodged, zoom]);
+  }, [expanded, pillWidth, gap, tucked, dodged, zoom, bannerOn]);
 
   useEffect(() => {
     const value = term.trim();
@@ -705,6 +877,45 @@ function NotchApp() {
     await emit("vestra:navigate", route);
     setExpanded(false);
   };
+
+  const openNotif = (item: NotifItem) => {
+    setNotifs((list) =>
+      list.map((n) => (n.id === item.id ? { ...n, read: true } : n)),
+    );
+    setNotifAlert((a) => (a?.id === item.id ? null : a));
+    if (item.app_id) {
+      void invoke("open_notification_app", { appId: item.app_id }).catch(
+        () => undefined,
+      );
+    }
+  };
+
+  const dismissNotif = (id: number) => {
+    setNotifs((list) => list.filter((n) => n.id !== id));
+    setNotifAlert((a) => (a?.id === id ? null : a));
+    void invoke("dismiss_notification", { id }).catch(() => undefined);
+  };
+
+  const clearNotifs = () => {
+    for (const n of notifs)
+      void invoke("dismiss_notification", { id: n.id }).catch(() => undefined);
+    setNotifs([]);
+  };
+
+  // Banner cuma untuk pil kolaps; panel terbuka menutupnya.
+  useEffect(() => {
+    if (expanded) setNotifAlert(null);
+  }, [expanded]);
+
+  // Tab Messages dibuka: semua notifikasi dianggap sudah dilihat.
+  useEffect(() => {
+    if (!expanded || page !== 5) return;
+    setNotifs((list) =>
+      list.some((n) => !n.read)
+        ? list.map((n) => ({ ...n, read: true }))
+        : list,
+    );
+  }, [expanded, page]);
 
   // Home dan Inbox juga menulis daftar ini; tanpa event storage Notch
   // menimpa tambahan mereka dengan salinan lamanya.
@@ -936,11 +1147,43 @@ function NotchApp() {
     focus.phase === "focus" ? t("session {0}", focus.rounds + 1) : t("break"),
     media ? media.artist || "media" : t("no media"),
     longDate(),
+    unreadNotifs > 0 ? t("{0} unread", unreadNotifs) : t("no new messages"),
     t("local workspace"),
     t("{0} active", reminders.length),
     system?.charging ? t("charging") : t("device status"),
   ][page];
   const HeadIcon = TAB_ICONS[page] ?? Sun;
+
+  const notifRow = (item: NotifItem) => (
+    <div className="np-row nmsg" key={item.id}>
+      <button
+        type="button"
+        className="grow nmsg-main"
+        title={t("Open {0}", item.app_name)}
+        onClick={() => openNotif(item)}
+      >
+        <span className="napp">
+          <AppIcon app={item.app} />
+        </span>
+        <span className="nmsg-txt trunc">
+          <b className="trunc">
+            {item.title}
+            {!item.read ? <i className="ndot" /> : null}
+          </b>
+          <small className="trunc">{item.body || item.app_name}</small>
+        </span>
+        <small className="nmsg-t">{agoText(item.at)}</small>
+      </button>
+      <button
+        type="button"
+        className="np-ic"
+        aria-label={t("Dismiss {0}", item.app_name)}
+        onClick={() => dismissNotif(item.id)}
+      >
+        <X />
+      </button>
+    </div>
+  );
 
   const taskRow = (task: Task, late: boolean) => (
     <div className={cn("np-row", late && "r")} key={task.id}>
@@ -1337,7 +1580,7 @@ function NotchApp() {
                       className="np-row np-hit"
                       onClick={() =>
                         item.kind === "reminder"
-                          ? setPage(6)
+                          ? setPage(7)
                           : void openInApp(
                               item.kind === "task"
                                 ? "/tasks"
@@ -1739,6 +1982,89 @@ function NotchApp() {
             ) : null}
 
             {page === 5 ? (
+              notifAccess === "denied" ? (
+                <>
+                  <p className="sm2 np-empty">
+                    {t(
+                      "Vestra needs permission to read Windows notifications.",
+                    )}
+                    <br />
+                    {t(
+                      "Allow it in Windows settings, then messages appear here.",
+                    )}
+                  </p>
+                  <div
+                    className="row np-foot"
+                    style={{ justifyContent: "center" }}
+                  >
+                    <button
+                      type="button"
+                      className="bt p"
+                      onClick={() =>
+                        void invoke("open_notification_settings").catch(
+                          () => undefined,
+                        )
+                      }
+                    >
+                      {t("Open Windows settings")}
+                    </button>
+                  </div>
+                </>
+              ) : notifAccess === "unsupported" ? (
+                <p className="sm2 np-empty">
+                  {t("Windows notifications are not available on this device.")}
+                </p>
+              ) : notifs.length === 0 ? (
+                <p className="sm2 np-empty">
+                  {t("No notifications yet.")}
+                  <br />
+                  {t("New messages from your apps appear here.")}
+                </p>
+              ) : (
+                <>
+                  {notifApps.length > 1 ? (
+                    <div className="row" style={{ gap: 6 }}>
+                      {notifChips.map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={notifFilter === id}
+                          className={cn(
+                            "chip sq",
+                            notifFilter === id && "pick",
+                          )}
+                          onClick={() => setNotifFilter(id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <div className="col np-scroll" style={{ gap: 6 }}>
+                    {freshNotifs.length > 0 ? (
+                      <div className="np-k">{t("New")}</div>
+                    ) : null}
+                    {freshNotifs.map(notifRow)}
+                    {readNotifs.length > 0 ? (
+                      <div className="np-k">{t("Earlier")}</div>
+                    ) : null}
+                    {readNotifs.map(notifRow)}
+                  </div>
+                  <div className="row sm2 np-foot">
+                    <span>
+                      {unreadNotifs > 0
+                        ? t("{0} unread", unreadNotifs)
+                        : t("All read")}
+                    </span>
+                    <button type="button" className="sp" onClick={clearNotifs}>
+                      {t("Clear all")}
+                    </button>
+                  </div>
+                </>
+              )
+            ) : null}
+
+            {page === 6 ? (
               <>
                 <label className="np-in">
                   <Search />
@@ -1849,7 +2175,7 @@ function NotchApp() {
               </>
             ) : null}
 
-            {page === 6 ? (
+            {page === 7 ? (
               <>
                 <label className="np-in">
                   <Plus />
@@ -2009,7 +2335,7 @@ function NotchApp() {
               </>
             ) : null}
 
-            {page === 7 ? (
+            {page === 8 ? (
               <>
                 <div className="np-grid">
                   <div className="np-row np-stat">
@@ -2125,10 +2451,48 @@ function NotchApp() {
                   {index === 0 && page !== 0 && buckets.overdue.length > 0 ? (
                     <em />
                   ) : null}
+                  {index === 5 && page !== 5 && unreadNotifs > 0 ? (
+                    <em className="cnt">
+                      {unreadNotifs > 9 ? "9+" : unreadNotifs}
+                    </em>
+                  ) : null}
                 </button>
               );
             })}
           </div>
+        </div>
+      ) : bannerOn && notifAlert ? (
+        <div
+          className="pill notch-pill nban"
+          hidden={tucked || dodged}
+          role="status"
+        >
+          <button
+            type="button"
+            className="nban-main"
+            title={t("Open {0}", notifAlert.app_name)}
+            onClick={() => openNotif(notifAlert)}
+          >
+            <span className="napp">
+              <AppIcon app={notifAlert.app} />
+            </span>
+            <span className="nban-txt">
+              <b className="trunc">
+                {notifAlert.title} <small>· {notifAlert.app_name}</small>
+              </b>
+              <small className="trunc">
+                {notifAlert.body || notifAlert.app_name}
+              </small>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="nban-x"
+            aria-label={t("Dismiss")}
+            onClick={() => dismissNotif(notifAlert.id)}
+          >
+            <X />
+          </button>
         </div>
       ) : (
         <button
@@ -2171,6 +2535,18 @@ function NotchApp() {
               <span className="sp np-mini">
                 <i style={{ width: `${focusPct}%` }} />
               </span>
+            </>
+          ) : pill.kind === "notif" ? (
+            <>
+              <span className="napp sm">
+                <AppIcon app={latestUnread?.app ?? ""} />
+              </span>
+              <span>{pill.text}</span>
+              <small className="trunc">
+                {latestUnread
+                  ? (APP_NAMES[latestUnread.app] ?? latestUnread.app_name)
+                  : ""}
+              </small>
             </>
           ) : dueReminder ? (
             <>

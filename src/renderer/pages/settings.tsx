@@ -765,6 +765,18 @@ export function SettingsPage() {
                 />
               </SetRow>
               <SetRow
+                title={t("Notifications in the pill")}
+                note={t(
+                  "Unread count from WhatsApp, Outlook, Discord, Telegram",
+                )}
+              >
+                <Switch
+                  on={notch.pillNotifs}
+                  label={t("Show unread notification count in the pill")}
+                  onChange={(value) => updateNotch({ pillNotifs: value })}
+                />
+              </SetRow>
+              <SetRow
                 title={t("Today's agenda in the pill")}
                 note={t("Number of tasks due today")}
               >
