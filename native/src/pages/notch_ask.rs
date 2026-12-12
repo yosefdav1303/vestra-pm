@@ -1030,7 +1030,6 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
     let source_card = col()
         .w_full()
         .h(104.0)
-        .clip_rounded(12.0)
         .px(10.0)
         .py(8.0)
         .gap(6.0)
@@ -1047,7 +1046,6 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
                 .child(
                     TextArea::new(&s.island.tr_input)
                         .placeholder(t("Type or paste text, Enter translates"))
@@ -1058,43 +1056,35 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
                         .on_submit(translate_submit)
                         .build(k)
                         .key("notch-tr-input"),
-                )
-                .key("notch-tr-source-scroll"),
+                ),
         )
         .key("notch-tr-source-card");
 
-    let mut output_body = col().w_full().gap(6.0);
+    let mut output_body = col().w_full().gap(6.0).px(10.0).py(10.0);
+    output_body = output_body.child(
+        text(t("Translation"))
+            .font(face(8.5, 700.0))
+            .color(ink(0.38)),
+    );
     for line in output_lines(s) {
         output_body = output_body.child(line);
     }
-    let output_card = col()
+    let output_card = el()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .clip_rounded(12.0)
-        .px(10.0)
-        .py(8.0)
-        .gap(6.0)
         .radius(12.0)
         .fill(accent.alpha(0.075))
         .border(1.0, accent.alpha(0.18))
-        .child(
-            text(t("Translation"))
-                .font(face(8.5, 700.0))
-                .color(ink(0.38)),
-        )
-        .child(
-            el()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
-                .child(output_body)
-                .key("notch-tr-scroll"),
-        )
-        .key("notch-tr-output-card");
-
-    page = page.child(source_card).child(output_card);
+        .child(output_body);
+    page = page.child(source_card);
+    page = page.child(
+        el()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(output_card)
+            .key("notch-tr-scroll"),
+    );
     page = page.child(
         row()
             .w_full()
