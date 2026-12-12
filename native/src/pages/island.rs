@@ -542,7 +542,8 @@ pub fn toggle_panel(s: &mut App, tx: &mut Tx) {
 
 /// Resizes the window when the size setting changed, and shows the shape of the current mode.
 pub fn fit(s: &mut App, tx: &mut Tx) {
-    // Hidden means a zero-size window; sizing it back is unhide's job, through tick.
+    // Hidden windows must not resize while invisible. Unhide forces one fit so Linux's
+    // zero-size fallback and any settings changed while hidden settle before the next frame.
     if s.island.shell.minimized {
         return;
     }
@@ -579,20 +580,21 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         s.island.shell.prefs_version = version;
         s.island.shell.prefs = Prefs::read(|key| s.store.setting(key));
     }
-    // The top bar's Notch button hides the pill by shrinking every Notch window to
-    // nothing; each window sizes itself back once the setting flips again.
+    // The top bar's Notch button hides every Notch window. Windows/macOS use native
+    // concealment so no frame pixels remain; Linux keeps the zero-size fallback alongside
+    // Rune's regular hide.
     let hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
     if hidden != s.island.shell.minimized {
         s.island.shell.minimized = hidden;
         if hidden {
-            // Borderless, non-resizable windows cannot minimize — rune rejects the ask.
-            // Shrinking to nothing still leaves a few pixels of frame on Windows, so the
-            // window is hidden outright there; the shrink stays as the fallback elsewhere.
-            crate::corners::set_notch_visible(&s.island.key, false);
-            tx.resize_window_instant((0.0, 0.0));
+            let concealed = crate::corners::hide_notch(&s.island.key);
+            if !concealed && cfg!(target_os = "linux") {
+                tx.resize_window_instant((0.0, 0.0));
+            }
         } else {
-            crate::corners::set_notch_visible(&s.island.key, true);
-            // Forgetting the size makes the next fit resize the window back into shape.
+            crate::corners::show_notch(&s.island.key);
+            // Forgetting the size makes the next fit resize the window back into shape after
+            // Linux's zero-size fallback; elsewhere it only reasserts the current frame.
             s.island.shell.size = (0.0, 0.0);
             tx.wake_after(Duration::ZERO);
         }
