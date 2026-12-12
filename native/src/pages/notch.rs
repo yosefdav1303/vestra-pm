@@ -62,10 +62,25 @@ pub struct Island {
     pub captured: Vec<(usize, String)>,
     /// The Ask tab's question box, latest answer, and the provider call in flight.
     pub ask_input: rune::TextEdit,
+    pub ask_turns: Vec<(String, String)>,
+    pub ask_pending: Option<String>,
     pub ask_answer: String,
     pub ask_error: Option<String>,
     pub ask_busy: bool,
     pub ask_inbox: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// false shows the Ask chat inside the Ask tab; true shows the free translator.
+    pub ask_translate: bool,
+    /// The translator's source box, language choices, latest translation, and call in flight.
+    pub tr_input: rune::TextEdit,
+    /// 0 is automatic; otherwise one more than the language's index in `LANGS`.
+    pub tr_source: usize,
+    /// Index into the target language list in `notch_ask`.
+    pub tr_target: usize,
+    pub tr_output: String,
+    pub tr_meta: String,
+    pub tr_error: Option<String>,
+    pub tr_busy: bool,
+    pub tr_inbox: Option<std::sync::mpsc::Receiver<Result<(String, String), String>>>,
     /// The Translate tab's source box, latest translation, and the provider call in flight.
     /// The hotkey chord serial this window last answered, and an Ask opening left
     /// waiting for the window to finish unhiding.
@@ -88,10 +103,21 @@ impl Default for Island {
             day: None,
             captured: Vec::new(),
             ask_input: rune::TextEdit::default(),
+            ask_turns: Vec::new(),
+            ask_pending: None,
             ask_answer: String::new(),
             ask_error: None,
             ask_busy: false,
             ask_inbox: None,
+            ask_translate: false,
+            tr_input: rune::TextEdit::default(),
+            tr_source: 0,
+            tr_target: 1,
+            tr_output: String::new(),
+            tr_meta: String::new(),
+            tr_error: None,
+            tr_busy: false,
+            tr_inbox: None,
             summon_seen: 0,
             summon_open: false,
         }
@@ -1388,7 +1414,7 @@ fn panel(s: &App, k: &Kit) -> El {
             None => t("no media").to_owned(),
         },
         4 => format!("{} {}", crate::notif::items().len(), t("notifications")),
-        _ => t("quick answers").to_owned(),
+        _ => t("answers, follow-ups, workspace facts").to_owned(),
     };
     let panel_fill = ui::rgb(PANEL);
     let head = row()
@@ -1424,7 +1450,7 @@ fn panel(s: &App, k: &Kit) -> El {
         2 => focus_tab(s),
         3 => notch_desk::media_tab(s, accent),
         4 => notch_msg::messages_tab(s, k, accent),
-        _ => notch_ask::ask_tab(s, k, accent),
+        _ => notch_ask::ask_home(s, k, accent),
     };
     let mut rail = row()
         .w_full()

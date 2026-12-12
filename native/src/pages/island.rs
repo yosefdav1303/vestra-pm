@@ -648,7 +648,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     }
     // Answers arrive on background threads; keep the frames coming while one is out.
-    if s.island.ask_busy {
+    if s.island.ask_busy || s.island.tr_busy {
         tx.wake_after(Duration::from_millis(150));
     }
     let live = Pill::pick(&s.island.shell.prefs, told(s));
