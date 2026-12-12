@@ -61,7 +61,6 @@ mod notch;
 pub(crate) mod notch_ask;
 pub(crate) mod notch_msg;
 mod notch_desk;
-mod notch_speed;
 mod notes;
 mod notes_code;
 mod notes_images;

@@ -1,6 +1,6 @@
-//! The Notch's Ask and Translate tabs: quick answers and translations without opening Vestra.
+//! The Notch's Ask tab: quick answers without opening Vestra.
 //! Ask tries a local math evaluation first — no tokens, no network — and falls back to the
-//! provider the Assistant uses. Translate renders the other direction of Indonesian/English.
+//! provider the Assistant uses, which also covers translations when asked.
 
 use std::sync::mpsc::TryRecvError;
 
@@ -13,8 +13,6 @@ use crate::i18n::t;
 use crate::ui;
 
 const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown.";
-const TRANSLATE_PROMPT: &str = "You are a translator inside a productivity notch. If the text is Indonesian, translate it to English; otherwise translate it to Indonesian. Output only the translation — no notes, no quotes, no alternatives.";
-const TR_LIMIT: usize = 800;
 
 /// The whole question as a number, when it is pure arithmetic: `25*4`, `(3+2)^2 / 5`.
 /// Anything with letters falls through to the provider.
@@ -219,37 +217,6 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
     s.island.ask_busy = true;
 }
 
-pub fn translate_submit(s: &mut App, _tx: &mut rune::Tx) {
-    let source: String = s.island.tr_input.text.trim().chars().take(TR_LIMIT).collect();
-    if source.is_empty() || s.island.tr_busy {
-        return;
-    }
-    s.island.tr_output = String::new();
-    s.island.tr_error = None;
-    let route = match route_for(s) {
-        Ok(route) => route,
-        Err(error) => {
-            s.island.tr_error = Some(error);
-            return;
-        }
-    };
-    let (reply, inbox) = std::sync::mpsc::channel();
-    let work = move || {
-        let result = super::ai::send(&route, TRANSLATE_PROMPT, &source, &[]).map(|(answer, _)| answer);
-        reply.send(result).ok();
-        super::focus::wake_windows();
-    };
-    if let Err(error) = std::thread::Builder::new()
-        .name("notch-translate".into())
-        .spawn(work)
-    {
-        s.island.tr_error = Some(error.to_string());
-        return;
-    }
-    s.island.tr_inbox = Some(inbox);
-    s.island.tr_busy = true;
-}
-
 /// Drains pending answers; the island's tick calls it every frame.
 pub fn poll(s: &mut App) -> bool {
     let mut changed = false;
@@ -269,25 +236,6 @@ pub fn poll(s: &mut App) -> bool {
         match result {
             Ok(answer) => s.island.ask_answer = answer,
             Err(error) => s.island.ask_error = Some(error),
-        }
-        changed = true;
-    }
-    let mut tr_result = None;
-    if let Some(inbox) = &s.island.tr_inbox {
-        match inbox.try_recv() {
-            Ok(result) => tr_result = Some(result),
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => {
-                tr_result = Some(Err(t("The answer never arrived").to_owned()));
-            }
-        }
-    }
-    if let Some(result) = tr_result {
-        s.island.tr_inbox = None;
-        s.island.tr_busy = false;
-        match result {
-            Ok(answer) => s.island.tr_output = answer,
-            Err(error) => s.island.tr_error = Some(error),
         }
         changed = true;
     }
@@ -337,7 +285,7 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
         .border(1.0, ink(0.12))
         .child(
             TextInput::new(&s.island.ask_input)
-                .placeholder(t("Ask anything… 25*18 works offline"))
+                .placeholder(t("Ask or translate… math like 25*18 is instant"))
                 .plain()
                 .width(None)
                 .on_edit(|s: &mut App| &mut s.island.ask_input)
@@ -384,112 +332,6 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
         );
     }
     let _ = accent;
-    page
-}
-
-pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
-    let mut page = col().w_full().grow(1.0).gap(8.0);
-    let used = s.island.tr_input.text.chars().count();
-    let input = el()
-        .w_full()
-        .h(72.0)
-        .px(8.0)
-        .py(6.0)
-        .radius(10.0)
-        .fill(ink(0.04))
-        .border(1.0, ink(0.12))
-        .child(
-            TextInput::new(&s.island.tr_input)
-                .placeholder(t("Type or paste text, Enter translates"))
-                .plain()
-                .width(None)
-                // The box is 72 tall; without a matching height the editor only hears
-                // clicks on its first line and the rest of the box feels dead.
-                .height(60.0)
-                .on_edit(|s: &mut App| &mut s.island.tr_input)
-                .on_submit(translate_submit)
-                .build(k),
-        )
-        .key("notch-tr-input");
-    page = page.child(input);
-    page = page.child(
-        row()
-            .w_full()
-            .center_y()
-            .child(
-                text(t("Indonesian ↔ English, detected for you"))
-                    .font(face(9.5, 500.0))
-                    .color(ink(0.45)),
-            )
-            .child(el().grow(1.0))
-            .child(
-                text(format!("{used} / {TR_LIMIT}"))
-                    .font(face(9.5, 500.0))
-                    .color(ink(if used > TR_LIMIT { 0.9 } else { 0.45 })),
-            ),
-    );
-    let mut body = col().w_full().grow(1.0).min_h(0.0).gap(6.0).py(4.0);
-    if s.island.tr_busy {
-        body = body.child(
-            text(t("Translating…"))
-                .font(face(11.0, 500.0))
-                .color(ink(0.55)),
-        );
-    } else if let Some(error) = &s.island.tr_error {
-        body = body.child(
-            text(error.clone())
-                .font(face(11.0, 500.0))
-                .color(ui::rgb(super::notch::RED))
-                .wrap(),
-        );
-    } else if s.island.tr_output.is_empty() {
-        body = body.child(
-            text(t("The translation appears here."))
-                .font(face(10.5, 500.0))
-                .color(ink(0.45)),
-        );
-    } else {
-        for line in answer_lines(&s.island.tr_output, ui::rgb(INK)) {
-            body = body.child(line);
-        }
-    }
-    page = page.child(el().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(body).key("notch-tr-scroll"));
-    page = page.child(
-        row()
-            .w_full()
-            .center_y()
-            .child(
-                row()
-                    .h(28.0)
-                    .px(12.0)
-                    .center()
-                    .radius(8.0)
-                    .fill(accent.alpha(if s.island.tr_input.text.trim().is_empty() {
-                        0.25
-                    } else {
-                        0.9
-                    }))
-                    .child(
-                        text(t("Translate"))
-                            .font(face(11.0, 650.0))
-                            .color(ui::rgb("#000000")),
-                    )
-                    .role("button")
-                    .label(t("Translate"))
-                    .on_press_tx(translate_submit)
-                    .key("notch-tr-go"),
-            )
-            .child(el().grow(1.0))
-            .child(if s.island.tr_output.is_empty() {
-                el().size(1.0, 1.0)
-            } else {
-                copy_button(
-                    t("Copy translation").to_owned(),
-                    s.island.tr_output.clone(),
-                    "notch-tr-copy",
-                )
-            }),
-    );
     page
 }
 

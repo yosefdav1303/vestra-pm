@@ -4,7 +4,7 @@ use rune::{El, Icon, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
 use super::notch::{
-    AMBER, CITY, INK, OK, action, boxed, buckets, face, hint, ink, stat, tool,
+    AMBER, CITY, INK, OK, boxed, face, hint, ink, tool,
 };
 use crate::desk::{Lyrics, Sky, Weather, sky_name};
 use crate::i18n::t;
@@ -393,114 +393,6 @@ pub(super) fn media_tab(s: &App, accent: rune::Color) -> El {
     body
 }
 
-pub(super) fn system_tab(s: &App) -> El {
-    let found = buckets(&s.store.tasks);
-    let power = &s.island.desk.power;
-    let windows = cfg!(windows);
-    let none = || "—".to_owned();
-    let battery = match power.battery {
-        Some(percent) => stat(
-            if power.charging {
-                &ui::BATTERY_CHARGING
-            } else {
-                &ui::BATTERY
-            },
-            "Battery",
-            format!("{percent}%"),
-            t(if power.charging {
-                "charging"
-            } else {
-                "on battery"
-            })
-            .into(),
-        ),
-        None => stat(&ui::BATTERY, "Battery", none(), t("unavailable").into()),
-    };
-    let source = if windows {
-        stat(
-            &ui::POWER,
-            "Power",
-            if power.plugged {
-                "AC".to_owned()
-            } else {
-                t("Battery").to_owned()
-            },
-            t("active power source").into(),
-        )
-    } else {
-        stat(&ui::POWER, "Power", none(), t("unavailable").into())
-    };
-    let audio = match &power.audio {
-        Some(name) => stat(
-            &ui::AUDIO,
-            "Audio",
-            t("Active").into(),
-            if name.is_empty() {
-                t("active device").to_owned()
-            } else {
-                name.clone()
-            },
-        ),
-        None => stat(&ui::AUDIO, "Audio", t("None").into(), t("no output").into()),
-    };
-    // The stat cards scroll when the panel is short; the Quick actions and their buttons
-    // stay pinned under them so the rail never covers them.
-    let stats = col()
-        .w_full()
-        .gap(8.0)
-        .child(row().w_full().gap(8.0).child(battery).child(source))
-        .child(row().w_full().gap(8.0).child(audio).child(stat(
-            &ui::TASKS,
-            "Open tasks",
-            found.open.to_string(),
-            format!("{} {}", found.overdue.len(), t("overdue")),
-        )))
-        .child(row().w_full().gap(8.0).child(speed_card()));
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(8.0)
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
-                .child(stats),
-        )
-        .child(
-            row()
-                .w_full()
-                .h(20.0)
-                .px(7.0)
-                .center_y()
-                .radius(5.0)
-                .fill(ink(0.06))
-                .border_sides([1.0, 1.0, 2.0, 1.0], ink(0.14))
-                .child(
-                    text(t("Quick actions"))
-                        .font(face(9.0, 800.0))
-                        .color(ink(0.55)),
-                )
-                .child(el().grow(1.0))
-                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(OK)))
-                .child(el().w(4.0))
-                .child(hint(format!(
-                    "Local · {}",
-                    chrono::Local::now().format("%H:%M")
-                ))),
-        )
-        .child(
-            row()
-                .gap(6.0)
-                .child(action(&ui::WINDOW, "Open Vestra", None))
-                // NAV in settings.rs: App group is Appearance, Notch, Shortcuts — Notch is 1.
-                .child(action(&ui::SETTINGS, "Notch settings", Some(crate::NotchJump::Settings(1))))
-                .child(speed_button()),
-        )
-}
-
 /// The three bars a playing song shows in the pill.
 /// One equalizer bar's beat, as the React client's `eq` keyframes: down to 3 points and back.
 const fn eq_beats(tall: f32) -> [rune::Beat; 3] {
@@ -533,43 +425,3 @@ pub(super) fn bars() -> El {
     row().gap(2.0).h(11.0).child(bar(0)).child(bar(1)).child(bar(2))
 }
 
-/// The speed test stat card: the latest result, or progress while a run is out.
-fn speed_card() -> El {
-    let (value, note) = match super::notch_speed::read() {
-        super::notch_speed::Speed::Idle => ("—".to_owned(), t("tap Run speed test").to_owned()),
-        super::notch_speed::Speed::Running => {
-            ("…".to_owned(), t("measuring download").to_owned())
-        }
-        super::notch_speed::Speed::Done(mbps) => {
-            (format!("{mbps:.1} Mbps"), t("download throughput").to_owned())
-        }
-        super::notch_speed::Speed::Failed => {
-            (t("Failed").to_owned(), t("check the connection").to_owned())
-        }
-    };
-    stat(&ui::GAUGE, "Speed test", value, note)
-}
-
-/// Starts a download measurement; a running test is left alone.
-fn speed_button() -> El {
-    row()
-        .h(28.0)
-        .px(10.0)
-        .gap(7.0)
-        .center()
-        .radius(8.0)
-        .fill(ink(0.07))
-        .border(1.0, ink(0.1))
-        .child(icon(&ui::GAUGE, 14.0).color(ink(0.9)))
-        .child(
-            text(t("Run speed test"))
-                .font(face(11.5, 650.0))
-                .color(ink(1.0)),
-        )
-        .role("button")
-        .label(t("Run speed test"))
-        .focusable(true)
-        .press_on_return()
-        .on_press(|_: &mut App| super::notch_speed::start())
-        .key("notch-speed-test")
-}
