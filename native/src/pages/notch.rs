@@ -9,7 +9,6 @@ use vestra_core::Task;
 use super::focus::clock;
 use super::island::{self, Mode, Pill, Shell, Style};
 use super::notch_ask;
-use super::notch_msg;
 use super::notch_desk;
 use crate::App;
 use crate::i18n::t;
@@ -26,7 +25,7 @@ const TABS: [(&str, &Icon, &str); 6] = [
     ("Capture", &ui::PLUS, BLUE),
     ("Focus", &ui::TIMER, AMBER),
     ("Media", &ui::MUSIC, "#b58cf0"),
-    ("Messages", &ui::MESSAGE, "#25D366"),
+    ("Calendar", &ui::CALENDAR, OK),
     ("Ask", &ui::SPARKLES, "#b58cf0"),
 ];
 const PANEL: &str = "#0a0a0c";
@@ -917,6 +916,81 @@ fn reminder_rows(s: &App) -> Vec<El> {
     rows
 }
 
+/// The Calendar tab: the week strip plus every task due across the next 7 days,
+/// one tap filtering to a single day — the agenda home the rail had before.
+fn calendar_tab(s: &App, accent: Color) -> El {
+    let mut body = col()
+        .w_full()
+        .gap(8.0)
+        .child(week_strip(s, accent));
+    for line in agenda_rows_full(s) {
+        body = body.child(line);
+    }
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(8.0)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(body),
+        )
+        .child(foot(
+            format!("{} · {}", t("Next 7 days"), t("tap a day to filter")),
+            Some(("Open Calendar", crate::Page::Calendar)),
+        ))
+}
+
+/// Every task due in the selected day — or across the next 7 days, up to seven rows.
+fn agenda_rows_full(s: &App) -> Vec<El> {
+    let first = ui::today();
+    let on_day = |day: NaiveDate| {
+        s.store
+            .tasks
+            .iter()
+            .filter(move |task| is_open(task) && task.due_date.and_then(day_of) == Some(day))
+    };
+    let days: Vec<NaiveDate> = match s.island.day {
+        Some(day) => vec![day],
+        None => (0..7)
+            .map(|offset| first + Duration::days(offset))
+            .collect(),
+    };
+    let mut rows = Vec::new();
+    'outer: for day in days {
+        for task in on_day(day) {
+            if rows.len() == 7 {
+                break 'outer;
+            }
+            let id = task.id;
+            rows.push(
+                plate(false)
+                    .child(hint(day.format("%-d %b").to_string()).w(52.0))
+                    .child(title_of(&task.title))
+                    .child(check(id, &task.title))
+                    .child(
+                        tool(&ui::TIMER, format!("{}: {}", t("Start focus"), task.title))
+                            .on_press_tx(move |s: &mut App, tx| start_focus(s, Some(id), tx))
+                            .key(format!("notch-cal-play-{id}")),
+                    )
+                    .key(format!("notch-cal-{id}")),
+            );
+        }
+    }
+    if rows.is_empty() {
+        rows.push(crate::pages::notch::hint(t(if s.island.day.is_some() {
+            "Nothing due on this day."
+        } else {
+            "Nothing due in the next 7 days."
+        })));
+    }
+    rows
+}
+
 fn keycap(words: &str) -> El {
     el().h(16.0)
         .px(5.0)
@@ -1413,7 +1487,7 @@ fn panel(s: &App, k: &Kit) -> El {
             Some(media) => media.artist.clone(),
             None => t("no media").to_owned(),
         },
-        4 => format!("{} {}", crate::notif::items().len(), t("notifications")),
+        4 => Local::now().format("%A, %-d %B").to_string(),
         _ => t("answers, follow-ups, workspace facts").to_owned(),
     };
     let panel_fill = ui::rgb(PANEL);
@@ -1449,7 +1523,7 @@ fn panel(s: &App, k: &Kit) -> El {
         1 => capture_tab(s, k, accent),
         2 => focus_tab(s),
         3 => notch_desk::media_tab(s, accent),
-        4 => notch_msg::messages_tab(s, k, accent),
+        4 => calendar_tab(s, accent),
         _ => notch_ask::ask_home(s, k, accent),
     };
     let mut rail = row()

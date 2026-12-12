@@ -720,7 +720,7 @@ fn chat_turn(question: &str, answer: &str, accent: Color) -> El {
 }
 
 pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
-    let mut page = col().w_full().grow(1.0).gap(8.0);
+    let mut page = col().w_full().grow(1.0).min_h(0.0).gap(8.0);
     let input = el()
         .w_full()
         .h(42.0)
@@ -1000,7 +1000,7 @@ fn translate_meta(s: &App) -> String {
 }
 
 pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
-    let mut page = col().w_full().grow(1.0).gap(8.0);
+    let mut page = col().w_full().grow(1.0).min_h(0.0).gap(6.0);
     let used = s.island.tr_input.text.chars().count();
     page = page.child(
         row()
@@ -1028,94 +1028,63 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
     );
 
     let source_card = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .h(184.0)
+        .w_full()
+        .h(56.0)
         .px(10.0)
-        .py(10.0)
-        .gap(8.0)
+        .py(6.0)
         .radius(12.0)
         .fill(ink(0.04))
         .border(1.0, ink(0.08))
         .child(
-            text(t("Source"))
-                .font(face(8.5, 700.0))
-                .color(ink(0.38)),
-        )
-        .child(
-            TextArea::new(&s.island.tr_input)
-                .placeholder(t("Type or paste text, Enter translates"))
-                .plain()
-                .width(None)
-                .rows(7)
-                .on_edit(|s: &mut App| &mut s.island.tr_input)
-                .on_submit(translate_submit)
-                .build(k)
-                .key("notch-tr-input"),
-        )
-        .key("notch-tr-source-card");
-
-    let mut output_body = col().w_full().gap(6.0);
-    for line in output_lines(s) {
-        output_body = output_body.child(line);
-    }
-    let output_card = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .h(184.0)
-        .px(10.0)
-        .py(10.0)
-        .gap(8.0)
-        .radius(12.0)
-        .fill(accent.alpha(0.075))
-        .border(1.0, accent.alpha(0.18))
-        .child(
-            text(t("Translation"))
-                .font(face(8.5, 700.0))
-                .color(ink(0.38)),
-        )
-        .child(
-            el()
+            col()
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(output_body)
-                .key("notch-tr-scroll"),
+                .child(
+                    TextArea::new(&s.island.tr_input)
+                        .placeholder(t("Type or paste text, Enter translates"))
+                        .plain()
+                        .width(None)
+                        .rows(2)
+                        .on_edit(|s: &mut App| &mut s.island.tr_input)
+                        .on_submit(translate_submit)
+                        .build(k)
+                        .key("notch-tr-input"),
+                ),
         )
-        .key("notch-tr-output-card");
+        .key("notch-tr-source-card");
 
+    let mut output_body = col().w_full().gap(6.0).px(10.0).py(10.0);
+    for line in output_lines(s) {
+        output_body = output_body.child(line);
+    }
+    let output_card = el()
+        .w_full()
+        .radius(12.0)
+        .fill(accent.alpha(0.075))
+        .border(1.0, accent.alpha(0.18))
+        .child(output_body);
+    page = page.child(source_card);
     page = page.child(
-        row()
+        col()
             .w_full()
-            .h(184.0)
-            .gap(8.0)
-            .child(source_card)
-            .child(output_card),
+            .h(94.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(output_card)
+            .key("notch-tr-scroll"),
     );
-    page = page.child(
-        row()
-            .w_full()
-            .h(22.0)
-            .center_y()
-            .child(
-                text(translate_meta(s))
-                    .font(face(9.5, 500.0))
-                    .color(ink(0.45)),
-            )
-            .child(el().grow(1.0))
-            .child(
-                text(format!("{used} / {TR_LIMIT}"))
-                    .font(face(9.5, 500.0))
-                    .color(ink(if used > TR_LIMIT { 0.9 } else { 0.35 })),
-            ),
-    );
-    let mut footer = row().w_full().h(22.0).center_y().child(
-        text(t("Enter translates · Shift+Enter new line"))
-            .font(face(9.5, 500.0))
-            .color(ink(0.42)),
+    let mut footer = row().w_full().h(18.0).center_y().gap(6.0).child(
+        text(translate_meta(s))
+            .font(face(9.0, 500.0))
+            .color(ink(0.45)),
     );
     footer = footer.child(el().grow(1.0));
+    footer = footer.child(
+        text(format!("{used} / {TR_LIMIT}"))
+            .font(face(9.0, 500.0))
+            .color(ink(if used > TR_LIMIT { 0.9 } else { 0.35 })),
+    );
     if !s.island.tr_output.is_empty() {
         footer = footer.child(copy_button(
             t("Copy translation").to_owned(),
@@ -1166,13 +1135,11 @@ pub fn ask_home(s: &App, k: &Kit, accent: Color) -> El {
                 .child(segment("Ask", !s.island.ask_translate, false))
                 .child(segment("Translate", s.island.ask_translate, true)),
         )
-        .child(
-            el().w_full().grow(1.0).min_h(0.0).child(if s.island.ask_translate {
-                translate_tab(s, k, accent)
-            } else {
-                ask_tab(s, k, accent)
-            }),
-        )
+        .child(if s.island.ask_translate {
+            translate_tab(s, k, accent)
+        } else {
+            ask_tab(s, k, accent)
+        })
 }
 
 #[cfg(test)]
