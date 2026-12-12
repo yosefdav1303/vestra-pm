@@ -93,7 +93,7 @@ fn card(item: &crate::notif::Notif) -> El {
 }
 
 fn cta(label: &str, note: &str, button: &str) -> El {
-    col()
+    let mut page = col()
         .w_full()
         .grow(1.0)
         .center()
@@ -112,8 +112,12 @@ fn cta(label: &str, note: &str, button: &str) -> El {
                 .color(ink(0.5))
                 .wrap()
                 .align(rune::Align::Center),
-        )
-        .child(
+        );
+    // Opening Windows settings only makes sense where those settings exist.
+    if button.is_empty() {
+        return page;
+    }
+    page.child(
             row()
                 .h(28.0)
                 .px(12.0)
@@ -146,7 +150,7 @@ pub fn messages_tab(s: &App, _k: &Kit, _accent: Color) -> El {
         return cta(
             "Only Windows can mirror notifications",
             "This tab listens to Windows toasts; on this system there is nothing to hear.",
-            "Try Windows settings",
+            "",
         );
     }
     let items = crate::notif::items();
