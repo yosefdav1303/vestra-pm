@@ -12,6 +12,9 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri_plugin_global_shortcut::{
+    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+};
 use tauri::PhysicalPosition;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use vestra_core::*;
@@ -3209,6 +3212,26 @@ pub fn run() {
             });
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Ok(state) = toggle_notch_window(app.clone()).await {
+                            if state == "shown" {
+                                if let Some(notch) = app.get_webview_window("notch") {
+                                    let _ = notch.emit("vestra:notch-ask", ());
+                                }
+                            }
+                        }
+                    });
+                })
+                .build(),
+        )
+
         // Jendela utama yang tidak sedang dipakai melepas memorinya.
         .on_window_event(|window, event| {
             if window.label() == "notch" {
@@ -3231,6 +3254,13 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            // Hotkey global Ctrl+Alt+Space memanggil Notch dari app mana pun.
+            if let Err(error) = app.global_shortcut().register(Shortcut::new(
+                Some(Modifiers::CONTROL | Modifiers::ALT),
+                Code::Space,
+            )) {
+                eprintln!("global shortcut register failed: {error}");
+            }
             let open_item = MenuItem::with_id(app, "open", "Open Vestra", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Vestra", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open_item, &quit_item])?;

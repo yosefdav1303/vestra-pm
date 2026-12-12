@@ -753,6 +753,14 @@ function NotchApp() {
     finally { setTrBusy(false); }
   };
 
+  // Hotkey global langsung membuka tab Ask begitu Notch tampil.
+  useEffect(() => {
+    const unlisten = listen("vestra:notch-ask", () => setPage(8));
+    return () => {
+      void unlisten.then((off) => off());
+    };
+  }, []);
+
   const openInApp = async (route: string) => {
     // Jendela utama dibuat ulang kalau sudah ditutup atau belum pernah
     // dibuka (Vestra dijalankan Windows saat login).
