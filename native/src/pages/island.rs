@@ -108,7 +108,7 @@ impl Prefs {
                 .map_or(1.0, |size| size.clamp(ZOOM.0, ZOOM.1)),
             first_tab: setting("notch.default_tab")
                 .and_then(|tab| tab.parse().ok())
-                .filter(|tab| *tab < 10)
+                .filter(|tab| *tab < 6)
                 .unwrap_or(0),
             overdue: on("notch.pill_overdue"),
             focus: on("notch.pill_focus"),
@@ -616,7 +616,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     }
     if s.island.summon_open && !s.island.shell.minimized {
         s.island.summon_open = false;
-        s.island.tab = 8;
+        s.island.tab = 5;
         apply(s, Event::Entered(None), tx, "summon");
         tx.focus("notch-ask-input", false);
     }
@@ -648,7 +648,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     }
     // Answers arrive on background threads; keep the frames coming while one is out.
-    if s.island.ask_busy || s.island.tr_busy {
+    if s.island.ask_busy {
         tx.wake_after(Duration::from_millis(150));
     }
     let live = Pill::pick(&s.island.shell.prefs, told(s));

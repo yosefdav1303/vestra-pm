@@ -21,18 +21,13 @@ const PANEL_SIZE: (f32, f32) = (420.0, 390.0);
 /// How often the Notch rereads what the main window may have changed.
 pub const NOTCH_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 
-const TABS: [(&str, &Icon, &str); 11] = [
+const TABS: [(&str, &Icon, &str); 6] = [
     ("Today", &ui::SUN, AMBER),
     ("Capture", &ui::PLUS, BLUE),
     ("Focus", &ui::TIMER, AMBER),
     ("Media", &ui::MUSIC, "#b58cf0"),
-    ("Agenda", &ui::CALENDAR, OK),
-    ("Search", &ui::SEARCH, BLUE),
-    ("Reminders", &ui::BELL, "#f5857d"),
     ("Messages", &ui::MESSAGE, "#25D366"),
     ("Ask", &ui::SPARKLES, "#b58cf0"),
-    ("Translate", &ui::LANGUAGES, BLUE),
-    ("System", &ui::GAUGE, "#b8c0cc"),
 ];
 const PANEL: &str = "#0a0a0c";
 pub(super) const INK: &str = "#e6e9f5";
@@ -72,11 +67,6 @@ pub struct Island {
     pub ask_busy: bool,
     pub ask_inbox: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// The Translate tab's source box, latest translation, and the provider call in flight.
-    pub tr_input: rune::TextEdit,
-    pub tr_output: String,
-    pub tr_error: Option<String>,
-    pub tr_busy: bool,
-    pub tr_inbox: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// The hotkey chord serial this window last answered, and an Ask opening left
     /// waiting for the window to finish unhiding.
     pub summon_seen: u64,
@@ -102,11 +92,6 @@ impl Default for Island {
             ask_error: None,
             ask_busy: false,
             ask_inbox: None,
-            tr_input: rune::TextEdit::default(),
-            tr_output: String::new(),
-            tr_error: None,
-            tr_busy: false,
-            tr_inbox: None,
             summon_seen: 0,
             summon_open: false,
         }
@@ -201,11 +186,7 @@ fn capture(s: &mut App, tx: &mut Tx) {
     if title.is_empty() {
         return;
     }
-    let kind = if s.island.tab == 6 {
-        2
-    } else {
-        s.island.kind.min(2)
-    };
+    let kind = s.island.kind.min(2);
     save_capture(s);
     if s.new_task.text.is_empty() {
         let first = title.lines().next().unwrap_or_default().to_owned();
@@ -219,7 +200,7 @@ fn capture(s: &mut App, tx: &mut Tx) {
 
 fn save_capture(s: &mut App) {
     let title = s.new_task.text.trim().to_owned();
-    if s.island.kind == 2 || s.island.tab == 6 {
+    if s.island.kind == 2 {
         return add_reminder(s, None);
     }
     if s.island.kind == 1 {
@@ -549,17 +530,6 @@ pub(super) fn hint(words: impl Into<String>) -> El {
     text(words.into()).font(face(10.5, 450.0)).color(ink(0.58))
 }
 
-fn empty(first: &'static str, second: &'static str) -> El {
-    col()
-        .w_full()
-        .grow(1.0)
-        .center()
-        .gap(1.0)
-        .child(hint(t(first)))
-        .child(hint(t(second)))
-}
-
-/// The line under a tab: a note on the left and, where the desktop app has one, a link on the right.
 fn foot(left: String, right: Option<(&'static str, crate::Page)>) -> El {
     let mut line = row()
         .w_full()
@@ -687,7 +657,7 @@ fn task_row(task: &Task, late: bool) -> El {
     .key(format!("notch-task-{id}"))
 }
 
-fn today_tab(s: &App, k: &Kit) -> El {
+fn today_tab(s: &App, k: &Kit, accent: Color) -> El {
     let found = buckets(&s.store.tasks);
     let weather = notch_desk::weather(s, k);
     let mut body = col()
@@ -710,25 +680,29 @@ fn today_tab(s: &App, k: &Kit) -> El {
                     (found.done_today > 0).then_some(OK),
                 )),
         );
-    if found.overdue.is_empty() && found.today.is_empty() {
-        body = body.child(empty(
-            "Nothing overdue and nothing due today.",
-            "Tasks with a due date show up here.",
-        ));
-    } else {
-        if !found.overdue.is_empty() {
-            body = body.child(kicker(t("Overdue")));
-        }
+    if !found.overdue.is_empty() {
+        body = body.child(kicker(t("Overdue")));
         for task in found.overdue.iter().take(2) {
             body = body.child(task_row(task, true));
         }
-        if !found.today.is_empty() {
-            body = body.child(kicker(t("Today")));
-        }
+    }
+    if !found.today.is_empty() {
+        body = body.child(kicker(t("Today")));
         let room = if found.overdue.is_empty() { 4 } else { 1 };
         for task in found.today.iter().take(room) {
             body = body.child(task_row(task, false));
         }
+    }
+    // Agenda and Reminders live inside Today now — one home for everything time-based.
+    body = body.child(kicker(t("Next 7 days")));
+    body = body.child(week_strip(s, accent));
+    for line in agenda_rows(s) {
+        body = body.child(line);
+    }
+    let count = reminders(s).len();
+    body = body.child(kicker(format!("{} · {}", t("Reminders"), count)));
+    for line in reminder_rows(s) {
+        body = body.child(line);
     }
     let open = if found.open == 1 {
         t("open task")
@@ -752,6 +726,159 @@ fn today_tab(s: &App, k: &Kit) -> El {
             format!("{} {open}", found.open),
             Some(("Open Today", crate::Page::Today)),
         ))
+}
+
+/// The 7-day strip with per-day due badges; tapping a day filters the agenda rows below.
+fn week_strip(s: &App, accent: Color) -> El {
+    let first = ui::today();
+    let on_day = |day: NaiveDate| {
+        s.store
+            .tasks
+            .iter()
+            .filter(move |task| is_open(task) && task.due_date.and_then(day_of) == Some(day))
+    };
+    let mut week = row().w_full().gap(5.0);
+    for offset in 0..7 {
+        let day = first + Duration::days(offset);
+        let count = on_day(day).count();
+        let on = s.island.day == Some(day);
+        let badge = el()
+            .min_w(14.0)
+            .h(14.0)
+            .center()
+            .radius(7.0)
+            .fill(if count > 0 {
+                accent.alpha(0.3)
+            } else {
+                ink(0.0)
+            })
+            .child(
+                text(if count > 0 {
+                    count.to_string()
+                } else {
+                    String::new()
+                })
+                .font(face(9.0, 700.0))
+                .color(ink(1.0)),
+            );
+        week = week.child(
+            col()
+                .grow(1.0)
+                .w(0.0)
+                .gap(1.0)
+                .pt(5.0)
+                .pb(4.0)
+                .center()
+                .radius(10.0)
+                .fill(if on { accent.alpha(0.18) } else { ink(0.04) })
+                .border(
+                    1.0,
+                    if on {
+                        accent.alpha(0.6)
+                    } else {
+                        ink(if offset == 0 { 0.22 } else { 0.06 })
+                    },
+                )
+                .child(
+                    text(day.format("%a").to_string().to_uppercase())
+                        .font(face(9.0, 500.0).tracking(0.36))
+                        .color(ink(0.55)),
+                )
+                .child(
+                    text(day.day().to_string())
+                        .font(face(14.0, 700.0))
+                        .color(ink(1.0)),
+                )
+                .child(badge)
+                .role("button")
+                .label(day.format("%A %d").to_string())
+                .on_press(move |s: &mut App| {
+                    s.island.day = (s.island.day != Some(day)).then_some(day);
+                })
+                .key(format!("notch-day-{offset}")),
+        );
+    }
+    week
+}
+
+/// Up to three tasks due in the selected day — or across the next 7 days.
+fn agenda_rows(s: &App) -> Vec<El> {
+    let first = ui::today();
+    let on_day = |day: NaiveDate| {
+        s.store
+            .tasks
+            .iter()
+            .filter(move |task| is_open(task) && task.due_date.and_then(day_of) == Some(day))
+    };
+    let days: Vec<NaiveDate> = match s.island.day {
+        Some(day) => vec![day],
+        None => (0..7)
+            .map(|offset| first + Duration::days(offset))
+            .collect(),
+    };
+    let mut rows = Vec::new();
+    'outer: for day in days {
+        for task in on_day(day) {
+            if rows.len() == 3 {
+                break 'outer;
+            }
+            let id = task.id;
+            rows.push(
+                plate(false)
+                    .child(hint(day.format("%-d %b").to_string()).w(52.0))
+                    .child(title_of(&task.title))
+                    .child(check(id, &task.title))
+                    .child(
+                        tool(&ui::TIMER, format!("{}: {}", t("Start focus"), task.title))
+                            .on_press_tx(move |s: &mut App, tx| start_focus(s, Some(id), tx))
+                            .key(format!("notch-agenda-play-{id}")),
+                    )
+                    .key(format!("notch-agenda-{id}")),
+            );
+        }
+    }
+    if rows.is_empty() {
+        rows.push(hint(t("Nothing due in the next 7 days.")));
+    }
+    rows
+}
+
+/// Up to three active reminders with their done buttons; capture makes new ones.
+fn reminder_rows(s: &App) -> Vec<El> {
+    let now = Local::now();
+    let items = reminders(s);
+    if items.is_empty() {
+        return vec![hint(t("No active reminders — capture one as a Reminder."))];
+    }
+    let mut rows = Vec::new();
+    for (id, words, at) in items.into_iter().take(3) {
+        let due = at.is_some_and(|at| at <= now.timestamp());
+        let when = at
+            .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+            .map_or(String::new(), |moment| {
+                moment
+                    .with_timezone(&Local)
+                    .format("%-d %b %H:%M")
+                    .to_string()
+            });
+        rows.push(
+            plate(due)
+                .child(icon(&ui::BELL, 14.0).color(ink(0.6)))
+                .child(title_of(&words))
+                .child(hint(when))
+                .child(
+                    tool(&ui::CHECK, format!("{}: {words}", t("Mark done")))
+                        .on_press(move |s: &mut App| {
+                            let mut items = reminders(s);
+                            items.retain(|item| item.0 != id);
+                            save_reminders(s, &items);
+                        })
+                        .key(format!("notch-reminder-done-{id}")),
+                )
+                .key(format!("notch-reminder-{id}")),
+        );
+    }
+    rows
 }
 
 fn keycap(words: &str) -> El {
@@ -837,9 +964,11 @@ fn capture_tab(s: &App, k: &Kit, accent: Color) -> El {
         .label(t("Save"))
         .on_press_tx(capture)
         .key("notch-save");
+    // Capture and Search share one tab: save on top, find underneath.
     col()
         .w_full()
         .grow(1.0)
+        .min_h(0.0)
         .gap(8.0)
         .child(kinds)
         .child(
@@ -892,8 +1021,32 @@ fn capture_tab(s: &App, k: &Kit, accent: Color) -> El {
                 })
                 .child(save),
         )
-        .children(just_captured(s))
-        .child(el().grow(1.0))
+        .child(
+            boxed(
+                &ui::SEARCH,
+                TextInput::new(&s.query)
+                    .placeholder(t("Search workspace…"))
+                    .on_edit(|s: &mut App| &mut s.query),
+                k,
+                34.0,
+            )
+            .key("notch-search"),
+        )
+        .child(search_filters(s))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(
+                    col()
+                        .w_full()
+                        .gap(8.0)
+                        .children(just_captured(s))
+                        .children(search_hits(s)),
+                ),
+        )
         .child(
             row()
                 .gap(6.0)
@@ -905,6 +1058,99 @@ fn capture_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .child(keycap("Esc"))
                 .child(hint(t("close"))),
         )
+}
+
+/// The All/Task/Pages/File filter chips for the search half of Capture.
+fn search_filters(s: &App) -> El {
+    const FILTERS: [&str; 4] = ["All", "Task", "Pages", "File"];
+    let mut filters = row().gap(6.0);
+    for (index, name) in FILTERS.into_iter().enumerate() {
+        filters = filters.child(
+            chip(t(name).to_owned(), s.island.filter == index)
+                .role("button")
+                .label(t(name))
+                .on_press(move |s: &mut App| s.island.filter = index)
+                .key(format!("notch-filter-{index}")),
+        );
+    }
+    filters
+}
+
+/// The workspace search results under the capture box — tasks, notes and files.
+fn search_hits(s: &App) -> Vec<El> {
+    let needle = s.query.text.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let has = |words: &str| words.to_lowercase().contains(&needle);
+    let filter = s.island.filter;
+    let tasks = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| matches!(filter, 0 | 1) && has(&task.title))
+        .map(|task| {
+            (
+                &ui::TASKS,
+                task.title.clone(),
+                t("Task").to_owned(),
+                crate::NotchJump::Task(task.id),
+            )
+        });
+    let notes = s
+        .store
+        .notes
+        .iter()
+        .filter(|note| matches!(filter, 0 | 2) && (has(&note.title) || has(&note.body)))
+        .map(|note| {
+            (
+                &ui::NOTES,
+                note.title.clone(),
+                note.folder.clone(),
+                crate::NotchJump::Note(note.id),
+            )
+        });
+    let files = s
+        .store
+        .files
+        .iter()
+        .filter(|file| matches!(filter, 0 | 3) && has(&file.name))
+        .map(|file| {
+            (
+                &ui::FILES,
+                file.name.clone(),
+                t("File").to_owned(),
+                crate::NotchJump::File(file.id),
+            )
+        });
+    let hits: Vec<_> = tasks.chain(notes).chain(files).take(4).collect();
+    if hits.is_empty() {
+        return vec![hint(t("Nothing found."))];
+    }
+    hits.into_iter()
+        .enumerate()
+        .map(|(index, (glyph, title, place, jump))| {
+            row()
+                .key(format!("notch-hit-{index}"))
+                .fill(ink(if index == 0 { 0.05 } else { 0.0 }))
+                .border(1.0, ink(if index == 0 { 0.14 } else { 0.0 }))
+                .w_full()
+                .min_h(36.0)
+                .gap(9.0)
+                .px(10.0)
+                .center_y()
+                .radius(10.0)
+                .hover_fill(ink(0.09))
+                .role("button")
+                .label(title.clone())
+                .focusable(true)
+                .press_on_return()
+                .child(icon(glyph, 14.0).color(ink(0.6)))
+                .child(title_of(&title))
+                .child(hint(place))
+                .on_press_tx(move |_: &mut App, tx| crate::open_in_main(jump, tx))
+        })
+        .collect()
 }
 
 /// The last two things Capture saved, each opening where it went.
@@ -940,7 +1186,7 @@ fn just_captured(s: &App) -> Vec<El> {
                 .on_press_tx(move |s: &mut App, tx| match kind {
                     0 => crate::open_in_main(crate::NotchJump::Page(crate::Page::Tasks), tx),
                     1 => crate::open_in_main(crate::NotchJump::Page(crate::Page::Notes), tx),
-                    _ => s.island.tab = 6,
+                    _ => s.island.tab = 0,
                 })
                 .key(format!("notch-captured-{index}")),
         );
@@ -1102,381 +1348,6 @@ fn focus_tab(s: &App) -> El {
     ))
 }
 
-fn agenda_tab(s: &App, accent: Color) -> El {
-    let first = ui::today();
-    let on_day = |day: NaiveDate| {
-        s.store
-            .tasks
-            .iter()
-            .filter(move |task| is_open(task) && task.due_date.and_then(day_of) == Some(day))
-    };
-    let mut week = row().w_full().gap(5.0);
-    for offset in 0..7 {
-        let day = first + Duration::days(offset);
-        let count = on_day(day).count();
-        let on = s.island.day == Some(day);
-        let badge = el()
-            .min_w(14.0)
-            .h(14.0)
-            .center()
-            .radius(7.0)
-            .fill(if count > 0 {
-                accent.alpha(0.3)
-            } else {
-                ink(0.0)
-            })
-            .child(
-                text(if count > 0 {
-                    count.to_string()
-                } else {
-                    String::new()
-                })
-                .font(face(9.0, 700.0))
-                .color(ink(1.0)),
-            );
-        week = week.child(
-            col()
-                .grow(1.0)
-                .w(0.0)
-                .gap(1.0)
-                .pt(5.0)
-                .pb(4.0)
-                .center()
-                .radius(10.0)
-                .fill(if on { accent.alpha(0.18) } else { ink(0.04) })
-                .border(
-                    1.0,
-                    if on {
-                        accent.alpha(0.6)
-                    } else {
-                        ink(if offset == 0 { 0.22 } else { 0.06 })
-                    },
-                )
-                .child(
-                    text(day.format("%a").to_string().to_uppercase())
-                        .font(face(9.0, 500.0).tracking(0.36))
-                        .color(ink(0.55)),
-                )
-                .child(
-                    text(day.day().to_string())
-                        .font(face(14.0, 700.0))
-                        .color(ink(1.0)),
-                )
-                .child(badge)
-                .role("button")
-                .label(day.format("%A %d").to_string())
-                .on_press(move |s: &mut App| {
-                    s.island.day = (s.island.day != Some(day)).then_some(day);
-                })
-                .key(format!("notch-day-{offset}")),
-        );
-    }
-    let mut body = col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(week);
-    let days: Vec<NaiveDate> = match s.island.day {
-        Some(day) => vec![day],
-        None => (0..7)
-            .map(|offset| first + Duration::days(offset))
-            .collect(),
-    };
-    let mut shown = 0;
-    for day in days {
-        for task in on_day(day) {
-            if shown == 5 {
-                break;
-            }
-            let id = task.id;
-            let mut line = plate(false)
-                .child(hint(day.format("%-d %b").to_string()).w(52.0))
-                .child(title_of(&task.title))
-                .child(check(id, &task.title))
-                .child(
-                    tool(&ui::TIMER, format!("{}: {}", t("Start focus"), task.title))
-                        .on_press_tx(move |s: &mut App, tx| start_focus(s, Some(id), tx))
-                        .key(format!("notch-agenda-play-{id}")),
-                );
-            if shown == 0 {
-                let blue = ui::rgb(BLUE);
-                line = line.fill(blue.alpha(0.12)).border(1.0, blue.alpha(0.4));
-            }
-            shown += 1;
-            body = body.child(line.key(format!("notch-agenda-{id}")));
-        }
-    }
-    if shown == 0 {
-        body = body.child(empty(
-            if s.island.day.is_some() {
-                "Nothing due on this day."
-            } else {
-                "Nothing due in the next 7 days."
-            },
-            "Add a task due date or reminder in Calendar.",
-        ));
-    } else {
-        body = body.child(el().grow(1.0));
-    }
-    body.child(foot(
-        format!("{} · {}", t("Next 7 days"), t("tap a day to filter")),
-        Some(("Open Calendar", crate::Page::Calendar)),
-    ))
-}
-
-fn search_tab(s: &App, k: &Kit) -> El {
-    const FILTERS: [&str; 4] = ["All", "Task", "Pages", "File"];
-    let needle = s.query.text.trim().to_lowercase();
-    let input = boxed(
-        &ui::SEARCH,
-        TextInput::new(&s.query)
-            .placeholder(t("Search workspace…"))
-            .on_edit(|s: &mut App| &mut s.query),
-        k,
-        34.0,
-    )
-    .key("notch-search");
-    let mut filters = row().gap(6.0);
-    for (index, name) in FILTERS.into_iter().enumerate() {
-        filters = filters.child(
-            chip(t(name).to_owned(), s.island.filter == index)
-                .role("button")
-                .label(t(name))
-                .on_press(move |s: &mut App| s.island.filter = index)
-                .key(format!("notch-filter-{index}")),
-        );
-    }
-    let mut body = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(8.0)
-        .child(input)
-        .child(filters);
-    let has = |words: &str| needle.is_empty() || words.to_lowercase().contains(&needle);
-    let filter = s.island.filter;
-    let tasks = s
-        .store
-        .tasks
-        .iter()
-        .filter(|task| !needle.is_empty() && matches!(filter, 0 | 1) && has(&task.title))
-        .map(|task| {
-            (
-                &ui::TASKS,
-                task.title.clone(),
-                t("Task").to_owned(),
-                crate::NotchJump::Task(task.id),
-            )
-        });
-    let notes = s
-        .store
-        .notes
-        .iter()
-        .filter(|note| matches!(filter, 0 | 2) && (has(&note.title) || has(&note.body)))
-        .map(|note| {
-            (
-                &ui::NOTES,
-                note.title.clone(),
-                note.folder.clone(),
-                crate::NotchJump::Note(note.id),
-            )
-        });
-    let files = s
-        .store
-        .files
-        .iter()
-        .filter(|file| !needle.is_empty() && matches!(filter, 0 | 3) && has(&file.name))
-        .map(|file| {
-            (
-                &ui::FILES,
-                file.name.clone(),
-                t("File").to_owned(),
-                crate::NotchJump::File(file.id),
-            )
-        });
-    let hits: Vec<_> = tasks.chain(notes).chain(files).take(4).collect();
-    if needle.is_empty() {
-        body = body
-            .child(hint(t(
-                "Find a note, task, file, or project and open it in Vestra.",
-            )))
-            .child(kicker(t("Recent pages")));
-    } else if hits.is_empty() {
-        return body.child(empty("Nothing found.", "Try another word."));
-    }
-    for (index, (glyph, title, place, jump)) in hits.into_iter().enumerate() {
-        body = body.child(
-            row()
-                .key(format!("notch-hit-{index}"))
-                .fill(ink(if index == 0 { 0.05 } else { 0.0 }))
-                .border(1.0, ink(if index == 0 { 0.14 } else { 0.0 }))
-                .w_full()
-                .min_h(36.0)
-                .gap(9.0)
-                .px(10.0)
-                .center_y()
-                .radius(10.0)
-                .hover_fill(ink(0.09))
-                .role("button")
-                .label(title.clone())
-                .focusable(true)
-                .press_on_return()
-                .child(icon(glyph, 14.0).color(ink(0.6)))
-                .child(title_of(&title))
-                .child(hint(place))
-                .on_press_tx(move |_: &mut App, tx| crate::open_in_main(jump, tx)),
-        );
-    }
-    body
-}
-
-fn reminders_tab(s: &App, k: &Kit) -> El {
-    let items = reminders(s);
-    let mut quick = row()
-        .gap(6.0)
-        .center_y()
-        .child(hint(t("Remind me")))
-        .child(
-            el().w(64.0)
-                .h(22.0)
-                .px(4.0)
-                .center_y()
-                .radius(7.0)
-                .fill(ink(0.04))
-                .border(1.0, ink(0.12))
-                .child(
-                    TextInput::new(&s.remind_time)
-                        .placeholder("14:30")
-                        .plain()
-                        .width(None)
-                        .on_edit(|s: &mut App| &mut s.remind_time)
-                        .on_submit(|s: &mut App, _| add_reminder(s, None))
-                        .build(k),
-                )
-                .key("notch-remind-clock"),
-        );
-    let now = Local::now();
-    let tomorrow = (now.date_naive() + Duration::days(1))
-        .and_hms_opt(9, 0, 0)
-        .and_then(|moment| moment.and_local_timezone(Local).single())
-        .map_or(0, |moment| moment.timestamp());
-    for (index, (name, at)) in [
-        ("in 10 min", now.timestamp() + 600),
-        ("in 1 hour", now.timestamp() + 3600),
-        ("tomorrow 09:00", tomorrow),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        quick = quick.child(
-            chip(t(name).to_owned(), false)
-                .opacity(if s.new_task.text.trim().is_empty() {
-                    0.45
-                } else {
-                    1.0
-                })
-                .role("button")
-                .label(t(name))
-                .on_press(move |s: &mut App| add_reminder(s, Some(at)))
-                .key(format!("notch-remind-{index}")),
-        );
-    }
-    let mut body = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(8.0)
-        .child(
-            boxed(
-                &ui::PLUS,
-                TextInput::new(&s.new_task)
-                    .placeholder(t("Remind me… (add 14:30 for a time)"))
-                    .on_edit(|s: &mut App| &mut s.new_task)
-                    .on_submit(|s: &mut App, _| add_reminder(s, None)),
-                k,
-                34.0,
-            )
-            .child(keycap("Enter"))
-            .key("notch-reminder"),
-        )
-        .child(quick)
-        .child(kicker(format!("{} · {}", t("Active"), items.len())));
-    if items.is_empty() {
-        return body.child(
-            col()
-                .w_full()
-                .center()
-                .gap(1.0)
-                .child(hint(t("Type what to remember, then pick a time above.")))
-                .child(hint(t("When it is due, the notch turns red and shows it."))),
-        );
-    }
-    for (id, words, at) in items.into_iter().take(4) {
-        let due = at.is_some_and(|at| at <= now.timestamp());
-        let when = at
-            .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-            .map_or(String::new(), |moment| {
-                moment
-                    .with_timezone(&Local)
-                    .format("%-d %b %H:%M")
-                    .to_string()
-            });
-        body = body.child(
-            plate(due)
-                .child(icon(&ui::BELL, 14.0).color(ink(0.6)))
-                .child(title_of(&words))
-                .child(hint(when))
-                .child(
-                    tool(&ui::CHECK, format!("{}: {words}", t("Mark done")))
-                        .on_press(move |s: &mut App| {
-                            let mut items = reminders(s);
-                            items.retain(|item| item.0 != id);
-                            save_reminders(s, &items);
-                        })
-                        .key(format!("notch-reminder-done-{id}")),
-                )
-                .key(format!("notch-reminder-{id}")),
-        );
-    }
-    body
-}
-
-pub(super) fn stat(glyph: &'static Icon, name: &'static str, value: String, note: String) -> El {
-    col()
-        .grow(1.0)
-        .w(0.0)
-        .min_h(62.0)
-        .gap(2.0)
-        .px(10.0)
-        .py(9.0)
-        .radius(10.0)
-        .child(
-            row()
-                .gap(5.0)
-                .center_y()
-                .child(icon(glyph, 12.0).color(ink(0.5)))
-                .child(hint(t(name))),
-        )
-        .child(text(value).font(ui::display(16.0, 800.0)).color(ink(1.0)))
-        .child(hint(note))
-}
-
-pub(super) fn action(glyph: &'static Icon, name: &'static str, jump: Option<crate::NotchJump>) -> El {
-    row()
-        .h(28.0)
-        .px(10.0)
-        .gap(7.0)
-        .center()
-        .radius(8.0)
-        .fill(ink(0.07))
-        .border(1.0, ink(0.1))
-        .child(icon(glyph, 14.0).color(ink(0.9)))
-        .child(text(t(name)).font(face(11.5, 650.0)).color(ink(1.0)))
-        .role("button")
-        .label(t(name))
-        .on_press_tx(move |_: &mut App, tx| match jump {
-            Some(jump) => crate::open_in_main(jump, tx),
-            None => crate::show_main(tx),
-        })
-        .key(name)
-}
-
 fn mix(over: Color, under: Color, share: f32) -> Color {
     Color {
         r: under.r + (over.r - under.r) * share,
@@ -1506,10 +1377,8 @@ fn panel(s: &App, k: &Kit) -> El {
             Some(media) => media.artist.clone(),
             None => t("no media").to_owned(),
         },
-        4 => Local::now().format("%A, %-d %B").to_string(),
-        5 => t("local workspace").to_owned(),
-        6 => format!("{} {}", reminders(s).len(), t("active")),
-        _ => t("device status").to_owned(),
+        4 => format!("{} {}", crate::notif::items().len(), t("notifications")),
+        _ => t("quick answers").to_owned(),
     };
     let panel_fill = ui::rgb(PANEL);
     let head = row()
@@ -1540,17 +1409,12 @@ fn panel(s: &App, k: &Kit) -> El {
                 .key("notch-close"),
         );
     let body = match tab {
-        0 => today_tab(s, k),
+        0 => today_tab(s, k, accent),
         1 => capture_tab(s, k, accent),
         2 => focus_tab(s),
         3 => notch_desk::media_tab(s, accent),
-        4 => agenda_tab(s, accent),
-        5 => search_tab(s, k),
-        6 => reminders_tab(s, k),
-        7 => notch_msg::messages_tab(s, k, accent),
-        8 => notch_ask::ask_tab(s, k, accent),
-        9 => notch_ask::translate_tab(s, k, accent),
-        _ => notch_desk::system_tab(s),
+        4 => notch_msg::messages_tab(s, k, accent),
+        _ => notch_ask::ask_tab(s, k, accent),
     };
     let mut rail = row()
         .w_full()
