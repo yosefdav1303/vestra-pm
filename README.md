@@ -1,42 +1,42 @@
 # Vestra Productivity
 
-Vestra adalah workspace produktivitas desktop local-first untuk notes, project tracking, files, assistant, dan pencarian web — sekarang dengan notch bergaya Dynamic Island di tengah atas layar.
+Vestra is a local-first desktop productivity workspace for notes, project tracking, files, an assistant, and web search — now with a Dynamic Island-style notch at the top center of the screen.
 
 ## Tech stack
 
-| Layer        | Teknologi                                         |
-| ------------ | ------------------------------------------------- |
-| Runtime      | Tauri 2                                           |
-| Backend      | Rust + `rusqlite` (SQLite bundled)                |
-| UI           | React 18 + TypeScript strict                      |
-| Build        | Vite 8 + Bun                                      |
-| Styling      | Tailwind CSS v4 + shadcn/ui (Radix)               |
-| State        | TanStack Query (data server) + Zustand (state UI) |
-| Routing      | React Router 6                                    |
-| Validasi IPC | zod di boundary, `snake_case` → `camelCase`       |
-| Test         | Vitest + jsdom                                    |
+| Layer           | Technology                                        |
+| --------------- | ------------------------------------------------- |
+| Runtime         | Tauri 2                                           |
+| Backend         | Rust + `rusqlite` (bundled SQLite)                |
+| UI              | React 18 + strict TypeScript                      |
+| Build           | Vite 8 + Bun                                      |
+| Styling         | Tailwind CSS v4 + shadcn/ui (Radix)               |
+| State           | TanStack Query (server data) + Zustand (UI state) |
+| Routing         | React Router 6                                    |
+| IPC validation  | zod at the boundary, `snake_case` → `camelCase`   |
+| Tests           | Vitest + jsdom                                    |
 
-Renderer lama (`legacy/`) masih tersimpan sebagai referensi dan masih bisa dijalankan, tetapi **bukan** default. Build produksi tidak menyentuhnya.
+The old renderer (`legacy/`) is still kept as a reference and can still be run, but it is **not** the default. Production builds do not touch it.
 
 ## Prerequisites (Windows)
 
 - Bun 1.3+
-- Rust stable melalui `rustup`
-- Visual Studio Build Tools dengan workload _Desktop development with C++_ dan Windows SDK
+- Stable Rust through `rustup`
+- Visual Studio Build Tools with the _Desktop development with C++_ workload and the Windows SDK
 - WebView2 Runtime
 
 ## Commands
 
 ```powershell
 bun install
-bun run dev          # app desktop + HMR
-bun run build        # installer NSIS + MSI
-bun run build:web    # renderer saja
+bun run dev          # desktop app + HMR
+bun run build        # NSIS + MSI installers
+bun run build:web    # renderer only
 bun run typecheck
 bun run test
 ```
 
-Cadangan legacy (tidak dipakai build produksi):
+Legacy fallback (not used by production builds):
 
 ```powershell
 bun run legacy:dev
@@ -45,59 +45,59 @@ bun run legacy:build
 
 ## Notch (Dynamic Island)
 
-Jendela kedua bernama `notch` dibuat di Rust saat `setup()`:
+A second window named `notch` is created in Rust during `setup()`:
 
-- 420×46 px, transparan, tanpa dekorasi, always-on-top, tidak muncul di taskbar
-- diposisikan tengah-atas monitor aktif
-- membesar ke 420×312 px saat kursor masuk, mengecil saat keluar
-- tombol `Notch` di topbar menyembunyikan/menampilkan
+- 420×46 px, transparent, undecorated, always-on-top, hidden from the taskbar
+- positioned at the top center of the active monitor
+- expands to 420×312 px when the pointer enters and shrinks when it leaves
+- the `Notch` button in the top bar hides/shows it
 
-Isi panel: now-playing + kontrol playback, dan pencarian workspace. Klik hasil pencarian akan memunculkan jendela utama di halaman terkait (lewat event `vestra:navigate`).
+Panel contents: now-playing information + playback controls, and workspace search. Clicking a search result raises the main window on the related page (through the `vestra:navigate` event).
 
 ## Spotify
 
-Integrasi memakai **Windows SMTC** (`GlobalSystemMediaTransportControlsSessionManager`), bukan Spotify Web API:
+The integration uses **Windows SMTC** (`GlobalSystemMediaTransportControlsSessionManager`), not the Spotify Web API:
 
-- tidak perlu login, OAuth, atau API key
-- membaca judul, artis, album, posisi, dan durasi
-- kontrol `play` / `pause` / `toggle` / `next` / `previous`
-- polling 3 detik karena SMTC tidak menyediakan event push sederhana
+- no login, OAuth, or API key required
+- reads the title, artist, album, position, and duration
+- controls `play` / `pause` / `toggle` / `next` / `previous`
+- polls every 3 seconds because SMTC does not provide a simple push event
 
-Semua pemutar yang mendukung SMTC (Spotify, browser, Groove) akan terbaca; aplikasi tidak mengklaim khusus Spotify.
+Any player that supports SMTC (Spotify, browsers, Groove) can be read; the app does not claim to be Spotify-specific.
 
-## Pencarian web & GitHub
+## Web & GitHub search
 
-Halaman **Discover** punya dua tab:
+The **Discover** page has two tabs:
 
-- **Web** — Brave Search (`search.brave.com`). Pemilihan ini sadar: `html.duckduckgo.com` dan `lite.duckduckgo.com` mengembalikan HTTP 000 di jaringan pengembangan, Mojeek menampilkan captcha, dan Ecosia 403.
-- **GitHub** — `https://api.github.com/search/repositories`, diurutkan bintang. Tanpa token, batasnya 10 permintaan/menit.
+- **Web** — Brave Search (`search.brave.com`). This is an intentional choice: `html.duckduckgo.com` and `lite.duckduckgo.com` returned HTTP 000 in the development network, Mojeek showed a captcha, and Ecosia returned 403.
+- **GitHub** — `https://api.github.com/search/repositories`, sorted by stars. Without a token, the limit is 10 requests/minute.
 
-Hasil dibuka di browser default lewat perintah `open_external`. Pencarian workspace tetap terpisah dan lokal.
+Results open in the default browser through the `open_external` command. Workspace search remains separate and local.
 
 ## Local data
 
-Backend Rust membuat SQLite bundled di app data Windows pada `workspace/.vestra/workspace.db` dan menyiapkan folder `Notes`, `Projects`, `Files`, serta `Exports`. SQLite tidak perlu di-install terpisah.
+The Rust backend creates bundled SQLite in the Windows app data directory at `workspace/.vestra/workspace.db` and prepares the `Notes`, `Projects`, `Files`, and `Exports` folders. SQLite does not need to be installed separately.
 
-Di halaman Settings: kartu `Workspace` menampilkan root, path database, versi skema, dan status provider. `Export backup SQLite` membuat snapshot konsisten lewat SQLite Backup API dan memeriksa `integrity_check`. `Export workspace copy` membuat folder workspace mandiri berisi snapshot, `manifest.json`, dan file managed beserta SHA-256. `Restore snapshot` memvalidasi snapshot lalu memulihkannya ke folder `Restored-<timestamp>` tanpa menimpa workspace aktif.
+On the Settings page: the `Workspace` card shows the root, database path, schema version, and provider status. `Export backup SQLite` creates a consistent snapshot through the SQLite Backup API and checks `integrity_check`. `Export workspace copy` creates a self-contained workspace folder containing the snapshot, `manifest.json`, and managed files with SHA-256 hashes. `Restore snapshot` validates a snapshot and restores it to a `Restored-<timestamp>` folder without overwriting the active workspace.
 
-## Struktur folder
+## Folder structure
 
 ```
-index.html            # entry Vite (main window)
-notch.html            # entry Vite (notch window)
+index.html            # Vite entry (main window)
+notch.html            # Vite entry (notch window)
 src/renderer/         # React: app, pages, components, hooks, lib/ipc, stores, styles
 src-tauri/src/        # lib.rs (commands + DB) + integrations.rs (SMTC, search)
 src-tauri/capabilities/default.json
-legacy/               # renderer lama, hanya untuk fallback
+legacy/               # old renderer, fallback only
 tests/unit/           # Vitest
 tools/                # run-tauri, prepare-web, cargo (VsDevCmd wrapper)
 ```
 
 ## Scope
 
-Sudah tersedia: bootstrap/migrasi SQLite, CRUD notes, task status + sprint assignment, board Scrum, Inbox triage dengan pemilih project/sprint, Archive + restore, import/preview/open file, export snapshot & workspace copy, restore terisolasi, assistant dengan grounding `search_workspace`, provider AI opsional (key hanya di memori), notch + media control, web search, dan GitHub search.
+Available now: SQLite bootstrap/migrations, notes CRUD, task status + sprint assignment, Scrum board, Inbox triage with project/sprint pickers, Archive + restore, file import/preview/open, snapshot export & workspace copy, isolated restore, assistant with `search_workspace` grounding, optional AI providers (keys only in memory), notch + media control, web search, and GitHub search.
 
-Belum tersedia: streaming provider, OS credential vault untuk API key, indexing isi file, native reader penuh, dan confirmation-first agent runtime.
+Not available yet: provider streaming, an OS credential vault for API keys, file-content indexing, a full native reader, and a confirmation-first agent runtime.
 
 ## Build output
 
