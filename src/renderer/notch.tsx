@@ -22,6 +22,7 @@ import {
   Gauge,
   Headphones,
   Image as ImageIcon,
+  Languages,
   ListTodo,
   Moon,
   Music4,
@@ -113,7 +114,7 @@ export const PILL_WIDTH: Record<string, number> = {
   lyric: 280,
 };
 
-const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge, Sparkles];
+const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge, Sparkles, Languages];
 
 const ASK_PROMPT =
   "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown.";
@@ -254,6 +255,9 @@ function NotchApp() {
   const [askText, setAskText] = useState("");
   const [askAnswer, setAskAnswer] = useState("");
   const [askBusy, setAskBusy] = useState(false);
+  const [trSrc, setTrSrc] = useState("");
+  const [trDst, setTrDst] = useState("");
+  const [trBusy, setTrBusy] = useState(false);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const now = useNowPlaying(true);
@@ -728,6 +732,25 @@ function NotchApp() {
       if (!acc && ans) setAskAnswer(ans);
     } catch { setAskAnswer(t("Could not get an answer. Try again.")); }
     finally { setAskBusy(false); }
+  };
+
+  const runTranslate = async () => {
+    const src = trSrc.trim();
+    if (!src || trBusy) return;
+    const choice = readAiChoice();
+    if (!choice) { setTrDst(t("Set a model in Assistant first.")); return; }
+    setTrBusy(true); setTrDst("");
+    try {
+      let acc = "";
+      const ans = await aiAsk(
+        choice,
+        "Translate the user text into Indonesian. Output only the translation, no notes, no quotes. Keep the tone of the source.",
+        src,
+        (c) => { if (c.kind === "text") { acc += c.text; setTrDst(acc); } },
+      );
+      if (!acc && ans) setTrDst(ans);
+    } catch { setTrDst(t("Could not get an answer. Try again.")); }
+    finally { setTrBusy(false); }
   };
 
   const openInApp = async (route: string) => {
@@ -2159,6 +2182,31 @@ function NotchApp() {
                   <button type="button" onClick={() => void openInApp("/assistant")}>
                     {t("Open in Assistant")}
                   </button>
+                </div>
+              </>
+            ) : null}
+            {page === 9 ? (
+              <>
+                <textarea
+                  className="np-in np-area"
+                  value={trSrc}
+                  aria-label={t("Translate")}
+                  placeholder={t("Type or paste text to translate into Indonesian")}
+                  onChange={(event) => { setTrSrc(event.target.value.slice(0, 800)); setTrDst(""); }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void runTranslate(); }
+                  }}
+                />
+                {trDst ? (
+                  <p className="np-row sm2" style={{ whiteSpace: "pre-wrap", display: "block" }}>{trDst}</p>
+                ) : trBusy ? (
+                  <p className="np-empty">{t("Translating…")}</p>
+                ) : null}
+                <div className="np-foot">
+                  <button type="button" disabled={!trDst} onClick={() => void navigator.clipboard.writeText(trDst)}>
+                    {t("Copy result")}
+                  </button>
+                  <span className="sm2" style={{ marginLeft: "auto" }}>{trSrc.length} / 800</span>
                 </div>
               </>
             ) : null}

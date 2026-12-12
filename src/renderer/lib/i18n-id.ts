@@ -1701,4 +1701,8 @@ export const ID: Record<string, string> = {
   "Set a model in Assistant first.": "Atur model di Assistant dulu.",
   "Could not get an answer. Try again.": "Gagal mendapat jawaban. Coba lagi.",
   "Open in Assistant": "Buka di Assistant",
+  "Translate": "Terjemahkan",
+  "Type or paste text to translate into Indonesian": "Ketik atau tempel teks untuk diterjemahkan ke Indonesia",
+  "Translating…": "Menerjemahkan…",
+  "Copy result": "Salin hasil",
 };
