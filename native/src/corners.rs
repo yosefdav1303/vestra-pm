@@ -1,59 +1,74 @@
 //! Windows positioning and hit-testing helpers for the transparent Notch windows.
 
-#[cfg(windows)]
 use std::collections::HashMap;
-#[cfg(windows)]
 use std::sync::Mutex;
 
 #[cfg(windows)]
 type Hwnd = windows_sys::Win32::Foundation::HWND;
 
+static HANDLES: Mutex<Option<HashMap<String, rune::WindowHandle>>> = Mutex::new(None);
 #[cfg(windows)]
 static WINDOWS: Mutex<Option<HashMap<String, isize>>> = Mutex::new(None);
 #[cfg(windows)]
 static SHOWN: Mutex<Option<HashMap<String, [i32; 4]>>> = Mutex::new(None);
 
-/// Remembers the native handle behind one Notch window key.
-#[cfg(windows)]
-pub fn register_notch(window: &rune::WindowHandle) {
-    use rune::raw_window_handle::RawWindowHandle;
-
-    let hwnd = window
-        .with_raw_handle(|handle| match handle.as_raw() {
-            RawWindowHandle::Win32(raw) => raw.hwnd.get(),
-            _ => 0,
-        })
-        .unwrap_or(0);
-    if hwnd == 0 {
-        return;
-    }
-    if let Ok(mut windows) = WINDOWS.lock() {
-        windows
-            .get_or_insert_with(HashMap::new)
-            .insert(window.key().to_owned(), hwnd);
-    }
+fn notch_handle(key: &str) -> Option<rune::WindowHandle> {
+    HANDLES
+        .lock()
+        .ok()
+        .and_then(|handles| handles.as_ref()?.get(key).cloned())
 }
 
-#[cfg(not(windows))]
-pub fn register_notch(_: &rune::WindowHandle) {}
+/// Remembers the window handle behind one Notch window key; Windows also keeps the raw HWND
+/// for positioning, clipping, and foregrounding the main window.
+pub fn register_notch(window: &rune::WindowHandle) {
+    if let Ok(mut handles) = HANDLES.lock() {
+        handles
+            .get_or_insert_with(HashMap::new)
+            .insert(window.key().to_owned(), window.clone());
+    }
+
+    #[cfg(windows)]
+    {
+        use rune::raw_window_handle::RawWindowHandle;
+
+        let hwnd = window
+            .with_raw_handle(|handle| match handle.as_raw() {
+                RawWindowHandle::Win32(raw) => raw.hwnd.get(),
+                _ => 0,
+            })
+            .unwrap_or(0);
+        if hwnd != 0
+            && let Ok(mut windows) = WINDOWS.lock()
+        {
+            windows
+                .get_or_insert_with(HashMap::new)
+                .insert(window.key().to_owned(), hwnd);
+        }
+    }
+}
 
 /// Forgets a closing Notch window and its last click shape.
-#[cfg(windows)]
 pub fn release_notch(window: &rune::WindowHandle) {
-    if let Ok(mut windows) = WINDOWS.lock()
-        && let Some(windows) = windows.as_mut()
+    if let Ok(mut handles) = HANDLES.lock()
+        && let Some(handles) = handles.as_mut()
     {
-        windows.remove(window.key());
+        handles.remove(window.key());
     }
-    if let Ok(mut shown) = SHOWN.lock()
-        && let Some(shown) = shown.as_mut()
+    #[cfg(windows)]
     {
-        shown.remove(window.key());
+        if let Ok(mut windows) = WINDOWS.lock()
+            && let Some(windows) = windows.as_mut()
+        {
+            windows.remove(window.key());
+        }
+        if let Ok(mut shown) = SHOWN.lock()
+            && let Some(shown) = shown.as_mut()
+        {
+            shown.remove(window.key());
+        }
     }
 }
-
-#[cfg(not(windows))]
-pub fn release_notch(_: &rune::WindowHandle) {}
 
 #[cfg(windows)]
 fn notch_window(key: &str) -> Hwnd {
@@ -187,6 +202,9 @@ fn layered(window: Hwnd) {
 /// Notch's pointer poll calls it, since a click-through window hears no pointer moves.
 #[cfg(windows)]
 pub fn pass_clicks(key: &str) {
+    if notch_handle(key).is_some_and(|handle| handle.is_concealed()) {
+        return;
+    }
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetCursorPos, GetWindowLongW, SetWindowLongW, WS_EX_TRANSPARENT,
@@ -248,24 +266,34 @@ pub fn restore_window(key: &str) {
 #[cfg(not(windows))]
 pub fn restore_window(_: &str) {}
 
-/// Hides a Notch window outright or brings it back. Resizing it to nothing leaves a few
-/// pixels of frame on Windows — a black speck at the screen's top — while SW_HIDE takes
-/// the window off the screen completely. Linux keeps the shrink-to-nothing fallback.
-#[cfg(windows)]
-pub fn set_notch_visible(key: &str, visible: bool) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNA, ShowWindow};
-
-    let window = notch_window(key);
-    if window.is_null() {
-        return;
+/// Hides a Notch through Rune's own window handle. On Windows and macOS concealment cloaks
+/// the window without destroying its host state, so a later resize cannot resurrect a few
+/// pixels of frame the way a direct `SW_HIDE` plus zero-size resize did. Returns true when
+/// concealment handles the hide; unsupported platforms fall back to Rune's regular hide and
+/// the caller keeps its zero-size fallback.
+pub fn hide_notch(key: &str) -> bool {
+    let Some(handle) = notch_handle(key) else {
+        return false;
+    };
+    if handle.set_concealed(true) {
+        return true;
     }
-    unsafe {
-        ShowWindow(window, if visible { SW_SHOWNA } else { SW_HIDE });
-    }
+    #[cfg(windows)]
+    handle.hide_now();
+    #[cfg(not(windows))]
+    handle.hide();
+    false
 }
 
-#[cfg(not(windows))]
-pub fn set_notch_visible(_key: &str, _visible: bool) {}
+/// Brings back a Notch hidden by [`hide_notch`].
+pub fn show_notch(key: &str) {
+    let Some(handle) = notch_handle(key) else {
+        return;
+    };
+    if !handle.set_concealed(false) {
+        handle.show();
+    }
+}
 
 #[cfg(not(windows))]
 pub fn repaint_notch(_: &str) {}
