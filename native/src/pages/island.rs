@@ -452,6 +452,46 @@ fn fresh_message() -> bool {
         .is_some_and(|item| (0..10_000).contains(&(now - item.at)))
 }
 
+/// The tab matching the activity the Notch is surfacing. Messages and due reminders win
+/// because they are time-sensitive; Focus wins over media because it is the work session
+/// the user is inside, while media can keep playing in the background.
+fn active_context_tab(
+    message: bool,
+    reminder: bool,
+    focus: bool,
+    media: bool,
+    fallback: usize,
+) -> usize {
+    if message {
+        7
+    } else if reminder {
+        6
+    } else if focus {
+        2
+    } else if media {
+        3
+    } else {
+        fallback
+    }
+}
+
+fn due_reminder(s: &App) -> bool {
+    let now = chrono::Utc::now().timestamp();
+    super::notch::reminders(s)
+        .iter()
+        .any(|(_, _, at)| at.is_some_and(|at| at <= now))
+}
+
+fn active_tab(s: &App) -> usize {
+    active_context_tab(
+        fresh_message(),
+        due_reminder(s),
+        s.timer.running.is_some() || s.timer.paused.is_some(),
+        s.island.desk.media.as_ref().is_some_and(|media| media.playing),
+        s.island.shell.prefs.first_tab,
+    )
+}
+
 fn told(s: &App) -> Told {
     let (overdue, today) = super::notch::due_counts(s);
     let desk = &s.island.desk;
@@ -519,9 +559,7 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         if s.island.shell.open() {
-            if !(s.island.tab == 7 && fresh_message()) {
-                s.island.tab = s.island.shell.prefs.first_tab;
-            }
+            s.island.tab = active_tab(s);
             s.store.reload();
         }
         trace(s, what);
