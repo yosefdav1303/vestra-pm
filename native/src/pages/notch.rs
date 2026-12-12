@@ -396,15 +396,21 @@ fn pill(s: &App) -> El {
         }
         Pill::Lyric => {
             let words = s.island.desk.lyric().map_or("", |(_, line, _)| line);
-            line = line.child(notch_desk::bars()).child(
-                el().grow(1.0).min_w(0.0).child(
-                    text(words.to_owned())
-                        .font(face(10.5, 500.0))
-                        .color(ui::rgb(INK))
-                        .truncate()
-                        .align(rune::Align::Center),
-                ),
-            );
+            // The equalizer sits only on the left, so the line needs a matching spacer on
+            // the right — otherwise the words centre over the space left of the pill, not
+            // over the pill itself, and the lyric reads off-centre.
+            line = line
+                .child(notch_desk::bars())
+                .child(
+                    el().grow(1.0).min_w(0.0).child(
+                        text(words.to_owned())
+                            .font(face(10.5, 500.0))
+                            .color(ui::rgb(INK))
+                            .truncate()
+                            .align(rune::Align::Center),
+                    ),
+                )
+                .child(el().size(10.0, 11.0));
         }
         Pill::Idle | Pill::Sky => {
             let now = Local::now();
