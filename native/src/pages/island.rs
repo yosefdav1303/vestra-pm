@@ -88,6 +88,16 @@ impl Default for Prefs {
     }
 }
 
+/// Settings once saved System as tab 7 before Ask, Translate and Messages were inserted.
+/// Messages is contextual now, so that legacy value still means System.
+pub(super) fn visible_tab(tab: usize) -> usize {
+    match tab {
+        7 => 10,
+        0..=10 => tab,
+        _ => 0,
+    }
+}
+
 impl Prefs {
     pub fn read(setting: impl Fn(&str) -> Option<String>) -> Self {
         let on = |key: &str| setting(key).as_deref() != Some("false");
@@ -108,7 +118,7 @@ impl Prefs {
                 .map_or(1.0, |size| size.clamp(ZOOM.0, ZOOM.1)),
             first_tab: setting("notch.default_tab")
                 .and_then(|tab| tab.parse().ok())
-                .filter(|tab| *tab < 10)
+                .map(visible_tab)
                 .unwrap_or(0),
             overdue: on("notch.pill_overdue"),
             focus: on("notch.pill_focus"),
@@ -126,6 +136,8 @@ impl Prefs {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pill {
     Idle,
+    /// A fresh mirrored Windows toast, shown in the pill instead of a permanent tab.
+    Message,
     Overdue,
     Focus,
     Agenda,
@@ -142,11 +154,14 @@ pub struct Told {
     pub timing: bool,
     pub lyric: bool,
     pub sky: bool,
+    pub message: bool,
 }
 
 impl Pill {
     pub fn pick(prefs: &Prefs, told: Told) -> Self {
-        if prefs.overdue && told.overdue > 0 {
+        if told.message {
+            Pill::Message
+        } else if prefs.overdue && told.overdue > 0 {
             Pill::Overdue
         } else if prefs.focus && told.timing {
             Pill::Focus
@@ -176,7 +191,7 @@ impl Pill {
             Pill::Idle | Pill::Sky => PILL.0,
             Pill::Overdue | Pill::Agenda => 236.0,
             Pill::Focus => 200.0,
-            Pill::Lyric => 280.0,
+            Pill::Lyric | Pill::Message => 280.0,
         }
     }
 }
@@ -430,15 +445,64 @@ fn pointer(s: &App) -> Option<(f32, f32)> {
     ))
 }
 
+fn fresh_message() -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    crate::notif::items()
+        .first()
+        .is_some_and(|item| (0..10_000).contains(&(now - item.at)))
+}
+
+/// The tab matching the activity the Notch is surfacing. Messages and due reminders win
+/// because they are time-sensitive; Focus wins over media because it is the work session
+/// the user is inside, while media can keep playing in the background.
+fn active_context_tab(
+    message: bool,
+    reminder: bool,
+    focus: bool,
+    media: bool,
+    fallback: usize,
+) -> usize {
+    if message {
+        7
+    } else if reminder {
+        6
+    } else if focus {
+        2
+    } else if media {
+        3
+    } else {
+        fallback
+    }
+}
+
+fn due_reminder(s: &App) -> bool {
+    let now = chrono::Utc::now().timestamp();
+    super::notch::reminders(s)
+        .iter()
+        .any(|(_, _, at)| at.is_some_and(|at| at <= now))
+}
+
+fn active_tab(s: &App) -> usize {
+    active_context_tab(
+        fresh_message(),
+        due_reminder(s),
+        s.timer.running.is_some() || s.timer.paused.is_some(),
+        s.island.desk.media.as_ref().is_some_and(|media| media.playing),
+        s.island.shell.prefs.first_tab,
+    )
+}
+
 fn told(s: &App) -> Told {
     let (overdue, today) = super::notch::due_counts(s);
     let desk = &s.island.desk;
+    let message = fresh_message();
     Told {
         overdue,
         today,
         timing: s.timer.running.is_some(),
         lyric: desk.media.as_ref().is_some_and(|media| media.playing) && desk.lyric().is_some(),
         sky: matches!(desk.sky, crate::desk::Sky::Known(_)),
+        message,
     }
 }
 
@@ -495,7 +559,7 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         if s.island.shell.open() {
-            s.island.tab = s.island.shell.prefs.first_tab;
+            s.island.tab = active_tab(s);
             s.store.reload();
         }
         trace(s, what);
@@ -645,6 +709,18 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     }
     if super::notch_ask::poll(s) {
+        changed = true;
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    let latest = crate::notif::items().first().map(|item| (item.id, item.at));
+    if latest != s.island.notif_latest {
+        if latest.is_some_and(|(_, at)| (0..10_000).contains(&(now - at)))
+            && s.island.shell.mode != Mode::Open
+        {
+            // The hidden Messages view opens only as the context for a fresh pill notification.
+            s.island.tab = 7;
+        }
+        s.island.notif_latest = latest;
         changed = true;
     }
     // Answers arrive on background threads; keep the frames coming while one is out.

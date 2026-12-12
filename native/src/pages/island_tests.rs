@@ -89,6 +89,26 @@ fn hide_when_idle_tucks_only_an_idle_untouched_pill() {
 }
 
 #[test]
+fn opening_follows_the_active_notification_focus_or_media() {
+    assert_eq!(active_context_tab(true, true, true, true, 0), 7);
+    assert_eq!(active_context_tab(false, true, true, true, 0), 6);
+    assert_eq!(active_context_tab(false, false, true, true, 0), 2);
+    assert_eq!(active_context_tab(false, false, false, true, 0), 3);
+    assert_eq!(active_context_tab(false, false, false, false, 8), 8);
+}
+
+#[test]
+fn default_tabs_skip_the_contextual_messages_view() {
+    let read = |value: &str| {
+        Prefs::read(|key| (key == "notch.default_tab").then(|| value.to_owned())).first_tab
+    };
+    assert_eq!(read("7"), 10);
+    assert_eq!(read("10"), 10);
+    assert_eq!(read("8"), 8);
+    assert_eq!(visible_tab(11), 0);
+}
+
+#[test]
 fn settings_set_the_window_size_and_the_pill() {
     let prefs = Prefs::read(|key| {
         match key {
@@ -114,6 +134,12 @@ fn settings_set_the_window_size_and_the_pill() {
         ..told
     };
     assert_eq!(Pill::pick(&prefs, quiet), Pill::Lyric);
+    let message = Told {
+        message: true,
+        ..told
+    };
+    assert_eq!(Pill::pick(&Prefs::default(), message), Pill::Message);
+    assert_eq!(Pill::Message.width(), Pill::Lyric.width());
     let mut notch = Shell {
         prefs,
         ..Shell::default()
