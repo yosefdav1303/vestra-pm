@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <!--
-Design read: landing page desktop untuk knowledge worker dan tim kecil, dalam visual language Vestra yang dark-first, calm, keyboard-driven, dial ENERGY 2 / RHYTHM 2 / MOTION 1.
-Alasan keputusan utama: warna dark mengikuti DESIGN.md karena produk desktop Vestra memang dark-first; aksen sky/lavender hanya untuk Assistant dan fokus; tipografi Manrope/DM Sans mengikuti aplikasi; whitespace besar memberi satu focal point per section; screenshot produk dipakai sebagai bukti nyata; kartu bervariasi karena Overview, Scrum, Assistant, Notch, dan review punya bobot konten berbeda; kartu workflow seragam karena kelima tahap setara dalam satu urutan; grid empat kartu seragam hanya dipakai untuk empat capability pendukung yang memang setara; motion dibatasi hover/focus agar halaman tetap tenang; gradasi luminans tipis pada kartu hanya memisahkan surface dari page tanpa memakai warna dekoratif.
+Design read: desktop landing page for knowledge workers and small projects, in Vestra's dark-first, calm, keyboard-driven visual language, with ENERGY 2 / RHYTHM 2 / MOTION 1.
+Key decisions: dark colors follow DESIGN.md because the Vestra desktop product is dark-first; sky/lavender accents are reserved for Assistant and focus; Manrope/DM Sans follow the app; generous whitespace gives each section one focal point; the product screenshot acts as concrete proof; cards vary because Home, Scrum, Assistant, Notch, and review carry different content weight; workflow cards stay uniform because the five stages are equal steps in one sequence; the four-card uniform grid is reserved for four supporting capabilities of equal weight; motion is limited to hover/focus so the page stays calm; subtle luminance gradients only separate card surfaces from the page without decorative color.
 -->
-<title>Vestra: Workspace produktivitas local-first</title>
-<meta name="description" content="Vestra adalah desktop workspace local-first untuk Notes, Tasks, Scrum, Files, Canvas, dan Assistant yang menghubungkan konteks menjadi tindakan." />
+<title>Vestra: Local-first productivity workspace</title>
+<meta name="description" content="Vestra is a local-first desktop workspace for Notes, Tasks, Scrum, Files, Canvas, and Assistant that turns context into action." />
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
 <style>
 @font-face{font-family:"DM Sans Variable";src:url("assets/dm-sans.woff2") format("woff2-variations");font-weight:100 1000;font-display:block}
@@ -42,11 +42,11 @@ a{color:inherit;text-decoration:none}button{font:inherit}a[href],button,summary,
 </head>
 <body>
 <div class="page" id="top">
-  <nav class="nav" aria-label="Navigasi utama">
+  <nav class="nav" aria-label="Primary navigation">
     <a class="brand" href="#top"><span class="mark">V</span><span>Vestra</span></a>
     <div class="links">
       <a href="#workflow">Workflow</a>
-      <a href="#fitur">Fitur</a>
+      <a href="#fitur">Features</a>
       <a href="#local">Local-first</a>
       <a href="#faq">FAQ</a>
     </div>
@@ -58,59 +58,59 @@ a{color:inherit;text-decoration:none}button{font:inherit}a[href],button,summary,
 
   <main>
   <header class="hero">
-    <h1 class="display">Dari konteks ke tindakan.</h1>
-    <p class="hero-copy">Vestra menyatukan Notes, Tasks, Scrum, Files, Canvas, dan Assistant dalam satu workspace local-first, dari capture sampai review tanpa berpindah aplikasi.</p>
+    <h1 class="display">From context to action.</h1>
+    <p class="hero-copy">Vestra brings Notes, Tasks, Scrum, Files, Canvas, and Assistant together in one local-first workspace, from capture to review without switching apps.</p>
     <div class="hero-actions">
-      <a class="btn primary" href="https://github.com/yosefdav1303/vestra-pm/releases/latest">Download untuk Windows</a>
-      <a class="btn" href="#workflow">Lihat alur produk</a>
+      <a class="btn primary" href="https://github.com/yosefdav1303/vestra-pm/releases/latest">Download for Windows</a>
+      <a class="btn" href="#workflow">Explore the workflow</a>
     </div>
-    <div class="hero-note">Local-first · SQLite workspace · Assistant dengan citation · <span>API key disimpan di credential store OS</span></div>
+    <div class="hero-note">Local-first&nbsp;· SQLite workspace&nbsp;· Assistant answers with sources&nbsp;· <span>API keys in the OS credential store</span></div>
     <div class="hero-shot">
       <div class="window">
         <div class="window-bar"><span class="light"></span><span class="light"></span><span class="light"></span><span class="window-title">Vestra · Home</span></div>
-        <img src="assets/overview.png" alt="Tampilan Home Vestra" width="2880" height="1800" fetchpriority="high" />
+        <img src="assets/overview.png" alt="Vestra Home screen" width="2880" height="1800" fetchpriority="high" />
       </div>
     </div>
   </header>
 
   <section class="section" id="workflow">
     <div class="section-head">
-      <div class="kicker">Workflow utama</div>
+      <div class="kicker">Core workflow</div>
       <h2 class="display">Capture → Organize → Understand → Execute → Review</h2>
-      <p>Vestra bukan note app dengan chatbot tambahan. Modulnya berbagi database lokal yang sama, sehingga konteks tidak tersebar di banyak aplikasi.</p>
+      <p>Vestra is not a note app with a chatbot attached. Its modules share the same local database, so context does not scatter across apps.</p>
     </div>
     <div class="flow">
       <article class="flow-card">
-        <div class="flow-num">01</div><h3>Capture</h3><p>Tangkap note atau task ke SQLite lokal, dan file ke workspace lokal.</p>
-        <div class="mini"><div class="mini-row"><span class="dot amber"></span>Quick add aktif</div><div class="mini-row">Ctrl K · command palette siap</div></div>
+        <div class="flow-num">01</div><h3>Capture</h3><p>Capture notes and tasks in local SQLite, and keep files in the local workspace.</p>
+        <div class="mini"><div class="mini-row"><span class="dot amber"></span>Quick add available</div><div class="mini-row">Ctrl K · command palette ready</div></div>
       </article>
       <article class="flow-card">
-        <div class="flow-num">02</div><h3>Organize</h3><p>Note, task, dan file mendapat folder, project, sprint, atau jadwal.</p>
-        <div class="mini"><div class="mini-row"><span class="dot rose"></span>2 task belum terjadwal</div><div class="mini-row">Folder · Project · Sprint</div></div>
+        <div class="flow-num">02</div><h3>Organize</h3><p>Notes, tasks, and files get a folder, project, sprint, or schedule.</p>
+        <div class="mini"><div class="mini-row"><span class="dot rose"></span>2 unscheduled tasks</div><div class="mini-row">Folder · Project · Sprint</div></div>
       </article>
       <article class="flow-card">
-        <div class="flow-num">03</div><h3>Understand</h3><p>Assistant membaca konteks workspace dan menampilkan sumbernya.</p>
-        <div class="mini"><div class="mini-row"><span class="dot sky"></span>Citation terlihat</div><div class="mini-row">Draft ≠ tersimpan</div></div>
+        <div class="flow-num">03</div><h3>Understand</h3><p>Assistant reads workspace context and shows its sources.</p>
+        <div class="mini"><div class="mini-row"><span class="dot sky"></span>Sources visible</div><div class="mini-row">Draft ≠ saved</div></div>
       </article>
       <article class="flow-card">
-        <div class="flow-num">04</div><h3>Execute</h3><p>Insight terkonfirmasi menjadi task, backlog, atau sprint aktif.</p>
-        <div class="mini"><div class="mini-row"><span class="dot lav"></span>Sprint 12 · 64%</div><div class="mini-row">Undo checkpoint tersedia</div></div>
+        <div class="flow-num">04</div><h3>Execute</h3><p>Confirmed insight becomes a task, backlog item, or active sprint work.</p>
+        <div class="mini"><div class="mini-row"><span class="dot lav"></span>Sprint 12 · 64%</div><div class="mini-row">Undo checkpoint available</div></div>
       </article>
       <article class="flow-card">
-        <div class="flow-num">05</div><h3>Review</h3><p>Home menggabungkan progres hari ini dengan konteks pendukungnya.</p>
-        <div class="mini"><div class="mini-row"><span class="dot mint"></span>Review harian</div><div class="mini-row">Agenda dan reminder terlihat</div></div>
+        <div class="flow-num">05</div><h3>Review</h3><p>Home brings today's progress and supporting context together.</p>
+        <div class="mini"><div class="mini-row"><span class="dot mint"></span>Daily review</div><div class="mini-row">Agenda and reminders visible</div></div>
       </article>
     </div>
   </section>
 
   <section class="section">
     <div class="section-head">
-      <div class="kicker">Lihat produknya bekerja</div>
-      <h2 class="display">Lihat Vestra bekerja.</h2>
-      <p>Empat alur utama memperlihatkan bagaimana konteks bergerak dari input mentah menjadi keputusan dan task.</p>
+      <div class="kicker">Product flows</div>
+      <h2 class="display">See Vestra in action.</h2>
+      <p>Four core flows show how context moves from raw input into decisions and tasks.</p>
     </div>
     <div class="demo-wrap">
-      <div class="demo-tabs" role="tablist" aria-label="Demo alur Vestra">
+      <div class="demo-tabs" role="tablist" aria-label="Vestra workflow demo">
         <button class="demo-tab" type="button" role="tab" id="tab-assistant" aria-controls="panel-assistant" aria-selected="true"><span class="dot sky" aria-hidden="true"></span>Assistant</button>
         <button class="demo-tab" type="button" role="tab" id="tab-capture" aria-controls="panel-capture" aria-selected="false" tabindex="-1"><span class="dot amber" aria-hidden="true"></span>Quick capture</button>
         <button class="demo-tab" type="button" role="tab" id="tab-scrum" aria-controls="panel-scrum" aria-selected="false" tabindex="-1"><span class="dot lav" aria-hidden="true"></span>Scrum board</button>
@@ -119,29 +119,29 @@ a{color:inherit;text-decoration:none}button{font:inherit}a[href],button,summary,
       <div class="demo-panel" id="panel-assistant" role="tabpanel" aria-labelledby="tab-assistant">
       <div class="demo-grid">
         <div class="demo-copy">
-          <h3 class="display">Dari dokumen dan Notes menjadi task terkonfirmasi.</h3>
-          <p>Vestra mencari Notes, Tasks, Projects, dan Files yang relevan sebagai konteks. Assistant menampilkan citation, lalu menunggu konfirmasi sebelum menulis perubahan.</p>
+          <h3 class="display">From documents and Notes to confirmed tasks.</h3>
+          <p>Vestra searches relevant Notes, Tasks, Projects, and Files as context. Assistant shows sources, then waits for confirmation before writing changes.</p>
           <ol class="steps">
-            <li><b>01</b><span>Dokumen PDF, DOCX, Excel, dan teks dapat dilampirkan sebagai konteks.</span></li>
-            <li><b>02</b><span>Sumber jawaban tampil sebagai chip yang bisa dibuka.</span></li>
-            <li><b>03</b><span>Draft task hanya tersimpan setelah pengguna mengonfirmasi.</span></li>
+            <li><b>01</b><span>PDF, DOCX, Excel, and text documents can be attached as context.</span></li>
+            <li><b>02</b><span>Answer sources appear as clickable references.</span></li>
+            <li><b>03</b><span>A draft task is saved only after the user confirms it.</span></li>
           </ol>
         </div>
         <div class="demo-screen">
           <div class="chat">
-            <div class="chat-head"><span>Assistant</span><span class="context-chip"><span class="dot sky"></span>3 sumber dipakai</span></div>
+            <div class="chat-head"><span>Assistant</span><span class="context-chip"><span class="dot sky"></span>3 sources used</span></div>
             <div class="chat-body">
-              <div class="bubble user">Apa risiko utama dari discovery brief dan catatan wawancara minggu ini?</div>
+              <div class="bubble user">What are the main risks in this week's discovery brief and interview notes?</div>
               <div class="bubble ai">
-                Ada dua risiko yang berulang: onboarding terlalu panjang dan metric activation belum disepakati. Keduanya muncul di brief dan dua catatan wawancara.
-                <div class="sources"><span class="source">discovery-brief.pdf</span><span class="source">wawancara #5</span><span class="source">metric-q1.xlsx</span></div>
-                <div class="draft"><strong>Draft task · belum tersimpan</strong><span>Definisikan metric activation Q1 · Priority High · Due besok</span></div>
+                Two risks keep recurring: onboarding is too long, and the activation metric has not been agreed on yet. Both appear in the brief and two interview notes.
+                <div class="sources"><span class="source">discovery-brief.pdf</span><span class="source">interview #5</span><span class="source">metric-q1.xlsx</span></div>
+                <div class="draft"><strong>Draft task · not saved</strong><span>Define the Q1 activation metric · Priority High · Due tomorrow</span></div>
               </div>
-              <div class="bubble user">Buatkan task untuk metric itu.</div>
-              <div class="bubble ai">Draft sudah siap. Konfirmasi untuk membuat task di workspace.</div>
+              <div class="bubble user">Create a task for that metric.</div>
+              <div class="bubble ai">The draft is ready. Confirm to create the task in the workspace.</div>
             </div>
             <div class="composer">
-              <div class="placeholder">Tanya workspace… (/ untuk skill)</div>
+              <div class="placeholder">Ask, or type / for skills…</div>
               <div class="composer-row"><div class="keycaps"><span class="key">/</span><span class="key">↵</span></div><div class="send">↑</div></div>
             </div>
           </div>
@@ -151,20 +151,20 @@ a{color:inherit;text-decoration:none}button{font:inherit}a[href],button,summary,
       <div class="demo-panel" id="panel-capture" role="tabpanel" aria-labelledby="tab-capture" hidden>
       <div class="demo-grid">
         <div class="demo-copy">
-          <h3 class="display">Capture cepat tanpa kehilangan struktur.</h3>
-          <p>Quick add membuat note dan task di SQLite lokal, serta menyalin file ke folder workspace. Parser task membaca tanggal, jam, priority, dan recurrence secara offline.</p>
+          <h3 class="display">Fast capture without losing structure.</h3>
+          <p>Quick add creates notes and tasks in local SQLite, and copies files into the workspace folder. The task parser reads dates, times, priority, and recurrence offline.</p>
           <ol class="steps">
-            <li><b>01</b><span>Satu dialog menyediakan mode Note, Task, dan File.</span></li>
-            <li><b>02</b><span>Parser offline mengenali tanggal, jam, priority, dan recurrence.</span></li>
-            <li><b>03</b><span>Task dapat langsung diberi project atau sprint sebelum disimpan.</span></li>
+            <li><b>01</b><span>One dialog provides Note, Task, and File modes.</span></li>
+            <li><b>02</b><span>The offline parser recognizes dates, times, priority, and recurrence.</span></li>
+            <li><b>03</b><span>Tasks can be assigned to a project or sprint before saving.</span></li>
           </ol>
         </div>
         <div class="demo-screen">
           <div class="mock-panel">
             <div class="mock-head"><span>Quick add</span><span class="context-chip"><span class="dot amber"></span>Parser offline</span></div>
-            <div class="inbox-row"><span class="dot amber"></span><div><strong>follow up metric activation besok jam 09:00</strong><small>Task · priority High</small></div><span class="convert-chip">09:00</span></div>
-            <div class="inbox-row"><span class="dot rose"></span><div><strong>review metric tiap minggu</strong><small>Task · recurrence terbaca</small></div><span class="convert-chip lav">Weekly</span></div>
-            <div class="inbox-row"><span class="dot sky"></span><div><strong>catatan keputusan pricing</strong><small>Note · folder Research</small></div><span class="convert-chip mint">Note</span></div>
+            <div class="inbox-row"><span class="dot amber"></span><div><strong>follow up activation metric tomorrow at 09:00 priority high</strong><small>Task · priority High</small></div><span class="convert-chip">09:00</span></div>
+            <div class="inbox-row"><span class="dot rose"></span><div><strong>review metrics weekly</strong><small>Task · recurrence detected</small></div><span class="convert-chip lav">Weekly</span></div>
+            <div class="inbox-row"><span class="dot sky"></span><div><strong>pricing decision notes</strong><small>Note · folder Research</small></div><span class="convert-chip mint">Note</span></div>
             <div class="inbox-row"><span class="dot mint"></span><div><strong>discovery-brief.pdf</strong><small>File · folder Files</small></div><span class="convert-chip">Import</span></div>
           </div>
         </div>
@@ -173,20 +173,20 @@ a{color:inherit;text-decoration:none}button{font:inherit}a[href],button,summary,
       <div class="demo-panel" id="panel-scrum" role="tabpanel" aria-labelledby="tab-scrum" hidden>
       <div class="demo-grid">
         <div class="demo-copy">
-          <h3 class="display">Scrum ringan, tetapi tetap terukur.</h3>
-          <p>Backlog, sprint aktif, priority, estimate, dependency, workload, cycle time, dan velocity berada dalam satu workspace lokal.</p>
+          <h3 class="display">Lightweight Scrum that stays measurable.</h3>
+          <p>Backlog, active sprint, priority, estimate, dependency, workload, cycle time, and velocity live in one local workspace.</p>
           <ol class="steps">
-            <li><b>01</b><span>Task dapat dibuat per kolom atau dari draft Assistant yang sudah dikonfirmasi.</span></li>
-            <li><b>02</b><span>Board memperlihatkan status eksplisit: Todo, In progress, Blocked, Done.</span></li>
-            <li><b>03</b><span>Progress sprint menampilkan task count, points, velocity, cycle time, dan workload.</span></li>
+            <li><b>01</b><span>Tasks can be created in board columns or from a confirmed Assistant draft.</span></li>
+            <li><b>02</b><span>The board shows explicit states: Todo, In progress, Blocked, Done.</span></li>
+            <li><b>03</b><span>Sprint progress shows task count, points, velocity, cycle time, and workload.</span></li>
           </ol>
         </div>
         <div class="demo-screen">
           <div class="demo-board-large">
-            <div class="lane"><span>Todo</span><div class="mini-card">Analisis funnel signup<br/><small>High · 3 pts</small></div><div class="mini-card">Draft discovery brief<br/><small>Med · 2 pts</small></div><div class="mini-card">Definisikan metric Q1<br/><small>High · due besok</small></div></div>
-            <div class="lane"><span>In progress</span><div class="mini-card">Peta alur checkout<br/><small>High · terlambat 2 hari</small></div><div class="mini-card">Review user story REQ-014<br/><small>Med · Sprint 12</small></div></div>
-            <div class="lane"><span>Blocked</span><div class="mini-card">Integrasi checkout API<br/><small>menunggu dependency</small></div></div>
-            <div class="lane"><span>Done</span><div class="mini-card">Wawancara 5 pengguna<br/><small>selesai hari ini</small></div><div class="mini-card">Susun pertanyaan riset<br/><small>selesai 08:40</small></div></div>
+            <div class="lane"><span>Todo</span><div class="mini-card">Analyze signup funnel<br/><small>High · 3 pts</small></div><div class="mini-card">Draft discovery brief<br/><small>Med · 2 pts</small></div><div class="mini-card">Define the Q1 metric<br/><small>High · due tomorrow</small></div></div>
+            <div class="lane"><span>In progress</span><div class="mini-card">Map checkout flow<br/><small>High · 2 days overdue</small></div><div class="mini-card">Review user story REQ-014<br/><small>Med · Sprint 12</small></div></div>
+            <div class="lane"><span>Blocked</span><div class="mini-card">Checkout API integration<br/><small>waiting on a dependency</small></div></div>
+            <div class="lane"><span>Done</span><div class="mini-card">Interview 5 users<br/><small>done today</small></div><div class="mini-card">Draft research questions<br/><small>done 08:40</small></div></div>
           </div>
         </div>
       </div>
@@ -194,22 +194,22 @@ a{color:inherit;text-decoration:none}button{font:inherit}a[href],button,summary,
       <div class="demo-panel" id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden>
       <div class="demo-grid">
         <div class="demo-copy">
-          <h3 class="display">Review harian yang tetap ringan.</h3>
-          <p>Home menggabungkan task hari ini, progress sprint, agenda, Focus, reminder, dan item terbaru dalam satu command center.</p>
+          <h3 class="display">A daily review that stays lightweight.</h3>
+          <p>Home brings today's tasks, sprint progress, agenda, Focus, reminders, and recent items together in one command center.</p>
           <ol class="steps">
-            <li><b>01</b><span>Task yang terlambat, due hari ini, dan up next dipisah dengan jelas.</span></li>
-            <li><b>02</b><span>Progress sprint memecah Todo, In progress, Blocked, dan Done.</span></li>
-            <li><b>03</b><span>Focus timer, agenda, dan prompt Assistant tersedia dari halaman yang sama.</span></li>
+            <li><b>01</b><span>Overdue, due today, and up next tasks are clearly separated.</span></li>
+            <li><b>02</b><span>Sprint progress breaks down Todo, In progress, Blocked, and Done.</span></li>
+            <li><b>03</b><span>The Focus timer, agenda, and Assistant prompts are available from the same page.</span></li>
           </ol>
         </div>
         <div class="demo-screen">
           <div class="mock-panel">
-            <div class="mock-head"><span>Review hari ini</span><span class="context-chip"><span class="dot mint"></span>Sprint 64%</span></div>
+            <div class="mock-head"><span>Today's review</span><span class="context-chip"><span class="dot mint"></span>Sprint 64%</span></div>
             <div class="review-meter"><span></span></div>
-            <div class="review-line"><span class="check on"></span><div><strong>Wawancara 5 pengguna selesai</strong><small>Done · hari ini</small></div><span>09:15</span></div>
-            <div class="review-line"><span class="check on"></span><div><strong>Susun pertanyaan riset selesai</strong><small>Done · hari ini</small></div><span>08:40</span></div>
-            <div class="review-line"><span class="dot rose"></span><div><strong>Checkout revamp terlambat 2 hari</strong><small>Overdue · priority High</small></div><span>High</span></div>
-            <div class="review-line"><span class="dot sky"></span><div><strong>Review user story REQ-014</strong><small>Agenda · hari ini</small></div><span>11:00</span></div>
+            <div class="review-line"><span class="check on"></span><div><strong>Interview 5 users completed</strong><small>Done · today</small></div><span>09:15</span></div>
+            <div class="review-line"><span class="check on"></span><div><strong>Research questions drafted</strong><small>Done · today</small></div><span>08:40</span></div>
+            <div class="review-line"><span class="dot rose"></span><div><strong>Checkout revamp is 2 days overdue</strong><small>Overdue · priority High</small></div><span>High</span></div>
+            <div class="review-line"><span class="dot sky"></span><div><strong>Review user story REQ-014</strong><small>Agenda · today</small></div><span>11:00</span></div>
           </div>
         </div>
       </div>
@@ -219,67 +219,67 @@ a{color:inherit;text-decoration:none}button{font:inherit}a[href],button,summary,
 
   <section class="section" id="fitur">
     <div class="section-head">
-      <div class="kicker">Satu workspace</div>
-      <h2 class="display">Semua konteks kerja, dalam satu shell yang tenang.</h2>
-      <p>Dark-first, keyboard-friendly, dan cukup ringan untuk eksekusi personal atau project kecil.</p>
+      <div class="kicker">One workspace</div>
+      <h2 class="display">All your work context in one calm shell.</h2>
+      <p>Dark-first, keyboard-friendly, and light enough for personal execution or small projects.</p>
     </div>
     <div class="bento">
       <article class="bento-card large">
-        <h3>Home sebagai command center</h3>
-        <p>Mulai dari pekerjaan berikutnya, bukan dashboard penuh metrik.</p>
+        <h3>Home as the command center</h3>
+        <p>Start with the next piece of work, not a dashboard full of metrics.</p>
         <div class="ui" style="height:220px">
-          <div class="task-line"><span class="check"></span>Peta alur checkout, 3 skenario gagal<span class="priority high">High</span></div>
-          <div class="task-line"><span class="check on"></span>Riset kompetitor onboarding<span class="priority med">Med</span></div>
+          <div class="task-line"><span class="check"></span>Map checkout flow, 3 failure scenarios<span class="priority high">High</span></div>
+          <div class="task-line"><span class="check on"></span>Research onboarding competitors<span class="priority med">Med</span></div>
           <div class="task-line"><span class="check"></span>Review user story REQ-014<span class="priority med">Med</span></div>
-          <div class="task-line"><span class="dot mint"></span>9/14 task sprint selesai · 64%</div>
+          <div class="task-line"><span class="dot mint"></span>9/14 sprint tasks done · 64%</div>
         </div>
       </article>
       <article class="bento-card large">
-        <h3>Scrum tanpa kompleksitas enterprise</h3>
-        <p>Backlog, sprint aktif, priority, estimate, dependency, velocity, dan workload.</p>
+        <h3>Scrum without enterprise complexity</h3>
+        <p>Backlog, active sprint, priority, estimate, dependency, velocity, and workload.</p>
         <div class="board-mini">
-          <div class="lane"><span>Todo</span><div class="mini-card">Analisis funnel signup</div><div class="mini-card">Draft discovery brief</div></div>
-          <div class="lane"><span>In progress</span><div class="mini-card">Peta alur checkout</div><div class="mini-card">Review user story</div></div>
-          <div class="lane"><span>Blocked</span><div class="mini-card">Integrasi checkout API</div></div>
-          <div class="lane"><span>Done</span><div class="mini-card">Wawancara 5 pengguna</div><div class="mini-card">Pertanyaan riset</div></div>
+          <div class="lane"><span>Todo</span><div class="mini-card">Analyze signup funnel</div><div class="mini-card">Draft discovery brief</div></div>
+          <div class="lane"><span>In progress</span><div class="mini-card">Map checkout flow</div><div class="mini-card">Review user story</div></div>
+          <div class="lane"><span>Blocked</span><div class="mini-card">Checkout API integration</div></div>
+          <div class="lane"><span>Done</span><div class="mini-card">Interview 5 users</div><div class="mini-card">Research questions</div></div>
         </div>
       </article>
       <article class="bento-card mid">
-        <h3>Notes yang terhubung</h3>
-        <p>Tag, backlink, search, dan relasi ke task atau file.</p>
+        <h3>Connected Notes</h3>
+        <p>Tags, backlinks, search, attachments, and task conversion.</p>
         <div class="card-visual">
-          <div class="visual-line"><span class="dot sky"></span><span class="grow">Risiko keterlambatan API</span><span class="link-chip">3 backlink</span></div>
+          <div class="visual-line"><span class="dot sky"></span><span class="grow">API delay risk</span><span class="link-chip">3 backlinks</span></div>
           <div class="visual-line"><span class="dot lav"></span><span class="grow">Decision · pricing tier</span><span class="link-chip">Task</span></div>
-          <div class="visual-line"><span class="dot mint"></span><span class="grow">Catatan wawancara #5</span><span class="link-chip">File</span></div>
+          <div class="visual-line"><span class="dot mint"></span><span class="grow">Interview notes #5</span><span class="link-chip">File</span></div>
         </div>
       </article>
       <article class="bento-card mid">
-        <h3>Files dan preview</h3>
-        <p>Metadata, folder, preview teks dan gambar, serta open atau reveal di OS.</p>
+        <h3>Files and previews</h3>
+        <p>Metadata, folders, text and image previews, plus open or reveal in the OS.</p>
         <div class="card-visual">
           <div class="visual-line"><span class="file-kind">PDF</span><span class="grow">discovery-brief.pdf</span><span class="status-chip">Open file</span></div>
-          <div class="visual-line"><span class="file-kind">MD</span><span class="grow">wawancara-notes.md</span><span class="status-chip">Preview</span></div>
+          <div class="visual-line"><span class="file-kind">MD</span><span class="grow">interview-notes.md</span><span class="status-chip">Preview</span></div>
           <div class="visual-line"><span class="file-kind">XLS</span><span class="grow">metric-q1.xlsx</span><span class="status-chip warn">Metadata</span></div>
         </div>
       </article>
       <article class="bento-card mid">
-        <h3>Archive &amp; Trash yang aman</h3>
-        <p>Item archived atau trash tetap bisa dicari, direstore, atau dihapus permanen setelah konfirmasi.</p>
+        <h3>Safe Archive &amp; Trash</h3>
+        <p>Archived or trashed items can still be searched, restored, or permanently deleted after confirmation.</p>
         <div class="card-visual">
           <div class="visual-line"><span class="dot amber"></span><span class="grow">Decision · pricing tier</span><span class="link-chip">Archived</span></div>
-          <div class="visual-line"><span class="dot rose"></span><span class="grow">Catatan wawancara #5</span><span class="link-chip">Restore</span></div>
+          <div class="visual-line"><span class="dot rose"></span><span class="grow">Interview notes #5</span><span class="link-chip">Restore</span></div>
           <div class="visual-line"><span class="dot sky"></span><span class="grow">Checkout revamp</span><span class="link-chip">Trash</span></div>
         </div>
       </article>
       <article class="bento-card large">
-        <h3>Notch untuk quick capture</h3>
-        <p>Panel kecil always-on-top untuk search, input cepat, media, dan status fokus.</p>
-        <div class="notch-demo"><div class="notch-pill"><span class="dot sky"></span>Vestra · siap menangkap</div><div class="notch-card">Quick add · “follow up metric activation besok”<br/>Enter simpan · Esc tutup</div></div>
+        <h3>Notch for quick capture</h3>
+        <p>A small always-on-top panel for search, quick input, media, and focus status.</p>
+        <div class="notch-demo"><div class="notch-pill"><span class="dot sky"></span>Vestra · ready to capture</div><div class="notch-card">Quick add · “follow up activation metric tomorrow”<br/>Enter saves · Esc closes</div></div>
       </article>
       <article class="bento-card large">
-        <h3>Review harian yang nyambung</h3>
-        <p>Task, sprint, agenda, Focus, dan item terbaru terlihat dalam satu Home.</p>
-        <div class="ui small"><div class="task-line"><span class="check on"></span>Wawancara 5 pengguna</div><div class="task-line"><span class="dot sky"></span>Agenda · Sprint 12 berakhir Jumat</div><div class="task-line"><span class="dot amber"></span>Focus · 2 sesi selesai</div></div>
+        <h3>Review your day in context</h3>
+        <p>Tasks, sprints, agenda, Focus, and recent items are visible in one Home.</p>
+        <div class="ui small"><div class="task-line"><span class="check on"></span>Interview 5 users</div><div class="task-line"><span class="dot sky"></span>Agenda · Sprint 12 ends Friday</div><div class="task-line"><span class="dot amber"></span>Focus · 2 sessions done</div></div>
       </article>
     </div>
   </section>
@@ -287,16 +287,16 @@ a{color:inherit;text-decoration:none}button{font:inherit}a[href],button,summary,
   <section class="section" id="local">
     <div class="section-head left" style="max-width:1180px">
       <div class="kicker">Local-first</div>
-      <h2 class="display">Data tetap milik workspace Anda.</h2>
-      <p>Vestra memakai SQLite bundled di folder workspace lokal. Backup, export, dan restore bisa diverifikasi tanpa menunggu akun cloud.</p>
+      <h2 class="display">Your data stays in your workspace.</h2>
+      <p>Vestra uses a bundled SQLite database in the local workspace folder. Backup, export, and restore can be verified without waiting for a cloud account.</p>
     </div>
     <div class="privacy">
       <div class="privacy-copy">
         <ul class="privacy-list">
-          <li><div class="privacy-icon">DB</div><div><strong>SQLite workspace lokal</strong><span>Notes, tasks, projects, files metadata, dan provider metadata tersimpan dalam satu database lokal.</span></div></li>
-          <li><div class="privacy-icon">EX</div><div><strong>Export yang bisa diaudit</strong><span>Backup memakai SQLite Backup API dengan integrity check dan nama file unik.</span></div></li>
-          <li><div class="privacy-icon">RS</div><div><strong>Restore tanpa menimpa</strong><span>Snapshot dipulihkan ke workspace baru, bukan menimpa workspace aktif.</span></div></li>
-          <li><div class="privacy-icon">AI</div><div><strong>AI dengan persetujuan</strong><span>Provider eksternal nonaktif sampai dikonfigurasi; key disimpan di credential store OS, tidak di SQLite.</span></div></li>
+          <li><div class="privacy-icon">DB</div><div><strong>Local SQLite workspace</strong><span>Notes, tasks, projects, file metadata, and provider metadata are stored in one local database.</span></div></li>
+          <li><div class="privacy-icon">EX</div><div><strong>Exports you can audit</strong><span>Backup uses the SQLite Backup API with an integrity check and unique file names.</span></div></li>
+          <li><div class="privacy-icon">RS</div><div><strong>Restore without overwriting</strong><span>Snapshots are restored into a new workspace instead of overwriting the active one.</span></div></li>
+          <li><div class="privacy-icon">AI</div><div><strong>AI with consent</strong><span>External providers stay off until configured; keys are stored in the OS credential store, not in SQLite.</span></div></li>
         </ul>
       </div>
       <div class="terminal">
@@ -318,45 +318,45 @@ a{color:inherit;text-decoration:none}button{font:inherit}a[href],button,summary,
 
   <section class="section">
     <div class="section-head">
-      <div class="kicker">Di sekitar pekerjaan</div>
-      <h2 class="display">Semua yang dibutuhkan untuk bergerak dari ide ke tindakan.</h2>
+      <div class="kicker">Supporting capabilities</div>
+      <h2 class="display">Everything needed to move from idea to action.</h2>
     </div>
     <div class="feature-grid">
-      <article class="feature"><div class="feature-icon">Ctrl</div><h3>Keyboard-first</h3><p>Quick add, command palette, keycap hints, dan navigasi yang tidak bergantung pada mouse.</p></article>
-      <article class="feature"><div class="feature-icon">SR</div><h3>Search workspace</h3><p>Cari notes, tasks, projects, dan file metadata lintas entity dari satu tempat.</p></article>
-      <article class="feature"><div class="feature-icon">DK</div><h3>Dark-first asli</h3><p>Surface bertingkat, hairline halus, dan warna semantik hanya untuk status yang penting.</p></article>
-      <article class="feature"><div class="feature-icon">EX</div><h3>Tidak terkunci</h3><p>Export database dan workspace copy membawa snapshot, manifest, dan managed files.</p></article>
+      <article class="feature"><div class="feature-icon">Ctrl</div><h3>Keyboard-first</h3><p>Quick add, command palette, keycap hints, and navigation that does not depend on the mouse.</p></article>
+      <article class="feature"><div class="feature-icon">SR</div><h3>Search workspace</h3><p>Search notes, tasks, projects, and file metadata across entities from one place.</p></article>
+      <article class="feature"><div class="feature-icon">DK</div><h3>Native dark-first</h3><p>Layered surfaces, subtle hairlines, and semantic color only for states that matter.</p></article>
+      <article class="feature"><div class="feature-icon">EX</div><h3>No lock-in</h3><p>Database export and workspace copy include snapshots, a manifest, and managed files.</p></article>
     </div>
   </section>
 
   <section class="section">
     <div class="proof">
-      <div class="proof-item"><strong>Windows-first</strong><span>Validasi awal di desktop Windows; shell Tauri juga dapat dikembangkan lintas platform.</span></div>
-      <div class="proof-item"><strong>Local-first</strong><span>Workspace berjalan tanpa akun Vestra dan tanpa sync wajib.</span></div>
-      <div class="proof-item"><strong>Source-grounded</strong><span>Assistant menampilkan citation dan menunggu konfirmasi sebelum mengubah data.</span></div>
+      <div class="proof-item"><strong>Windows-first</strong><span>Validated first on Windows; the Tauri shell can also be developed cross-platform.</span></div>
+      <div class="proof-item"><strong>Local-first</strong><span>The workspace runs without a Vestra account and without mandatory sync.</span></div>
+      <div class="proof-item"><strong>Source-grounded</strong><span>Assistant shows sources and waits for confirmation before changing data.</span></div>
     </div>
   </section>
 
   <section class="section" id="faq">
     <div class="section-head">
       <div class="kicker">FAQ</div>
-      <h2 class="display">Pertanyaan yang sering muncul</h2>
+      <h2 class="display">Frequently asked questions</h2>
     </div>
     <div class="faq">
-      <article class="faq-item" data-open="true"><button class="faq-q" type="button" aria-expanded="true" aria-controls="faq-a1">Apa itu Vestra?<span aria-hidden="true">−</span></button><div class="faq-a" id="faq-a1">Vestra adalah desktop productivity workspace local-first yang menggabungkan Notes, Tasks, Scrum, Files, Canvas, dan Assistant dalam satu alur Capture → Organize → Understand → Execute → Review.</div></article>
-      <article class="faq-item" data-open="false"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a2">Apakah Vestra menyimpan data di cloud?<span aria-hidden="true">+</span></button><div class="faq-a" id="faq-a2">Tidak secara default. Data disimpan di workspace lokal memakai SQLite. Provider AI eksternal hanya aktif setelah pengguna mengonfigurasi dan menyetujuinya.</div></article>
-      <article class="faq-item" data-open="false"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a3">Apakah Assistant bisa mengubah task atau file sendiri?<span aria-hidden="true">+</span></button><div class="faq-a" id="faq-a3">Tidak. Assistant dapat membuat draft action, tetapi Vestra menunggu konfirmasi pengguna sebelum data dibuat atau diubah.</div></article>
-      <article class="faq-item" data-open="false"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a4">Apakah Vestra pengganti Jira?<span aria-hidden="true">+</span></button><div class="faq-a" id="faq-a4">Bukan. Scrum di Vestra sengaja ringan untuk eksekusi personal atau project kecil, tanpa kompleksitas enterprise project management.</div></article>
-      <article class="faq-item" data-open="false"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a5">Fitur apa yang masih roadmap?<span aria-hidden="true">+</span></button><div class="faq-a" id="faq-a5">Indexing dokumen binary yang lebih lengkap, native reader penuh, kolaborasi real-time, dan sync terenkripsi masih berada di luar scope MVP saat ini.</div></article>
+      <article class="faq-item" data-open="true"><button class="faq-q" type="button" aria-expanded="true" aria-controls="faq-a1">What is Vestra?<span aria-hidden="true">−</span></button><div class="faq-a" id="faq-a1">Vestra is a local-first desktop productivity workspace that brings Notes, Tasks, Scrum, Files, Canvas, and Assistant into one local workflow: Capture → Organize → Understand → Execute → Review.</div></article>
+      <article class="faq-item" data-open="false"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a2">Does Vestra store data in the cloud?<span aria-hidden="true">+</span></button><div class="faq-a" id="faq-a2">Not by default. Data is stored in the local workspace using SQLite. External AI providers become active only after the user configures and approves them.</div></article>
+      <article class="faq-item" data-open="false"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a3">Can Assistant change tasks or files on its own?<span aria-hidden="true">+</span></button><div class="faq-a" id="faq-a3">No. Assistant can create draft actions, but Vestra waits for user confirmation before data is created or changed.</div></article>
+      <article class="faq-item" data-open="false"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a4">Is Vestra a Jira replacement?<span aria-hidden="true">+</span></button><div class="faq-a" id="faq-a4">No. Scrum in Vestra is intentionally lightweight for personal execution or small projects, without enterprise project management complexity.</div></article>
+      <article class="faq-item" data-open="false"><button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a5">Which features are still on the roadmap?<span aria-hidden="true">+</span></button><div class="faq-a" id="faq-a5">More complete binary document indexing, a full native reader, real-time collaboration, and encrypted sync are still outside the current MVP scope.</div></article>
     </div>
   </section>
 
   <section class="cta">
-    <h2 class="display">Mulai dengan workspace lokal pertama Anda.</h2>
-    <p>Download Vestra dan bangun workspace yang bisa Anda cari, audit, backup, dan bawa ke mana saja.</p>
+    <h2 class="display">Start with your first local workspace.</h2>
+    <p>Download Vestra and build a workspace you can search, audit, back up, and move as ordinary files.</p>
     <div class="hero-actions">
-      <a class="btn primary" href="https://github.com/yosefdav1303/vestra-pm/releases/latest">Download untuk Windows</a>
-      <a class="btn" href="https://github.com/yosefdav1303/vestra-pm">Lihat repository</a>
+      <a class="btn primary" href="https://github.com/yosefdav1303/vestra-pm/releases/latest">Download for Windows</a>
+      <a class="btn" href="https://github.com/yosefdav1303/vestra-pm">View repository</a>
     </div>
   </section>
 

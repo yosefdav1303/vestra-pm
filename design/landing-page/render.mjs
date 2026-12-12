@@ -67,7 +67,7 @@ const browser = connect(version.webSocketDebuggerUrl);
 await browser.opened;
 
 async function render({ name, width, initialHeight, scale, mobile }) {
-  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', background: true });
+  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', background: false });
   await new Promise((resolve) => setTimeout(resolve, 120));
   const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const target = list.find((item) => item.id === targetId);
@@ -93,7 +93,7 @@ async function render({ name, width, initialHeight, scale, mobile }) {
   const shot = await page.send('Page.captureScreenshot', {
     format: 'png',
     fromSurface: true,
-    captureBeyondViewport: true,
+    captureBeyondViewport: false,
   });
   const out = path.join(outDir, `${name}.png`);
   await writeFile(out, Buffer.from(shot.data, 'base64'));
