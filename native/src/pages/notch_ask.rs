@@ -1,20 +1,46 @@
 //! The Notch's Ask and Translate tabs: quick answers and translations without opening Vestra.
-//! Ask tries a local math evaluation first — no tokens, no network — and falls back to the
-//! provider the Assistant uses. Translate renders the other direction of Indonesian/English.
+//! Ask answers workspace facts and arithmetic locally, remembers a short follow-up chat, then
+//! falls back to the provider the Assistant uses. Translate uses Google's free but unofficial
+//! keyless endpoint first, then MyMemory or the configured provider as the fallback.
 
 use std::sync::mpsc::TryRecvError;
 
-use rune::{Color, El, col, el, row, text};
-use rune_kit::{Kit, TextInput};
+use chrono::Local;
+use rune::{Color, El, col, el, icon, row, text};
+use rune_kit::{Kit, TextArea, TextInput};
 
-use super::notch::{INK, face, ink};
+use super::notch::{buckets, face, ink, next_task};
 use crate::App;
-use crate::i18n::t;
+use crate::desk::Sky;
+use crate::i18n::{is_indonesian, t};
 use crate::ui;
 
 const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown.";
-const TRANSLATE_PROMPT: &str = "You are a translator inside a productivity notch. If the text is Indonesian, translate it to English; otherwise translate it to Indonesian. Output only the translation — no notes, no quotes, no alternatives.";
 const TR_LIMIT: usize = 800;
+const ASK_TURNS: usize = 8;
+const GOOGLE_TRANSLATE: &str = "https://translate.googleapis.com/translate_a/single";
+
+/// Target languages in the Translate picker; the source picker prefixes this list with Auto.
+const LANGS: [(&str, &str); 18] = [
+    ("id", "Indonesian"),
+    ("en", "English"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("zh-CN", "Chinese"),
+    ("ar", "Arabic"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("es", "Spanish"),
+    ("ms", "Malay"),
+    ("pt", "Portuguese"),
+    ("it", "Italian"),
+    ("nl", "Dutch"),
+    ("ru", "Russian"),
+    ("th", "Thai"),
+    ("vi", "Vietnamese"),
+    ("hi", "Hindi"),
+    ("tr", "Turkish"),
+];
 
 /// The whole question as a number, when it is pure arithmetic: `25*4`, `(3+2)^2 / 5`.
 /// Anything with letters falls through to the provider.
@@ -157,6 +183,301 @@ impl<'a> Parser<'a> {
     }
 }
 
+fn either<'a>(english: &'a str, indonesian: &'a str) -> &'a str {
+    if is_indonesian() { indonesian } else { english }
+}
+
+fn task_summary(s: &App) -> String {
+    let found = buckets(&s.store.tasks);
+    let next = next_task(&s.store.tasks).map(|task| task.title.as_str());
+    if is_indonesian() {
+        let mut answer = format!(
+            "{} task terlambat, {} task hari ini.",
+            found.overdue.len(),
+            found.today.len()
+        );
+        if let Some(next) = next {
+            answer.push_str(&format!(" Berikutnya: {next}."));
+        }
+        answer
+    } else {
+        let mut answer = format!(
+            "{} overdue, {} due today.",
+            found.overdue.len(),
+            found.today.len()
+        );
+        if let Some(next) = next {
+            answer.push_str(&format!(" Next: {next}."));
+        }
+        answer
+    }
+}
+
+/// Quick facts the Notch already knows, answered without network, tokens, or a provider key.
+fn local_answer(s: &App, question: &str) -> Option<String> {
+    if let Some(answer) = math_answer(question) {
+        return Some(answer);
+    }
+    let q = question.to_lowercase();
+    let asks_time = q.contains("what time") || q.contains("time now") || q.contains("jam berapa");
+    if asks_time {
+        let now = Local::now();
+        return Some(if is_indonesian() {
+            format!("Sekarang jam {}.", now.format("%H:%M"))
+        } else {
+            format!("It's {}.", now.format("%H:%M"))
+        });
+    }
+    let asks_date = q.contains("what date") || q.contains("date today") || q.contains("tanggal berapa");
+    if asks_date {
+        let now = Local::now();
+        return Some(if is_indonesian() {
+            format!("Hari ini {}.", now.format("%-d %B %Y"))
+        } else {
+            format!("Today is {}.", now.format("%B %-d, %Y"))
+        });
+    }
+    if q.contains("cuaca") || q.contains("weather") {
+        return Some(match &s.island.desk.sky {
+            Sky::Known(weather) => {
+                let degrees = |value: f64| format!("{}°", value.round() as i64);
+                if is_indonesian() {
+                    format!(
+                        "{} di {}: {} dan terasa seperti {}.",
+                        degrees(weather.temperature),
+                        weather.city,
+                        crate::desk::sky_name(weather.code),
+                        degrees(weather.feels_like)
+                    )
+                } else {
+                    format!(
+                        "{} in {}: {}, feels like {}.",
+                        degrees(weather.temperature),
+                        weather.city,
+                        crate::desk::sky_name(weather.code),
+                        degrees(weather.feels_like)
+                    )
+                }
+            }
+            Sky::Loading => either("Weather is still loading.", "Cuaca masih dimuat.").to_owned(),
+            Sky::Missing => either(
+                "The weather city was not found. Change it in the Media tab.",
+                "Kota cuaca tidak ditemukan. Ganti di tab Media.",
+            )
+            .to_owned(),
+            Sky::Failed => either(
+                "Weather failed to load. Try again in a moment.",
+                "Cuaca gagal dimuat. Coba lagi sebentar lagi.",
+            )
+            .to_owned(),
+            Sky::Unset => either(
+                "No weather city is set yet. Add one in the Media tab.",
+                "Kota cuaca belum diatur. Tambahkan di tab Media.",
+            )
+            .to_owned(),
+        });
+    }
+    let asks_due = (q.contains("today") || q.contains("hari ini"))
+        && (q.contains("task") || q.contains("tugas") || q.contains("due"));
+    if q.contains("overdue") || q.contains("terlambat") || asks_due {
+        return Some(task_summary(s));
+    }
+    if q.contains("what should") && (q.contains("first") || q.contains("dulu"))
+        || q.contains("next task")
+        || q.contains("task berikutnya")
+        || q.contains("berikutnya")
+    {
+        return Some(match next_task(&s.store.tasks) {
+            Some(task) if is_indonesian() => format!("Mulai dari “{}” dulu.", task.title),
+            Some(task) => format!("Start with “{}”.", task.title),
+            None => either("No open task is waiting.", "Tidak ada task terbuka yang menunggu.").to_owned(),
+        });
+    }
+    if q.contains("focus") || q.contains("fokus") {
+        let shown = super::focus::clock(s.timer.shown);
+        return Some(if s.timer.running.is_some() {
+            if is_indonesian() {
+                format!("Sesi fokus berjalan, sisa {shown}.")
+            } else {
+                format!("Focus is running, {shown} left.")
+            }
+        } else if s.timer.paused.is_some() {
+            if is_indonesian() {
+                format!("Fokus sedang pause di {shown}.")
+            } else {
+                format!("Focus is paused at {shown}.")
+            }
+        } else {
+            either("No focus session is running.", "Tidak ada sesi fokus yang berjalan.").to_owned()
+        });
+    }
+    None
+}
+
+fn keep_focused_empty(edit: &mut rune::TextEdit) {
+    let focused = edit.focused;
+    *edit = rune::TextEdit::new("");
+    edit.focused = focused;
+}
+
+fn finish_answer(s: &mut App, question: String, answer: String) {
+    s.island.ask_turns.push((question, answer.clone()));
+    let extra = s.island.ask_turns.len().saturating_sub(ASK_TURNS);
+    if extra > 0 {
+        s.island.ask_turns.drain(0..extra);
+    }
+    s.island.ask_answer = answer;
+    s.island.ask_pending = None;
+    s.island.ask_error = None;
+    keep_focused_empty(&mut s.island.ask_input);
+}
+
+fn ask_prompt(turns: &[(String, String)], question: &str) -> String {
+    let mut prompt = String::new();
+    for (asked, answered) in turns.iter().rev().take(4).rev() {
+        prompt.push_str("User: ");
+        prompt.push_str(asked);
+        prompt.push_str("\nAssistant: ");
+        prompt.push_str(answered);
+        prompt.push('\n');
+    }
+    prompt.push_str("User: ");
+    prompt.push_str(question);
+    prompt.push_str("\nAssistant:");
+    prompt
+}
+
+fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+fn parse_google_translate(data: &serde_json::Value) -> Result<(String, String), String> {
+    let chunks = data
+        .get(0)
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "Google Translate returned an unexpected response.".to_owned())?;
+    let translated: String = chunks
+        .iter()
+        .filter_map(|chunk| chunk.get(0).and_then(serde_json::Value::as_str))
+        .collect();
+    if translated.trim().is_empty() {
+        return Err("Google Translate returned no text.".to_owned());
+    }
+    let detected = data
+        .get(2)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("auto")
+        .to_owned();
+    Ok((translated, detected))
+}
+
+fn translate_free(source: &str, source_lang: Option<&str>, target: &str) -> Result<(String, String), String> {
+    let url = format!(
+        "{GOOGLE_TRANSLATE}?client=gtx&sl={}&tl={}&dt=t&q={}",
+        encode(source_lang.unwrap_or("auto")),
+        encode(target),
+        encode(source)
+    );
+    let body = ureq::get(&url)
+        .set("User-Agent", "Vestra PM")
+        .timeout(std::time::Duration::from_secs(20))
+        .call()
+        .map_err(|error| match error {
+            ureq::Error::Status(code, _) => format!("Google Translate returned HTTP {code}"),
+            ureq::Error::Transport(error) => format!("Google Translate failed: {error}"),
+        })?
+        .into_string()
+        .map_err(|error| format!("Google Translate failed: {error}"))?;
+    let data: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|error| format!("Google Translate returned invalid JSON: {error}"))?;
+    parse_google_translate(&data)
+}
+
+fn decode_entities(text: &str) -> String {
+    text.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// MyMemory's keyless API is rate-limited and needs an explicit source, so it runs only
+/// when Google's keyless endpoint cannot answer.
+fn translate_mymemory(source: &str, source_lang: Option<&str>, target: &str) -> Result<String, String> {
+    let Some(source_lang) = source_lang else {
+        return Err("MyMemory needs an explicit source language.".to_owned());
+    };
+    if source.len() > 450 {
+        return Err("MyMemory's free request limit is 500 bytes.".to_owned());
+    }
+    let url = format!(
+        "https://api.mymemory.translated.net/get?q={}&langpair={}|{}",
+        encode(source),
+        encode(source_lang),
+        encode(target)
+    );
+    let body = ureq::get(&url)
+        .set("User-Agent", "Vestra PM")
+        .timeout(std::time::Duration::from_secs(20))
+        .call()
+        .map_err(|error| match error {
+            ureq::Error::Status(code, _) => format!("MyMemory returned HTTP {code}"),
+            ureq::Error::Transport(error) => format!("MyMemory failed: {error}"),
+        })?
+        .into_string()
+        .map_err(|error| format!("MyMemory failed: {error}"))?;
+    let data: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|error| format!("MyMemory returned invalid JSON: {error}"))?;
+    let translated = data["responseData"]["translatedText"]
+        .as_str()
+        .map(decode_entities)
+        .unwrap_or_default();
+    if translated.trim().is_empty() {
+        Err("MyMemory returned no text.".to_owned())
+    } else {
+        Ok(translated)
+    }
+}
+
+fn language_name(code: &str) -> &'static str {
+    if code == "ms" {
+        return "Malay";
+    }
+    LANGS
+        .iter()
+        .find(|(id, _)| *id == code)
+        .map_or("Auto", |(_, name)| *name)
+}
+
+fn source_choice(index: usize) -> Option<&'static str> {
+    (index > 0)
+        .then(|| LANGS.get(index - 1).map(|(code, _)| *code))
+        .flatten()
+}
+
+fn target_choice(index: usize) -> (&'static str, &'static str) {
+    LANGS.get(index).copied().unwrap_or(LANGS[1])
+}
+
+fn translate_prompt(source_lang: Option<&str>, target: &str) -> String {
+    let source = source_lang.map_or("the detected source language", language_name);
+    format!(
+        "You are a translator inside a productivity notch. Translate from {source} to {}. Output only the translation — no notes, no quotes, no alternatives.",
+        language_name(target)
+    )
+}
+
 /// A notch window never visits Settings, so its copy of the provider choice can be empty;
 /// read the saved choice — or any maker holding a key — before routing.
 fn ensure_provider(s: &mut App) {
@@ -189,11 +510,10 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
     if question.is_empty() || s.island.ask_busy {
         return;
     }
-    if let Some(answer) = math_answer(&question) {
-        s.island.ask_answer = answer;
+    if let Some(answer) = local_answer(s, &question) {
+        finish_answer(s, question, answer);
         return;
     }
-    s.island.ask_answer = String::new();
     s.island.ask_error = None;
     let route = match route_for(s) {
         Ok(route) => route,
@@ -202,9 +522,12 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
             return;
         }
     };
+    let prompt = ask_prompt(&s.island.ask_turns, &question);
+    s.island.ask_pending = Some(question);
+    keep_focused_empty(&mut s.island.ask_input);
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {
-        let result = super::ai::send(&route, ASK_PROMPT, &question, &[]).map(|(answer, _)| answer);
+        let result = super::ai::send(&route, ASK_PROMPT, &prompt, &[]).map(|(answer, _)| answer);
         reply.send(result).ok();
         super::focus::wake_windows();
     };
@@ -213,6 +536,7 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
         .spawn(work)
     {
         s.island.ask_error = Some(error.to_string());
+        s.island.ask_pending = None;
         return;
     }
     s.island.ask_inbox = Some(inbox);
@@ -225,17 +549,31 @@ pub fn translate_submit(s: &mut App, _tx: &mut rune::Tx) {
         return;
     }
     s.island.tr_output = String::new();
+    s.island.tr_meta = String::new();
     s.island.tr_error = None;
-    let route = match route_for(s) {
-        Ok(route) => route,
-        Err(error) => {
-            s.island.tr_error = Some(error);
-            return;
-        }
-    };
+    let source_lang = source_choice(s.island.tr_source);
+    let (target, _) = target_choice(s.island.tr_target);
+    // The free route needs no provider at all; only touch keys/settings when one was configured.
+    let configured = !s.chat.provider.is_empty() || s.store.setting(super::ai::CHOICE).is_some();
+    let route = configured.then(|| route_for(s).ok()).flatten();
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {
-        let result = super::ai::send(&route, TRANSLATE_PROMPT, &source, &[]).map(|(answer, _)| answer);
+        let result = translate_free(&source, source_lang, target)
+            .map(|(translated, detected)| (translated, format!("detected:{detected}")))
+            .or_else(|google_error| {
+                translate_mymemory(&source, source_lang, target)
+                    .map(|translated| (translated, "mymemory".to_owned()))
+                    .map_err(|memory_error| format!("{google_error}; {memory_error}"))
+            })
+            .or_else(|free_error| {
+                let Some(route) = route.as_ref() else {
+                    return Err(free_error);
+                };
+                let prompt = translate_prompt(source_lang, target);
+                super::ai::send(route, &prompt, &source, &[])
+                    .map(|(answer, _)| (answer, format!("provider:{}", route.name)))
+                    .map_err(|provider_error| format!("{free_error}; {provider_error}"))
+            });
         reply.send(result).ok();
         super::focus::wake_windows();
     };
@@ -267,8 +605,16 @@ pub fn poll(s: &mut App) -> bool {
         s.island.ask_inbox = None;
         s.island.ask_busy = false;
         match result {
-            Ok(answer) => s.island.ask_answer = answer,
-            Err(error) => s.island.ask_error = Some(error),
+            Ok(answer) => {
+                let question = s.island.ask_pending.take().unwrap_or_else(|| t("Question").to_owned());
+                finish_answer(s, question, answer);
+            }
+            Err(error) => {
+                if let Some(question) = s.island.ask_pending.take() {
+                    s.island.ask_input = rune::TextEdit::new(question);
+                }
+                s.island.ask_error = Some(error);
+            }
         }
         changed = true;
     }
@@ -286,7 +632,10 @@ pub fn poll(s: &mut App) -> bool {
         s.island.tr_inbox = None;
         s.island.tr_busy = false;
         match result {
-            Ok(answer) => s.island.tr_output = answer,
+            Ok((answer, meta)) => {
+                s.island.tr_output = answer;
+                s.island.tr_meta = meta;
+            }
             Err(error) => s.island.tr_error = Some(error),
         }
         changed = true;
@@ -308,36 +657,81 @@ fn answer_lines(content: &str, color: Color) -> Vec<El> {
 
 fn copy_button(label: String, content: String, key: &str) -> El {
     row()
-        .h(26.0)
-        .px(10.0)
+        .h(22.0)
+        .px(8.0)
+        .gap(4.0)
         .center()
-        .radius(8.0)
-        .fill(ink(0.08))
-        .border(1.0, ink(0.12))
+        .radius(7.0)
+        .fill(ink(0.045))
+        .border(1.0, ink(0.09))
+        .child(icon(&ui::COPY, 10.0).color(ink(0.68)))
         .child(
             text(t("Copy"))
-                .font(face(10.5, 600.0))
-                .color(ui::rgb(INK)),
+                .font(face(9.5, 600.0))
+                .color(ink(0.68)),
         )
         .role("button")
         .label(label)
+        .focusable(true)
+        .press_on_return()
         .on_press_tx(move |_s: &mut App, tx: &mut rune::Tx| tx.copy(content.clone()))
         .key(key.to_owned())
+}
+
+fn new_chat_button() -> El {
+    row()
+        .h(22.0)
+        .px(8.0)
+        .gap(4.0)
+        .center()
+        .radius(7.0)
+        .fill(ink(0.045))
+        .border(1.0, ink(0.09))
+        .child(icon(&ui::PLUS, 10.0).color(ink(0.68)))
+        .child(
+            text(t("New chat"))
+                .font(face(9.5, 600.0))
+                .color(ink(0.68)),
+        )
+        .role("button")
+        .label(t("New chat"))
+        .focusable(true)
+        .press_on_return()
+        .on_press(|s: &mut App| {
+            s.island.ask_turns.clear();
+            s.island.ask_answer.clear();
+            s.island.ask_error = None;
+            s.island.ask_pending = None;
+        })
+        .key("notch-ask-new")
+}
+
+fn chat_turn(question: &str, answer: &str, accent: Color) -> El {
+    let mut turn = col().w_full().gap(4.0).child(
+        text(question.to_owned())
+            .font(face(10.0, 650.0))
+            .color(accent)
+            .wrap(),
+    );
+    for line in answer_lines(answer, ink(0.9)) {
+        turn = turn.child(line);
+    }
+    turn
 }
 
 pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
     let mut page = col().w_full().grow(1.0).gap(8.0);
     let input = el()
         .w_full()
-        .h(40.0)
-        .px(8.0)
+        .h(42.0)
+        .px(12.0)
         .center_y()
-        .radius(10.0)
-        .fill(ink(0.04))
-        .border(1.0, ink(0.12))
+        .radius(11.0)
+        .fill(ink(0.045))
+        .border(1.0, ink(0.10))
         .child(
             TextInput::new(&s.island.ask_input)
-                .placeholder(t("Ask anything… 25*18 works offline"))
+                .placeholder(t("Ask anything… tasks, time, math"))
                 .plain()
                 .width(None)
                 .on_edit(|s: &mut App| &mut s.island.ask_input)
@@ -347,77 +741,365 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
         )
         .key("notch-ask-box");
     page = page.child(input);
-    let mut body = col().w_full().grow(1.0).min_h(0.0).gap(6.0).py(4.0);
+
+    let mut controls = row().w_full().h(22.0).center_y().gap(6.0).child(
+        text(t("Offline: time · tasks · weather · math"))
+            .font(face(9.5, 500.0))
+            .color(ink(0.42)),
+    );
+    controls = controls.child(el().grow(1.0));
+    if !s.island.ask_turns.is_empty() && !s.island.ask_busy {
+        controls = controls.child(new_chat_button());
+    }
+    if !s.island.ask_answer.is_empty() && !s.island.ask_busy {
+        controls = controls.child(copy_button(
+            t("Copy answer").to_owned(),
+            s.island.ask_answer.clone(),
+            "notch-ask-copy",
+        ));
+    }
+    page = page.child(controls);
+
+    let mut body = col().w_full().gap(10.0).px(10.0).py(10.0);
+    if s.island.ask_turns.is_empty() && !s.island.ask_busy && s.island.ask_error.is_none() {
+        body = body.child(
+            text(t("Ask about your day, or type 25*18. Follow-ups stay in this chat."))
+                .font(face(10.5, 500.0))
+                .color(ink(0.45))
+                .wrap(),
+        );
+    }
+    for (index, (question, answer)) in s.island.ask_turns.iter().enumerate() {
+        if index > 0 {
+            body = body.child(el().w_full().h(1.0).fill(ink(0.07)));
+        }
+        body = body.child(chat_turn(question, answer, accent));
+    }
     if s.island.ask_busy {
+        if let Some(question) = &s.island.ask_pending {
+            if !s.island.ask_turns.is_empty() {
+                body = body.child(el().w_full().h(1.0).fill(ink(0.07)));
+            }
+            body = body.child(
+                text(question.clone())
+                    .font(face(10.0, 650.0))
+                    .color(accent)
+                    .wrap(),
+            );
+        }
         body = body.child(
             text(t("Thinking…"))
                 .font(face(11.0, 500.0))
                 .color(ink(0.55)),
         );
-    } else if let Some(error) = &s.island.ask_error {
+    }
+    if let Some(error) = &s.island.ask_error {
         body = body.child(
             text(error.clone())
                 .font(face(11.0, 500.0))
                 .color(ui::rgb(super::notch::RED))
                 .wrap(),
         );
-    } else if s.island.ask_answer.is_empty() {
-        body = body.child(
-            text(t("Answers flow in here. Math is answered locally; anything else uses your Assistant model."))
-                .font(face(10.5, 500.0))
-                .color(ink(0.45))
-                .wrap(),
-        );
-    } else {
-        for line in answer_lines(&s.island.ask_answer, ui::rgb(INK)) {
-            body = body.child(line);
-        }
     }
-    page = page.child(el().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(body).key("notch-ask-scroll"));
-    if !s.island.ask_answer.is_empty() && !s.island.ask_busy {
-        page = page.child(
-            row().w_full().child(el().grow(1.0)).child(copy_button(
-                t("Copy answer").to_owned(),
-                s.island.ask_answer.clone(),
-                "notch-ask-copy",
-            )),
-        );
-    }
-    let _ = accent;
+    let chat = el()
+        .w_full()
+        .radius(12.0)
+        .fill(ink(0.025))
+        .border(1.0, ink(0.08))
+        .child(body);
+    page = page.child(
+        el()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::stick_bottom())
+            .child(chat)
+            .key("notch-ask-scroll"),
+    );
+    page = page.child(
+        text(t("Enter sends · follow-ups remember this chat"))
+            .font(face(9.5, 500.0))
+            .color(ink(0.42)),
+    );
     page
+}
+
+fn language_trigger(s: &App, source: bool, accent: Color) -> El {
+    let key = if source { "notch-tr-source" } else { "notch-tr-target" };
+    let open = s.open.as_deref() == Some(key);
+    let (small, current) = if source {
+        (
+            t("From"),
+            if s.island.tr_source == 0 {
+                t("Auto").to_owned()
+            } else {
+                source_choice(s.island.tr_source).map(language_name).unwrap_or("Auto").to_owned()
+            },
+        )
+    } else {
+        (t("To"), target_choice(s.island.tr_target).1.to_owned())
+    };
+    row()
+        .size(126.0, 26.0)
+        .px(9.0)
+        .gap(6.0)
+        .center_y()
+        .radius(8.0)
+        .fill(if open { accent.alpha(0.13) } else { ink(0.05) })
+        .border(1.0, if open { accent.alpha(0.28) } else { ink(0.10) })
+        .child(
+            text(small)
+                .font(face(8.5, 600.0))
+                .color(ink(0.40)),
+        )
+        .child(
+            text(current.clone())
+                .font(face(10.0, 650.0))
+                .color(ink(0.86)),
+        )
+        .child(el().grow(1.0))
+        .child(icon(&ui::CHEVRON_DOWN, 8.0).color(ink(0.42)))
+        .role("button")
+        .label(format!("{small}: {current}"))
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |s: &mut App| {
+            s.open = if s.open.as_deref() == Some(key) { None } else { Some(key.to_owned()) };
+        })
+        .key(key)
+}
+
+fn language_option(name: &'static str, index: usize, current: usize, source: bool, accent: Color) -> El {
+    row()
+        .w_full()
+        .h(24.0)
+        .px(8.0)
+        .center_y()
+        .fill(if index == current { accent.alpha(0.16) } else { ink(0.0) })
+        .child(
+            text(name)
+                .font(face(10.0, if index == current { 650.0 } else { 500.0 }))
+                .color(ink(if index == current { 0.92 } else { 0.68 })),
+        )
+        .role("button")
+        .label(name)
+        .on_press(move |s: &mut App| {
+            if source {
+                s.island.tr_source = index;
+            } else {
+                s.island.tr_target = index;
+            }
+            s.open = None;
+        })
+        .key(format!("{}-{}", if source { "source" } else { "target" }, name))
+}
+
+fn language_menu(s: &App, source: bool, accent: Color) -> El {
+    let key = if source { "notch-tr-source" } else { "notch-tr-target" };
+    if s.open.as_deref() != Some(key) {
+        return el().size(0.0, 0.0);
+    }
+    let current = if source { s.island.tr_source } else { s.island.tr_target };
+    let mut list = col().w(126.0);
+    if source {
+        list = list.child(language_option(t("Auto"), 0, current, true, accent));
+    }
+    for (index, (_, name)) in LANGS.iter().enumerate() {
+        let choice = if source { index + 1 } else { index };
+        list = list.child(language_option(name, choice, current, source, accent));
+    }
+    el()
+        .absolute(0.0, 0.0)
+        .size(392.0, 278.0)
+        .fill(ink(0.0))
+        .role("button")
+        .label(t("Close language picker"))
+        .on_press(|s: &mut App| s.open = None)
+        .child(
+            el().absolute(if source { 0.0 } else { 163.0 }, 30.0).child(
+                el()
+                    .w(126.0)
+                    .max_h(154.0)
+                    .scroll(rune::ScrollSpec::default())
+                    .radius(9.0)
+                    .fill(ui::rgb("#111116"))
+                    .border(1.0, ink(0.14))
+                    .child(list),
+            ),
+        )
+        .key(format!("{key}-menu"))
+}
+
+fn swap_button(accent: Color) -> El {
+    row()
+        .size(25.0, 25.0)
+        .center()
+        .radius(8.0)
+        .fill(accent.alpha(0.11))
+        .border(1.0, accent.alpha(0.24))
+        .child(
+            text("⇄")
+                .font(face(12.0, 700.0))
+                .color(accent),
+        )
+        .role("button")
+        .label(t("Swap languages"))
+        .focusable(true)
+        .press_on_return()
+        .on_press(|s: &mut App| {
+            let target = s.island.tr_target.min(LANGS.len() - 1);
+            if s.island.tr_source == 0 {
+                s.island.tr_source = target + 1;
+                s.island.tr_target = 0;
+            } else {
+                let source = (s.island.tr_source - 1).min(LANGS.len() - 1);
+                s.island.tr_source = target + 1;
+                s.island.tr_target = source;
+            }
+            s.open = None;
+        })
+        .key("notch-tr-swap")
+}
+
+fn output_lines(s: &App) -> Vec<El> {
+    if s.island.tr_busy {
+        return vec![text(t("Translating…"))
+            .font(face(11.0, 500.0))
+            .color(ink(0.55))];
+    }
+    if let Some(error) = &s.island.tr_error {
+        return vec![text(error.clone())
+            .font(face(11.0, 500.0))
+            .color(ui::rgb(super::notch::RED))
+            .wrap()];
+    }
+    if s.island.tr_output.is_empty() {
+        return vec![text(t("The translation appears here."))
+            .font(face(11.0, 500.0))
+            .color(ink(0.34))];
+    }
+    answer_lines(&s.island.tr_output, ink(0.88))
+}
+
+fn translate_meta(s: &App) -> String {
+    if let Some(code) = s.island.tr_meta.strip_prefix("detected:") {
+        let detected = language_name(code);
+        return if is_indonesian() {
+            format!("Google free · terdeteksi {detected}")
+        } else {
+            format!("Google free · detected {detected}")
+        };
+    }
+    if s.island.tr_meta == "mymemory" {
+        return t("MyMemory free").to_owned();
+    }
+    if let Some(provider) = s.island.tr_meta.strip_prefix("provider:") {
+        return format!("{provider} · {}", t("AI fallback"));
+    }
+    t("Google free").to_owned()
 }
 
 pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
     let mut page = col().w_full().grow(1.0).gap(8.0);
     let used = s.island.tr_input.text.chars().count();
-    let input = el()
-        .w_full()
-        .h(72.0)
-        .px(8.0)
-        .py(6.0)
-        .radius(10.0)
-        .fill(ink(0.04))
-        .border(1.0, ink(0.12))
-        .child(
-            TextInput::new(&s.island.tr_input)
-                .placeholder(t("Type or paste text, Enter translates"))
-                .plain()
-                .width(None)
-                // The box is 72 tall; without a matching height the editor only hears
-                // clicks on its first line and the rest of the box feels dead.
-                .height(60.0)
-                .on_edit(|s: &mut App| &mut s.island.tr_input)
-                .on_submit(translate_submit)
-                .build(k),
-        )
-        .key("notch-tr-input");
-    page = page.child(input);
     page = page.child(
         row()
             .w_full()
+            .h(26.0)
+            .gap(6.0)
+            .center_y()
+            .child(language_trigger(s, true, accent))
+            .child(swap_button(accent))
+            .child(language_trigger(s, false, accent))
+            .child(el().grow(1.0))
+            .child(
+                row()
+                    .h(18.0)
+                    .px(6.0)
+                    .center()
+                    .radius(6.0)
+                    .fill(ui::rgb(super::notch::OK).alpha(0.12))
+                    .child(
+                        text(t("Free"))
+                            .font(face(8.5, 700.0))
+                            .color(ui::rgb(super::notch::OK)),
+                    ),
+            ),
+    );
+
+    let source_card = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h(184.0)
+        .px(10.0)
+        .py(10.0)
+        .gap(8.0)
+        .radius(12.0)
+        .fill(ink(0.04))
+        .border(1.0, ink(0.08))
+        .child(
+            text(t("Source"))
+                .font(face(8.5, 700.0))
+                .color(ink(0.38)),
+        )
+        .child(
+            TextArea::new(&s.island.tr_input)
+                .placeholder(t("Type or paste text, Enter translates"))
+                .plain()
+                .width(None)
+                .rows(7)
+                .on_edit(|s: &mut App| &mut s.island.tr_input)
+                .on_submit(translate_submit)
+                .build(k)
+                .key("notch-tr-input"),
+        )
+        .key("notch-tr-source-card");
+
+    let mut output_body = col().w_full().gap(6.0);
+    for line in output_lines(s) {
+        output_body = output_body.child(line);
+    }
+    let output_card = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h(184.0)
+        .px(10.0)
+        .py(10.0)
+        .gap(8.0)
+        .radius(12.0)
+        .fill(accent.alpha(0.075))
+        .border(1.0, accent.alpha(0.18))
+        .child(
+            text(t("Translation"))
+                .font(face(8.5, 700.0))
+                .color(ink(0.38)),
+        )
+        .child(
+            el()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(output_body)
+                .key("notch-tr-scroll"),
+        )
+        .key("notch-tr-output-card");
+
+    page = page.child(
+        row()
+            .w_full()
+            .h(184.0)
+            .gap(8.0)
+            .child(source_card)
+            .child(output_card),
+    );
+    page = page.child(
+        row()
+            .w_full()
+            .h(22.0)
             .center_y()
             .child(
-                text(t("Indonesian ↔ English, detected for you"))
+                text(translate_meta(s))
                     .font(face(9.5, 500.0))
                     .color(ink(0.45)),
             )
@@ -425,72 +1107,25 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
             .child(
                 text(format!("{used} / {TR_LIMIT}"))
                     .font(face(9.5, 500.0))
-                    .color(ink(if used > TR_LIMIT { 0.9 } else { 0.45 })),
+                    .color(ink(if used > TR_LIMIT { 0.9 } else { 0.35 })),
             ),
     );
-    let mut body = col().w_full().grow(1.0).min_h(0.0).gap(6.0).py(4.0);
-    if s.island.tr_busy {
-        body = body.child(
-            text(t("Translating…"))
-                .font(face(11.0, 500.0))
-                .color(ink(0.55)),
-        );
-    } else if let Some(error) = &s.island.tr_error {
-        body = body.child(
-            text(error.clone())
-                .font(face(11.0, 500.0))
-                .color(ui::rgb(super::notch::RED))
-                .wrap(),
-        );
-    } else if s.island.tr_output.is_empty() {
-        body = body.child(
-            text(t("The translation appears here."))
-                .font(face(10.5, 500.0))
-                .color(ink(0.45)),
-        );
-    } else {
-        for line in answer_lines(&s.island.tr_output, ui::rgb(INK)) {
-            body = body.child(line);
-        }
-    }
-    page = page.child(el().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(body).key("notch-tr-scroll"));
-    page = page.child(
-        row()
-            .w_full()
-            .center_y()
-            .child(
-                row()
-                    .h(28.0)
-                    .px(12.0)
-                    .center()
-                    .radius(8.0)
-                    .fill(accent.alpha(if s.island.tr_input.text.trim().is_empty() {
-                        0.25
-                    } else {
-                        0.9
-                    }))
-                    .child(
-                        text(t("Translate"))
-                            .font(face(11.0, 650.0))
-                            .color(ui::rgb("#000000")),
-                    )
-                    .role("button")
-                    .label(t("Translate"))
-                    .on_press_tx(translate_submit)
-                    .key("notch-tr-go"),
-            )
-            .child(el().grow(1.0))
-            .child(if s.island.tr_output.is_empty() {
-                el().size(1.0, 1.0)
-            } else {
-                copy_button(
-                    t("Copy translation").to_owned(),
-                    s.island.tr_output.clone(),
-                    "notch-tr-copy",
-                )
-            }),
+    let mut footer = row().w_full().h(22.0).center_y().child(
+        text(t("Enter translates · Shift+Enter new line"))
+            .font(face(9.5, 500.0))
+            .color(ink(0.42)),
     );
-    page
+    footer = footer.child(el().grow(1.0));
+    if !s.island.tr_output.is_empty() {
+        footer = footer.child(copy_button(
+            t("Copy translation").to_owned(),
+            s.island.tr_output.clone(),
+            "notch-tr-copy",
+        ));
+    }
+    page = page.child(footer);
+    page.child(language_menu(s, true, accent))
+        .child(language_menu(s, false, accent))
 }
 
 #[cfg(test)]

@@ -79,15 +79,17 @@ const SHORTCUTS: [(&str, &[&str]); 5] = [
     ("Quick add: save", &["Ctrl", "Enter"]),
 ];
 
-const NOTCH_TABS: [(&str, &Icon); 8] = [
-    ("Today", &ui::SUN),
-    ("Capture", &ui::PLUS),
-    ("Focus", &ui::TIMER),
-    ("Media", &ui::MUSIC),
-    ("Agenda", &ui::CALENDAR),
-    ("Search", &ui::SEARCH),
-    ("Reminders", &ui::BELL),
-    ("System", &ui::GAUGE),
+const NOTCH_TABS: [(usize, &str, &Icon); 10] = [
+    (0, "Today", &ui::SUN),
+    (1, "Capture", &ui::PLUS),
+    (2, "Focus", &ui::TIMER),
+    (3, "Media", &ui::MUSIC),
+    (4, "Agenda", &ui::CALENDAR),
+    (5, "Search", &ui::SEARCH),
+    (6, "Reminders", &ui::BELL),
+    (8, "Ask", &ui::SPARKLES),
+    (9, "Translate", &ui::LANGUAGES),
+    (10, "System", &ui::GAUGE),
 ];
 
 pub fn section_name(s: &App) -> &'static str {
@@ -377,9 +379,12 @@ fn appearance(s: &App, k: &Kit) -> El {
 }
 
 fn notch(s: &App, k: &Kit) -> El {
-    let first = saved(s, "notch.default_tab", "0").parse().unwrap_or(0usize);
+    let first = saved(s, "notch.default_tab", "0")
+        .parse()
+        .map(super::island::visible_tab)
+        .unwrap_or(0);
     let mut tabs = col().w_full().gap(6.0);
-    for (index, (name, glyph)) in NOTCH_TABS.iter().enumerate() {
+    for (index, name, glyph) in NOTCH_TABS.iter().copied() {
         let picked = index == first;
         let mut item = row()
             .w_full()

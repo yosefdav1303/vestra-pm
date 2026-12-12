@@ -12,7 +12,7 @@ use crate::i18n::t;
 use crate::ui;
 
 /// The brand hue of the sender, like the toast itself carries.
-fn brand(app: &str) -> &'static str {
+pub(super) fn brand(app: &str) -> &'static str {
     match app {
         "whatsapp" => "#25D366",
         "telegram" => "#229ED9",

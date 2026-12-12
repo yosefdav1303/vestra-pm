@@ -34,6 +34,11 @@ const TABS: [(&str, &Icon, &str); 11] = [
     ("Translate", &ui::LANGUAGES, BLUE),
     ("System", &ui::GAUGE, "#b8c0cc"),
 ];
+/// The rail keeps only the daily surfaces visible; less-used tools live behind More,
+/// while Messages stays contextual instead of becoming a permanent destination.
+const RAIL_CORE: [usize; 6] = [0, 1, 2, 3, 8, 9];
+const RAIL_MORE: [usize; 4] = [4, 5, 6, 10];
+
 const PANEL: &str = "#0a0a0c";
 pub(super) const INK: &str = "#e6e9f5";
 pub(super) const AMBER: &str = "#edbe5a";
@@ -65,18 +70,27 @@ pub struct Island {
     pub day: Option<NaiveDate>,
     /// What Capture saved last, newest first: its kind and first line.
     pub captured: Vec<(usize, String)>,
-    /// The Ask tab's question box, latest answer, and the provider call in flight.
+    /// The Ask tab's question box, short chat, latest answer, and provider call in flight.
     pub ask_input: rune::TextEdit,
+    pub ask_turns: Vec<(String, String)>,
+    pub ask_pending: Option<String>,
     pub ask_answer: String,
     pub ask_error: Option<String>,
     pub ask_busy: bool,
     pub ask_inbox: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
-    /// The Translate tab's source box, latest translation, and the provider call in flight.
+    /// The Translate tab's source box, language choices, latest translation, and call in flight.
     pub tr_input: rune::TextEdit,
+    /// 0 is automatic; otherwise one more than the language's index in `LANGS`.
+    pub tr_source: usize,
+    /// Index into the target language list in `notch_ask`.
+    pub tr_target: usize,
     pub tr_output: String,
+    pub tr_meta: String,
     pub tr_error: Option<String>,
     pub tr_busy: bool,
-    pub tr_inbox: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    pub tr_inbox: Option<std::sync::mpsc::Receiver<Result<(String, String), String>>>,
+    /// The newest mirrored notification this window has seen: its Windows id and timestamp.
+    pub notif_latest: Option<(u32, i64)>,
     /// The hotkey chord serial this window last answered, and an Ask opening left
     /// waiting for the window to finish unhiding.
     pub summon_seen: u64,
@@ -98,15 +112,21 @@ impl Default for Island {
             day: None,
             captured: Vec::new(),
             ask_input: rune::TextEdit::default(),
+            ask_turns: Vec::new(),
+            ask_pending: None,
             ask_answer: String::new(),
             ask_error: None,
             ask_busy: false,
             ask_inbox: None,
             tr_input: rune::TextEdit::default(),
+            tr_source: 0,
+            tr_target: 1,
             tr_output: String::new(),
+            tr_meta: String::new(),
             tr_error: None,
             tr_busy: false,
             tr_inbox: None,
+            notif_latest: None,
             summon_seen: 0,
             summon_open: false,
         }
@@ -406,6 +426,25 @@ fn pill(s: &App) -> El {
     let small = |words: String| text(words).font(face(10.5, 500.0)).color(ink(0.5));
     let mut line = row().w_full().min_w(0.0).gap(8.0).center_y().justify_center();
     match island::pill(s) {
+        Pill::Message => {
+            if let Some(item) = crate::notif::items().first() {
+                let accent = ui::rgb(notch_msg::brand(&item.app));
+                let summary = if item.body.is_empty() {
+                    format!("{} · {}", item.app_name, item.title)
+                } else {
+                    format!("{} · {} — {}", item.app_name, item.title, item.body)
+                };
+                line = line
+                    .child(el().size(7.0, 7.0).radius(3.5).fill(accent))
+                    .child(
+                        el().grow(1.0).min_w(0.0).child(
+                            strong(summary).truncate(),
+                        ),
+                    );
+            } else {
+                line = line.child(strong(t("Message").to_owned()));
+            }
+        }
         Pill::Focus => {
             let title = s
                 .timer
@@ -1496,6 +1535,121 @@ fn mix(over: Color, under: Color, share: f32) -> Color {
     }
 }
 
+fn rail_button(index: usize, current: usize) -> El {
+    let (name, glyph, accent) = TABS[index];
+    let accent = ui::rgb(accent);
+    let on = index == current;
+    col()
+        .size(46.0, 42.0)
+        .gap(3.0)
+        .center()
+        .radius(9.0)
+        .fill(if on { accent.alpha(0.16) } else { ink(0.0) })
+        .child(icon(glyph, 14.0).color(if on { accent } else { ink(0.55) }))
+        .child(
+            text(t(name))
+                .font(face(7.5, 600.0))
+                .color(ink(if on { 1.0 } else { 0.55 })),
+        )
+        .role("tab")
+        .label(t(name))
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |s: &mut App| {
+            s.island.tab = index;
+            s.open = None;
+        })
+        .key(format!("notch-tab-{index}"))
+}
+
+fn more_button(current: usize, open: bool) -> El {
+    let on = RAIL_MORE.contains(&current);
+    let shown = on || open;
+    let accent = if on { ui::rgb(TABS[current].2) } else { ink(0.55) };
+    col()
+        .size(46.0, 42.0)
+        .gap(3.0)
+        .center()
+        .radius(9.0)
+        .fill(if shown { accent.alpha(0.16) } else { ink(0.0) })
+        .child(
+            text("•••")
+                .font(face(10.0, 700.0))
+                .color(if shown { accent } else { ink(0.55) }),
+        )
+        .child(
+            text(t("More"))
+                .font(face(7.5, 600.0))
+                .color(ink(if shown { 1.0 } else { 0.55 })),
+        )
+        .role("button")
+        .label(t("More notch tools"))
+        .focusable(true)
+        .press_on_return()
+        .on_press(|s: &mut App| {
+            s.open = if s.open.as_deref() == Some("notch-more") {
+                None
+            } else {
+                Some("notch-more".to_owned())
+            };
+        })
+        .key("notch-more")
+}
+
+fn more_menu(s: &App) -> El {
+    if s.open.as_deref() != Some("notch-more") {
+        return el().size(0.0, 0.0);
+    }
+    let mut list = col().w_full().py(4.0);
+    for index in RAIL_MORE {
+        let (name, glyph, accent) = TABS[index];
+        let accent = ui::rgb(accent);
+        let on = index == s.island.tab;
+        list = list.child(
+            row()
+                .w_full()
+                .h(30.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .fill(if on { accent.alpha(0.14) } else { ink(0.0) })
+                .child(icon(glyph, 13.0).color(if on { accent } else { ink(0.58) }))
+                .child(
+                    text(t(name))
+                        .font(face(10.5, if on { 650.0 } else { 500.0 }))
+                        .color(ink(if on { 0.95 } else { 0.72 })),
+                )
+                .role("button")
+                .label(t(name))
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |s: &mut App| {
+                    s.island.tab = index;
+                    s.open = None;
+                })
+                .key(format!("notch-more-{index}")),
+        );
+    }
+    el()
+        .absolute(0.0, 0.0)
+        .size(PANEL_SIZE.0, PANEL_SIZE.1)
+        .fill(ink(0.0))
+        .role("button")
+        .label(t("Close more notch tools"))
+        .on_press(|s: &mut App| s.open = None)
+        .child(
+            el().absolute(250.0, 202.0).child(
+                col()
+                    .w(158.0)
+                    .radius(12.0)
+                    .fill(ui::rgb("#111116"))
+                    .border(1.0, ink(0.14))
+                    .child(list),
+            ),
+        )
+        .key("notch-more-menu")
+}
+
 fn panel(s: &App, k: &Kit) -> El {
     let tab = s.island.tab.min(TABS.len() - 1);
     let (name, glyph, accent) = TABS[tab];
@@ -1519,6 +1673,9 @@ fn panel(s: &App, k: &Kit) -> El {
         4 => Local::now().format("%A, %-d %B").to_string(),
         5 => t("local workspace").to_owned(),
         6 => format!("{} {}", reminders(s).len(), t("active")),
+        7 => t("mirrored notifications").to_owned(),
+        8 => t("answers, follow-ups, workspace facts").to_owned(),
+        9 => t("free translation, language picker").to_owned(),
         _ => t("device status").to_owned(),
     };
     let panel_fill = ui::rgb(PANEL);
@@ -1569,29 +1726,10 @@ fn panel(s: &App, k: &Kit) -> El {
         .center_y()
         .justify_between()
         .border_sides([1.0, 0.0, 0.0, 0.0], ink(0.08));
-    for (index, (name, glyph, _)) in TABS.iter().enumerate() {
-        let on = index == tab;
-        rail = rail.child(
-            col()
-                .size(36.0, 42.0)
-                .gap(3.0)
-                .center()
-                .radius(9.0)
-                .fill(if on { accent.alpha(0.16) } else { ink(0.0) })
-                .child(icon(glyph, 14.0).color(if on { accent } else { ink(0.55) }))
-                .child(
-                    text(t(name))
-                        .font(face(7.0, 600.0))
-                        .color(ink(if on { 1.0 } else { 0.55 })),
-                )
-                .role("tab")
-                .label(t(name))
-                .focusable(true)
-                .press_on_return()
-                .on_press(move |s: &mut App| s.island.tab = index)
-                .key(format!("notch-tab-{index}")),
-        );
+    for index in RAIL_CORE {
+        rail = rail.child(rail_button(index, tab));
     }
+    rail = rail.child(more_button(tab, s.open.as_deref() == Some("notch-more")));
     let mut inner = col()
         .w_full()
         .grow(1.0)
@@ -1628,6 +1766,7 @@ fn panel(s: &App, k: &Kit) -> El {
         .child(head)
         .child(inner.child(body))
         .child(rail)
+        .child(more_menu(s))
 }
 
 /// The Notch's arrival once, when its window shows, as the React client's `notch-in`.
@@ -1719,6 +1858,14 @@ mod tests {
             (centre - 140.0).abs() < 1.5,
             "lyric centre {centre} should sit at the pill centre 140.0; glyphs {glyphs:?}"
         );
+    }
+
+    #[test]
+    fn messages_stay_contextual_instead_of_joining_the_rail() {
+        assert!(!RAIL_CORE.contains(&7));
+        assert!(!RAIL_MORE.contains(&7));
+        assert_eq!(RAIL_CORE, [0, 1, 2, 3, 8, 9]);
+        assert_eq!(RAIL_MORE, [4, 5, 6, 10]);
     }
 
     #[test]
