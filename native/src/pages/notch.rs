@@ -8,6 +8,7 @@ use vestra_core::Task;
 
 use super::focus::clock;
 use super::island::{self, Mode, Pill, Shell, Style};
+use super::notch_ask;
 use super::notch_desk;
 use crate::App;
 use crate::i18n::t;
@@ -19,7 +20,7 @@ const PANEL_SIZE: (f32, f32) = (420.0, 390.0);
 /// How often the Notch rereads what the main window may have changed.
 pub const NOTCH_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 
-const TABS: [(&str, &Icon, &str); 8] = [
+const TABS: [(&str, &Icon, &str); 10] = [
     ("Today", &ui::SUN, AMBER),
     ("Capture", &ui::PLUS, BLUE),
     ("Focus", &ui::TIMER, AMBER),
@@ -27,13 +28,15 @@ const TABS: [(&str, &Icon, &str); 8] = [
     ("Agenda", &ui::CALENDAR, OK),
     ("Search", &ui::SEARCH, BLUE),
     ("Reminders", &ui::BELL, "#f5857d"),
+    ("Ask", &ui::SPARKLES, "#b58cf0"),
+    ("Translate", &ui::LANGUAGES, BLUE),
     ("System", &ui::GAUGE, "#b8c0cc"),
 ];
 const PANEL: &str = "#0a0a0c";
 pub(super) const INK: &str = "#e6e9f5";
 pub(super) const AMBER: &str = "#edbe5a";
 const BLUE: &str = "#6bbfe8";
-const RED: &str = "#f2716b";
+pub(super) const RED: &str = "#f2716b";
 pub(super) const OK: &str = "#4fcf8c";
 const REMINDERS: &str = "notch.reminders";
 pub(super) const CITY: &str = "notch.weather_city";
@@ -60,6 +63,18 @@ pub struct Island {
     pub day: Option<NaiveDate>,
     /// What Capture saved last, newest first: its kind and first line.
     pub captured: Vec<(usize, String)>,
+    /// The Ask tab's question box, latest answer, and the provider call in flight.
+    pub ask_input: rune::TextEdit,
+    pub ask_answer: String,
+    pub ask_error: Option<String>,
+    pub ask_busy: bool,
+    pub ask_inbox: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// The Translate tab's source box, latest translation, and the provider call in flight.
+    pub tr_input: rune::TextEdit,
+    pub tr_output: String,
+    pub tr_error: Option<String>,
+    pub tr_busy: bool,
+    pub tr_inbox: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
 }
 
 impl Default for Island {
@@ -76,6 +91,16 @@ impl Default for Island {
             desk: crate::desk::Desk::default(),
             day: None,
             captured: Vec::new(),
+            ask_input: rune::TextEdit::default(),
+            ask_answer: String::new(),
+            ask_error: None,
+            ask_busy: false,
+            ask_inbox: None,
+            tr_input: rune::TextEdit::default(),
+            tr_output: String::new(),
+            tr_error: None,
+            tr_busy: false,
+            tr_inbox: None,
         }
     }
 }
@@ -1514,12 +1539,14 @@ fn panel(s: &App, k: &Kit) -> El {
         4 => agenda_tab(s, accent),
         5 => search_tab(s, k),
         6 => reminders_tab(s, k),
+        7 => notch_ask::ask_tab(s, k, accent),
+        8 => notch_ask::translate_tab(s, k, accent),
         _ => notch_desk::system_tab(s),
     };
     let mut rail = row()
         .w_full()
         .h(52.0)
-        .px(8.0)
+        .px(4.0)
         .center_y()
         .justify_between()
         .border_sides([1.0, 0.0, 0.0, 0.0], ink(0.08));
@@ -1527,7 +1554,7 @@ fn panel(s: &App, k: &Kit) -> El {
         let on = index == tab;
         rail = rail.child(
             col()
-                .size(48.0, 42.0)
+                .size(40.0, 42.0)
                 .gap(3.0)
                 .center()
                 .radius(9.0)
@@ -1535,7 +1562,7 @@ fn panel(s: &App, k: &Kit) -> El {
                 .child(icon(glyph, 14.0).color(if on { accent } else { ink(0.55) }))
                 .child(
                     text(t(name))
-                        .font(face(8.5, 600.0))
+                        .font(face(7.5, 600.0))
                         .color(ink(if on { 1.0 } else { 0.55 })),
                 )
                 .role("tab")

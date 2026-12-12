@@ -108,7 +108,7 @@ impl Prefs {
                 .map_or(1.0, |size| size.clamp(ZOOM.0, ZOOM.1)),
             first_tab: setting("notch.default_tab")
                 .and_then(|tab| tab.parse().ok())
-                .filter(|tab| *tab < 8)
+                .filter(|tab| *tab < 10)
                 .unwrap_or(0),
             overdue: on("notch.pill_overdue"),
             focus: on("notch.pill_focus"),
@@ -622,6 +622,13 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     if desk != s.island.desk {
         s.island.desk = desk;
         changed = true;
+    }
+    if super::notch_ask::poll(s) {
+        changed = true;
+    }
+    // Answers arrive on background threads; keep the frames coming while one is out.
+    if s.island.ask_busy || s.island.tr_busy {
+        tx.wake_after(Duration::from_millis(150));
     }
     let live = Pill::pick(&s.island.shell.prefs, told(s));
     // The turn runs on wall-clock time, not on a per-window timer: every Notch window on
