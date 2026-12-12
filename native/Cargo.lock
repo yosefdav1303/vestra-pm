@@ -4985,7 +4985,7 @@ dependencies = [
 
 [[package]]
 name = "vestra-native"
-version = "0.7.37"
+version = "0.7.38"
 dependencies = [
  "base64 0.22.1",
  "chrono",

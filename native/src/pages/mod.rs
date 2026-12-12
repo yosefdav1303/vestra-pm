@@ -58,6 +58,7 @@ mod library;
 mod menu;
 mod mockup;
 mod notch;
+pub(crate) mod notch_ask;
 mod notch_desk;
 mod notch_speed;
 mod notes;
