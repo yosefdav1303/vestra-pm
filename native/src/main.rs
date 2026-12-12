@@ -5,6 +5,7 @@
 mod acp;
 mod autostart;
 mod corners;
+mod hotkey;
 mod desk;
 mod i18n;
 mod pages;
@@ -1314,6 +1315,7 @@ fn main() {
         return;
     }
     tray::start();
+    hotkey::start();
     rune::run_windows(|displays| {
         // Started at sign-in, only the Notch shows; it opens the main window when asked.
         if autostart::launched_at_login() {

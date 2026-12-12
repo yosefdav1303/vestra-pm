@@ -342,9 +342,10 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .width(None)
                 .on_edit(|s: &mut App| &mut s.island.ask_input)
                 .on_submit(ask_submit)
-                .build(k),
+                .build(k)
+                .key("notch-ask-input"),
         )
-        .key("notch-ask-input");
+        .key("notch-ask-box");
     page = page.child(input);
     let mut body = col().w_full().grow(1.0).min_h(0.0).gap(6.0).py(4.0);
     if s.island.ask_busy {
