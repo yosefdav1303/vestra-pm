@@ -59,7 +59,6 @@ mod menu;
 mod mockup;
 mod notch;
 pub(crate) mod notch_ask;
-pub(crate) mod notch_msg;
 mod notch_desk;
 mod notes;
 mod notes_code;
