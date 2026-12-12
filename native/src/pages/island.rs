@@ -616,7 +616,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     }
     if s.island.summon_open && !s.island.shell.minimized {
         s.island.summon_open = false;
-        s.island.tab = 7;
+        s.island.tab = 8;
         apply(s, Event::Entered(None), tx, "summon");
         tx.focus("notch-ask-input", false);
     }
