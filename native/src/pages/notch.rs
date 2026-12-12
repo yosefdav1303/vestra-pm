@@ -728,12 +728,6 @@ fn today_tab(s: &App, k: &Kit, accent: Color) -> El {
             body = body.child(task_row(task, false));
         }
     }
-    // Agenda and Reminders live inside Today now — one home for everything time-based.
-    body = body.child(kicker(t("Next 7 days")));
-    body = body.child(week_strip(s, accent));
-    for line in agenda_rows(s) {
-        body = body.child(line);
-    }
     let count = reminders(s).len();
     body = body.child(kicker(format!("{} · {}", t("Reminders"), count)));
     for line in reminder_rows(s) {
