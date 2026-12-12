@@ -376,6 +376,30 @@ fn surface(shape: El, style: Style, round: f32) -> El {
     }
 }
 
+/// One lyric line in the collapsed pill. The equalizer sits only on the left, so the line
+/// needs a matching spacer on the right; otherwise the words centre over the space left of
+/// the pill, not over the pill itself, and the lyric reads off-centre. The text must fill
+/// its flexible slot too: `align` centres inside the text box, not in the pill around it.
+fn lyric_line(words: &str) -> El {
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .center_y()
+        .child(notch_desk::bars())
+        .child(
+            el().grow(1.0).min_w(0.0).child(
+                text(words.to_owned())
+                    .font(face(11.5, 650.0))
+                    .color(ui::rgb(INK))
+                    .w_full()
+                    .truncate()
+                    .align(rune::Align::Center),
+            ),
+        )
+        .child(el().size(10.0, 11.0))
+}
+
 fn pill(s: &App) -> El {
     let found = buckets(&s.store.tasks);
     let strong = |words: String| text(words).font(face(11.5, 650.0)).color(ui::rgb(INK));
@@ -429,21 +453,7 @@ fn pill(s: &App) -> El {
         }
         Pill::Lyric => {
             let words = s.island.desk.lyric().map_or("", |(_, line, _)| line);
-            // The equalizer sits only on the left, so the line needs a matching spacer on
-            // the right — otherwise the words centre over the space left of the pill, not
-            // over the pill itself, and the lyric reads off-centre.
-            line = line
-                .child(notch_desk::bars())
-                .child(
-                    el().grow(1.0).min_w(0.0).child(
-                        text(words.to_owned())
-                            .font(face(10.5, 500.0))
-                            .color(ui::rgb(INK))
-                            .truncate()
-                            .align(rune::Align::Center),
-                    ),
-                )
-                .child(el().size(10.0, 11.0));
+            line = lyric_line(words);
         }
         Pill::Idle | Pill::Sky => {
             let now = Local::now();
@@ -1673,6 +1683,42 @@ mod tests {
             due_date: due,
             ..Task::default()
         }
+    }
+
+    #[test]
+    fn lyric_glyphs_centre_across_the_whole_pill() {
+        fn view(_: &(), _: &mut rune::Cx<()>) -> El {
+            row()
+                .size(280.0, NOTCH_SIZE.1)
+                .px(12.0)
+                .center()
+                .child(lyric_line("Love of My Life"))
+        }
+
+        let mut rt = rune::Runtime::new(
+            (),
+            view,
+            (280.0, NOTCH_SIZE.1),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let glyphs: Vec<[f32; 4]> = rt
+            .instances
+            .iter()
+            .filter(|instance| instance.params[1] == rune::render::KIND_GLYPH)
+            .map(|instance| instance.rect)
+            .collect();
+        assert!(!glyphs.is_empty(), "the lyric draws glyphs");
+        let left = glyphs.iter().map(|rect| rect[0]).fold(f32::INFINITY, f32::min);
+        let right = glyphs
+            .iter()
+            .map(|rect| rect[0] + rect[2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let centre = (left + right) * 0.5;
+        assert!(
+            (centre - 140.0).abs() < 1.5,
+            "lyric centre {centre} should sit at the pill centre 140.0; glyphs {glyphs:?}"
+        );
     }
 
     #[test]
