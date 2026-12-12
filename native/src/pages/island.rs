@@ -599,6 +599,27 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::ZERO);
         }
     }
+    // Ctrl+Alt+Space summons the Ask tab from anywhere. Only the primary Notch answers;
+    // a hidden window unhides first — the open waits one tick for it — and the others
+    // just note the serial so they do not all pop open at once.
+    let summon = crate::hotkey::summoned();
+    if summon != s.island.summon_seen {
+        s.island.summon_seen = summon;
+        if summon > 0 && s.island.key == "notch" {
+            s.island.summon_open = true;
+            if s.store.setting("notch.hidden").as_deref() == Some("true") {
+                s.store.write(|connection| {
+                    vestra_core::write_setting(connection, "notch.hidden", "false")
+                });
+            }
+        }
+    }
+    if s.island.summon_open && !s.island.shell.minimized {
+        s.island.summon_open = false;
+        s.island.tab = 7;
+        apply(s, Event::Entered(None), tx, "summon");
+        tx.focus("notch-ask-input", false);
+    }
     match s.island.shell.hover.take() {
         Some(event @ Event::Entered(_)) => apply(s, event, tx, "entered"),
         Some(event) => apply(s, event, tx, "left"),

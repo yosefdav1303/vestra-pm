@@ -75,6 +75,10 @@ pub struct Island {
     pub tr_error: Option<String>,
     pub tr_busy: bool,
     pub tr_inbox: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// The hotkey chord serial this window last answered, and an Ask opening left
+    /// waiting for the window to finish unhiding.
+    pub summon_seen: u64,
+    pub summon_open: bool,
 }
 
 impl Default for Island {
@@ -101,6 +105,8 @@ impl Default for Island {
             tr_error: None,
             tr_busy: false,
             tr_inbox: None,
+            summon_seen: 0,
+            summon_open: false,
         }
     }
 }
