@@ -720,7 +720,7 @@ fn chat_turn(question: &str, answer: &str, accent: Color) -> El {
 }
 
 pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
-    let mut page = col().w_full().grow(1.0).gap(8.0);
+    let mut page = col().w_full().grow(1.0).min_h(0.0).gap(8.0);
     let input = el()
         .w_full()
         .h(42.0)
@@ -1000,7 +1000,7 @@ fn translate_meta(s: &App) -> String {
 }
 
 pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
-    let mut page = col().w_full().grow(1.0).gap(8.0);
+    let mut page = col().w_full().grow(1.0).min_h(0.0).gap(8.0);
     let used = s.island.tr_input.text.chars().count();
     page = page.child(
         row()
@@ -1030,7 +1030,8 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
     let source_card = col()
         .grow(1.0)
         .min_w(0.0)
-        .h(184.0)
+        .h_full()
+        .clip_rounded(12.0)
         .px(10.0)
         .py(10.0)
         .gap(8.0)
@@ -1043,15 +1044,23 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .color(ink(0.38)),
         )
         .child(
-            TextArea::new(&s.island.tr_input)
-                .placeholder(t("Type or paste text, Enter translates"))
-                .plain()
-                .width(None)
-                .rows(7)
-                .on_edit(|s: &mut App| &mut s.island.tr_input)
-                .on_submit(translate_submit)
-                .build(k)
-                .key("notch-tr-input"),
+            el()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(
+                    TextArea::new(&s.island.tr_input)
+                        .placeholder(t("Type or paste text, Enter translates"))
+                        .plain()
+                        .width(None)
+                        .rows(7)
+                        .on_edit(|s: &mut App| &mut s.island.tr_input)
+                        .on_submit(translate_submit)
+                        .build(k)
+                        .key("notch-tr-input"),
+                )
+                .key("notch-tr-source-scroll"),
         )
         .key("notch-tr-source-card");
 
@@ -1062,7 +1071,8 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
     let output_card = col()
         .grow(1.0)
         .min_w(0.0)
-        .h(184.0)
+        .h_full()
+        .clip_rounded(12.0)
         .px(10.0)
         .py(10.0)
         .gap(8.0)
@@ -1088,7 +1098,8 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
     page = page.child(
         row()
             .w_full()
-            .h(184.0)
+            .grow(1.0)
+            .min_h(0.0)
             .gap(8.0)
             .child(source_card)
             .child(output_card),
