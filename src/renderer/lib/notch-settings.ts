@@ -9,6 +9,7 @@ export const NOTCH_TABS = [
   "Search",
   "Reminders",
   "System",
+  "Ask",
 ] as const;
 
 export type NotchSettings = {

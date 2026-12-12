@@ -35,6 +35,7 @@ import {
   Settings2,
   SkipBack,
   SkipForward,
+  Sparkles,
   SquareCheck,
   Sun,
   SunDim,
@@ -55,6 +56,7 @@ import {
   useTasks,
 } from "@/renderer/hooks/use-tasks";
 import { dateLocale, days, LANG_KEY, t } from "@/renderer/lib/i18n";
+import { aiAsk, readAiChoice } from "@/renderer/lib/ipc/ai";
 import { isFileDrag } from "@/renderer/lib/ipc/files";
 import type { MediaInfo, Weather } from "@/renderer/lib/ipc/integrations";
 import {
@@ -111,7 +113,10 @@ export const PILL_WIDTH: Record<string, number> = {
   lyric: 280,
 };
 
-const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge];
+const TAB_ICONS = [Sun, Plus, Timer, Music4, CalendarDays, Search, Bell, Gauge, Sparkles];
+
+const ASK_PROMPT =
+  "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown.";
 const HIT_ICONS = {
   task: SquareCheck,
   note: FileText,
@@ -246,6 +251,9 @@ function NotchApp() {
   const setTaskStatus = useSetTaskStatus();
   const [time, setTime] = useState(clock);
   const [term, setTerm] = useState("");
+  const [askText, setAskText] = useState("");
+  const [askAnswer, setAskAnswer] = useState("");
+  const [askBusy, setAskBusy] = useState(false);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const now = useNowPlaying(true);
@@ -693,6 +701,34 @@ function NotchApp() {
       window.clearTimeout(timer);
     };
   }, [term]);
+
+  // Math lokal: pola aritmetika sederhana dijawab tanpa model, tanpa token.
+  const quickMath = (q: string): string | null => {
+    const expr = q.replace(/,/g, ".").replace(/x/gi, "*").trim();
+    if (!/^[0-9\s+\-*/%().^]+$/.test(expr) || !/[0-9]/.test(expr) || !/[+\-*/%^]/.test(expr)) return null;
+    try {
+      const val = Function("\"use strict\";return (" + expr.replace(/\^/g, "**") + ")")() as unknown;
+      if (typeof val !== "number" || !Number.isFinite(val)) return null;
+      return String(Math.round(val * 1e10) / 1e10);
+    } catch { return null; }
+  };
+  const runAsk = async (raw: string) => {
+    const q = raw.trim();
+    if (!q || askBusy) return;
+    const math = quickMath(q);
+    if (math !== null) { setAskAnswer(math); return; }
+    const choice = readAiChoice();
+    if (!choice) { setAskAnswer(t("Set a model in Assistant first.")); return; }
+    setAskBusy(true); setAskAnswer("");
+    try {
+      let acc = "";
+      const ans = await aiAsk(choice, ASK_PROMPT, q, (c) => {
+        if (c.kind === "text") { acc += c.text; setAskAnswer(acc); }
+      });
+      if (!acc && ans) setAskAnswer(ans);
+    } catch { setAskAnswer(t("Could not get an answer. Try again.")); }
+    finally { setAskBusy(false); }
+  };
 
   const openInApp = async (route: string) => {
     // Jendela utama dibuat ulang kalau sudah ditutup atau belum pernah
@@ -2097,6 +2133,32 @@ function NotchApp() {
                 <div className="row sm2 np-foot">
                   <i className="dot g" />
                   {t("Local ·")} {time}
+                </div>
+              </>
+            ) : null}
+            {page === 8 ? (
+              <>
+                <input
+                  className="np-in"
+                  value={askText}
+                  aria-label={t("Ask")}
+                  placeholder={t("Ask anything · 25*18 works offline")}
+                  onChange={(event) => setAskText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") { event.preventDefault(); void runAsk(askText); }
+                  }}
+                />
+                {askAnswer ? (
+                  <p className="np-row sm2" style={{ whiteSpace: "pre-wrap", display: "block" }}>{askAnswer}</p>
+                ) : askBusy ? (
+                  <p className="np-empty">{t("Thinking…")}</p>
+                ) : (
+                  <p className="np-empty">{t("Math like 25*18 answers instantly offline. Anything else uses your model.")}</p>
+                )}
+                <div className="np-foot">
+                  <button type="button" onClick={() => void openInApp("/assistant")}>
+                    {t("Open in Assistant")}
+                  </button>
                 </div>
               </>
             ) : null}

@@ -1694,4 +1694,11 @@ export const ID: Record<string, string> = {
     "File Excel lebih dari 12 MB tidak didukung.",
   "The Excel shared-string table is too large or invalid.":
     "Tabel shared-string Excel terlalu besar atau tidak valid.",
+  "Ask": "Tanya",
+  "Ask anything · 25*18 works offline": "Tanya apa saja · 25*18 jalan offline",
+  "Math like 25*18 answers instantly offline. Anything else uses your model.":
+    "Math seperti 25*18 dijawab instan offline. Lainnya memakai modelmu.",
+  "Set a model in Assistant first.": "Atur model di Assistant dulu.",
+  "Could not get an answer. Try again.": "Gagal mendapat jawaban. Coba lagi.",
+  "Open in Assistant": "Buka di Assistant",
 };
