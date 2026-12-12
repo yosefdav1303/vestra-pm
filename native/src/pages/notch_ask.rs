@@ -1042,10 +1042,11 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .color(ink(0.38)),
         )
         .child(
-            el()
+            col()
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
                 .child(
                     TextArea::new(&s.island.tr_input)
                         .placeholder(t("Type or paste text, Enter translates"))
@@ -1077,7 +1078,7 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
         .child(output_body);
     page = page.child(source_card);
     page = page.child(
-        el()
+        col()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -1158,13 +1159,11 @@ pub fn ask_home(s: &App, k: &Kit, accent: Color) -> El {
                 .child(segment("Ask", !s.island.ask_translate, false))
                 .child(segment("Translate", s.island.ask_translate, true)),
         )
-        .child(
-            el().w_full().grow(1.0).min_h(0.0).child(if s.island.ask_translate {
-                translate_tab(s, k, accent)
-            } else {
-                ask_tab(s, k, accent)
-            }),
-        )
+        .child(if s.island.ask_translate {
+            translate_tab(s, k, accent)
+        } else {
+            ask_tab(s, k, accent)
+        })
 }
 
 #[cfg(test)]
