@@ -402,6 +402,9 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .placeholder(t("Type or paste text, Enter translates"))
                 .plain()
                 .width(None)
+                // The box is 72 tall; without a matching height the editor only hears
+                // clicks on its first line and the rest of the box feels dead.
+                .height(60.0)
                 .on_edit(|s: &mut App| &mut s.island.tr_input)
                 .on_submit(translate_submit)
                 .build(k),
