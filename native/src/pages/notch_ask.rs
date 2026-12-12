@@ -1028,13 +1028,12 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
     );
 
     let source_card = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
+        .w_full()
+        .h(104.0)
         .clip_rounded(12.0)
         .px(10.0)
-        .py(10.0)
-        .gap(8.0)
+        .py(8.0)
+        .gap(6.0)
         .radius(12.0)
         .fill(ink(0.04))
         .border(1.0, ink(0.08))
@@ -1054,7 +1053,7 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
                         .placeholder(t("Type or paste text, Enter translates"))
                         .plain()
                         .width(None)
-                        .rows(7)
+                        .rows(3)
                         .on_edit(|s: &mut App| &mut s.island.tr_input)
                         .on_submit(translate_submit)
                         .build(k)
@@ -1069,13 +1068,13 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
         output_body = output_body.child(line);
     }
     let output_card = col()
+        .w_full()
         .grow(1.0)
-        .min_w(0.0)
-        .h_full()
+        .min_h(0.0)
         .clip_rounded(12.0)
         .px(10.0)
-        .py(10.0)
-        .gap(8.0)
+        .py(8.0)
+        .gap(6.0)
         .radius(12.0)
         .fill(accent.alpha(0.075))
         .border(1.0, accent.alpha(0.18))
@@ -1095,15 +1094,7 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
         )
         .key("notch-tr-output-card");
 
-    page = page.child(
-        row()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .gap(8.0)
-            .child(source_card)
-            .child(output_card),
-    );
+    page = page.child(source_card).child(output_card);
     page = page.child(
         row()
             .w_full()
