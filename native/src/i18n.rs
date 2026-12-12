@@ -1001,6 +1001,16 @@ pub fn t(source: &str) -> &str {
         "Type or paste text, Enter translates" => "Ketik atau tempel teks, Enter menerjemahkan",
         "Indonesian ↔ English, detected for you" => "Indonesia ↔ Inggris, terdeteksi otomatis",
         "The translation appears here." => "Terjemahan muncul di sini.",
+        "Messages" => "Pesan",
+        "Dismiss" => "Abaikan",
+        "Notifications need your yes" => "Notifikasi butuh izinmu",
+        "Windows keeps the choice: allow Vestra in its notification settings and messages start flowing in." => "Windows yang menjaga pilihan ini: izinkan Vestra di pengaturan notifikasinya dan pesan mulai mengalir.",
+        "Open Windows settings" => "Buka pengaturan Windows",
+        "Only Windows can mirror notifications" => "Hanya Windows yang bisa memirror notifikasi",
+        "This tab listens to Windows toasts; on this system there is nothing to hear." => "Tab ini mendengar toast Windows; di sistem ini tidak ada yang bisa didengar.",
+        "Try Windows settings" => "Coba pengaturan Windows",
+        "No notifications right now" => "Belum ada notifikasi",
+        "New toasts from WhatsApp, Outlook, Discord and friends land here." => "Toast baru dari WhatsApp, Outlook, Discord dan kawan-kawan mendarat di sini.",
         other => other,
     }
 }

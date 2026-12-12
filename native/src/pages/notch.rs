@@ -9,6 +9,7 @@ use vestra_core::Task;
 use super::focus::clock;
 use super::island::{self, Mode, Pill, Shell, Style};
 use super::notch_ask;
+use super::notch_msg;
 use super::notch_desk;
 use crate::App;
 use crate::i18n::t;
@@ -20,7 +21,7 @@ const PANEL_SIZE: (f32, f32) = (420.0, 390.0);
 /// How often the Notch rereads what the main window may have changed.
 pub const NOTCH_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 
-const TABS: [(&str, &Icon, &str); 10] = [
+const TABS: [(&str, &Icon, &str); 11] = [
     ("Today", &ui::SUN, AMBER),
     ("Capture", &ui::PLUS, BLUE),
     ("Focus", &ui::TIMER, AMBER),
@@ -28,6 +29,7 @@ const TABS: [(&str, &Icon, &str); 10] = [
     ("Agenda", &ui::CALENDAR, OK),
     ("Search", &ui::SEARCH, BLUE),
     ("Reminders", &ui::BELL, "#f5857d"),
+    ("Messages", &ui::MESSAGE, "#25D366"),
     ("Ask", &ui::SPARKLES, "#b58cf0"),
     ("Translate", &ui::LANGUAGES, BLUE),
     ("System", &ui::GAUGE, "#b8c0cc"),
@@ -1545,8 +1547,9 @@ fn panel(s: &App, k: &Kit) -> El {
         4 => agenda_tab(s, accent),
         5 => search_tab(s, k),
         6 => reminders_tab(s, k),
-        7 => notch_ask::ask_tab(s, k, accent),
-        8 => notch_ask::translate_tab(s, k, accent),
+        7 => notch_msg::messages_tab(s, k, accent),
+        8 => notch_ask::ask_tab(s, k, accent),
+        9 => notch_ask::translate_tab(s, k, accent),
         _ => notch_desk::system_tab(s),
     };
     let mut rail = row()
@@ -1560,7 +1563,7 @@ fn panel(s: &App, k: &Kit) -> El {
         let on = index == tab;
         rail = rail.child(
             col()
-                .size(40.0, 42.0)
+                .size(36.0, 42.0)
                 .gap(3.0)
                 .center()
                 .radius(9.0)
@@ -1568,7 +1571,7 @@ fn panel(s: &App, k: &Kit) -> El {
                 .child(icon(glyph, 14.0).color(if on { accent } else { ink(0.55) }))
                 .child(
                     text(t(name))
-                        .font(face(7.5, 600.0))
+                        .font(face(7.0, 600.0))
                         .color(ink(if on { 1.0 } else { 0.55 })),
                 )
                 .role("tab")
