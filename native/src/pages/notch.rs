@@ -694,6 +694,8 @@ fn task_row(task: &Task, when: String, late: bool) -> El {
         .child(
             title_of(&task.title)
                 .role("button")
+                .focusable(true)
+                .press_on_return()
                 .label(task.title.clone())
                 .on_press_tx(move |_: &mut App, tx| {
                     crate::open_in_main(crate::NotchJump::Task(id), tx)
@@ -1124,6 +1126,8 @@ fn search_filters(s: &App) -> El {
         filters = filters.child(
             chip(t(name).to_owned(), s.island.filter == index)
                 .role("button")
+                .focusable(true)
+                .press_on_return()
                 .label(t(name))
                 .on_press(move |s: &mut App| s.island.filter = index)
                 .key(format!("notch-filter-{index}")),
@@ -1264,6 +1268,8 @@ fn chip(words: String, on: bool) -> El {
 
 fn round(glyph: &'static Icon, name: &'static str) -> El {
     el().size(28.0, 28.0)
+        .focusable(true)
+        .press_on_return()
         .radius(8.0)
         .center()
         .fill(ink(0.08))
