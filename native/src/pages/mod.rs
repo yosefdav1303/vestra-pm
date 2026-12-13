@@ -87,6 +87,7 @@ mod quickadd;
 #[cfg(test)]
 mod quickadd_tests;
 mod scrum;
+mod scrum_intel;
 mod scrum_drag;
 #[cfg(test)]
 mod scrum_drag_tests;
