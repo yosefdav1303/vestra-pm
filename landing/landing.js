@@ -142,7 +142,7 @@ function syncClock() {
   const pets = island.dataset.mode === "pets";
   const focus =
     island.dataset.mode === "focus" && !hero.classList.contains("paused");
-  const music = !player.inert && island.classList.contains("track-playing");
+  const music = island.classList.contains("track-playing");
   if (pets) updateClock();
   if (!pets && !focus && !music) return;
   clockInterval = setInterval(() => {
