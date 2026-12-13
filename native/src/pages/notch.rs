@@ -1159,7 +1159,7 @@ fn search(s: &App, k: &Kit) -> El {
                 TextInput::new(&s.query)
                     .placeholder(t("Search workspace…"))
                     .on_edit(|s: &mut App| &mut s.query)
-                    .on_change(|s: &mut App, _| s.store.search_notes(&s.query.text)),
+                    .on_change(|s: &mut App, _| s.store.search_notch(&s.query.text)),
                 k,
                 38.0,
             )
@@ -1207,21 +1207,15 @@ fn search_hits(s: &App) -> Vec<El> {
                 crate::NotchJump::Task(task.id),
             )
         });
-    let notes = s.store.note_hits.iter()
+    let notes = s.store.hits.notes.iter()
         .filter(|_| matches!(filter, 0 | 2))
-        .map(|(id, title, folder)| (&ui::NOTES, title.clone(), folder.clone(), crate::NotchJump::Note(*id)));
-    let files = s
-        .store
-        .files
-        .iter()
-        .filter(|file| matches!(filter, 0 | 3) && has(&file.name))
-        .map(|file| {
-            (
-                &ui::FILES,
-                file.name.clone(),
-                t("File").to_owned(),
-                crate::NotchJump::File(file.id),
-            )
+        .map(|(id, title, folder)| {
+            (&ui::NOTES, title.clone(), folder.clone(), crate::NotchJump::Note(*id))
+        });
+    let files = s.store.hits.files.iter()
+        .filter(|_| matches!(filter, 0 | 3))
+        .map(|(id, name)| {
+            (&ui::FILES, name.clone(), t("File").to_owned(), crate::NotchJump::File(*id))
         });
     let hits: Vec<_> = tasks.chain(notes).chain(files).take(50).collect();
     if hits.is_empty() {
