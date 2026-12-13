@@ -117,6 +117,13 @@ fn rebuilt_catalog_preserves_layers_and_links_after_renumbering() {
     let plain = dir.path().join("plain.pdf");
     let layered = dir.path().join("layered.pdf");
     sample(&plain, &["Cover"]);
+    let mut cover = Document::load(&plain).unwrap();
+    let null = cover.add_object(Object::Null);
+    let catalog = cover.catalog_mut().unwrap();
+    catalog.set("Names", Object::Null);
+    catalog.set("Dests", null);
+    catalog.set("OCProperties", Object::Null);
+    cover.save(&plain).unwrap();
     sample(&layered, &["First", "Target"]);
     let mut doc = Document::load(&layered).unwrap();
     let target = doc.get_pages()[&2];

@@ -1,8 +1,19 @@
-use lopdf::{Document, Object, ObjectId, dictionary};
+use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::Path};
 
 use super::{Error, Page, Plan, Report, Result, Source, Tool, images, render};
+
+// A PDF dictionary entry with a null value is equivalent to an absent key.
+fn entry<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> Result<Option<&'a Object>> {
+    match dict.get_deref(key, doc) {
+        Ok(Object::Null) | Err(lopdf::Error::DictKey(_) | lopdf::Error::ObjectNotFound(_)) => {
+            Ok(None)
+        }
+        Ok(value) => Ok(Some(value)),
+        Err(_) => Err(Error::Invalid),
+    }
+}
 
 fn load(bytes: &[u8], tool: Tool) -> Result<Document> {
     let doc = Document::load_mem(bytes).map_err(|_| Error::Invalid)?;
@@ -10,7 +21,10 @@ fn load(bytes: &[u8], tool: Tool) -> Result<Document> {
         return Err(Error::Locked);
     }
     let catalog = doc.catalog().map_err(|_| Error::Invalid)?;
-    if tool != Tool::Word && (catalog.has(b"AcroForm") || catalog.has(b"Perms")) {
+    if tool != Tool::Word
+        && (entry(&doc, catalog, b"AcroForm")?.is_some()
+            || entry(&doc, catalog, b"Perms")?.is_some())
+    {
         return Err(Error::Unsupported);
     }
     if doc.page_iter().next().is_none() {
@@ -99,24 +113,21 @@ fn detach(doc: &mut Document, id: ObjectId, root: ObjectId, turns: i64) -> Resul
     Ok(())
 }
 
-fn copy_page_settings(doc: &Document, catalog: &mut lopdf::Dictionary) -> Result<()> {
+fn copy_page_settings(doc: &Document, catalog: &mut Dictionary) -> Result<()> {
     let source = doc.catalog().map_err(|_| Error::Invalid)?;
     // Keep the original layer visibility and both forms of named destinations.
     // Combining two independent sets could redirect links or reveal hidden layers.
     for key in ["OCProperties", "Dests"] {
-        if let Ok(value) = source.get(key.as_bytes()) {
+        if let Some(value) = entry(doc, source, key.as_bytes())? {
             if catalog.has(key.as_bytes()) {
                 return Err(Error::CatalogConflict);
             }
             catalog.set(key, value.clone());
         }
     }
-    if source.has(b"Names") {
-        let names = source
-            .get_deref(b"Names", doc)
-            .and_then(Object::as_dict)
-            .map_err(|_| Error::Invalid)?;
-        if let Ok(destinations) = names.get(b"Dests") {
+    if let Some(names) = entry(doc, source, b"Names")? {
+        let names = names.as_dict().map_err(|_| Error::Invalid)?;
+        if let Some(destinations) = entry(doc, names, b"Dests")? {
             if catalog.has(b"Names") {
                 return Err(Error::CatalogConflict);
             }
