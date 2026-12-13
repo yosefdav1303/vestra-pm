@@ -191,6 +191,26 @@ fn rebuilt_catalog_preserves_layers_and_links_after_renumbering() {
 }
 
 #[test]
+fn missing_destination_cannot_become_a_stream_during_merge() {
+    let dir = tempdir().unwrap();
+    let cover = dir.path().join("cover.pdf");
+    let body = dir.path().join("body.pdf");
+    sample(&cover, &["Cover"]);
+    sample(&body, &["Text"]);
+    let mut doc = Document::load(&body).unwrap();
+    // The second document's content stream will occupy this previously unused ID.
+    let missing = (doc.max_id + 4, 0);
+    doc.catalog_mut().unwrap().set("Dests", missing);
+    doc.save(&body).unwrap();
+    let output = dir.path().join("merged.pdf");
+    let work = plan(Tool::Merge, &[&cover, &body]);
+    document::process(&work, &output, |_| {}).unwrap();
+    let merged = Document::load(&output).unwrap();
+    assert!(!merged.catalog().unwrap().has(b"Dests"));
+    assert_eq!(merged.extract_text(&[2]).unwrap().trim(), "Text");
+}
+
+#[test]
 fn merge_rejects_cross_document_destination_shadowing_in_both_orders() {
     let dir = tempdir().unwrap();
     let legacy = dir.path().join("legacy.pdf");

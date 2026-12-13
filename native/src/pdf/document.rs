@@ -1,6 +1,6 @@
 use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Write, path::Path};
+use std::{collections::HashSet, fs, io::Write, path::Path};
 
 use super::{Error, Page, Plan, Report, Result, Source, Tool, images, render};
 
@@ -83,7 +83,7 @@ fn source_bytes(source: &Source) -> Result<Vec<u8>> {
 fn detach(doc: &mut Document, id: ObjectId, root: ObjectId, turns: i64) -> Result<()> {
     let mut page = doc.get_dictionary(id).map_err(|_| Error::Invalid)?.clone();
     let mut parent = page.get(b"Parent").and_then(Object::as_reference).ok();
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = HashSet::new();
     while let Some(ancestor) = parent {
         if !visited.insert(ancestor) {
             return Err(Error::Invalid);
@@ -121,6 +121,9 @@ fn copy_page_settings(doc: &Document, catalog: &mut Dictionary) -> Result<()> {
         Some(names) => entry(doc, names.as_dict().map_err(|_| Error::Invalid)?, b"Dests")?,
         None => None,
     };
+    for value in [layers, legacy, tree].into_iter().flatten() {
+        value.as_dict().map_err(|_| Error::Invalid)?;
+    }
     // Readers can resolve the same link through either destination format.
     // Only allow both formats together when they came from the same file.
     if (layers.is_some() && catalog.has(b"OCProperties"))
@@ -141,6 +144,16 @@ fn copy_page_settings(doc: &Document, catalog: &mut Dictionary) -> Result<()> {
     Ok(())
 }
 
+fn clear_missing_references(doc: &mut Document) {
+    // Renumbering can assign a dangling reference's ID to an unrelated object.
+    let existing: HashSet<_> = doc.objects.keys().copied().collect();
+    doc.traverse_objects(|object| {
+        if matches!(object, Object::Reference(id) if !existing.contains(id)) {
+            *object = Object::Null;
+        }
+    });
+}
+
 fn assemble(plan: &Plan, progress: &mut impl FnMut(u32)) -> Result<Document> {
     let mut out = Document::with_version("1.7");
     let root = out.new_object_id();
@@ -155,6 +168,7 @@ fn assemble(plan: &Plan, progress: &mut impl FnMut(u32)) -> Result<Document> {
         }
         let mut doc = load(&bytes, plan.tool)?;
         drop(bytes);
+        clear_missing_references(&mut doc);
         doc.renumber_objects_with(out.max_id + 1);
         let ids = doc.get_pages();
         let mut add = |page: Page| -> Result<()> {
@@ -177,7 +191,7 @@ fn assemble(plan: &Plan, progress: &mut impl FnMut(u32)) -> Result<Document> {
         // A link on a retained page may still point at a discarded page.
         // Sever those references before pruning the old page tree and streams.
         if matches!(plan.tool, Tool::Split | Tool::Organize) {
-            let mut omitted: std::collections::HashSet<_> = ids.values().copied().collect();
+            let mut omitted: HashSet<_> = ids.values().copied().collect();
             for page in plan.pages.iter().filter(|p| p.selected) {
                 omitted.remove(&ids[&page.number]);
             }
