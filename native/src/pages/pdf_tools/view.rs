@@ -76,24 +76,16 @@ fn count(value: u32) -> String {
     )
 }
 
-fn accent() -> rune::Color {
-    ui::rgb(if ui::theme().light { "#b61e59" } else { "#ff98be" })
-}
-
-fn primary(glyph: &'static Icon, title: &str) -> El {
-    let ink = if ui::theme().light {
-        rune::Color::WHITE
-    } else {
-        ui::rgb("#320e1d")
-    };
+fn primary(glyph: &'static Icon, title: &str, k: &Kit) -> El {
+    let ink = k.c.text_contrast;
     row()
         .center()
         .gap(9.)
         .px(18.)
         .h(42.)
         .radius(8.)
-        .fill(accent())
-        .hover_fill(ui::rgb(if ui::theme().light { "#9e174b" } else { "#ffb4cf" }))
+        .fill(k.c.bg_contrast)
+        .hover_fill(k.c.contrast_hover)
         .role("button")
         .label(title.to_owned())
         .focusable(true)
@@ -140,7 +132,7 @@ fn paper_stack() -> El {
         .fill(ui::rgb("#fde6d9"))
         .child(sun)
         .child(hill(25., 27., "#ef916d"))
-        .child(hill(-14., 20., "#9f2951"));
+        .child(hill(-14., 20., "#575c63"));
     el().size(232., 180.)
         .child(
             paper(18., 23., -0.22)
@@ -171,7 +163,7 @@ fn paper_stack() -> El {
                 .child(
                     text("PDF")
                         .font(ui::display(17., 820.))
-                        .color(ui::rgb("#ad1f53")),
+                        .color(ui::rgb("#34383e")),
                 )
                 .child(picture)
                 .child(line(76.))
@@ -198,7 +190,7 @@ fn picker(plan: Option<&Plan>, k: &Kit) -> El {
         .center()
         .gap(10.)
         .radius(13.)
-        .fill(ui::rgb(if ui::theme().light { "#f9f6f7" } else { "#191719" }))
+        .fill(k.c.layer_01)
         .border(1., k.c.border_base)
         .border_dash(6., 5.)
         .on_drop_files(|s: &mut App, paths: &[PathBuf], _: &mut Tx| s.fv.pdf.add(paths))
@@ -211,7 +203,7 @@ fn picker(plan: Option<&Plan>, k: &Kit) -> El {
         .child(note(formats, k))
         .child(
             el().pt(14.).child(
-                primary(&ui::FOLDER, action)
+                primary(&ui::FOLDER, action, k)
                     .key("pdf-select")
                     .on_press_tx(browse),
             ),
@@ -252,7 +244,7 @@ fn gallery(v: &View, k: &Kit) -> El {
             item = item.border_sides([0., 0., 1., 0.], k.c.border_muted);
         }
         list = list.child(
-            item.child(icon(glyph, 23.).color(accent()))
+            item.child(icon(glyph, 23.).color(k.c.bg_contrast))
                 .child(
                     col()
                         .w(0.)
@@ -397,7 +389,7 @@ fn progress(v: &View, plan: &Plan, k: &Kit) -> El {
         .grow(1.)
         .center()
         .gap(14.)
-        .child(icon(description(plan.tool).0, 33.).color(accent()))
+        .child(icon(description(plan.tool).0, 33.).color(k.c.bg_contrast))
         .child(label(title, k));
     if total > 1 {
         pane = pane.child(dim(format!("{} / {total}", v.progress), k));
@@ -519,7 +511,7 @@ fn preview(v: &View, plan: &Plan, k: &Kit) -> El {
 }
 
 fn choice(title: &str, detail: &str, selected: bool, k: &Kit) -> El {
-    let ink = if selected { accent() } else { k.c.text_muted };
+    let ink = if selected { k.c.bg_contrast } else { k.c.text_muted };
     row()
         .w_full()
         .center_y()
@@ -758,7 +750,7 @@ fn order_item(v: &View, plan: &Plan, i: usize, len: usize, k: &Kit) -> El {
         v.page == plan.pages[i].number
     };
     if v.drag_target == Some(i) || active {
-        item = item.fill(accent().alpha(0.08));
+        item = item.fill(k.c.bg_contrast.alpha(0.08));
     }
     if plan.tool != Tool::Split {
         item = item.child(handle(i, len, k));
@@ -956,7 +948,7 @@ fn settings(plan: &Plan, k: &Kit) -> El {
     } else {
         side = side.child(ordered(plan, k));
     }
-    let control = primary(description(plan.tool).0, action)
+    let control = primary(description(plan.tool).0, action, k)
         .w_full()
         .key("pdf-run");
     let control = if plan.ready() {
@@ -994,7 +986,7 @@ fn results(v: &View, plan: &Plan, k: &Kit) -> El {
                 k,
             ))
             .child(
-                primary(&ui::FOLDER, t("Choose another folder"))
+                primary(&ui::FOLDER, t("Choose another folder"), k)
                     .key("pdf-repick")
                     .on_press_tx(save_as),
             )
@@ -1025,15 +1017,26 @@ fn results(v: &View, plan: &Plan, k: &Kit) -> El {
                 ));
         } else {
             let percent = 100. - bytes_out as f64 * 100. / bytes_in as f64;
+            let amount = if percent < 0.05 {
+                "<0.1".to_string()
+            } else {
+                format!("{percent:.1}")
+            };
             side = side.child(
-                text(format!("{percent:.1}% {}", t("smaller")))
+                text(format!("{amount}% {}", t("smaller")))
                     .font(ui::display(34., 750.))
-                    .color(accent()),
+                    .color(k.c.bg_contrast),
             );
+        }
+        if bytes_out < bytes_in && bytes_out as f64 > bytes_in as f64 * 0.95 {
+            side = side.child(note(
+                t("Text and optimized images often leave little room for compression."),
+                k,
+            ));
         }
         for (name, value, color) in [
             (t("Original"), bytes_in, k.c.text_muted),
-            (t("Result"), bytes_out, accent()),
+            (t("Result"), bytes_out, k.c.bg_contrast),
         ] {
             let fraction = value as f32 / bytes_in.max(bytes_out) as f32;
             side = side
@@ -1094,7 +1097,7 @@ fn results(v: &View, plan: &Plan, k: &Kit) -> El {
         k,
     ))
     .child(
-        primary(&ui::SAVE, t("Save a copy"))
+        primary(&ui::SAVE, t("Save a copy"), k)
             .w_full()
             .key("pdf-save")
             .on_press_tx(save_as),

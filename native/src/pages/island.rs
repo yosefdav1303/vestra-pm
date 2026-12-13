@@ -67,6 +67,8 @@ pub struct Prefs {
     pub theme: usize,
     pub pet: usize,
     pub idle: Idle,
+    pub idle_text: bool,
+    pub mono_weather: bool,
     pub style: Style,
     pub behavior: Behavior,
     pub zoom: f32,
@@ -104,6 +106,8 @@ impl Prefs {
             pet: setting("notch.pet")
                 .and_then(|key| PETS.iter().position(|entry| entry.0 == key))
                 .unwrap_or(0),
+            idle_text: on("notch.idle_text"),
+            mono_weather: setting("notch.weather_icons").as_deref() == Some("mono"),
             idle: match setting("notch.idle").as_deref() {
                 Some("clock") => Idle::Clock,
                 Some("weather") => Idle::Weather,
@@ -195,7 +199,10 @@ impl Pill {
         matches!(self, Pill::Overdue | Pill::Agenda)
     }
 
-    fn width(self) -> f32 {
+    pub(super) fn width(self, prefs: &Prefs) -> f32 {
+        if self.idle() && !prefs.idle_text {
+            return 56.0;
+        }
         match self {
             Pill::Idle => PILL.0,
             Pill::Clock => 76.0,
@@ -324,7 +331,7 @@ impl Shell {
 
     pub fn visible_size(&self, pill: Pill) -> (f32, f32) {
         let t = self.expansion();
-        let width = PANEL.0 - (PANEL.0 - pill.width()) * (1.0 - t).powi(3);
+        let width = PANEL.0 - (PANEL.0 - pill.width(&self.prefs)) * (1.0 - t).powi(3);
         let h = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
         let height = PILL.1 + (PANEL.1 - PILL.1) * h * h * (3.0 - 2.0 * h);
         (width, height)
@@ -477,7 +484,7 @@ impl Shell {
             Mode::Open => (PANEL.0 * zoom, (PANEL.1 + gap) * zoom),
             Mode::Dodged => (PILL.0 * zoom, TOP_EDGE),
             Mode::Tucked => (PILL.0 * zoom, TUCKED_HEIGHT),
-            Mode::Pill => (pill.width() * zoom, (PILL.1 + gap) * zoom),
+            Mode::Pill => (pill.width(&self.prefs) * zoom, (PILL.1 + gap) * zoom),
         }
     }
 
@@ -871,7 +878,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         match pointer(s) {
             Some((x, y)) => {
                 let zoom = shell.zoom();
-                let pill = pill_of(s).width() * zoom / 2.0 + MARGIN;
+                let pill = pill_of(s).width(&shell.prefs) * zoom / 2.0 + MARGIN;
                 let panel = shell.window(Pill::Idle);
                 // A pointer above the top edge is on a display stacked over this one.
                 let below = y >= 0.0;

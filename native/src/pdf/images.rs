@@ -59,7 +59,7 @@ pub fn add(doc: &mut Document, root: ObjectId, data: &[u8]) -> Result<ObjectId> 
 
 // Restrict lossy recompression to simple RGB images. Keep masks, ICC profiles,
 // predictors, indexed palettes and custom decode arrays intact.
-fn recompress(stream: &Stream, quality: u8) -> Option<Vec<u8>> {
+fn recompress(stream: &Stream, quality: u8, edge: u32) -> Option<(Vec<u8>, u32, u32)> {
     let dict = &stream.dict;
     let name = |key| dict.get(key).and_then(Object::as_name).ok();
     if name(b"Subtype")? != b"Image"
@@ -104,21 +104,30 @@ fn recompress(stream: &Stream, quality: u8) -> Option<Vec<u8>> {
         None if !dict.has(b"Filter") => RgbImage::from_raw(w, h, stream.content.clone())?,
         _ => return None,
     };
+    let image = if w.max(h) > edge {
+        DynamicImage::ImageRgb8(image)
+            .resize(edge, edge, image::imageops::FilterType::Triangle)
+            .into_rgb8()
+    } else {
+        image
+    };
     let smaller = jpeg(&image, quality).ok()?;
-    (smaller.len() < stream.content.len()).then_some(smaller)
+    (smaller.len() < stream.content.len()).then_some((smaller, image.width(), image.height()))
 }
 
 pub fn compress(doc: &mut Document, quality: Quality) {
-    let value = match quality {
+    let (value, edge) = match quality {
         Quality::Lossless => return,
-        Quality::Balanced => 82,
-        Quality::Small => 52,
+        Quality::Balanced => (80, 2400),
+        Quality::Small => (48, 1280),
     };
     for object in doc.objects.values_mut() {
         if let Object::Stream(stream) = object
-            && let Some(smaller) = recompress(stream, value)
+            && let Some((smaller, width, height)) = recompress(stream, value, edge)
         {
             stream.set_content(smaller);
+            stream.dict.set("Width", width);
+            stream.dict.set("Height", height);
             stream.dict.remove(b"DecodeParms");
             stream.dict.set("Filter", "DCTDecode");
         }

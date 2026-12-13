@@ -1,6 +1,6 @@
 [package]
 name = "vestra-native"
-version = "0.8.0"
+version = "0.8.1"
 build = "build.rs"
 edition = "2024"
 description = "Vestra native frontend on Rune (no webview)"
@@ -23,6 +23,7 @@ lopdf = { version = "0.36", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tempfile = "3"
 flate2 = "1"
+zopfli = { version = "0.8", default-features = false, features = ["std", "zlib"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }

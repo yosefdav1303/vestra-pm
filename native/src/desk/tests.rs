@@ -15,6 +15,9 @@ fn artwork_is_shared_until_the_track_or_source_changes() {
     track.playing = true;
     desk.set_media(Some(track.clone()));
     assert_eq!(desk.cover.as_ref(), Some(&cover));
+    let updated = Cover(rune::Pixels::from_rgba(1, 1, vec![128; 4]), [2; 32]);
+    assert!(desk.finish_cover(&track, updated.clone()));
+    assert_eq!(desk.cover.as_ref(), Some(&updated));
     for next in [
         Media {
             title: "Two".into(),

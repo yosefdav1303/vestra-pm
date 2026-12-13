@@ -248,7 +248,25 @@ fn idle_modes_are_exclusive_and_weather_falls_back_to_clock() {
         ),
         Pill::Focus
     );
-    assert!(Pill::Clock.width() < Pill::Idle.width() && Pill::Idle.width() < Pill::Sky.width());
+    assert!(Pill::Clock.width(&prefs) < Pill::Idle.width(&prefs));
+    assert!(Pill::Idle.width(&prefs) < Pill::Sky.width(&prefs));
+}
+
+#[test]
+fn icons_only_shrinks_idle_states_and_keeps_active_feedback_readable() {
+    let prefs = Prefs::read(|key| (key == "notch.idle_text").then(|| "false".into()));
+    for pill in [Pill::Idle, Pill::Sky, Pill::Clock] {
+        assert_eq!(pill.width(&prefs), 56.0);
+    }
+    for pill in [
+        Pill::Level,
+        Pill::Focus,
+        Pill::Lyric,
+        Pill::Agenda,
+        Pill::Overdue,
+    ] {
+        assert_eq!(pill.width(&prefs), pill.width(&Prefs::default()));
+    }
 }
 
 #[test]

@@ -331,6 +331,40 @@ fn images_make_a4_pages_and_scans_require_ocr() {
 }
 
 #[test]
+fn compression_joins_text_streams_and_never_increases_file_size() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("text.pdf");
+    sample(&src, &["First", "Last"]);
+    let mut doc = Document::load(&src).unwrap();
+    let first = doc.get_pages()[&1];
+    let parts: Vec<Object> = (0..36)
+        .map(|i| {
+            let text = format!("BT /F1 8 Tf 20 {} Td (Text line {i}) Tj ET\n", i * 10);
+            let mut stream = Stream::new(dictionary! {}, text.into_bytes());
+            stream.compress().unwrap();
+            doc.add_object(stream).into()
+        })
+        .collect();
+    doc.get_dictionary_mut(first)
+        .unwrap()
+        .set("Contents", parts);
+    doc.save(&src).unwrap();
+    let original = fs::read(&src).unwrap();
+    let output = dir.path().join("compact.pdf");
+    let report = document::process(&plan(Tool::Compress, &[&src]), &output, |_| {}).unwrap();
+    assert!(report.bytes < original.len() as u64);
+    assert_eq!(fs::read(&src).unwrap(), original);
+    let compact = Document::load(&output).unwrap();
+    assert_eq!(
+        compact.extract_text(&[1, 2]).unwrap(),
+        doc.extract_text(&[1, 2]).unwrap()
+    );
+    let redo = dir.path().join("again.pdf");
+    let second = document::process(&plan(Tool::Compress, &[&output]), &redo, |_| {}).unwrap();
+    assert!(second.bytes <= report.bytes);
+}
+
+#[test]
 fn compression_skips_masks_and_preserves_lossless_images() {
     let mut doc = Document::new();
     let image = Stream::new(

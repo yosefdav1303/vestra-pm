@@ -1,6 +1,11 @@
-use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, fs, io::Write, path::Path};
+use std::{
+    collections::HashSet,
+    fs,
+    io::{Read, Seek, Write},
+    path::Path,
+};
 
 use super::{Error, Page, Plan, Report, Result, Source, Tool, images, render};
 
@@ -263,6 +268,115 @@ fn word(plan: &Plan, file: &mut fs::File, progress: &mut impl FnMut(u32)) -> Res
     Ok(report)
 }
 
+fn inflate(stream: &Stream, limit: usize) -> Option<Vec<u8>> {
+    if stream.dict.get(b"Filter").ok()?.as_name().ok()? != b"FlateDecode" {
+        return None;
+    }
+    let mut decoder = flate2::read::ZlibDecoder::new(stream.content.as_slice());
+    let mut data = Vec::new();
+    decoder
+        .by_ref()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    (data.len() <= limit && decoder.total_in() == stream.content.len() as u64).then_some(data)
+}
+
+// Some editors emit a separate stream for every line of text. Rebuild only
+// plain content arrays and leave shared resources and special streams alone.
+fn join_contents(doc: &mut Document, page: ObjectId, budget: &mut usize) -> Option<()> {
+    const LIMIT: usize = 4 * 1024 * 1024;
+    let entries = doc
+        .get_dictionary(page)
+        .ok()?
+        .get_deref(b"Contents", doc)
+        .ok()?
+        .as_array()
+        .ok()?;
+    if entries.len() < 2 {
+        return None;
+    }
+    let mut joined = Vec::new();
+    for entry in entries {
+        let stream = doc
+            .get_object(entry.as_reference().ok()?)
+            .ok()?
+            .as_stream()
+            .ok()?;
+        if stream
+            .dict
+            .iter()
+            .any(|(key, _)| !matches!(key.as_slice(), b"Length" | b"Filter"))
+        {
+            return None;
+        }
+        let left = (LIMIT - joined.len()).min(*budget);
+        let before = joined.len();
+        if stream.dict.has(b"Filter") {
+            joined.extend(inflate(stream, left)?);
+        } else if stream.content.len() <= left {
+            joined.extend_from_slice(&stream.content);
+        } else {
+            return None;
+        }
+        *budget -= joined.len() - before;
+        // Leave ambiguous stream boundaries to the original reader.
+        if !joined.last().is_some_and(u8::is_ascii_whitespace) {
+            return None;
+        }
+    }
+    let mut combined = Stream::new(dictionary! {}, joined);
+    combined.compress().ok()?;
+    let id = doc.add_object(combined);
+    doc.get_dictionary_mut(page).ok()?.set("Contents", id);
+    Some(())
+}
+
+fn compact(doc: &mut Document) {
+    let mut remaining = 32 * 1024 * 1024;
+    for page in doc.get_pages().into_values() {
+        if remaining == 0 {
+            break;
+        }
+        join_contents(doc, page, &mut remaining);
+    }
+    doc.prune_objects();
+    doc.compress();
+    // Bound the extra encoding pass across all text and font streams combined.
+    let mut budget = 512 * 1024;
+    let options = zopfli::Options {
+        iteration_count: 3u64.try_into().unwrap(),
+        ..Default::default()
+    };
+    for object in doc.objects.values_mut() {
+        if budget < 128 {
+            break;
+        }
+        let Object::Stream(stream) = object else {
+            continue;
+        };
+        if !(128..=budget).contains(&stream.content.len())
+            || stream
+                .dict
+                .get(b"Subtype")
+                .and_then(Object::as_name)
+                .is_ok_and(|name| name == b"Image")
+        {
+            continue;
+        }
+        let Some(data) = inflate(stream, budget) else {
+            continue;
+        };
+        budget -= data.len();
+        let mut encoded = Vec::new();
+        if zopfli::compress(options, zopfli::Format::Zlib, data.as_slice(), &mut encoded).is_ok()
+            && encoded.len() < stream.content.len()
+        {
+            stream.set_content(encoded);
+        }
+    }
+}
+
 pub fn process(plan: &Plan, path: &Path, mut progress: impl FnMut(u32)) -> Result<Report> {
     if !plan.ready() {
         return Err(Error::Invalid);
@@ -273,15 +387,26 @@ pub fn process(plan: &Plan, path: &Path, mut progress: impl FnMut(u32)) -> Resul
     } else {
         let mut doc = if plan.tool == Tool::Compress {
             let mut doc = load(&source_bytes(&plan.files[0])?, plan.tool)?;
-            doc.prune_objects();
+            compact(&mut doc);
             images::compress(&mut doc, plan.quality);
             doc
         } else {
             assemble(plan, &mut progress)?
         };
-        doc.compress();
+        if plan.tool != Tool::Compress {
+            doc.compress();
+        }
         doc.save_to(&mut file).map_err(|_| Error::Write)?;
         drop(doc);
+        if plan.tool == Tool::Compress
+            && file.metadata().map_err(|_| Error::Write)?.len() >= plan.files[0].bytes
+        {
+            let original = source_bytes(&plan.files[0])?;
+            file.rewind()
+                .and_then(|_| file.set_len(0))
+                .and_then(|_| file.write_all(&original))
+                .map_err(|_| Error::Write)?;
+        }
         let saved = Document::load(path).map_err(|_| Error::Write)?;
         if saved.page_iter().count() != plan.count() as usize {
             return Err(Error::Write);

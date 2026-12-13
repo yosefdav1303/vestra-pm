@@ -5032,7 +5032,7 @@ dependencies = [
 
 [[package]]
 name = "vestra-native"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5059,6 +5059,7 @@ dependencies = [
  "winresource",
  "wmi",
  "zip 2.6.1",
+ "zopfli",
 ]
 
 [[package]]
