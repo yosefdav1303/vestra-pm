@@ -10,7 +10,8 @@ let tourSeconds = 0;
 let touring = !reducedMotion.matches;
 let remaining = 1499;
 
-function showPreview(button) {
+function showPreview(button, moveFocus = false) {
+  const active = document.getElementById(button.getAttribute("aria-controls"));
   island.dataset.mode = button.getAttribute("aria-controls");
   for (const mode of modes) {
     mode.setAttribute("aria-pressed", String(mode === button));
@@ -18,6 +19,7 @@ function showPreview(button) {
       mode !== button;
   }
   clock.textContent = new Date().toTimeString().slice(0, 5);
+  if (moveFocus) active.querySelector("button,input")?.focus();
 }
 
 function stopTour() {
@@ -39,9 +41,9 @@ motion.addEventListener("click", () =>
   setPaused(!hero.classList.contains("paused")),
 );
 for (const mode of modes) {
-  mode.addEventListener("click", () => {
+  mode.addEventListener("click", (event) => {
     stopTour();
-    showPreview(mode);
+    showPreview(mode, event.detail === 0);
   });
 }
 
