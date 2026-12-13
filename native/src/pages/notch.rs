@@ -63,6 +63,7 @@ pub struct Island {
     pub city_edit: bool,
     /// The song, weather and device as last read.
     pub desk: crate::desk::Desk,
+    pub lyric_cues: usize,
     pub day: Option<NaiveDate>,
     /// What Capture saved last, newest first: its kind and first line.
     pub captured: Vec<(usize, String)>,
@@ -108,6 +109,7 @@ impl Default for Island {
             city: rune::TextEdit::default(),
             city_edit: false,
             desk: crate::desk::Desk::default(),
+            lyric_cues: 0,
             day: None,
             captured: Vec::new(),
             ask_input: rune::TextEdit::default(),

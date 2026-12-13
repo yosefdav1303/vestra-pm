@@ -8,6 +8,9 @@ fn lrc_lines_come_out_in_time_order_without_metadata() {
     assert_eq!(lines[0].1, "first");
     assert_eq!(lines[1].1, "second");
     assert!(parse_lrc("").is_empty());
+    assert_eq!(parse_lrc("[offset:+250]\n[00:03.50] early")[0].0, 3.25);
+    assert_eq!(parse_lrc("[00:03.50] late\n[offset:-250]")[0].0, 3.75);
+    assert!(parse_lrc("[00:NaN] invalid").is_empty());
 }
 
 #[test]
@@ -18,10 +21,43 @@ fn the_lyric_follows_the_song() {
             duration: 100.0,
             ..Media::default()
         }),
-        lyrics: Lyrics::Lines(parse_lrc("[00:01] one\n[00:12] two\n[00:20] three")),
+        lyrics: Lyrics::Lines(parse_lrc("[00:01] one\n[00:12] two\n[00:20] three").into()),
         ..Desk::default()
     };
     assert_eq!(desk.lyric(), Some((Some("one"), "two", Some("three"))));
+}
+
+#[test]
+fn redraw_at_each_cue_between_player_samples() {
+    let mut desk = Desk {
+        media: Some(Media {
+            playing: true,
+            duration: 60.0,
+            ..Media::default()
+        }),
+        lyrics: Lyrics::Lines(
+            parse_lrc("[00:00.25] first\n[00:00.50] second\n[00:00.75] last").into(),
+        ),
+        ..Desk::default()
+    };
+    let quarter = Some(Duration::from_millis(250));
+    assert_eq!(desk.lyric_timing(), (0, quarter));
+    assert_eq!(desk.lyric(), None);
+    desk.media.as_mut().unwrap().position = 0.25;
+    assert_eq!(desk.lyric_timing(), (1, quarter));
+    assert_eq!(desk.lyric().unwrap().1, "first");
+    desk.media.as_mut().unwrap().position = 0.75;
+    assert_eq!(desk.lyric_timing(), (3, None));
+    let media = desk.media.as_mut().unwrap();
+    media.position = 0.5;
+    media.playing = false;
+    assert_eq!(desk.lyric_timing(), (2, None));
+    assert_eq!(desk.lyric().unwrap().1, "second");
+    desk.media.as_mut().unwrap().playing = true;
+    assert_eq!(desk.lyric_timing(), (2, quarter));
+    desk.heard = Some(Instant::now() - Duration::from_millis(300));
+    assert_eq!(desk.lyric().unwrap().1, "last");
+    assert_eq!(desk.lyric_timing(), (3, None));
 }
 
 #[test]
