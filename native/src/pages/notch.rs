@@ -963,6 +963,15 @@ fn calendar_tab(s: &App) -> El {
     for offset in 0..7 {
         let day = first + Duration::days(offset);
         let on = selected == Some(day);
+        let today = day == first;
+        let weekday = days[day.weekday().num_days_from_monday() as usize];
+        let background = if on {
+            ink(0.95)
+        } else if today {
+            ui::rgb(AMBER)
+        } else {
+            ink(0.0)
+        };
         let mut has_events = false;
         for (at, task, reminder) in events.iter().filter(|event| day_of(event.0) == Some(day)) {
             has_events = true;
@@ -996,16 +1005,20 @@ fn calendar_tab(s: &App) -> El {
                 .center()
                 .radius(8.0)
                 .hover_fill(ink(0.06))
-                .child(hint(days[day.weekday().num_days_from_monday() as usize]))
+                .child(if today {
+                    text(weekday).font(face(12.0, 750.0)).color(ui::rgb(AMBER))
+                } else {
+                    hint(weekday)
+                })
                 .child(
                     el().size(28.0, 28.0)
                         .center()
                         .radius(14.0)
-                        .fill(ink(if on { 0.95 } else { 0.0 }))
+                        .fill(background)
                         .child(
                             text(day.day().to_string())
                                 .font(face(13.0, 600.0))
-                                .color(if on { Color::BLACK } else { ink(0.9) }),
+                                .color(if on || today { Color::BLACK } else { ink(0.9) }),
                         ),
                 )
                 .child(
@@ -1014,7 +1027,11 @@ fn calendar_tab(s: &App) -> El {
                         .fill(ui::rgb(AMBER).alpha(if has_events { 1.0 } else { 0.0 })),
                 )
                 .role("button")
-                .label(calendar::long_label(day))
+                .label(if today {
+                    format!("{} · {}", t("Today"), calendar::long_label(day))
+                } else {
+                    calendar::long_label(day)
+                })
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| {
@@ -1036,7 +1053,6 @@ fn calendar_tab(s: &App) -> El {
     } else {
         "Today"
     });
-    let day = selected.unwrap_or(first);
     row()
         .w_full()
         .h_full()
@@ -1048,8 +1064,8 @@ fn calendar_tab(s: &App) -> El {
                 .gap(4.0)
                 .child(heading(&format!(
                     "{} {}",
-                    calendar::month_name(day),
-                    day.year()
+                    calendar::long_label(first),
+                    first.year()
                 )))
                 .child(week),
         )

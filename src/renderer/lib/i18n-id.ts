@@ -830,6 +830,9 @@ export const ID: Record<string, string> = {
   "LRCLIB, only title and artist are sent":
     "LRCLIB, hanya judul dan artis yang dikirim",
   "Show running lyrics in the pill": "Tampilkan lirik berjalan di pil",
+  "Default tab when idle": "Tab bawaan saat idle",
+  "A running timer opens Focus. Otherwise, playback opens Media.":
+    "Saat timer berjalan, Notch membuka Focus. Jika hanya musik yang diputar, Notch membuka Media.",
   "Panel tabs: pick the one that opens first":
     "Tab panel: pilih yang terbuka pertama",
   "Tab shown when the Notch opens": "Tab saat Notch dibuka",
@@ -1648,7 +1651,9 @@ export const ID: Record<string, string> = {
     "Versi dipulihkan; ketikan yang lebih baru dipertahankan",
   "Canvas exported as {0}": "Canvas diekspor sebagai {0}",
   "UI component could not be read.": "Komponen UI tidak bisa dibaca.",
-  "The canvas export failed.": "Export canvas gagal.",
+  "The canvas export failed.": "Gagal mengekspor Canvas.",
+  "Download PNG": "Unduh PNG",
+  "Download SVG": "Unduh SVG",
   "Canvas minimap": "Minimap canvas",
   "Export PNG": "Export PNG",
   "Export SVG": "Export SVG",

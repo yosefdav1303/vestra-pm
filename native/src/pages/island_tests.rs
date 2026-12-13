@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn opening_prefers_running_timer_then_playback_then_the_saved_tab() {
+    let prefs = Prefs {
+        first_tab: 4,
+        ..Prefs::default()
+    };
+    let mut track = crate::desk::Media {
+        playing: true,
+        ..Default::default()
+    };
+    assert_eq!(prefs.opening_tab(true, Some(&track)), 2);
+    assert_eq!(prefs.opening_tab(true, None), 2);
+    assert_eq!(prefs.opening_tab(false, Some(&track)), 3);
+    track.playing = false;
+    assert_eq!(prefs.opening_tab(false, Some(&track)), 4);
+    assert_eq!(prefs.opening_tab(false, None), 4);
+}
+
+#[test]
 fn summoning_ask_keeps_the_panel_open_until_the_pointer_visits() {
     for behavior in [Behavior::Dodge, Behavior::Hide, Behavior::Always] {
         let mut notch = shell(behavior);

@@ -1,6 +1,22 @@
 use vestra_core::CanvasItem;
 
-use super::canvas_tools::{Node, Saved, Step, layout, remap, stroke_box, svg};
+use super::canvas_tools::{Node, Saved, Step, layout, remap, save_export, stroke_box, svg};
+
+#[test]
+fn downloads_use_the_selected_name_and_leave_existing_files_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = dir.path().join("Rencana 1.2");
+    let drawing = svg(&[], |_| None);
+    let output = save_export(name.clone(), "svg", drawing.clone()).unwrap();
+    assert_eq!(output, dir.path().join("Rencana 1.2.svg"));
+    let error = save_export(name, "svg", "different".into()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(output).unwrap(), drawing);
+    let png = dir.path().join("Preview.PNG");
+    assert_eq!(save_export(png.clone(), "png", drawing).unwrap(), png);
+    assert!(image::open(png).is_ok());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
 
 fn saved(id: i64, from: Option<i64>, to: Option<i64>) -> Saved {
     Saved {

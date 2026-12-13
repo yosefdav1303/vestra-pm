@@ -901,9 +901,9 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
                 .on_press(|s: &mut App| zoom_by(s, 0.15)),
         )
         .child(
-            tool(&ui::DOWNLOAD, t("Export PNG"), false, k)
+            tool(&ui::DOWNLOAD, t("Download PNG"), false, k)
                 .key("export-png")
-                .on_press(|s: &mut App| tools::export(s, "png")),
+                .on_press_tx(|s: &mut App, tx| tools::export(s, "png", tx)),
         )
         .child(
             el().key("export-svg")
@@ -912,10 +912,10 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
                 .radius(7.0)
                 .hover_fill(k.c.hover)
                 .role("button")
-                .label(t("Export SVG"))
+                .label(t("Download SVG"))
                 .focusable(true)
                 .press_on_return()
-                .on_press(|s: &mut App| tools::export(s, "svg"))
+                .on_press_tx(|s: &mut App, tx| tools::export(s, "svg", tx))
                 .child(text("SVG").font(face(8.5, 800.0)).color(k.c.text_muted)),
         )
         .child(

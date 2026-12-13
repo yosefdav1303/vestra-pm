@@ -1056,6 +1056,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed |= pages::tick_models(s, tx);
     }
     pages::tick_backup(s, tx);
+    changed |= pages::tick_focus(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
@@ -1084,7 +1085,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= pages::tick_alerts(s, tx);
-    pages::tick_focus(s, tx) || changed
+    changed
 }
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {

@@ -32,7 +32,7 @@ pub struct SettingsView {
     pub autostart: bool,
     /// The updates setting asked for a check when the app started, and it was made.
     pub auto_checked: bool,
-    pub last_check:Option<i64>,
+    pub last_check: Option<i64>,
     pub safety: super::settings_backup::Safety,
     pub ai: super::settings_ai::Form,
     pub pack: super::skills::Pack,
@@ -314,7 +314,9 @@ fn appearance(s: &App, k: &Kit) -> El {
                             .grow(1.0)
                             .w(0.0),
                     )
-                    .children((palette == id).then(|| icon(&ui::CHECK, 14.0).color(ui::active_ink(k))))
+                    .children(
+                        (palette == id).then(|| icon(&ui::CHECK, 14.0).color(ui::active_ink(k))),
+                    )
                     .key(format!("set-palette-{id}"))
                     .on_press(move |s: &mut App| save(s, PALETTE, id)),
             );
@@ -504,7 +506,7 @@ fn notch(s: &App, k: &Kit) -> El {
             )
             .child(spacer());
         if picked {
-            item = item.child(tint(t("opens first").to_owned(), ui::rgb(OK)));
+            item = item.child(tint(t("When idle").to_owned(), ui::rgb(OK)));
         }
         tabs = tabs.child(
             item.key(format!("set-notch-tab-{index}"))
@@ -627,9 +629,10 @@ fn notch(s: &App, k: &Kit) -> El {
             k,
         ))
         .child(el().pt(18.0).pb(8.0).child(ui::eyebrow(
-            t("Panel tabs: pick the one that opens first"),
+            t("Default tab when idle"),
             k,
         )))
+        .child(muted(t("A running timer opens Focus. Otherwise, playback opens Media.").to_owned(), k))
         .child(tabs)
 }
 

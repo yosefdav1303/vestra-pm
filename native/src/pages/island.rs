@@ -84,6 +84,16 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    fn opening_tab(&self, timing: bool, media: Option<&crate::desk::Media>) -> usize {
+        if timing {
+            2 // Focus
+        } else if media.is_some_and(|track| track.playing) {
+            3 // Media, including the intro before the first lyric
+        } else {
+            self.first_tab
+        }
+    }
+
     pub fn read(setting: impl Fn(&str) -> Option<String>) -> Self {
         let on = |key: &str| setting(key).as_deref() != Some("false");
         let reminders = on("notch.task_reminders");
@@ -615,7 +625,11 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
             s.island.detail = None;
             s.island.city_edit = false;
             s.open = None;
-            s.island.tab = s.island.shell.prefs.first_tab;
+            s.island.tab = s
+                .island
+                .shell
+                .prefs
+                .opening_tab(s.timer.running.is_some(), s.island.desk.media.as_ref());
             s.store.reload();
         }
         trace(s, what);
@@ -770,13 +784,18 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         crate::corners::restore_window(&s.island.key);
         tx.focus("notch-ask-input", false);
     }
+    let desk = crate::desk::read();
+    let desk_changed = desk != s.island.desk;
+    if desk_changed {
+        s.island.desk = desk;
+    }
     match s.island.shell.hover.take() {
         Some(event @ Event::Entered(_)) => apply(s, event, tx, "entered"),
         Some(event) => apply(s, event, tx, "left"),
         None => {}
     }
     let redraw = std::mem::take(&mut s.island.shell.redraw);
-    let mut changed = redraw;
+    let mut changed = redraw || desk_changed;
     if let Some((center, top, _)) = s.island.anchor {
         crate::corners::hang_notch(&s.island.key, center, top);
     }
@@ -789,11 +808,6 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     crate::corners::pass_clicks(&s.island.key);
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
-    let desk = crate::desk::read();
-    if desk != s.island.desk {
-        s.island.desk = desk;
-        changed = true;
-    }
     let shell = &s.island.shell;
     if !shell.minimized
         && let Some(level) = s.island.desk.level

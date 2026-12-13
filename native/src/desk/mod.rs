@@ -12,12 +12,49 @@ mod windows;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Media {
+    pub source: String,
     pub title: String,
     pub artist: String,
     pub album: String,
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
+}
+
+impl Media {
+    fn same_track(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.title == other.title
+            && self.artist == other.artist
+            && self.album == other.album
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Cover(pub rune::Pixels);
+
+impl PartialEq for Cover {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.signature() == other.0.signature()
+    }
+}
+
+#[cfg(any(windows, test))]
+fn decode_cover(bytes: &[u8]) -> Option<Cover> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?.thumbnail(160, 160).into_rgba8();
+    Some(Cover(rune::Pixels::from_rgba(
+        image.width(),
+        image.height(),
+        image.into_raw(),
+    )))
 }
 
 /// Windows timestamps use 100 ns ticks since 1601. An unset timestamp has no age.
@@ -87,6 +124,7 @@ pub enum Lyrics {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Desk {
     pub media: Option<Media>,
+    pub cover: Option<Cover>,
     /// When `media.position` was true.
     pub heard: Option<Instant>,
     pub lyrics: Lyrics,
@@ -96,6 +134,31 @@ pub struct Desk {
 }
 
 impl Desk {
+    fn set_media(&mut self, media: Option<Media>) {
+        if !self
+            .media
+            .as_ref()
+            .zip(media.as_ref())
+            .is_some_and(|(old, new)| old.same_track(new))
+        {
+            self.cover = None;
+        }
+        self.media = media;
+    }
+
+    #[cfg(any(windows, test))]
+    fn finish_cover(&mut self, track: &Media, cover: Cover) -> bool {
+        if !self
+            .media
+            .as_ref()
+            .is_some_and(|current| current.same_track(track))
+        {
+            return false;
+        }
+        self.cover = Some(cover);
+        true
+    }
+
     /// Where the song is now, counted on from the last reading.
     pub fn position(&self) -> f64 {
         let Some(media) = &self.media else {
@@ -222,13 +285,6 @@ pub fn control(action: &'static str) {
     });
 }
 
-fn now_playing() -> Option<Media> {
-    #[cfg(windows)]
-    return windows::now_playing();
-    #[cfg(not(windows))]
-    None
-}
-
 fn power() -> Power {
     #[cfg(windows)]
     return windows::power();
@@ -247,6 +303,8 @@ pub fn start(changed: impl Fn() + Send + Sync + Clone + 'static) {
 
 fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
     let mut power_read: Option<Instant> = None;
+    #[cfg(windows)]
+    let mut covers = windows::Covers::default();
     loop {
         let fresh_power = power_read
             .is_none_or(|read| read.elapsed() >= POWER_EVERY)
@@ -254,7 +312,10 @@ fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
                 power_read = Some(Instant::now());
                 power()
             });
-        let media = now_playing();
+        #[cfg(windows)]
+        let (media, properties) = windows::now_playing().unzip();
+        #[cfg(not(windows))]
+        let media: Option<Media> = None;
         let heard = media.as_ref().map(|_| Instant::now());
         let mut song_to_find = None;
         let mut city_to_ask = None;
@@ -270,7 +331,7 @@ fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
                 .as_ref()
                 .is_some_and(|sample| (sample.position - shared.desk.position()).abs() > 0.1);
             shared.desk.heard = heard;
-            shared.desk.media = media;
+            shared.desk.set_media(media);
             if let Some(power) = fresh_power {
                 shared.desk.power = power;
             }
@@ -306,6 +367,8 @@ fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
             seek || before != after
         })
         .unwrap_or(false);
+        #[cfg(windows)]
+        covers.update(properties, changed.clone());
         if let Some(((artist, title), duration)) = song_to_find {
             let changed = changed.clone();
             std::thread::spawn(move || {
@@ -461,7 +524,9 @@ pub fn spread_plain(count: usize, duration: f64) -> Vec<f64> {
     } else {
         0.0
     };
-    (0..count).map(|index| start + index as f64 * step).collect()
+    (0..count)
+        .map(|index| start + index as f64 * step)
+        .collect()
 }
 
 /// The names to look a city up by, most exact first: Open-Meteo doesn't know "Jakarta Selatan"
