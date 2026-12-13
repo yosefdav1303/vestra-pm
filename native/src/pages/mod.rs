@@ -130,7 +130,7 @@ pub use files::{FilesView, files};
 pub use focus::{Timer, focus, share_wakes, tick_focus, wake_windows};
 pub use home::home;
 pub use library::new_note;
-pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, wanted_size as notch_size};
+pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, tick_alerts, wanted_size as notch_size};
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
 pub use notes_page::{NotesView, notes, notes_actions};
 pub use onboarding::{due as welcome_due, onboarding};

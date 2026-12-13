@@ -1066,6 +1066,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
+    changed |= pages::tick_alerts(s, tx);
     pages::tick_focus(s, tx) || changed
 }
 

@@ -324,6 +324,33 @@ fn save_capture(s: &mut App) {
     }
 }
 
+fn claim_alert(db: &rusqlite::Connection, id: i64, now: i64) -> Result<bool, String> {
+    db.execute(
+        "UPDATE work_blocks SET remind=0 WHERE id=?1 AND remind=1
+         AND starts_at BETWEEN ?2 AND ?2+300
+         AND task_id IN (SELECT id FROM tasks WHERE deleted_at IS NULL AND status NOT IN ('done','cancelled'))",
+        [id, now],
+    ).map(|changed| changed == 1).map_err(|e| e.to_string())
+}
+
+pub fn tick_alerts(s: &mut App, tx: &mut Tx) -> bool {
+    let now = Local::now().timestamp();
+    let Some(block) = s.store.planned.iter().find(|b| b.remind && b.start >= now) else {
+        return false;
+    };
+    let wait = block.start - 300 - now;
+    if wait > 0 {
+        tx.wake_after(std::time::Duration::from_secs(wait as u64));
+        return false;
+    }
+    // Main and all Notch windows can wake for the same session.
+    let (id, message) = (block.id, format!("{} · {}", calendar::clock(block.start), block.title));
+    if s.store.write(|db| claim_alert(db, id, now)) == Some(true) {
+        crate::tray::notify("Vestra Focus", &message);
+    }
+    true
+}
+
 /// A saved reminder, kept as JSON in the `notch.reminders` setting.
 pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
     let mut items = saved_reminders(s);
@@ -331,7 +358,7 @@ pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
         s.store
             .planned
             .iter()
-            .filter(|b| b.remind)
+            .filter(|b| b.remind && b.start >= Local::now().timestamp())
             .map(|b| (-b.id, format!("Focus · {}", b.title), Some(b.start - 300))),
     );
     items
@@ -1716,6 +1743,16 @@ mod tests {
             due_date: due,
             ..Task::default()
         }
+    }
+
+    #[test]
+    fn only_one_window_claims_a_session_alert() {
+        let db = vestra_core::open_database(std::path::Path::new(":memory:")).unwrap();
+        db.execute_batch("INSERT INTO tasks(id,title,created_at,updated_at) VALUES (1,'Test',1,1);
+            INSERT INTO work_blocks(id,task_id,starts_at,ends_at,remind) VALUES(1,1,1000,2000,1);").unwrap();
+        assert!(!claim_alert(&db, 1, 699).unwrap());
+        assert!(claim_alert(&db, 1, 700).unwrap());
+        assert!(!claim_alert(&db, 1, 701).unwrap());
     }
 
     #[test]
