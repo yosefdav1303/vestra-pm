@@ -456,6 +456,15 @@ fn projects(s: &App) -> El {
     scroll(list)
 }
 
+fn can_attach(s: &App, task: &vestra_core::Task) -> bool {
+    task.project_id.is_none_or(|id| {
+        s.store
+            .projects
+            .iter()
+            .any(|project| project.id == id && project.status != "archived")
+    })
+}
+
 fn tasks(s: &App, k: &Kit) -> El {
     let tray = &s.island.tray;
     let query = tray.field.text.trim().to_lowercase();
@@ -466,6 +475,7 @@ fn tasks(s: &App, k: &Kit) -> El {
         .tasks
         .iter()
         .filter(|task| task.title.to_lowercase().contains(&query))
+        .filter(|task| can_attach(s, task))
         .take(50)
     {
         found = true;
@@ -508,7 +518,7 @@ fn tasks(s: &App, k: &Kit) -> El {
 }
 
 fn confirm(s: &App, id: i64) -> El {
-    let Some(task) = s.store.task(id) else {
+    let Some(task) = s.store.task(id).filter(|task| can_attach(s, task)) else {
         return hint(t("The task changed. Choose it again."));
     };
     let dest = Destination::task(task);
