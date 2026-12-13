@@ -171,7 +171,7 @@ fn init() -> App {
 }
 
 fn workspace(notch: bool) -> App {
-    let store = Store::open();
+    let store = Store::open(notch);
     i18n::set_indonesian(match store.setting("native.language").as_deref() {
         Some("id") => true,
         Some(_) => false,
@@ -263,12 +263,14 @@ fn workspace(notch: bool) -> App {
         day: pages::Day::default(),
         refreshed: Instant::now(),
     };
+    if notch {
+        app.island.shell.prefs = pages::notch_prefs(&app);
+        pages::load_ai(&mut app);
+        return app;
+    }
     // Canvas opens on the newest canvas, where the Assistant puts a design.
     let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
     pages::show_canvas(&mut app, newest);
-    if notch {
-        app.island.shell.prefs = pages::notch_prefs(&app);
-    }
     if app.page == Page::Settings && wanted.iter().any(|arg| arg == "notch-settings") {
         app.set.section = 1;
     }
@@ -1027,6 +1029,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         if moved {
             s.refreshed = Instant::now();
             s.timer.task = None;
+            s.query = TextEdit::new("");
             s.island.city = rune::TextEdit::new("");
             s.island.city_edit = false;
             s.island.shell.prefs = pages::notch_prefs(s);
@@ -1045,7 +1048,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed |= pages::tick_notch(s, tx);
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
-            s.store.reload();
+            if s.store.external_changes() {
+                s.store.reload();
+            }
             changed = true;
         }
         tx.wake_after(pages::NOTCH_REFRESH);
@@ -1295,7 +1300,9 @@ fn main_window() -> WindowSpec<App> {
 
 /// Brings the main window forward, opening it first when the app started without it.
 pub fn show_main(tx: &mut Tx) {
-    rune::open_window(main_window());
+    if !MAIN_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+        rune::open_window(main_window());
+    }
     tx.focus_window("main");
     corners::restore_window("main");
 }

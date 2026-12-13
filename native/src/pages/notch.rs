@@ -1158,7 +1158,8 @@ fn search(s: &App, k: &Kit) -> El {
                 &ui::SEARCH,
                 TextInput::new(&s.query)
                     .placeholder(t("Search workspace…"))
-                    .on_edit(|s: &mut App| &mut s.query),
+                    .on_edit(|s: &mut App| &mut s.query)
+                    .on_change(|s: &mut App, _| s.store.search_notes(&s.query.text)),
                 k,
                 38.0,
             )
@@ -1206,19 +1207,9 @@ fn search_hits(s: &App) -> Vec<El> {
                 crate::NotchJump::Task(task.id),
             )
         });
-    let notes = s
-        .store
-        .notes
-        .iter()
-        .filter(|note| matches!(filter, 0 | 2) && (has(&note.title) || has(&note.body)))
-        .map(|note| {
-            (
-                &ui::NOTES,
-                note.title.clone(),
-                note.folder.clone(),
-                crate::NotchJump::Note(note.id),
-            )
-        });
+    let notes = s.store.note_hits.iter()
+        .filter(|_| matches!(filter, 0 | 2))
+        .map(|(id, title, folder)| (&ui::NOTES, title.clone(), folder.clone(), crate::NotchJump::Note(*id)));
     let files = s
         .store
         .files
