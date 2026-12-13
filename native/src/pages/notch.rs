@@ -40,6 +40,7 @@ pub enum Detail {
     Weather,
     Tasks,
     CaptureDate,
+    Tray,
 }
 
 /// What one Notch window shows, apart from the workspace it shares with the main window.
@@ -50,6 +51,7 @@ pub struct Island {
     pub anchor: Option<(i32, i32, f64)>,
     /// Pill, tucked, stepped aside or open, and the choices from Settings.
     pub shell: Shell,
+    pub(super) tray: super::notch_tray::Tray,
     pub tab: usize,
     pub detail: Option<Detail>,
     pub frame: usize,
@@ -103,6 +105,7 @@ impl Default for Island {
             key: "notch".to_owned(),
             anchor: None,
             shell: Shell::default(),
+            tray: Default::default(),
             tab: 0,
             detail: None,
             frame: 0,
@@ -697,7 +700,7 @@ fn foot(left: String, right: Option<(&'static str, crate::Page)>) -> El {
     line
 }
 
-fn scroll(body: El) -> El {
+pub(super) fn scroll(body: El) -> El {
     col()
         .w_full()
         .grow(1.0)
@@ -706,13 +709,13 @@ fn scroll(body: El) -> El {
         .child(body)
 }
 
-fn heading(words: &str) -> El {
+pub(super) fn heading(words: &str) -> El {
     text(words.to_owned())
         .font(face(14.0, 650.0))
         .color(ink(0.96))
 }
 
-fn action(name: &str) -> El {
+pub(super) fn action(name: &str) -> El {
     el().h(32.0)
         .px(14.0)
         .center()
@@ -779,7 +782,7 @@ fn plate() -> El {
     row().w_full().min_h(37.0).gap(10.0).center_y()
 }
 
-fn title_of(words: &str) -> El {
+pub(super) fn title_of(words: &str) -> El {
     el().grow(1.0).min_w(0.0).child(
         text(words.to_owned())
             .font(face(13.0, 500.0))
@@ -1693,6 +1696,10 @@ fn focus_tab(s: &App) -> El {
 }
 
 fn back(s: &mut App) {
+    if s.island.detail == Some(Detail::Tray) {
+        super::notch_tray::back(s);
+        return;
+    }
     s.island.detail = None;
     s.island.city_edit = false;
     s.open = None;
@@ -1742,6 +1749,7 @@ fn clock_and_weather(s: &App) -> El {
 
 fn tools(s: &App) -> El {
     let mut head = row().gap(8.0).center_y();
+    head = head.child(super::notch_tray::button(s));
     if s.island.detail != Some(Detail::Search) {
         head = head.child(
             tool(&ui::SEARCH, t("Search").to_owned())
@@ -1771,6 +1779,7 @@ fn tools(s: &App) -> El {
 fn panel(s: &App, k: &Kit) -> El {
     let tab = s.island.tab.min(TABS.len() - 1);
     let body = match s.island.detail {
+        Some(Detail::Tray) => super::notch_tray::view(s, k),
         Some(Detail::Search) => search(s, k),
         Some(Detail::Weather) => notch_desk::weather(s, k),
         Some(Detail::Tasks) => row()
@@ -1827,6 +1836,7 @@ fn panel(s: &App, k: &Kit) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| {
+                    s.island.detail = None;
                     back(s);
                     s.island.tab = index;
                 })
@@ -1926,7 +1936,7 @@ pub fn notch(s: &App, k: &Kit) -> El {
                 .child(body.child(contents))
         }
     };
-    let shape = shape.on_hover_change(|s: &mut App, over, tx| {
+    let shape = super::notch_tray::drop_target(shape).on_hover_change(|s: &mut App, over, tx| {
         if over {
             island::entered(s, tx);
         } else {

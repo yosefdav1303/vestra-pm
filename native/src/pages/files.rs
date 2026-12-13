@@ -560,6 +560,21 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
     if let Some(project) = s.store.project_name(file.project_id) {
         side = side.child(property("Project", project.to_owned(), k));
     }
+    for &(task_id, file_id) in &s.store.attachments {
+        if file_id == file.id
+            && let Some(task) = s.store.task(task_id)
+        {
+            side = side.child(
+                property(t("Attached to"), task.title.clone(), k)
+                    .role("button")
+                    .focusable(true)
+                    .press_on_return()
+                    .label(task.title.clone())
+                    .on_press(move |s: &mut App| s.edit_task(task_id))
+                    .key(format!("file-task-{task_id}")),
+            );
+        }
+    }
     side = side.child(
         el().pt(14.0)
             .pb(6.0)

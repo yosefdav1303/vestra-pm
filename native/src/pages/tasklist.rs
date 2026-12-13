@@ -52,7 +52,11 @@ fn face(size: f32, weight: f32) -> TextStyle {
 pub fn work_tabs(s: &App, k: &Kit) -> El {
     let tab = |page: Option<Page>, name: &'static str, glyph: &'static Icon| {
         let on = page == Some(s.page);
-        let ink = if on { ui::active_ink(k) } else { k.c.text_muted };
+        let ink = if on {
+            ui::active_ink(k)
+        } else {
+            k.c.text_muted
+        };
         let mut item = row()
             .key(name)
             .h(28.0)
@@ -339,6 +343,8 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
     }
     let mut line = row()
         .key(format!("task-{id}"))
+        .on_drop_hover(super::notch_tray::copy_hover)
+        .on_drop_files(move |s: &mut App, paths, tx| super::notch_tray::attach(s, id, paths, tx))
         .w_full()
         .h(ROW)
         .hover_fill(c.text_base.alpha(0.025))

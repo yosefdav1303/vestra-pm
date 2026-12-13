@@ -777,3 +777,33 @@ icon!(
     "vestra-message",
     r#"<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
+
+icon!(
+    TRAY,
+    "vestra-notch-tray",
+    r#"<path d="M3 13 6 5h12l3 8v6H3z M3 13h5l2 3h4l2-3h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+
+icon!(
+    POCKET,
+    "vestra-notch-pocket",
+    r#"<path d="M4 4h16a1 1 0 0 1 1 1v8q0 5-9 8-9-3-9-8V5a1 1 0 0 1 1-1z M8 10l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+
+icon!(
+    TRAY_DROP,
+    "vestra-notch-drop",
+    r#"<path d="M3 14v5h18v-5M12 3v11M7 9l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+
+icon!(
+    MOVE_FILE,
+    "vestra-notch-move",
+    r#"<path d="M3 7h17l-4-4M21 17H4l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+
+icon!(
+    CLIPBOARD,
+    "vestra-notch-clipboard",
+    r#"<path d="M8 5H5v16h14V5h-3 M8 3h8v4H8z M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);

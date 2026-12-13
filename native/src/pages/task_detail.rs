@@ -790,6 +790,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         );
     let fields = fields
         .children(super::checklist::source(s, id, k))
+        .child(super::notch_tray::attachments(s, id, k))
         .child(subtasks(s, task, k))
         .child(comments(s, k))
         .child(manage);

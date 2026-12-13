@@ -63,6 +63,7 @@ mod library;
 mod menu;
 mod mockup;
 mod notch;
+pub(crate) mod notch_tray;
 pub(crate) mod notch_ask;
 mod notch_desk;
 mod notch_style;

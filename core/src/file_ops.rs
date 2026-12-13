@@ -433,3 +433,7 @@ pub fn move_file_asset(
     }
     file_by_id(root, connection, file_id)
 }
+
+#[path = "attachments.rs"]
+mod attachments;
+pub use attachments::*;

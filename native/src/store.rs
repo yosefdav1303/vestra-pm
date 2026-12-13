@@ -102,6 +102,7 @@ pub struct Store {
     pub trashed_notes: Vec<Note>,
     pub trashed_tasks: Vec<Task>,
     pub files: Vec<FileAsset>,
+    pub attachments: Vec<(i64, i64)>,
     /// Workspace folders on disk, for the Files page.
     pub folders: Vec<String>,
     pub canvases: Vec<Canvas>,
@@ -109,6 +110,11 @@ pub struct Store {
     pub canvas: i64,
     pub canvas_items: Vec<CanvasItem>,
     pub error: Option<String>,
+}
+
+pub fn imported_files() {
+    WRITES.fetch_add(1, Ordering::Relaxed);
+    crate::pages::wake_windows();
 }
 
 pub fn app_data_dir() -> Option<PathBuf> {
@@ -163,6 +169,9 @@ impl Store {
         if std::env::var("VESTRA_WORKSPACE_ROOT").is_ok_and(|value| !value.trim().is_empty()) {
             return Err("The workspace location is fixed by VESTRA_WORKSPACE_ROOT".to_owned());
         }
+        if crate::pages::notch_tray::importing() {
+            return Err(crate::i18n::t("Wait for the file import to finish.").into());
+        }
         let current = self.root.clone().ok_or("No workspace folder found")?;
         let data = app_data_dir().ok_or("No workspace folder found")?;
         let default = data.join("workspace");
@@ -183,6 +192,7 @@ impl Store {
             std::fs::write(&pointer, root.display().to_string())
                 .map_err(|error| error.to_string())?;
         }
+        crate::pages::notch_tray::reset();
         WORKSPACE_GEN.fetch_add(1, Ordering::Relaxed);
         let canvas = self.canvas;
         *self = Store::at(Some(root), self.notch);
@@ -271,6 +281,7 @@ impl Store {
             let tasks = vestra_core::list_tasks(connection)?;
             self.planned = work_blocks(connection).map_err(|e| e.to_string())?;
             let focus = vestra_core::list_focus_sessions(connection)?;
+            self.projects = vestra_core::list_projects(connection)?;
             if self.notch {
                 self.hits =
                     matching_items(connection, &self.notch_query).map_err(|e| e.to_string())?;
@@ -278,7 +289,7 @@ impl Store {
                 return Ok(());
             }
             let files = vestra_core::list_file_assets(root, connection)?;
-            let projects = vestra_core::list_projects(connection)?;
+            self.attachments = vestra_core::task_file_links(connection)?;
             let sprints = vestra_core::list_sprints(connection)?;
             let notes = vestra_core::list_notes(connection, false)?;
             let trashed_notes = vestra_core::list_notes(connection, true)?;
@@ -292,8 +303,7 @@ impl Store {
             };
             let canvas_items = vestra_core::list_canvas_items(connection, canvas)?;
             (self.canvases, self.canvas, self.canvas_items) = (canvases, canvas, canvas_items);
-            (self.tasks, self.projects, self.sprints, self.focus) =
-                (tasks, projects, sprints, focus);
+            (self.tasks, self.sprints, self.focus) = (tasks, sprints, focus);
             (
                 self.notes,
                 self.trashed_notes,
