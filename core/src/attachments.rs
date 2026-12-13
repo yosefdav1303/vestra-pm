@@ -116,47 +116,64 @@ impl Drop for Copies {
     }
 }
 
-fn import_one(
+enum Prepared {
+    Existing {
+        id: i64,
+        relative: String,
+    },
+    New {
+        target: PathBuf,
+        key: Vec<u8>,
+        previous: Option<i64>,
+    },
+}
+
+fn prior_import(
+    db: &Connection,
+    key: &[u8],
+    project: Option<i64>,
+) -> Result<Option<(i64, String)>, String> {
+    db.query_row(
+        "SELECT a.id,a.relative_path FROM file_imports i JOIN file_assets a ON a.id=i.file_id
+         WHERE i.source_hash=?1 AND i.project_key=?2 AND a.project_id IS ?3",
+        params![key, project.unwrap_or(0), project],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+fn prepare_file(
     root: &Path,
     db: &Connection,
-    source: &Path,
+    path: &Path,
     project: Option<i64>,
     copies: &mut Copies,
     reserved: &mut HashSet<String>,
-) -> Result<i64, String> {
-    if !local_file(source) {
-        return Err("Choose an available local file.".into());
-    }
-    let path = source.canonicalize().map_err(|e| e.to_string())?;
+) -> Result<Prepared, String> {
     if let Ok(relative) = path.strip_prefix(root) {
         let relative = relative.to_string_lossy().replace('\\', "/");
         if let Some((id, owner)) = existing(db, &relative)? {
             if owner == project {
-                return Ok(id);
+                return Ok(Prepared::Existing { id, relative });
             }
         }
     }
-    let key = fingerprint(&path, &path)?;
-    let previous: Option<(i64, String)> = db
-        .query_row(
-            "SELECT a.id,a.relative_path FROM file_imports i JOIN file_assets a ON a.id=i.file_id
-         WHERE i.source_hash=?1 AND i.project_key=?2 AND a.project_id IS ?3",
-            params![key, project.unwrap_or(0), project],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    if let Some((id, relative)) = previous {
-        if let Ok(target) = file_asset_path(root, &relative) {
-            if target.is_file() && fingerprint(&path, &target)? == key {
-                return Ok(id);
+    let key = fingerprint(path, path)?;
+    let previous = prior_import(db, &key, project)?;
+    if let Some((id, relative)) = &previous {
+        if let Ok(target) = file_asset_path(root, relative) {
+            if target.is_file() && fingerprint(path, &target)? == key {
+                return Ok(Prepared::Existing {
+                    id: *id,
+                    relative: relative.clone(),
+                });
             }
         }
     }
     let dir = file_asset_path(root, "Files")?;
     let name = safe_segment(
-        source
-            .file_name()
+        path.file_name()
             .and_then(|n| n.to_str())
             .ok_or("Invalid file name")?,
         "file",
@@ -189,11 +206,50 @@ fn import_one(
         }
     };
     copies.0.push(target.clone());
-    let mut input = fs::File::open(&path).map_err(|e| e.to_string())?;
+    let mut input = fs::File::open(path).map_err(|e| e.to_string())?;
     io::copy(&mut input, &mut output).map_err(|e| e.to_string())?;
     output.sync_all().map_err(|e| e.to_string())?;
     drop(output);
-    if fingerprint(&path, &target)? != key {
+    if fingerprint(path, &target)? != key {
+        return Err("The file changed during import.".into());
+    }
+    Ok(Prepared::New {
+        target,
+        key,
+        previous: previous.map(|(id, _)| id),
+    })
+}
+
+fn register_file(
+    root: &Path,
+    db: &Connection,
+    project: Option<i64>,
+    file: Prepared,
+    reserved: &HashSet<String>,
+) -> Result<i64, String> {
+    let (target, key, previous) = match file {
+        Prepared::Existing { id, relative } => {
+            if existing(db, &relative)? != Some((id, project))
+                || !file_asset_path(root, &relative)?.is_file()
+            {
+                return Err("The file changed during import.".into());
+            }
+            return Ok(id);
+        }
+        Prepared::New {
+            target,
+            key,
+            previous,
+        } => (target, key, previous),
+    };
+    let relative = target
+        .strip_prefix(root)
+        .map_err(|e| e.to_string())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    if reserved.contains(&relative.to_uppercase())
+        || prior_import(db, &key, project)?.map(|(id, _)| id) != previous
+    {
         return Err("The file changed during import.".into());
     }
     let asset = record_file(root, db, &target, project)?;
@@ -216,14 +272,36 @@ pub fn import_files(
     }
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut copies = Copies(Vec::new());
+    let project = destination.validate(db)?;
+    let mut reserved = reserved_paths(db)?;
+    let mut seen = HashSet::new();
+    let mut prepared = Vec::new();
+    for source in sources {
+        if !local_file(source) {
+            return Err("Choose an available local file.".into());
+        }
+        let path = source.canonicalize().map_err(|e| e.to_string())?;
+        if seen.insert(path.clone()) {
+            prepared.push(prepare_file(
+                &root,
+                db,
+                &path,
+                project,
+                &mut copies,
+                &mut reserved,
+            )?);
+        }
+    }
+    drop(reserved);
+    // Only metadata registration needs the write lock. Tasks may change while files copy.
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let project = destination.validate(&tx)?;
     let mut ids = HashSet::new();
-    let mut reserved = reserved_paths(&tx)?;
-    for source in sources {
-        let id = import_one(&root, &tx, source, project, &mut copies, &mut reserved)?;
+    let reserved = reserved_paths(&tx)?;
+    for file in prepared {
+        let id = register_file(&root, &tx, project, file, &reserved)?;
         if ids.insert(id) {
             if let Destination::Task { id: task, .. } = destination {
                 tx.execute(
