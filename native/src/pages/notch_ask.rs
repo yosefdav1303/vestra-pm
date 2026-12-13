@@ -719,8 +719,7 @@ fn chat_turn(question: &str, answer: &str, accent: Color) -> El {
     turn
 }
 
-pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
-    let mut page = col().w_full().grow(1.0).min_h(0.0).gap(8.0);
+fn ask_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
     let input = el()
         .w_full()
         .h(42.0)
@@ -740,7 +739,7 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .key("notch-ask-input"),
         )
         .key("notch-ask-box");
-    let mut controls = row().w_full().h(24.0).center_y().gap(6.0);
+    let mut controls = row().w_full().center_y().gap(6.0).child(modes);
     if !s.island.ask_turns.is_empty() && !s.island.ask_busy {
         controls = controls.child(new_chat_button());
     }
@@ -754,13 +753,13 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
 
     let mut body = col().w_full().gap(6.0).py(6.0);
     if s.island.ask_turns.is_empty() && !s.island.ask_busy && s.island.ask_error.is_none() {
-        body = body.child(super::notch::hint(t("Quick questions")));
+        body = body.gap(0.0).py(0.0);
         for (index, (glyph, question)) in [
             (&ui::SQUARE_CHECK, "What tasks are due today?"),
             (&ui::TIMER, "What time is it?"),
             (&ui::CLOUD, "How is the weather?"),
         ].into_iter().enumerate() {
-            body = body.child(row().w_full().h(32.0).gap(9.0).center_y().radius(6.0)
+            body = body.child(row().w_full().h(28.0).gap(9.0).center_y().radius(6.0)
                 .hover_fill(ink(0.08)).role("button").label(t(question)).focusable(true).press_on_return()
                 .child(icon(glyph,15.0).color(ink(0.65)))
                 .child(text(t(question)).font(face(13.0,500.0)).color(ink(0.92)))
@@ -805,19 +804,17 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .wrap(),
         );
     }
-    page = page.child(
-        el()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(rune::ScrollSpec::stick_bottom())
-            .child(body)
-            .key("notch-ask-scroll"),
-    );
-    if !s.island.ask_turns.is_empty() {
-        page=page.child(controls);
-    }
-    page.child(input)
+    let send = super::notch::tool(&ui::ARROW_UP, t("Ask").to_owned())
+        .on_press_tx(ask_submit)
+        .key("notch-ask-send");
+    row().w_full().h_full().center_y().gap(16.0)
+        .child(col().w(370.0).gap(8.0).child(controls)
+            .child(row().w_full().gap(5.0).center_y()
+                .child(el().grow(1.0).min_w(0.0).child(input)).child(send)))
+        .child(super::notch::divider())
+        .child(col().grow(1.0).min_w(0.0).h_full()
+            .scroll(rune::ScrollSpec::stick_bottom()).child(body)
+            .key("notch-ask-scroll"))
 }
 
 fn language_trigger(s: &App, source: bool, accent: Color) -> El {
@@ -892,11 +889,8 @@ fn language_option(name: &'static str, index: usize, current: usize, source: boo
 
 fn language_menu(s: &App, source: bool, accent: Color) -> El {
     let key = if source { "notch-tr-source" } else { "notch-tr-target" };
-    if s.open.as_deref() != Some(key) {
-        return el().size(0.0, 0.0);
-    }
     let current = if source { s.island.tr_source } else { s.island.tr_target };
-    let mut list = col().w(126.0);
+    let mut list = col().w_full();
     if source {
         list = list.child(language_option(t("Auto"), 0, current, true, accent));
     }
@@ -904,26 +898,11 @@ fn language_menu(s: &App, source: bool, accent: Color) -> El {
         let choice = if source { index + 1 } else { index };
         list = list.child(language_option(name, choice, current, source, accent));
     }
-    el()
-        .absolute(0.0, 0.0)
-        .size(376.0, 209.0)
-        .fill(ink(0.0))
-        .role("button")
-        .label(t("Close language picker"))
-        .on_press(|s: &mut App| s.open = None)
-        .child(
-            el().absolute(if source { 0.0 } else { 163.0 }, 30.0).child(
-                el()
-                    .w(126.0)
-                    .max_h(154.0)
-                    .scroll(rune::ScrollSpec::default())
-                    .radius(9.0)
-                    .fill(ui::rgb("#111116"))
-                    .border(1.0, ink(0.14))
-                    .child(list),
-            ),
-        )
-        .key(format!("{key}-menu"))
+    row().grow(1.0).min_w(0.0).h_full().gap(6.0)
+        .child(col().grow(1.0).h_full().scroll(rune::ScrollSpec::default())
+            .child(list).key(format!("{key}-menu")))
+        .child(super::notch::tool(&ui::CLOSE, t("Close language picker").to_owned())
+            .on_press(|s: &mut App| s.open = None).key("notch-lang-close"))
 }
 
 fn swap_button(accent: Color) -> El {
@@ -995,23 +974,17 @@ fn translate_meta(s: &App) -> String {
     t("Google free").to_owned()
 }
 
-pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
-    let mut page = col().w_full().grow(1.0).min_h(0.0).gap(6.0);
+fn translate_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
+    let mut page = row().w_full().h_full().center_y().gap(12.0);
     let used = s.island.tr_input.text.chars().count();
-    page = page.child(
-        row()
-            .w_full()
-            .h(26.0)
-            .gap(6.0)
-            .center_y()
-            .child(language_trigger(s, true, accent))
-            .child(swap_button(accent))
-            .child(language_trigger(s, false, accent)),
-    );
+    let languages = row().w_full().center_y().gap(6.0)
+        .child(language_trigger(s,true,accent))
+        .child(swap_button(accent))
+        .child(language_trigger(s,false,accent));
 
     let source_card = col()
         .w_full()
-        .h(56.0)
+        .h(48.0)
         .px(10.0)
         .py(6.0)
         .radius(12.0)
@@ -1046,15 +1019,14 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
         .radius(12.0)
         .fill(ink(0.035))
         .child(output_body);
-    page = page.child(source_card);
-    page = page.child(
-        col()
-            .w_full()
-            .grow(1.0).min_h(0.0)
-            .scroll(rune::ScrollSpec::default())
-            .child(output_card)
-            .key("notch-tr-scroll"),
-    );
+    page = page.child(col().w(88.0).gap(4.0).child(modes))
+        .child(col().w(298.0).gap(6.0).child(languages).child(source_card));
+    if let Some(key @ ("notch-tr-source" | "notch-tr-target")) = s.open.as_deref() {
+        return page.child(language_menu(s, key == "notch-tr-source", accent));
+    }
+    let result = col().grow(1.0).min_w(0.0).h_full().gap(4.0)
+        .child(col().w_full().grow(1.0).min_h(0.0)
+            .scroll(rune::ScrollSpec::default()).child(output_card).key("notch-tr-scroll"));
     let mut footer = row().w_full().h(18.0).center_y().gap(6.0).child(
         text(translate_meta(s))
             .font(face(9.0, 500.0))
@@ -1073,9 +1045,7 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
             "notch-tr-copy",
         ));
     }
-    page = page.child(footer);
-    page.child(language_menu(s, true, accent))
-        .child(language_menu(s, false, accent))
+    page.child(result.child(footer))
 }
 
 /// The Ask tab holds two tools behind one segmented switch: the multi-turn chat and the
@@ -1089,23 +1059,17 @@ pub fn ask_home(s: &App, k: &Kit, accent: Color) -> El {
             })
             .key(format!("notch-ask-mode-{name}"))
     };
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .gap(6.0)
-                .child(segment("Ask", !s.island.ask_translate, false))
-                .child(segment("Translate", s.island.ask_translate, true)),
-        )
-        .child(if s.island.ask_translate {
-            translate_tab(s, k, accent)
-        } else {
-            ask_tab(s, k, accent)
-        })
+    if s.island.ask_translate {
+        let modes = col().w_full().gap(6.0)
+            .child(segment("Ask", false, false).w_full().grow(0.0))
+            .child(segment("Translate", true, true).w_full().grow(0.0));
+        translate_tab(s,k,accent,modes)
+    } else {
+        let modes = row().w(178.0).gap(6.0)
+            .child(segment("Ask", true, false))
+            .child(segment("Translate", false, true));
+        ask_tab(s,k,accent,modes)
+    }
 }
 
 #[cfg(test)]

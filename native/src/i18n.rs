@@ -877,7 +877,7 @@ pub fn t(source: &str) -> &str {
         "Recently opened" => "Terakhir dibuka",
         "All" => "Semua",
         "Open Focus" => "Buka Focus",
-        "sessions done" => "sesi selesai",
+        "session done" | "sessions done" => "sesi selesai",
         "Target 4 sessions" => "Target 4 sesi",
         "day in a row" | "days in a row" => "hari berturut-turut",
         "yesterday" => "kemarin",

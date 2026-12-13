@@ -85,9 +85,9 @@ fn known(weather: &Weather, frame: usize) -> El {
                 })
                 .key("notch-city-edit"),
         );
-    let mut card = col().w_full().gap(6.0).child(head);
+    let mut card = row().w_full().gap(12.0).center_y().child(head.w(308.0));
     if !weather.hours.is_empty() {
-        let mut hours = row().w_full().gap(6.0);
+        let mut hours = row().grow(1.0).min_w(0.0).gap(6.0);
         for hour in &weather.hours {
             hours = hours.child(
                 col()
@@ -196,9 +196,9 @@ fn minutes(seconds: f64) -> String {
 fn nothing_playing() -> El {
     col()
         .w_full()
-        .grow(1.0)
+        .h_full()
         .center()
-        .gap(10.0)
+        .gap(3.0)
         .child(icon(&ui::MUSIC, 30.0).color(ink(0.55)))
         .child(
             text(t("Nothing playing"))
@@ -241,6 +241,8 @@ pub(super) fn media_tab(s: &App) -> El {
                 .color(ui::rgb("#000000")),
         )
         .role("button")
+        .focusable(true)
+        .press_on_return()
         .label(t(if media.playing { "Pause" } else { "Play" }))
         .on_press(|_: &mut App| crate::desk::control("toggle"))
         .key("media-toggle");
@@ -248,7 +250,7 @@ pub(super) fn media_tab(s: &App) -> El {
         .w_full()
         .gap(12.0)
         .child(
-            el().size(76.0, 76.0)
+            el().size(56.0, 56.0)
                 .radius(12.0)
                 .center()
                 .fill(ink(0.06))
@@ -269,7 +271,7 @@ pub(super) fn media_tab(s: &App) -> El {
                 .child(
                     row()
                         .gap(14.0)
-                        .pt(8.0)
+                        .pt(1.0)
                         .center_y()
                         .child(
                             tool(&ui::SKIP_BACK, t("Previous").to_owned())
@@ -310,7 +312,7 @@ pub(super) fn media_tab(s: &App) -> El {
                 .child(el().grow((1.0 - share).max(0.0001))),
         )
         .child(small(minutes(media.duration)));
-    let mut lyrics = col().w_full().min_h(62.0).py(6.0).gap(5.0).center();
+    let mut lyrics = col().grow(1.0).min_w(0.0).center();
     match (&desk.lyrics, desk.lyric()) {
         (Lyrics::Loading, _) => lyrics = lyrics.child(small(t("Looking for lyrics…").to_owned())),
         (Lyrics::Lines(lines), sung) if !lines.is_empty() => {
@@ -341,28 +343,26 @@ pub(super) fn media_tab(s: &App) -> El {
             lyrics = lyrics.child(small(t("No lyrics available for this song.").to_owned()));
         }
     }
-    let mut body = col()
-        .w_full()
-        .grow(1.0)
-        .gap(10.0)
-        .child(head)
-        .child(bar)
-        .child(lyrics)
-        .child(el().grow(1.0));
+    let mut playback = col().w(274.0).gap(2.0).child(head).child(bar);
     if let Some(output) = &desk.power.audio {
-        body = body.child(
-            row().child(
-                row()
-                    .h(24.0)
-                    .px(8.0)
-                    .gap(6.0)
-                    .center_y()
-                    .radius(7.0)
-                    .fill(ink(0.07))
-                    .child(icon(&ui::AUDIO, 12.0).color(ink(0.6)))
-                    .child(small(or(output, "Active device")).truncate()),
-            ),
+        playback = playback.child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .center_y()
+                .child(icon(&ui::AUDIO, 11.0).color(ink(0.65)))
+                .child(small(or(output, "Active device")).max_w(252.0).truncate()),
         );
+    }
+    let mut body = row()
+        .w_full()
+        .center_y()
+        .gap(14.0)
+        .child(playback)
+        .child(super::notch::divider())
+        .child(lyrics);
+    if media.playing && !s.island.reduced_motion.get() {
+        body = body.child(bars());
     }
     body
 }

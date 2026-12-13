@@ -732,7 +732,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = kit(light, palette.as_deref());
     s.island.reduced_motion.set(cx.system_reduced_motion());
     if s.notch {
-        cx.zoom(s.island.shell.prefs.zoom);
+        cx.zoom(s.island.shell.zoom());
         return pages::notch(s, &k);
     }
     if pages::welcome_due(s) {
@@ -1111,6 +1111,7 @@ fn notch_window(display: &rune::Display, key: &str) -> WindowSpec<App> {
     let position = Some((display.position.0 + (display.size.0 as i32 - pill) / 2, display.position.1));
     let mut state = workspace(true);
     state.island.key = key.to_owned();
+    state.island.shell.display_width = (f64::from(display.size.0) / display.scale) as f32;
     state.island.anchor = Some((center, display.position.1, display.scale));
     let options = rune::WindowOptions {
         // An X11 session without a compositor shows nothing of a transparent window, so
