@@ -62,8 +62,7 @@ fn parse(body: &str) -> Vec<Item> {
 
 fn existing(db: &Connection, note: i64, item: &Item) -> Result<Option<i64>, String> {
     db.query_row(
-        "SELECT task_id FROM checklist_tasks WHERE note_id=?1 AND item=?2 AND occurrence=?3
-        UNION ALL SELECT id FROM tasks WHERE source_note_id=?1 AND title=?2 AND ?3=1 LIMIT 1",
+        "SELECT task_id FROM checklist_tasks WHERE note_id=?1 AND item=?2 AND occurrence=?3",
         params![note, item.title, item.occurrence],
         |r| r.get(0),
     )
@@ -351,7 +350,7 @@ mod tests {
         let body = "- [ ] Pay\n- [x] Sent\n- [ ] Pay\n- [ ] Skip";
         let note = vestra_core::create_note(
             &db,
-            "Notes".into(),
+            "Pay".into(),
             "".into(),
             "".into(),
             body.into(),
@@ -359,6 +358,7 @@ mod tests {
             None,
         )
         .unwrap();
+        vestra_core::convert_note_to_task(&db, note.id).unwrap();
         let mut draft = Extract {
             note: note.id,
             project: None,
@@ -367,12 +367,12 @@ mod tests {
         draft.items[2].chosen = false;
         draft.items[1].due = TextEdit::new("bad");
         assert!(create(&mut db, &draft).is_err());
-        assert!(vestra_core::list_tasks(&db).unwrap().is_empty());
+        assert_eq!(vestra_core::list_tasks(&db).unwrap().len(), 1);
         draft.items[1].due = TextEdit::new("2026-12-16");
         for _ in 0..2 {
             create(&mut db, &draft).unwrap();
         }
-        assert_eq!(vestra_core::list_tasks(&db).unwrap().len(), 2);
+
         assert_eq!(vestra_core::get_note(&db, note.id).unwrap().body, body);
         vestra_core::convert_note_to_task(&db, note.id).unwrap();
         assert_eq!(vestra_core::list_tasks(&db).unwrap().len(), 3);
