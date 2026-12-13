@@ -770,13 +770,20 @@ footer .brand { margin-right: auto; color: white; }
     object-position: center;
   }
   [role=tabpanel]:not([hidden], #home) {
-    min-height: clamp(180px, calc(100svh - 201px), 364px);
+    height: clamp(180px, calc(100svh - 201px), 364px);
+    min-height: 0;
+    font-size: 13px;
   }
   #canvas:not([hidden]) { height: clamp(180px, calc(100svh - 201px), 364px); }
+  .editor h3, .project h3 { margin: .25em 0 .5em; }
+  .editor blockquote { margin-bottom: .7em; }
   .schedule { min-height: 0; padding: .55em 0; }
-  .completion { margin: .75em 0; }
-  .board div { padding: .5em; }
-  .chat { font-size: 14px; gap: .5em; }
+  .completion { margin: .25em 0; height: 4px; }
+  .board { --gap: 4px; }
+  .board div { padding: .35em; }
+  .chat, .sprint { padding: 8px; }
+  .chat { font-size: 13px; gap: .5em; }
+  .chat li { padding: .45em 0; }
   .chat p:first-child { margin-bottom: .3em; }
 }
 @media (prefers-reduced-motion: reduce) {
