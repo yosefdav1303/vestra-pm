@@ -27,14 +27,17 @@ struct Item {
 fn parse(body: &str) -> Vec<Item> {
     let mut counts = HashMap::new();
     let mut items = Vec::new();
-    let mut fenced = false;
-    for raw in body.lines() {
+    let mut lines = body.lines();
+    while let Some(raw) = lines.next() {
         let line = raw.trim_start();
-        if line.starts_with("```") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
+        if let Some(language) = line.strip_prefix("```") {
+            // Native code blocks carry their code on the marker line.
+            if !language.trim().contains(char::is_whitespace) {
+                let mut ahead = lines.clone();
+                if ahead.any(|line| line.trim() == "```") {
+                    lines = ahead;
+                }
+            }
             continue;
         }
         let (Kind::Todo(done), marker) = kind(line) else {
@@ -344,6 +347,12 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_paired_fences_hide_checklist_examples() {
+        let items = parse("```sql SELECT 1\n- [ ] First\n```md\n- [ ] Sample\n```\n- [ ] Last");
+        assert_eq!(items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["First", "Last"]);
+    }
+
     #[test]
     fn retries_duplicates_and_single_note_conversion_are_independent() {
         let mut db = vestra_core::open_database(std::path::Path::new(":memory:")).unwrap();
