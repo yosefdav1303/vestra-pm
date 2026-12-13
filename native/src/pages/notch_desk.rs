@@ -39,19 +39,24 @@ pub(super) fn floating_icon(code: i64, day: bool, size: f32) -> El {
 
 fn save_city(s: &mut App, _: &mut Tx) {
     let city = s.island.city.text.trim().to_owned();
-    if city.is_empty() {
-        return;
-    }
-    let saved = s
-        .store
-        .write(|connection| vestra_core::write_setting(connection, CITY, &city));
-    if saved.is_some() {
+    if !city.is_empty() && set_weather_city(s, &city) {
         s.island.city = rune::TextEdit::new("");
         s.island.city_edit = false;
-        crate::desk::set_city(&city);
-        // The same city again is asked again: that is how a failed load is retried.
+    }
+}
+
+pub(super) fn set_weather_city(s: &mut App, city: &str) -> bool {
+    if s.store
+        .write(|connection| vestra_core::write_setting(connection, CITY, city))
+        .is_none()
+    {
+        return false;
+    }
+    crate::desk::set_city(city);
+    if !city.is_empty() {
         crate::desk::retry_sky();
     }
+    true
 }
 
 fn band() -> El {

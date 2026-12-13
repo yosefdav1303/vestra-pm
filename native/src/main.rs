@@ -1227,10 +1227,7 @@ fn apply_notch_jump(s: &mut App) -> bool {
         }
         NotchJump::Settings(section) => {
             s.page = Page::Settings;
-            s.set.section = section;
-            if section == 1 {
-                s.set.city = TextEdit::new(&s.store.setting("notch.weather_city").unwrap_or_default());
-            }
+            pages::select_settings(s, section);
         }
     }
     true

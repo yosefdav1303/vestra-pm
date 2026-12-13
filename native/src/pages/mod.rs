@@ -136,7 +136,7 @@ pub use project_page::close_project;
 pub use projects::{ProjectsView, projects};
 pub use quick_sheet::{Sheet, Tab as SheetTab, open as open_sheet, sheet};
 pub use scrum::{ScrumView, scrum, scrum_crumbs};
-pub use settings::{SettingsView, load_settings, section_name, settings};
+pub use settings::{SettingsView, load_settings, section_name, select_settings, settings};
 pub use settings_ai::load_ai;
 pub use settings_backup::tick_backup;
 pub use settings_models::tick_models;

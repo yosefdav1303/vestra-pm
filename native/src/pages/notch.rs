@@ -87,7 +87,6 @@ pub struct Island {
     pub tr_error: Option<String>,
     pub tr_busy: bool,
     pub tr_inbox: Option<std::sync::mpsc::Receiver<Result<(String, String), String>>>,
-    /// The Translate tab's source box, latest translation, and the provider call in flight.
     /// The hotkey chord serial this window last answered, and an Ask opening left
     /// waiting for the window to finish unhiding.
     pub summon_seen: u64,
@@ -638,15 +637,19 @@ fn separator() -> El {
 }
 
 fn start_focus(s: &mut App, task: Option<i64>, tx: &mut Tx) {
-    if s.timer.task != task && (s.timer.running.is_some() || s.timer.paused.is_some()) {
-        s.island.tab = 2;
+    s.island.tab = 2;
+    let active = s.timer.running.is_some() || s.timer.paused.is_some();
+    if active && (s.timer.on_break || s.timer.task != task) {
         return;
+    }
+    if s.timer.on_break {
+        s.timer.on_break = false;
+        s.timer.clear();
     }
     s.timer.task = task;
     if s.timer.running.is_none() {
         s.timer.start();
     }
-    s.island.tab = 2;
     tx.request_poll();
 }
 

@@ -4,6 +4,7 @@ use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, Slider, TextInput};
 
+use super::notch::CITY;
 use super::notch_style::{self, Idle, PETS, THEMES};
 use super::parts::face;
 use crate::App;
@@ -13,7 +14,6 @@ use crate::ui;
 const NAME: &str = "native.name";
 const THEME: &str = "native.theme";
 const PALETTE: &str = "native.palette";
-const CITY: &str = "notch.weather_city";
 const OK: &str = "#4ade80";
 
 #[derive(Default)]
@@ -256,7 +256,9 @@ fn save_name(s: &mut App, _: &mut Tx) {
 
 fn save_city(s: &mut App, _: &mut Tx) {
     let city = s.set.city.text.trim().to_owned();
-    save(s, CITY, &city);
+    if super::notch_desk::set_weather_city(s, &city) {
+        s.set.city = TextEdit::new(city);
+    }
 }
 
 fn appearance(s: &App, k: &Kit) -> El {
@@ -755,9 +757,15 @@ fn preview(s: &App, k: &Kit) -> El {
     match prefs.idle {
         Idle::Animal => pill = pill.child(notch_style::pet(prefs.pet, 0)),
         Idle::Weather => {
-            pill = pill
-                .child(notch_style::weather(2, true, 0))
-                .child(text("28°").font(face(12.0, 600.0)).color(Color::WHITE))
+            if let crate::desk::Sky::Known(sky) = crate::desk::read().sky {
+                pill = pill
+                    .child(notch_style::weather(sky.code, sky.day, 0))
+                    .child(
+                        text(format!("{}°", sky.temperature.round() as i64))
+                            .font(face(12.0, 600.0))
+                            .color(Color::WHITE),
+                    );
+            }
         }
         Idle::Clock => {}
     }
@@ -826,6 +834,14 @@ pub fn load_settings(s: &mut App) {
     }
 }
 
+pub fn select_settings(s: &mut App, section: usize) {
+    s.set.section = section;
+    s.set.said = None;
+    if section == 1 {
+        s.set.city = TextEdit::new(saved(s, CITY, ""));
+    }
+}
+
 pub fn settings(s: &App, k: &Kit) -> El {
     let mut nav = col()
         .w(210.0)
@@ -869,8 +885,7 @@ pub fn settings(s: &App, k: &Kit) -> El {
             nav = nav.child(item.key(format!("set-nav-{here}")).on_press_tx(
                 move |s: &mut App, tx: &mut Tx| {
                     tx.instant();
-                    s.set.section = here;
-                    s.set.said = None;
+                    select_settings(s, here);
                 },
             ));
             index += 1;
