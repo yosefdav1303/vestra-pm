@@ -266,6 +266,24 @@ pub fn restore_window(key: &str) {
 #[cfg(not(windows))]
 pub fn restore_window(_: &str) {}
 
+/// Give keyboard input back to Windows when an active panel becomes a passive pill.
+#[cfg(windows)]
+pub fn release_notch_focus(key: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, SW_HIDE, SW_SHOWNA, ShowWindow,
+    };
+
+    let window = notch_window(key);
+    // SAFETY: Only change our registered foreground window. SW_HIDE lets Windows
+    // activate the next window, and SW_SHOWNA keeps the pill from taking focus back.
+    unsafe {
+        if !window.is_null() && GetForegroundWindow() == window {
+            ShowWindow(window, SW_HIDE);
+            ShowWindow(window, SW_SHOWNA);
+        }
+    }
+}
+
 /// Hides a Notch through Rune's own window handle. On Windows and macOS concealment cloaks
 /// the window without destroying its host state, so a later resize cannot resurrect a few
 /// pixels of frame the way a direct `SW_HIDE` plus zero-size resize did. Returns true when

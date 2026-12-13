@@ -518,6 +518,10 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     let before = s.island.shell.mode;
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
+        #[cfg(windows)]
+        if before == Mode::Open && !s.island.shell.minimized {
+            crate::corners::release_notch_focus(&s.island.key);
+        }
         if s.island.shell.open() {
             s.island.detail = None;
             s.island.city_edit = false;
