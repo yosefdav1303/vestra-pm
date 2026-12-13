@@ -104,8 +104,14 @@ nav {
 .download svg { width: 18px; height: 18px; }
 .download:hover { background: #e6e6e9; color: #070709; }
 .menu { display: none; }
+#notch::after, #pm::after { content: ""; display: block; height: var(--distance, 0); }
 .hero {
-  position: relative;
+  position: sticky;
+  top: 0;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   isolation: isolate;
   text-align: center;
   padding: 147px 20px 103px;
@@ -165,6 +171,12 @@ h1 { font-size: clamp(70px, 7.1vw, 104px); }
   transition: opacity .1s .1s;
 }
 .notch-toggle svg { color: var(--muted); }
+.idle, .forecast { display: flex; align-items: center; justify-content: center; }
+.idle { width: 82px; }
+.forecast { gap: 4px; font-size: 22px; }
+.forecast .sky { width: 42px; height: 39px; }
+.panda { --pet-row: 42.8571%; }
+.whale { --pet-row: 100%; }
 .open .notch-toggle { opacity: 0; transition-delay: 0s; }
 #notch-panel {
   width: calc(var(--panel-width) - 2px);
@@ -238,7 +250,7 @@ h1 { font-size: clamp(70px, 7.1vw, 104px); }
   width: 30px;
   height: 28px;
   background-image: url("weather-sheet.png?v=080");
-  background-position-y: 11.1111%;
+  background-position-y: var(--sky-row, 11.1111%);
   background-size: 4000% 1000%;
   image-rendering: auto;
 }
@@ -297,7 +309,6 @@ h1 { font-size: clamp(70px, 7.1vw, 104px); }
 .hero-actions { margin-top: 34px; gap: 32px; font-size: 16px; font-weight: 580; }
 .hero-actions .download { min-height: 54px; padding: 0 25px; gap: 12px; }
 h2 { font-size: clamp(48px, 5vw, 72px); }
-#pm::after { content: ""; display: block; height: var(--distance, 0); }
 .workspace {
   --seek: 0ms;
   position: sticky;
@@ -669,9 +680,10 @@ footer .brand { margin-right: auto; color: white; }
   0% { transform: scaleX(0); }
   32%, 100% { transform: scaleX(1); }
 }
-@keyframes appear { from { opacity: .45; } }
+@keyframes appear { from { opacity: .45; translate: 0 5px; } }
 @media (prefers-reduced-motion: no-preference) {
-  .open .state { animation: appear .16s ease-out; }
+  .playing .open .state, .playing .idle > .forecast { animation: appear .16s ease-out; }
+  .playing .idle > .sprite { animation: frames 6s steps(40) infinite, appear .16s ease-out; }
   .workspace :where(.arrival, .typed, .next-task, .map path, .note, .schedule i,
     .completed-task, .completed-task svg, .sprint small span, .completion span, .chat li) {
     animation-duration: 1s;

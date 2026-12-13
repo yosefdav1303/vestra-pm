@@ -1,6 +1,9 @@
 const hero = document.querySelector(".hero");
 const island = document.querySelector(".island");
 const modes = [...hero.querySelectorAll(".notch-rail [aria-controls]")];
+const previews = [...hero.querySelectorAll(".notch-rail [role=group] button")];
+const idleVariants = [...hero.querySelectorAll(".idle > span")];
+const stage = hero.querySelector(".stage");
 const motion = hero.querySelector(".motion");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const clocks = island.querySelectorAll(".clock");
@@ -35,7 +38,6 @@ function setExpanded(open) {
   notchToggle.setAttribute("aria-expanded", String(open));
   notchToggle.inert = open;
   panel.inert = !open;
-  if (open) showPreview("today");
   if (restoreFocus) {
     (open ? modes[0] : notchToggle).focus({ preventScroll: true });
   }
@@ -44,12 +46,19 @@ function setExpanded(open) {
 notchToggle.addEventListener("click", () => {
   startNotch();
   setExpanded(true);
+  showPreview("today");
 });
-island
-  .querySelector("#close-notch")
-  .addEventListener("click", () => setExpanded(false));
+function closeNotch() {
+  setExpanded(false);
+  showIdle(0);
+  if (notchStep) {
+    lastStep = 0;
+    window.scrollTo({ top: -notchTop, behavior: "instant" });
+  }
+}
+island.querySelector("#close-notch").addEventListener("click", closeNotch);
 island.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") setExpanded(false);
+  if (event.key === "Escape" && !panel.inert) closeNotch();
 });
 
 function formatTime(seconds) {
@@ -86,7 +95,7 @@ function updateTrackPlayback() {
   syncClock();
 }
 
-function showPreview(id) {
+function showPreview(id, fromScroll = false) {
   island.dataset.mode = id;
   for (const mode of modes) {
     const target = mode.getAttribute("aria-controls");
@@ -95,9 +104,15 @@ function showPreview(id) {
   }
   if (id === "calendar") renderDay();
   if (id === "search") updateResults();
-  document
-    .querySelector(`#${id} input:not([type=checkbox])`)
-    ?.focus({ preventScroll: true });
+  if (!fromScroll) {
+    const index = previews.findIndex(
+      (button) => button.getAttribute("aria-controls") === id,
+    );
+    if (index !== -1) seekNotch(index);
+    document
+      .querySelector(`#${id} input:not([type=checkbox])`)
+      ?.focus({ preventScroll: true });
+  }
 }
 
 function setPaused(paused) {
@@ -121,6 +136,10 @@ reducedMotion.addEventListener("change", () => {
 motion.addEventListener("click", () => {
   waitingForScroll = false;
   setPaused(!hero.classList.contains("paused"));
+  if (!reducedMotion.matches) {
+    layoutNotch();
+    seekNotch(Math.max(0, lastStep - idleVariants.length));
+  }
 });
 for (const mode of modes) {
   mode.addEventListener("click", () => {
@@ -134,7 +153,7 @@ const dateLabel = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "long",
 });
-let dayOffset = 0;
+let dayOffset = 1;
 setPaused(true);
 
 function updateClock() {
@@ -213,9 +232,13 @@ const temperatures = [29, 25, 23, 22, 21, 25, 24, 23, -2, 24];
 let sky = 1;
 island.querySelector(".weather").addEventListener("click", () => {
   sky = (sky + 1) % temperatures.length;
-  island.querySelector(".sky").style.backgroundPositionY =
-    `${(sky * 100) / (temperatures.length - 1)}%`;
-  island.querySelector("#temperature").textContent = `${temperatures[sky]}°`;
+  island.style.setProperty(
+    "--sky-row",
+    `${(sky * 100) / (temperatures.length - 1)}%`,
+  );
+  for (const label of island.querySelectorAll(".temperature")) {
+    label.textContent = `${temperatures[sky]}°`;
+  }
 });
 
 const done = document.querySelector("#done");
@@ -254,6 +277,7 @@ capture.addEventListener("submit", (event) => {
   const editingTask = kind.value === "Task" && saved.has("Task");
   samples[kind.value] = text;
   saved.add(kind.value);
+  if (kind.value !== "Note") dayOffset = 0;
   const agendaTitle = document.querySelector("#agenda-title");
   agendaTitle.hidden = kind.value === "Task";
   if (kind.value === "Task") {
@@ -276,6 +300,7 @@ for (const checkbox of [done, homeDone]) {
   checkbox.addEventListener("change", () => {
     if (!saved.has("Task")) {
       saved.add("Task");
+      dayOffset = 0;
       document.querySelector("#agenda-title").hidden = true;
       document.querySelector("#tasks").hidden = false;
       addTask.textContent = "Edit task";
@@ -350,6 +375,61 @@ function updateResults() {
 }
 search.addEventListener("input", updateResults);
 
+const notchTour = document.querySelector("#notch");
+let notchStep = 0;
+let notchTop = 0;
+let lastStep = 0;
+
+function layoutNotch() {
+  const paused = !waitingForScroll && hero.classList.contains("paused");
+  notchStep =
+    reducedMotion.matches || paused ? 0 : Math.round(hero.offsetHeight * 0.42);
+  const center = stage.offsetTop + stage.offsetHeight / 2;
+  notchTop = Math.min(0, Math.floor(window.innerHeight / 2 - center));
+  hero.style.top = `${notchTop}px`;
+  const distance = (idleVariants.length / 2 + previews.length) * notchStep;
+  notchTour.style.setProperty("--distance", `${distance}px`);
+}
+
+// A compact preview takes half the scroll distance of an open panel.
+function seekNotch(index) {
+  if (reducedMotion.matches) return;
+  lastStep = idleVariants.length + index;
+  window.scrollTo({
+    top: (idleVariants.length / 2 + index + 0.25) * notchStep - notchTop,
+    behavior: "instant",
+  });
+}
+
+function showIdle(step) {
+  idleVariants.forEach((variant, i) => {
+    variant.hidden = i !== step;
+  });
+}
+
+function scrubNotch() {
+  if (!notchStep) return;
+  const offset = notchTop + window.scrollY;
+  const position = Math.max(0, offset / notchStep);
+  const index = Math.floor(position - idleVariants.length / 2);
+  const step =
+    index < 0
+      ? Math.floor(position * 2)
+      : idleVariants.length + Math.min(index, previews.length - 1);
+  if (step === lastStep) return;
+  lastStep = step;
+  if (index < 0) {
+    setExpanded(false);
+    showIdle(step);
+    return;
+  }
+  setExpanded(true);
+  const preview = previews[step - idleVariants.length];
+  const focused = panel.contains(document.activeElement);
+  showPreview(preview.getAttribute("aria-controls"), true);
+  if (focused) preview.focus({ preventScroll: true });
+}
+
 const tour = document.querySelector("#pm");
 const workspace = tour.querySelector(".workspace");
 const tabs = [...workspace.querySelectorAll('[role="tab"]')];
@@ -372,8 +452,9 @@ function showWorkspace(tab) {
 }
 
 // Each panel has a one-second paused CSS timeline. Scroll distance sets its playhead.
-function scrubWorkspace() {
+function scrubTours() {
   frame = undefined;
+  scrubNotch();
   if (!stepHeight) return;
   const offset = stickyTop - tour.getBoundingClientRect().top;
   const position = Math.max(0, Math.min(tabs.length, offset / stepHeight));
@@ -387,11 +468,12 @@ function scrubWorkspace() {
 
 function scheduleScrub() {
   if (stepHeight && frame === undefined) {
-    frame = requestAnimationFrame(scrubWorkspace);
+    frame = requestAnimationFrame(scrubTours);
   }
 }
 
 function layoutTour() {
+  layoutNotch();
   stepHeight = reducedMotion.matches
     ? 0
     : Math.round(workspace.offsetHeight * 0.65);
@@ -414,22 +496,14 @@ function selectTab(tab) {
 }
 
 layoutTour();
-new ResizeObserver(layoutTour).observe(workspace);
+const tourObserver = new ResizeObserver(layoutTour);
+tourObserver.observe(hero);
+tourObserver.observe(workspace);
 window.addEventListener("resize", layoutTour);
-let pastOpening = false;
 window.addEventListener(
   "scroll",
   () => {
     if (window.scrollY > 0) startNotch();
-    if (!pastOpening && window.scrollY >= 32) {
-      pastOpening = true;
-      if (!reducedMotion.matches && hero.classList.contains("playing")) {
-        setExpanded(true);
-      }
-    } else if (pastOpening && window.scrollY <= 0) {
-      pastOpening = false;
-      if (!reducedMotion.matches) setExpanded(false);
-    }
     scheduleScrub();
   },
   { passive: true },
