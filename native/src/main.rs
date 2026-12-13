@@ -733,7 +733,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     s.island.reduced_motion.set(cx.system_reduced_motion());
     if s.notch {
         cx.zoom(s.island.shell.zoom());
-        return pages::notch(s, &k);
+        let notch = pages::notch(s, &k);
+        if s.island.anchor.is_some() && corners::keyed_notch() {
+            return el()
+                .w_full()
+                .h_full()
+                .fill(corners::key_color())
+                .child(notch);
+        }
+        return notch;
     }
     if pages::welcome_due(s) {
         let controls = OWN_CONTROLS.then(|| window_controls(&k, cx.is_maximized()));
@@ -1115,10 +1123,11 @@ fn notch_window(display: &rune::Display, key: &str) -> WindowSpec<App> {
     state.island.key = key.to_owned();
     state.island.shell.display_width = (f64::from(display.size.0) / display.scale) as f32;
     state.island.anchor = Some((center, display.position.1, display.scale));
+    let transparent = !corners::keyed_notch() && std::env::var_os("VESTRA_NOTCH_OPAQUE").is_none();
     let options = rune::WindowOptions {
         // An X11 session without a compositor shows nothing of a transparent window, so
         // VESTRA_NOTCH_OPAQUE=1 trades the rounded lower corners for a window that draws.
-        transparent: std::env::var_os("VESTRA_NOTCH_OPAQUE").is_none(),
+        transparent,
         borderless: true,
         always_on_top: true,
         resizable: false,
@@ -1127,7 +1136,13 @@ fn notch_window(display: &rune::Display, key: &str) -> WindowSpec<App> {
         ..rune::WindowOptions::default()
     }
     .windows(rune::WindowsWindowOptions::default().skip_taskbar(true));
-    WindowSpec::new(key, spec("Vestra Notch", (width, height)))
+    let window = WindowSpec::new(key, spec("Vestra Notch", (width, height)));
+    let window = if transparent {
+        window
+    } else {
+        window.cpu_first(rune::CpuFirst::Only)
+    };
+    window
         .state(state)
         .configured_options(options)
         .resize_anchor(rune::ResizeAnchor::Top)

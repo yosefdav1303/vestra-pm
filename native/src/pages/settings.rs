@@ -784,7 +784,7 @@ fn preview(s: &App, k: &Kit) -> El {
         }
         Idle::Clock => {}
     }
-    let pill = super::notch::surface(pill, &prefs, 16.0);
+    let pill = super::notch::surface(pill, &prefs, 16.0, false);
     col()
         .w_full()
         .gap(10.0)

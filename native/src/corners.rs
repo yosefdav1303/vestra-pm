@@ -10,7 +10,22 @@ static HANDLES: Mutex<Option<HashMap<String, rune::WindowHandle>>> = Mutex::new(
 #[cfg(windows)]
 static WINDOWS: Mutex<Option<HashMap<String, isize>>> = Mutex::new(None);
 #[cfg(windows)]
-static SHOWN: Mutex<Option<HashMap<String, [i32; 4]>>> = Mutex::new(None);
+static SHOWN: Mutex<Option<HashMap<String, ([i32; 4], bool)>>> = Mutex::new(None);
+
+// Rune needs a GPU device for native alpha windows. Windows can instead
+// composite a CPU-painted window using a color key and a layer opacity.
+pub fn keyed_notch() -> bool {
+    cfg!(windows)
+        && std::env::var_os("VESTRA_NOTCH_GPU").is_none()
+        && std::env::var_os("VESTRA_NOTCH_OPAQUE").is_none()
+}
+
+const KEY_RGB: [u8; 3] = [3, 1, 4];
+
+pub fn key_color() -> rune::Color {
+    let [r, g, b] = KEY_RGB.map(|v| rune::color::srgb_decode(f32::from(v) / 255.0));
+    rune::Color { r, g, b, a: 1.0 }
+}
 
 fn notch_handle(key: &str) -> Option<rune::WindowHandle> {
     HANDLES
@@ -44,6 +59,9 @@ pub fn register_notch(window: &rune::WindowHandle) {
             windows
                 .get_or_insert_with(HashMap::new)
                 .insert(window.key().to_owned(), hwnd);
+            if window.key().starts_with("notch") && keyed_notch() {
+                layered(hwnd as Hwnd, false);
+            }
         }
     }
 }
@@ -121,7 +139,7 @@ pub fn hang_notch(key: &str, center: i32, top: i32) {
 /// Keeps where one Notch's visible `shape` is on screen, so the rest of that window passes
 /// clicks through and a change of mode never resizes the window itself.
 #[cfg(windows)]
-pub fn clip_notch(key: &str, frame: (f32, f32), shape: (f32, f32)) {
+pub fn clip_notch(key: &str, frame: (f32, f32), shape: (f32, f32), glass: bool) {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
     let window = notch_window(key);
@@ -155,17 +173,19 @@ pub fn clip_notch(key: &str, frame: (f32, f32), shape: (f32, f32)) {
         left + width,
         origin.y + pixels(shape.1).max(1),
     ];
-    {
+    let previous = {
         let Ok(mut shown) = SHOWN.lock() else {
             return;
         };
         let shown = shown.get_or_insert_with(HashMap::new);
-        if shown.get(key) == Some(&rect) {
+        if shown.get(key) == Some(&(rect, glass)) {
             return;
         }
-        shown.insert(key.to_owned(), rect);
+        shown.insert(key.to_owned(), (rect, glass))
+    };
+    if previous.is_none_or(|(_, old_glass)| old_glass != glass) {
+        layered(window, glass);
     }
-    layered(window);
     if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
         eprintln!("notch shape {key}: {rect:?} of {whole} px");
     }
@@ -185,16 +205,23 @@ pub fn repaint_notch(key: &str) {
 #[cfg(windows)]
 /// Layered, so `WS_EX_TRANSPARENT` lets clicks through to the windows below; a window region
 /// would do it too, but Windows then stops showing the frames drawn after the shape changes.
-fn layered(window: Hwnd) {
+fn layered(window: Hwnd, glass: bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongW,
-        WS_EX_LAYERED,
+        GWL_EXSTYLE, GetWindowLongW, LWA_ALPHA, LWA_COLORKEY, SetLayeredWindowAttributes,
+        SetWindowLongW, WS_EX_LAYERED,
     };
     // SAFETY: style changes on this process's registered Notch window.
     unsafe {
         let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
         SetWindowLongW(window, GWL_EXSTYLE, (style | WS_EX_LAYERED) as i32);
-        SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+        if keyed_notch() {
+            let [r, g, b] = KEY_RGB;
+            let key = u32::from_le_bytes([r, g, b, 0]);
+            let alpha = if glass { 217 } else { 255 };
+            SetLayeredWindowAttributes(window, key, alpha, LWA_ALPHA | LWA_COLORKEY);
+        } else {
+            SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+        }
     }
 }
 
@@ -213,7 +240,7 @@ pub fn pass_clicks(key: &str) {
         .lock()
         .ok()
         .and_then(|shown| shown.as_ref()?.get(key).copied());
-    let Some(shown) = shown else {
+    let Some((shown, _)) = shown else {
         return;
     };
     let window = notch_window(key);
@@ -242,12 +269,13 @@ pub fn pass_clicks(key: &str) {
     }
 }
 
-
 /// Restores and foregrounds a window the Notch asked to open — winit's focus ask is a no-op
 /// while the window is minimized, so the main window needs the native nudge.
 #[cfg(windows)]
 pub fn restore_window(key: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
 
     let window = notch_window(key);
     if window.is_null() {
@@ -317,7 +345,7 @@ pub fn show_notch(key: &str) {
 pub fn repaint_notch(_: &str) {}
 
 #[cfg(not(windows))]
-pub fn clip_notch(_: &str, _: (f32, f32), _: (f32, f32)) {}
+pub fn clip_notch(_: &str, _: (f32, f32), _: (f32, f32), _: bool) {}
 
 #[cfg(not(windows))]
 pub fn hang_notch(_: &str, _: i32, _: i32) {}

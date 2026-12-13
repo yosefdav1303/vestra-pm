@@ -38,6 +38,25 @@ function Point([int]$x, [int]$y, [int]$wait = 900) {
 $middle = [int]($screen.Width / 2)
 $env:VESTRA_NOTCH_LOG = "1"
 $env:RUNE_GPU_LOG = "1"
+function Memory($process, $mode) {
+  $process.Refresh()
+  if ($process.HasExited) { throw "Vestra exited during $mode" }
+  "$mode working set {0:N1} MiB, private bytes {1:N1} MiB" -f ($process.WorkingSet64 / 1MB), ($process.PrivateMemorySize64 / 1MB) |
+    Tee-Object -FilePath (Join-Path $Out "memory.txt") -Append
+}
+if ($env:GITHUB_ACTIONS) {
+  Point 200 600
+  "Displays: $([System.Windows.Forms.Screen]::AllScreens.Count)" | Set-Content (Join-Path $Out "memory.txt")
+  foreach ($renderer in @("GPU", "default")) {
+    if ($renderer -eq "GPU") { $env:VESTRA_NOTCH_GPU = "1" } else { $env:VESTRA_NOTCH_GPU = $null }
+    $process = Start-Process $Exe -ArgumentList "--autostart" -PassThru -RedirectStandardError (Join-Path $Out "startup-$renderer.log")
+    Start-Sleep -Seconds 15
+    Memory $process "Notch only ($renderer)"
+    Shot "startup-$renderer"
+    Stop-Process -Id $process.Id
+    $process.WaitForExit()
+  }
+}
 $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch.log")
 Start-Sleep -Seconds 15
 if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
@@ -51,6 +70,11 @@ Point $middle 0; Shot "03-top-edge"
 Point $middle 80; Shot "04-inside-panel"
 Point ($middle - 230) 128 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"
 Point 200 600 1500; Shot "06-left"
+if ($env:GITHUB_ACTIONS -and $process.MainWindowTitle -eq "Vestra" -and $process.CloseMainWindow()) {
+  Start-Sleep -Seconds 15
+  Memory $process "After closing Vestra"
+  Shot "06-closed"
+}
 Stop-Process -Id $process.Id
 
 # Each Notch setting in turn, on a workspace the old app left a project and a chat in.

@@ -724,7 +724,13 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
 }
 
 fn clip(s: &App) {
-    crate::corners::clip_notch(&s.island.key, s.island.shell.size, s.island.shell.shape);
+    let shell = &s.island.shell;
+    crate::corners::clip_notch(
+        &s.island.key,
+        shell.size,
+        shell.shape,
+        shell.prefs.style == Style::Glass,
+    );
 }
 
 /// The Notch's turn in `poll`: rereads saved settings, follows the pointer; true on a change.

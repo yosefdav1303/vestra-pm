@@ -459,8 +459,8 @@ pub fn remove_reminder(s: &mut App, id: i64) {
 }
 
 /// The dark surface the pill and the panel share, by the style picked in Settings.
-pub(super) fn surface(shape: El, prefs: &island::Prefs, round: f32) -> El {
-    let shape = notch_style::tint(shape, prefs.theme, prefs.style == Style::Glass);
+pub(super) fn surface(shape: El, prefs: &island::Prefs, round: f32, keyed: bool) -> El {
+    let shape = notch_style::tint(shape, prefs.theme, prefs.style == Style::Glass && !keyed);
     match prefs.style {
         Style::Bar => shape.corners([0.0, 0.0, round, round]),
         Style::Island => shape.radius(round).border(1.0, ink(0.09)),
@@ -1943,6 +1943,7 @@ pub fn notch(s: &App, k: &Kit) -> El {
                 row().size(w, h).center().clip_corners(corners),
                 &shell.prefs,
                 round,
+                s.island.anchor.is_some() && crate::corners::keyed_notch(),
             );
             row()
                 .w(w)

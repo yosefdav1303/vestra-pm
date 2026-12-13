@@ -21,6 +21,26 @@ pub struct WorkBlock {
     pub remind: bool,
 }
 
+// The Notch opens details in the main window. Keep large task fields there.
+fn notch_tasks(db: &Connection) -> rusqlite::Result<Vec<Task>> {
+    db.prepare(
+        "SELECT id, title, status, project_id, due_date, completed_at
+         FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC",
+    )?
+    .query_map([], |row| {
+        Ok(Task {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            status: row.get(2)?,
+            project_id: row.get(3)?,
+            due_date: row.get(4)?,
+            completed_at: row.get(5)?,
+            ..Task::default()
+        })
+    })?
+    .collect()
+}
+
 fn work_blocks(db: &Connection) -> rusqlite::Result<Vec<WorkBlock>> {
     db.prepare(
         "SELECT b.id,b.task_id,t.title,b.starts_at,b.ends_at,b.remind
@@ -278,16 +298,17 @@ impl Store {
             return;
         };
         let loaded = (|| -> Result<(), String> {
-            let tasks = vestra_core::list_tasks(connection)?;
             self.planned = work_blocks(connection).map_err(|e| e.to_string())?;
             let focus = vestra_core::list_focus_sessions(connection)?;
             self.projects = vestra_core::list_projects(connection)?;
             if self.notch {
+                let tasks = notch_tasks(connection).map_err(|e| e.to_string())?;
                 self.hits =
                     matching_items(connection, &self.notch_query).map_err(|e| e.to_string())?;
                 (self.tasks, self.focus) = (tasks, focus);
                 return Ok(());
             }
+            let tasks = vestra_core::list_tasks(connection)?;
             let files = vestra_core::list_file_assets(root, connection)?;
             self.attachments = vestra_core::task_file_links(connection)?;
             let sprints = vestra_core::list_sprints(connection)?;
@@ -408,7 +429,7 @@ mod tests {
                 vestra_core::create_task(
                     connection,
                     "Write copy".into(),
-                    String::new(),
+                    "Full draft".into(),
                     "high".into(),
                     Some(project.id),
                     None,
@@ -477,6 +498,11 @@ mod tests {
             })
             .unwrap();
         let mut notch = Store::at(Some(root.clone()), true);
+        let summary = notch.task(task.id).unwrap();
+        assert!(summary.description.is_empty());
+        assert_eq!(summary.status, "done");
+        assert_eq!(summary.project_id, Some(project.id));
+        assert_eq!(store.task(task.id).unwrap().description, "Full draft");
         assert!(
             notch.notes.is_empty()
                 && notch.canvas_items.is_empty()
