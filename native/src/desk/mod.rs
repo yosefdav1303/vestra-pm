@@ -19,6 +19,18 @@ pub struct Media {
     pub duration: f64,
 }
 
+/// Windows timestamps use 100 ns ticks since 1601. An unset timestamp has no age.
+#[cfg(any(windows, test))]
+fn timeline_age(updated: i64, now: Duration) -> f64 {
+    const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+    if updated <= UNIX_EPOCH_TICKS {
+        return 0.0;
+    }
+    let ticks = (updated - UNIX_EPOCH_TICKS) as u64;
+    let sample = Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100);
+    now.saturating_sub(sample).as_secs_f64()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Power {
     pub battery: Option<u8>,
@@ -124,6 +136,7 @@ impl Desk {
     }
 }
 
+#[derive(Default)]
 struct Shared {
     desk: Desk,
     city: String,
@@ -131,6 +144,16 @@ struct Shared {
     asked: Option<(String, Instant)>,
     /// The song the lyrics belong to.
     song: Option<(String, String)>,
+}
+
+impl Shared {
+    fn finish_lyrics(&mut self, song: (String, String), lyrics: Lyrics) -> bool {
+        if self.song.as_ref() != Some(&song) {
+            return false;
+        }
+        self.desk.lyrics = lyrics;
+        true
+    }
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
@@ -142,12 +165,7 @@ const SKY_EVERY: Duration = Duration::from_secs(15 * 60);
 
 fn with<T>(change: impl FnOnce(&mut Shared) -> T) -> Option<T> {
     let mut shared = SHARED.lock().ok()?;
-    let shared = shared.get_or_insert_with(|| Shared {
-        desk: Desk::default(),
-        city: String::new(),
-        asked: None,
-        song: None,
-    });
+    let shared = shared.get_or_insert_with(Shared::default);
     Some(change(shared))
 }
 
@@ -278,12 +296,10 @@ fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
             let changed = changed.clone();
             std::thread::spawn(move || {
                 let lines = lyrics(&artist, &title, duration).unwrap_or_default();
-                with(|shared| {
-                    if shared.song == Some((artist, title)) {
-                        shared.desk.lyrics = Lyrics::Lines(lines.into());
-                    }
-                });
-                changed();
+                let lyrics = Lyrics::Lines(lines.into());
+                if with(|shared| shared.finish_lyrics((artist, title), lyrics)) == Some(true) {
+                    changed();
+                }
             });
         }
         if let Some(city) = city_to_ask {

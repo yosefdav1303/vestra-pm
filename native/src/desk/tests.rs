@@ -28,6 +28,39 @@ fn the_lyric_follows_the_song() {
 }
 
 #[test]
+fn stale_windows_timeline_advances_once_and_ignores_missing_or_future_stamps() {
+    let now = Duration::from_secs(1_800_000_000);
+    let stamp = 134_444_736_000_000_000;
+    assert_eq!(timeline_age(0, now), 0.0);
+    assert_eq!(timeline_age(stamp + 10_000_000, now), 0.0);
+    let age = timeline_age(stamp - 25_000_000, now);
+    assert_eq!(age, 2.5);
+    let desk = Desk {
+        media: Some(Media {
+            playing: true,
+            position: 10.0 + age,
+            duration: 60.0,
+            ..Media::default()
+        }),
+        lyrics: Lyrics::Lines(parse_lrc("[00:12] first\n[00:12.75] second").into()),
+        ..Desk::default()
+    };
+    assert_eq!(desk.lyric_timing(), (1, Some(Duration::from_millis(250))));
+}
+
+#[test]
+fn a_late_response_cannot_replace_the_new_songs_lyrics() {
+    let mut shared = Shared {
+        song: Some(("artist".into(), "next".into())),
+        ..Shared::default()
+    };
+    let lines = Lyrics::Lines(parse_lrc("[00:01] next").into());
+    assert!(shared.finish_lyrics(("artist".into(), "next".into()), lines.clone()));
+    assert!(!shared.finish_lyrics(("artist".into(), "previous".into()), Lyrics::None));
+    assert_eq!(shared.desk.lyrics, lines);
+}
+
+#[test]
 fn redraw_at_each_cue_between_player_samples() {
     let mut desk = Desk {
         media: Some(Media {
