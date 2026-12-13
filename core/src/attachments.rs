@@ -86,11 +86,11 @@ fn fingerprint(source: &Path, data: &Path) -> Result<Vec<u8>, String> {
     Ok(hash.finalize().to_vec())
 }
 
-fn existing(db: &Connection, relative: &str) -> Result<Option<i64>, String> {
+fn existing(db: &Connection, relative: &str) -> Result<Option<(i64, Option<i64>)>, String> {
     db.query_row(
-        "SELECT id FROM file_assets WHERE relative_path=?1",
+        "SELECT id,project_id FROM file_assets WHERE relative_path=?1",
         [relative],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()
     .map_err(|e| e.to_string())
@@ -118,8 +118,10 @@ fn import_one(
     let path = source.canonicalize().map_err(|e| e.to_string())?;
     if let Ok(relative) = path.strip_prefix(root) {
         let relative = relative.to_string_lossy().replace('\\', "/");
-        if let Some(id) = existing(db, &relative)? {
-            return Ok(id);
+        if let Some((id, owner)) = existing(db, &relative)? {
+            if owner == project {
+                return Ok(id);
+            }
         }
     }
     let key = fingerprint(&path, &path)?;

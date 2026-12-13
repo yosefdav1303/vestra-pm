@@ -124,6 +124,36 @@ fn tray_upgrade_retry_detach_and_delete_keep_managed_files() {
 }
 
 #[test]
+fn tray_copies_managed_files_between_projects_once() {
+    let (root, mut db) = workspace("tray-project");
+    db.execute_batch(
+        "INSERT INTO projects(id,name,created_at,updated_at) VALUES
+        (1,'First',1,1),(2,'Second',1,1);",
+    )
+    .unwrap();
+    let src = root.join("invoice.txt");
+    fs::write(&src, "one").unwrap();
+    import_files(&root, &mut db, &[src], &Destination::Files(Some(1))).unwrap();
+    for _ in 0..2 {
+        import_files(
+            &root,
+            &mut db,
+            &[root.join("Files/invoice.txt")],
+            &Destination::Files(Some(2)),
+        )
+        .unwrap();
+    }
+    let files = list_file_assets(&root, &db).unwrap();
+    assert_eq!(files.len(), 2);
+    for id in [1, 2] {
+        let asset = files.iter().find(|f| f.project_id == Some(id)).unwrap();
+        assert_eq!(fs::read(root.join(&asset.relative_path)).unwrap(), b"one");
+    }
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn tray_rollback_only_removes_copies_from_this_batch() {
     let (root, mut db) = workspace("tray-rollback");
     let dst = Destination::Files(None);
