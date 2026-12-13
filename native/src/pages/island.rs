@@ -11,7 +11,7 @@ use super::notch_style::{FRAME_MS, FRAMES, Idle, PETS, THEMES};
 use crate::App;
 
 pub const PILL: (f32, f32) = (102.0, 36.0);
-pub const PANEL: (f32, f32) = (420.0, 390.0);
+pub const PANEL: (f32, f32) = (736.0, 152.0);
 const TUCKED_HEIGHT: f32 = 6.0;
 /// The strip at the top edge of the screen that opens the panel.
 const TOP_EDGE: f32 = 3.0;
@@ -234,6 +234,9 @@ pub enum Event {
 pub struct Shell {
     pub mode: Mode,
     pub prefs: Prefs,
+    /// Logical display width, independent of the user's requested zoom.
+    pub display_width: f32,
+    transition: Option<Expansion>,
     summoned: bool,
     hovered: bool,
     since: Instant,
@@ -259,6 +262,8 @@ impl Default for Shell {
         Self {
             mode: Mode::Pill,
             prefs: Prefs::default(),
+            display_width: f32::INFINITY,
+            transition: None,
             summoned: false,
             hovered: false,
             since: Instant::now(),
@@ -274,7 +279,64 @@ impl Default for Shell {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Expansion {
+    start: Instant,
+    from: f32,
+    progress: f32,
+}
+
 impl Shell {
+    pub fn zoom(&self) -> f32 {
+        self.prefs
+            .zoom
+            .min((self.display_width - 16.0).max(1.0) / PANEL.0)
+    }
+
+    /// Width leads height on the way out. Closing retraces the same path.
+    pub fn expansion(&self) -> f32 {
+        match self.transition {
+            Some(change) => change.progress,
+            None if self.open() => 1.0,
+            None => 0.0,
+        }
+    }
+
+    fn progress(&self, change: Expansion) -> f32 {
+        let duration = if self.open() { 0.28 } else { 0.20 };
+        let elapsed = change.start.elapsed().as_secs_f32() / duration;
+        if self.open() {
+            (change.from + elapsed).min(1.0)
+        } else {
+            (change.from - elapsed).max(0.0)
+        }
+    }
+
+    pub fn visible_size(&self, pill: Pill) -> (f32, f32) {
+        let t = self.expansion();
+        let width = PANEL.0 - (PANEL.0 - pill.width()) * (1.0 - t).powi(3);
+        let h = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
+        let height = PILL.1 + (PANEL.1 - PILL.1) * h * h * (3.0 - 2.0 * h);
+        (width, height)
+    }
+
+    fn animate(&mut self, tx: &mut Tx) -> bool {
+        let Some(change) = self.transition else {
+            return false;
+        };
+        let t = self.progress(change);
+        if (self.open() && t >= 1.0) || (!self.open() && t <= 0.0) {
+            self.transition = None;
+        } else {
+            self.transition = Some(Expansion {
+                progress: t,
+                ..change
+            });
+            tx.wake_after(Duration::from_millis(16));
+        }
+        true
+    }
+
     pub fn open(&self) -> bool {
         self.mode == Mode::Open
     }
@@ -391,8 +453,8 @@ impl Shell {
     /// The window's own size. On Windows it stays the open panel's size and only the visible
     /// shape takes the pointer, so changing mode never resizes the window under the pointer.
     pub fn frame(&self, pill: Pill) -> (f32, f32) {
-        if cfg!(windows) {
-            let zoom = self.prefs.zoom;
+        if cfg!(windows) || self.transition.is_some() {
+            let zoom = self.zoom();
             (PANEL.0 * zoom, (PANEL.1 + self.prefs.gap()) * zoom)
         } else {
             self.window(pill)
@@ -400,7 +462,7 @@ impl Shell {
     }
 
     pub fn window(&self, pill: Pill) -> (f32, f32) {
-        let (zoom, gap) = (self.prefs.zoom, self.prefs.gap());
+        let (zoom, gap) = (self.zoom(), self.prefs.gap());
         match self.mode {
             Mode::Open => (PANEL.0 * zoom, (PANEL.1 + gap) * zoom),
             Mode::Dodged => (PILL.0 * zoom, TOP_EDGE),
@@ -527,8 +589,21 @@ fn trace(s: &App, what: &str) {
 fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     let pill = pill_of(s);
     let before = s.island.shell.mode;
+    let from = s.island.shell.expansion();
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
+        let shell = &mut s.island.shell;
+        let animate = !s.island.reduced_motion.get()
+            && !shell.minimized
+            && (shell.open() || (before == Mode::Open && shell.mode == Mode::Pill));
+        shell.transition = animate.then(|| Expansion {
+            start: Instant::now(),
+            from,
+            progress: from,
+        });
+        if animate {
+            tx.wake_after(Duration::from_millis(16));
+        }
         #[cfg(windows)]
         if before == Mode::Open && !s.island.shell.minimized {
             crate::corners::release_notch_focus(&s.island.key);
@@ -591,7 +666,14 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
     }
     let pill = pill_of(s);
     let frame = s.island.shell.frame(pill);
-    let (shape, before) = (s.island.shell.window(pill), s.island.shell.shape);
+    let shell = &s.island.shell;
+    let before = shell.shape;
+    let shape = if shell.transition.is_some() {
+        let (w, h) = shell.visible_size(pill);
+        (w * shell.zoom(), (h + shell.prefs.gap()) * shell.zoom())
+    } else {
+        shell.window(pill)
+    };
     if frame != s.island.shell.size {
         s.island.shell.size = frame;
         tx.resize_window_instant(frame);
@@ -599,6 +681,10 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
         tx.wake_after(Duration::from_millis(60));
     }
     s.island.shell.shape = shape;
+    if s.island.shell.transition.is_some() {
+        clip(s);
+        return;
+    }
     if shape != before {
         // Nothing resizes the window any more, so ask for the frame that draws the new shape.
         s.island.shell.redraw = true;
@@ -749,7 +835,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         s.island.shell.checked = Instant::now();
         match pointer(s) {
             Some((x, y)) => {
-                let zoom = shell.prefs.zoom;
+                let zoom = shell.zoom();
                 let pill = pill_of(s).width() * zoom / 2.0 + MARGIN;
                 let panel = shell.window(Pill::Idle);
                 // A pointer above the top edge is on a display stacked over this one.
@@ -768,6 +854,10 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
             None => Event::Blind,
         }
     };
+    if s.island.reduced_motion.get() || s.island.shell.minimized {
+        changed |= s.island.shell.transition.take().is_some();
+    }
+    changed |= s.island.shell.animate(tx);
     apply(s, event, tx, "tick");
     let pill = pill_of(s);
     let weather_visible = matches!(s.island.desk.sky, crate::desk::Sky::Known(_))

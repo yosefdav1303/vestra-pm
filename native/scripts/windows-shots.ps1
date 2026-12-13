@@ -24,7 +24,7 @@ function Shot([string]$name) {
   $graphics.Dispose(); $bitmap.Dispose()
 }
 function Burst([string]$name) {
-  $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2) - 300), 0, 600, 480
+  $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2) - 380), 0, 760, 180
   $bitmap = New-Object System.Drawing.Bitmap $area.Width, $area.Height
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
@@ -48,8 +48,8 @@ Point $middle 120 300; Point $middle 60 300; Point $middle 20; Shot "02-from-bel
 [Mouse]::SetCursorPos($middle, 0) | Out-Null
 foreach ($frame in 1..12) { Burst ("03-opening-{0:d2}" -f $frame) }
 Point $middle 0; Shot "03-top-edge"
-Point $middle 150; Shot "04-inside-panel"
-Point ($middle - 150) 370 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"
+Point $middle 80; Shot "04-inside-panel"
+Point ($middle - 230) 128 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"
 Point 200 600 1500; Shot "06-left"
 Stop-Process -Id $process.Id
 
@@ -81,10 +81,10 @@ foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @(
   Point 200 600; Shot ("{0:d2}-{1}-idle" -f $number, $name)
   Point $middle 120 300; Point $middle 60 300; Point $middle 20 1200; Shot ("{0:d2}-{1}-from-below" -f ($number + 1), $name)
   Point $middle 0 1200; Shot ("{0:d2}-{1}-top-edge" -f ($number + 2), $name)
-  Point $middle 150 1200; Shot ("{0:d2}-{1}-inside" -f ($number + 3), $name)
+  Point $middle 80 1200; Shot ("{0:d2}-{1}-inside" -f ($number + 3), $name)
   Point 200 600 4000; Shot ("{0:d2}-{1}-left" -f ($number + 4), $name)
   # Below the pill, inside the Notch window's frame: the click must reach the window behind.
-  "{0}: under ({1}, 200) is '{2}'" -f $name, $middle, [Mouse]::Under($middle, 200) | Out-File -Append (Join-Path $Out "click-through.txt")
+  "{0}: under ({1}, 90) is '{2}'" -f $name, $middle, [Mouse]::Under($middle, 90) | Out-File -Append (Join-Path $Out "click-through.txt")
   $number += 5
   Stop-Process -Id $process.Id
   Start-Sleep -Seconds 2

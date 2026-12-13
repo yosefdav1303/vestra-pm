@@ -39,6 +39,7 @@ pub enum Detail {
     Search,
     Weather,
     Tasks,
+    CaptureDate,
 }
 
 /// What one Notch window shows, apart from the workspace it shares with the main window.
@@ -65,6 +66,8 @@ pub struct Island {
     pub desk: crate::desk::Desk,
     pub lyric_cues: usize,
     pub day: Option<NaiveDate>,
+    pub capture_day: Option<NaiveDate>,
+    date_start: NaiveDate,
     /// What Capture saved last, newest first: its kind and first line.
     pub captured: Vec<(usize, String)>,
     /// The Ask tab's question box, latest answer, and the provider call in flight.
@@ -111,6 +114,8 @@ impl Default for Island {
             desk: crate::desk::Desk::default(),
             lyric_cues: 0,
             day: None,
+            capture_day: None,
+            date_start: ui::today(),
             captured: Vec::new(),
             ask_input: rune::TextEdit::default(),
             ask_turns: Vec::new(),
@@ -243,6 +248,7 @@ fn capture(s: &mut App, tx: &mut Tx) {
     let kind = s.island.kind.min(2);
     save_capture(s);
     if s.new_task.text.is_empty() {
+        s.island.capture_day = None;
         let first = title.lines().next().unwrap_or_default().to_owned();
         s.island.captured.insert(0, (kind, first));
         s.island.captured.truncate(3);
@@ -284,14 +290,11 @@ fn save_capture(s: &mut App) {
     if quick.title.is_empty() {
         return;
     }
-    let due = quick.due.or_else(|| {
-        let noon = chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap_or_default();
-        let today = chrono::Local::now().date_naive().and_time(noon);
-        chrono::Local
-            .from_local_datetime(&today)
-            .earliest()
-            .map(|moment| moment.timestamp())
-    });
+    let Some(at) = capture_due(s, quick.due) else {
+        s.store.error = Some(t("Enter a valid date and time (HH:MM).").to_owned());
+        return;
+    };
+    let due = Some(at);
     let made = s.store.write(|connection| {
         let task = vestra_core::create_task(
             connection,
@@ -322,6 +325,7 @@ fn save_capture(s: &mut App) {
         Ok(task.id)
     });
     if made.is_some() {
+        s.island.capture_day = None;
         s.new_task = rune::TextEdit::new("");
     }
 }
@@ -346,7 +350,10 @@ pub fn tick_alerts(s: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     // Main and all Notch windows can wake for the same session.
-    let (id, message) = (block.id, format!("{} · {}", calendar::clock(block.start), block.title));
+    let (id, message) = (
+        block.id,
+        format!("{} · {}", calendar::clock(block.start), block.title),
+    );
     if s.store.write(|db| claim_alert(db, id, now)) == Some(true) {
         crate::tray::notify("Vestra Focus", &message);
     }
@@ -618,20 +625,11 @@ fn pill(s: &App) -> El {
             }
         }
     }
-    let style = s.island.shell.prefs.style;
-    let shape = row()
+    row()
         .w_full()
         .h(NOTCH_SIZE.1)
         .px(if state.idle() { 8.0 } else { 12.0 })
-        .center();
-    let round = if style == Style::Bar { 16.0 } else { 18.0 };
-    let shell = surface(shape, &s.island.shell.prefs, round);
-    let shell = if style == Style::Bar {
-        shell.clip_corners([0.0, 0.0, round, round])
-    } else {
-        shell.clip_corners([round; 4])
-    };
-    shell
+        .center()
         .role("button")
         .label(t("Open the notch panel"))
         .child(line)
@@ -828,62 +826,65 @@ fn reminder_row(id: i64, words: &str, at: Option<i64>, when: String) -> El {
         .key(format!("notch-reminder-{id}"))
 }
 
+pub(super) fn divider() -> El {
+    el().w(1.0).h(62.0).fill(ink(0.14))
+}
+
 fn today_tab(s: &App) -> El {
+    row()
+        .w_full()
+        .h_full()
+        .gap(20.0)
+        .center_y()
+        .child(clock_and_weather(s))
+        .child(divider())
+        .child(col().grow(1.0).min_w(0.0).h_full().child(agenda(s)))
+}
+
+fn agenda(s: &App) -> El {
     let mut found = buckets(&s.store.tasks);
     let mut items = reminders(s);
     let count = found.overdue.len() + found.today.len();
     if count == 0 && items.is_empty() {
-        let mut empty = col().w_full().grow(1.0).center().gap(14.0);
+        let mut empty = row().w_full().h_full().center().gap(22.0);
         let prefs = s.island.shell.prefs;
         if prefs.idle == notch_style::Idle::Animal {
-            empty = empty.child(notch_style::pet(prefs.pet, 0).size(54.0, 40.0));
+            empty = empty.child(notch_style::pet(prefs.pet, s.island.frame).size(64.0, 47.0));
         }
-        return empty.child(heading(t("All caught up for today"))).child(
-            row()
-                .gap(12.0)
-                .center_y()
+        return empty.child(
+            col()
+                .gap(8.0)
+                .child(heading(t("All caught up for today")).font(face(17.0, 670.0)))
                 .child(
-                    action(t("Add task"))
-                        .on_press(|s: &mut App| {
-                            s.island.tab = 1;
-                            s.island.kind = 0;
-                        })
-                        .key("notch-add-task"),
-                )
-                .child(
-                    el().h(32.0)
-                        .center()
-                        .child(hint(t("View tomorrow")))
-                        .role("button")
-                        .label(t("View tomorrow"))
-                        .focusable(true)
-                        .press_on_return()
-                        .on_press(|s: &mut App| {
-                            s.island.tab = 4;
-                            s.island.day = Some(ui::today() + Duration::days(1));
-                        })
-                        .key("notch-tomorrow"),
+                    row()
+                        .gap(12.0)
+                        .center_y()
+                        .child(
+                            action(t("Add task"))
+                                .on_press(|s: &mut App| {
+                                    s.island.tab = 1;
+                                    s.island.kind = 0;
+                                })
+                                .key("notch-add-task"),
+                        )
+                        .child(
+                            el().h(32.0)
+                                .center()
+                                .child(hint(t("View tomorrow")))
+                                .role("button")
+                                .label(t("View tomorrow"))
+                                .focusable(true)
+                                .press_on_return()
+                                .on_press(|s: &mut App| {
+                                    s.island.tab = 4;
+                                    s.island.day = Some(ui::today() + Duration::days(1));
+                                })
+                                .key("notch-tomorrow"),
+                        ),
                 ),
         );
     }
-    let mut body = col().w_full().child(
-        row()
-            .w_full()
-            .h(32.0)
-            .center_y()
-            .child(heading(t("Tasks")))
-            .child(el().grow(1.0))
-            .child(hint(format!(
-                "{} {} {} {}",
-                found.done_today,
-                t("of"),
-                found.done_today + count,
-                t("done")
-            ))),
-    );
-    if count == 0 {
-        body = body.child(hint(t("All caught up for today")));
-    }
+    let mut body = col().w_full();
     found.today.sort_by_key(|task| task.due_date);
     for task in found.overdue.into_iter().chain(found.today) {
         let Some(at) = task.due_date else { continue };
@@ -919,7 +920,16 @@ fn today_tab(s: &App) -> El {
             body = body.child(reminder_row(id, &words, at, when));
         }
     }
-    scroll(body.child(el().pt(6.0).child(link("Open Today", crate::Page::Today))))
+    scroll(body.child(foot(
+        format!(
+            "{} {} {} {}",
+            found.done_today,
+            t("of"),
+            found.done_today + count,
+            t("done")
+        ),
+        Some(("Open Today", crate::Page::Today)),
+    )))
 }
 
 fn calendar_tab(s: &App) -> El {
@@ -949,7 +959,7 @@ fn calendar_tab(s: &App) -> El {
     let mut empty = true;
     for offset in 0..7 {
         let day = first + Duration::days(offset);
-        let on = selected.unwrap_or(first) == day;
+        let on = selected == Some(day);
         let mut has_events = false;
         for (at, task, reminder) in events.iter().filter(|event| day_of(event.0) == Some(day)) {
             has_events = true;
@@ -1023,39 +1033,56 @@ fn calendar_tab(s: &App) -> El {
     } else {
         "Today"
     });
-    col()
+    let day = selected.unwrap_or(first);
+    row()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(9.0)
-        .child(week)
-        .child(separator())
+        .h_full()
+        .gap(18.0)
+        .center_y()
         .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(heading(&label))
-                .child(el().grow(1.0))
-                .child(
-                    el().h(24.0)
-                        .center()
-                        .child(hint(toggle))
-                        .role("button")
-                        .label(toggle)
-                        .focusable(true)
-                        .press_on_return()
-                        .on_press(move |s: &mut App| {
-                            s.island.day = selected.is_none().then_some(first)
-                        })
-                        .key("notch-cal-range"),
-                ),
+            col()
+                .w(310.0)
+                .gap(4.0)
+                .child(heading(&format!(
+                    "{} {}",
+                    calendar::month_name(day),
+                    day.year()
+                )))
+                .child(week),
         )
-        .child(scroll(
-            agenda.child(
-                el().pt(8.0)
-                    .child(link("Open Calendar", crate::Page::Calendar)),
-            ),
-        ))
+        .child(divider())
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .child(heading(&label).truncate())
+                        .child(el().grow(1.0))
+                        .child(
+                            el().h(24.0)
+                                .center()
+                                .child(hint(toggle))
+                                .role("button")
+                                .label(toggle)
+                                .focusable(true)
+                                .press_on_return()
+                                .on_press(move |s: &mut App| {
+                                    s.island.day = selected.is_none().then_some(first)
+                                })
+                                .key("notch-cal-range"),
+                        ),
+                )
+                .child(scroll(
+                    agenda.child(
+                        el().pt(8.0)
+                            .child(link("Open Calendar", crate::Page::Calendar)),
+                    ),
+                )),
+        )
 }
 
 pub(super) fn segment(name: &str, on: bool) -> El {
@@ -1083,8 +1110,70 @@ fn invalid_time(value: &str) -> bool {
     !input.is_empty() && (input.split_whitespace().count() != 1 || time_in(input).is_none())
 }
 
+fn capture_due(s: &App, parsed: Option<i64>) -> Option<i64> {
+    match s.island.capture_day {
+        Some(day) => super::planning::on_date(day, parsed),
+        None => parsed.or_else(|| ui::noon(ui::today())),
+    }
+}
+
+fn capture_dates(s: &App) -> El {
+    let first = s.island.date_start;
+    let jump = |offset: i64, glyph: &'static Icon, label: &'static str| {
+        tool(glyph, t(label).to_owned())
+            .on_press(move |s: &mut App| {
+                s.island.date_start += Duration::days(offset);
+            })
+            .key(format!("notch-week-{offset}"))
+    };
+    let mut week =
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(jump(-7, &ui::CHEVRON_LEFT, "Previous week"));
+    let days = if crate::i18n::is_indonesian() {
+        calendar::DAYS_ID
+    } else {
+        calendar::DAYS_EN
+    };
+    let parsed = super::quickadd::parse(&s.new_task.text, Local::now());
+    let selected = capture_due(s, parsed.due).and_then(day_of);
+    for i in 0..7 {
+        let date = first + Duration::days(i);
+        let on = selected == Some(date);
+        week = week.child(
+            col()
+                .w(0.0)
+                .grow(1.0)
+                .h(56.0)
+                .gap(4.0)
+                .center()
+                .radius(9.0)
+                .fill(ink(if on { 0.14 } else { 0.04 }))
+                .hover_fill(ink(0.18))
+                .child(hint(days[date.weekday().num_days_from_monday() as usize]))
+                .child(heading(&super::date_picker::short_day(date)))
+                .role("button")
+                .label(calendar::long_label(date))
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |s: &mut App| {
+                    s.island.capture_day = Some(date);
+                    back(s);
+                })
+                .key(format!("notch-capture-day-{i}")),
+        );
+    }
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(heading(&super::date_picker::display(first)))
+        .child(week.child(jump(7, &ui::CHEVRON_RIGHT, "Next week")))
+}
+
 fn capture_tab(s: &App, k: &Kit) -> El {
-    let mut kinds = row().w_full().gap(4.0);
+    let mut kinds = row().w(264.0).gap(4.0);
     for (index, name) in ["Task", "Note", "Reminder"].iter().enumerate() {
         kinds = kinds.child(
             segment(t(name), s.island.kind == index)
@@ -1097,7 +1186,8 @@ fn capture_tab(s: &App, k: &Kit) -> El {
             .placeholder(t("Write the note. The first line becomes its title."))
             .plain()
             .width(None)
-            .rows(2)
+            .rows(1)
+            .max_height(42.0)
             .on_edit(|s: &mut App| &mut s.new_task)
             .build(k)
     } else {
@@ -1113,7 +1203,7 @@ fn capture_tab(s: &App, k: &Kit) -> El {
             .on_submit(capture)
             .build(k)
     };
-    let mut options = row().w_full().center_y().gap(8.0);
+    let mut options = row().center_y().gap(8.0);
     match s.island.kind {
         2 => {
             let invalid = invalid_time(&s.remind_time.text);
@@ -1160,67 +1250,109 @@ fn capture_tab(s: &App, k: &Kit) -> El {
         }
         _ => {
             let quick = super::quickadd::parse(s.new_task.text.trim(), Local::now());
-            let due = quick
-                .due
-                .and_then(|at| Local.timestamp_opt(at, 0).single())
-                .map_or_else(
-                    || t("Today").to_owned(),
-                    |date| date.format("%-d %b %H:%M").to_string(),
-                );
+            let due = capture_due(s, quick.due);
+            let day = due.and_then(day_of).unwrap_or_else(ui::today);
+            let mut label = if day == ui::today() {
+                t("Today").to_owned()
+            } else {
+                super::date_picker::short_day(day)
+            };
+            if let Some(at) = due.filter(|_| quick.due.is_some()) {
+                label.push_str(&format!(" · {}", calendar::clock(at)));
+            }
             options = options
-                .child(icon(&ui::CALENDAR, 15.0).color(ink(0.65)))
-                .child(hint(due));
+                .child(icon(&ui::CALENDAR, 15.0).color(ink(0.75)))
+                .child(hint(label.clone()))
+                .child(icon(&ui::CHEVRON_DOWN, 13.0).color(ink(0.7)))
+                .h(30.0)
+                .px(7.0)
+                .radius(7.0)
+                .hover_fill(ink(0.10))
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |s: &mut App| {
+                    s.island.date_start = day;
+                    s.island.detail = Some(Detail::CaptureDate);
+                })
+                .key("notch-capture-date");
         }
     }
     let ready = !s.new_task.text.trim().is_empty()
         && !(s.island.kind == 2 && invalid_time(&s.remind_time.text));
-    options = options.child(el().grow(1.0)).child(
-        action(t("Save"))
-            .opacity(if ready { 1.0 } else { 0.45 })
-            .on_press_tx(capture)
-            .key("notch-save"),
-    );
-    col()
+    let top = row()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(14.0)
+        .center_y()
+        .gap(8.0)
         .child(kinds)
         .child(
-            col()
-                .w_full()
-                .px(12.0)
-                .py(9.0)
-                .gap(7.0)
-                .radius(10.0)
-                .fill(ink(0.035))
-                .border(1.0, ink(0.22))
-                .child(input.key("notch-capture"))
-                .child(options),
+            el().grow(1.0).min_w(0.0).child(
+                col()
+                    .w_full()
+                    .h(30.0)
+                    .scroll(rune::ScrollSpec::default())
+                    .children(just_captured(s)),
+            ),
         )
-        .child(scroll(col().w_full().gap(6.0).children(just_captured(s))))
+        .child(options);
+    let save = action(t("Save"))
+        .opacity(if ready { 1.0 } else { 0.45 })
+        .key("notch-save");
+    let save = if ready {
+        save.on_press_tx(capture)
+    } else {
+        save
+    };
+    let field = el()
+        .grow(1.0)
+        .min_w(0.0)
+        .h(46.0)
+        .center_y()
+        .px(12.0)
+        .radius(10.0)
+        .fill(ink(0.035))
+        .border(1.0, ink(0.22))
+        .child(input.key("notch-capture"));
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(top)
+        .child(row().w_full().gap(12.0).center_y().child(field).child(save))
 }
 
 fn search(s: &App, k: &Kit) -> El {
-    col()
+    row()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(10.0)
+        .h_full()
+        .gap(17.0)
+        .center_y()
         .child(
-            boxed(
-                &ui::SEARCH,
-                TextInput::new(&s.query)
-                    .placeholder(t("Search workspace…"))
-                    .on_edit(|s: &mut App| &mut s.query)
-                    .on_change(|s: &mut App, _| s.store.search_notch(&s.query.text)),
-                k,
-                38.0,
-            )
-            .key("notch-search-box"),
+            col()
+                .w(280.0)
+                .gap(8.0)
+                .child(
+                    boxed(
+                        &ui::SEARCH,
+                        TextInput::new(&s.query)
+                            .placeholder(t("Search workspace…"))
+                            .on_edit(|s: &mut App| &mut s.query)
+                            .on_change(|s: &mut App, _| s.store.search_notch(&s.query.text)),
+                        k,
+                        38.0,
+                    )
+                    .key("notch-search-box"),
+                )
+                .child(search_filters(s)),
         )
-        .child(search_filters(s))
-        .child(scroll(col().w_full().children(search_hits(s))))
+        .child(divider())
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .child(scroll(col().w_full().children(search_hits(s)))),
+        )
 }
 
 fn search_filters(s: &App) -> El {
@@ -1261,15 +1393,33 @@ fn search_hits(s: &App) -> Vec<El> {
                 crate::NotchJump::Task(task.id),
             )
         });
-    let notes = s.store.hits.notes.iter()
+    let notes = s
+        .store
+        .hits
+        .notes
+        .iter()
         .filter(|_| matches!(filter, 0 | 2))
         .map(|(id, title, folder)| {
-            (&ui::NOTES, title.clone(), folder.clone(), crate::NotchJump::Note(*id))
+            (
+                &ui::NOTES,
+                title.clone(),
+                folder.clone(),
+                crate::NotchJump::Note(*id),
+            )
         });
-    let files = s.store.hits.files.iter()
+    let files = s
+        .store
+        .hits
+        .files
+        .iter()
         .filter(|_| matches!(filter, 0 | 3))
         .map(|(id, name)| {
-            (&ui::FILES, name.clone(), t("File").to_owned(), crate::NotchJump::File(*id))
+            (
+                &ui::FILES,
+                name.clone(),
+                t("File").to_owned(),
+                crate::NotchJump::File(*id),
+            )
         });
     let hits: Vec<_> = tasks.chain(notes).chain(files).take(50).collect();
     if hits.is_empty() {
@@ -1302,9 +1452,7 @@ fn search_hits(s: &App) -> Vec<El> {
 /// The last two things Capture saved, each opening where it went.
 fn just_captured(s: &App) -> Vec<El> {
     let mut rows = Vec::new();
-    if !s.island.captured.is_empty() {
-        rows.push(hint(t("Just captured")));
-    }
+
     for (index, (kind, words)) in s.island.captured.iter().take(2).enumerate() {
         let kind = *kind;
         let glyph = [&ui::SQUARE_CHECK, &ui::NOTES, &ui::BELL][kind.min(2)];
@@ -1408,17 +1556,17 @@ fn focus_tab(s: &App) -> El {
     } else {
         t("Focus and break duration").to_owned()
     };
-    let mut body = col()
-        .w_full()
-        .grow(1.0)
+    let clock = col()
+        .w(150.0)
+        .gap(2.0)
         .items_center()
-        .gap(10.0)
-        .child(hint(label))
         .child(
             text(clock(timer.shown))
-                .font(face(50.0, 600.0))
+                .font(face(32.0, 650.0))
                 .color(if active { tone } else { ink(0.98) }),
-        );
+        )
+        .child(hint(label).max_w(148.0).truncate());
+    let mut body = col().w(298.0).gap(7.0).items_center();
     if active {
         let progress = 1.0 - timer.shown as f32 / timer.total().max(1) as f32;
         body = body.child(
@@ -1450,7 +1598,7 @@ fn focus_tab(s: &App) -> El {
         text(task.to_owned())
             .font(face(13.0, 550.0))
             .color(ink(0.9))
-            .max_w(310.0)
+            .max_w(269.0)
             .truncate(),
     );
     if !active {
@@ -1517,13 +1665,31 @@ fn focus_tab(s: &App) -> El {
         .iter()
         .filter(|session| day_of(session.started_at) == Some(today))
         .count();
-    body.child(attached)
-        .child(controls)
-        .child(el().grow(1.0))
-        .child(foot(
-            format!("{sessions} {}", t("sessions done")),
-            Some(("Stats", crate::Page::Focus)),
-        ))
+    row()
+        .w_full()
+        .gap(14.0)
+        .center_y()
+        .child(clock)
+        .child(divider())
+        .child(body.child(attached))
+        .child(
+            col()
+                .grow(1.0)
+                .gap(9.0)
+                .items_center()
+                .child(controls)
+                .child(foot(
+                    format!(
+                        "{sessions} {}",
+                        t(if sessions == 1 {
+                            "session done"
+                        } else {
+                            "sessions done"
+                        })
+                    ),
+                    Some(("Stats", crate::Page::Focus)),
+                )),
+        )
 }
 
 fn back(s: &mut App) {
@@ -1532,86 +1698,50 @@ fn back(s: &mut App) {
     s.open = None;
 }
 
-fn header(s: &App, tab: usize) -> El {
-    let mut head = row().w_full().h(54.0).gap(8.0).center_y();
-    let today = ui::today();
-    if let Some(detail) = s.island.detail {
-        let name = match detail {
-            Detail::Search => "Search",
-            Detail::Weather => "Weather",
-            Detail::Tasks => "Choose task",
-        };
-        head = head
+fn clock_and_weather(s: &App) -> El {
+    let mut weather = col().w(94.0).gap(5.0).center();
+    if let crate::desk::Sky::Known(sky) = &s.island.desk.sky {
+        weather = weather
             .child(
-                tool(&ui::CHEVRON_LEFT, t("Back").to_owned())
-                    .on_press(back)
-                    .key("notch-back"),
-            )
-            .child(match s.island.desk.level {
-                Some(level) => level_line(level, !s.island.reduced_motion.get()),
-                None => heading(t(name)).font(face(17.0, 650.0)),
-            })
-            .child(el().grow(1.0));
-    } else if let Some(level) = s.island.desk.level {
-        head = head
-            .h(if tab == 0 { 78.0 } else { 54.0 })
-            .child(level_line(level, !s.island.reduced_motion.get()))
-            .child(el().grow(1.0));
-    } else if tab == 0 {
-        let mut weather = col().w(104.0).gap(2.0).center();
-        if let crate::desk::Sky::Known(sky) = &s.island.desk.sky {
-            weather = weather
-                .child(
-                    row()
-                        .center_y()
-                        .gap(5.0)
-                        .child(notch_style::weather(sky.code, sky.day, s.island.frame))
-                        .child(
-                            heading(&format!("{}°", sky.temperature.round() as i64))
-                                .font(face(17.0, 650.0)),
-                        ),
-                )
-                .child(hint(sky.city.clone()).max_w(102.0).truncate());
-        } else {
-            weather = weather
-                .child(icon(&ui::CLOUD, 19.0).color(ink(0.75)))
-                .child(hint(t("Weather")));
-        }
-        head = head
-            .h(78.0)
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
+                row()
+                    .center_y()
+                    .gap(5.0)
+                    .child(notch_style::weather(sky.code, sky.day, s.island.frame))
                     .child(
-                        heading(&Local::now().format("%H:%M").to_string()).font(face(23.0, 650.0)),
-                    )
-                    .child(hint(calendar::long_label(today)).truncate()),
+                        heading(&format!("{}°", sky.temperature.round() as i64))
+                            .font(face(17.0, 650.0)),
+                    ),
             )
-            .child(
-                weather
-                    .role("button")
-                    .label(t("Weather"))
-                    .focusable(true)
-                    .press_on_return()
-                    .on_press(|s: &mut App| s.island.detail = Some(Detail::Weather))
-                    .key("notch-weather"),
-            );
+            .child(hint(sky.city.clone()).max_w(102.0).truncate());
     } else {
-        let title = if tab == 4 {
-            let day = s
-                .island
-                .day
-                .filter(|day| (today..=today + Duration::days(6)).contains(day))
-                .unwrap_or(today);
-            format!("{} {}", calendar::month_name(day), day.year())
-        } else {
-            TABS[tab].0.to_owned()
-        };
-        head = head
-            .child(heading(&title).font(face(17.0, 650.0)))
-            .child(el().grow(1.0));
+        weather = weather
+            .child(icon(&ui::CLOUD, 19.0).color(ink(0.75)))
+            .child(hint(t("Weather")));
     }
+    row()
+        .w(258.0)
+        .center_y()
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(heading(&Local::now().format("%H:%M").to_string()).font(face(30.0, 680.0)))
+                .child(hint(calendar::long_label(ui::today())).truncate()),
+        )
+        .child(
+            weather
+                .role("button")
+                .label(t("Weather"))
+                .focusable(true)
+                .press_on_return()
+                .on_press(|s: &mut App| s.island.detail = Some(Detail::Weather))
+                .key("notch-weather"),
+        )
+}
+
+fn tools(s: &App) -> El {
+    let mut head = row().gap(8.0).center_y();
     if s.island.detail != Some(Detail::Search) {
         head = head.child(
             tool(&ui::SEARCH, t("Search").to_owned())
@@ -1642,8 +1772,16 @@ fn panel(s: &App, k: &Kit) -> El {
     let tab = s.island.tab.min(TABS.len() - 1);
     let body = match s.island.detail {
         Some(Detail::Search) => search(s, k),
-        Some(Detail::Weather) => scroll(notch_desk::weather(s, k)),
-        Some(Detail::Tasks) => task_picker(s),
+        Some(Detail::Weather) => notch_desk::weather(s, k),
+        Some(Detail::Tasks) => row()
+            .w_full()
+            .h_full()
+            .gap(16.0)
+            .center_y()
+            .child(heading(t("Choose task")))
+            .child(divider())
+            .child(col().h_full().grow(1.0).min_w(0.0).child(task_picker(s))),
+        Some(Detail::CaptureDate) => capture_dates(s),
         None => match tab {
             0 => today_tab(s),
             1 => capture_tab(s, k),
@@ -1655,27 +1793,35 @@ fn panel(s: &App, k: &Kit) -> El {
     };
     let mut rail = row()
         .w_full()
-        .h(64.0)
-        .px(8.0)
+        .h(48.0)
+        .px(16.0)
+        .gap(4.0)
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], ink(0.11));
+    if let Some(level) = s.island.desk.level {
+        rail = rail.child(level_line(level, !s.island.reduced_motion.get()));
+    }
     for (index, (name, glyph)) in TABS.iter().enumerate() {
-        let on = index == tab;
+        let on = index == tab && s.island.detail.is_none();
+        let color = if on { ui::rgb(AMBER) } else { ink(0.76) };
+        let mut button = row()
+            .h(32.0)
+            .gap(6.0)
+            .px(10.0)
+            .center()
+            .radius(9.0)
+            .fill(ink(if on { 0.09 } else { 0.0 }))
+            .hover_fill(ink(0.12))
+            .child(icon(glyph, 16.0).color(color));
+        if s.island.desk.level.is_none() {
+            button = button.child(
+                text(*name)
+                    .font(face(12.5, if on { 650.0 } else { 510.0 }))
+                    .color(color),
+            );
+        }
         rail = rail.child(
-            col()
-                .grow(1.0)
-                .w(0.0)
-                .h(54.0)
-                .gap(5.0)
-                .center()
-                .radius(9.0)
-                .hover_fill(ink(0.06))
-                .child(icon(glyph, 17.0).color(if on { ui::rgb(AMBER) } else { ink(0.67) }))
-                .child(
-                    text(*name)
-                        .font(face(10.5, if on { 650.0 } else { 480.0 }))
-                        .color(ink(if on { 1.0 } else { 0.7 })),
-                )
+            button
                 .role("tab")
                 .label(*name)
                 .focusable(true)
@@ -1687,54 +1833,50 @@ fn panel(s: &App, k: &Kit) -> El {
                 .key(format!("notch-tab-{index}")),
         );
     }
-    let mut inner = col()
+    rail = rail
+        .child(el().grow(1.0))
+        .child(el().w(1.0).h(20.0).fill(ink(0.15)))
+        .child(tools(s));
+    let mut inner = row()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(22.0)
-        .py(12.0)
-        .gap(6.0);
-    if let Some(error) = &s.store.error {
+        .h(104.0)
+        .px(23.0)
+        .py(8.0)
+        .center_y()
+        .gap(12.0);
+    if s.island.detail.is_some() {
         inner = inner.child(
+            tool(&ui::CHEVRON_LEFT, t("Back").to_owned())
+                .on_press(back)
+                .key("notch-back"),
+        );
+    }
+    let mut content = col().grow(1.0).min_w(0.0).h_full().justify_center();
+    if let Some(error) = &s.store.error {
+        content = content.child(
             text(error.clone())
                 .font(face(11.0, 500.0))
                 .color(ui::rgb(RED))
                 .truncate(),
         );
     }
-    let prefs = &s.island.shell.prefs;
-    let corners = if prefs.style == Style::Bar {
-        [0.0, 0.0, 26.0, 26.0]
-    } else {
-        [26.0; 4]
-    };
-    surface(
-        col().w_full().h(PANEL_SIZE.1).clip_corners(corners),
-        prefs,
-        26.0,
-    )
-    .child(
-        col()
-            .w_full()
-            .px(22.0)
-            .child(header(s, tab))
-            .child(separator()),
-    )
-    .child(inner.child(body).key(format!("notch-body-{tab}")))
-    .child(rail)
-    .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx| {
-        if !matches!(key.key, rune::Key::Escape) {
-            return false;
-        }
-        if s.open.take().is_none() {
-            if s.island.detail.is_some() {
-                back(s);
-            } else {
-                island::handle(s, tx);
+    col()
+        .size(PANEL_SIZE.0, PANEL_SIZE.1)
+        .child(inner.child(content.child(body).key(format!("notch-body-{tab}"))))
+        .child(rail)
+        .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx| {
+            if !matches!(key.key, rune::Key::Escape) {
+                return false;
             }
-        }
-        true
-    })
+            if s.open.take().is_none() {
+                if s.island.detail.is_some() {
+                    back(s);
+                } else {
+                    island::handle(s, tx);
+                }
+            }
+            true
+        })
 }
 
 /// The Notch's arrival once, when its window shows, as the React client's `notch-in`.
@@ -1750,26 +1892,47 @@ static ARRIVE: [rune::Beat; 2] = [
 /// centre of a window that may be wider than it.
 pub fn notch(s: &App, k: &Kit) -> El {
     let shell = &s.island.shell;
-    let (body, gap) = match shell.mode {
-        Mode::Open => (el().w_full().child(panel(s, k)), shell.prefs.gap()),
-        Mode::Pill => (pill(s), shell.prefs.gap()),
-        Mode::Tucked | Mode::Dodged => (handle(), 0.0),
-    };
-    let zoom = shell.prefs.zoom;
-    let (width, height) = shell.window(island::pill(s));
+    let live = island::pill(s);
+    let zoom = shell.zoom();
+    let (width, height) = shell.window(live);
     island::trace_view(shell.mode, (width, height));
-    let shape = el()
-        .w(width / zoom)
-        .h(height / zoom)
-        .pt(gap)
-        .child(body)
-        .on_hover_change(|s: &mut App, over, tx| {
-            if over {
-                island::entered(s, tx);
+    let shape = match shell.mode {
+        Mode::Tucked | Mode::Dodged => el().size(width / zoom, height / zoom).child(handle()),
+        Mode::Open | Mode::Pill => {
+            let gap = shell.prefs.gap();
+            let (w, h) = shell.visible_size(live);
+            let round = (h / 2.0).min(23.0);
+            let corners = if shell.prefs.style == Style::Bar {
+                [0.0, 0.0, round, round]
             } else {
-                island::left(s, tx);
-            }
-        });
+                [round; 4]
+            };
+            let progress = shell.expansion();
+            let contents = if shell.open() {
+                panel(s, k).opacity(((progress - 0.46) / 0.54).clamp(0.0, 1.0))
+            } else {
+                pill(s).opacity((1.0 - progress * 3.0).max(0.0))
+            };
+            let body = surface(
+                row().size(w, h).center().clip_corners(corners),
+                &shell.prefs,
+                round,
+            );
+            row()
+                .w(w)
+                .h(h + gap)
+                .pt(gap)
+                .justify_center()
+                .child(body.child(contents))
+        }
+    };
+    let shape = shape.on_hover_change(|s: &mut App, over, tx| {
+        if over {
+            island::entered(s, tx);
+        } else {
+            island::left(s, tx);
+        }
+    });
     row()
         .w_full()
         .h_full()
@@ -1795,8 +1958,11 @@ mod tests {
     #[test]
     fn only_one_window_claims_a_session_alert() {
         let db = vestra_core::open_database(std::path::Path::new(":memory:")).unwrap();
-        db.execute_batch("INSERT INTO tasks(id,title,created_at,updated_at) VALUES (1,'Test',1,1);
-            INSERT INTO work_blocks(id,task_id,starts_at,ends_at,remind) VALUES(1,1,1000,2000,1);").unwrap();
+        db.execute_batch(
+            "INSERT INTO tasks(id,title,created_at,updated_at) VALUES (1,'Test',1,1);
+            INSERT INTO work_blocks(id,task_id,starts_at,ends_at,remind) VALUES(1,1,1000,2000,1);",
+        )
+        .unwrap();
         assert!(!claim_alert(&db, 1, 699).unwrap());
         assert!(claim_alert(&db, 1, 700).unwrap());
         assert!(!claim_alert(&db, 1, 701).unwrap());

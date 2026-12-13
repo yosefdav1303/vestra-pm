@@ -136,7 +136,7 @@ fn settings_set_the_window_size_and_the_pill() {
     };
     assert_eq!(notch.window(Pill::Idle), (102.0 * 1.4, 44.0 * 1.4));
     notch.mode = Mode::Open;
-    assert_eq!(notch.window(Pill::Idle), (420.0 * 1.4, 398.0 * 1.4));
+    assert_eq!(notch.window(Pill::Idle), (736.0 * 1.4, 160.0 * 1.4));
     notch.mode = Mode::Dodged;
     assert_eq!(notch.window(Pill::Idle), (102.0 * 1.4, 3.0));
 }
@@ -291,4 +291,39 @@ fn level_feedback_temporarily_overrides_tasks_and_reveals_the_hidden_pill() {
         ),
         Pill::Overdue
     );
+}
+
+#[test]
+fn panel_fits_each_display_without_changing_preferred_zoom() {
+    let mut notch = shell(Behavior::Always);
+    notch.prefs.zoom = 1.2;
+    notch.display_width = 640.0;
+    notch.mode = Mode::Open;
+    assert!((notch.window(Pill::Idle).0 - 624.0).abs() < 0.01);
+    notch.display_width = 1920.0;
+    assert_eq!(notch.zoom(), 1.2);
+}
+
+#[test]
+fn horizontal_expansion_leads_height_and_retraces_on_close() {
+    let mut notch = shell(Behavior::Always);
+    let mut previous = PILL;
+    for i in 0..=20 {
+        notch.transition = Some(Expansion {
+            start: Instant::now(),
+            from: 0.0,
+            progress: i as f32 / 20.0,
+        });
+        notch.mode = Mode::Open;
+        let size = notch.visible_size(Pill::Idle);
+        assert!(size.0 >= previous.0 && size.1 >= previous.1);
+        if i == 3 {
+            assert!(size.0 > 2.0 * PILL.0);
+            assert_eq!(size.1, PILL.1);
+        }
+        notch.mode = Mode::Pill;
+        assert_eq!(notch.visible_size(Pill::Idle), size);
+        previous = size;
+    }
+    assert_eq!(previous, PANEL);
 }
