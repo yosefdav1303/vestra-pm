@@ -35,7 +35,7 @@
     <section class="hero" id="notch" aria-labelledby="title">
       <img src="assets/twilight.webp" class="scene" fetchpriority="high" alt="" width="1792" height="1024">
       <h1 id="title">Vestra Notch</h1>
-      <p>Music, tasks, and focus time at the top of your desktop.</p>
+      <p>Control music, start a timer, or save a task without switching windows.</p>
       <div class="stage">
         <div class="island" data-mode="music">
           <div class="state" id="music">
@@ -45,24 +45,24 @@
               <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
             </div>
           </div>
-          <div class="state" id="focus" hidden>
+          <div class="state" id="focus" data-caption="Start a session from a task and keep the countdown in sight." hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8"/><path d="M10 2h4M12 14l3-4M18 7l1.5-1.5"/></svg>
             <div><strong id="time-left">24:59</strong><span>Focus session</span></div>
             <progress max="1500" value="1" aria-label="Session progress"></progress>
           </div>
-          <div class="state" id="pets" hidden>
+          <div class="state" id="pets" data-caption="Choose one of eight animated pets to sit beside the clock." hidden>
             <button aria-label="Previous pet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
             <strong class="clock"></strong>
             <span class="sprite" role="img" aria-label="Orange cat"></span>
             <button aria-label="Next pet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
           </div>
-          <div class="state" id="weather" hidden>
+          <div class="state" id="weather" data-caption="Set your city to see the temperature and current conditions." hidden>
             <button aria-label="Previous weather"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
             <span class="sprite" role="img" aria-label="Sunny"></span>
             <div><strong>26°C</strong><span id="forecast">Sunny</span></div>
             <button aria-label="Next weather"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
           </div>
-          <div class="state" id="tasks" hidden>
+          <div class="state" id="tasks" data-caption="Check off a task here and Vestra updates your list." hidden>
             <input type="checkbox" id="done">
             <label for="done"><strong>Review sprint goals</strong><span>Today · 2:00 PM</span></label>
           </div>
@@ -91,6 +91,7 @@
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4 20 12 6 20Z"/></svg>
         </button>
       </div>
+      <p id="notch-caption" aria-live="polite">Skip tracks and follow synced lyrics from your Windows music player.</p>
       <div class="hero-actions">
         <a class="download" href="https://github.com/yosefdav1303/vestra-pm/releases/latest">
           <svg viewBox="0 0 20 20" fill="currentColor" stroke="none" aria-hidden="true"><path d="M0 0h9v9H0zm11 0h9v9h-9zM0 11h9v9H0zm11 0h9v9h-9z"/></svg>
@@ -99,12 +100,26 @@
         <a href="#pm">Explore the workspace <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a>
       </div>
     </section>
+    <ul class="highlights wrap" aria-label="Notch features">
+      <li>
+        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M7 12h10M12 7v10"/></svg>Capture a deadline</h3>
+        <p>Type “Review sprint goals <mark>tomorrow at 2pm</mark>” in the Notch. Vestra adds the task and sets its due date.</p>
+      </li>
+      <li>
+        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M10 2h4M12 13l3-3M19 7l1.5-1.5"/></svg>Focus on one task</h3>
+        <p>Pick a task from today’s agenda and start a focus session. The countdown stays above your work until break time.</p>
+      </li>
+      <li>
+        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v13H9l-5 4zM8 9h8m-8 4h4"/></svg>Ask from any window</h3>
+        <p>Calculate a total offline, or use your AI provider to translate a sentence right in the Notch.</p>
+      </li>
+    </ul>
     <section id="pm" class="workspace" aria-labelledby="pm-title">
       <h2 id="pm-title">Vestra</h2>
-      <p>Capture a task in the Notch. Follow it through your sprint.</p>
+      <p id="workspace-caption">See tasks from the Notch alongside your sprint and agenda.</p>
       <div class="controls">
         <div class="tabs modes" role="tablist" aria-label="Vestra previews">
-          <button role="tab" id="tab-home" aria-selected="true" aria-controls="home">
+          <button role="tab" id="tab-home" aria-selected="true" aria-controls="home" aria-describedby="workspace-caption">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v11h-6v-8H9v8H3Z"/></svg>Home
           </button>
           <button role="tab" id="tab-capture" aria-selected="false" tabindex="-1" aria-controls="capture">
@@ -117,18 +132,14 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3Z"/><path d="M8 9h8m-8 4h5"/></svg>Assistant
           </button>
         </div>
-        <button class="motion" aria-label="Pause workspace tour" title="Pause workspace tour">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="5" width="4" height="14" rx="1.4"/><rect x="14" y="5" width="4" height="14" rx="1.4"/></svg>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4 20 12 6 20Z"/></svg>
-        </button>
       </div>
       <div class="previews">
         <div id="home" role="tabpanel" aria-labelledby="tab-home">
-          <a class="screenshot" href="assets/overview.png" aria-label="Open the full-size Vestra Home preview">
-            <img src="assets/overview.png" width="2880" height="1800" alt="Vestra Home with today's tasks, active sprint, agenda and focus sessions">
+          <a class="screenshot" href="assets/overview.webp" aria-label="Open the full-size Vestra Home preview">
+            <img src="assets/overview.webp" width="2880" height="1800" loading="lazy" alt="Vestra Home with today's tasks, active sprint, agenda and focus sessions">
           </a>
         </div>
-        <div id="capture" role="tabpanel" aria-labelledby="tab-capture" tabindex="0" hidden>
+        <div id="capture" role="tabpanel" aria-labelledby="tab-capture" data-caption="Type a due date in the Notch and Vestra schedules the task." tabindex="0" hidden>
           <div class="capture-input">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             <span>Review sprint goals <mark>tomorrow at 2pm</mark></span>
@@ -139,18 +150,18 @@
             <div class="task-line new-task">Review sprint goals <span>Tomorrow, 2:00 PM</span></div>
           </div>
         </div>
-        <div id="scrum" role="tabpanel" aria-labelledby="tab-scrum" tabindex="0" hidden>
+        <div id="scrum" role="tabpanel" aria-labelledby="tab-scrum" data-caption="Track each task from your backlog to Done." tabindex="0" hidden>
           <div class="sprint">
             <h3>Sprint 12</h3>
             <div class="completion" aria-hidden="true"><span></span></div>
             <div class="board">
               <strong>To do</strong><strong>In progress</strong><strong>Done</strong>
-              <div class="moving-task">Review sprint goals<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></div>
+              <div class="completed-task">Review sprint goals<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></div>
               <div>Plan user tests</div><div>Map cart flow</div><div>Talk to users</div>
             </div>
           </div>
         </div>
-        <div id="assistant" role="tabpanel" aria-labelledby="tab-assistant" tabindex="0" hidden>
+        <div id="assistant" role="tabpanel" aria-labelledby="tab-assistant" data-caption="Ask what’s left in the sprint and check the source." tabindex="0" hidden>
           <div class="chat">
             <p>What’s left in this sprint?</p>
             <h3>Assistant</h3>
@@ -161,6 +172,20 @@
         </div>
       </div>
     </section>
+    <ul class="highlights wrap" aria-label="Workspace features">
+      <li>
+        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>Keep project notes close</h3>
+        <p>Open a project to find the meeting notes, files, and tasks behind a decision. Ask Assistant to summarize what’s left.</p>
+      </li>
+      <li>
+        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8v5m4-5v8m4-8v3"/></svg>Spot stalled work</h3>
+        <p>Drag tasks across the Scrum board as work moves forward. Check the project timeline to see which deadlines are coming up.</p>
+      </li>
+      <li>
+        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-5 0h10M8 10l3 3 5-5"/></svg>Work offline</h3>
+        <p>Vestra saves notes, tasks, and projects on your PC. Keep working without Wi-Fi and export a backup when you need one.</p>
+      </li>
+    </ul>
     <section class="wrap" id="faq" aria-labelledby="faq-title">
       <h2 id="faq-title">FAQ</h2>
       <div>
