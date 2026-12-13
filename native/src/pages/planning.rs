@@ -177,6 +177,7 @@ pub(super) fn start(s: &mut App, id: i64, day: NaiveDate) {
 
 pub(super) fn suggestion(s: &App, k: &Kit) -> Option<El> {
     let now = Local::now().timestamp();
+    let time = slot(s, today(), None)?;
     let task = s
         .store
         .tasks
@@ -186,7 +187,7 @@ pub(super) fn suggestion(s: &App, k: &Kit) -> Option<El> {
                 && task.status != "blocked"
                 && task
                     .due_date
-                    .is_some_and(|at| day_of(at) == Some(today()) && at >= now + SESSION_SECONDS)
+                    .is_some_and(|at| day_of(at) == Some(today()) && at >= time + SESSION_SECONDS)
                 && !s
                     .store
                     .planned
@@ -194,7 +195,6 @@ pub(super) fn suggestion(s: &App, k: &Kit) -> Option<El> {
                     .any(|b| b.task == task.id && b.end > now)
         })
         .min_by_key(|task| task.due_date)?;
-    let time = slot(s, today(), task.due_date)?;
     let id = task.id;
     Some(
         col()
