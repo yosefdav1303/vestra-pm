@@ -1013,11 +1013,19 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     }
     changed |= pages::tick_update(s, tx);
     // Settings lives in the main window; the Notch window must not take its answers.
-    if s.store.stale() {
+    let moved = s.notch && s.store.location_changed();
+    if moved || s.store.stale() {
         if !s.notch {
             pages::flush_note(s);
         }
         s.store.reload();
+        if moved {
+            s.refreshed = Instant::now();
+            s.timer.task = None;
+            s.island.city = rune::TextEdit::new("");
+            s.island.city_edit = false;
+            s.island.shell.prefs = pages::notch_prefs(s);
+        }
         changed = true;
     }
     if !s.notch {
@@ -1030,13 +1038,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     pages::tick_backup(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
-        let moved = s.store.location_changed();
-        if moved || s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
+        if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
             s.store.reload();
-            if moved {
-                s.timer.task = None;
-            }
             changed = true;
         }
         tx.wake_after(pages::NOTCH_REFRESH);

@@ -35,6 +35,10 @@ fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
     match s.store.move_to(target.as_deref()) {
         Ok(adopted) => {
             s.timer.task = None;
+            if adopted {
+                // A city draft belongs to the workspace where it was typed.
+                s.set.city = rune::TextEdit::new(super::settings::saved(s, super::notch::CITY, ""));
+            }
             super::load_chats(s);
             s.set.said = Some(format!(
                 "{} {}",
