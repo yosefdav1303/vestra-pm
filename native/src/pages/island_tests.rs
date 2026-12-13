@@ -1,5 +1,21 @@
 use super::*;
 
+#[test]
+fn summoning_ask_keeps_the_panel_open_until_the_pointer_visits() {
+    for behavior in [Behavior::Dodge, Behavior::Hide, Behavior::Always] {
+        let mut notch = shell(behavior);
+        notch.step(Event::Summon, true);
+        notch.step(look(false, false), true);
+        notch.step(Event::Left, true);
+        assert_eq!(notch.mode, Mode::Open);
+        notch.step(Event::Entered(Some(12.0)), true);
+        notch.step(Event::Left, true);
+        assert_eq!(notch.mode, Mode::Pill);
+        notch.step(Event::Open, true);
+        assert_eq!(notch.mode, Mode::Open);
+    }
+}
+
 fn shell(behavior: Behavior) -> Shell {
     Shell {
         prefs: Prefs {
@@ -118,11 +134,11 @@ fn settings_set_the_window_size_and_the_pill() {
         prefs,
         ..Shell::default()
     };
-    assert_eq!(notch.window(Pill::Idle), (148.0 * 1.4, 44.0 * 1.4));
+    assert_eq!(notch.window(Pill::Idle), (102.0 * 1.4, 44.0 * 1.4));
     notch.mode = Mode::Open;
     assert_eq!(notch.window(Pill::Idle), (420.0 * 1.4, 398.0 * 1.4));
     notch.mode = Mode::Dodged;
-    assert_eq!(notch.window(Pill::Idle), (148.0 * 1.4, 3.0));
+    assert_eq!(notch.window(Pill::Idle), (102.0 * 1.4, 3.0));
 }
 
 #[test]
@@ -187,8 +203,34 @@ fn the_size_slider_saves_any_percentage_within_its_range() {
 }
 
 #[test]
-fn the_weather_pill_stays_as_wide_as_the_idle_pill() {
-    assert_eq!(Pill::Sky.width(), Pill::Idle.width());
+fn idle_modes_are_exclusive_and_weather_falls_back_to_clock() {
+    let sky = Told {
+        sky: true,
+        ..Default::default()
+    };
+    let mut prefs = Prefs::read(|key| match key {
+        "notch.theme" => Some("mocha".into()),
+        "notch.pet" => Some("owl".into()),
+        _ => None,
+    });
+    assert_eq!((prefs.theme, prefs.pet), (3, 4));
+    assert_eq!(Pill::pick(&prefs, sky), Pill::Idle);
+    prefs.idle = Idle::Clock;
+    assert_eq!(Pill::pick(&prefs, sky), Pill::Clock);
+    prefs.idle = Idle::Weather;
+    assert_eq!(Pill::pick(&prefs, sky), Pill::Sky);
+    assert_eq!(Pill::pick(&prefs, Told::default()), Pill::Clock);
+    assert_eq!(
+        Pill::pick(
+            &prefs,
+            Told {
+                timing: true,
+                ..sky
+            }
+        ),
+        Pill::Focus
+    );
+    assert!(Pill::Clock.width() < Pill::Idle.width() && Pill::Idle.width() < Pill::Sky.width());
 }
 
 #[test]

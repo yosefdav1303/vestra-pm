@@ -263,6 +263,12 @@ fn workspace(notch: bool) -> App {
     // Canvas opens on the newest canvas, where the Assistant puts a design.
     let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
     pages::show_canvas(&mut app, newest);
+    if notch {
+        app.island.shell.prefs = pages::notch_prefs(&app);
+    }
+    if app.page == Page::Settings && wanted.iter().any(|arg| arg == "notch-settings") {
+        app.set.section = 1;
+    }
     pages::load_settings(&mut app);
     pages::load_chats(&mut app);
     pages::load_ai(&mut app);
@@ -711,6 +717,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .flatten();
     let k = kit(light, palette.as_deref());
     if s.notch {
+        s.island.reduced_motion.set(cx.system_reduced_motion());
         cx.zoom(s.island.shell.prefs.zoom);
         return pages::notch(s, &k);
     }
@@ -1006,11 +1013,19 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     }
     changed |= pages::tick_update(s, tx);
     // Settings lives in the main window; the Notch window must not take its answers.
-    if s.store.stale() {
+    let moved = s.notch && s.store.location_changed();
+    if moved || s.store.stale() {
         if !s.notch {
             pages::flush_note(s);
         }
         s.store.reload();
+        if moved {
+            s.refreshed = Instant::now();
+            s.timer.task = None;
+            s.island.city = rune::TextEdit::new("");
+            s.island.city_edit = false;
+            s.island.shell.prefs = pages::notch_prefs(s);
+        }
         changed = true;
     }
     if !s.notch {
@@ -1023,13 +1038,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     pages::tick_backup(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
-        let moved = s.store.location_changed();
-        if moved || s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
+        if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
             s.store.reload();
-            if moved {
-                s.timer.task = None;
-            }
             changed = true;
         }
         tx.wake_after(pages::NOTCH_REFRESH);
@@ -1220,7 +1231,7 @@ fn apply_notch_jump(s: &mut App) -> bool {
         }
         NotchJump::Settings(section) => {
             s.page = Page::Settings;
-            s.set.section = section;
+            pages::select_settings(s, section);
         }
     }
     true

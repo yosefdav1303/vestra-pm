@@ -60,6 +60,11 @@ mod mockup;
 mod notch;
 pub(crate) mod notch_ask;
 mod notch_desk;
+mod notch_style;
+
+pub fn notch_prefs(s: &crate::App) -> island::Prefs {
+    island::Prefs::read(|key| s.store.setting(key))
+}
 mod notes;
 mod notes_code;
 mod notes_images;
@@ -119,7 +124,7 @@ pub use assistant_view::{assistant, chat_name};
 pub use calendar::{CalendarView, calendar};
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use files::{FilesView, files};
-pub use focus::{Timer, focus, log_focus, share_wakes, tick_focus, wake_windows};
+pub use focus::{Timer, focus, share_wakes, tick_focus, wake_windows};
 pub use home::home;
 pub use library::new_note;
 pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, wanted_size as notch_size};
@@ -131,7 +136,7 @@ pub use project_page::close_project;
 pub use projects::{ProjectsView, projects};
 pub use quick_sheet::{Sheet, Tab as SheetTab, open as open_sheet, sheet};
 pub use scrum::{ScrumView, scrum, scrum_crumbs};
-pub use settings::{SettingsView, load_settings, section_name, settings};
+pub use settings::{SettingsView, load_settings, section_name, select_settings, settings};
 pub use settings_ai::load_ai;
 pub use settings_backup::tick_backup;
 pub use settings_models::tick_models;

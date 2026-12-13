@@ -30,8 +30,8 @@ const MONTHS_ID: [&str; 12] = [
     "November",
     "Desember",
 ];
-const DAYS_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const DAYS_ID: [&str; 7] = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+pub(super) const DAYS_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub(super) const DAYS_ID: [&str; 7] = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const LONG_DAYS_ID: [&str; 7] = [
     "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
 ];
@@ -93,7 +93,7 @@ pub(super) fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
 }
 
-fn month_name(day: NaiveDate) -> String {
+pub(super) fn month_name(day: NaiveDate) -> String {
     if i18n::is_indonesian() {
         MONTHS_ID[day.month0() as usize].to_owned()
     } else {
@@ -101,7 +101,7 @@ fn month_name(day: NaiveDate) -> String {
     }
 }
 
-fn long_label(day: NaiveDate) -> String {
+pub(super) fn long_label(day: NaiveDate) -> String {
     let name = if i18n::is_indonesian() {
         LONG_DAYS_ID[day.weekday().num_days_from_monday() as usize].to_owned()
     } else {
@@ -110,7 +110,7 @@ fn long_label(day: NaiveDate) -> String {
     format!("{name}, {} {}", day.day(), month_name(day))
 }
 
-fn clock(at: i64) -> String {
+pub(super) fn clock(at: i64) -> String {
     chrono::TimeZone::timestamp_opt(&Local, at, 0)
         .single()
         .map_or_else(String::new, |moment| {
