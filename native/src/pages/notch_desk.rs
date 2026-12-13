@@ -1,41 +1,12 @@
 //! The Notch's views of the desk: the weather card, the song with its lyrics, and the device.
 
-use rune::{El, Icon, Tx, col, el, icon, row, text};
+use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
 use super::notch::{AMBER, CITY, INK, OK, boxed, face, hint, ink, tool};
 use crate::desk::{Lyrics, Sky, Weather, sky_name};
 use crate::i18n::t;
 use crate::{App, ui};
-
-/// The icon for a WMO weather code.
-/// The weather icon's slow float, as the React client's `wx-float`.
-static FLOAT: [rune::Beat; 3] = [
-    rune::Beat::new(0.0),
-    rune::Beat::new(1.6).translate(0.0, -2.0),
-    rune::Beat::new(3.2),
-];
-
-pub(super) fn sky_icon(code: i64, day: bool) -> &'static Icon {
-    match code {
-        0 | 1 if day => &ui::SUN,
-        0 | 1 => &ui::MOON,
-        2 if day => &ui::CLOUD_SUN,
-        45 | 48 => &ui::CLOUD_FOG,
-        51..=57 => &ui::CLOUD_DRIZZLE,
-        61..=67 | 80..=82 => &ui::CLOUD_RAIN,
-        71..=77 | 85 | 86 => &ui::CLOUD_SNOW,
-        95.. => &ui::CLOUD_LIGHTNING,
-        _ => &ui::CLOUD,
-    }
-}
-
-pub(super) fn floating_icon(code: i64, day: bool, size: f32) -> El {
-    icon(sky_icon(code, day), size)
-        .color(ui::rgb(INK))
-        .sequence(rune::Sequence::new(&FLOAT).repeating())
-        .key("notch-sky-float")
-}
 
 fn save_city(s: &mut App, _: &mut Tx) {
     let city = s.island.city.text.trim().to_owned();
@@ -67,7 +38,7 @@ fn degrees(value: f64) -> String {
     format!("{}°", value.round() as i64)
 }
 
-fn known(weather: &Weather) -> El {
+fn known(weather: &Weather, frame: usize) -> El {
     let mut more = format!("{} {}", t("Feels"), degrees(weather.feels_like));
     if let (Some(high), Some(low)) = (weather.high, weather.low) {
         more.push_str(&format!(
@@ -87,7 +58,7 @@ fn known(weather: &Weather) -> El {
         weather.humidity.round() as i64
     ));
     let head = band()
-        .child(floating_icon(weather.code, weather.day, 24.0))
+        .child(super::notch_style::weather(weather.code, weather.day, frame).size(38., 35.))
         .child(
             text(degrees(weather.temperature))
                 .font(ui::display(22.0, 800.0))
@@ -136,7 +107,10 @@ fn known(weather: &Weather) -> El {
                         col()
                             .gap(5.0)
                             .items_center()
-                            .child(icon(sky_icon(hour.code, hour.day), 13.0).color(ui::rgb(INK)))
+                            .child(
+                                super::notch_style::weather(hour.code, hour.day, frame)
+                                    .size(20., 18.),
+                            )
                             .child(
                                 text(degrees(hour.temperature))
                                     .font(face(11.5, 700.0))
@@ -164,7 +138,7 @@ pub(super) fn weather(s: &App, k: &Kit) -> El {
     let sky = &s.island.desk.sky;
     if !s.island.city_edit && !city.is_empty() {
         match sky {
-            Sky::Known(weather) => return known(weather),
+            Sky::Known(weather) => return known(weather, s.island.frame),
             Sky::Loading | Sky::Unset => {
                 return band().child(hint(t("Loading weather…")));
             }
@@ -341,16 +315,27 @@ pub(super) fn media_tab(s: &App) -> El {
         (Lyrics::Loading, _) => lyrics = lyrics.child(small(t("Looking for lyrics…").to_owned())),
         (Lyrics::Lines(lines), sung) if !lines.is_empty() => {
             let (before, line, after) = sung.unwrap_or((None, "", lines.first().map(|l| &*l.1)));
-            lyrics = lyrics
-                .child(small(before.unwrap_or(" ").to_owned()).truncate())
+            let mut lines_view = col()
+                .w_full()
+                .gap(5.0)
+                .center()
+                .child(
+                    small(before.unwrap_or(" ").to_owned())
+                        .color(ink(0.42))
+                        .truncate(),
+                )
                 .child(
                     text(line.to_owned())
-                        .font(face(14.0, 700.0))
+                        .font(face(15.0, 700.0))
                         .color(ui::rgb(INK))
                         .truncate()
                         .align(rune::Align::Center),
                 )
                 .child(small(after.unwrap_or(" ").to_owned()).truncate());
+            if media.playing {
+                lines_view = roll(lines_view, s.island.lyric_cues);
+            }
+            lyrics = lyrics.child(lines_view);
         }
         _ => {
             lyrics = lyrics.child(small(t("No lyrics available for this song.").to_owned()));
@@ -382,42 +367,53 @@ pub(super) fn media_tab(s: &App) -> El {
     body
 }
 
-/// The three bars a playing song shows in the pill.
-/// One equalizer bar's beat, as the React client's `eq` keyframes: down to 3 points and back.
-const fn eq_beats(tall: f32) -> [rune::Beat; 3] {
+/// Keep the current line readable from the first frame of each cue.
+pub(super) fn roll(line: El, cue: usize) -> El {
+    static ROLL: [rune::Beat; 3] = [
+        rune::Beat::new(0.0)
+            .translate(0.0, 7.0)
+            .opacity(0.55)
+            .scale(0.975),
+        rune::Beat::new(0.13).translate(0.0, 1.0).opacity(0.95),
+        rune::Beat::new(0.22),
+    ];
+    line.sequence(rune::Sequence::new(&ROLL).fps(30.0))
+        .key(format!("notch-lyric-{cue}"))
+}
+
+const fn wave(height: f32, seconds: f64) -> [rune::Beat; 5] {
     [
         rune::Beat::new(0.0),
-        rune::Beat::new(0.9).translate(0.0, tall - 3.0),
-        rune::Beat::new(1.8),
+        rune::Beat::new(seconds * 0.24).translate(0.0, height - 3.0),
+        rune::Beat::new(seconds * 0.48).translate(0.0, 1.0),
+        rune::Beat::new(seconds * 0.69).translate(0.0, height * 0.46),
+        rune::Beat::new(seconds),
     ]
 }
 
-static EQ: [[rune::Beat; 3]; 3] = [eq_beats(5.0), eq_beats(11.0), eq_beats(7.0)];
-const EQ_TALL: [f32; 3] = [5.0, 11.0, 7.0];
-
-/// The three bars beside a lyric, bouncing like the React client's equalizer.
 pub(super) fn bars() -> El {
-    let bar = |index: usize| {
-        let tall = EQ_TALL[index];
-        el().size(2.0, 11.0)
-            .clip_rounded(1.0)
-            .pt(11.0 - tall)
-            .child(
-                el().size(2.0, tall)
-                    .radius(1.0)
-                    .fill(ui::rgb(OK))
-                    .sequence(
-                        rune::Sequence::new(&EQ[index])
-                            .delay(index as f64 * 0.2)
-                            .repeating(),
-                    )
-                    .key(format!("notch-eq-{index}")),
-            )
-    };
-    row()
-        .gap(2.0)
-        .h(11.0)
-        .child(bar(0))
-        .child(bar(1))
-        .child(bar(2))
+    const HEIGHT: [f32; 5] = [7., 11., 14., 10., 6.];
+    static WAVES: [[rune::Beat; 5]; 5] = [
+        wave(HEIGHT[0], 1.1),
+        wave(HEIGHT[1], 0.82),
+        wave(HEIGHT[2], 1.24),
+        wave(HEIGHT[3], 0.94),
+        wave(HEIGHT[4], 1.12),
+    ];
+    let mut bars = row().gap(2.0).h(14.0);
+    for (index, height) in HEIGHT.iter().copied().enumerate() {
+        bars = bars.child(
+            el().size(2.0, 14.0)
+                .clip_rounded(1.0)
+                .pt(14.0 - height)
+                .child(
+                    el().size(2.0, height)
+                        .radius(1.0)
+                        .fill(ui::rgb(OK))
+                        .sequence(rune::Sequence::new(&WAVES[index]).repeating().fps(20.0))
+                        .key(format!("notch-eq-{index}")),
+                ),
+        );
+    }
+    bars
 }

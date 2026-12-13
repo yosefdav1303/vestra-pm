@@ -52,6 +52,7 @@ mod canvas_tools;
 mod canvas_tools_tests;
 mod files;
 mod files_actions;
+pub(crate) mod pdf_tools;
 mod focus;
 mod home;
 mod home_widgets;
@@ -155,6 +156,6 @@ pub use templates::templates;
 pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
 
-pub use island::tick as tick_notch;
+pub use island::{tick as tick_notch, tick_preview};
 pub use notes_tools::ctx_menu;
 pub use island::prefs_saved;

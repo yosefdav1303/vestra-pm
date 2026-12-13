@@ -242,3 +242,53 @@ fn the_turn_phase_flips_on_wall_clock_time() {
     let (again, _) = turn_phase();
     assert_eq!(resting, again);
 }
+
+#[test]
+fn quiet_task_counts_leave_lyrics_and_focus_available() {
+    let prefs = Prefs::read(|key| (key == "notch.task_reminders").then(|| "false".into()));
+    let told = Told {
+        overdue: 2,
+        today: 3,
+        lyric: true,
+        ..Default::default()
+    };
+    assert_eq!(Pill::pick(&prefs, told), Pill::Lyric);
+    assert_eq!(
+        Pill::pick(
+            &prefs,
+            Told {
+                timing: true,
+                ..told
+            }
+        ),
+        Pill::Focus
+    );
+    let legacy = Prefs::read(|key| (key == "notch.pill_overdue").then(|| "false".into()));
+    assert_eq!(Pill::pick(&legacy, told), Pill::Agenda);
+}
+
+#[test]
+fn level_feedback_temporarily_overrides_tasks_and_reveals_the_hidden_pill() {
+    let mut notch = shell(Behavior::Hide);
+    notch.mode = Mode::Tucked;
+    let told = Told {
+        level: true,
+        overdue: 2,
+        lyric: true,
+        ..Default::default()
+    };
+    let pill = Pill::pick(&notch.prefs, told);
+    assert_eq!(pill, Pill::Level);
+    notch.step(Event::Tick, pill.idle());
+    assert_eq!(notch.mode, Mode::Pill);
+    assert_eq!(
+        Pill::pick(
+            &notch.prefs,
+            Told {
+                level: false,
+                ..told
+            }
+        ),
+        Pill::Overdue
+    );
+}

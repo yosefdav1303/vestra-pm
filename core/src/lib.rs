@@ -22,7 +22,7 @@ pub use backup::{
 };
 pub use canvas::*;
 pub use design::*;
-pub use docx::{document_xml, docx_bytes, file_name};
+pub use docx::{document_xml, docx_bytes, docx_text_pages, file_name};
 pub use export::*;
 pub use file_ops::*;
 pub use files::*;

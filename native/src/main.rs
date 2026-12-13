@@ -9,6 +9,7 @@ mod hotkey;
 mod desk;
 mod i18n;
 mod pages;
+mod pdf;
 mod single_instance;
 mod store;
 mod tray;
@@ -729,8 +730,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .then(|| s.store.setting("native.palette"))
         .flatten();
     let k = kit(light, palette.as_deref());
+    s.island.reduced_motion.set(cx.system_reduced_motion());
     if s.notch {
-        s.island.reduced_motion.set(cx.system_reduced_motion());
         cx.zoom(s.island.shell.prefs.zoom);
         return pages::notch(s, &k);
     }
@@ -1044,6 +1045,10 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     }
     if !s.notch {
         changed |= apply_notch_jump(s);
+        changed |= pages::pdf_tools::tick(s, tx);
+        if s.page == Page::Settings && s.set.section == 1 {
+            changed |= pages::tick_preview(s, tx);
+        }
         changed |= pages::tick_ai(s, tx);
         changed |= pages::tick_skills(s);
         changed |= pages::tick_usage(s);
@@ -1322,6 +1327,9 @@ pub fn open_in_main(jump: NotchJump, tx: &mut Tx) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pdf-worker")) {
+        return pdf::run_worker();
+    }
     // The running app's icon for Alt+Tab, the taskbar and window switchers; the
     // installer's icon only covers shortcuts and the executable itself.
     let _ = rune::set_app_icon(include_bytes!("../assets/icon.png").to_vec());

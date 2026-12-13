@@ -1,6 +1,6 @@
 [package]
 name = "vestra-native"
-version = "0.7.48"
+version = "0.7.49"
 build = "build.rs"
 edition = "2024"
 description = "Vestra native frontend on Rune (no webview)"
@@ -19,6 +19,10 @@ ureq = { version = "2", features = ["json"] }
 sha2 = "0.10"
 base64 = "0.22"
 pdf-extract = "0.9"
+lopdf = { version = "0.36", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+tempfile = "3"
+flate2 = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
@@ -51,11 +55,22 @@ strip = true
 panic = "abort"
 
 [target.'cfg(windows)'.dependencies]
+wmi = { version = "=0.18.4", default-features = false }
+windows-core = "0.61"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 windows = { version = "0.61", features = [
   "ApplicationModel",
   "Devices_Enumeration",
   "Foundation",
+  "Data_Pdf",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Globalization",
+  "Storage_Streams",
+  "Win32_System_WinRT",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
   "Foundation_Collections",
   "Media_Control",
   "Media_Devices",

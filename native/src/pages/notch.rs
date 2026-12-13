@@ -462,14 +462,14 @@ pub(super) fn surface(shape: El, prefs: &island::Prefs, round: f32) -> El {
 /// needs a matching spacer on the right; otherwise the words centre over the space left of
 /// the pill, not over the pill itself, and the lyric reads off-centre. The text must fill
 /// its flexible slot too: `align` centres inside the text box, not in the pill around it.
-fn lyric_line(words: &str) -> El {
+fn lyric_line(words: &str, cue: usize) -> El {
     row()
         .w_full()
         .min_w(0.0)
         .gap(8.0)
         .center_y()
         .child(notch_desk::bars())
-        .child(
+        .child(notch_desk::roll(
             el().grow(1.0).min_w(0.0).child(
                 text(words.to_owned())
                     .font(face(11.5, 650.0))
@@ -478,8 +478,55 @@ fn lyric_line(words: &str) -> El {
                     .truncate()
                     .align(rune::Align::Center),
             ),
+            cue,
+        ))
+        .child(el().size(18.0, 14.0))
+}
+
+fn level_line(level: crate::desk::levels::Level, motion: bool) -> El {
+    use crate::desk::levels::Kind;
+    static POP: [rune::Beat; 3] = [
+        rune::Beat::new(0.0).scale(0.8),
+        rune::Beat::new(0.11).scale(1.15),
+        rune::Beat::new(0.24),
+    ];
+    let (glyph, label, color) = match level.kind {
+        Kind::Brightness => (&ui::SUN, t("Brightness"), ui::rgb(AMBER)),
+        Kind::Volume if level.muted => (&ui::MUTED, t("Muted"), ink(0.65)),
+        Kind::Volume => (&ui::VOLUME, t("Volume"), ui::rgb(INK)),
+    };
+    let value = if level.muted {
+        t("Muted").to_owned()
+    } else {
+        format!("{}%", level.value)
+    };
+    let mut symbol = el()
+        .size(18.0, 18.0)
+        .center()
+        .child(icon(glyph, 17.0).color(color));
+    if motion {
+        symbol = symbol
+            .sequence(rune::Sequence::new(&POP))
+            .key(label.to_owned());
+    }
+    row()
+        .center_y()
+        .gap(9.0)
+        .label(format!("{label} · {value}"))
+        .child(symbol)
+        .child(
+            el().size(94.0, 5.0).radius(2.5).fill(ink(0.18)).child(
+                el().size(94.0 * level.fraction(motion), 5.0)
+                    .radius(2.5)
+                    .fill(color),
+            ),
         )
-        .child(el().size(10.0, 11.0))
+        .child(
+            text(value)
+                .w(44.0)
+                .font(face(11.5, 650.0))
+                .color(ui::rgb(INK)),
+        )
 }
 
 fn pill(s: &App) -> El {
@@ -493,6 +540,11 @@ fn pill(s: &App) -> El {
         .justify_center();
     let state = island::pill(s);
     match state {
+        Pill::Level => {
+            if let Some(level) = s.island.desk.level {
+                line = level_line(level, !s.island.reduced_motion.get());
+            }
+        }
         Pill::Focus => {
             let title = s
                 .timer
@@ -542,7 +594,7 @@ fn pill(s: &App) -> El {
         }
         Pill::Lyric => {
             let words = s.island.desk.lyric().map_or("", |(_, line, _)| line);
-            line = lyric_line(words);
+            line = lyric_line(words, s.island.lyric_cues);
         }
         Pill::Idle | Pill::Clock | Pill::Sky => {
             let frame = if s.island.reduced_motion.get() {
@@ -1495,7 +1547,15 @@ fn header(s: &App, tab: usize) -> El {
                     .on_press(back)
                     .key("notch-back"),
             )
-            .child(heading(t(name)).font(face(17.0, 650.0)))
+            .child(match s.island.desk.level {
+                Some(level) => level_line(level, !s.island.reduced_motion.get()),
+                None => heading(t(name)).font(face(17.0, 650.0)),
+            })
+            .child(el().grow(1.0));
+    } else if let Some(level) = s.island.desk.level {
+        head = head
+            .h(if tab == 0 { 78.0 } else { 54.0 })
+            .child(level_line(level, !s.island.reduced_motion.get()))
             .child(el().grow(1.0));
     } else if tab == 0 {
         let mut weather = col().w(104.0).gap(2.0).center();
@@ -1505,7 +1565,7 @@ fn header(s: &App, tab: usize) -> El {
                     row()
                         .center_y()
                         .gap(5.0)
-                        .child(notch_style::weather(sky.code, sky.day, 0))
+                        .child(notch_style::weather(sky.code, sky.day, s.island.frame))
                         .child(
                             heading(&format!("{}°", sky.temperature.round() as i64))
                                 .font(face(17.0, 650.0)),
@@ -1759,7 +1819,7 @@ mod tests {
                 .size(280.0, NOTCH_SIZE.1)
                 .px(12.0)
                 .center()
-                .child(lyric_line("Love of My Life"))
+                .child(lyric_line("Love of My Life", 1))
         }
 
         let mut rt = rune::Runtime::new((), view, (280.0, NOTCH_SIZE.1), rune::Env::new(true, 1.0));
