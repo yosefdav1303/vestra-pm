@@ -246,7 +246,8 @@ fn insert_block(
     end: i64,
     remind: bool,
 ) -> Result<(), String> {
-    let count=db.execute(
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    let count=tx.execute(
         "INSERT INTO work_blocks(task_id,starts_at,ends_at,remind)
         SELECT id,?2,?3,?4 FROM tasks WHERE id=?1 AND deleted_at IS NULL AND status NOT IN ('done','cancelled')
         AND NOT EXISTS (SELECT 1 FROM work_blocks b JOIN tasks other ON b.task_id=other.id
@@ -256,7 +257,12 @@ fn insert_block(
     if count == 0 {
         return Err(t("This time is no longer available.").into());
     }
-    Ok(())
+    tx.execute(
+        "DELETE FROM work_blocks WHERE starts_at < ?2 AND ends_at > ?1
+         AND task_id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL OR status IN ('done','cancelled'))",
+        [start, end],
+    ).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 fn save_block(s: &mut App, id: i64, start: i64, end: i64, remind: bool) {
@@ -691,5 +697,11 @@ mod tests {
         insert_block(&db, id, 3300, 6000, false).unwrap();
         assert_eq!(vestra_core::get_task(&db, id).unwrap().due_date, Some(9000));
         assert!(vestra_core::list_focus_sessions(&db).unwrap().is_empty());
+        let other = vestra_core::create_task(&mut db, "New".into(), "".into(), "medium".into(), None, None).unwrap();
+        db.execute("UPDATE tasks SET status='done' WHERE id=?1", [id]).unwrap();
+        insert_block(&db, other.id, 600, 3300, false).unwrap();
+        db.execute("UPDATE tasks SET status='todo' WHERE id=?1", [id]).unwrap();
+        let slots: i64 = db.query_row("SELECT COUNT(*) FROM work_blocks WHERE task_id=?1", [id], |row| row.get(0)).unwrap();
+        assert_eq!(slots, 1);
     }
 }
