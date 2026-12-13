@@ -251,6 +251,7 @@ capture.addEventListener("submit", (event) => {
     entry.reportValidity();
     return;
   }
+  const editingTask = kind.value === "Task" && saved.has("Task");
   samples[kind.value] = text;
   saved.add(kind.value);
   const agendaTitle = document.querySelector("#agenda-title");
@@ -261,8 +262,10 @@ capture.addEventListener("submit", (event) => {
     document.querySelector("#tasks span").textContent = text;
     document.querySelector(".arrival span").textContent = text;
     document.querySelector(".quick-add .task-name").textContent = text;
-    done.checked = false;
-    homeDone.checked = false;
+    if (!editingTask) {
+      done.checked = false;
+      homeDone.checked = false;
+    }
   } else {
     agendaTitle.textContent = `${kind.value} saved · ${text}`;
   }
