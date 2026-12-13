@@ -726,18 +726,29 @@ footer .brand { margin-right: auto; color: white; }
     column-gap: 14px;
   }
   .workspace h2 { grid-area: 1 / 1; align-self: end; font-size: 26px; }
-  .workspace .controls { grid-area: 2 / 1; align-self: start; }
+  .workspace .controls { grid-area: 2 / 1; align-self: start; margin-top: 4px; }
   .workspace .tabs { display: flex; flex-direction: column; border-radius: 24px; }
-  .tabs button { width: 100%; justify-content: start; flex-direction: row; }
+  .tabs button { width: 100%; justify-content: start; flex-direction: row; min-height: 0; height: min(44px, 13svh); }
   .previews {
     grid-area: 1 / 2 / 3 / 3;
     justify-self: center;
     margin: 0;
     width: min(100%, 144svh);
   }
-  .screenshot, .screenshot img { height: auto; }
+  .screenshot { height: auto; aspect-ratio: 8 / 5; min-height: 280px; }
+  .screenshot img { height: 100%; object-position: center; object-fit: cover; }
+  .quick-add { top: 20px; font-size: 13px; padding: .7em 1em; }
+  .arrival {
+    --from-notch: translate(0, calc(20px - 32.5cqw));
+    left: 50%;
+    translate: -50% 0;
+    top: 52%;
+    width: min(100%, 250px);
+    font-size: min(13px, 5cqw);
+  }
   [role=tabpanel]:not([hidden], #home) {
-    min-height: 0;
+    width: 100%;
+    min-height: 280px;
     aspect-ratio: 8 / 5;
     height: auto;
     padding: 2%;
@@ -745,7 +756,11 @@ footer .brand { margin-right: auto; color: white; }
   }
   #canvas:not([hidden]) { height: auto; }
   .chat, .editor, .sprint, .project { padding: 12px; }
-  .board div { padding: .65em; }
+  .schedule { min-height: 0; padding: .55em 0; }
+  .completion { margin: .75em 0; }
+  .board div { padding: .5em; }
+  .chat { font-size: 14px; gap: .5em; }
+  .chat p:first-child { margin-bottom: .3em; }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
