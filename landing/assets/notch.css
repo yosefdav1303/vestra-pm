@@ -762,6 +762,23 @@ footer .brand { margin-right: auto; color: white; }
   .chat { font-size: 14px; gap: .5em; }
   .chat p:first-child { margin-bottom: .3em; }
 }
+@media (orientation: portrait) and (max-height: 630px) {
+  .screenshot { height: clamp(180px, calc(100svh - 201px), 364px); }
+  .screenshot img {
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+  }
+  [role=tabpanel]:not([hidden], #home) {
+    min-height: clamp(180px, calc(100svh - 201px), 364px);
+  }
+  #canvas:not([hidden]) { height: clamp(180px, calc(100svh - 201px), 364px); }
+  .schedule { min-height: 0; padding: .55em 0; }
+  .completion { margin: .75em 0; }
+  .board div { padding: .5em; }
+  .chat { font-size: 14px; gap: .5em; }
+  .chat p:first-child { margin-bottom: .3em; }
+}
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; }
