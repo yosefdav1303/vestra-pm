@@ -119,10 +119,35 @@ mod platform {
         Ok(output.stdout)
     }
 
+    fn language_pair(list: &str) -> io::Result<String> {
+        let mut languages: Vec<_> = list
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|name| !matches!(*name, "" | "osd" | "equ"))
+            .collect();
+        // Keep at most two recognition models in memory per page.
+        languages.sort_by_key(|name| match *name {
+            "ind" => 0,
+            "eng" => 1,
+            _ => 2,
+        });
+        languages.truncate(2);
+        if languages.is_empty() {
+            return Err(io::Error::other("No OCR languages installed"));
+        }
+        Ok(languages.join("+"))
+    }
+
     pub fn ocr(path: &Path, number: u32) -> io::Result<String> {
+        let list = Command::new("tesseract").arg("--list-langs").output()?;
+        if !list.status.success() {
+            return Err(io::Error::other("Cannot list OCR languages"));
+        }
+        let languages = language_pair(&String::from_utf8_lossy(&list.stdout))?;
         let png = raster(path, number, 2400)?;
         let mut child = Command::new("tesseract")
-            .args(["stdin", "stdout", "-l", "ind+eng"])
+            .args(["stdin", "stdout", "-l", &languages])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -132,5 +157,15 @@ mod platform {
             return Err(io::Error::other("OCR"));
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    #[test]
+    fn ocr_uses_available_recognition_models() {
+        assert_eq!(language_pair("Languages:\nosd\nfra\n").unwrap(), "fra");
+        assert_eq!(
+            language_pair("Languages:\neng\nfra\nind\n").unwrap(),
+            "ind+eng"
+        );
+        assert!(language_pair("Languages:\nosd\nequ\n").is_err());
     }
 }
