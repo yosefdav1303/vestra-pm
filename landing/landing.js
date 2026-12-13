@@ -1,13 +1,14 @@
 const hero = document.querySelector(".hero");
 const island = document.querySelector(".island");
-const modes = [...hero.querySelectorAll(".modes button")];
+const modes = [...hero.querySelectorAll(".notch-rail [aria-controls]")];
 const motion = hero.querySelector(".motion");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-const clock = document.querySelector(".clock");
+const clocks = island.querySelectorAll(".clock");
 const timer = document.querySelector("#time-left");
 const progress = document.querySelector("#focus progress");
 const notchToggle = island.querySelector(".notch-toggle");
-const player = island.querySelector("#player");
+const panel = island.querySelector("#notch-panel");
+const player = island.querySelector("#media");
 const playTrack = player.querySelector(".play-track");
 const playhead = player.querySelector("progress");
 const elapsed = player.querySelector("#elapsed");
@@ -23,27 +24,30 @@ const tracks = [
 ];
 let trackIndex = 0;
 let trackPlaying = false;
-let remaining = 1499;
+let remaining = 1500;
+let focusing = false;
 let clockInterval;
 
 function setExpanded(open) {
-  if (!open && player.contains(document.activeElement)) {
-    notchToggle.focus({ preventScroll: true });
-  }
+  if (island.classList.contains("open") === open) return;
+  const restoreFocus = island.contains(document.activeElement);
   island.classList.toggle("open", open);
   notchToggle.setAttribute("aria-expanded", String(open));
-  notchToggle.setAttribute(
-    "aria-label",
-    open ? "Collapse Notch" : "Expand Notch",
-  );
-  player.inert = !open;
-  syncClock();
+  notchToggle.inert = open;
+  panel.inert = !open;
+  if (open) showPreview("today");
+  if (restoreFocus) {
+    (open ? modes[0] : notchToggle).focus({ preventScroll: true });
+  }
 }
 
 notchToggle.addEventListener("click", () => {
   startNotch();
-  setExpanded(player.inert);
+  setExpanded(true);
 });
+island
+  .querySelector("#close-notch")
+  .addEventListener("click", () => setExpanded(false));
 island.addEventListener("keydown", (event) => {
   if (event.key === "Escape") setExpanded(false);
 });
@@ -58,8 +62,6 @@ function changeTrack(delta) {
   island.querySelector("#music strong").textContent = track.title;
   island.querySelector("#music span").textContent = track.artist;
   island.querySelector(".cover").src = `assets/${track.art}.webp`;
-  player.querySelector(".track").textContent =
-    `${track.title} · ${track.artist}`;
   player.querySelector("#duration").textContent = formatTime(track.seconds);
   playhead.max = track.seconds;
   playhead.value = 0;
@@ -84,23 +86,24 @@ function updateTrackPlayback() {
   syncClock();
 }
 
-function showPreview(button, moveFocus = false) {
-  const active = document.getElementById(button.getAttribute("aria-controls"));
-  island.dataset.mode = button.getAttribute("aria-controls");
+function showPreview(id) {
+  island.dataset.mode = id;
   for (const mode of modes) {
-    mode.setAttribute("aria-pressed", String(mode === button));
-    document.getElementById(mode.getAttribute("aria-controls")).hidden =
-      mode !== button;
+    const target = mode.getAttribute("aria-controls");
+    mode.setAttribute("aria-pressed", String(target === id));
+    document.getElementById(target).hidden = target !== id;
   }
-  syncClock();
-  if (moveFocus) active.querySelector("button,input")?.focus();
+  if (id === "calendar") renderDay();
+  if (id === "search") updateResults();
+  document
+    .querySelector(`#${id} input:not([type=checkbox])`)
+    ?.focus({ preventScroll: true });
 }
 
 function setPaused(paused) {
   hero.classList.toggle("paused", paused);
   hero.classList.toggle("playing", !paused);
-  motion.title = paused ? "Play animations" : "Pause animations";
-  motion.setAttribute("aria-label", motion.title);
+  motion.textContent = paused ? "Play animations" : "Pause animations";
   syncClock();
 }
 
@@ -112,7 +115,6 @@ function startNotch() {
   setPaused(reducedMotion.matches);
 }
 
-setPaused(true);
 reducedMotion.addEventListener("change", () => {
   setPaused(waitingForScroll || reducedMotion.matches);
 });
@@ -121,42 +123,74 @@ motion.addEventListener("click", () => {
   setPaused(!hero.classList.contains("paused"));
 });
 for (const mode of modes) {
-  mode.addEventListener("click", (event) => {
+  mode.addEventListener("click", () => {
     startNotch();
-    showPreview(mode, event.detail === 0);
+    showPreview(mode.getAttribute("aria-controls"));
   });
 }
 
+const dateLabel = new Intl.DateTimeFormat("en-GB", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+let dayOffset = 0;
+setPaused(true);
+
 function updateClock() {
-  clock.textContent = new Date().toTimeString().slice(0, 5);
+  const now = new Date();
+  const time = now.toTimeString().slice(0, 5);
+  if (clocks[0].textContent === time) return;
+  for (const clock of clocks) clock.textContent = time;
+  document.querySelector("#date").textContent = dateLabel.format(now);
+  if (island.dataset.mode === "calendar") renderDay();
 }
 
-function tickFocus() {
-  remaining = remaining > 0 ? remaining - 1 : 1500;
-  const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
-  const seconds = String(remaining % 60).padStart(2, "0");
-  timer.textContent = `${minutes}:${seconds}`;
+const focusButton = island.querySelector("#start-focus");
+function renderFocus() {
+  timer.textContent = formatTime(remaining).padStart(5, "0");
   progress.value = progress.max - remaining;
+  const inProgress = remaining > 0 && remaining < 1500;
+  focusButton.textContent = focusing
+    ? "Pause"
+    : inProgress
+      ? "Resume"
+      : "Start";
 }
+
+focusButton.addEventListener("click", () => {
+  if (!remaining) remaining = 1500;
+  focusing = !focusing;
+  renderFocus();
+  syncClock();
+});
+island.querySelector("#reset-focus").addEventListener("click", () => {
+  focusing = false;
+  remaining = 1500;
+  renderFocus();
+  syncClock();
+});
 
 function syncClock() {
   clearInterval(clockInterval);
   if (document.hidden || hero.classList.contains("offscreen")) return;
-  const pets = island.dataset.mode === "pets";
-  const focus =
-    island.dataset.mode === "focus" && !hero.classList.contains("paused");
-  const music = trackPlaying;
-  if (pets) updateClock();
-  if (!pets && !focus && !music) return;
-  clockInterval = setInterval(() => {
-    if (pets) updateClock();
-    if (focus) tickFocus();
-    if (music) {
-      playhead.value++;
-      if (playhead.value === playhead.max) changeTrack(1);
-      elapsed.textContent = formatTime(playhead.value);
-    }
-  }, 1000);
+  updateClock();
+  clockInterval = setInterval(
+    () => {
+      updateClock();
+      if (focusing) {
+        remaining--;
+        if (!remaining) focusing = false;
+        renderFocus();
+      }
+      if (trackPlaying) {
+        playhead.value++;
+        if (playhead.value === playhead.max) changeTrack(1);
+        elapsed.textContent = formatTime(playhead.value);
+      }
+    },
+    focusing || trackPlaying ? 1000 : 10000,
+  );
 }
 
 const visibility = new IntersectionObserver(([entry]) => {
@@ -166,49 +200,152 @@ const visibility = new IntersectionObserver(([entry]) => {
 visibility.observe(island);
 document.addEventListener("visibilitychange", syncClock);
 
-function setupSprites(id, names, onChange) {
-  const panel = document.getElementById(id);
-  const sprite = panel.querySelector(".sprite");
-  const [previous, next] = panel.querySelectorAll("button");
-  let row = 0;
-  function move(delta) {
-    row = (row + delta + names.length) % names.length;
-    sprite.style.setProperty("--row", `${(100 * row) / (names.length - 1)}%`);
-    sprite.setAttribute("aria-label", names[row]);
-    onChange?.(row);
-  }
-  previous.addEventListener("click", () => move(-1));
-  next.addEventListener("click", () => move(1));
-}
+const pet = island.querySelector("#pet");
+pet.addEventListener("change", () => {
+  island.style.setProperty(
+    "--pet-row",
+    `${(pet.selectedIndex * 100) / (pet.length - 1)}%`,
+  );
+  island.querySelector(".agenda .sprite").setAttribute("aria-label", pet.value);
+});
 
-setupSprites("pets", [
-  "Orange cat",
-  "Corgi",
-  "Rabbit",
-  "Panda",
-  "Owl",
-  "Penguin",
-  "Capybara",
-  "Whale",
-]);
-const forecasts = ["Sunny", "Cloudy", "Rain", "Storm", "Fog", "Clear"];
-setupSprites("weather", forecasts, (row) => {
-  document.querySelector("#forecast").textContent = forecasts[row];
-  document.querySelector("#weather strong").textContent =
-    `${[26, 21, 18, 17, 11, 16][row]}°C`;
+const temperatures = [29, 25, 23, 22, 21, 25, 24, 23, -2, 24];
+let sky = 1;
+island.querySelector(".weather").addEventListener("click", () => {
+  sky = (sky + 1) % temperatures.length;
+  island.querySelector(".sky").style.backgroundPositionY =
+    `${(sky * 100) / (temperatures.length - 1)}%`;
+  island.querySelector("#temperature").textContent = `${temperatures[sky]}°`;
 });
 
 const done = document.querySelector("#done");
 const homeDone = document.querySelector("#home-done");
+const capture = document.querySelector("#capture");
+const kind = capture.querySelector("select");
+const entry = capture.querySelector("input");
+const samples = {
+  Task: "Review sprint goals",
+  Note: "Offer guest checkout",
+  Reminder: "Plan user tests",
+};
+const saved = new Set();
+const addTask = document.querySelector("#add-task");
+
+function loadCapture() {
+  entry.setCustomValidity("");
+  entry.value = samples[kind.value];
+  capture.querySelector(".due").hidden = kind.value === "Note";
+}
+kind.addEventListener("change", loadCapture);
+addTask.addEventListener("click", () => {
+  kind.value = "Task";
+  loadCapture();
+  showPreview("capture");
+});
+entry.addEventListener("input", () => entry.setCustomValidity(""));
+capture.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = entry.value.trim();
+  if (!text) {
+    entry.setCustomValidity("Enter a title.");
+    entry.reportValidity();
+    return;
+  }
+  samples[kind.value] = text;
+  saved.add(kind.value);
+  const agendaTitle = document.querySelector("#agenda-title");
+  agendaTitle.hidden = kind.value === "Task";
+  if (kind.value === "Task") {
+    document.querySelector("#tasks").hidden = false;
+    addTask.textContent = "Edit task";
+    document.querySelector("#tasks span").textContent = text;
+    document.querySelector(".arrival span").textContent = text;
+    document.querySelector(".quick-add .task-name").textContent = text;
+    done.checked = false;
+    homeDone.checked = false;
+  } else {
+    agendaTitle.textContent = `${kind.value} saved · ${text}`;
+  }
+  showPreview("today");
+  addTask.focus({ preventScroll: true });
+});
 for (const checkbox of [done, homeDone]) {
   checkbox.addEventListener("change", () => {
+    if (!saved.has("Task")) {
+      saved.add("Task");
+      document.querySelector("#agenda-title").hidden = true;
+      document.querySelector("#tasks").hidden = false;
+      addTask.textContent = "Edit task";
+    }
     done.checked = checkbox.checked;
     homeDone.checked = checkbox.checked;
-    document.querySelector("#tasks span").textContent = done.checked
-      ? "Completed"
-      : "Today · 2:00 PM";
+    if (island.dataset.mode === "calendar") renderDay();
   });
 }
+
+function renderDay() {
+  const day = new Date();
+  day.setDate(day.getDate() + dayOffset);
+  document.querySelector("#calendar-date").textContent = dateLabel.format(day);
+  const events = [];
+  if (dayOffset === 1) events.push("10:00 AM · Plan user tests");
+  if (dayOffset === 0) {
+    if (saved.has("Task") && !done.checked) events.push(samples.Task);
+    if (saved.has("Reminder")) events.push(samples.Reminder);
+    if (events.length) events.unshift("2:00 PM");
+  }
+  document.querySelector("#events").textContent =
+    events.join(" · ") || "No events";
+}
+document.querySelector("#tomorrow").addEventListener("click", () => {
+  dayOffset = 1;
+  showPreview("calendar");
+  island.querySelector("#next-day").focus({ preventScroll: true });
+});
+island.querySelector("#previous-day").addEventListener("click", () => {
+  dayOffset--;
+  renderDay();
+});
+island.querySelector("#next-day").addEventListener("click", () => {
+  dayOffset++;
+  renderDay();
+});
+
+function setupExamples(id, examples) {
+  const view = document.getElementById(id);
+  const buttons = view.querySelectorAll("button");
+  buttons.forEach((button, index) => {
+    button.addEventListener("click", () => {
+      for (const option of buttons)
+        option.setAttribute("aria-pressed", String(option === button));
+      view.querySelector("span").textContent = examples[index][0];
+      view.querySelector("strong").textContent = examples[index][1];
+    });
+  });
+}
+setupExamples("ask", [
+  ["18% of 250", "45"],
+  ["Bonjour", "Hello"],
+]);
+setupExamples("tray", [
+  ["2 files", "Brief.pdf · Checkout.png"],
+  ["Clipboard history", "Map cart flow"],
+]);
+
+const search = island.querySelector("#search input");
+function updateResults() {
+  const items = [
+    ...Object.values(samples),
+    "Checkout revamp",
+    "Sprint 12",
+    "Brief.pdf",
+  ];
+  const query = search.value.trim().toLowerCase();
+  const hits = items.filter((item) => item.toLowerCase().includes(query));
+  document.querySelector("#results").textContent =
+    hits.slice(0, 2).join(" · ") || "No results";
+}
+search.addEventListener("input", updateResults);
 
 const tour = document.querySelector("#pm");
 const workspace = tour.querySelector(".workspace");

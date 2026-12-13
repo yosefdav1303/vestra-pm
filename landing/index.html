@@ -6,8 +6,8 @@
   <title>Vestra for Windows | Notch and workspace</title>
   <meta name="description" content="Control music and capture tasks in the Notch. Plan your sprint and organize notes in the same Windows app. Vestra keeps your workspace on your device.">
   <link rel="icon" href="assets/icon.svg">
-  <link rel="stylesheet" href="assets/notch.css">
-  <script src="landing.js" defer></script>
+  <link rel="stylesheet" href="assets/notch.css?v=080">
+  <script src="landing.js?v=080" defer></script>
 </head>
 <body>
   <header>
@@ -36,84 +36,118 @@
       <img src="assets/twilight.webp" class="scene" fetchpriority="high" alt="" width="1792" height="1024">
       <h1 id="title">Vestra Notch</h1>
       <div class="stage">
-        <div class="island" data-mode="music">
-          <div class="state" id="music">
-            <img class="cover" src="assets/album.webp" alt="" width="66" height="66">
-            <div><strong>Sunset Lover</strong><span>Petit Biscuit</span></div>
-            <div class="wave" aria-hidden="true">
-              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-            </div>
-          </div>
-          <div class="state" id="focus" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8"/><path d="M10 2h4M12 14l3-4M18 7l1.5-1.5"/></svg>
-            <div><strong id="time-left">24:59</strong><span>Focus session</span></div>
-            <progress max="1500" value="1" aria-label="Session progress"></progress>
-          </div>
-          <div class="state" id="pets" hidden>
-            <button aria-label="Previous pet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
-            <strong class="clock"></strong>
-            <span class="sprite" role="img" aria-label="Orange cat"></span>
-            <button aria-label="Next pet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
-          </div>
-          <div class="state" id="weather" hidden>
-            <button aria-label="Previous weather"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
-            <span class="sprite" role="img" aria-label="Sunny"></span>
-            <div><strong>26°C</strong><span id="forecast">Sunny</span></div>
-            <button aria-label="Next weather"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
-          </div>
-          <div class="state" id="tasks" hidden>
-            <input type="checkbox" id="done">
-            <label for="done"><strong>Review sprint goals</strong><span>Today · 2:00 PM</span></label>
-          </div>
-          <button class="notch-toggle" aria-controls="player" aria-expanded="false" aria-label="Expand Notch">
+        <div class="island">
+          <button class="notch-toggle" aria-controls="notch-panel" aria-expanded="false" aria-label="Open Notch">
+            <span class="clock"></span>
+            <span class="sprite" aria-hidden="true"></span>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
           </button>
-          <div id="player" role="group" aria-label="Music preview" inert>
-            <div class="player-content">
-              <p class="track">Sunset Lover · Petit Biscuit</p>
-              <div class="playhead">
-                <span id="elapsed">1:08</span>
-                <progress value="68" max="237" aria-label="Track progress"></progress>
-                <span id="duration">3:57</span>
+          <div id="notch-panel" inert>
+            <div class="state" id="today">
+              <div class="day-info">
+                <div><strong class="clock"></strong><span id="date"></span></div>
+                <button class="weather" aria-label="Change sample weather">
+                  <strong><span class="sky sprite" aria-hidden="true"></span><span id="temperature">25°</span></strong>
+                  <span>Pancoran</span>
+                </button>
               </div>
-              <div class="transport">
-                <button class="previous" aria-label="Previous track">
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h2.5v14H4zM20 5v14L8 12z"/></svg>
-                </button>
-                <button class="play-track" aria-label="Play music preview">
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4 20 12 6 20Z"/></svg>
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>
-                </button>
-                <button class="next" aria-label="Next track">
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 5H20v14h-2.5zM4 5v14l12-7z"/></svg>
-                </button>
+              <div class="agenda">
+                <span class="sprite" role="img" aria-label="Corgi"></span>
+                <div>
+                  <strong id="agenda-title">All caught up for today</strong>
+                  <label id="tasks" hidden><input type="checkbox" id="done"><span>Review sprint goals</span></label>
+                  <div class="agenda-actions">
+                    <button class="primary" id="add-task">Add task</button>
+                    <button id="tomorrow">View tomorrow</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <form class="state" id="capture" hidden>
+              <select aria-label="Capture type">
+                <option>Task</option><option>Note</option><option>Reminder</option>
+              </select>
+              <input aria-label="Capture text" value="Review sprint goals" maxlength="60" required>
+              <span class="due">Today · 2:00 PM</span>
+              <button class="primary">Save</button>
+            </form>
+            <div class="state" id="focus" hidden>
+              <strong id="time-left">25:00</strong>
+              <div><span>Focus session</span><progress max="1500" value="0" aria-label="Session progress"></progress></div>
+              <button id="start-focus" class="primary">Start</button>
+              <button id="reset-focus">Reset</button>
+            </div>
+            <div class="state" id="media" hidden>
+              <img class="cover" src="assets/album.webp" alt="" width="76" height="76">
+              <div id="music">
+                <strong>Sunset Lover</strong><span>Petit Biscuit</span>
+                <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              </div>
+              <div class="player-content">
+                <div class="playhead">
+                  <span id="elapsed">1:08</span>
+                  <progress value="68" max="237" aria-label="Track progress"></progress>
+                  <span id="duration">3:57</span>
+                </div>
+                <div class="transport">
+                  <button class="previous" aria-label="Previous track">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h2.5v14H4zM20 5v14L8 12z"/></svg>
+                  </button>
+                  <button class="play-track" aria-label="Play music preview">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4 20 12 6 20Z"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>
+                  </button>
+                  <button class="next" aria-label="Next track">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 5H20v14h-2.5zM4 5v14l12-7z"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="state" id="calendar" hidden>
+              <button id="previous-day" aria-label="Previous day">‹</button>
+              <div><strong id="calendar-date"></strong><span id="events"></span></div>
+              <button id="next-day" aria-label="Next day">›</button>
+            </div>
+            <div class="state" id="ask" hidden>
+              <button aria-pressed="true">Ask</button>
+              <button aria-pressed="false">Translate</button>
+              <div aria-live="polite"><span>18% of 250</span><strong>45</strong></div>
+            </div>
+            <div class="state" id="tray" hidden>
+              <button aria-pressed="true">Pocket 1</button>
+              <button aria-pressed="false">Clipboard</button>
+              <div aria-live="polite"><span>2 files</span><strong>Brief.pdf · Checkout.png</strong></div>
+            </div>
+            <div class="state" id="search" hidden>
+              <input type="search" aria-label="Search sample workspace" placeholder="Search workspace" maxlength="60">
+              <div id="results" aria-live="polite"></div>
+            </div>
+            <div class="state" id="settings" hidden>
+              <label>Pet <select id="pet">
+                <option>Orange cat</option><option selected>Corgi</option><option>Rabbit</option><option>Panda</option>
+                <option>Owl</option><option>Penguin</option><option>Capybara</option><option>Whale</option>
+              </select></label>
+              <span class="sprite" aria-hidden="true"></span>
+              <button class="motion">Pause animations</button>
+            </div>
+            <div class="notch-rail">
+              <div role="group" aria-label="Notch previews">
+                <button aria-controls="today" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>Today</button>
+                <button aria-controls="capture" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>Capture</button>
+                <button aria-controls="focus" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4M12 14l3-4M18 7l1.5-1.5"/></svg>Focus</button>
+                <button aria-controls="media" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/></svg>Media</button>
+                <button aria-controls="calendar" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>Calendar</button>
+                <button aria-controls="ask" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3Z"/></svg>Ask</button>
+              </div>
+              <div class="tools">
+                <button aria-label="File tray" title="File tray" aria-controls="tray" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 13 7 4h10l4 9v6H3zM3 13h5l1 3h6l1-3h5"/></svg></button>
+                <button aria-label="Search" title="Search" aria-controls="search" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+                <button aria-label="Settings" title="Settings" aria-controls="settings" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></button>
+                <button aria-label="Close Notch" id="close-notch"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
               </div>
             </div>
           </div>
         </div>
-      </div>
-      <div class="controls">
-        <div class="modes" role="group" aria-label="Notch preview">
-          <button aria-pressed="true" aria-controls="music">
-            <img src="assets/album.webp" alt="" width="22" height="22">Music
-          </button>
-          <button aria-pressed="false" aria-controls="focus">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4M12 14l3-4M18 7l1.5-1.5"/></svg>Focus
-          </button>
-          <button aria-pressed="false" aria-controls="pets">
-            <span class="sprite" aria-hidden="true"></span>Pets
-          </button>
-          <button aria-pressed="false" aria-controls="weather">
-            <span class="sprite" aria-hidden="true"></span>Weather
-          </button>
-          <button aria-pressed="false" aria-controls="tasks">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Tasks
-          </button>
-        </div>
-        <button class="motion" aria-label="Pause animations" title="Pause animations">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="5" width="4" height="14" rx="1.4"/><rect x="14" y="5" width="4" height="14" rx="1.4"/></svg>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4 20 12 6 20Z"/></svg>
-        </button>
       </div>
       <div class="hero-actions">
         <a class="download" href="https://github.com/yosefdav1303/vestra-pm/releases/latest">
@@ -155,7 +189,7 @@
             </a>
             <div class="quick-add">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-              <span>Review sprint goals <mark>today at 2pm</mark></span>
+              <span class="task-name">Review sprint goals</span><mark>today at 2pm</mark>
             </div>
             <label class="arrival">
               <input type="checkbox" id="home-done">
