@@ -608,6 +608,9 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
         if before == Mode::Open && !s.island.shell.minimized {
             crate::corners::release_notch_focus(&s.island.key);
         }
+        if before == Mode::Open {
+            super::notch_tray::leave(s);
+        }
         if s.island.shell.open() {
             s.island.detail = None;
             s.island.city_edit = false;
@@ -618,6 +621,13 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
         trace(s, what);
     }
     fit(s, tx);
+}
+
+pub(super) fn open_drop(s: &mut App, tx: &mut Tx) {
+    s.island.shell.hover = None;
+    if !s.island.shell.open() {
+        apply(s, Event::Open, tx, "drop");
+    }
 }
 
 pub fn entered(s: &mut App, tx: &mut Tx) {
@@ -634,6 +644,9 @@ fn queue(s: &mut App, event: Event, tx: &mut Tx) {
 }
 
 pub fn left(s: &mut App, tx: &mut Tx) {
+    if s.island.tray.hovering {
+        return;
+    }
     // Resizing the window under a still pointer reports a leave: the screen says where it is.
     let panel = s.island.shell.window(Pill::Idle);
     let inside = pointer(s).is_some_and(|(x, y)| x.abs() <= panel.0 / 2.0 && y <= panel.1);
@@ -715,6 +728,8 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     if hidden != s.island.shell.minimized {
         s.island.shell.minimized = hidden;
         if hidden {
+            super::notch_tray::leave(s);
+            s.island.detail = None;
             let concealed = crate::corners::hide_notch(&s.island.key);
             if !concealed && cfg!(target_os = "linux") {
                 tx.resize_window_instant((0.0, 0.0));
@@ -829,7 +844,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         Mode::Open => shell.checked.elapsed() >= OPEN_CHECK,
         Mode::Pill | Mode::Tucked => cfg!(windows) && shell.checked.elapsed() >= DODGE_CHECK,
     };
-    let event = if !due {
+    let event = if !due || s.island.tray.hovering {
         Event::Tick
     } else {
         s.island.shell.checked = Instant::now();

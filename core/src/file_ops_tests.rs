@@ -80,3 +80,128 @@ fn rename_refuses_a_taken_name_and_delete_removes_the_file() {
     fs::remove_dir_all(outside).unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn tray_upgrade_retry_detach_and_delete_keep_managed_files() {
+    let (root, db) = workspace("tray-upgrade");
+    db.execute_batch(
+        "DROP TABLE task_files; DROP TABLE file_imports;
+        UPDATE schema_migrations SET version=18;
+        INSERT INTO tasks(id,title,created_at,updated_at) VALUES (21,'Test',1,1);",
+    )
+    .unwrap();
+    drop(db);
+    let mut db = open_database(&database_path(&root)).unwrap();
+    let dst = Destination::Task {
+        id: 21,
+        project: None,
+        title: "Test".into(),
+    };
+    let src = root.join("original.txt");
+    fs::write(&src, "one").unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            import_files(&root, &mut db, &[src.clone(), src.clone()], &dst).unwrap(),
+            1
+        );
+    }
+    drop(db);
+    let mut db = open_database(&database_path(&root)).unwrap();
+    let files = list_file_assets(&root, &db).unwrap();
+    assert_eq!(files.len(), 1);
+    let file = &files[0];
+    assert_eq!(task_file_links(&db).unwrap(), vec![(21, file.id)]);
+    detach_file(&db, 21, file.id).unwrap();
+    assert!(task_file_links(&db).unwrap().is_empty());
+    import_files(&root, &mut db, &[root.join(&file.relative_path)], &dst).unwrap();
+    db.execute("DELETE FROM tasks WHERE id=21", []).unwrap();
+    assert!(task_file_links(&db).unwrap().is_empty());
+    assert_eq!(fs::read(&src).unwrap(), b"one");
+    assert_eq!(fs::read(root.join(&file.relative_path)).unwrap(), b"one");
+    assert_eq!(list_file_assets(&root, &db).unwrap().len(), 1);
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn tray_copies_managed_files_between_projects_once() {
+    let (root, mut db) = workspace("tray-project");
+    db.execute_batch(
+        "INSERT INTO projects(id,name,created_at,updated_at) VALUES
+        (1,'First',1,1),(2,'Second',1,1);",
+    )
+    .unwrap();
+    let src = root.join("invoice.txt");
+    fs::write(&src, "one").unwrap();
+    import_files(&root, &mut db, &[src], &Destination::Files(Some(1))).unwrap();
+    for _ in 0..2 {
+        import_files(
+            &root,
+            &mut db,
+            &[root.join("Files/invoice.txt")],
+            &Destination::Files(Some(2)),
+        )
+        .unwrap();
+    }
+    let files = list_file_assets(&root, &db).unwrap();
+    assert_eq!(files.len(), 2);
+    for id in [1, 2] {
+        let asset = files.iter().find(|f| f.project_id == Some(id)).unwrap();
+        assert_eq!(fs::read(root.join(&asset.relative_path)).unwrap(), b"one");
+    }
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn tray_reserves_missing_paths_across_case_changes() {
+    let (root, mut db) = workspace("tray-case");
+    let dst = Destination::Files(None);
+    let src = root.join("Résumé.txt");
+    fs::write(&src, "old").unwrap();
+    import_files(&root, &mut db, &[src], &dst).unwrap();
+    let missing = root.join("Files/Résumé.txt");
+    fs::remove_file(&missing).unwrap();
+    let other = root.join("RÉSUMÉ.txt");
+    fs::write(&other, "new").unwrap();
+    import_files(&root, &mut db, &[other], &dst).unwrap();
+    assert!(!missing.exists());
+    assert_eq!(fs::read(root.join("Files/RÉSUMÉ (2).txt")).unwrap(), b"new");
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn tray_rollback_only_removes_copies_from_this_batch() {
+    let (root, mut db) = workspace("tray-rollback");
+    let dst = Destination::Files(None);
+    let src = root.join("a.txt");
+    let kept = root.join("Files/a.txt");
+    fs::write(&src, "new").unwrap();
+    fs::write(&kept, "old").unwrap();
+    assert!(import_files(&root, &mut db, &[src.clone(), root.join("missing")], &dst).is_err());
+    assert!(list_file_assets(&root, &db).unwrap().is_empty());
+    assert!(!root.join("Files/a (2).txt").exists());
+    assert_eq!(fs::read(&kept).unwrap(), b"old");
+    fs::create_dir_all(root.join("other")).unwrap();
+    let second = root.join("other/a.txt");
+    fs::write(&second, "newer").unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_second BEFORE INSERT ON file_assets
+         WHEN NEW.name='a (3).txt' BEGIN SELECT RAISE(ABORT, 'stop'); END;",
+    )
+    .unwrap();
+    assert!(import_files(&root, &mut db, &[src.clone(), second.clone()], &dst).is_err());
+    assert!(list_file_assets(&root, &db).unwrap().is_empty());
+    assert!(!root.join("Files/a (2).txt").exists());
+    assert!(!root.join("Files/a (3).txt").exists());
+    assert_eq!(fs::read(&kept).unwrap(), b"old");
+    db.execute_batch("DROP TRIGGER fail_second").unwrap();
+    assert_eq!(
+        import_files(&root, &mut db, &[src, second], &dst).unwrap(),
+        2
+    );
+    assert_eq!(fs::read(root.join("Files/a (3).txt")).unwrap(), b"newer");
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}

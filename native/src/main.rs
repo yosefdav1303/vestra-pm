@@ -1026,6 +1026,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= pages::tick_update(s, tx);
+    changed |= pages::notch_tray::tick(s, tx);
     // Settings lives in the main window; the Notch window must not take its answers.
     let moved = s.notch && s.store.location_changed();
     if moved || s.store.stale() {
