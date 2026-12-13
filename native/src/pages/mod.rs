@@ -52,6 +52,7 @@ mod canvas_tools;
 mod canvas_tools_tests;
 mod files;
 mod files_actions;
+pub(crate) mod pdf_tools;
 mod focus;
 mod home;
 mod home_widgets;

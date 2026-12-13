@@ -1,0 +1,243 @@
+use super::*;
+use lopdf::{Document, Object, Stream, dictionary};
+use std::{fs, io::Read};
+use tempfile::tempdir;
+
+fn sample(path: &Path, labels: &[&str]) {
+    let mut doc = Document::with_version("1.5");
+    let root = doc.new_object_id();
+    let font =
+        doc.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica"});
+    let mut kids = vec![];
+    for label in labels {
+        let text = format!("BT /F1 18 Tf 20 180 Td ({label}) Tj ET");
+        let stream = doc.add_object(Stream::new(dictionary! {}, text.into_bytes()));
+        let page = doc.add_object(dictionary! {"Type"=>"Page","Parent"=>root,"Contents"=>stream});
+        kids.push(Object::Reference(page));
+    }
+    doc.objects.insert(
+        root,
+        dictionary! {
+            "Type"=>"Pages","Count"=>kids.len() as i64,"Kids"=>kids,
+            "Resources"=>dictionary!{"Font"=>dictionary!{"F1"=>font}},
+            "MediaBox"=>vec![0.into(),0.into(),300.into(),400.into()],"Rotate"=>90
+        }
+        .into(),
+    );
+    let catalog = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>root});
+    doc.trailer.set("Root", catalog);
+    doc.save(path).unwrap();
+}
+
+fn plan(tool: Tool, paths: &[&Path]) -> Plan {
+    let mut plan = Plan::new(tool);
+    for path in paths {
+        plan.files.push(document::inspect(tool, path).unwrap());
+    }
+    plan
+}
+
+#[test]
+fn merge_preserves_content_and_inherited_resources() {
+    let dir = tempdir().unwrap();
+    let a = dir.path().join("one.pdf");
+    let b = dir.path().join("two.pdf");
+    let result = dir.path().join("output.pdf");
+    sample(&a, &["A", "B"]);
+    sample(&b, &["C"]);
+    let merge = plan(Tool::Merge, &[&b, &a]);
+    document::process(&merge, &result, |_| {}).unwrap();
+    let out = Document::load(result).unwrap();
+    assert_eq!(out.page_iter().count(), 3);
+    for (i, letter) in ["C", "A", "B"].iter().enumerate() {
+        assert_eq!(out.extract_text(&[i as u32 + 1]).unwrap().trim(), *letter);
+    }
+    for src in merge.files {
+        assert_eq!(
+            document::inspect(Tool::Merge, &src.path).unwrap().digest,
+            src.digest
+        );
+    }
+}
+
+#[test]
+fn extract_pages_leaves_out_hidden_destinations_and_rotates_in_order() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("original.pdf");
+    sample(&src, &["A", "omitted", "C"]);
+    let mut doc = Document::load(&src).unwrap();
+    let ids = doc.get_pages();
+    doc.get_dictionary_mut(ids[&1])
+        .unwrap()
+        .set("Dest", vec![Object::Reference(ids[&2]), "Fit".into()]);
+    doc.save(&src).unwrap();
+    for tool in [Tool::Organize, Tool::Split] {
+        let mut plan = plan(tool, &[&src]);
+        plan.pages = vec![
+            Page {
+                selected: false,
+                ..Page::new(2)
+            },
+            Page {
+                rotation: 90,
+                ..Page::new(3)
+            },
+            Page::new(1),
+        ];
+        let path = dir.path().join(format!("{tool:?}.pdf"));
+        document::process(&plan, &path, |_| {}).unwrap();
+        let result = Document::load(path).unwrap();
+        assert_eq!(result.extract_text(&[1]).unwrap().trim(), "C");
+        assert_eq!(result.extract_text(&[2]).unwrap().trim(), "A");
+        let first = result.page_iter().next().unwrap();
+        assert_eq!(
+            result
+                .get_dictionary(first)
+                .unwrap()
+                .get(b"Rotate")
+                .unwrap()
+                .as_i64()
+                .unwrap(),
+            180
+        );
+        assert_eq!(
+            result
+                .objects
+                .values()
+                .filter(|o| o.as_dict().is_ok_and(|dict| dict.has_type(b"Page")))
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn word_preserves_literal_text_and_page_breaks() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("sample.pdf");
+    sample(&src, &["**Title** & text", "Second"]);
+    let path = dir.path().join("copy.docx");
+    let plan = plan(Tool::Word, &[&src]);
+    document::process(&plan, &path, |_| {}).unwrap();
+    let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    let mut xml = String::new();
+    archive
+        .by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert!(xml.contains("**Title** &amp; text"));
+    assert!(xml.contains("Second"));
+    assert_eq!(xml.matches("w:type=\"page\"").count(), 1);
+}
+
+#[test]
+fn reject_changed_corrupt_and_interactive_documents() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("sample.pdf");
+    sample(&src, &["One"]);
+    let plan = plan(Tool::Compress, &[&src]);
+    let mut doc = Document::load(&src).unwrap();
+    doc.catalog_mut().unwrap().set("AcroForm", dictionary! {});
+    doc.save(&src).unwrap();
+    assert_eq!(
+        document::inspect(Tool::Merge, &src).err(),
+        Some(Error::Unsupported)
+    );
+    assert_eq!(
+        document::process(&plan, &dir.path().join("result.pdf"), |_| {}).err(),
+        Some(Error::Changed)
+    );
+    doc.trailer
+        .set("Encrypt", dictionary! {"Filter"=>"Standard"});
+    doc.save(&src).unwrap();
+    assert_eq!(
+        document::inspect(Tool::Merge, &src).err(),
+        Some(Error::Locked)
+    );
+    fs::write(&src, b"invalid").unwrap();
+    assert_eq!(
+        document::inspect(Tool::Word, &src).err(),
+        Some(Error::Invalid)
+    );
+}
+
+#[test]
+fn concurrent_save_never_replaces_destination() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("source");
+    let target = dir.path().join("result");
+    fs::write(&source, b"original").unwrap();
+    assert!(save_copy(&source, &source).is_err());
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| save_copy(&source, &target));
+        let second = save_copy(&source, &target);
+        assert_ne!(first.join().unwrap().is_ok(), second.is_ok());
+    });
+    assert_eq!(fs::read(&target).unwrap(), b"original");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn images_make_a4_pages_and_scans_require_ocr() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("photo.png");
+    image::RgbImage::new(40, 50).save(&src).unwrap();
+    let output = dir.path().join("photo.pdf");
+    document::process(&plan(Tool::Images, &[&src]), &output, |_| {}).unwrap();
+    let mut word = plan(Tool::Word, &[&output]);
+    assert_eq!(word.files[0].scanned, vec![1]);
+    assert!(!word.ready());
+    word.ocr = true;
+    assert!(word.ready());
+    #[cfg(windows)]
+    {
+        let image = render::preview(&output, 1, 840).unwrap();
+        assert_eq!(image.height(), 840);
+        assert!(image.width() < image.height());
+        // A machine without an installed recognition language can still render PDFs.
+        assert!(matches!(
+            render::recognize(&output, 1),
+            Ok(_) | Err(Error::Ocr)
+        ));
+    }
+}
+
+#[test]
+fn compression_skips_masks_and_preserves_lossless_images() {
+    let mut doc = Document::new();
+    let image = Stream::new(
+        dictionary! {
+            "Subtype"=>"Image", "BitsPerComponent"=>8, "Width"=>240,"Height"=>240,
+            "ColorSpace"=>"DeviceRGB"
+        },
+        vec![155; 240 * 240 * 3],
+    );
+    let id = doc.add_object(image.clone());
+    let mut masked = image.clone();
+    masked.dict.set("SMask", id);
+    let mask_id = doc.add_object(masked);
+    images::compress(&mut doc, Quality::Lossless);
+    assert_eq!(
+        doc.get_object(id).unwrap().as_stream().unwrap().content,
+        image.content
+    );
+    images::compress(&mut doc, Quality::Balanced);
+    assert!(
+        doc.get_object(id)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .content
+            .len()
+            < image.content.len()
+    );
+    assert_eq!(
+        doc.get_object(mask_id)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .content,
+        image.content
+    );
+}
