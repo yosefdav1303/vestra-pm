@@ -26,6 +26,8 @@ pub fn t(source: &str) -> &str {
     }
     match source {
         "Attached to" => "Terlampir di",
+        "Attachments" => "Lampiran",
+        "Could not copy text. Try again." => "Teks gagal disalin. Coba lagi.",
         "File missing" => "File hilang",
         "Attached to task" => "Terlampir di task",
         "Wait for the file import to finish." => "Tunggu sampai impor file selesai.",

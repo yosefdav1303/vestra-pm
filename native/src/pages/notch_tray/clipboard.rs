@@ -112,8 +112,16 @@ fn choose(s: &mut App, i: usize, capture: bool, tx: &mut Tx) {
     };
     let Some(value) = items.get(i) else { return };
     if !capture {
-        tx.copy(value.clone());
-        tray.say("Copied");
+        tx.copy_then(value.clone(), |s: &mut App, result, tx| {
+            if s.island.detail == Some(Detail::Tray) && s.island.tray.page == Page::Clipboard {
+                s.island.tray.say(if result.is_ok() {
+                    "Copied"
+                } else {
+                    "Could not copy text. Try again."
+                });
+                tx.request_poll();
+            }
+        });
         return;
     }
     if !draft_empty(

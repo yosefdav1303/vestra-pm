@@ -1,6 +1,7 @@
 /** Terjemahan Indonesia, dikunci teks Inggris. Nama menu sengaja tidak diterjemahkan. */
 export const ID: Record<string, string> = {
   "Attached to": "Terlampir di",
+  "Could not copy text. Try again.": "Teks gagal disalin. Coba lagi.",
   "File missing": "File hilang",
   "Attached to task": "Terlampir di task",
   "Wait for the file import to finish.": "Tunggu sampai impor file selesai.",
