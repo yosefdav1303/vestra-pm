@@ -51,21 +51,24 @@ island.addEventListener("focusin", stopTour);
 island.addEventListener("pointerdown", stopTour);
 
 setInterval(() => {
-  if (document.hidden || hero.classList.contains("paused")) return;
-  // Play through the modes once, returning to music unless a visitor takes control.
-  if (touring && ++tourSeconds % 7 === 0) {
-    const next = tourSeconds / 7;
-    showPreview(modes[next % modes.length]);
-    if (next === modes.length) stopTour();
+  if (document.hidden) return;
+  if (!hero.classList.contains("paused")) {
+    // Play through the modes once, returning to music unless a visitor takes control.
+    if (touring && ++tourSeconds % 7 === 0) {
+      const next = tourSeconds / 7;
+      showPreview(modes[next % modes.length]);
+      if (next === modes.length) stopTour();
+    }
+    if (island.dataset.mode === "focus") {
+      remaining = remaining > 0 ? remaining - 1 : 1500;
+      const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
+      const seconds = String(remaining % 60).padStart(2, "0");
+      timer.textContent = `${minutes}:${seconds}`;
+      progress.value = progress.max - remaining;
+    }
   }
   if (island.dataset.mode === "pets")
     clock.textContent = new Date().toTimeString().slice(0, 5);
-  if (island.dataset.mode !== "focus") return;
-  remaining = remaining > 0 ? remaining - 1 : 1500;
-  const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
-  const seconds = String(remaining % 60).padStart(2, "0");
-  timer.textContent = `${minutes}:${seconds}`;
-  progress.value = progress.max - remaining;
 }, 1000);
 
 function setupSprites(id, names, onChange) {
