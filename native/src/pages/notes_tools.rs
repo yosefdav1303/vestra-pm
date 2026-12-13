@@ -606,10 +606,14 @@ pub fn subpage(s: &mut App, parent: i64) {
 
 pub fn to_task(s: &mut App, id: i64) {
     flush_note(s);
+    if s.note_dirty.is_some() {
+        return;
+    }
     if s.store
         .write(|connection| vestra_core::convert_note_to_task(connection, id))
         .is_some()
     {
+        s.nv.extract = None;
         s.page = Page::Tasks;
     }
 }

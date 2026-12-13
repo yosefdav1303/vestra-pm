@@ -22,7 +22,7 @@ fn median(mut values: Vec<f64>) -> Option<f64> {
 fn pts(tasks: &[&Task]) -> f64 {
     tasks
         .iter()
-        .map(|task| task.estimate.parse::<f64>().unwrap_or(0.0))
+        .map(|task| super::estimate::points(&task.estimate).unwrap_or(0.0))
         .sum()
 }
 
@@ -107,7 +107,7 @@ pub fn compute(s: &App, sprint: &Sprint) -> Intel {
         };
         let entry = workload.entry(key).or_insert((0, 0.0));
         entry.0 += 1;
-        entry.1 += task.estimate.parse::<f64>().unwrap_or(0.0);
+        entry.1 += super::estimate::points(&task.estimate).unwrap_or(0.0);
     }
     let busiest = workload
         .into_iter()

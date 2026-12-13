@@ -32,6 +32,7 @@ pub struct SettingsView {
     pub autostart: bool,
     /// The updates setting asked for a check when the app started, and it was made.
     pub auto_checked: bool,
+    pub last_check:Option<i64>,
     pub safety: super::settings_backup::Safety,
     pub ai: super::settings_ai::Form,
     pub pack: super::skills::Pack,
@@ -57,9 +58,10 @@ const NAV: [(&str, &[(&str, &Icon)]); 3] = [
     ("Other", &[("Updates", &ui::REFRESH), ("About", &ui::INFO)]),
 ];
 
-/// (id, name, dark neutral, dark primary), as `src/renderer/lib/theme.ts` lists them.
-const PALETTES: [(&str, &str, &str, &str); 11] = [
+/// Desktop palette id, name, dark surface and accent.
+const PALETTES: [(&str, &str, &str, &str); 12] = [
     ("vestra", "Vestra", "#0a0a0a", "#e8e8e8"),
+    ("pink", "Pink", "#201920", ui::PINK_DARK),
     ("troupe", "Troupe", "#08090a", "#3b9eff"),
     ("cursor", "Cursor", "#181818", "#88c0d0"),
     ("catppuccin", "Catppuccin", "#1e1e2e", "#b4befe"),
@@ -159,7 +161,7 @@ pub(super) fn head(title: &str, about: &str, k: &Kit) -> El {
 
 pub(super) fn chip(words: &str, picked: bool, k: &Kit) -> El {
     let mut item = el()
-        .h(19.0)
+        .h(26.0)
         .px(7.0)
         .center()
         .radius(5.0)
@@ -172,13 +174,13 @@ pub(super) fn chip(words: &str, picked: bool, k: &Kit) -> El {
             text(words.to_owned())
                 .font(face(10.5, 650.0))
                 .color(if picked {
-                    k.c.text_base
+                    ui::active_ink(k)
                 } else {
                     k.c.text_muted
                 }),
         );
     if picked {
-        item = item.border(1.0, k.c.text_base.alpha(0.34));
+        item = item.border(1.0, ui::active_ink(k));
     }
     item
 }
@@ -264,15 +266,20 @@ fn save_city(s: &mut App, _: &mut Tx) {
 fn appearance(s: &App, k: &Kit) -> El {
     let palette = saved(s, PALETTE, "vestra");
     let mut grid = col().w_full().gap(8.0).pt(10.0).pb(4.0);
-    for group in PALETTES.chunks(5) {
+    for group in PALETTES.chunks(4) {
         let mut cells = row().w_full().gap(8.0);
         for (id, name, neutral, primary) in group {
             let id = *id;
+            let (neutral, primary) = if id == "pink" && ui::theme().light {
+                ("#fff7fa", ui::PINK_LIGHT)
+            } else {
+                (*neutral, *primary)
+            };
             cells = cells.child(
                 row()
                     .grow(1.0)
                     .w(0.0)
-                    .min_h(40.0)
+                    .min_h(46.0)
                     .px(10.0)
                     .py(8.0)
                     .gap(8.0)
@@ -281,7 +288,7 @@ fn appearance(s: &App, k: &Kit) -> El {
                     .border(
                         1.0,
                         if palette == id {
-                            k.c.text_base
+                            ui::active_ink(k)
                         } else {
                             k.c.border_muted
                         },
@@ -307,12 +314,10 @@ fn appearance(s: &App, k: &Kit) -> El {
                             .grow(1.0)
                             .w(0.0),
                     )
+                    .children((palette == id).then(|| icon(&ui::CHECK, 14.0).color(ui::active_ink(k))))
                     .key(format!("set-palette-{id}"))
                     .on_press(move |s: &mut App| save(s, PALETTE, id)),
             );
-        }
-        for _ in group.len()..5 {
-            cells = cells.child(el().grow(1.0).w(0.0));
         }
         grid = grid.child(cells);
     }
@@ -337,7 +342,7 @@ fn appearance(s: &App, k: &Kit) -> El {
         ))
         .child(line(
             t("Language"),
-            t("Menu names stay in English. The app reloads to apply."),
+            t("Menu names stay in English."),
             Some(choice(
                 s,
                 "native.language",
@@ -862,7 +867,7 @@ pub fn settings(s: &App, k: &Kit) -> El {
             let here = index;
             let picked = s.set.section == here;
             let ink = if picked {
-                k.c.text_base
+                ui::active_ink(k)
             } else {
                 k.c.text_muted
             };

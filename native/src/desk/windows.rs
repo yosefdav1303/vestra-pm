@@ -38,11 +38,7 @@ pub fn now_playing() -> Option<Media> {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default();
-            // A Windows FILETIME counts 100 ns ticks since 1601; Unix time starts in 1970.
-            let ticks = 116_444_736_000_000_000
-                + now.as_secs() as i64 * 10_000_000
-                + i64::from(now.subsec_nanos() / 100);
-            seconds(ticks - stamp.UniversalTime)
+            super::timeline_age(stamp.UniversalTime, now)
         });
         let playing = status == Status::Playing;
         let end = line.EndTime().map_or(0.0, |span| seconds(span.Duration));

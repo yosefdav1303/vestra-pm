@@ -19,14 +19,12 @@ fn greeting() -> &'static str {
     }
 }
 
-/// The short form the overview uses: `1 h`, `yesterday`, `3 d`.
 fn short_ago(at: i64) -> String {
     let minutes = (Local::now().timestamp() - at).max(0) / 60;
-    match minutes {
-        0..=59 => format!("{} m", minutes.max(1)),
-        60..=1439 => format!("{} h", minutes / 60),
-        1440..=2879 => t("yesterday").to_owned(),
-        _ => format!("{} d", minutes / 1440),
+    if (1440..2880).contains(&minutes) {
+        t("yesterday").to_owned()
+    } else {
+        super::parts::ago(at)
     }
 }
 
@@ -37,6 +35,9 @@ fn title(words: &str, k: &Kit) -> El {
 }
 
 fn panel(k: &Kit) -> El {
+    if ui::theme().pink {
+        return col().w_full().padding(8.0);
+    }
     ui::card(k).w_full().radius(16.0).px(16.0).py(14.0)
 }
 
@@ -190,40 +191,42 @@ fn task_line(task: &Task, dated: bool, focusing: bool, timing: &str, k: &Kit) ->
                 .group_opacity(0.0, 1.0)
                 .key(format!("home-focus-{id}"))
                 .child(icon(&ui::TIMER, 13.0).color(k.c.text_muted))
-                .on_press(move |s: &mut App| {
-                    if s.timer.running.is_none() {
-                        s.timer.task = Some(id);
-                        s.timer.start();
-                        s.page = Page::Focus;
-                    }
-                }),
+                .press_on_return()
+                .on_press(move |s: &mut App| super::planning::focus(s, id)),
         );
     }
     if dated {
         let due = task
             .due_date
             .and_then(day_of)
-            .map_or(String::new(), |day| day.format("%-d %b").to_string());
+            .map_or(String::new(), |day| super::date_picker::short_day(day));
         line = line.child(text(due).font(face(12.5, 400.0)).color(k.c.text_muted));
     } else {
-        line = line.child(square_chip(
-            ui::priority_label(&task.priority).to_owned(),
-            k,
-        ));
+        if let Some(at) = task.due_date {
+            let due = super::calendar::clock(at);
+            let late = day_of(at).is_some_and(|day| day < ui::today());
+            line = line.child(text(due).font(face(12.5, 500.)).color(if late && !done {
+                k.c.danger.fg
+            } else {
+                k.c.text_muted
+            }));
+            if late && !done {
+                line = line.child(
+                    btn(None, t("Reschedule"), Look::Outline, true, k)
+                        .key(format!("home-move-{id}"))
+                        .on_press(move |s: &mut App| {
+                            super::planning::reschedule(s, id, ui::today())
+                        }),
+                );
+            }
+        }
     }
     line
 }
 
-fn start_focus(s: &mut App, tx: &mut Tx) {
-    s.page = Page::Focus;
-    if s.timer.running.is_none() {
-        s.timer.start();
-        tx.request_poll();
-    }
-}
-
 pub fn home(s: &App, k: &Kit, body: El) -> El {
     let c = &k.c;
+    let pink = ui::theme().pink;
     let now = ui::today();
     let name = s.store.setting("native.name").unwrap_or_default();
     let hello = if name.trim().is_empty() {
@@ -238,7 +241,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         .child(
             col()
                 .gap(2.0)
-                .child(ui::eyebrow(&now.format("%A, %-d %B").to_string(), k))
+                .child(ui::eyebrow(&super::calendar::long_label(now), k))
                 .child(
                     text(hello)
                         .font(ui::display(26.0, 800.0).lh(31.0))
@@ -246,17 +249,6 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 ),
         )
         .child(spacer())
-        .child(
-            btn(
-                Some(&ui::TIMER),
-                t("Start 25m focus"),
-                Look::Outline,
-                false,
-                k,
-            )
-            .key("home-focus")
-            .on_press_tx(start_focus),
-        )
         .child(
             btn(
                 Some(&ui::SLIDERS),
@@ -304,12 +296,16 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         .h(48.0)
         .px(14.0)
         .gap(8.0)
-        .center_y()
-        .radius(15.0)
-        .linear_gradient(
+        .center_y();
+    let bar = if pink {
+        bar.radius(8.0).fill(c.layer_01)
+    } else {
+        bar.radius(15.0).linear_gradient(
             std::f32::consts::PI,
             [(0.0, ui::rgb("#1c1f26")), (1.0, ui::rgb("#111112"))],
         )
+    };
+    let bar = bar
         .border(1.0, c.border_muted)
         .child(
             el().size(20.0, 20.0)
@@ -367,7 +363,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         found.sort_by_key(|task| task.due_date);
         found
     };
-    let overdue = dated(&|day| day < now);
+    let mut overdue = dated(&|day| day < now);
     // Tasks finished today stay on the list, struck through, as Today shows them: a row
     // that vanishes the moment it is checked feels like the click deleted it.
     let mut due = dated(&|day| day == now);
@@ -383,14 +379,42 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
     due.extend(finished);
     let later = dated(&|day| day > now);
     let undated = open.iter().filter(|task| task.due_date.is_none()).count();
-    let planned = overdue.len() + due.len();
-    let mut today = panel(k).grow(1.0).gap(4.0).child(
+    let planned = overdue.len() + due.iter().filter(|task| is_open(task)).count();
+    let active = s.timer.running.is_some() || s.timer.paused.is_some();
+    let next = s
+        .timer
+        .task
+        .filter(|_| active)
+        .and_then(|id| s.store.task(id))
+        .or_else(|| {
+            open.iter()
+                .copied()
+                .filter(|task| {
+                    task.status != "blocked"
+                        && (task.status == "in_progress"
+                            || task.due_date.and_then(day_of).is_some_and(|d| d <= now))
+                })
+                .min_by_key(|task| {
+                    (
+                        task.status != "in_progress",
+                        task.due_date.unwrap_or(i64::MAX),
+                    )
+                })
+        });
+    let mut today = col().w_full().gap(8.).child(
         row()
             .w_full()
             .gap(8.0)
             .pb(6.0)
             .center_y()
-            .child(title(t("Today"), k))
+            .child(title(
+                if next.is_some() {
+                    t("Continue working")
+                } else {
+                    t("Today")
+                },
+                k,
+            ))
             .child(
                 el().h(19.0)
                     .px(7.0)
@@ -414,6 +438,101 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     .on_press(|s: &mut App| s.page = Page::Today),
             ),
     );
+    if let Some(task) = next {
+        let id = task.id;
+        let due_str = task
+            .due_date
+            .map(|at| {
+                format!(
+                    "{} · {} {}",
+                    t("Due"),
+                    super::date_picker::display(day_of(at).unwrap_or(now)),
+                    super::calendar::clock(at)
+                )
+            })
+            .unwrap_or_default();
+        let caption = if active {
+            t("Open Focus").to_owned()
+        } else {
+            format!("{} {} {}", t("Start focus"), s.timer.minutes, t("min"))
+        };
+        let mut hero = ui::card(k)
+            .w_full()
+            .radius(if pink { 8.0 } else { 16.0 })
+            .padding(if pink { 19.0 } else { 22.0 })
+            .gap(14.)
+            .child(
+                row()
+                    .w_full()
+                    .child(ui::muted(
+                        s.store.project_name(task.project_id).unwrap_or(""),
+                        k,
+                    ))
+                    .child(spacer())
+                    .child(ui::muted(ui::status_label(&task.status), k)),
+            )
+            .child(
+                text(task.title.clone())
+                    .font(ui::display(23., 750.))
+                    .color(c.text_base)
+                    .w_full()
+                    .truncate()
+                    .role("button")
+                    .label(task.title.clone())
+                    .focusable(true)
+                    .press_on_return()
+                    .key("home-current")
+                    .on_press(move |s: &mut App| s.edit_task(id)),
+            );
+        if let Some(line) = task.description.lines().next() {
+            hero = hero.child(
+                text(line.to_owned())
+                    .font(face(14., 450.))
+                    .color(c.text_muted)
+                    .truncate(),
+            );
+        }
+        today = today.child(
+            hero.child(
+                row()
+                    .w_full()
+                    .pt(14.)
+                    .gap(8.)
+                    .center_y()
+                    .child(ui::muted(due_str, k).grow(1.).min_w(0.).truncate())
+                    .child(
+                        btn(Some(&ui::TIMER), &caption, Look::Primary, false, k)
+                            .key("home-focus")
+                            .on_press(move |s: &mut App| super::planning::focus(s, id)),
+                    ),
+            ),
+        );
+        overdue.retain(|v| v.id != id);
+        due.retain(|v| v.id != id);
+    } else {
+        today = today.child(
+            btn(
+                Some(&ui::TIMER),
+                if active {
+                    t("Open Focus")
+                } else {
+                    t("Start focus")
+                },
+                Look::Outline,
+                false,
+                k,
+            )
+            .key("home-focus")
+            .on_press(move |s: &mut App| {
+                if !active {
+                    s.timer.task = None;
+                    s.timer.on_break = false;
+                    s.timer.start();
+                }
+                s.page = Page::Focus;
+            }),
+        );
+    }
     let focusing = s.timer.running.is_some();
     let focus_task = s.timer.task;
     let timing = super::focus::clock(s.timer.shown);
@@ -423,10 +542,15 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
             c.danger.fg,
             4.0,
         ));
-        today = overdue
-            .iter()
-            .take(3)
-            .fold(today, |list, task| list.child(task_line(task, false, focusing && focus_task == Some(task.id), &timing, k)));
+        today = overdue.iter().take(3).fold(today, |list, task| {
+            list.child(task_line(
+                task,
+                false,
+                focusing && focus_task == Some(task.id),
+                &timing,
+                k,
+            ))
+        });
     }
     if !due.is_empty() {
         today = today.child(group(
@@ -434,10 +558,15 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
             ui::rgb("#fbbf24"),
             10.0,
         ));
-        today = due
-            .iter()
-            .take(4)
-            .fold(today, |list, task| list.child(task_line(task, false, focusing && focus_task == Some(task.id), &timing, k)));
+        today = due.iter().take(4).fold(today, |list, task| {
+            list.child(task_line(
+                task,
+                false,
+                focusing && focus_task == Some(task.id),
+                &timing,
+                k,
+            ))
+        });
     }
     if !later.is_empty() {
         today = today.child(group(
@@ -445,12 +574,17 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
             c.text_faint,
             10.0,
         ));
-        today = later
-            .iter()
-            .take(3)
-            .fold(today, |list, task| list.child(task_line(task, true, focusing && focus_task == Some(task.id), &timing, k)));
+        today = later.iter().take(3).fold(today, |list, task| {
+            list.child(task_line(
+                task,
+                true,
+                focusing && focus_task == Some(task.id),
+                &timing,
+                k,
+            ))
+        });
     }
-    if planned == 0 && later.is_empty() {
+    if next.is_none() && planned == 0 && later.is_empty() {
         today = today.child(el().w_full().py(8.0).child(words(
             t("No tasks with a due date yet. Set dates from Tasks or Calendar."),
             k,
@@ -513,19 +647,22 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 ("Done", done, "#4ade80"),
             ]
             .iter()
-            .fold(row().w_full().gap(14.0).pt(12.0).flex_wrap(), |line, (name, total, tone)| {
-                line.child(
-                    row()
-                        .gap(6.0)
-                        .center_y()
-                        .child(el().size(7.0, 7.0).radius(4.0).fill(ui::rgb(tone)))
-                        .child(
-                            text(format!("{name} {total}"))
-                                .font(face(11.5, 400.0))
-                                .color(c.text_muted),
-                        ),
-                )
-            });
+            .fold(
+                row().w_full().gap(14.0).pt(12.0).flex_wrap(),
+                |line, (name, total, tone)| {
+                    line.child(
+                        row()
+                            .gap(6.0)
+                            .center_y()
+                            .child(el().size(7.0, 7.0).radius(4.0).fill(ui::rgb(tone)))
+                            .child(
+                                text(format!("{name} {total}"))
+                                    .font(face(11.5, 400.0))
+                                    .color(c.text_muted),
+                            ),
+                    )
+                },
+            );
             let active = sprint.status == "active";
             panel(k)
                 .child(
@@ -665,7 +802,11 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .role("button")
                 .label(name.clone())
                 .focusable(true)
-                .child(page_icon(&ui::NOTES, k))
+                .child(if pink {
+                    icon(&ui::NOTES, 15.0).color(c.text_faint)
+                } else {
+                    page_icon(&ui::NOTES, k)
+                })
                 .child(
                     text(name)
                         .font(face(12.5, 600.0))
@@ -708,7 +849,9 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
     }
     let pips = (0..4).fold(row().w_full().gap(5.0).pt(10.0), |line, index| {
         line.child(el().grow(1.0).h(6.0).radius(3.0).fill(if index < sessions {
-            ui::rgb("#4ade80")
+            if pink { c.bg_contrast } else { ui::rgb("#4ade80") }
+        } else if pink {
+            c.border_muted
         } else {
             c.layer_02
         }))
@@ -721,7 +864,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .child(title("Focus", k))
                 .child(spacer())
                 .child(
-                    text(format!("target 4 {}", t("sessions")))
+                    text(t("Target 4 sessions"))
                         .font(face(12.5, 400.0))
                         .color(c.text_muted),
                 ),
@@ -737,14 +880,14 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     } else {
                         format!("{}m", logged / 60)
                     })
-                    .font(ui::display(34.0, 800.0).lh(40.0))
+                    .font(ui::display(28.0, 700.0).lh(40.0))
                     .color(c.text_base),
                 )
                 .child(
                     text(format!(
-                        "{sessions} {}\nstreak {streak} {}",
+                        "{sessions} {}\n{streak} {}",
                         t("sessions done"),
-                        if streak == 1 { t("day") } else { t("days") }
+                        if streak == 1 { t("day in a row") } else { t("days in a row") }
                     ))
                     .font(face(12.0, 400.0).lh(17.0))
                     .color(c.text_muted),
@@ -764,60 +907,49 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     .on_press(|s: &mut App| s.page = Page::Calendar),
             ),
     );
-    let coming: Vec<&Task> = due.iter().chain(later.iter()).take(4).copied().collect();
-    let saved = super::notch::reminders(s);
-    if coming.is_empty() && saved.is_empty() {
+    let mut events = super::notch::reminders(s)
+        .into_iter()
+        .filter(|r| r.2.and_then(day_of).is_none_or(|d| d >= now))
+        .map(|(_, words, time)| (time, words, ui::rgb("#edbe5a")))
+        .collect::<Vec<_>>();
+    events.extend(
+        open.iter()
+            .filter(|task| task.due_date.and_then(day_of).is_some_and(|d| d >= now))
+            .map(|task| (task.due_date, task.title.clone(), c.text_base)),
+    );
+    events.extend(
+        s.store
+            .planned
+            .iter()
+            .filter(|b| day_of(b.start) == Some(now))
+            .map(|b| (Some(b.start), format!("Focus · {}", b.title), c.success.fg)),
+    );
+    events.sort_by_key(|event| event.0.unwrap_or(i64::MAX));
+    if events.is_empty() {
         agenda = agenda.child(words(t("Nothing coming up."), k));
     }
-    for (_, name, _) in saved.iter().take(2) {
+    for (at, name, tone) in events.into_iter().take(5) {
+        let when = at
+            .map(|time| match day_of(time) {
+                Some(day) if day != now => super::date_picker::short_day(day),
+                _ => super::calendar::clock(time),
+            })
+            .unwrap_or_default();
         agenda = agenda.child(
             row()
                 .w_full()
-                .h(28.0)
-                .gap(8.0)
+                .min_h(34.)
                 .center_y()
+                .gap(10.)
+                .child(ui::muted(when, k).w(52.))
+                .child(el().size(6., 6.).radius(3.).fill(tone))
                 .child(
-                    text(t("Reminder"))
-                        .font(face(12.5, 400.0))
-                        .color(c.text_faint)
-                        .w(52.0),
-                )
-                .child(el().size(7.0, 7.0).radius(4.0).fill(ui::rgb("#f5857d")))
-                .child(
-                    text(name.clone())
-                        .font(face(12.5, 400.0))
+                    text(name)
+                        .font(face(13., 550.))
                         .color(c.text_base)
-                        .truncate()
-                        .grow(1.0)
-                        .w(0.0),
-                ),
-        );
-    }
-    for task in coming {
-        let when = task
-            .due_date
-            .and_then(day_of)
-            .map_or(String::new(), |day| day.format("%-d %b").to_string());
-        agenda = agenda.child(
-            row()
-                .w_full()
-                .h(28.0)
-                .gap(8.0)
-                .center_y()
-                .child(
-                    text(when)
-                        .font(face(12.5, 400.0))
-                        .color(c.text_faint)
-                        .w(52.0),
-                )
-                .child(el().size(7.0, 7.0).radius(4.0).fill(ui::rgb("#60a5fa")))
-                .child(
-                    text(task.title.clone())
-                        .font(face(12.5, 400.0))
-                        .color(c.text_base)
-                        .truncate()
-                        .grow(1.0)
-                        .w(0.0),
+                        .grow(1.)
+                        .w(0.)
+                        .truncate(),
                 ),
         );
     }
@@ -912,35 +1044,34 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 ),
         );
 
-    let column = |basis: f32| col().grow(basis).w(0.0).min_w(0.0).gap(14.0);
     let off = widgets::hidden(s);
     let show = |id: &str| !off.iter().any(|item| item == id);
-    let mut grid = row().w_full().grow(1.0).min_h(0.0).gap(14.0);
+    let mut grid = row().w_full().grow(1.).min_h(0.).gap(28.);
     if show("today") {
-        grid = grid.child(column(1.25).child(today));
+        grid = grid.child(col().grow(1.8).w(0.).gap(16.).child(today));
     }
-    if show("sprint") || show("recent") {
-        let mut middle = column(1.0);
-        if show("sprint") {
-            middle = middle.child(sprint);
+    let mut side = col().grow(1.).w(0.).gap(14.0);
+    let mut has_widgets = false;
+    for (id, widget) in [
+        ("agenda", agenda),
+        ("recent", recent),
+        ("focus", focus),
+        ("sprint", sprint),
+        ("assistant", assistant),
+    ] {
+        if show(id) {
+            if pink && has_widgets {
+                side = side.child(el().h(1.0).w_full().fill(c.border_muted));
+            }
+            side = side.child(widget);
+            has_widgets = true;
         }
-        if show("recent") {
-            middle = middle.child(recent);
-        }
-        grid = grid.child(middle);
     }
-    if show("focus") || show("agenda") || show("assistant") {
-        let mut right = column(1.0);
-        if show("focus") {
-            right = right.child(focus);
+    if has_widgets {
+        if pink && show("today") {
+            grid = grid.child(el().w(1.0).h_full().fill(c.border_muted));
         }
-        if show("agenda") {
-            right = right.child(agenda);
-        }
-        if show("assistant") {
-            right = right.child(assistant);
-        }
-        grid = grid.child(right);
+        grid = grid.child(side);
     }
     body.child(head)
         .child(bar)

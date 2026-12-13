@@ -63,6 +63,7 @@ pub struct Island {
     pub city_edit: bool,
     /// The song, weather and device as last read.
     pub desk: crate::desk::Desk,
+    pub lyric_cues: usize,
     pub day: Option<NaiveDate>,
     /// What Capture saved last, newest first: its kind and first line.
     pub captured: Vec<(usize, String)>,
@@ -108,6 +109,7 @@ impl Default for Island {
             city: rune::TextEdit::default(),
             city_edit: false,
             desk: crate::desk::Desk::default(),
+            lyric_cues: 0,
             day: None,
             captured: Vec::new(),
             ask_input: rune::TextEdit::default(),
@@ -324,8 +326,47 @@ fn save_capture(s: &mut App) {
     }
 }
 
+fn claim_alert(db: &rusqlite::Connection, id: i64, now: i64) -> Result<bool, String> {
+    db.execute(
+        "UPDATE work_blocks SET remind=0 WHERE id=?1 AND remind=1
+         AND starts_at BETWEEN ?2 AND ?2+300
+         AND task_id IN (SELECT id FROM tasks WHERE deleted_at IS NULL AND status NOT IN ('done','cancelled'))",
+        [id, now],
+    ).map(|changed| changed == 1).map_err(|e| e.to_string())
+}
+
+pub fn tick_alerts(s: &mut App, tx: &mut Tx) -> bool {
+    let now = Local::now().timestamp();
+    let Some(block) = s.store.planned.iter().find(|b| b.remind && b.start >= now) else {
+        return false;
+    };
+    let wait = block.start - 300 - now;
+    if wait > 0 {
+        tx.wake_after(std::time::Duration::from_secs(wait as u64));
+        return false;
+    }
+    // Main and all Notch windows can wake for the same session.
+    let (id, message) = (block.id, format!("{} · {}", calendar::clock(block.start), block.title));
+    if s.store.write(|db| claim_alert(db, id, now)) == Some(true) {
+        crate::tray::notify("Vestra Focus", &message);
+    }
+    true
+}
+
 /// A saved reminder, kept as JSON in the `notch.reminders` setting.
 pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
+    let mut items = saved_reminders(s);
+    items.extend(
+        s.store
+            .planned
+            .iter()
+            .filter(|b| b.remind && b.start >= Local::now().timestamp())
+            .map(|b| (-b.id, format!("Focus · {}", b.title), Some(b.start - 300))),
+    );
+    items
+}
+
+fn saved_reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
     let saved = s.store.setting(REMINDERS).unwrap_or_default();
     let Ok(serde_json::Value::Array(items)) = serde_json::from_str(&saved) else {
         return Vec::new();
@@ -388,14 +429,21 @@ fn add_reminder(s: &mut App) {
 }
 
 pub fn add_reminder_at(s: &mut App, words: String, at: Option<i64>) -> bool {
-    let mut items = reminders(s);
+    let mut items = saved_reminders(s);
     let id = items.iter().map(|item| item.0).max().unwrap_or(0) + 1;
     items.push((id, words, at));
     save_reminders(s, &items)
 }
 
 pub fn remove_reminder(s: &mut App, id: i64) {
-    let mut items = reminders(s);
+    if id < 0 {
+        s.store.write(|db| {
+            db.execute("UPDATE work_blocks SET remind=0 WHERE id=?1", [-id])
+                .map_err(|e| e.to_string())
+        });
+        return;
+    }
+    let mut items = saved_reminders(s);
     items.retain(|item| item.0 != id);
     save_reminders(s, &items);
 }
@@ -1112,7 +1160,8 @@ fn search(s: &App, k: &Kit) -> El {
                 &ui::SEARCH,
                 TextInput::new(&s.query)
                     .placeholder(t("Search workspace…"))
-                    .on_edit(|s: &mut App| &mut s.query),
+                    .on_edit(|s: &mut App| &mut s.query)
+                    .on_change(|s: &mut App, _| s.store.search_notch(&s.query.text)),
                 k,
                 38.0,
             )
@@ -1160,31 +1209,15 @@ fn search_hits(s: &App) -> Vec<El> {
                 crate::NotchJump::Task(task.id),
             )
         });
-    let notes = s
-        .store
-        .notes
-        .iter()
-        .filter(|note| matches!(filter, 0 | 2) && (has(&note.title) || has(&note.body)))
-        .map(|note| {
-            (
-                &ui::NOTES,
-                note.title.clone(),
-                note.folder.clone(),
-                crate::NotchJump::Note(note.id),
-            )
+    let notes = s.store.hits.notes.iter()
+        .filter(|_| matches!(filter, 0 | 2))
+        .map(|(id, title, folder)| {
+            (&ui::NOTES, title.clone(), folder.clone(), crate::NotchJump::Note(*id))
         });
-    let files = s
-        .store
-        .files
-        .iter()
-        .filter(|file| matches!(filter, 0 | 3) && has(&file.name))
-        .map(|file| {
-            (
-                &ui::FILES,
-                file.name.clone(),
-                t("File").to_owned(),
-                crate::NotchJump::File(file.id),
-            )
+    let files = s.store.hits.files.iter()
+        .filter(|_| matches!(filter, 0 | 3))
+        .map(|(id, name)| {
+            (&ui::FILES, name.clone(), t("File").to_owned(), crate::NotchJump::File(*id))
         });
     let hits: Vec<_> = tasks.chain(notes).chain(files).take(50).collect();
     if hits.is_empty() {
@@ -1697,6 +1730,16 @@ mod tests {
             due_date: due,
             ..Task::default()
         }
+    }
+
+    #[test]
+    fn only_one_window_claims_a_session_alert() {
+        let db = vestra_core::open_database(std::path::Path::new(":memory:")).unwrap();
+        db.execute_batch("INSERT INTO tasks(id,title,created_at,updated_at) VALUES (1,'Test',1,1);
+            INSERT INTO work_blocks(id,task_id,starts_at,ends_at,remind) VALUES(1,1,1000,2000,1);").unwrap();
+        assert!(!claim_alert(&db, 1, 699).unwrap());
+        assert!(claim_alert(&db, 1, 700).unwrap());
+        assert!(!claim_alert(&db, 1, 701).unwrap());
     }
 
     #[test]

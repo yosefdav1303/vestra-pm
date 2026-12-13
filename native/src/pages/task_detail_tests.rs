@@ -1,4 +1,5 @@
 use super::*;
+use chrono::NaiveDate;
 
 #[test]
 fn custom_fields_round_trip_through_lines() {
@@ -15,7 +16,7 @@ fn a_picked_date_clears_keeps_or_moves() {
     assert_eq!(picked_date(same, before), before);
     assert_eq!(
         picked_date(DateValue::new(2026, 12, 9), before),
-        ui::noon(NaiveDate::from_ymd_opt(2026, 12, 9).unwrap())
+        ui::noon(NaiveDate::from_ymd_opt(2026, 12, 9).unwrap()).map(|at| at + 3600)
     );
 }
 

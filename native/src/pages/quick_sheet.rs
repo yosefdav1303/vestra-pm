@@ -26,6 +26,8 @@ pub struct Sheet {
     pub body: TextEdit,
     pub folder: String,
     pub task: TextEdit,
+    due: rune_kit::DateFieldState,
+    suggested_day: Option<rune_kit::DateValue>,
     pub about: TextEdit,
     pub priority: String,
     pub project: Option<i64>,
@@ -43,6 +45,8 @@ impl Default for Sheet {
             body: TextEdit::new(""),
             folder: "Work".into(),
             task: TextEdit::new(""),
+            due: Default::default(),
+            suggested_day: None,
             about: TextEdit::new(""),
             priority: "medium".into(),
             project: None,
@@ -61,6 +65,7 @@ pub fn open(s: &mut App, tab: Tab, title: &str) {
         task: TextEdit::new(title),
         ..Sheet::default()
     };
+    sync_due(&mut s.sheet);
     match tab {
         Tab::Note => s.sheet.title.focused = true,
         Tab::Task => s.sheet.task.focused = true,
@@ -89,9 +94,19 @@ fn save_note(s: &mut App, _: &mut Tx) {
     super::new_note(s, &title, &folder, &tags, &body);
 }
 
-/// The task as it will be saved: what the title says wins over the Priority menu.
-fn read(s: &App) -> (super::quickadd::Quick, bool) {
-    let typed = s.sheet.task.text.trim();
+fn sync_due(sheet: &mut Sheet) {
+    // The picker takes precedence once the user changes or clears a suggested date.
+    if sheet.due.value() != sheet.suggested_day {
+        return;
+    }
+    let parsed = super::quickadd::parse(&sheet.task.text, chrono::Local::now());
+    sheet.due = super::date_picker::from_timestamp(parsed.due);
+    sheet.suggested_day = sheet.due.value();
+}
+
+/// Keep a parsed time when the calendar changes the day.
+fn read(sheet: &Sheet) -> (super::quickadd::Quick, bool) {
+    let typed = sheet.task.text.trim();
     let mut quick = super::quickadd::parse(typed, chrono::Local::now());
     let said_priority = quick.priority != "medium"
         || typed.to_lowercase().split_whitespace().any(|word| {
@@ -102,11 +117,13 @@ fn read(s: &App) -> (super::quickadd::Quick, bool) {
         });
     let parsed =
         quick.title != typed || quick.due.is_some() || !quick.repeat.is_empty() || said_priority;
+    quick.due = super::date_picker::selected(&sheet.due)
+        .and_then(|day| super::planning::on_date(day, quick.due));
     if quick.title.is_empty() {
         quick.title = typed.to_owned();
     }
     if !said_priority {
-        quick.priority = match s.sheet.priority.as_str() {
+        quick.priority = match sheet.priority.as_str() {
             "low" => "low",
             "high" => "high",
             "urgent" => "urgent",
@@ -117,7 +134,7 @@ fn read(s: &App) -> (super::quickadd::Quick, bool) {
 }
 
 fn save_task(s: &mut App, _: &mut Tx) {
-    let (quick, _) = read(s);
+    let (quick, _) = read(&s.sheet);
     if quick.title.is_empty() {
         return;
     }
@@ -318,7 +335,7 @@ fn note(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
 }
 
 fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
-    let (quick, parsed) = read(s);
+    let (quick, parsed) = read(&s.sheet);
     let priorities = ui::PRIORITIES
         .iter()
         .map(|level| SelectOption::new(*level, ui::priority_label(level)))
@@ -342,6 +359,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                 .width(None)
                 .placeholder(t("What needs to move forward?"))
                 .on_edit(|s: &mut App| &mut s.sheet.task)
+                .on_change(|s: &mut App, _| sync_due(&mut s.sheet))
                 .on_submit(save_task)
                 .build(k)
                 .key("sheet-task-title"),
@@ -366,10 +384,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             )
             .child(square_chip(quick.title.clone(), k));
         if let Some(due) = quick.due {
-            chips = chips.child(square_chip(
-                ui::day_of(due).map_or_else(String::new, |day| day.format("%-d %b").to_string()),
-                k,
-            ));
+            chips = chips.child(square_chip(super::calendar::clock(due), k));
         }
         chips = chips.child(square_chip(
             ui::priority_label(quick.priority).to_owned(),
@@ -424,6 +439,15 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                 k,
             )),
     )
+    .child(super::date_picker::field(
+        &s.sheet.due,
+        "sheet-due",
+        t("Add due date"),
+        super::date_picker::Style::Optional,
+        |s| &mut s.sheet.due,
+        k,
+        menus,
+    ))
     .child(
         row().w_full().child(field(
             t("Description"),
@@ -531,4 +555,36 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         )
         .build(k, layer);
     layer.append(&mut menus);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::{date_picker, planning};
+
+    #[test]
+    fn typed_time_uses_the_calendar_day() {
+        let mut sheet = Sheet::default();
+        let day = ui::today() + chrono::Duration::days(7);
+        sheet.due.set_value(Some(date_picker::value(day)));
+        for time in ["14:30", "16:45"] {
+            sheet.task = TextEdit::new(format!("Revisi harga jam {time}"));
+            sync_due(&mut sheet);
+            assert_eq!(read(&sheet).0.due, planning::at(day, time));
+        }
+    }
+
+    #[test]
+    fn clearing_a_suggested_date_survives_title_edits() {
+        let mut sheet = Sheet {
+            task: TextEdit::new("Revisi harga besok"),
+            ..Sheet::default()
+        };
+        sync_due(&mut sheet);
+        assert!(read(&sheet).0.due.is_some());
+        sheet.due.set_value(None);
+        sheet.task = TextEdit::new("Revisi harga besok jam 14:30");
+        sync_due(&mut sheet);
+        assert_eq!(read(&sheet).0.due, None);
+    }
 }

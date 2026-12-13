@@ -36,7 +36,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 
 #[derive(Debug, Serialize)]
 pub struct FocusSession {
@@ -56,7 +56,7 @@ pub struct Project {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Task {
     pub id: i64,
     pub title: String,
@@ -70,6 +70,7 @@ pub struct Task {
     pub due_date: Option<i64>,
     pub owner: String,
     pub estimate: String,
+    pub duration_minutes: Option<i64>,
     pub requirement: String,
     pub completed_at: Option<i64>,
     pub start_date: Option<i64>,
@@ -82,7 +83,7 @@ pub struct Task {
     pub deleted_at: Option<i64>,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, deleted_at";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, deleted_at, duration_minutes";
 
 pub fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -108,6 +109,7 @@ pub fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         recurring_parent_id: row.get(19)?,
         recurrence_anchor: row.get(20)?,
         deleted_at: row.get(21)?,
+        duration_minutes: row.get(22)?,
     })
 }
 
@@ -483,6 +485,28 @@ pub fn open_database(path: &Path) -> Result<Connection, String> {
                 .execute_batch("ALTER TABLE tasks ADD COLUMN deleted_at INTEGER;")
                 .map_err(|error| error.to_string())?;
         }
+        if version < 18 {
+            transaction
+                .execute_batch(
+                    "ALTER TABLE tasks ADD COLUMN duration_minutes INTEGER;
+                 CREATE TABLE work_blocks (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                     starts_at INTEGER NOT NULL,
+                     ends_at INTEGER NOT NULL CHECK(ends_at > starts_at),
+                     remind INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE INDEX idx_work_blocks_time ON work_blocks(starts_at, ends_at);
+                 CREATE TABLE checklist_tasks (
+                     note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                     item TEXT NOT NULL,
+                     occurrence INTEGER NOT NULL,
+                     task_id INTEGER NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+                     PRIMARY KEY(note_id, item, occurrence)
+                 );",
+                )
+                .map_err(|error| error.to_string())?;
+        }
         transaction
             .execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
@@ -747,7 +771,7 @@ pub fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(),
     let timestamp = now_unix();
     connection
         .execute(
-            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, needs_triage, created_at, updated_at, due_date, start_date) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?12, ?13, ?14)",
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, needs_triage, created_at, updated_at, due_date, start_date, estimate, duration_minutes) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?12, ?13, ?14, ?15, ?16)",
             params![
                 task.title,
                 task.description,
@@ -762,7 +786,9 @@ pub fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(),
                 series_anchor,
                 timestamp,
                 next_due,
-                next_start
+                next_start,
+                task.estimate,
+                task.duration_minutes
             ],
         )
         .map_err(|error| error.to_string())?;
@@ -1287,63 +1313,67 @@ pub fn set_task_status(
     task_id: i64,
     next_status: String,
 ) -> Result<Task, String> {
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let task = set_status_in(&transaction, task_id, next_status)?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(task)
+}
+
+pub fn set_status_in(
+    transaction: &rusqlite::Transaction<'_>,
+    task_id: i64,
+    next_status: String,
+) -> Result<Task, String> {
     let next_status = next_status.trim().to_string();
-    {
-        let transaction = connection
-            .transaction()
+    let current_status: String = transaction
+        .query_row(
+            "SELECT status FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if current_status != next_status && !transition_allowed(&current_status, &next_status) {
+        return Err(format!(
+            "Invalid task transition: {current_status} -> {next_status}"
+        ));
+    }
+    if !matches!(
+        next_status.as_str(),
+        "todo" | "in_progress" | "blocked" | "done" | "cancelled"
+    ) {
+        return Err("Unsupported task status".to_string());
+    }
+    // Status yang sama bukan transisi: tanpa penjaga ini completed_at
+    // task yang sudah done tertimpa seolah-olah selesai hari ini.
+    if current_status == next_status {
+        let task = transaction
+            .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
             .map_err(|error| error.to_string())?;
-        let current_status: String = transaction
-            .query_row(
-                "SELECT status FROM tasks WHERE id = ?1",
-                params![task_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
-        if current_status != next_status && !transition_allowed(&current_status, &next_status) {
-            return Err(format!(
-                "Invalid task transition: {current_status} -> {next_status}"
-            ));
-        }
-        if !matches!(
-            next_status.as_str(),
-            "todo" | "in_progress" | "blocked" | "done" | "cancelled"
-        ) {
-            return Err("Unsupported task status".to_string());
-        }
-        // Status yang sama bukan transisi: tanpa penjaga ini completed_at
-        // task yang sudah done tertimpa seolah-olah selesai hari ini.
-        if current_status == next_status {
-            let task = transaction
-                .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
-                .map_err(|error| error.to_string())?;
-            transaction.commit().map_err(|error| error.to_string())?;
-            return Ok(task);
-        }
-        let updated_at = now_unix();
-        let completed_at = if next_status == "done" {
-            Some(updated_at)
-        } else {
-            None
-        };
-        transaction
+        return Ok(task);
+    }
+    let updated_at = now_unix();
+    let completed_at = if next_status == "done" {
+        Some(updated_at)
+    } else {
+        None
+    };
+    transaction
             .execute(
                 "UPDATE tasks SET status = ?1, updated_at = ?2, completed_at = ?3, needs_triage = 0 WHERE id = ?4",
                 params![next_status, updated_at, completed_at, task_id],
             )
             .map_err(|error| error.to_string())?;
-        add_task_activity(
-            &transaction,
-            task_id,
-            format!("Status changed from {current_status} to {next_status}"),
-        )?;
-        if next_status == "done" {
-            spawn_recurring_task(&transaction, task_id)?;
-        }
-        transaction.commit().map_err(|error| error.to_string())?;
+    add_task_activity(
+        transaction,
+        task_id,
+        format!("Status changed from {current_status} to {next_status}"),
+    )?;
+    if next_status == "done" {
+        spawn_recurring_task(transaction, task_id)?;
     }
-    connection
-        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
-        .map_err(|error| error.to_string())
+    get_task(transaction, task_id)
 }
 
 pub fn set_task_sprint(

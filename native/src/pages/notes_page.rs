@@ -66,6 +66,7 @@ impl Font {
 
 #[derive(Default)]
 pub struct NotesView {
+    pub(super) extract: Option<super::checklist::Extract>,
     pub query: TextEdit,
     pub folder: Option<&'static str>,
     /// The line being edited, the Markdown marker it keeps, and its text.
@@ -1094,6 +1095,7 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
                 let next = value.to_owned();
                 update(s, id, |note| note.folder = next);
             })
+            .label(t("Folder"))
             .build(k, layer),
             k,
         ))
@@ -1107,6 +1109,7 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
                 Some(parent.as_deref().unwrap_or("")),
                 move |s, value| tools::set_parent(s, id, value.parse().ok()),
             )
+            .label(t("Inside"))
             .build(k, layer),
             k,
         ))
@@ -1124,6 +1127,7 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
                         .write(|connection| vestra_core::set_note_project(connection, id, next));
                 },
             )
+            .label(t("Project"))
             .build(k, layer),
             k,
         ))
@@ -1352,6 +1356,9 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
         // Paste anywhere in the note, even when no block is being edited: the paste lands
         // at the note's end. A focused block's own paste hook handles the rest.
         .on_paste_content(|s: &mut App, content, _: &mut Tx| {
+            if s.nv.extract.is_some() {
+                return;
+            }
             if s.nv.block.is_none() {
                 let last = lines(s).len().saturating_sub(1);
                 edit_block(s, last);
@@ -1361,7 +1368,9 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
             paste_content(s, content);
         })
         .child(document(s, note, k, layer, window_h));
-    if !s.nv.rail_hidden {
+    if let Some(panel) = super::checklist::panel(s, k, layer) {
+        page = page.child(panel);
+    } else if !s.nv.rail_hidden {
         page = page.child(rail(s, note, k));
     }
     if let Some(id) = s.nv.zoom {
@@ -1564,6 +1573,29 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     close_note(s);
                 }),
         )
+        .child(if s.nv.extract.is_some()
+            || s.note_body.text.lines().any(|line| matches!(kind(line.trim_start()).0, Kind::Todo(false)))
+        {
+            super::parts::btn(
+                Some(&ui::LIST_CHECKS),
+                t("Checklist tasks"),
+                super::parts::Look::Outline,
+                true,
+                k,
+            )
+                .key("note-extract")
+                .on_press(move |s: &mut App| {
+                    if s.nv.extract.is_some() {
+                        s.nv.extract = None;
+                    } else {
+                        super::checklist::open(s, id)
+                    }
+                })
+        } else {
+            tool(&ui::LIST_CHECKS, t("Turn into task"), k)
+                .key("note-to-task")
+                .on_press(move |s: &mut App| tools::to_task(s, id))
+        })
         .child(font_menu)
         .child(
             tool(&ui::PANEL, t("Toggle page details"), k)
@@ -1586,11 +1618,6 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .focusable(true)
             .press_on_return()
             .on_press(move |s: &mut App| tools::toggle_favorite(s, id)),
-        )
-        .child(
-            tool(&ui::LIST_CHECKS, t("Turn into task"), k)
-                .key("note-to-task")
-                .on_press(move |s: &mut App| tools::to_task(s, id)),
         )
         .child(
             tool(&ui::ARCHIVE, t("Archive"), k)

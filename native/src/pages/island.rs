@@ -682,6 +682,20 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         s.island.desk = desk;
         changed = true;
     }
+    let shell = &s.island.shell;
+    let show_lyrics = match shell.mode {
+        Mode::Open => s.island.tab == 3 && s.island.detail.is_none(),
+        Mode::Pill | Mode::Tucked => shell.prefs.lyrics,
+        Mode::Dodged => false,
+    };
+    if show_lyrics && !shell.minimized {
+        let (reached, wait) = s.island.desk.lyric_timing();
+        changed |= reached != s.island.lyric_cues;
+        s.island.lyric_cues = reached;
+        if let Some(wait) = wait {
+            tx.wake_after(wait);
+        }
+    }
     if super::notch_ask::poll(s) {
         changed = true;
     }

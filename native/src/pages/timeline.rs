@@ -2,8 +2,10 @@
 
 use std::collections::HashSet;
 
+use super::date_picker::{self, Style};
 use chrono::{Datelike, Duration, NaiveDate};
 use rune::{Color, El, TextEdit, col, el, icon, row, text};
+use rune_kit::DateFieldState;
 use rune_kit::{Button, ButtonVariant, Kit, SelectOption, TextInput};
 use vestra_core::{Sprint, Task};
 
@@ -16,7 +18,7 @@ const OK: &str = "#4fcf8c";
 const AMBER: &str = "#edbe5a";
 const RED: &str = "#f2716b";
 const BLUE: &str = "#6bbfe8";
-const LEFT: f32 = 250.0;
+const LEFT: f32 = 272.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Zoom {
@@ -44,21 +46,17 @@ pub struct TimelineView {
     pub closed: HashSet<String>,
     /// The sprint whose dates are being edited in the left column.
     pub editing: Option<i64>,
-    pub edit_from: TextEdit,
-    pub edit_to: TextEdit,
+    pub edit_from: DateFieldState,
+    pub edit_to: DateFieldState,
     pub adding: bool,
     /// The add form makes a sprint instead of a task.
     pub sprint: bool,
     pub title: TextEdit,
     pub project: Option<i64>,
-    pub from: TextEdit,
-    pub to: TextEdit,
+    pub from: DateFieldState,
+    pub to: DateFieldState,
     /// The lanes' width, as layout last reported it.
     pub width: f32,
-}
-
-fn stamp(day: NaiveDate) -> String {
-    day.format("%Y-%m-%d").to_string()
 }
 
 impl Default for TimelineView {
@@ -71,21 +69,17 @@ impl Default for TimelineView {
             milestones: true,
             closed: HashSet::new(),
             editing: None,
-            edit_from: TextEdit::new(""),
-            edit_to: TextEdit::new(""),
+            edit_from: DateFieldState::empty(),
+            edit_to: DateFieldState::empty(),
             adding: false,
             sprint: false,
             title: TextEdit::new(""),
             project: None,
-            from: TextEdit::new(stamp(today)),
-            to: TextEdit::new(stamp(today + Duration::days(13))),
+            from: DateFieldState::new(Some(date_picker::value(today))),
+            to: DateFieldState::new(Some(date_picker::value(today + Duration::days(13)))),
             width: 0.0,
         }
     }
-}
-
-pub fn parse_day(words: &str) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(words.trim(), "%Y-%m-%d").ok()
 }
 
 /// The first and one-past-last day columns a start/end pair covers, clipped to the range.
@@ -247,36 +241,25 @@ fn add(s: &mut App) {
     if title.is_empty() {
         return;
     }
-    let from = parse_day(&s.timeline.from.text);
-    let to = parse_day(&s.timeline.to.text);
+    let from = date_picker::selected(&s.timeline.from);
+    let to = date_picker::selected(&s.timeline.to);
     let sprint = s.timeline.sprint;
-    let valid = match (from, to) {
-        (Some(from), Some(to)) => !sprint || to >= from,
-        (Some(_), None) => !sprint,
-        _ => false,
-    };
-    if !valid {
+    if from.is_none() || (sprint && !matches!((from, to), (Some(a), Some(b)) if a <= b)) {
         s.store.error = Some(t("Pick valid dates first").to_owned());
         return;
     }
     let project = s.timeline.project;
     let from = from.and_then(ui::noon);
     let to = to.and_then(ui::noon);
-    let saved = s.store.write(|connection| {
+    let saved = s.store.write(|db| {
+        let tx = db.transaction().map_err(|error| error.to_string())?;
         if sprint {
-            let made = vestra_core::create_sprint(connection, title, String::new(), project)?;
-            vestra_core::set_sprint_dates(connection, made.id, from, to).map(|_| ())
+            let made = vestra_core::create_sprint(&tx, title, String::new(), project)?;
+            vestra_core::set_sprint_dates(&tx, made.id, from, to)?;
         } else {
-            let made = vestra_core::create_task(
-                connection,
-                title,
-                String::new(),
-                "medium".into(),
-                project,
-                None,
-            )?;
-            vestra_core::triage_task(connection, made.id, project, None, None, from).map(|_| ())
+            super::planning::insert_task(&tx, &title, project, from)?;
         }
+        tx.commit().map_err(|error| error.to_string())
     });
     if saved.is_some() {
         s.timeline.title = TextEdit::new("");
@@ -288,30 +271,18 @@ fn save_dates(s: &mut App) {
     let Some(id) = s.timeline.editing else {
         return;
     };
-    let from = parse_day(&s.timeline.edit_from.text).and_then(ui::noon);
-    let to = parse_day(&s.timeline.edit_to.text).and_then(ui::noon);
+    let from = date_picker::selected(&s.timeline.edit_from).and_then(ui::noon);
+    let to = date_picker::selected(&s.timeline.edit_to).and_then(ui::noon);
+    if matches!((from,to), (Some(a),Some(b)) if a>b) {
+        s.store.error = Some(t("Pick valid dates first").to_owned());
+        return;
+    }
     if s.store
         .write(|connection| vestra_core::set_sprint_dates(connection, id, from, to))
         .is_some()
     {
         s.timeline.editing = None;
     }
-}
-
-fn date_input(
-    edit: &TextEdit,
-    key: &'static str,
-    access: fn(&mut App) -> &mut TextEdit,
-    k: &Kit,
-) -> El {
-    el().w(112.0).child(
-        TextInput::new(edit)
-            .placeholder("YYYY-MM-DD")
-            .width(None)
-            .on_edit(access)
-            .build(k)
-            .key(key),
-    )
 }
 
 fn form(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -364,14 +335,31 @@ fn form(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .build(k, layer),
         )
-        .child(date_input(
+        .child(el().w(148.).child(date_picker::field(
             &view.from,
             "tl-from",
+            if view.sprint {
+                t("Start date")
+            } else {
+                t("Due date")
+            },
+            Style::Required,
             |s| &mut s.timeline.from,
             k,
-        ));
+            layer,
+        )));
     if view.sprint {
-        line = line.child(date_input(&view.to, "tl-to", |s| &mut s.timeline.to, k));
+        line = line
+            .child(text("–").color(k.c.text_muted))
+            .child(el().w(148.).child(date_picker::field(
+                &view.to,
+                "tl-to",
+                t("End date"),
+                Style::Required,
+                |s| &mut s.timeline.to,
+                k,
+                layer,
+            )));
     }
     line.child(
         Button::new(t("Add"))
@@ -393,7 +381,8 @@ fn head(s: &App, start: NaiveDate, days: i64, k: &Kit) -> El {
     let view = &s.timeline;
     let jump = (view.zoom.weeks() as f32 / 3.0).ceil() as i64;
     let last = start + Duration::days(days - 1);
-    let label = format!("{} – {}", start.format("%b %Y"), last.format("%b %Y"));
+    let month = |day: NaiveDate| format!("{} {}", date_picker::short_month(day), day.year());
+    let label = format!("{} – {}", month(start), month(last));
     let mut line = row()
         .w_full()
         .px(20.0)
@@ -418,7 +407,7 @@ fn head(s: &App, start: NaiveDate, days: i64, k: &Kit) -> El {
         );
     if view.offset != 0 {
         line = line.child(
-            small(t("Today"), true, k)
+            small(t("Go to today"), true, k)
                 .key("tl-today")
                 .on_press(|s: &mut App| s.timeline.offset = 0),
         );
@@ -487,7 +476,7 @@ fn name_row(tall: bool, k: &Kit) -> El {
     item
 }
 
-fn left(s: &App, line: &Line, k: &Kit) -> El {
+fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     match line {
         Line::Project { key, name, .. } => {
@@ -527,28 +516,24 @@ fn left(s: &App, line: &Line, k: &Kit) -> El {
             .gap(4.0)
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], c.text_base.alpha(0.09))
-            .child(
-                el().grow(1.0).w(0.0).child(
-                    TextInput::new(&s.timeline.edit_from)
-                        .placeholder("YYYY-MM-DD")
-                        .width(None)
-                        .on_edit(|s: &mut App| &mut s.timeline.edit_from)
-                        .on_submit(|s: &mut App, _| save_dates(s))
-                        .build(k)
-                        .key("tl-edit-from"),
-                ),
-            )
-            .child(
-                el().grow(1.0).w(0.0).child(
-                    TextInput::new(&s.timeline.edit_to)
-                        .placeholder("YYYY-MM-DD")
-                        .width(None)
-                        .on_edit(|s: &mut App| &mut s.timeline.edit_to)
-                        .on_submit(|s: &mut App, _| save_dates(s))
-                        .build(k)
-                        .key("tl-edit-to"),
-                ),
-            )
+            .child(el().grow(1.0).w(0.0).child(date_picker::field(
+                &s.timeline.edit_from,
+                "tl-edit-from",
+                t("Start date"),
+                Style::Compact,
+                |s| &mut s.timeline.edit_from,
+                k,
+                layer,
+            )))
+            .child(el().grow(1.0).w(0.0).child(date_picker::field(
+                &s.timeline.edit_to,
+                "tl-edit-to",
+                t("End date"),
+                Style::Compact,
+                |s| &mut s.timeline.edit_to,
+                k,
+                layer,
+            )))
             .child(small("OK", false, k).key("tl-edit-ok").on_press(save_dates)),
         Line::Sprint { sprint, .. } => {
             let id = sprint.id;
@@ -557,10 +542,8 @@ fn left(s: &App, line: &Line, k: &Kit) -> El {
                 .key(format!("tl-name-s{id}"))
                 .label(sprint.name.clone())
                 .on_press(move |s: &mut App| {
-                    let words =
-                        |at: Option<i64>| at.and_then(day_of).map(stamp).unwrap_or_default();
-                    s.timeline.edit_from = TextEdit::new(words(from));
-                    s.timeline.edit_to = TextEdit::new(words(to));
+                    s.timeline.edit_from = date_picker::from_timestamp(from);
+                    s.timeline.edit_to = date_picker::from_timestamp(to);
                     s.timeline.editing = Some(id);
                 })
                 .child(
@@ -669,7 +652,7 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
         item = item.child(el().absolute(at, 0.0).w(1.5).h_full().fill(ui::rgb(AMBER)));
         if first {
             item = item.child(
-                text(t("Today"))
+                text(t("today"))
                     .font(face(10.0, 700.0))
                     .color(ui::rgb(AMBER))
                     .absolute(at + 5.0, 2.0),
@@ -803,7 +786,7 @@ pub fn timeline(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     for week in 0..weeks {
         let day = scale.start + Duration::days(week * 7);
         let words = if view.zoom != Zoom::Quarter || week % 2 == 0 {
-            day.format("%-d %b").to_string()
+            date_picker::short_day(day)
         } else {
             String::new()
         };
@@ -826,7 +809,7 @@ pub fn timeline(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_layout(|s: &mut App, rect| s.timeline.width = rect[2])
         .child(heads);
     for (index, line) in all.iter().enumerate() {
-        names = names.child(left(s, line, k));
+        names = names.child(left(s, line, k, layer));
         lanes = lanes.child(lane(s, line, &scale, index == 0, k));
     }
     let mut grid = col()

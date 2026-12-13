@@ -171,7 +171,7 @@ fn init() -> App {
 }
 
 fn workspace(notch: bool) -> App {
-    let store = Store::open();
+    let store = Store::open(notch);
     i18n::set_indonesian(match store.setting("native.language").as_deref() {
         Some("id") => true,
         Some(_) => false,
@@ -215,7 +215,10 @@ fn workspace(notch: bool) -> App {
         remind_time: TextEdit::new(""),
         query: TextEdit::new(""),
         project_filter: None,
-        tasks: pages::TaskView::default(),
+        tasks: pages::TaskView {
+            hidden: ["id", "sprint"].into_iter().collect(),
+            ..Default::default()
+        },
         slim: false,
         welcome: TextEdit::new(""),
         scrum: pages::ScrumView::default(),
@@ -260,12 +263,14 @@ fn workspace(notch: bool) -> App {
         day: pages::Day::default(),
         refreshed: Instant::now(),
     };
+    if notch {
+        app.island.shell.prefs = pages::notch_prefs(&app);
+        pages::load_ai(&mut app);
+        return app;
+    }
     // Canvas opens on the newest canvas, where the Assistant puts a design.
     let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
     pages::show_canvas(&mut app, newest);
-    if notch {
-        app.island.shell.prefs = pages::notch_prefs(&app);
-    }
     if app.page == Page::Settings && wanted.iter().any(|arg| arg == "notch-settings") {
         app.set.section = 1;
     }
@@ -280,6 +285,7 @@ fn workspace(notch: bool) -> App {
 /// The desktop app's tokens (`v2.css`), dark or light, with the saved palette applied.
 fn palette_colors(name: Option<&str>) -> (&'static str, &'static str) {
     match name.unwrap_or("vestra") {
+        "pink" => ("#120e13", ui::PINK_DARK),
         "troupe" => ("#08090a", "#3b9eff"),
         "cursor" => ("#181818", "#88c0d0"),
         "catppuccin" => ("#1e1e2e", "#b4befe"),
@@ -295,22 +301,27 @@ fn palette_colors(name: Option<&str>) -> (&'static str, &'static str) {
 }
 
 fn kit(light: bool, palette: Option<&str>) -> Kit {
-    ui::set_light(false);
+    let pink = palette == Some("pink");
+    ui::set_theme(ui::Theme { light, pink });
     let (dark_bg, dark_accent) = palette_colors(palette);
-    let (bg, fg, muted, faint) = if light {
-        ("#ffffff", "#1a1a1a", "#5c5c5c", "#666666")
-    } else {
-        (dark_bg, "#fafafa", "#a1a1a1", "#8e8e8e")
+    let (bg, fg, muted, faint, accent) = match (light, pink) {
+        (true, true) => ("#ffffff", "#242127", "#59545b", "#6a646b", ui::PINK_LIGHT),
+        (false, true) => (dark_bg, "#fff6fa", "#c9b6c1", "#ad99a5", dark_accent),
+        (true, false) => ("#ffffff", "#1a1a1a", "#5c5c5c", "#666666", "#1c1c1c"),
+        (false, false) => (dark_bg, "#fafafa", "#a1a1a1", "#8e8e8e", dark_accent),
     };
-    let accent = if light { "#1c1c1c" } else { dark_accent };
     let mut k = Kit::from_palette(PaletteSeed {
         bg: ui::rgb(bg),
         fg: ui::rgb(fg),
         accent: ui::rgb(accent),
     });
-    ui::set_light(light);
+    if pink {
+        k.c.border_focus = ui::rgb(accent);
+        k.c.bg_contrast = ui::rgb(accent);
+        k.c.text_contrast = ui::rgb("#171717");
+    }
     let tint = |alpha: f32| if light { Color::BLACK } else { Color::WHITE }.alpha(alpha);
-    if light || matches!(palette, None | Some("vestra") | Some("troupe")) {
+    if light || pink || matches!(palette, None | Some("vestra") | Some("troupe")) {
         k.c.layer_01 = ui::rgb("#111112");
         k.c.layer_02 = ui::rgb("#171b23");
     }
@@ -388,7 +399,7 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
     });
     for note in roots.take(LIMIT) {
         let (id, on) = (note.id, s.page == Page::Notes && s.note == Some(note.id));
-        let ink = if on { k.c.text_base } else { k.c.text_muted };
+        let ink = if on { ui::active_ink(k) } else { k.c.text_muted };
         let title = if note.title.is_empty() {
             t("Untitled").to_owned()
         } else {
@@ -436,7 +447,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         // Scrum is a view of Tasks, so the Tasks row stays lit on it.
         let on = s.page == page
             || (page == Page::Tasks && matches!(s.page, Page::Scrum | Page::Timeline));
-        let ink = if on { k.c.text_base } else { k.c.text_muted };
+        let ink = if on { ui::active_ink(k) } else { k.c.text_muted };
         let mut item = row()
             .key(name)
             .w_full()
@@ -635,13 +646,18 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .pt(8.0)
         .gap(2.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted);
-    // A new release means nothing if nobody hears about it: the check runs at launch
-    // but only the Settings page told anyone. The banner makes the update one click.
     if !s.slim
         && let Some(info) = s.set.update.info().filter(|info| info.available)
     {
-        let label = format!("v{} · {}", info.latest, t("Update"));
-        let installable = info.installable;
+        let label = format!(
+            "v{} · {}",
+            info.latest,
+            if s.set.update.busy() {
+                t("Downloading…")
+            } else {
+                t("Available")
+            }
+        );
         foot = foot.child(
             row()
                 .key("update-banner")
@@ -659,11 +675,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| {
-                    if installable {
-                        crate::update::install(pages::wake_windows);
-                    } else {
-                        s.page = Page::Settings;
-                    }
+                    s.page = Page::Settings;
+                    pages::select_settings(s, 6);
                 })
                 .child(el().size(6.0, 6.0).radius(3.0).fill(k.c.success.fg))
                 .child(
@@ -781,7 +794,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Scrum => body,
         Page::Timeline => pages::timeline(s, &k, &mut layer),
         Page::Projects => body,
-        Page::Calendar => pages::calendar(s, &k),
+        Page::Calendar => pages::calendar(s, &k, &mut layer),
         Page::Focus => pages::focus(s, &k, &mut layer),
         Page::Notes => pages::notes(s, &k, &mut layer, cx.window_size().1),
         Page::Canvas => pages::canvas(s, &k),
@@ -1022,6 +1035,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         if moved {
             s.refreshed = Instant::now();
             s.timer.task = None;
+            s.query = TextEdit::new("");
             s.island.city = rune::TextEdit::new("");
             s.island.city_edit = false;
             s.island.shell.prefs = pages::notch_prefs(s);
@@ -1040,7 +1054,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed |= pages::tick_notch(s, tx);
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
-            s.store.reload();
+            if s.store.external_changes() {
+                s.store.reload();
+            }
             changed = true;
         }
         tx.wake_after(pages::NOTCH_REFRESH);
@@ -1061,6 +1077,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
+    changed |= pages::tick_alerts(s, tx);
     pages::tick_focus(s, tx) || changed
 }
 
@@ -1289,7 +1306,9 @@ fn main_window() -> WindowSpec<App> {
 
 /// Brings the main window forward, opening it first when the app started without it.
 pub fn show_main(tx: &mut Tx) {
-    rune::open_window(main_window());
+    if !MAIN_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+        rune::open_window(main_window());
+    }
     tx.focus_window("main");
     corners::restore_window("main");
 }
@@ -1343,6 +1362,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pink_follows_the_window_mode_and_resets_for_the_notch() {
+        for (light, accent) in [(true, "#b52461"), (false, "#f3a9c5")] {
+            let k = kit(light, Some("pink"));
+            assert_eq!(k.c.bg_contrast, ui::rgb(accent));
+            assert_eq!(ui::rgb("#e5e5e5"), k.c.bg_contrast);
+            assert_eq!(ui::rgb("#171717"), k.c.text_contrast);
+        }
+        kit(false, None);
+        assert_eq!(ui::rgb("#e5e5e5"), rune::color::hex("#e5e5e5").unwrap());
+    }
 
     #[test]
     fn palette_colors_apply_named_palettes_and_default_to_vestra() {

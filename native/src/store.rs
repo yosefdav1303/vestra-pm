@@ -12,15 +12,91 @@ static WORKSPACE_GEN: AtomicU64 = AtomicU64::new(0);
 /// Counts saves by any window, so the other window knows to read again.
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
+pub struct WorkBlock {
+    pub id: i64,
+    pub task: i64,
+    pub title: String,
+    pub start: i64,
+    pub end: i64,
+    pub remind: bool,
+}
+
+fn work_blocks(db: &Connection) -> rusqlite::Result<Vec<WorkBlock>> {
+    db.prepare(
+        "SELECT b.id,b.task_id,t.title,b.starts_at,b.ends_at,b.remind
+        FROM work_blocks b JOIN tasks t ON t.id=b.task_id
+        WHERE t.deleted_at IS NULL AND t.status NOT IN ('done','cancelled')
+        ORDER BY b.starts_at",
+    )?
+    .query_map([], |row| {
+        Ok(WorkBlock {
+            id: row.get(0)?,
+            task: row.get(1)?,
+            title: row.get(2)?,
+            start: row.get(3)?,
+            end: row.get(4)?,
+            remind: row.get(5)?,
+        })
+    })?
+    .collect()
+}
+
+// Keep only the visible results in a Notch window, even for large note bodies.
+#[derive(Default)]
+pub struct NotchHits {
+    pub notes: Vec<(i64, String, String)>,
+    pub files: Vec<(i64, String)>,
+}
+
+fn matching_items(db: &Connection, needle: &str) -> rusqlite::Result<NotchHits> {
+    let mut hits = NotchHits::default();
+    if needle.is_empty() {
+        return Ok(hits);
+    }
+    let mut statement = db.prepare(
+        "SELECT id, title, folder, body FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let title: String = row.get(1)?;
+        if title.to_lowercase().contains(needle)
+            || row.get::<_, String>(3)?.to_lowercase().contains(needle)
+        {
+            hits.notes.push((row.get(0)?, title, row.get(2)?));
+            if hits.notes.len() == 50 {
+                break;
+            }
+        }
+    }
+    let mut files =
+        db.prepare("SELECT id, name FROM file_assets ORDER BY updated_at DESC, id DESC")?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name.to_lowercase().contains(needle) {
+            hits.files.push((row.get(0)?, name));
+            if hits.files.len() == 50 {
+                break;
+            }
+        }
+    }
+    Ok(hits)
+}
+
 #[derive(Default)]
 pub struct Store {
     connection: Option<Connection>,
+    notch: bool,
+    data_version: Option<i64>,
+    notch_query: String,
+    pub hits: NotchHits,
     location_gen: u64,
     read_at: u64,
     pub root: Option<PathBuf>,
     pub tasks: Vec<Task>,
     pub projects: Vec<Project>,
     pub sprints: Vec<Sprint>,
+    pub planned: Vec<WorkBlock>,
     pub focus: Vec<FocusSession>,
     pub notes: Vec<Note>,
     pub trashed_notes: Vec<Note>,
@@ -109,7 +185,7 @@ impl Store {
         }
         WORKSPACE_GEN.fetch_add(1, Ordering::Relaxed);
         let canvas = self.canvas;
-        *self = Store::at(Some(root));
+        *self = Store::at(Some(root), self.notch);
         self.canvas = canvas;
         Ok(adopted)
     }
@@ -120,13 +196,14 @@ impl Store {
     }
 
     /// Opens the workspace, creating it only at the default location.
-    pub fn open() -> Store {
-        Store::at(workspace_root())
+    pub fn open(notch: bool) -> Store {
+        Store::at(workspace_root(), notch)
     }
 
-    fn at(root: Option<PathBuf>) -> Store {
+    fn at(root: Option<PathBuf>, notch: bool) -> Store {
         let mut store = Store {
             root,
+            notch,
             location_gen: WORKSPACE_GEN.load(Ordering::Relaxed),
             ..Store::default()
         };
@@ -157,26 +234,55 @@ impl Store {
         self.read_at != WRITES.load(Ordering::Relaxed)
     }
 
+    fn version(&self) -> Option<i64> {
+        self.reader()?
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .ok()
+    }
+
+    pub fn external_changes(&self) -> bool {
+        self.data_version.is_none() || self.data_version != self.version()
+    }
+
+    pub fn search_notch(&mut self, query: &str) {
+        self.notch_query = query.trim().to_lowercase();
+        self.hits = NotchHits::default();
+        if let Some(db) = self.reader() {
+            match matching_items(db, &self.notch_query) {
+                Ok(hits) => self.hits = hits,
+                Err(e) => self.error = Some(e.to_string()),
+            }
+        }
+    }
+
     pub fn reload(&mut self) {
         self.read_at = WRITES.load(Ordering::Relaxed);
         if self.location_changed() {
             let canvas = self.canvas;
-            *self = Store::open();
+            *self = Store::open(self.notch);
             self.canvas = canvas;
             return;
         }
+        let version = self.version();
         let (Some(connection), Some(root)) = (&self.connection, &self.root) else {
             return;
         };
         let loaded = (|| -> Result<(), String> {
             let tasks = vestra_core::list_tasks(connection)?;
+            self.planned = work_blocks(connection).map_err(|e| e.to_string())?;
+            let focus = vestra_core::list_focus_sessions(connection)?;
+            if self.notch {
+                self.hits =
+                    matching_items(connection, &self.notch_query).map_err(|e| e.to_string())?;
+                (self.tasks, self.focus) = (tasks, focus);
+                return Ok(());
+            }
+            let files = vestra_core::list_file_assets(root, connection)?;
             let projects = vestra_core::list_projects(connection)?;
             let sprints = vestra_core::list_sprints(connection)?;
-            let focus = vestra_core::list_focus_sessions(connection)?;
             let notes = vestra_core::list_notes(connection, false)?;
             let trashed_notes = vestra_core::list_notes(connection, true)?;
             let trashed_tasks = vestra_core::list_trashed_tasks(connection)?;
-            let files = vestra_core::list_file_assets(root, connection)?;
             self.folders = vestra_core::list_file_folders(root);
             let canvases = vestra_core::list_canvases(connection)?;
             let canvas = if canvases.iter().any(|canvas| canvas.id == self.canvas) {
@@ -196,6 +302,7 @@ impl Store {
             ) = (notes, trashed_notes, trashed_tasks, files);
             Ok(())
         })();
+        self.data_version = if loaded.is_ok() { version } else { None };
         self.error = loaded.err();
     }
 
@@ -237,6 +344,10 @@ impl Store {
         self.notes.iter().find(|note| note.id == id)
     }
 
+    pub fn reader(&self) -> Option<&Connection> {
+        self.connection.as_ref()
+    }
+
     pub fn comments(&self, task: i64) -> Vec<vestra_core::TaskComment> {
         self.connection
             .as_ref()
@@ -263,7 +374,7 @@ mod tests {
     #[test]
     fn missing_workspace_is_not_created() {
         let root = scratch("missing");
-        let store = Store::at(Some(root.clone()));
+        let store = Store::at(Some(root.clone()), false);
         assert!(store.error.is_some());
         assert!(!root.exists());
     }
@@ -275,7 +386,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         drop(vestra_core::open_database(&path).unwrap());
 
-        let mut store = Store::at(Some(root.clone()));
+        let mut store = Store::at(Some(root.clone()), false);
         assert!(store.error.is_none(), "{:?}", store.error);
         let project = store
             .write(|connection| {
@@ -343,7 +454,38 @@ mod tests {
             .unwrap();
         assert_eq!(store.note(note.id).unwrap().body, "- [ ] one");
 
-        let reopened = Store::at(Some(root.clone()));
+        let file = store
+            .write(|db| {
+                vestra_core::import_file_bytes(
+                    &root,
+                    db,
+                    "One.txt",
+                    "text/plain",
+                    b"content",
+                    "Files",
+                )
+            })
+            .unwrap();
+        let mut notch = Store::at(Some(root.clone()), true);
+        assert!(
+            notch.notes.is_empty()
+                && notch.canvas_items.is_empty()
+                && notch.trashed_notes.is_empty()
+        );
+        assert!(notch.files.is_empty() && notch.hits.files.is_empty());
+        assert!(!notch.external_changes());
+        notch.search_notch("ONE");
+        assert_eq!(notch.hits.notes[0].0, note.id);
+        assert_eq!(notch.hits.files[0].0, file.id);
+        store
+            .write(|db| vestra_core::delete_note(db, note.id))
+            .unwrap();
+        assert!(notch.external_changes());
+        notch.reload();
+        assert!(notch.hits.notes.is_empty());
+        notch.search_notch("");
+        assert!(notch.hits.files.is_empty());
+        let reopened = Store::at(Some(root.clone()), false);
         assert_eq!(reopened.tasks.len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }

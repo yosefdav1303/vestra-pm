@@ -54,8 +54,10 @@ impl Default for Board {
 
 /// Shows a canvas from its top-left item, zoomed out far enough to see a whole mockup.
 pub fn show_canvas(s: &mut App, id: i64) {
-    s.store.canvas = id;
-    s.store.reload();
+    if s.store.canvas != id {
+        s.store.canvas = id;
+        s.store.reload();
+    }
     let placed = || {
         s.store
             .canvas_items

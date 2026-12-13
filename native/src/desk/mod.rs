@@ -1,7 +1,7 @@
 //! What the Notch shows from outside the workspace: the song playing and its lyrics, the
 //! weather, the battery and the audio output. One thread reads them; windows take a copy.
 
-use std::sync::{Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -17,6 +17,18 @@ pub struct Media {
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
+}
+
+/// Windows timestamps use 100 ns ticks since 1601. An unset timestamp has no age.
+#[cfg(any(windows, test))]
+fn timeline_age(updated: i64, now: Duration) -> f64 {
+    const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+    if updated <= UNIX_EPOCH_TICKS {
+        return 0.0;
+    }
+    let ticks = (updated - UNIX_EPOCH_TICKS) as u64;
+    let sample = Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100);
+    now.saturating_sub(sample).as_secs_f64()
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,7 +79,7 @@ pub enum Lyrics {
     #[default]
     None,
     Loading,
-    Lines(Vec<(f64, String)>),
+    Lines(Arc<[(f64, String)]>),
 }
 
 /// The desk as last read.
@@ -99,18 +111,32 @@ impl Desk {
         }
     }
 
+    /// Count cues already reached and schedule the next one against the same clock reading.
+    pub fn lyric_timing(&self) -> (usize, Option<Duration>) {
+        let (Some(media), Lyrics::Lines(lines)) = (&self.media, &self.lyrics) else {
+            return (0, None);
+        };
+        let now = self.position();
+        let reached = lines.partition_point(|(time, _)| *time <= now);
+        let wait = lines
+            .get(reached)
+            .filter(|(time, _)| media.playing && (media.duration <= 0.0 || *time <= media.duration))
+            .and_then(|(time, _)| Duration::try_from_secs_f64(*time - now).ok());
+        (reached, wait)
+    }
+
     /// The lyric being sung, with the lines before and after it.
     pub fn lyric(&self) -> Option<(Option<&str>, &str, Option<&str>)> {
         let Lyrics::Lines(lines) = &self.lyrics else {
             return None;
         };
-        let now = self.position();
-        let index = lines.iter().rposition(|(time, _)| *time <= now)?;
+        let index = self.lyric_timing().0.checked_sub(1)?;
         let at = |index: usize| lines.get(index).map(|(_, words)| words.as_str());
         Some((index.checked_sub(1).and_then(at), at(index)?, at(index + 1)))
     }
 }
 
+#[derive(Default)]
 struct Shared {
     desk: Desk,
     city: String,
@@ -118,6 +144,16 @@ struct Shared {
     asked: Option<(String, Instant)>,
     /// The song the lyrics belong to.
     song: Option<(String, String)>,
+}
+
+impl Shared {
+    fn finish_lyrics(&mut self, song: (String, String), lyrics: Lyrics) -> bool {
+        if self.song.as_ref() != Some(&song) {
+            return false;
+        }
+        self.desk.lyrics = lyrics;
+        true
+    }
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
@@ -129,12 +165,7 @@ const SKY_EVERY: Duration = Duration::from_secs(15 * 60);
 
 fn with<T>(change: impl FnOnce(&mut Shared) -> T) -> Option<T> {
     let mut shared = SHARED.lock().ok()?;
-    let shared = shared.get_or_insert_with(|| Shared {
-        desk: Desk::default(),
-        city: String::new(),
-        asked: None,
-        song: None,
-    });
+    let shared = shared.get_or_insert_with(Shared::default);
     Some(change(shared))
 }
 
@@ -203,13 +234,14 @@ pub fn start(changed: impl Fn() + Send + Sync + Clone + 'static) {
 fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
     let mut power_read: Option<Instant> = None;
     loop {
-        let media = now_playing();
         let fresh_power = power_read
             .is_none_or(|read| read.elapsed() >= POWER_EVERY)
             .then(|| {
                 power_read = Some(Instant::now());
                 power()
             });
+        let media = now_playing();
+        let heard = media.as_ref().map(|_| Instant::now());
         let mut song_to_find = None;
         let mut city_to_ask = None;
         let moved = with(|shared| {
@@ -220,7 +252,10 @@ fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
                 }),
                 shared.desk.power.clone(),
             );
-            shared.desk.heard = media.is_some().then(Instant::now);
+            let seek = media
+                .as_ref()
+                .is_some_and(|sample| (sample.position - shared.desk.position()).abs() > 0.1);
+            shared.desk.heard = heard;
             shared.desk.media = media;
             if let Some(power) = fresh_power {
                 shared.desk.power = power;
@@ -254,19 +289,17 @@ fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
                 }),
                 shared.desk.power.clone(),
             );
-            before != after
+            seek || before != after
         })
         .unwrap_or(false);
         if let Some(((artist, title), duration)) = song_to_find {
             let changed = changed.clone();
             std::thread::spawn(move || {
                 let lines = lyrics(&artist, &title, duration).unwrap_or_default();
-                with(|shared| {
-                    if shared.song == Some((artist, title)) {
-                        shared.desk.lyrics = Lyrics::Lines(lines);
-                    }
-                });
-                changed();
+                let lyrics = Lyrics::Lines(lines.into());
+                if with(|shared| shared.finish_lyrics((artist, title), lyrics)) == Some(true) {
+                    changed();
+                }
             });
         }
         if let Some(city) = city_to_ask {
@@ -327,6 +360,19 @@ fn encode(words: &str) -> String {
 /// Timed lines from the LRC format: `[mm:ss.xx] words`, several stamps allowed per line.
 pub fn parse_lrc(lrc: &str) -> Vec<(f64, String)> {
     let mut lines = Vec::new();
+    // LRC defines a positive offset as showing the lyrics earlier, in milliseconds.
+    let offset = lrc
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("[offset:")?
+                .strip_suffix(']')?
+                .trim()
+                .parse::<i32>()
+                .ok()
+        })
+        .unwrap_or_default() as f64
+        / 1000.0;
     for raw in lrc.lines() {
         let mut rest = raw.trim_start();
         let mut times = Vec::new();
@@ -342,7 +388,10 @@ pub fn parse_lrc(lrc: &str) -> Vec<(f64, String)> {
             ) else {
                 break;
             };
-            times.push(f64::from(minutes) * 60.0 + seconds);
+            if !seconds.is_finite() || seconds < 0.0 {
+                break;
+            }
+            times.push(f64::from(minutes) * 60.0 + seconds - offset);
             rest = inner[end + 1..].trim_start();
         }
         let words = rest.trim();
