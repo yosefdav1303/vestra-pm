@@ -531,9 +531,9 @@ footer .brand { margin-right: auto; color: white; }
 }
 @keyframes frames { to { background-position-x: calc(100% * 40 / 39); } }
 @keyframes capture {
-  0%, 10% { transform: var(--from-notch) scale(.85); opacity: 0; }
-  30% { opacity: 1; }
-  75%, 100% { transform: none; opacity: 1; }
+  0%, 10% { transform: var(--from-notch) scale(.85); opacity: 0; visibility: hidden; }
+  30% { opacity: 1; visibility: visible; }
+  75%, 100% { transform: none; opacity: 1; visibility: visible; }
 }
 @keyframes receive {
   0%, 48% { transform: translateY(.6em); opacity: 0; }
