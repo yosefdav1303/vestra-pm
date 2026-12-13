@@ -775,6 +775,7 @@ footer .brand { margin-right: auto; color: white; }
     font-size: 13px;
   }
   #canvas:not([hidden]) { height: clamp(180px, calc(100svh - 201px), 364px); }
+  .arrival { top: min(280px, calc(100% - 58px)); min-height: 44px; }
   .editor h3, .project h3 { margin: .25em 0 .5em; }
   .editor blockquote { margin-bottom: .7em; }
   .schedule { min-height: 0; padding: .55em 0; }
