@@ -1,11 +1,12 @@
 //! Turn individual checklist items into linked tasks without editing the Markdown.
+use super::date_picker::{self, Style};
 use super::{
     notes_page::{Kind, kind},
     parts::{Look, btn, face},
 };
 use crate::{App, i18n::t, ui};
-use rune::{El, TextEdit, col, el, row, text};
-use rune_kit::{Kit, TextInput};
+use rune::{El, col, el, row, text};
+use rune_kit::{DateFieldState, Kit};
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
@@ -21,8 +22,7 @@ struct Item {
     total: i64,
     chosen: bool,
     linked: Option<i64>,
-    owner: TextEdit,
-    due: TextEdit,
+    due: DateFieldState,
 }
 
 fn parse(body: &str) -> Vec<Item> {
@@ -55,9 +55,8 @@ fn parse(body: &str) -> Vec<Item> {
                 title: title.to_owned(),
                 occurrence: *count,
                 total: 0,
-                chosen: true,
+                chosen: false,
                 linked: None,
-                owner: Default::default(),
                 due: Default::default(),
             });
         }
@@ -70,22 +69,45 @@ fn parse(body: &str) -> Vec<Item> {
 
 fn linked_items(db: &Connection, note: i64, body: &str) -> Result<Vec<Item>, String> {
     let mut items = parse(body);
-    let mut stmt = db.prepare("SELECT item, occurrence, task_id FROM checklist_tasks
-        WHERE note_id=?1 ORDER BY occurrence").map_err(|e| e.to_string())?;
-    let links = stmt.query_map([note], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)))
+    let mut stmt = db
+        .prepare(
+            "SELECT item, occurrence, task_id FROM checklist_tasks
+        WHERE note_id=?1 ORDER BY occurrence",
+        )
+        .map_err(|e| e.to_string())?;
+    let links = stmt
+        .query_map([note], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
         .map_err(|e| e.to_string())?;
     // Match exact occurrences first. A deleted duplicate can leave a link past
     // the end of its group. Keep that task visible and account for it once.
     for link in links {
         let (title, occurrence, id) = link.map_err(|e| e.to_string())?;
-        let Some(total) = items.iter().find(|i| i.title == title).map(|i| i.total) else {continue};
-        let available = items.iter_mut().find(|i| i.title == title && i.linked.is_none()
-            && (i.occurrence == occurrence || occurrence > total));
+        let Some(total) = items.iter().find(|i| i.title == title).map(|i| i.total) else {
+            continue;
+        };
+        let available = items.iter_mut().find(|i| {
+            i.title == title
+                && i.linked.is_none()
+                && (i.occurrence == occurrence || occurrence > total)
+        });
         if let Some(item) = available {
             item.linked = Some(id);
             item.chosen = false;
         } else if occurrence > total {
-            items.push(Item {title, occurrence, total, linked: Some(id), chosen: false, owner: Default::default(), due: Default::default()});
+            items.push(Item {
+                title,
+                occurrence,
+                total,
+                linked: Some(id),
+                chosen: false,
+                due: Default::default(),
+            });
         }
     }
     Ok(items)
@@ -121,38 +143,22 @@ fn create(db: &mut Connection, draft: &Extract) -> Result<(), String> {
         .iter()
         .filter(|v| v.chosen && v.linked.is_none())
     {
-        let found = current.iter().find(|v| v.title == item.title && v.occurrence == item.occurrence);
+        let found = current
+            .iter()
+            .find(|v| v.title == item.title && v.occurrence == item.occurrence);
         if note.deleted_at.is_some() || found.is_none_or(|v| v.total != item.total) {
             return Err(t("Checklist changed. Reopen the task list.").to_owned());
         }
         if found.is_some_and(|v| v.linked.is_some()) {
             continue;
         }
-        let due = if item.due.text.trim().is_empty() {
-            None
-        } else {
-            Some(
-                item.due
-                    .text
-                    .trim()
-                    .parse()
-                    .ok()
-                    .and_then(ui::noon)
-                    .ok_or_else(|| t("Use YYYY-MM-DD for the due date.").to_owned())?,
-            )
-        };
-        tx.execute(
-            "INSERT INTO tasks(title,status,priority,project_id,owner,due_date,needs_triage,created_at,updated_at)
-             VALUES(?1,'todo','medium',?2,?3,?4,1,?5,?5)",
-            params![item.title, draft.project, item.owner.text.trim(), due, chrono::Local::now().timestamp()],
-        ).map_err(|e| e.to_string())?;
-        let id = tx.last_insert_rowid();
+        let due = date_picker::selected(&item.due).and_then(ui::noon);
+        let id = super::planning::insert_task(&tx, &item.title, draft.project, due)?;
         tx.execute(
             "INSERT INTO checklist_tasks(note_id,item,occurrence,task_id) VALUES(?1,?2,?3,?4)",
             params![note.id, item.title, item.occurrence, id],
         )
         .map_err(|e| e.to_string())?;
-        vestra_core::add_task_activity(&tx, id, "Task created")?;
     }
     tx.commit().map_err(|e| e.to_string())
 }
@@ -197,6 +203,11 @@ pub(super) fn source(s: &App, id: i64, k: &Kit) -> Option<El> {
 
 pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let draft = s.nv.extract.as_ref().filter(|d| Some(d.note) == s.note)?;
+    let count = draft.items.iter().filter(|item| item.chosen).count();
+    let saved = draft
+        .items
+        .iter()
+        .any(|item| item.linked.is_some_and(|id| s.store.task(id).is_some()));
     let mut panel = col()
         .w(354.)
         .h_full()
@@ -221,11 +232,19 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                 ),
         )
         .child(
-            ui::muted(t("Choose items to link to this note."), k)
-                .w_full()
-                .wrap(),
-        )
-        .child(
+            ui::muted(
+                if saved && count == 0 {
+                    t("Saved in Tasks on this device.")
+                } else {
+                    t("Select items to save as tasks on this device.")
+                },
+                k,
+            )
+            .w_full()
+            .wrap(),
+        );
+    if count > 0 {
+        panel = panel.child(
             crate::select(
                 s,
                 "extract-project",
@@ -237,22 +256,29 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                     }
                 },
             )
+            .label(t("Project"))
             .build(k, layer),
         );
+    }
     let mut list = col()
         .w_full()
         .gap(12.)
         .grow(1.)
         .min_h(0.)
         .scroll(rune::ScrollSpec::default());
-    let mut count = 0;
     for (index, item) in draft.items.iter().enumerate() {
         let mut line = row().w_full().gap(8.).center_y();
         if let Some(id) = item.linked {
             line = line.child(if s.store.task(id).is_some() {
-                btn(None, &format!("TSK-{id:03}"), Look::Outline, true, k)
-                    .key(format!("extract-link-{index}"))
-                    .on_press(move |s: &mut App| s.edit_task(id))
+                btn(
+                    None,
+                    &format!("{} · TSK-{id:03}", t("Open")),
+                    Look::Outline,
+                    true,
+                    k,
+                )
+                .key(format!("extract-link-{index}"))
+                .on_press(move |s: &mut App| s.edit_task(id))
             } else {
                 ui::muted(t("In trash"), k)
             });
@@ -263,7 +289,6 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                 .center()
                 .border(1., k.c.text_muted);
             if item.chosen {
-                count += 1;
                 check = check
                     .fill(k.c.text_base)
                     .child(rune::icon(&ui::CHECK, 12.).color(k.c.page));
@@ -292,36 +317,15 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
             ),
         );
         if item.chosen {
-            list = list.child(
-                row()
-                    .w_full()
-                    .gap(8.)
-                    .child(
-                        el().grow(1.).w(0.).child(
-                            TextInput::new(&item.owner)
-                                .placeholder(t("Owner"))
-                                .width(None)
-                                .on_edit(move |s: &mut App| {
-                                    &mut s.nv.extract.as_mut().unwrap().items[index].owner
-                                })
-                                .build(k)
-                                .key(format!("extract-owner-{index}")),
-                        ),
-                    )
-                    .child(
-                        el().w(144.).child(
-                            TextInput::new(&item.due)
-                                .placeholder("YYYY-MM-DD")
-                                .width(None)
-                                .on_edit(move |s: &mut App| {
-                                    &mut s.nv.extract.as_mut().unwrap().items[index].due
-                                })
-                                .build(k)
-                                .label(t("Due date"))
-                                .key(format!("extract-date-{index}")),
-                        ),
-                    ),
-            );
+            list = list.child(date_picker::field(
+                &item.due,
+                format!("extract-date-{index}"),
+                t("Add due date"),
+                Style::Optional,
+                move |s| &mut s.nv.extract.as_mut().unwrap().items[index].due,
+                k,
+                layer,
+            ));
         }
         list = list.child(el().h(1.).w_full().fill(k.c.border_muted));
     }
@@ -350,6 +354,18 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                 .on_press(submit),
         );
     }
+    let id = draft.note;
+    panel = panel.child(
+        btn(
+            Some(&ui::NOTES),
+            t("Create one task from the whole note"),
+            Look::Ghost,
+            false,
+            k,
+        )
+        .key("note-to-task")
+        .on_press(move |s: &mut App| super::notes_tools::to_task(s, id)),
+    );
     Some(panel)
 }
 
@@ -359,22 +375,42 @@ mod tests {
     #[test]
     fn only_paired_fences_hide_checklist_examples() {
         let items = parse("```sql SELECT 1\n- [ ] First\n```md\n- [ ] Sample\n```\n- [ ] Last");
-        assert_eq!(items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["First", "Last"]);
+        assert_eq!(
+            items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+            ["First", "Last"]
+        );
     }
 
     #[test]
     fn deleting_an_earlier_duplicate_keeps_the_link() {
         let mut db = vestra_core::open_database(std::path::Path::new(":memory:")).unwrap();
         let body = "- [ ] Pay\n- [ ] Pay";
-        let note = vestra_core::create_note(&db, "Test".into(), "".into(), "".into(), body.into(), None, None).unwrap();
-        let mut draft = Extract {note: note.id, project:None, items:parse(body)};
-        draft.items[0].chosen = false;
+        let note = vestra_core::create_note(
+            &db,
+            "Test".into(),
+            "".into(),
+            "".into(),
+            body.into(),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut draft = Extract {
+            note: note.id,
+            project: None,
+            items: parse(body),
+        };
+        draft.items[1].chosen = true;
         create(&mut db, &draft).unwrap();
-        db.execute("UPDATE notes SET body='- [ ] Pay' WHERE id=?1", [note.id]).unwrap();
+        db.execute("UPDATE notes SET body='- [ ] Pay' WHERE id=?1", [note.id])
+            .unwrap();
         assert!(create(&mut db, &draft).is_err());
         let items = linked_items(&db, note.id, "- [ ] Pay").unwrap();
         assert!(!items[0].chosen);
-        assert_eq!(items[0].linked, Some(vestra_core::list_tasks(&db).unwrap()[0].id));
+        assert_eq!(
+            items[0].linked,
+            Some(vestra_core::list_tasks(&db).unwrap()[0].id)
+        );
     }
 
     #[test]
@@ -397,17 +433,23 @@ mod tests {
             project: None,
             items: parse(body),
         };
-        draft.items[2].chosen = false;
-        draft.items[1].due = TextEdit::new("bad");
+        assert!(draft.items.iter().all(|item| !item.chosen));
+        draft.items[0].chosen = true;
+        draft.items[1].chosen = true;
+        draft.items[1].title = "Missing".into();
         assert!(create(&mut db, &draft).is_err());
         assert_eq!(vestra_core::list_tasks(&db).unwrap().len(), 1);
-        draft.items[1].due = TextEdit::new("2026-12-16");
+        draft.items[1].title = "Pay".into();
+        draft.items[1].due = DateFieldState::new(rune_kit::DateValue::new(2026, 12, 16));
         for _ in 0..2 {
             create(&mut db, &draft).unwrap();
         }
 
         assert_eq!(vestra_core::get_note(&db, note.id).unwrap().body, body);
         vestra_core::convert_note_to_task(&db, note.id).unwrap();
-        assert_eq!(vestra_core::list_tasks(&db).unwrap().len(), 3);
+        let tasks = vestra_core::list_tasks(&db).unwrap();
+        assert_eq!(tasks.len(), 3);
+        assert!(tasks.iter().all(|t| t.owner.is_empty()));
+        assert_eq!(tasks.iter().filter(|t| t.due_date.is_some()).count(), 1);
     }
 }

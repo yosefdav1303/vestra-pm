@@ -788,7 +788,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Scrum => body,
         Page::Timeline => pages::timeline(s, &k, &mut layer),
         Page::Projects => body,
-        Page::Calendar => pages::calendar(s, &k),
+        Page::Calendar => pages::calendar(s, &k, &mut layer),
         Page::Focus => pages::focus(s, &k, &mut layer),
         Page::Notes => pages::notes(s, &k, &mut layer, cx.window_size().1),
         Page::Canvas => pages::canvas(s, &k),

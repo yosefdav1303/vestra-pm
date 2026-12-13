@@ -34,11 +34,15 @@ export const ID: Record<string, string> = {
   "Create tasks": "Buat tugas",
   "No open checklist items.": "Semua butir sudah selesai.",
   "In trash": "Di sampah",
-  "Choose items to link to this note.":
-    "Pilih butir yang ingin ditautkan ke catatan ini.",
+  "Go to today": "Hari ini",
+  "Clear date": "Hapus tanggal",
+  "Add due date": "Tambah tenggat",
+  "Select items to save as tasks on this device.":
+    "Pilih butir untuk disimpan di Tasks pada perangkat ini.",
+  "Saved in Tasks on this device.": "Tersimpan di Tasks pada perangkat ini.",
+  "Create one task from the whole note": "Buat satu tugas dari seluruh catatan",
+  "Checklist tasks": "Tugas dari checklist",
   "Tasks from checklist": "Tugas dari checklist",
-  "Use YYYY-MM-DD for the due date.":
-    "Gunakan format YYYY-MM-DD untuk tenggat.",
   "Checklist changed. Reopen the task list.":
     "Checklist berubah. Buka lagi daftar tugas.",
   "Save changes": "Simpan perubahan",
@@ -75,7 +79,6 @@ export const ID: Record<string, string> = {
     "Pilih waktu kosong mendatang. Jam selesai harus setelah jam mulai.",
   "Enter a valid date and time (HH:MM).":
     "Masukkan tanggal dan jam yang valid (JJ:MM).",
-  "Date (YYYY-MM-DD)": "Tanggal (YYYY-MM-DD)",
   "Change due date": "Ubah tenggat",
   "Work session": "Waktu kerja",
   "Change time": "Ubah jam",
@@ -940,6 +943,9 @@ export const ID: Record<string, string> = {
   "The template could not be saved: local storage is full.":
     "Template tidak bisa disimpan: penyimpanan lokal penuh.",
   "just now": "baru saja",
+  "m ago": "menit lalu",
+  "h ago": "jam lalu",
+  "d ago": "hari lalu",
   "Updated {0}": "Diperbarui {0}",
   "{0} min ago": "{0} menit lalu",
   "{0} h ago": "{0} jam lalu",

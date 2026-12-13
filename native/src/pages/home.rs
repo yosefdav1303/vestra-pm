@@ -198,7 +198,7 @@ fn task_line(task: &Task, dated: bool, focusing: bool, timing: &str, k: &Kit) ->
         let due = task
             .due_date
             .and_then(day_of)
-            .map_or(String::new(), |day| day.format("%-d %b").to_string());
+            .map_or(String::new(), |day| super::date_picker::short_day(day));
         line = line.child(text(due).font(face(12.5, 400.0)).color(k.c.text_muted));
     } else {
         if let Some(at) = task.due_date {
@@ -440,7 +440,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 format!(
                     "{} · {} {}",
                     t("Due"),
-                    day_of(at).unwrap_or(now),
+                    super::date_picker::display(day_of(at).unwrap_or(now)),
                     super::calendar::clock(at)
                 )
             })
@@ -917,7 +917,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
     for (at, name, tone) in events.into_iter().take(5) {
         let when = at
             .map(|time| match day_of(time) {
-                Some(day) if day != now => day.format("%-d %b").to_string(),
+                Some(day) if day != now => super::date_picker::short_day(day),
                 _ => super::calendar::clock(time),
             })
             .unwrap_or_default();

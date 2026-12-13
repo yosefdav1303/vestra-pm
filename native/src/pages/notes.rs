@@ -70,6 +70,7 @@ pub fn open_note(s: &mut App, id: i64) {
 }
 
 pub(super) fn close_note(s: &mut App) {
+    s.nv.extract = None;
     s.note = None;
     s.note_dirty = None;
 }

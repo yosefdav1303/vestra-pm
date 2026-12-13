@@ -37,6 +37,7 @@ mod assistant_web;
 mod assistant_web_tests;
 mod calendar;
 mod checklist;
+mod date_picker;
 mod estimate;
 mod planning;
 mod calendar_drag;

@@ -1095,6 +1095,7 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
                 let next = value.to_owned();
                 update(s, id, |note| note.folder = next);
             })
+            .label(t("Folder"))
             .build(k, layer),
             k,
         ))
@@ -1108,6 +1109,7 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
                 Some(parent.as_deref().unwrap_or("")),
                 move |s, value| tools::set_parent(s, id, value.parse().ok()),
             )
+            .label(t("Inside"))
             .build(k, layer),
             k,
         ))
@@ -1125,6 +1127,7 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
                         .write(|connection| vestra_core::set_note_project(connection, id, next));
                 },
             )
+            .label(t("Project"))
             .build(k, layer),
             k,
         ))
@@ -1570,23 +1573,29 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     close_note(s);
                 }),
         )
-        .children(
-            s.note_body
-                .text
-                .lines()
-                .any(|line| matches!(kind(line.trim_start()).0, Kind::Todo(false)))
-                .then(|| {
-                    super::parts::btn(
-                        Some(&ui::LIST_CHECKS),
-                        t("Create tasks"),
-                        super::parts::Look::Outline,
-                        true,
-                        k,
-                    )
-                    .key("note-extract")
-                    .on_press(move |s: &mut App| super::checklist::open(s, id))
-                }),
-        )
+        .child(if s.nv.extract.is_some()
+            || s.note_body.text.lines().any(|line| matches!(kind(line.trim_start()).0, Kind::Todo(false)))
+        {
+            super::parts::btn(
+                Some(&ui::LIST_CHECKS),
+                t("Checklist tasks"),
+                super::parts::Look::Outline,
+                true,
+                k,
+            )
+                .key("note-extract")
+                .on_press(move |s: &mut App| {
+                    if s.nv.extract.is_some() {
+                        s.nv.extract = None;
+                    } else {
+                        super::checklist::open(s, id)
+                    }
+                })
+        } else {
+            tool(&ui::LIST_CHECKS, t("Turn into task"), k)
+                .key("note-to-task")
+                .on_press(move |s: &mut App| tools::to_task(s, id))
+        })
         .child(font_menu)
         .child(
             tool(&ui::PANEL, t("Toggle page details"), k)
@@ -1609,11 +1618,6 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .focusable(true)
             .press_on_return()
             .on_press(move |s: &mut App| tools::toggle_favorite(s, id)),
-        )
-        .child(
-            tool(&ui::LIST_CHECKS, t("Turn into task"), k)
-                .key("note-to-task")
-                .on_press(move |s: &mut App| tools::to_task(s, id)),
         )
         .child(
             tool(&ui::ARCHIVE, t("Archive"), k)

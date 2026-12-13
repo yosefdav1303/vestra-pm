@@ -16,7 +16,7 @@ const BLUE: &str = "#6bbfe8";
 const AMBER: &str = "#edbe5a";
 const OK: &str = "#4fcf8c";
 
-const MONTHS_ID: [&str; 12] = [
+pub(super) const MONTHS_ID: [&str; 12] = [
     "Januari",
     "Februari",
     "Maret",
@@ -318,7 +318,7 @@ fn head(s: &App, k: &Kit) -> El {
             .on_press(|s: &mut App| shift(s, 1)),
         )
         .child(
-            small(t("Today"), true, k)
+            small(t("Go to today"), true, k)
                 .key("cal-today")
                 .on_press(|s: &mut App| {
                     s.cal.hand.days.clear();
@@ -446,7 +446,7 @@ fn cell(
         .clip_corners([0.0; 4])
         .border_sides([0.0, 1.0, 1.0, 0.0], c.border_muted)
         .role("button")
-        .label(format!("{} {day}", t("Date")))
+        .label(super::date_picker::display(day))
         .focusable(true)
         .press_on_return()
         .on_press(move |s: &mut App| s.cal.selected = day)
@@ -1070,7 +1070,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
     panel
 }
 
-pub fn calendar(s: &App, k: &Kit) -> El {
+pub fn calendar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let days = cells(s.month);
     let end = days.last().copied().unwrap_or(s.month);
@@ -1132,6 +1132,6 @@ pub fn calendar(s: &App, k: &Kit) -> El {
         .h_full()
         .on_layout(|s: &mut App, rect| s.cal.hand.page = rect)
         .child(main)
-        .child(super::planning::panel(s, k).unwrap_or_else(|| side(s, &map, k)))
+        .child(super::planning::panel(s, k, layer).unwrap_or_else(|| side(s, &map, k)))
         .children(super::calendar_drag::ghost(s, k))
 }

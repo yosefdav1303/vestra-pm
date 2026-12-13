@@ -17,7 +17,7 @@ use rusqlite::Connection;
 pub struct Draft {
     task: i64,
     original: Option<i64>,
-    date: TextEdit,
+    date: rune_kit::DateFieldState,
     time: TextEdit,
     end: Option<TextEdit>,
     remind: bool,
@@ -35,6 +35,22 @@ pub(super) fn on_date(day: NaiveDate, before: Option<i64>) -> Option<i64> {
         .and_local_timezone(Local)
         .earliest()
         .map(|v| v.timestamp())
+}
+
+pub(super) fn insert_task(
+    tx: &rusqlite::Transaction<'_>,
+    title: &str,
+    project: Option<i64>,
+    due: Option<i64>,
+) -> Result<i64, String> {
+    tx.execute(
+        "INSERT INTO tasks(title,status,priority,project_id,due_date,needs_triage,created_at,updated_at)
+         VALUES(?1,'todo','medium',?2,?3,0,?4,?4)",
+        rusqlite::params![title, project, due, Local::now().timestamp()],
+    ).map_err(|e| e.to_string())?;
+    let id = tx.last_insert_rowid();
+    vestra_core::add_task_activity(tx, id, "Task created")?;
+    Ok(id)
 }
 
 pub(super) fn change_due(db: &Connection, id: i64, due: Option<i64>) -> Result<(), String> {
@@ -112,7 +128,7 @@ fn open(s: &mut App, id: i64, day: NaiveDate, time: String, end: Option<TextEdit
     s.cal.plan = Some(Draft {
         task: id,
         original: s.store.task(id).and_then(|task| task.due_date),
-        date: TextEdit::new(day.to_string()),
+        date: rune_kit::DateFieldState::new(Some(super::date_picker::value(day))),
         time: TextEdit::new(time),
         end,
         remind: true,
@@ -302,12 +318,12 @@ fn field(
         )
 }
 
-pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
+pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let d = s.cal.plan.as_ref()?;
     let id = d.task;
     let task = s.store.task(id)?;
     let session = d.end.is_some();
-    let date = d.date.text.trim().parse::<NaiveDate>().ok();
+    let date = super::date_picker::selected(&d.date);
     let start = date.and_then(|day| at(day, &d.time.text));
     let end = date.and_then(|day| at(day, &d.end.as_ref()?.text));
     let mut pane = col()
@@ -338,7 +354,7 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
             text(format!(
                 "{} · {} {}",
                 t("Due"),
-                day_of(original)?,
+                super::date_picker::display(day_of(original)?),
                 clock(original)
             ))
             .font(face(12., 500.))
@@ -362,13 +378,15 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
         ));
     }
     pane = pane
-        .child(row().w_full().child(field(
+        .child(super::date_picker::field(
             &d.date,
-            "Date (YYYY-MM-DD)",
             "plan-date",
+            t("Date"),
+            super::date_picker::Style::Required,
             |s| &mut s.cal.plan.as_mut().unwrap().date,
             k,
-        )))
+            layer,
+        ))
         .child(times);
     let mut valid = start.is_some();
     let mut info = t("Enter a valid date and time (HH:MM).").to_owned();
@@ -697,11 +715,27 @@ mod tests {
         insert_block(&db, id, 3300, 6000, false).unwrap();
         assert_eq!(vestra_core::get_task(&db, id).unwrap().due_date, Some(9000));
         assert!(vestra_core::list_focus_sessions(&db).unwrap().is_empty());
-        let other = vestra_core::create_task(&mut db, "New".into(), "".into(), "medium".into(), None, None).unwrap();
-        db.execute("UPDATE tasks SET status='done' WHERE id=?1", [id]).unwrap();
+        let other = vestra_core::create_task(
+            &mut db,
+            "New".into(),
+            "".into(),
+            "medium".into(),
+            None,
+            None,
+        )
+        .unwrap();
+        db.execute("UPDATE tasks SET status='done' WHERE id=?1", [id])
+            .unwrap();
         insert_block(&db, other.id, 600, 3300, false).unwrap();
-        db.execute("UPDATE tasks SET status='todo' WHERE id=?1", [id]).unwrap();
-        let slots: i64 = db.query_row("SELECT COUNT(*) FROM work_blocks WHERE task_id=?1", [id], |row| row.get(0)).unwrap();
+        db.execute("UPDATE tasks SET status='todo' WHERE id=?1", [id])
+            .unwrap();
+        let slots: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM work_blocks WHERE task_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(slots, 1);
     }
 }

@@ -439,7 +439,7 @@ fn finish(
     if !body.trim().is_empty() {
         vestra_core::create_note(
             &tx,
-            format!("{} · {date}", t("Daily review")),
+            format!("{} · {}", t("Daily review"), super::date_picker::display(date)),
             String::new(),
             String::new(),
             body.trim().to_owned(),
@@ -580,7 +580,7 @@ fn review(s: &App, k: &Kit) -> El {
                     ui::muted(
                         format!(
                             "{} · {}",
-                            day_of(original).unwrap(),
+                            super::date_picker::display(day_of(original).unwrap()),
                             calendar::clock(original)
                         ),
                         k,

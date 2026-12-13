@@ -290,10 +290,9 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
     let due = match task.due_date.and_then(|at| day_of(at).map(|day| (day, at))) {
         Some((day, at)) => {
             let date = if day == today {
-                t("Today").to_owned()
+                t("today").to_owned()
             } else {
-                let month: String = super::calendar::month_name(day).chars().take(3).collect();
-                format!("{} {month}", day.format("%-d"))
+                super::date_picker::short_day(day)
             };
             let color = if !is_open(task) {
                 c.text_faint

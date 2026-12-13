@@ -26,6 +26,8 @@ pub struct Sheet {
     pub body: TextEdit,
     pub folder: String,
     pub task: TextEdit,
+    due: rune_kit::DateFieldState,
+    parsed_due: Option<i64>,
     pub about: TextEdit,
     pub priority: String,
     pub project: Option<i64>,
@@ -43,6 +45,8 @@ impl Default for Sheet {
             body: TextEdit::new(""),
             folder: "Work".into(),
             task: TextEdit::new(""),
+            due: Default::default(),
+            parsed_due: None,
             about: TextEdit::new(""),
             priority: "medium".into(),
             project: None,
@@ -61,6 +65,7 @@ pub fn open(s: &mut App, tab: Tab, title: &str) {
         task: TextEdit::new(title),
         ..Sheet::default()
     };
+    sync_due(s);
     match tab {
         Tab::Note => s.sheet.title.focused = true,
         Tab::Task => s.sheet.task.focused = true,
@@ -89,7 +94,15 @@ fn save_note(s: &mut App, _: &mut Tx) {
     super::new_note(s, &title, &folder, &tags, &body);
 }
 
-/// The task as it will be saved: what the title says wins over the Priority menu.
+fn sync_due(s: &mut App) {
+    let parsed = super::quickadd::parse(&s.sheet.task.text, chrono::Local::now()).due;
+    if parsed != s.sheet.parsed_due {
+        s.sheet.due = super::date_picker::from_timestamp(parsed);
+        s.sheet.parsed_due = parsed;
+    }
+}
+
+/// Keep a parsed time when the calendar changes the day.
 fn read(s: &App) -> (super::quickadd::Quick, bool) {
     let typed = s.sheet.task.text.trim();
     let mut quick = super::quickadd::parse(typed, chrono::Local::now());
@@ -102,6 +115,8 @@ fn read(s: &App) -> (super::quickadd::Quick, bool) {
         });
     let parsed =
         quick.title != typed || quick.due.is_some() || !quick.repeat.is_empty() || said_priority;
+    quick.due = super::date_picker::selected(&s.sheet.due)
+        .and_then(|day| super::planning::on_date(day, quick.due));
     if quick.title.is_empty() {
         quick.title = typed.to_owned();
     }
@@ -342,6 +357,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                 .width(None)
                 .placeholder(t("What needs to move forward?"))
                 .on_edit(|s: &mut App| &mut s.sheet.task)
+                .on_change(|s: &mut App, _| sync_due(s))
                 .on_submit(save_task)
                 .build(k)
                 .key("sheet-task-title"),
@@ -366,10 +382,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             )
             .child(square_chip(quick.title.clone(), k));
         if let Some(due) = quick.due {
-            chips = chips.child(square_chip(
-                ui::day_of(due).map_or_else(String::new, |day| day.format("%-d %b").to_string()),
-                k,
-            ));
+            chips = chips.child(square_chip(super::calendar::clock(due), k));
         }
         chips = chips.child(square_chip(
             ui::priority_label(quick.priority).to_owned(),
@@ -424,6 +437,15 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                 k,
             )),
     )
+    .child(super::date_picker::field(
+        &s.sheet.due,
+        "sheet-due",
+        t("Add due date"),
+        super::date_picker::Style::Optional,
+        |s| &mut s.sheet.due,
+        k,
+        menus,
+    ))
     .child(
         row().w_full().child(field(
             t("Description"),

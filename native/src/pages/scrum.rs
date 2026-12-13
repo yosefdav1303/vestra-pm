@@ -142,7 +142,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
     let due = task.due_date.and_then(day_of);
     let (when, ink) = match (done, task.completed_at.and_then(day_of), due) {
         (true, Some(day), _) => (
-            format!("{} {}", t("done"), day.format("%-d %b")),
+            format!("{} {}", t("done"), super::date_picker::short_day(day)),
             c.text_muted,
         ),
         (_, _, None) => (t("no due date").to_owned(), c.text_muted),
@@ -151,7 +151,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
             ui::rgb(RED),
         ),
         (false, _, Some(day)) if day == today => (t("today").to_owned(), ui::rgb(AMBER)),
-        (_, _, Some(day)) => (day.format("%-d %b").to_string(), c.text_muted),
+        (_, _, Some(day)) => (super::date_picker::short_day(day), c.text_muted),
     };
     let mut foot = row()
         .w_full()
@@ -682,8 +682,8 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             pick = pick.child(
                 text(format!(
                     "{} – {}{tail}",
-                    from.format("%-d %b"),
-                    to.format("%-d %b")
+                    super::date_picker::short_day(from),
+                    super::date_picker::short_day(to)
                 ))
                 .font(face(12.5, 400.0))
                 .color(c.text_muted),

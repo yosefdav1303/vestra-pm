@@ -1,15 +1,14 @@
 //! Task editor anchored to the right edge of the workspace.
 
-use chrono::{Datelike, Local, NaiveDate, TimeZone};
+use chrono::{Local, TimeZone};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{
-    Button, ButtonVariant, DateField, DateValue, Kit, SelectOption, TextArea, TextInput,
-};
+use rune_kit::{Button, ButtonVariant, DateValue, Kit, SelectOption, TextArea, TextInput};
 use vestra_core::{Task, TaskComment};
 
+use super::date_picker::{self, Style, naive_date};
 use super::project_options;
 use crate::i18n::t;
-use crate::ui::{self, day_of};
+use crate::ui;
 use crate::{App, select};
 
 const STATUSES: [&str; 4] = ["todo", "in_progress", "blocked", "done"];
@@ -38,15 +37,6 @@ pub struct Edits {
     pub subtask: TextEdit,
     pub comment: TextEdit,
     pub comments: Vec<TaskComment>,
-}
-
-fn date_value(timestamp: Option<i64>) -> Option<DateValue> {
-    let day = timestamp.and_then(day_of)?;
-    DateValue::new(day.year(), day.month() as u8, day.day() as u8)
-}
-
-fn naive_date(value: DateValue) -> Option<NaiveDate> {
-    NaiveDate::from_ymd_opt(value.year(), value.month().into(), value.day().into())
 }
 
 /// Clearing the date clears the timestamp. A new date keeps the local time.
@@ -91,8 +81,8 @@ pub fn ordered(start: Option<i64>, due: Option<i64>) -> (Option<i64>, Option<i64
 pub fn edits(s: &App, task: &Task) -> Edits {
     Edits {
         original: task.clone(),
-        start: rune_kit::DateFieldState::new(date_value(task.start_date)),
-        due: rune_kit::DateFieldState::new(date_value(task.due_date)),
+        start: date_picker::from_timestamp(task.start_date),
+        due: date_picker::from_timestamp(task.due_date),
         owner: TextEdit::new(task.owner.clone()),
         estimate: TextEdit::new(
             super::estimate::points(&task.estimate)
@@ -626,22 +616,28 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .child(pair(
             field(
                 t("Start date"),
-                DateField::new(&s.edits.start)
-                    .width(None)
-                    .today(date_value(Some(Local::now().timestamp())).unwrap())
-                    .on_edit(|s: &mut App| &mut s.edits.start)
-                    .key("detail-start")
-                    .build(k, &mut menus),
+                date_picker::field(
+                    &s.edits.start,
+                    "detail-start",
+                    t("Start date"),
+                    Style::Optional,
+                    |s| &mut s.edits.start,
+                    k,
+                    &mut menus,
+                ),
                 k,
             ),
             field(
                 t("Due date"),
-                DateField::new(&s.edits.due)
-                    .width(None)
-                    .today(date_value(Some(Local::now().timestamp())).unwrap())
-                    .on_edit(|s: &mut App| &mut s.edits.due)
-                    .key("detail-due")
-                    .build(k, &mut menus),
+                date_picker::field(
+                    &s.edits.due,
+                    "detail-due",
+                    t("Due date"),
+                    Style::Optional,
+                    |s| &mut s.edits.due,
+                    k,
+                    &mut menus,
+                ),
                 k,
             ),
         ))
