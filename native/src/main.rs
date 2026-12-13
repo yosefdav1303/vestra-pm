@@ -267,6 +267,7 @@ fn workspace(notch: bool) -> App {
     pages::load_chats(&mut app);
     pages::load_ai(&mut app);
     pages::load_skills(&mut app);
+    pages::auto_install(&mut app);
     app
 }
 

@@ -137,7 +137,7 @@ pub use settings_models::tick_models;
 pub use settings_sub::tick_ai;
 pub use settings_system::tick_update;
 pub use settings_usage::tick_usage;
-pub use skills::{load_skills, tick_skills};
+pub use skills::{auto_install, load_skills, tick_skills};
 pub use task_detail::{Edits as TaskEdits, detail_dialog, edits as task_edits};
 pub use tasklist::{TaskView, tasks, work_tabs};
 pub use tasks::project_options;
