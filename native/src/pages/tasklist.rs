@@ -52,7 +52,7 @@ fn face(size: f32, weight: f32) -> TextStyle {
 pub fn work_tabs(s: &App, k: &Kit) -> El {
     let tab = |page: Option<Page>, name: &'static str, glyph: &'static Icon| {
         let on = page == Some(s.page);
-        let ink = if on { k.c.text_base } else { k.c.text_muted };
+        let ink = if on { ui::active_ink(k) } else { k.c.text_muted };
         let mut item = row()
             .key(name)
             .h(28.0)

@@ -878,6 +878,10 @@ pub fn t(source: &str) -> &str {
         "All" => "Semua",
         "Open Focus" => "Buka Focus",
         "sessions done" => "sesi selesai",
+        "Target 4 sessions" => "Target 4 sesi",
+        "day in a row" | "days in a row" => "hari berturut-turut",
+        "yesterday" => "kemarin",
+        "Tick tasks for bulk actions" => "Centang tugas untuk melakukan tindakan sekaligus",
         "Agenda" => "Agenda",
         "Nothing coming up." => "Belum ada yang akan datang.",
         "Answers from local notes, tasks, and files. Sources are always shown." => {
@@ -995,6 +999,12 @@ pub fn t(source: &str) -> &str {
         "No sessions yet" => "Belum ada sesi",
         "Length" => "Durasi",
         "Language" => "Bahasa",
+        "Language and theme of the main window." => "Bahasa dan tema jendela utama.",
+        "Shown in the greeting on Home." => "Tampil di sapaan pada Home.",
+        "Menu names stay in English." => "Nama menu tetap dalam bahasa Inggris.",
+        "Applies to this window only. The Notch always stays dark." => "Hanya untuk jendela ini. Notch selalu gelap.",
+        "Color theme" => "Tema warna",
+        "Each theme has a dark and a light version." => "Tiap tema punya versi gelap dan terang.",
         "Welcome to Vestra" => "Selamat datang di Vestra",
         "Three quick choices. You can change them later in Settings." => {
             "Tiga pilihan singkat. Bisa diubah nanti di Settings."

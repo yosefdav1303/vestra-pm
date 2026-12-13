@@ -8,16 +8,37 @@ use vestra_core::Task;
 use crate::i18n::t;
 
 thread_local! {
-    static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static THEME: std::cell::Cell<Theme> = const { std::cell::Cell::new(Theme { light: false, pink: false }) };
 }
 
-/// Says which theme the view being built paints in.
-pub fn set_light(on: bool) {
-    LIGHT.with(|light| light.set(on));
+#[derive(Clone, Copy)]
+pub struct Theme {
+    pub light: bool,
+    pub pink: bool,
 }
 
-pub fn light() -> bool {
-    LIGHT.with(std::cell::Cell::get)
+pub fn set_theme(theme: Theme) {
+    THEME.set(theme);
+}
+
+pub fn theme() -> Theme {
+    THEME.get()
+}
+
+pub const PINK_DARK: &str = "#f3a9c5";
+pub const PINK_LIGHT: &str = "#b52461";
+
+fn pink_color(value: &str, light: bool) -> &str {
+    let (dark, pale) = match value {
+        "#e5e5e5" => (PINK_DARK, PINK_LIGHT),
+        "#171717" => ("#301220", "#ffffff"),
+        "#0c0e11" => ("#191319", "#fff7fa"),
+        "#111112" | "#10141d" => ("#201920", "#ffffff"),
+        "#171b23" | "#171d2a" => ("#402735", "#fce4ef"),
+        "#fbbf24" if light => return "#8a5405",
+        _ => return value,
+    };
+    if light { pale } else { dark }
 }
 
 /// The light theme's value for one of the dark theme's surface colours.
@@ -37,8 +58,14 @@ pub fn light_of(value: &str) -> &str {
 }
 
 pub fn rgb(value: &str) -> Color {
-    let value = if light() { light_of(value) } else { value };
+    let Theme { light, pink } = theme();
+    let value = if pink { pink_color(value, light) } else { value };
+    let value = if light { light_of(value) } else { value };
     rune::color::hex(value).unwrap_or(Color::WHITE)
+}
+
+pub fn active_ink(k: &Kit) -> Color {
+    if theme().pink { k.c.bg_contrast } else { k.c.text_base }
 }
 
 pub const STATUSES: [&str; 4] = ["todo", "in_progress", "blocked", "done"];

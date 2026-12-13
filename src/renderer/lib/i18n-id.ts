@@ -332,6 +332,9 @@ export const ID: Record<string, string> = {
   "Skip timer phase": "Lewati fase timer",
   "Up next": "Berikutnya",
   "sessions done": "sesi selesai",
+  "Target 4 sessions": "Target 4 sesi",
+  "day in a row": "hari berturut-turut",
+  "days in a row": "hari berturut-turut",
   "Stats ↗": "Statistik ↗",
   Untitled: "Tanpa judul",
   "Unknown artist": "Artis tidak diketahui",
@@ -963,6 +966,7 @@ export const ID: Record<string, string> = {
   Appearance: "Tampilan",
   "Language and theme of the main window.": "Bahasa dan tema jendela utama.",
   Language: "Bahasa",
+  "Menu names stay in English.": "Nama menu tetap dalam bahasa Inggris.",
   "Menu names stay in English. The app reloads to apply.":
     "Nama menu tetap berbahasa Inggris. Aplikasi dimuat ulang untuk menerapkan.",
   Theme: "Tema",

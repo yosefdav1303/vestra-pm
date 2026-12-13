@@ -19,14 +19,12 @@ fn greeting() -> &'static str {
     }
 }
 
-/// The short form the overview uses: `1 h`, `yesterday`, `3 d`.
 fn short_ago(at: i64) -> String {
     let minutes = (Local::now().timestamp() - at).max(0) / 60;
-    match minutes {
-        0..=59 => format!("{} m", minutes.max(1)),
-        60..=1439 => format!("{} h", minutes / 60),
-        1440..=2879 => t("yesterday").to_owned(),
-        _ => format!("{} d", minutes / 1440),
+    if (1440..2880).contains(&minutes) {
+        t("yesterday").to_owned()
+    } else {
+        super::parts::ago(at)
     }
 }
 
@@ -37,6 +35,9 @@ fn title(words: &str, k: &Kit) -> El {
 }
 
 fn panel(k: &Kit) -> El {
+    if ui::theme().pink {
+        return col().w_full().padding(8.0);
+    }
     ui::card(k).w_full().radius(16.0).px(16.0).py(14.0)
 }
 
@@ -225,6 +226,7 @@ fn task_line(task: &Task, dated: bool, focusing: bool, timing: &str, k: &Kit) ->
 
 pub fn home(s: &App, k: &Kit, body: El) -> El {
     let c = &k.c;
+    let pink = ui::theme().pink;
     let now = ui::today();
     let name = s.store.setting("native.name").unwrap_or_default();
     let hello = if name.trim().is_empty() {
@@ -294,12 +296,16 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         .h(48.0)
         .px(14.0)
         .gap(8.0)
-        .center_y()
-        .radius(15.0)
-        .linear_gradient(
+        .center_y();
+    let bar = if pink {
+        bar.radius(8.0).fill(c.layer_01)
+    } else {
+        bar.radius(15.0).linear_gradient(
             std::f32::consts::PI,
             [(0.0, ui::rgb("#1c1f26")), (1.0, ui::rgb("#111112"))],
         )
+    };
+    let bar = bar
         .border(1.0, c.border_muted)
         .child(
             el().size(20.0, 20.0)
@@ -450,8 +456,10 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         } else {
             format!("{} {} {}", t("Start focus"), s.timer.minutes, t("min"))
         };
-        let mut hero = panel(k)
-            .padding(22.)
+        let mut hero = ui::card(k)
+            .w_full()
+            .radius(if pink { 8.0 } else { 16.0 })
+            .padding(if pink { 19.0 } else { 22.0 })
             .gap(14.)
             .child(
                 row()
@@ -794,7 +802,11 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .role("button")
                 .label(name.clone())
                 .focusable(true)
-                .child(page_icon(&ui::NOTES, k))
+                .child(if pink {
+                    icon(&ui::NOTES, 15.0).color(c.text_faint)
+                } else {
+                    page_icon(&ui::NOTES, k)
+                })
                 .child(
                     text(name)
                         .font(face(12.5, 600.0))
@@ -837,7 +849,9 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
     }
     let pips = (0..4).fold(row().w_full().gap(5.0).pt(10.0), |line, index| {
         line.child(el().grow(1.0).h(6.0).radius(3.0).fill(if index < sessions {
-            ui::rgb("#4ade80")
+            if pink { c.bg_contrast } else { ui::rgb("#4ade80") }
+        } else if pink {
+            c.border_muted
         } else {
             c.layer_02
         }))
@@ -850,7 +864,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .child(title("Focus", k))
                 .child(spacer())
                 .child(
-                    text(format!("target 4 {}", t("sessions")))
+                    text(t("Target 4 sessions"))
                         .font(face(12.5, 400.0))
                         .color(c.text_muted),
                 ),
@@ -866,14 +880,14 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     } else {
                         format!("{}m", logged / 60)
                     })
-                    .font(ui::display(34.0, 800.0).lh(40.0))
+                    .font(ui::display(28.0, 700.0).lh(40.0))
                     .color(c.text_base),
                 )
                 .child(
                     text(format!(
-                        "{sessions} {}\nstreak {streak} {}",
+                        "{sessions} {}\n{streak} {}",
                         t("sessions done"),
-                        if streak == 1 { t("day") } else { t("days") }
+                        if streak == 1 { t("day in a row") } else { t("days in a row") }
                     ))
                     .font(face(12.0, 400.0).lh(17.0))
                     .color(c.text_muted),
@@ -1036,26 +1050,27 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
     if show("today") {
         grid = grid.child(col().grow(1.8).w(0.).gap(16.).child(today));
     }
-    let mut side = col().grow(1.).w(0.).gap(14.);
-    if show("agenda") {
-        side = side.child(agenda);
+    let mut side = col().grow(1.).w(0.).gap(14.0);
+    let mut has_widgets = false;
+    for (id, widget) in [
+        ("agenda", agenda),
+        ("recent", recent),
+        ("focus", focus),
+        ("sprint", sprint),
+        ("assistant", assistant),
+    ] {
+        if show(id) {
+            if pink && has_widgets {
+                side = side.child(el().h(1.0).w_full().fill(c.border_muted));
+            }
+            side = side.child(widget);
+            has_widgets = true;
+        }
     }
-    if show("recent") {
-        side = side.child(recent);
-    }
-    if show("focus") {
-        side = side.child(focus);
-    }
-    if show("sprint") {
-        side = side.child(sprint);
-    }
-    if show("assistant") {
-        side = side.child(assistant);
-    }
-    if ["agenda", "recent", "focus", "sprint", "assistant"]
-        .iter()
-        .any(|id| show(id))
-    {
+    if has_widgets {
+        if pink && show("today") {
+            grid = grid.child(el().w(1.0).h_full().fill(c.border_muted));
+        }
         grid = grid.child(side);
     }
     body.child(head)
