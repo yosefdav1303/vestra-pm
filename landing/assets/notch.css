@@ -215,7 +215,7 @@ h1 { font-size: clamp(70px, 7.1vw, 104px); }
 .notch-rail svg { width: 18px; height: 18px; }
 .tools { border-left: 1px solid var(--line); padding-left: 8px; }
 .tools button { width: 44px; padding: 0; }
-.state { justify-content: center; gap: 20px; padding: 0 26px; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.state { justify-content: center; gap: 20px; padding: 0 26px; min-width: 0; min-height: 0; overflow: auto; }
 .state strong { display: block; font-size: 20px; line-height: 1.35; }
 .state span, .state div { min-width: 0; }
 .state button { font-size: 14px; padding: 0 10px; }
