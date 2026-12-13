@@ -98,71 +98,101 @@
         <a href="#pm">Workspace <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a>
       </div>
     </section>
-    <section id="pm" class="workspace" aria-labelledby="pm-title">
-      <h2 id="pm-title">Vestra</h2>
-      <div class="controls">
-        <div class="tabs modes" role="tablist" aria-label="Vestra previews">
-          <button role="tab" id="tab-home" aria-selected="true" aria-controls="home">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v11h-6v-8H9v8H3Z"/></svg>Home
-          </button>
-          <button role="tab" id="tab-canvas" aria-selected="false" tabindex="-1" aria-controls="canvas">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M10 6h5q3 0 3 3v5"/></svg>Canvas
-          </button>
-          <button role="tab" id="tab-scrum" aria-selected="false" tabindex="-1" aria-controls="scrum">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8v5m4-5v8m4-8v3"/></svg>Scrum
-          </button>
-          <button role="tab" id="tab-assistant" aria-selected="false" tabindex="-1" aria-controls="assistant">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3Z"/><path d="M8 9h8m-8 4h5"/></svg>Assistant
-          </button>
-        </div>
-      </div>
-      <div class="previews">
-        <div id="home" role="tabpanel" aria-labelledby="tab-home">
-          <a class="screenshot" href="assets/overview.webp" aria-label="Open the full-size Vestra Home preview">
-            <img src="assets/overview.webp" width="2880" height="1800" loading="lazy" alt="Vestra Home with today's tasks, active sprint, agenda and focus sessions">
-          </a>
-          <div class="quick-add">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-            <span>Review sprint goals <mark>today at 2pm</mark></span>
-          </div>
-          <label class="arrival">
-            <input type="checkbox" id="home-done">
-            <span>Review sprint goals</span>
-            <time datetime="14:00">2:00 PM</time>
-          </label>
-        </div>
-        <div id="canvas" role="tabpanel" aria-labelledby="tab-canvas" tabindex="0" hidden>
-          <div class="map">
-            <h3>Checkout flow</h3>
-            <p class="sr-only">Cart leads to both Guest checkout and Sign in.</p>
-            <svg aria-hidden="true" viewBox="0 0 100 60" preserveAspectRatio="none">
-              <path d="M25 30H50V15H75M50 30V45H75"/>
-            </svg>
-            <div class="note">Cart</div>
-            <div class="note">Guest checkout</div>
-            <div class="note">Sign in</div>
+    <section id="pm" aria-labelledby="pm-title">
+      <div class="workspace">
+        <h2 id="pm-title">Vestra</h2>
+        <div class="controls">
+          <div class="tabs modes" role="tablist" aria-label="Vestra previews">
+            <button role="tab" id="tab-home" aria-selected="true" aria-controls="home">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v11h-6v-8H9v8H3Z"/></svg>Home
+            </button>
+            <button role="tab" id="tab-notes" aria-selected="false" tabindex="-1" aria-controls="notes">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v14l-4 4H5zM15 21v-5h4M9 8h6m-6 4h4"/></svg>Notes
+            </button>
+            <button role="tab" id="tab-canvas" aria-selected="false" tabindex="-1" aria-controls="canvas">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M10 6h5q3 0 3 3v5"/></svg>Canvas
+            </button>
+            <button role="tab" id="tab-projects" aria-selected="false" tabindex="-1" aria-controls="projects">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h7l2 3h9v12H3zM3 11h18"/></svg>Projects
+            </button>
+            <button role="tab" id="tab-scrum" aria-selected="false" tabindex="-1" aria-controls="scrum">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8v5m4-5v8m4-8v3"/></svg>Sprint
+            </button>
+            <button role="tab" id="tab-assistant" aria-selected="false" tabindex="-1" aria-controls="assistant">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3Z"/><path d="M8 9h8m-8 4h5"/></svg>Assistant
+            </button>
           </div>
         </div>
-        <div id="scrum" role="tabpanel" aria-labelledby="tab-scrum" tabindex="0" hidden>
-          <div class="sprint">
-            <h3>Sprint 12 <small>2 / 4</small></h3>
-            <div class="completion" aria-hidden="true"><span></span></div>
-            <div class="board">
-              <strong>To do</strong><strong>In progress</strong><strong>Done</strong>
-              <div class="completed-task">Review sprint goals<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></div>
-              <div>Plan user tests</div><div>Map cart flow</div><div>Talk to users</div>
+        <div class="previews">
+          <div id="home" role="tabpanel" aria-labelledby="tab-home">
+            <a class="screenshot" href="assets/overview.webp" aria-label="Open the full-size Vestra Home preview">
+              <img src="assets/overview.webp" width="2880" height="1800" loading="lazy" alt="Vestra Home with today's tasks, active sprint, agenda and focus sessions">
+            </a>
+            <div class="quick-add">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <span>Review sprint goals <mark>today at 2pm</mark></span>
+            </div>
+            <label class="arrival">
+              <input type="checkbox" id="home-done">
+              <span>Review sprint goals</span>
+              <time datetime="14:00">2:00 PM</time>
+            </label>
+          </div>
+          <div id="notes" role="tabpanel" aria-labelledby="tab-notes" tabindex="0" hidden>
+            <article class="editor">
+              <small>Notes / Checkout revamp</small>
+              <h3>Interview notes</h3>
+              <blockquote>“I just want to pay without signing up.”</blockquote>
+              <p class="typed">Offer guest checkout</p>
+              <p class="next-task">Map cart flow</p>
+            </article>
+          </div>
+          <div id="canvas" role="tabpanel" aria-labelledby="tab-canvas" tabindex="0" hidden>
+            <div class="map">
+              <h3>Checkout flow</h3>
+              <p class="sr-only">Cart leads to both Guest checkout and Sign in.</p>
+              <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <path d="M39 50C51 50 49 25 61 25"/>
+                <path d="M39 50C51 50 49 75 61 75"/>
+              </svg>
+              <div class="note">Cart</div>
+              <div class="note">Guest checkout</div>
+              <div class="note">Sign in</div>
             </div>
           </div>
-        </div>
-        <div id="assistant" role="tabpanel" aria-labelledby="tab-assistant" tabindex="0" hidden>
-          <div class="chat">
-            <p>What’s left in Sprint 12?</p>
-            <h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 4 2 7 7 2-7 2-2 7-2-7-7-2 7-2zM19 2v6m-3-3h6"/></svg>Assistant</h3>
-            <ul>
-              <li>Map cart flow <span>In progress</span></li>
-              <li>Plan user tests <span>To do</span></li>
-            </ul>
-            <button class="source" type="button">Sprint 12 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+          <div id="projects" role="tabpanel" aria-labelledby="tab-projects" tabindex="0" hidden>
+            <div class="project">
+              <small>Projects / Timeline</small>
+              <h3>Checkout revamp</h3>
+              <div class="timeline">
+                <div class="days" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span></div>
+                <div class="schedule">Talk to users <span class="sr-only">Monday to Tuesday</span><i></i></div>
+                <div class="schedule">Map cart flow <span class="sr-only">Tuesday to Thursday</span><i></i></div>
+                <div class="schedule">Plan user tests <span class="sr-only">Thursday to Friday</span><i></i></div>
+              </div>
+            </div>
+          </div>
+          <div id="scrum" role="tabpanel" aria-labelledby="tab-scrum" tabindex="0" hidden>
+            <div class="sprint">
+              <h3>Sprint 12 <small><span aria-hidden="true">1 / 4</span><span>2 / 4</span></small></h3>
+              <div class="completion" aria-hidden="true"><span></span></div>
+              <div class="board">
+                <strong>To do</strong><strong>In progress</strong><strong>Done</strong>
+                <div class="completed-task">Review sprint goals<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></div>
+                <div>Plan user tests</div><div>Map cart flow</div><div>Talk to users</div>
+              </div>
+            </div>
+          </div>
+          <div id="assistant" role="tabpanel" aria-labelledby="tab-assistant" tabindex="0" hidden>
+            <div class="chat">
+              <p>What’s left in Sprint 12?</p>
+              <h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 4 2 7 7 2-7 2-2 7-2-7-7-2 7-2zM19 2v6m-3-3h6"/></svg>Assistant</h3>
+              <ul>
+                <li>Map cart flow <span>In progress</span></li>
+                <li>Plan user tests <span>To do</span></li>
+              </ul>
+              <button class="source" type="button">Sprint 12 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+            </div>
           </div>
         </div>
       </div>

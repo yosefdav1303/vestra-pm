@@ -29,15 +29,25 @@ function setPaused(paused) {
   syncClock();
 }
 
-setPaused(reducedMotion.matches);
-reducedMotion.addEventListener("change", () =>
-  setPaused(reducedMotion.matches),
-);
-motion.addEventListener("click", () =>
-  setPaused(!hero.classList.contains("paused")),
-);
+let waitingForScroll = true;
+
+function startNotch() {
+  if (!waitingForScroll) return;
+  waitingForScroll = false;
+  setPaused(reducedMotion.matches);
+}
+
+setPaused(true);
+reducedMotion.addEventListener("change", () => {
+  setPaused(waitingForScroll || reducedMotion.matches);
+});
+motion.addEventListener("click", () => {
+  waitingForScroll = false;
+  setPaused(!hero.classList.contains("paused"));
+});
 for (const mode of modes) {
   mode.addEventListener("click", (event) => {
+    startNotch();
     showPreview(mode, event.detail === 0);
   });
 }
@@ -119,39 +129,90 @@ for (const checkbox of [done, homeDone]) {
   });
 }
 
-const workspace = document.querySelector(".workspace");
+const tour = document.querySelector("#pm");
+const workspace = tour.querySelector(".workspace");
 const tabs = [...workspace.querySelectorAll('[role="tab"]')];
-const home = document.querySelector("#home");
-const capture = new IntersectionObserver(
-  ([entry]) => {
-    if (!entry.isIntersecting) return;
-    home.classList.add("receiving");
-    capture.disconnect();
-  },
-  { rootMargin: "0px 0px 60px" },
-);
-capture.observe(homeDone);
-home.addEventListener("animationend", (event) => {
-  if (event.animationName === "capture") home.classList.remove("receiving");
-});
+let activeTab = tabs[0];
+let stepHeight = 0;
+let stickyTop = 0;
+let frame;
 
 function showWorkspace(tab) {
+  if (tab === activeTab) return;
+  const focusOnTab = tabs.includes(document.activeElement);
+  activeTab = tab;
   for (const item of tabs) {
     item.setAttribute("aria-selected", String(item === tab));
     item.tabIndex = item === tab ? 0 : -1;
     const panel = document.getElementById(item.getAttribute("aria-controls"));
     panel.hidden = item !== tab;
   }
+  if (focusOnTab) tab.focus({ preventScroll: true });
 }
+
+// Each panel has a one-second paused CSS timeline. Scroll distance sets its playhead.
+function scrubWorkspace() {
+  frame = undefined;
+  if (!stepHeight) return;
+  const offset = stickyTop - tour.getBoundingClientRect().top;
+  const position = Math.max(0, Math.min(tabs.length, offset / stepHeight));
+  const index = Math.min(tabs.length - 1, Math.floor(position));
+  showWorkspace(tabs[index]);
+  const delay = `-${Math.round((position - index) * 1000)}ms`;
+  if (workspace.style.getPropertyValue("--seek") !== delay) {
+    workspace.style.setProperty("--seek", delay);
+  }
+}
+
+function scheduleScrub() {
+  if (stepHeight && frame === undefined) {
+    frame = requestAnimationFrame(scrubWorkspace);
+  }
+}
+
+function layoutTour() {
+  stepHeight = reducedMotion.matches
+    ? 0
+    : Math.round(workspace.offsetHeight * 0.65);
+  stickyTop = Math.min(0, window.innerHeight - workspace.offsetHeight);
+  workspace.style.top = `${stickyTop}px`;
+  tour.style.setProperty("--distance", `${stepHeight * tabs.length}px`);
+  scheduleScrub();
+}
+
+function selectTab(tab) {
+  if (stepHeight) {
+    const start = window.scrollY + tour.getBoundingClientRect().top - stickyTop;
+    window.scrollTo({
+      top: start + (tabs.indexOf(tab) + 0.9) * stepHeight,
+      behavior: "instant",
+    });
+    scheduleScrub();
+  }
+  showWorkspace(tab);
+}
+
+layoutTour();
+new ResizeObserver(layoutTour).observe(workspace);
+window.addEventListener("resize", layoutTour);
+window.addEventListener(
+  "scroll",
+  () => {
+    if (window.scrollY > 0) startNotch();
+    scheduleScrub();
+  },
+  { passive: true },
+);
+reducedMotion.addEventListener("change", layoutTour);
 
 document.querySelector(".source").addEventListener("click", () => {
   const scrum = document.querySelector("#tab-scrum");
-  showWorkspace(scrum);
-  scrum.focus();
+  selectTab(scrum);
+  scrum.focus({ preventScroll: true });
 });
 
 tabs.forEach((tab, index) => {
-  tab.addEventListener("click", () => showWorkspace(tab));
+  tab.addEventListener("click", () => selectTab(tab));
   tab.addEventListener("keydown", (event) => {
     const target = {
       ArrowRight: (index + 1) % tabs.length,
@@ -161,8 +222,7 @@ tabs.forEach((tab, index) => {
     }[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    showWorkspace(tabs[target]);
-    tabs[target].focus();
+    selectTab(tabs[target]);
   });
 });
 
