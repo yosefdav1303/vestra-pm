@@ -650,6 +650,8 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         s.island.ask_translate = false;
         s.open = None;
         s.island.shell.redraw = true;
+        tx.focus_window(&s.island.key);
+        crate::corners::restore_window(&s.island.key);
         tx.focus("notch-ask-input", false);
     }
     match s.island.shell.hover.take() {
