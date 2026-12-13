@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use crate::i18n::t;
 use sha2::{Digest, Sha256};
 
 const RELEASES_API: &str = "https://api.github.com/repos/yosefdav1303/vestra-pm/releases/latest";
@@ -161,7 +162,7 @@ fn latest() -> Result<State, String> {
     let release: serde_json::Value = match response {
         Ok(response) => response
             .into_json()
-            .map_err(|error| format!("Could not read the release: {error}"))?,
+            .map_err(|_| "Could not read the release. Try again later.".to_owned())?,
         Err(ureq::Error::Status(code @ (403 | 429), response))
             if code == 429
                 || response.header("retry-after").is_some()
@@ -174,9 +175,10 @@ fn latest() -> Result<State, String> {
             )));
         }
         Err(ureq::Error::Status(code, _)) => {
-            return Err(format!("GitHub returned HTTP {code}. Try again later."));
+            return Err(t("GitHub returned HTTP {code}. Try again later.")
+                .replace("{code}", &code.to_string()));
         }
-        Err(error) => return Err(format!("Could not reach GitHub: {error}")),
+        Err(_) => return Err("Could not reach GitHub. Check your connection.".into()),
     };
     Ok(State::Known(describe(&release, env!("CARGO_PKG_VERSION"))))
 }
@@ -218,17 +220,14 @@ pub fn verify_download(bytes: &[u8], size: u64, digest: Option<&str>) -> Result<
 }
 
 fn fetch(info: &Info) -> Result<PathBuf, String> {
-    let failed = |error: &dyn std::fmt::Display| format!("Download failed: {error}");
-    let response = agent(600)
-        .get(&info.url)
-        .call()
-        .map_err(|error| failed(&error))?;
+    let failed = || "Download failed. Try again.".to_owned();
+    let response = agent(600).get(&info.url).call().map_err(|_| failed())?;
     let mut bytes = Vec::with_capacity(info.size as usize);
     response
         .into_reader()
         .take(LARGEST)
         .read_to_end(&mut bytes)
-        .map_err(|error| failed(&error))?;
+        .map_err(|_| failed())?;
     verify_download(&bytes, info.size, info.digest.as_deref())?;
     let folder = std::env::temp_dir().join("vestra-update");
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;

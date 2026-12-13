@@ -123,10 +123,6 @@ pub(super) fn clock(at: i64) -> String {
         })
 }
 
-pub(super) fn set_due(s: &mut App, id: i64, due: Option<i64>) {
-    s.store.write(|db| super::planning::change_due(db, id, due));
-}
-
 /// The grid's days: whole weeks from the Monday on or before the 1st.
 fn cells(month: NaiveDate) -> Vec<NaiveDate> {
     let first = month.with_day(1).unwrap_or(month);
@@ -948,13 +944,10 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                 .label(task.title.clone())
                 .on_press(move |s: &mut App| s.toggle_done(id));
         }
-        let mut detail = format!(
-            "{} · {}",
-            task.due_date.map(clock).unwrap_or_default(),
-            code(task)
-        );
-        if !super::estimate::summary(task).is_empty() {
-            detail.push_str(&format!(" · {}", super::estimate::summary(task)));
+        let mut detail = format!("{} · {}", clock(entry.at), code(task));
+        let estimate = super::estimate::summary(task);
+        if !estimate.is_empty() {
+            detail.push_str(&format!(" · {estimate}"));
         }
         if let Some(name) = s.store.project_name(task.project_id) {
             detail.push_str(&format!(" · {name}"));
@@ -1068,12 +1061,13 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                 ),
         );
     }
-    panel
-        .child(list)
-        .child(el().grow(1.0).min_h(10.0))
-        .child(note(
+    panel = panel.child(list);
+    if s.cal.span != Span::Day {
+        panel = panel.child(el().grow(1.0).min_h(10.0)).child(note(
             t("Open Day to schedule work sessions or change a deadline.").to_owned(),
-        ))
+        ));
+    }
+    panel
 }
 
 pub fn calendar(s: &App, k: &Kit) -> El {

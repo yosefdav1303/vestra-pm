@@ -80,13 +80,24 @@ fn collision(tasks: &[vestra_core::Task], id: i64, when: i64) -> Option<&str> {
         .map(|task| task.title.as_str())
 }
 
+fn move_due(db: &mut Connection, id: i64, original: Option<i64>, time: i64) -> Result<(), String> {
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let task = vestra_core::get_task(&tx, id)?;
+    if task.due_date != original || task.deleted_at.is_some() {
+        return Err(t("Task changed. Review it again.").into());
+    }
+    change_due(&tx, id, Some(time))?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
 pub(super) fn drop_on(s: &mut App, id: i64, day: NaiveDate) {
     let due = s.store.task(id).and_then(|t| t.due_date);
-    s.cal.selected = day;
     if let Some(time) =
         on_date(day, due).filter(|time| collision(&s.store.tasks, id, *time).is_none())
     {
-        super::calendar::set_due(s, id, Some(time));
+        if s.store.write(|db| move_due(db, id, due, time)).is_some() && s.page == Page::Calendar {
+            s.cal.selected = day;
+        }
     } else {
         reschedule(s, id, day);
     }
@@ -439,15 +450,7 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
                         save_block(s, id, start, end, remind)
                     } else if s
                         .store
-                        .write(|db| {
-                            let tx = db.transaction().map_err(|e| e.to_string())?;
-                            let task = vestra_core::get_task(&tx, id)?;
-                            if task.due_date != original || task.deleted_at.is_some() {
-                                return Err(t("Task changed. Review it again.").into());
-                            }
-                            change_due(&tx, id, Some(start))?;
-                            tx.commit().map_err(|e| e.to_string())
-                        })
+                        .write(|db| move_due(db, id, original, start))
                         .is_some()
                     {
                         s.cal.plan = None;
@@ -681,7 +684,8 @@ mod tests {
         )
         .unwrap()
         .id;
-        change_due(&db, id, Some(9000)).unwrap();
+        move_due(&mut db, id, None, 9000).unwrap();
+        assert!(move_due(&mut db, id, None, 9500).is_err());
         insert_block(&db, id, 600, 3300, true).unwrap();
         assert!(insert_block(&db, id, 1200, 3900, false).is_err());
         insert_block(&db, id, 3300, 6000, false).unwrap();

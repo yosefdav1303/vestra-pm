@@ -25,6 +25,10 @@ pub fn t(source: &str) -> &str {
         return source;
     }
     match source {
+        "Download failed. Try again." => "Unduhan gagal. Coba lagi.",
+        "Could not reach GitHub. Check your connection." => "GitHub tidak dapat diakses. Periksa koneksi internet.",
+        "Could not read the release. Try again later." => "Informasi rilis gagal dibaca. Coba lagi nanti.",
+        "GitHub returned HTTP {code}. Try again later." => "GitHub mengembalikan kode HTTP {code}. Coba lagi nanti.",
         "Reset selection" => "Atur ulang pilihan",
         "Saved automatically" => "Tersimpan otomatis",
         "Open estimate:" => "Estimasi tugas terbuka:",

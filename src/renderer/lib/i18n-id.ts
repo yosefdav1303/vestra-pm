@@ -1,5 +1,12 @@
 /** Terjemahan Indonesia, dikunci teks Inggris. Nama menu sengaja tidak diterjemahkan. */
 export const ID: Record<string, string> = {
+  "Download failed. Try again.": "Unduhan gagal. Coba lagi.",
+  "Could not reach GitHub. Check your connection.":
+    "GitHub tidak dapat diakses. Periksa koneksi internet.",
+  "Could not read the release. Try again later.":
+    "Informasi rilis gagal dibaca. Coba lagi nanti.",
+  "GitHub returned HTTP {code}. Try again later.":
+    "GitHub mengembalikan kode HTTP {code}. Coba lagi nanti.",
   "Reset selection": "Atur ulang pilihan",
   "These are not due on the selected date. Drag one onto a date, or click it to make it due on":
     "Seret tugas ke tanggal lain atau klik untuk menetapkan tenggat pada",
