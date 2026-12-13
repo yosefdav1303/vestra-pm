@@ -894,6 +894,18 @@ footer .brand { margin-right: auto; color: white; }
   .chat { font-size: 14px; gap: .5em; }
   .chat p:first-child { margin-bottom: .3em; }
 }
+@media (orientation: landscape) and (max-height: 540px) and (max-width: 759px) {
+  .hero .stage { --panel-height: min(306px, calc(100svh - 122px)); }
+  .notch-rail { padding: 2px 6px; gap: 2px; }
+  #today { flex-wrap: nowrap; gap: 8px; }
+  #today .day-info {
+    width: 42%;
+    padding: 0 8px 0 0;
+    border-right: 1px solid var(--line);
+    border-bottom: none;
+  }
+  #today .agenda-actions button { padding: 0 7px; font-size: 11px; }
+}
 @media (orientation: landscape) and (max-height: 540px) and (max-width: 500px) {
   .hero-actions svg { display: none; }
   .hero-actions .download { padding: 0 8px; }
