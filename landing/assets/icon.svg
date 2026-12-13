@@ -1,36 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="amber" x2=".28" y2="1">
-      <stop stop-color="#ffdd95"/>
-      <stop offset=".45" stop-color="#ffae56"/>
-      <stop offset="1" stop-color="#ff7136"/>
+    <linearGradient id="ink" x2="0.14" y2="1">
+      <stop offset="0" stop-color="#202022"/>
+      <stop offset="0.5" stop-color="#0c0b0c"/>
+      <stop offset="1" stop-color="#060606"/>
     </linearGradient>
-    <linearGradient id="pill" x2=".2" y2="1">
-      <stop stop-color="#353038"/>
-      <stop offset=".54" stop-color="#131217"/>
-      <stop offset="1" stop-color="#08080a"/>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop offset="0" stop-color="#555253"/>
+      <stop offset="0.5" stop-color="#191614"/>
+      <stop offset="1" stop-color="#393331"/>
     </linearGradient>
-    <linearGradient id="eyes" x2="0" y2="1">
-      <stop stop-color="#fff3cf"/>
-      <stop offset="1" stop-color="#ffac6c"/>
+    <linearGradient id="silver" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.5" stop-color="#dddfea"/>
+      <stop offset="1" stop-color="#a3a5b0"/>
     </linearGradient>
-    <filter id="blur" x="-50%" y="-100%" width="200%" height="300%">
-      <feGaussianBlur stdDeviation="15"/>
-    </filter>
   </defs>
-  <rect width="512" height="512" rx="122" fill="url(#amber)"/>
-  <rect x="1" y="1" width="510" height="510" rx="121" stroke="#fff" stroke-opacity=".28" stroke-width="2" fill="none"/>
-  <rect x="98" y="199" width="316" height="165" rx="82" fill="#8f2602" opacity=".48" filter="url(#blur)"/>
-  <rect x="71" y="157" width="370" height="198" rx="99" fill="url(#pill)"/>
-  <path d="M80 248a92 92 0 0 1 92-84h168q55 0 81 47c-23-32-51-39-82-39H172q-71 0-92 76" fill="white" opacity=".12"/>
-  <g fill="url(#eyes)">
-    <rect x="197" y="207" width="38" height="98" rx="19"/>
-    <rect x="277" y="207" width="38" height="98" rx="19"/>
+  <rect x="31" y="149" width="450" height="214" rx="107.0" fill="url(#rim)"/>
+  <rect x="34" y="152" width="444" height="208" rx="104.0" fill="url(#ink)"/>
+  <g transform="translate(81.56 184.56) scale(0.644068)">
+    <path d="M99 119 58 225 28 174Z" fill="#7d808c"/>
+    <path d="M1 76 236 0 99 120Z" fill="#fff"/>
+    <path d="M99 119 236 0 58 225Z" fill="url(#silver)"/>
   </g>
-  <g fill="#ffa35c">
-    <rect x="155" y="226" width="21" height="60" rx="10.5"/>
-    <rect x="336" y="226" width="21" height="60" rx="10.5"/>
-    <rect x="119" y="242" width="16" height="28" rx="8"/>
-    <rect x="377" y="242" width="16" height="28" rx="8"/>
-  </g>
+  <rect x="265.0" y="244.5" width="14" height="23" rx="7.0" fill="#ffac68"/>
+  <rect x="289.0" y="223.0" width="14" height="66" rx="7.0" fill="#ffac68"/>
+  <rect x="313.0" y="195.0" width="14" height="122" rx="7.0" fill="#ffac68"/>
+  <rect x="337.0" y="230.0" width="14" height="52" rx="7.0" fill="#ffac68"/>
+  <rect x="361.0" y="207.5" width="14" height="97" rx="7.0" fill="#ffac68"/>
+  <rect x="385.0" y="224.0" width="14" height="64" rx="7.0" fill="#ffac68"/>
+  <rect x="409.0" y="244.0" width="14" height="24" rx="7.0" fill="#ffac68"/>
 </svg>

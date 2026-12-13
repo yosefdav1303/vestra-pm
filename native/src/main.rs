@@ -476,12 +476,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         }
         item
     };
-    let mark = row()
-        .size(22.0, 22.0)
-        .center()
-        .radius(6.0)
-        .fill(ui::rgb("#e5e5e5"))
-        .child(icon(&ui::MARK, 15.0).color(ui::rgb("#171717")));
+    let mark = icon(&ui::MARK, 34.0);
     let mark_again = mark.clone();
     let name = if s.slim {
         t("Expand sidebar")

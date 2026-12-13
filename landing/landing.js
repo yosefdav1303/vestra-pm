@@ -1,7 +1,7 @@
 const hero = document.querySelector(".hero");
 const island = document.querySelector(".island");
-const modes = [...document.querySelectorAll(".modes button")];
-const motion = document.querySelector(".motion");
+const modes = [...hero.querySelectorAll(".modes button")];
+const motion = hero.querySelector(".motion");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const clock = document.querySelector(".clock");
 const timer = document.querySelector("#time-left");
@@ -110,7 +110,38 @@ done.addEventListener("change", () => {
     : "Today · 2:00 PM";
 });
 
-const tabs = [...document.querySelectorAll('[role="tab"]')];
+const workspace = document.querySelector(".workspace");
+const tourControl = workspace.querySelector(".motion");
+const tabs = [...workspace.querySelectorAll('[role="tab"]')];
+let manualPreview = false;
+
+function setWorkspaceMotion(state) {
+  const label = {
+    playing: "Pause workspace tour",
+    paused: "Resume workspace tour",
+    static: "Play workspace tour",
+  }[state];
+  workspace.classList.toggle("paused", state !== "playing");
+  workspace.classList.toggle("static", state === "static");
+  tourControl.title = label;
+  tourControl.setAttribute("aria-label", label);
+}
+
+function followMotionPreference() {
+  manualPreview = false;
+  setWorkspaceMotion(reducedMotion.matches ? "static" : "playing");
+}
+followMotionPreference();
+reducedMotion.addEventListener("change", followMotionPreference);
+
+const visibility = new IntersectionObserver(
+  ([entry]) => {
+    workspace.classList.toggle("offscreen", entry.intersectionRatio < 0.25);
+  },
+  { threshold: 0.25 },
+);
+visibility.observe(workspace.querySelector(".previews"));
+
 function showWorkspace(tab) {
   for (const item of tabs) {
     item.setAttribute("aria-selected", String(item === tab));
@@ -119,8 +150,39 @@ function showWorkspace(tab) {
       item !== tab;
   }
 }
+
+function selectPreview(tab) {
+  manualPreview = true;
+  showWorkspace(tab);
+  setWorkspaceMotion(reducedMotion.matches ? "static" : "playing");
+}
+
+tourControl.addEventListener("click", () => {
+  if (workspace.classList.contains("static")) {
+    manualPreview = false;
+    showWorkspace(tabs[0]);
+  }
+  setWorkspaceMotion(
+    workspace.classList.contains("paused") ? "playing" : "paused",
+  );
+});
+
+workspace.addEventListener("animationend", (event) => {
+  if (event.animationName !== "advance") return;
+  const next = tabs[tabs.indexOf(event.target) + 1];
+  if (manualPreview || event.target === document.activeElement) {
+    setWorkspaceMotion("static");
+    return;
+  }
+  showWorkspace(next ?? tabs[0]);
+  if (!next) setWorkspaceMotion("static");
+});
+workspace.querySelector(".previews").addEventListener("focusin", () => {
+  manualPreview = true;
+});
+
 tabs.forEach((tab, index) => {
-  tab.addEventListener("click", () => showWorkspace(tab));
+  tab.addEventListener("click", () => selectPreview(tab));
   tab.addEventListener("keydown", (event) => {
     const target = {
       ArrowRight: (index + 1) % tabs.length,
@@ -130,7 +192,7 @@ tabs.forEach((tab, index) => {
     }[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    showWorkspace(tabs[target]);
+    selectPreview(tabs[target]);
     tabs[target].focus();
   });
 });
