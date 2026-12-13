@@ -1834,6 +1834,9 @@ export const ID: Record<string, string> = {
     "File Excel lebih dari 12 MB tidak didukung.",
   "The Excel shared-string table is too large or invalid.":
     "Tabel shared-string Excel terlalu besar atau tidak valid.",
+  "Task reminders in Notch": "Pengingat tugas di Notch",
+  "Show recurring counts for overdue tasks and tasks due today.":
+    "Tampilkan jumlah tugas yang terlambat dan jatuh tempo hari ini secara berkala.",
   "Merge PDF": "Gabung PDF",
   "Compress PDF": "Kompres PDF",
   "PDF to Word": "PDF ke Word",

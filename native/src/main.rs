@@ -730,8 +730,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .then(|| s.store.setting("native.palette"))
         .flatten();
     let k = kit(light, palette.as_deref());
+    s.island.reduced_motion.set(cx.system_reduced_motion());
     if s.notch {
-        s.island.reduced_motion.set(cx.system_reduced_motion());
         cx.zoom(s.island.shell.prefs.zoom);
         return pages::notch(s, &k);
     }
@@ -1046,6 +1046,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     if !s.notch {
         changed |= apply_notch_jump(s);
         changed |= pages::pdf_tools::tick(s, tx);
+        if s.page == Page::Settings && s.set.section == 1 {
+            changed |= pages::tick_preview(s, tx);
+        }
         changed |= pages::tick_ai(s, tx);
         changed |= pages::tick_skills(s);
         changed |= pages::tick_usage(s);

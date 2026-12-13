@@ -472,6 +472,7 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
 
 fn notch(s: &App, k: &Kit) -> El {
     let first = super::notch_prefs(s).first_tab;
+    let reminders = on(s, "notch.task_reminders", true);
     let mut tabs = col().w_full().gap(6.0);
     for (index, (name, glyph)) in super::notch::TABS.iter().enumerate() {
         let picked = index == first;
@@ -533,6 +534,12 @@ fn notch(s: &App, k: &Kit) -> El {
         ))
         .child(el().pt(16.0).pb(6.0).child(ui::eyebrow(t("Notifications"),k)))
         .child(line(
+            t("Task reminders in Notch"),
+            t("Show recurring counts for overdue tasks and tasks due today."),
+            Some(switch(s, "notch.task_reminders", true, t("Task reminders in Notch"), k)),
+            k,
+        ))
+        .children(reminders.then(|| line(
             t("Overdue tasks in the pill"),
             t("Highest priority when collapsed"),
             Some(switch(
@@ -543,7 +550,19 @@ fn notch(s: &App, k: &Kit) -> El {
                 k,
             )),
             k,
-        ))
+        )))
+        .children(reminders.then(|| line(
+            t("Today's agenda in the pill"),
+            t("Number of tasks due today"),
+            Some(switch(
+                s,
+                "notch.pill_agenda",
+                true,
+                t("Show today's task count in the pill"),
+                k,
+            )),
+            k,
+        )))
         .child(line(
             t("Focus timer in the pill"),
             t("Time left in the running session"),
@@ -552,18 +571,6 @@ fn notch(s: &App, k: &Kit) -> El {
                 "notch.pill_focus",
                 true,
                 t("Show focus timer in the pill"),
-                k,
-            )),
-            k,
-        ))
-        .child(line(
-            t("Today's agenda in the pill"),
-            t("Number of tasks due today"),
-            Some(switch(
-                s,
-                "notch.pill_agenda",
-                true,
-                t("Show today's task count in the pill"),
                 k,
             )),
             k,
@@ -760,11 +767,11 @@ fn preview(s: &App, k: &Kit) -> El {
             .color(Color::WHITE),
     );
     match prefs.idle {
-        Idle::Animal => pill = pill.child(notch_style::pet(prefs.pet, 0)),
+        Idle::Animal => pill = pill.child(notch_style::pet(prefs.pet, s.island.frame)),
         Idle::Weather => {
             if let crate::desk::Sky::Known(sky) = crate::desk::read().sky {
                 pill = pill
-                    .child(notch_style::weather(sky.code, sky.day, 0))
+                    .child(notch_style::weather(sky.code, sky.day, s.island.frame))
                     .child(
                         text(format!("{}°", sky.temperature.round() as i64))
                             .font(face(12.0, 600.0))

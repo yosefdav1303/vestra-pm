@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+pub mod levels;
 #[cfg(windows)]
 mod windows;
 
@@ -91,6 +92,7 @@ pub struct Desk {
     pub lyrics: Lyrics,
     pub sky: Sky,
     pub power: Power,
+    pub level: Option<levels::Level>,
 }
 
 impl Desk {
@@ -171,7 +173,17 @@ fn with<T>(change: impl FnOnce(&mut Shared) -> T) -> Option<T> {
 
 /// The desk as last read.
 pub fn read() -> Desk {
-    with(|shared| shared.desk.clone()).unwrap_or_default()
+    with(|shared| {
+        if shared
+            .desk
+            .level
+            .is_some_and(|level| level.remaining().is_none())
+        {
+            shared.desk.level = None;
+        }
+        shared.desk.clone()
+    })
+    .unwrap_or_default()
 }
 
 /// Says which city's weather to show; an empty name shows none.
@@ -227,6 +239,8 @@ fn power() -> Power {
 /// Starts reading the desk; `changed` is called when what `read` returns changed.
 pub fn start(changed: impl Fn() + Send + Sync + Clone + 'static) {
     STARTED.call_once(|| {
+        #[cfg(windows)]
+        levels::start(changed.clone());
         std::thread::spawn(move || watch(changed));
     });
 }

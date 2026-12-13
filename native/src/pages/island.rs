@@ -86,6 +86,7 @@ impl Default for Prefs {
 impl Prefs {
     pub fn read(setting: impl Fn(&str) -> Option<String>) -> Self {
         let on = |key: &str| setting(key).as_deref() != Some("false");
+        let reminders = on("notch.task_reminders");
         Self {
             theme: setting("notch.theme")
                 .and_then(|key| THEMES.iter().position(|entry| entry.0 == key))
@@ -116,9 +117,9 @@ impl Prefs {
                 .and_then(|tab| tab.parse().ok())
                 .filter(|tab| *tab < super::notch::TABS.len())
                 .unwrap_or(0),
-            overdue: on("notch.pill_overdue"),
+            overdue: reminders && on("notch.pill_overdue"),
             focus: on("notch.pill_focus"),
-            agenda: on("notch.pill_agenda"),
+            agenda: reminders && on("notch.pill_agenda"),
             lyrics: on("notch.pill_lyrics"),
         }
     }
@@ -131,6 +132,7 @@ impl Prefs {
 /// What the pill says, most urgent first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pill {
+    Level,
     Idle,
     Clock,
     Overdue,
@@ -144,6 +146,7 @@ pub enum Pill {
 /// What there is to say in the pill.
 #[derive(Clone, Copy, Default)]
 pub struct Told {
+    pub level: bool,
     pub overdue: usize,
     pub today: usize,
     pub timing: bool,
@@ -153,7 +156,9 @@ pub struct Told {
 
 impl Pill {
     pub fn pick(prefs: &Prefs, told: Told) -> Self {
-        if prefs.overdue && told.overdue > 0 {
+        if told.level {
+            Pill::Level
+        } else if prefs.overdue && told.overdue > 0 {
             Pill::Overdue
         } else if prefs.focus && told.timing {
             Pill::Focus
@@ -186,7 +191,7 @@ impl Pill {
             Pill::Clock => 76.0,
             Pill::Sky => 128.0,
             Pill::Overdue | Pill::Agenda => 236.0,
-            Pill::Focus => 200.0,
+            Pill::Level | Pill::Focus => 200.0,
             Pill::Lyric => 280.0,
         }
     }
@@ -455,9 +460,15 @@ fn pointer(s: &App) -> Option<(f32, f32)> {
 }
 
 fn told(s: &App) -> Told {
-    let (overdue, today) = super::notch::due_counts(s);
+    let prefs = &s.island.shell.prefs;
+    let (overdue, today) = if prefs.overdue || prefs.agenda {
+        super::notch::due_counts(s)
+    } else {
+        (0, 0)
+    };
     let desk = &s.island.desk;
     Told {
+        level: desk.level.is_some(),
         overdue,
         today,
         timing: s.timer.running.is_some(),
@@ -683,6 +694,15 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     }
     let shell = &s.island.shell;
+    if !shell.minimized
+        && let Some(level) = s.island.desk.level
+    {
+        tx.wake_after(level.remaining().unwrap_or_default());
+        if level.sliding() && !s.island.reduced_motion.get() {
+            tx.wake_after(Duration::from_millis(16));
+        }
+        changed = true;
+    }
     let show_lyrics = match shell.mode {
         Mode::Open => s.island.tab == 3 && s.island.detail.is_none(),
         Mode::Pill | Mode::Tucked => shell.prefs.lyrics,
@@ -750,23 +770,42 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     };
     apply(s, event, tx, "tick");
     let pill = pill_of(s);
-    if !s.island.shell.minimized
-        && s.island.shell.mode == Mode::Pill
-        && matches!(pill, Pill::Idle | Pill::Sky)
-        && !s.island.reduced_motion.get()
-    {
-        let elapsed = s.island.shell.since.elapsed().as_millis();
-        let frame = (elapsed / FRAME_MS) as usize % FRAMES;
-        changed |= frame != s.island.frame;
-        s.island.frame = frame;
-        tx.wake_after(Duration::from_millis(
-            (FRAME_MS - elapsed % FRAME_MS) as u64,
-        ));
+    let weather_visible = matches!(s.island.desk.sky, crate::desk::Sky::Known(_))
+        && !s.island.city_edit
+        && (s.island.detail == Some(super::notch::Detail::Weather)
+            || (s.island.tab == 0 && s.island.detail.is_none()));
+    let animated = match s.island.shell.mode {
+        Mode::Pill => matches!(pill, Pill::Idle | Pill::Sky),
+        Mode::Open => weather_visible,
+        Mode::Tucked | Mode::Dodged => false,
+    };
+    if animated && !s.island.shell.minimized {
+        changed |= tick_art(s, tx);
     }
     if let Some(wait) = s.island.shell.wake(pill.idle()) {
         tx.wake_after(wait);
     }
     changed || before != (s.island.shell.mode, s.island.shell.prefs)
+}
+
+pub fn tick_preview(s: &mut App, tx: &mut Tx) -> bool {
+    match super::notch_prefs(s).idle {
+        Idle::Clock => false,
+        Idle::Weather if !matches!(crate::desk::read().sky, crate::desk::Sky::Known(_)) => false,
+        _ => tick_art(s, tx),
+    }
+}
+
+fn tick_art(s: &mut App, tx: &mut Tx) -> bool {
+    let mut frame = 0;
+    if !s.island.reduced_motion.get() {
+        let elapsed = s.island.shell.since.elapsed().as_millis();
+        frame = (elapsed / FRAME_MS) as usize % FRAMES;
+        tx.wake_after(Duration::from_millis(
+            (FRAME_MS - elapsed % FRAME_MS) as u64,
+        ));
+    }
+    std::mem::replace(&mut s.island.frame, frame) != frame
 }
 
 #[cfg(test)]

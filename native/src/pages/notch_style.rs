@@ -71,17 +71,46 @@ pub fn pet(index: usize, frame: usize) -> El {
     el().size(30.0, 22.0).pixels(&art[index * FRAMES + frame])
 }
 
-pub fn weather(code: i64, day: bool, frame: usize) -> El {
-    static ART: OnceLock<Vec<Pixels>> = OnceLock::new();
-    let row = match code {
+fn weather_row(code: i64, day: bool) -> usize {
+    match code {
         0 | 1 if day => 0,
         0 | 1 => 5,
         2 if day => 1,
+        2 => 7,
         45 | 48 => 4,
-        51..=67 | 80..=82 => 2,
-        95.. => 3,
-        _ => return super::notch_desk::floating_icon(code, day, 18.0),
-    };
-    let art = ART.get_or_init(|| frames(include_bytes!("../../assets/notch-weather.png"), 6));
+        51..=57 => 9,
+        61..=67 | 80..=82 => 2,
+        71..=77 | 85 | 86 => 8,
+        95..=99 => 3,
+        _ => 6,
+    }
+}
+
+pub fn weather(code: i64, day: bool, frame: usize) -> El {
+    static ART: OnceLock<Vec<Pixels>> = OnceLock::new();
+    let art = ART.get_or_init(|| frames(include_bytes!("../../assets/notch-weather.png"), 10));
+    let row = weather_row(code, day);
     el().size(24.0, 22.0).pixels(&art[row * FRAMES + frame])
+}
+
+#[cfg(test)]
+#[test]
+fn weather_art_tracks_the_forecast_and_time_of_day() {
+    for (code, daytime, nighttime) in [
+        (0, 0, 5),
+        (1, 0, 5),
+        (2, 1, 7),
+        (3, 6, 6),
+        (48, 4, 4),
+        (51, 9, 9),
+        (65, 2, 2),
+        (73, 8, 8),
+        (80, 2, 2),
+        (86, 8, 8),
+        (95, 3, 3),
+    ] {
+        assert_eq!(weather_row(code, true), daytime);
+        assert_eq!(weather_row(code, false), nighttime);
+        let _ = weather(code, false, FRAMES - 1);
+    }
 }

@@ -77,11 +77,11 @@ fn count(value: u32) -> String {
 }
 
 fn accent() -> rune::Color {
-    ui::rgb(if ui::light() { "#b61e59" } else { "#ff98be" })
+    ui::rgb(if ui::theme().light { "#b61e59" } else { "#ff98be" })
 }
 
 fn primary(glyph: &'static Icon, title: &str) -> El {
-    let ink = if ui::light() {
+    let ink = if ui::theme().light {
         rune::Color::WHITE
     } else {
         ui::rgb("#320e1d")
@@ -93,7 +93,7 @@ fn primary(glyph: &'static Icon, title: &str) -> El {
         .h(42.)
         .radius(8.)
         .fill(accent())
-        .hover_fill(ui::rgb(if ui::light() { "#9e174b" } else { "#ffb4cf" }))
+        .hover_fill(ui::rgb(if ui::theme().light { "#9e174b" } else { "#ffb4cf" }))
         .role("button")
         .label(title.to_owned())
         .focusable(true)
@@ -198,7 +198,7 @@ fn picker(plan: Option<&Plan>, k: &Kit) -> El {
         .center()
         .gap(10.)
         .radius(13.)
-        .fill(ui::rgb(if ui::light() { "#f9f6f7" } else { "#191719" }))
+        .fill(ui::rgb(if ui::theme().light { "#f9f6f7" } else { "#191719" }))
         .border(1., k.c.border_base)
         .border_dash(6., 5.)
         .on_drop_files(|s: &mut App, paths: &[PathBuf], _: &mut Tx| s.fv.pdf.add(paths))
