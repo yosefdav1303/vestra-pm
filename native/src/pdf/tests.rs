@@ -112,6 +112,78 @@ fn extract_pages_leaves_out_hidden_destinations_and_rotates_in_order() {
 }
 
 #[test]
+fn rebuilt_catalog_preserves_layers_and_links_after_renumbering() {
+    let dir = tempdir().unwrap();
+    let plain = dir.path().join("plain.pdf");
+    let layered = dir.path().join("layered.pdf");
+    sample(&plain, &["Cover"]);
+    sample(&layered, &["First", "Target"]);
+    let mut doc = Document::load(&layered).unwrap();
+    let target = doc.get_pages()[&2];
+    let layer =
+        doc.add_object(dictionary! {"Type"=>"OCG", "Name"=>Object::string_literal("Draft")});
+    let dest = vec![Object::Reference(target), "Fit".into()];
+    let tree = doc.add_object(dictionary! {
+        "Names" => vec![Object::string_literal("Target"), Object::Array(dest.clone())]
+    });
+    let names = doc.add_object(dictionary! {"Dests"=>tree});
+    let catalog = doc.catalog_mut().unwrap();
+    catalog.set("Names", names);
+    catalog.set("Dests", dictionary! {"Legacy"=>dest});
+    catalog.set(
+        "OCProperties",
+        dictionary! {
+            "OCGs"=>vec![Object::Reference(layer)],
+            "D"=>dictionary! {"OFF"=>vec![Object::Reference(layer)]}
+        },
+    );
+    doc.save(&layered).unwrap();
+
+    for tool in [Tool::Merge, Tool::Split, Tool::Organize] {
+        let mut work = if tool == Tool::Merge {
+            plan(tool, &[&plain, &layered])
+        } else {
+            plan(tool, &[&layered])
+        };
+        work.pages = vec![Page::new(2)];
+        let path = dir.path().join(format!("{tool:?}.pdf"));
+        document::process(&work, &path, |_| {}).unwrap();
+        let out = Document::load(path).unwrap();
+        let page = out.page_iter().last().unwrap();
+        let catalog = out.catalog().unwrap();
+        let layers = catalog.get(b"OCProperties").unwrap().as_dict().unwrap();
+        let off = layers
+            .get(b"D")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"OFF")
+            .unwrap();
+        let hidden = off.as_array().unwrap()[0].as_reference().unwrap();
+        assert!(out.get_dictionary(hidden).unwrap().has_type(b"OCG"));
+        let legacy = catalog
+            .get(b"Dests")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"Legacy")
+            .unwrap();
+        let names = catalog.get(b"Names").unwrap().as_dict().unwrap();
+        let tree = names.get_deref(b"Dests", &out).unwrap().as_dict().unwrap();
+        let named = &tree.get(b"Names").unwrap().as_array().unwrap()[1];
+        for dest in [legacy, named] {
+            assert_eq!(dest.as_array().unwrap()[0].as_reference().unwrap(), page);
+        }
+    }
+    let conflict = plan(Tool::Merge, &[&layered, &layered]);
+    let output = dir.path().join("conflict.pdf");
+    assert_eq!(
+        document::process(&conflict, &output, |_| {}).err(),
+        Some(Error::CatalogConflict)
+    );
+}
+
+#[test]
 fn word_preserves_literal_text_and_page_breaks() {
     let dir = tempdir().unwrap();
     let src = dir.path().join("sample.pdf");

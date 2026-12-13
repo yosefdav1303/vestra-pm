@@ -99,9 +99,37 @@ fn detach(doc: &mut Document, id: ObjectId, root: ObjectId, turns: i64) -> Resul
     Ok(())
 }
 
+fn copy_page_settings(doc: &Document, catalog: &mut lopdf::Dictionary) -> Result<()> {
+    let source = doc.catalog().map_err(|_| Error::Invalid)?;
+    // Keep the original layer visibility and both forms of named destinations.
+    // Combining two independent sets could redirect links or reveal hidden layers.
+    for key in ["OCProperties", "Dests"] {
+        if let Ok(value) = source.get(key.as_bytes()) {
+            if catalog.has(key.as_bytes()) {
+                return Err(Error::CatalogConflict);
+            }
+            catalog.set(key, value.clone());
+        }
+    }
+    if source.has(b"Names") {
+        let names = source
+            .get_deref(b"Names", doc)
+            .and_then(Object::as_dict)
+            .map_err(|_| Error::Invalid)?;
+        if let Ok(destinations) = names.get(b"Dests") {
+            if catalog.has(b"Names") {
+                return Err(Error::CatalogConflict);
+            }
+            catalog.set("Names", dictionary! { "Dests" => destinations.clone() });
+        }
+    }
+    Ok(())
+}
+
 fn assemble(plan: &Plan, progress: &mut impl FnMut(u32)) -> Result<Document> {
     let mut out = Document::with_version("1.7");
     let root = out.new_object_id();
+    let mut catalog = dictionary! {"Type"=>"Catalog", "Pages"=>root};
     let mut kids = Vec::new();
     for (index, source) in plan.files.iter().enumerate() {
         progress(index as u32 + 1);
@@ -146,6 +174,7 @@ fn assemble(plan: &Plan, progress: &mut impl FnMut(u32)) -> Result<Document> {
                 });
             }
         }
+        copy_page_settings(&doc, &mut catalog)?;
         out.max_id = doc.max_id;
         out.objects.append(&mut doc.objects);
     }
@@ -156,7 +185,7 @@ fn assemble(plan: &Plan, progress: &mut impl FnMut(u32)) -> Result<Document> {
         }
         .into(),
     );
-    let catalog = out.add_object(dictionary! {"Type" => "Catalog", "Pages" => root});
+    let catalog = out.add_object(catalog);
     out.trailer.set("Root", catalog);
     out.prune_objects();
     Ok(out)

@@ -1337,6 +1337,7 @@ pub fn t(source: &str) -> &str {
         "Could not open this file. Check its location and permissions." => "File tidak bisa dibuka. Periksa lokasi dan izin akses.",
         "This PDF is protected. Choose an unprotected copy." => "PDF ini terkunci. Pilih salinan tanpa proteksi.",
         "To preserve forms and signatures, choose a PDF without these features." => "Pilih PDF tanpa formulir interaktif atau tanda tangan digital.",
+        "These PDFs have conflicting layers or internal links. Choose a different combination." => "Lapisan atau tautan internal antar-PDF ini bentrok. Pilih kombinasi file lain.",
         "This PDF is empty or unreadable. Choose another PDF." => "PDF kosong atau tidak terbaca. Pilih PDF lain.",
         "This image could not be read. Choose a JPG or PNG." => "Gambar tidak terbaca. Pilih JPG atau PNG.",
         "The source changed. Select it again before continuing." => "File asli berubah. Pilih ulang file untuk melanjutkan.",

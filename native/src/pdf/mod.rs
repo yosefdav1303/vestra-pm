@@ -140,6 +140,7 @@ pub enum Error {
     Read,
     Locked,
     Unsupported,
+    CatalogConflict,
     Invalid,
     Image,
     Changed,

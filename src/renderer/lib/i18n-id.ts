@@ -1949,6 +1949,8 @@ export const ID: Record<string, string> = {
     "PDF ini terkunci. Pilih salinan tanpa proteksi.",
   "To preserve forms and signatures, choose a PDF without these features.":
     "Pilih PDF tanpa formulir interaktif atau tanda tangan digital.",
+  "These PDFs have conflicting layers or internal links. Choose a different combination.":
+    "Lapisan atau tautan internal antar-PDF ini bentrok. Pilih kombinasi file lain.",
   "This PDF is empty or unreadable. Choose another PDF.":
     "PDF kosong atau tidak terbaca. Pilih PDF lain.",
   "This image could not be read. Choose a JPG or PNG.":

@@ -52,6 +52,9 @@ fn message(error: Error) -> &'static str {
         Error::Unsupported => {
             t("To preserve forms and signatures, choose a PDF without these features.")
         }
+        Error::CatalogConflict => t(
+            "These PDFs have conflicting layers or internal links. Choose a different combination.",
+        ),
         Error::Invalid => t("This PDF is empty or unreadable. Choose another PDF."),
         Error::Image => t("This image could not be read. Choose a JPG or PNG."),
         Error::Changed => t("The source changed. Select it again before continuing."),
