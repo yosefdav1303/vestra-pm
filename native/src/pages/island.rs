@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 
 use rune::Tx;
 
+use super::notch_style::{FRAME_MS, FRAMES, Idle, PETS, THEMES};
 use crate::App;
 
-const PILL: (f32, f32) = (148.0, 36.0);
-const PANEL: (f32, f32) = (420.0, 390.0);
+pub const PILL: (f32, f32) = (102.0, 36.0);
+pub const PANEL: (f32, f32) = (420.0, 390.0);
 const TUCKED_HEIGHT: f32 = 6.0;
 /// The strip at the top edge of the screen that opens the panel.
 const TOP_EDGE: f32 = 3.0;
@@ -63,6 +64,9 @@ pub enum Behavior {
 /// The Notch choices made in Settings.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Prefs {
+    pub theme: usize,
+    pub pet: usize,
+    pub idle: Idle,
     pub style: Style,
     pub behavior: Behavior,
     pub zoom: f32,
@@ -75,16 +79,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self {
-            style: Style::Bar,
-            behavior: Behavior::Dodge,
-            zoom: 1.0,
-            first_tab: 0,
-            overdue: true,
-            focus: true,
-            agenda: true,
-            lyrics: true,
-        }
+        Self::read(|_| None)
     }
 }
 
@@ -92,6 +87,17 @@ impl Prefs {
     pub fn read(setting: impl Fn(&str) -> Option<String>) -> Self {
         let on = |key: &str| setting(key).as_deref() != Some("false");
         Self {
+            theme: setting("notch.theme")
+                .and_then(|key| THEMES.iter().position(|entry| entry.0 == key))
+                .unwrap_or(1),
+            pet: setting("notch.pet")
+                .and_then(|key| PETS.iter().position(|entry| entry.0 == key))
+                .unwrap_or(0),
+            idle: match setting("notch.idle").as_deref() {
+                Some("clock") => Idle::Clock,
+                Some("weather") => Idle::Weather,
+                _ => Idle::Animal,
+            },
             style: match setting("notch.style").as_deref() {
                 Some("island") => Style::Island,
                 Some("glass") => Style::Glass,
@@ -108,7 +114,7 @@ impl Prefs {
                 .map_or(1.0, |size| size.clamp(ZOOM.0, ZOOM.1)),
             first_tab: setting("notch.default_tab")
                 .and_then(|tab| tab.parse().ok())
-                .filter(|tab| *tab < 6)
+                .filter(|tab| *tab < super::notch::TABS.len())
                 .unwrap_or(0),
             overdue: on("notch.pill_overdue"),
             focus: on("notch.pill_focus"),
@@ -126,6 +132,7 @@ impl Prefs {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pill {
     Idle,
+    Clock,
     Overdue,
     Focus,
     Agenda,
@@ -154,16 +161,18 @@ impl Pill {
             Pill::Agenda
         } else if prefs.lyrics && told.lyric {
             Pill::Lyric
-        } else if told.sky {
+        } else if told.sky && prefs.idle == Idle::Weather {
             Pill::Sky
+        } else if prefs.idle != Idle::Animal {
+            Pill::Clock
         } else {
             Pill::Idle
         }
     }
 
     /// Nothing but the clock to show, so the pill may tuck away.
-    fn idle(self) -> bool {
-        matches!(self, Pill::Idle | Pill::Sky)
+    pub(super) fn idle(self) -> bool {
+        matches!(self, Pill::Idle | Pill::Sky | Pill::Clock)
     }
 
     /// Task counts give the pill back to the timer, the lyric or the clock in turns.
@@ -173,7 +182,9 @@ impl Pill {
 
     fn width(self) -> f32 {
         match self {
-            Pill::Idle | Pill::Sky => PILL.0,
+            Pill::Idle => PILL.0,
+            Pill::Clock => 76.0,
+            Pill::Sky => 128.0,
             Pill::Overdue | Pill::Agenda => 236.0,
             Pill::Focus => 200.0,
             Pill::Lyric => 280.0,
@@ -195,6 +206,8 @@ pub enum Mode {
 pub enum Event {
     /// The pointer came over the window, this far below the top of the screen when known.
     Entered(Option<f32>),
+    Open,
+    Summon,
     Left,
     /// The thin line was clicked.
     Handle,
@@ -216,6 +229,7 @@ pub enum Event {
 pub struct Shell {
     pub mode: Mode,
     pub prefs: Prefs,
+    summoned: bool,
     hovered: bool,
     since: Instant,
     checked: Instant,
@@ -240,6 +254,7 @@ impl Default for Shell {
         Self {
             mode: Mode::Pill,
             prefs: Prefs::default(),
+            summoned: false,
             hovered: false,
             since: Instant::now(),
             checked: Instant::now(),
@@ -261,6 +276,7 @@ impl Shell {
 
     fn turn(&mut self, mode: Mode) {
         if self.mode != mode {
+            self.summoned = false;
             self.mode = mode;
             self.since = Instant::now();
         }
@@ -271,6 +287,7 @@ impl Shell {
         let behavior = self.prefs.behavior;
         match event {
             Event::Entered(depth) => {
+                self.summoned = false;
                 self.hovered = true;
                 self.since = Instant::now();
                 match (behavior, self.mode) {
@@ -289,6 +306,12 @@ impl Shell {
                     _ => self.turn(Mode::Open),
                 }
             }
+            Event::Open => self.turn(Mode::Open),
+            Event::Summon => {
+                self.turn(Mode::Open);
+                self.summoned = true;
+            }
+            Event::Left if self.summoned => {}
             Event::Left => {
                 self.hovered = false;
                 if self.mode == Mode::Open {
@@ -308,7 +331,8 @@ impl Shell {
                     self.turn(Mode::Open);
                 }
                 (Mode::Dodged, _) if !near_pill => self.turn(Mode::Pill),
-                (Mode::Open, _) if !on_panel => {
+                (Mode::Open, _) if on_panel => self.summoned = false,
+                (Mode::Open, _) if !self.summoned => {
                     self.hovered = false;
                     self.turn(Mode::Pill);
                 }
@@ -495,6 +519,9 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         if s.island.shell.open() {
+            s.island.detail = None;
+            s.island.city_edit = false;
+            s.open = None;
             s.island.tab = s.island.shell.prefs.first_tab;
             s.store.reload();
         }
@@ -536,7 +563,7 @@ pub fn toggle_panel(s: &mut App, tx: &mut Tx) {
     if s.island.shell.open() {
         apply(s, Event::Handle, tx, "toggle");
     } else {
-        apply(s, Event::Entered(None), tx, "toggle");
+        apply(s, Event::Open, tx, "toggle");
     }
 }
 
@@ -616,8 +643,13 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     }
     if s.island.summon_open && !s.island.shell.minimized {
         s.island.summon_open = false;
+        s.island.shell.hover = None;
+        apply(s, Event::Summon, tx, "summon");
+        s.island.detail = None;
         s.island.tab = 5;
-        apply(s, Event::Entered(None), tx, "summon");
+        s.island.ask_translate = false;
+        s.open = None;
+        s.island.shell.redraw = true;
         tx.focus("notch-ask-input", false);
     }
     match s.island.shell.hover.take() {
@@ -698,6 +730,19 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     };
     apply(s, event, tx, "tick");
     let pill = pill_of(s);
+    if !s.island.shell.minimized
+        && s.island.shell.mode == Mode::Pill
+        && matches!(pill, Pill::Idle | Pill::Sky)
+        && !s.island.reduced_motion.get()
+    {
+        let elapsed = s.island.shell.since.elapsed().as_millis();
+        let frame = (elapsed / FRAME_MS) as usize % FRAMES;
+        changed |= frame != s.island.frame;
+        s.island.frame = frame;
+        tx.wake_after(Duration::from_millis(
+            (FRAME_MS - elapsed % FRAME_MS) as u64,
+        ));
+    }
     if let Some(wait) = s.island.shell.wake(pill.idle()) {
         tx.wake_after(wait);
     }

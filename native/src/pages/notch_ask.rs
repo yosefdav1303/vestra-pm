@@ -271,8 +271,8 @@ fn local_answer(s: &App, question: &str) -> Option<String> {
             )
             .to_owned(),
             Sky::Unset => either(
-                "No weather city is set yet. Add one in the Media tab.",
-                "Kota cuaca belum diatur. Tambahkan di tab Media.",
+                "No weather city is set yet. Set it in Settings → Notch.",
+                "Kota cuaca belum diatur. Atur di Settings → Notch.",
             )
             .to_owned(),
         });
@@ -648,7 +648,7 @@ fn answer_lines(content: &str, color: Color) -> Vec<El> {
         .lines()
         .map(|line| {
             text(if line.is_empty() { " " } else { line })
-                .font(face(11.0, 500.0))
+                .font(face(13.0, 480.0))
                 .color(color)
                 .wrap()
         })
@@ -709,7 +709,7 @@ fn new_chat_button() -> El {
 fn chat_turn(question: &str, answer: &str, accent: Color) -> El {
     let mut turn = col().w_full().gap(4.0).child(
         text(question.to_owned())
-            .font(face(10.0, 650.0))
+            .font(face(13.0, 650.0))
             .color(accent)
             .wrap(),
     );
@@ -740,14 +740,7 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .key("notch-ask-input"),
         )
         .key("notch-ask-box");
-    page = page.child(input);
-
-    let mut controls = row().w_full().h(22.0).center_y().gap(6.0).child(
-        text(t("Offline: time · tasks · weather · math"))
-            .font(face(9.5, 500.0))
-            .color(ink(0.42)),
-    );
-    controls = controls.child(el().grow(1.0));
+    let mut controls = row().w_full().h(24.0).center_y().gap(6.0);
     if !s.island.ask_turns.is_empty() && !s.island.ask_busy {
         controls = controls.child(new_chat_button());
     }
@@ -758,16 +751,27 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
             "notch-ask-copy",
         ));
     }
-    page = page.child(controls);
 
-    let mut body = col().w_full().gap(10.0).px(10.0).py(10.0);
+    let mut body = col().w_full().gap(6.0).py(6.0);
     if s.island.ask_turns.is_empty() && !s.island.ask_busy && s.island.ask_error.is_none() {
-        body = body.child(
-            text(t("Ask about your day, or type 25*18. Follow-ups stay in this chat."))
-                .font(face(10.5, 500.0))
-                .color(ink(0.45))
-                .wrap(),
-        );
+        body = body.child(super::notch::hint(t("Quick questions")));
+        for (index, (glyph, question)) in [
+            (&ui::SQUARE_CHECK, "What tasks are due today?"),
+            (&ui::TIMER, "What time is it?"),
+            (&ui::CLOUD, "How is the weather?"),
+        ].into_iter().enumerate() {
+            body = body.child(row().w_full().h(32.0).gap(9.0).center_y().radius(6.0)
+                .hover_fill(ink(0.08)).role("button").label(t(question)).focusable(true).press_on_return()
+                .child(icon(glyph,15.0).color(ink(0.65)))
+                .child(text(t(question)).font(face(13.0,500.0)).color(ink(0.92)))
+                .child(el().grow(1.0))
+                .child(icon(&ui::ARROW_UP_RIGHT,15.0).color(ink(0.65)))
+                .key(format!("notch-question-{index}"))
+                .on_press_tx(move |s: &mut App, tx| {
+                    s.island.ask_input=rune::TextEdit::new(t(question));
+                    ask_submit(s, tx);
+                }));
+        }
     }
     for (index, (question, answer)) in s.island.ask_turns.iter().enumerate() {
         if index > 0 {
@@ -801,27 +805,19 @@ pub fn ask_tab(s: &App, k: &Kit, accent: Color) -> El {
                 .wrap(),
         );
     }
-    let chat = el()
-        .w_full()
-        .radius(12.0)
-        .fill(ink(0.025))
-        .border(1.0, ink(0.08))
-        .child(body);
     page = page.child(
         el()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(rune::ScrollSpec::stick_bottom())
-            .child(chat)
+            .child(body)
             .key("notch-ask-scroll"),
     );
-    page = page.child(
-        text(t("Enter sends · follow-ups remember this chat"))
-            .font(face(9.5, 500.0))
-            .color(ink(0.42)),
-    );
-    page
+    if !s.island.ask_turns.is_empty() {
+        page=page.child(controls);
+    }
+    page.child(input)
 }
 
 fn language_trigger(s: &App, source: bool, accent: Color) -> El {
@@ -910,7 +906,7 @@ fn language_menu(s: &App, source: bool, accent: Color) -> El {
     }
     el()
         .absolute(0.0, 0.0)
-        .size(392.0, 278.0)
+        .size(376.0, 209.0)
         .fill(ink(0.0))
         .role("button")
         .label(t("Close language picker"))
@@ -1010,21 +1006,7 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
             .center_y()
             .child(language_trigger(s, true, accent))
             .child(swap_button(accent))
-            .child(language_trigger(s, false, accent))
-            .child(el().grow(1.0))
-            .child(
-                row()
-                    .h(18.0)
-                    .px(6.0)
-                    .center()
-                    .radius(6.0)
-                    .fill(ui::rgb(super::notch::OK).alpha(0.12))
-                    .child(
-                        text(t("Free"))
-                            .font(face(8.5, 700.0))
-                            .color(ui::rgb(super::notch::OK)),
-                    ),
-            ),
+            .child(language_trigger(s, false, accent)),
     );
 
     let source_card = col()
@@ -1062,14 +1044,13 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
     let output_card = el()
         .w_full()
         .radius(12.0)
-        .fill(accent.alpha(0.075))
-        .border(1.0, accent.alpha(0.18))
+        .fill(ink(0.035))
         .child(output_body);
     page = page.child(source_card);
     page = page.child(
         col()
             .w_full()
-            .h(94.0)
+            .grow(1.0).min_h(0.0)
             .scroll(rune::ScrollSpec::default())
             .child(output_card)
             .key("notch-tr-scroll"),
@@ -1101,22 +1082,7 @@ pub fn translate_tab(s: &App, k: &Kit, accent: Color) -> El {
 /// free translator — one rail entry, both fast answers.
 pub fn ask_home(s: &App, k: &Kit, accent: Color) -> El {
     let segment = |name: &'static str, on: bool, translate: bool| {
-        row()
-            .grow(1.0)
-            .h(24.0)
-            .center()
-            .radius(8.0)
-            .fill(if on { accent.alpha(0.16) } else { ink(0.04) })
-            .border(1.0, if on { accent.alpha(0.5) } else { ink(0.08) })
-            .child(
-                text(t(name))
-                    .font(face(10.5, 650.0))
-                    .color(ink(if on { 1.0 } else { 0.55 })),
-            )
-            .role("tab")
-            .label(t(name))
-            .focusable(true)
-            .press_on_return()
+        super::notch::segment(t(name),on)
             .on_press(move |s: &mut App| {
                 s.island.ask_translate = translate;
                 s.open = None;

@@ -263,6 +263,12 @@ fn workspace(notch: bool) -> App {
     // Canvas opens on the newest canvas, where the Assistant puts a design.
     let newest = app.store.canvases.last().map_or(1, |canvas| canvas.id);
     pages::show_canvas(&mut app, newest);
+    if notch {
+        app.island.shell.prefs = pages::notch_prefs(&app);
+    }
+    if app.page == Page::Settings && wanted.iter().any(|arg| arg == "notch-settings") {
+        app.set.section = 1;
+    }
     pages::load_settings(&mut app);
     pages::load_chats(&mut app);
     pages::load_ai(&mut app);
@@ -711,6 +717,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .flatten();
     let k = kit(light, palette.as_deref());
     if s.notch {
+        s.island.reduced_motion.set(cx.system_reduced_motion());
         cx.zoom(s.island.shell.prefs.zoom);
         return pages::notch(s, &k);
     }
@@ -1221,6 +1228,9 @@ fn apply_notch_jump(s: &mut App) -> bool {
         NotchJump::Settings(section) => {
             s.page = Page::Settings;
             s.set.section = section;
+            if section == 1 {
+                s.set.city = TextEdit::new(&s.store.setting("notch.weather_city").unwrap_or_default());
+            }
         }
     }
     true

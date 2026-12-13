@@ -224,10 +224,11 @@ fn record(s: &mut App, seconds: i64) {
     }
 }
 
-/// Stops a running focus phase and logs what was spent of it.
-pub fn log_focus(s: &mut App, _started_at: i64, seconds: i64) {
-    record(s, seconds);
-    s.timer.clear();
+pub(super) fn skip(s: &mut App, tx: &mut Tx) {
+    let running = s.timer.running.is_some();
+    let spent = s.timer.total() - s.timer.left();
+    turn(s, spent, running);
+    tx.request_poll();
 }
 
 /// Ends the phase and moves to the other one.
@@ -598,16 +599,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 k,
             )
             .key("skip")
-            .on_press_tx(|s: &mut App, tx: &mut Tx| {
-                let running = s.timer.running.is_some();
-                let spent = if running || s.timer.paused.is_some() {
-                    s.timer.total() - s.timer.left()
-                } else {
-                    0
-                };
-                turn(s, spent, running);
-                tx.request_poll();
-            }),
+            .on_press_tx(skip),
         );
     let mut presets = row().gap(14.0).center_y();
     for (minutes, rest) in PRESETS {
