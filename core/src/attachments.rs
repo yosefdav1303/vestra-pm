@@ -122,7 +122,8 @@ enum Prepared {
         relative: String,
     },
     New {
-        target: PathBuf,
+        staged: tempfile::TempPath,
+        name: String,
         key: Vec<u8>,
         previous: Option<i64>,
     },
@@ -148,8 +149,6 @@ fn prepare_file(
     db: &Connection,
     path: &Path,
     project: Option<i64>,
-    copies: &mut Copies,
-    reserved: &mut HashSet<String>,
 ) -> Result<Prepared, String> {
     if let Ok(relative) = path.strip_prefix(root) {
         let relative = relative.to_string_lossy().replace('\\', "/");
@@ -171,13 +170,37 @@ fn prepare_file(
             }
         }
     }
-    let dir = file_asset_path(root, "Files")?;
     let name = safe_segment(
         path.file_name()
             .and_then(|n| n.to_str())
             .ok_or("Invalid file name")?,
         "file",
     );
+    // A file in Files can be picked by Add files while this batch is still running.
+    let mut output = tempfile::NamedTempFile::new_in(file_asset_path(root, ".vestra")?)
+        .map_err(|e| e.to_string())?;
+    let mut input = fs::File::open(path).map_err(|e| e.to_string())?;
+    io::copy(&mut input, &mut output).map_err(|e| e.to_string())?;
+    output.as_file().sync_all().map_err(|e| e.to_string())?;
+    let staged = output.into_temp_path();
+    if fingerprint(path, &staged)? != key {
+        return Err("The file changed during import.".into());
+    }
+    Ok(Prepared::New {
+        staged,
+        name,
+        key,
+        previous: previous.map(|(id, _)| id),
+    })
+}
+
+fn publish_copy(
+    root: &Path,
+    mut staged: tempfile::TempPath,
+    name: String,
+    reserved: &mut HashSet<String>,
+) -> Result<PathBuf, String> {
+    let dir = file_asset_path(root, "Files")?;
     let name_path = Path::new(&name);
     let stem = name_path
         .file_stem()
@@ -188,7 +211,7 @@ fn prepare_file(
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
     let mut index = 0;
-    let (target, mut output) = loop {
+    loop {
         index += 1;
         let candidate = if index == 1 {
             name.clone()
@@ -199,25 +222,12 @@ fn prepare_file(
             continue;
         }
         let target = dir.join(candidate);
-        match fs::File::create_new(&target) {
-            Ok(file) => break (target, file),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+        match staged.persist_noclobber(&target) {
+            Ok(()) => return Ok(target),
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => staged = e.path,
             Err(e) => return Err(e.to_string()),
         }
-    };
-    copies.0.push(target.clone());
-    let mut input = fs::File::open(path).map_err(|e| e.to_string())?;
-    io::copy(&mut input, &mut output).map_err(|e| e.to_string())?;
-    output.sync_all().map_err(|e| e.to_string())?;
-    drop(output);
-    if fingerprint(path, &target)? != key {
-        return Err("The file changed during import.".into());
     }
-    Ok(Prepared::New {
-        target,
-        key,
-        previous: previous.map(|(id, _)| id),
-    })
 }
 
 fn register_file(
@@ -225,9 +235,10 @@ fn register_file(
     db: &Connection,
     project: Option<i64>,
     file: Prepared,
-    reserved: &HashSet<String>,
+    reserved: &mut HashSet<String>,
+    copies: &mut Copies,
 ) -> Result<i64, String> {
-    let (target, key, previous) = match file {
+    let (staged, name, key, previous) = match file {
         Prepared::Existing { id, relative } => {
             if existing(db, &relative)? != Some((id, project))
                 || !file_asset_path(root, &relative)?.is_file()
@@ -237,21 +248,17 @@ fn register_file(
             return Ok(id);
         }
         Prepared::New {
-            target,
+            staged,
+            name,
             key,
             previous,
-        } => (target, key, previous),
+        } => (staged, name, key, previous),
     };
-    let relative = target
-        .strip_prefix(root)
-        .map_err(|e| e.to_string())?
-        .to_string_lossy()
-        .replace('\\', "/");
-    if reserved.contains(&relative.to_uppercase())
-        || prior_import(db, &key, project)?.map(|(id, _)| id) != previous
-    {
+    if prior_import(db, &key, project)?.map(|(id, _)| id) != previous {
         return Err("The file changed during import.".into());
     }
+    let target = publish_copy(root, staged, name, reserved)?;
+    copies.0.push(target.clone());
     let asset = record_file(root, db, &target, project)?;
     db.execute(
         "INSERT OR REPLACE INTO file_imports(source_hash,project_key,file_id) VALUES (?1,?2,?3)",
@@ -271,9 +278,7 @@ pub fn import_files(
         return Err("Choose an available local file.".into());
     }
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let mut copies = Copies(Vec::new());
     let project = destination.validate(db)?;
-    let mut reserved = reserved_paths(db)?;
     let mut seen = HashSet::new();
     let mut prepared = Vec::new();
     for source in sources {
@@ -282,26 +287,19 @@ pub fn import_files(
         }
         let path = source.canonicalize().map_err(|e| e.to_string())?;
         if seen.insert(path.clone()) {
-            prepared.push(prepare_file(
-                &root,
-                db,
-                &path,
-                project,
-                &mut copies,
-                &mut reserved,
-            )?);
+            prepared.push(prepare_file(&root, db, &path, project)?);
         }
     }
-    drop(reserved);
     // Only metadata registration needs the write lock. Tasks may change while files copy.
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let project = destination.validate(&tx)?;
     let mut ids = HashSet::new();
-    let reserved = reserved_paths(&tx)?;
+    let mut reserved = reserved_paths(&tx)?;
+    let mut copies = Copies(Vec::new());
     for file in prepared {
-        let id = register_file(&root, &tx, project, file, &reserved)?;
+        let id = register_file(&root, &tx, project, file, &mut reserved, &mut copies)?;
         if ids.insert(id) {
             if let Destination::Task { id: task, .. } = destination {
                 tx.execute(

@@ -186,6 +186,17 @@ fn tray_rollback_only_removes_copies_from_this_batch() {
     fs::create_dir_all(root.join("other")).unwrap();
     let second = root.join("other/a.txt");
     fs::write(&second, "newer").unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_second BEFORE INSERT ON file_assets
+         WHEN NEW.name='a (3).txt' BEGIN SELECT RAISE(ABORT, 'stop'); END;",
+    )
+    .unwrap();
+    assert!(import_files(&root, &mut db, &[src.clone(), second.clone()], &dst).is_err());
+    assert!(list_file_assets(&root, &db).unwrap().is_empty());
+    assert!(!root.join("Files/a (2).txt").exists());
+    assert!(!root.join("Files/a (3).txt").exists());
+    assert_eq!(fs::read(&kept).unwrap(), b"old");
+    db.execute_batch("DROP TRIGGER fail_second").unwrap();
     assert_eq!(
         import_files(&root, &mut db, &[src, second], &dst).unwrap(),
         2
