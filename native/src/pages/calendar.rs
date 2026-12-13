@@ -643,6 +643,47 @@ fn submit(s: &mut App, _: &mut Tx) {
     }
 }
 
+/// Overlapping timed tasks and reminders closer than 30 minutes on the same day —
+/// the conflict warning the Tauri calendar showed.
+fn conflicts(
+    map: &HashMap<NaiveDate, Vec<Entry>>,
+    day: NaiveDate,
+    due: &[(i64, String, Option<i64>)],
+) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let timed: Vec<&vestra_core::Task> = map
+        .get(&day)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.task)
+        .filter(|task| task.start_date.is_some() && task.due_date.is_some())
+        .collect();
+    for left in 0..timed.len() {
+        for right in (left + 1)..timed.len() {
+            let (a, b) = (timed[left], timed[right]);
+            let overlap = a.start_date.unwrap_or(0) < b.due_date.unwrap_or(0)
+                && b.start_date.unwrap_or(0) < a.due_date.unwrap_or(0);
+            if overlap && a.id != b.id {
+                found.push(format!("{} + {}", a.title, b.title));
+            }
+        }
+    }
+    let mut times: Vec<(i64, &str)> = due
+        .iter()
+        .filter_map(|(_, words, at)| at.map(|at| (at, words.as_str())))
+        .collect();
+    times.sort();
+    for index in 1..times.len() {
+        if (times[index].0 - times[index - 1].0).abs() < 30 * 60 {
+            found.push(format!("{} + {}", times[index - 1].1, times[index].1));
+        }
+    }
+    found.sort();
+    found.dedup();
+    found.truncate(3);
+    found
+}
+
 fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
     let c = &k.c;
     let day = s.cal.selected;
@@ -761,7 +802,30 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
         .filter(|item| item.2.and_then(day_of) == Some(day))
         .collect();
     due.sort_by_key(|item| item.2);
+    let clashes = conflicts(map, day, &due);
     let mut items = col().w_full().gap(6.0).pt(10.0);
+    if !clashes.is_empty() {
+        let mut warning = card()
+            .px(11.0)
+            .py(9.0)
+            .gap(4.0)
+            .border(1.0, ui::rgb(AMBER).alpha(0.45))
+            .child(
+                text(t("Possible time conflict"))
+                    .font(face(12.0, 700.0))
+                    .color(ui::rgb(AMBER)),
+            );
+        for clash in clashes {
+            warning = warning.child(
+                text(clash)
+                    .font(face(11.5, 400.0))
+                    .color(c.text_muted)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        items = items.child(warning);
+    }
     for (id, words, at) in due {
         items = items.child(
             card().px(11.0).py(9.0).child(
