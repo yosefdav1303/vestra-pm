@@ -818,6 +818,39 @@ footer .brand { margin-right: auto; color: white; }
   .previews { margin-top: 32px; }
 }
 @media (orientation: landscape) and (max-height: 540px) {
+  .hero {
+    padding: 68px 16px 10px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 14px;
+  }
+  .hero h1 {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: clamp(22px, 5.5vw, 30px);
+    text-align: left;
+  }
+  .hero-actions {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: end;
+    flex-direction: row;
+    margin: 0;
+    gap: 10px;
+    font-size: 12px;
+  }
+  .hero-actions a { min-height: 44px; }
+  .hero-actions svg { width: 16px; height: 16px; }
+  .hero-actions .download { min-height: 44px; padding: 0 10px; gap: 6px; }
+  .hero .stage {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    height: calc(100svh - 122px);
+    --panel-width: min(842px, 100vw - 32px);
+    --panel-height: min(184px, calc(100svh - 136px));
+  }
   .workspace {
     display: grid;
     grid-template-columns: minmax(96px, 128px) minmax(0, 1fr);
@@ -860,6 +893,10 @@ footer .brand { margin-right: auto; color: white; }
   .board div { padding: .5em; }
   .chat { font-size: 14px; gap: .5em; }
   .chat p:first-child { margin-bottom: .3em; }
+}
+@media (orientation: landscape) and (max-height: 540px) and (max-width: 500px) {
+  .hero-actions svg { display: none; }
+  .hero-actions .download { padding: 0 8px; }
 }
 @media (orientation: portrait) and (max-height: 630px) {
   .screenshot { height: clamp(180px, calc(100svh - 201px), 364px); }

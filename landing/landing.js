@@ -385,7 +385,10 @@ function layoutNotch() {
   notchStep =
     reducedMotion.matches || paused ? 0 : Math.round(hero.offsetHeight * 0.42);
   const center = stage.offsetTop + stage.offsetHeight / 2;
-  notchTop = Math.min(0, Math.floor(window.innerHeight / 2 - center));
+  notchTop =
+    hero.offsetHeight <= window.innerHeight
+      ? 0
+      : Math.min(0, Math.floor(window.innerHeight / 2 - center));
   hero.style.top = `${notchTop}px`;
   const distance = (idleVariants.length / 2 + previews.length) * notchStep;
   notchTour.style.setProperty("--distance", `${distance}px`);
