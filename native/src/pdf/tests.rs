@@ -191,6 +191,34 @@ fn rebuilt_catalog_preserves_layers_and_links_after_renumbering() {
 }
 
 #[test]
+fn merge_rejects_cross_document_destination_shadowing_in_both_orders() {
+    let dir = tempdir().unwrap();
+    let legacy = dir.path().join("legacy.pdf");
+    let modern = dir.path().join("modern.pdf");
+    for path in [&legacy, &modern] {
+        sample(path, &["Chapter"]);
+        let mut doc = Document::load(path).unwrap();
+        let target = Object::Array(vec![doc.page_iter().next().unwrap().into(), "Fit".into()]);
+        let catalog = doc.catalog_mut().unwrap();
+        if path == &legacy {
+            catalog.set("Dests", dictionary! {"Intro"=>target});
+        } else {
+            let names = vec![Object::string_literal("Intro"), target];
+            catalog.set("Names", dictionary! {"Dests"=>dictionary! {"Names"=>names}});
+        }
+        doc.save(path).unwrap();
+    }
+    for paths in [[&legacy, &modern], [&modern, &legacy]] {
+        let work = plan(Tool::Merge, &[paths[0], paths[1]]);
+        let output = paths[0].with_extension("out.pdf");
+        assert_eq!(
+            document::process(&work, &output, |_| {}).err(),
+            Some(Error::CatalogConflict)
+        );
+    }
+}
+
+#[test]
 fn word_preserves_literal_text_and_page_breaks() {
     let dir = tempdir().unwrap();
     let src = dir.path().join("sample.pdf");

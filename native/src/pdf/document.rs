@@ -115,24 +115,28 @@ fn detach(doc: &mut Document, id: ObjectId, root: ObjectId, turns: i64) -> Resul
 
 fn copy_page_settings(doc: &Document, catalog: &mut Dictionary) -> Result<()> {
     let source = doc.catalog().map_err(|_| Error::Invalid)?;
-    // Keep the original layer visibility and both forms of named destinations.
-    // Combining two independent sets could redirect links or reveal hidden layers.
-    for key in ["OCProperties", "Dests"] {
-        if let Some(value) = entry(doc, source, key.as_bytes())? {
-            if catalog.has(key.as_bytes()) {
-                return Err(Error::CatalogConflict);
-            }
-            catalog.set(key, value.clone());
-        }
+    let layers = entry(doc, source, b"OCProperties")?;
+    let legacy = entry(doc, source, b"Dests")?;
+    let tree = match entry(doc, source, b"Names")? {
+        Some(names) => entry(doc, names.as_dict().map_err(|_| Error::Invalid)?, b"Dests")?,
+        None => None,
+    };
+    // Readers can resolve the same link through either destination format.
+    // Only allow both formats together when they came from the same file.
+    if (layers.is_some() && catalog.has(b"OCProperties"))
+        || ((legacy.is_some() || tree.is_some())
+            && (catalog.has(b"Dests") || catalog.has(b"Names")))
+    {
+        return Err(Error::CatalogConflict);
     }
-    if let Some(names) = entry(doc, source, b"Names")? {
-        let names = names.as_dict().map_err(|_| Error::Invalid)?;
-        if let Some(destinations) = entry(doc, names, b"Dests")? {
-            if catalog.has(b"Names") {
-                return Err(Error::CatalogConflict);
-            }
-            catalog.set("Names", dictionary! { "Dests" => destinations.clone() });
-        }
+    if let Some(layers) = layers {
+        catalog.set("OCProperties", layers.clone());
+    }
+    if let Some(legacy) = legacy {
+        catalog.set("Dests", legacy.clone());
+    }
+    if let Some(tree) = tree {
+        catalog.set("Names", dictionary! { "Dests" => tree.clone() });
     }
     Ok(())
 }
