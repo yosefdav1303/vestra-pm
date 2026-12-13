@@ -22,7 +22,7 @@ const tracks = [
   { title: "Twilight", artist: "Vestra", seconds: 216, art: "twilight" },
 ];
 let trackIndex = 0;
-let trackPaused = false;
+let trackPlaying = false;
 let remaining = 1499;
 let clockInterval;
 
@@ -71,9 +71,18 @@ player
   .addEventListener("click", () => changeTrack(-1));
 player.querySelector(".next").addEventListener("click", () => changeTrack(1));
 playTrack.addEventListener("click", () => {
-  trackPaused = island.classList.contains("track-playing");
-  setPaused(false);
+  trackPlaying = !trackPlaying;
+  updateTrackPlayback();
 });
+
+function updateTrackPlayback() {
+  island.classList.toggle("track-playing", trackPlaying);
+  playTrack.setAttribute(
+    "aria-label",
+    trackPlaying ? "Pause music preview" : "Play music preview",
+  );
+  syncClock();
+}
 
 function showPreview(button, moveFocus = false) {
   const active = document.getElementById(button.getAttribute("aria-controls"));
@@ -90,12 +99,6 @@ function showPreview(button, moveFocus = false) {
 function setPaused(paused) {
   hero.classList.toggle("paused", paused);
   hero.classList.toggle("playing", !paused);
-  const playing = !paused && !trackPaused;
-  island.classList.toggle("track-playing", playing);
-  playTrack.setAttribute(
-    "aria-label",
-    playing ? "Pause music preview" : "Play music preview",
-  );
   motion.title = paused ? "Play animations" : "Pause animations";
   motion.setAttribute("aria-label", motion.title);
   syncClock();
@@ -142,7 +145,7 @@ function syncClock() {
   const pets = island.dataset.mode === "pets";
   const focus =
     island.dataset.mode === "focus" && !hero.classList.contains("paused");
-  const music = island.classList.contains("track-playing");
+  const music = trackPlaying;
   if (pets) updateClock();
   if (!pets && !focus && !music) return;
   clockInterval = setInterval(() => {
