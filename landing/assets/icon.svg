@@ -1,7 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="116" fill="#f4f4f5"/>
-  <rect x="2" y="2" width="508" height="508" rx="114" fill="none" stroke="#0b0b0d" stroke-opacity=".14" stroke-width="4"/>
-  <g transform="translate(52 69) scale(17)">
-    <path d="M3.5 4.5H9.3L12.9 14.2L17.6 2.5H20.5L13.4 19.5H9.6Z" fill="#0b0b0d"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="amber" x2=".28" y2="1">
+      <stop stop-color="#ffdd95"/>
+      <stop offset=".45" stop-color="#ffae56"/>
+      <stop offset="1" stop-color="#ff7136"/>
+    </linearGradient>
+    <linearGradient id="pill" x2=".2" y2="1">
+      <stop stop-color="#353038"/>
+      <stop offset=".54" stop-color="#131217"/>
+      <stop offset="1" stop-color="#08080a"/>
+    </linearGradient>
+    <linearGradient id="eyes" x2="0" y2="1">
+      <stop stop-color="#fff3cf"/>
+      <stop offset="1" stop-color="#ffac6c"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-100%" width="200%" height="300%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="122" fill="url(#amber)"/>
+  <rect x="1" y="1" width="510" height="510" rx="121" stroke="#fff" stroke-opacity=".28" stroke-width="2" fill="none"/>
+  <rect x="98" y="199" width="316" height="165" rx="82" fill="#8f2602" opacity=".48" filter="url(#blur)"/>
+  <rect x="71" y="157" width="370" height="198" rx="99" fill="url(#pill)"/>
+  <path d="M80 248a92 92 0 0 1 92-84h168q55 0 81 47c-23-32-51-39-82-39H172q-71 0-92 76" fill="white" opacity=".12"/>
+  <g fill="url(#eyes)">
+    <rect x="197" y="207" width="38" height="98" rx="19"/>
+    <rect x="277" y="207" width="38" height="98" rx="19"/>
+  </g>
+  <g fill="#ffa35c">
+    <rect x="155" y="226" width="21" height="60" rx="10.5"/>
+    <rect x="336" y="226" width="21" height="60" rx="10.5"/>
+    <rect x="119" y="242" width="16" height="28" rx="8"/>
+    <rect x="377" y="242" width="16" height="28" rx="8"/>
   </g>
 </svg>

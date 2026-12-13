@@ -1,0 +1,155 @@
+const hero = document.querySelector(".hero");
+const island = document.querySelector(".island");
+const modes = [...document.querySelectorAll(".modes button")];
+const motion = document.querySelector(".motion");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const clock = document.querySelector(".clock");
+const timer = document.querySelector("#time-left");
+const progress = document.querySelector("#focus progress");
+let tourSeconds = 0;
+let touring = !reducedMotion.matches;
+let remaining = 1499;
+
+function showPreview(button) {
+  island.dataset.mode = button.getAttribute("aria-controls");
+  for (const mode of modes) {
+    mode.setAttribute("aria-pressed", String(mode === button));
+    document.getElementById(mode.getAttribute("aria-controls")).hidden =
+      mode !== button;
+  }
+  clock.textContent = new Date().toTimeString().slice(0, 5);
+}
+
+function stopTour() {
+  touring = false;
+}
+
+function setPaused(paused) {
+  hero.classList.toggle("paused", paused);
+  hero.classList.toggle("playing", !paused);
+  motion.title = paused ? "Play animations" : "Pause animations";
+  motion.setAttribute("aria-label", motion.title);
+}
+
+setPaused(reducedMotion.matches);
+reducedMotion.addEventListener("change", () =>
+  setPaused(reducedMotion.matches),
+);
+motion.addEventListener("click", () =>
+  setPaused(!hero.classList.contains("paused")),
+);
+for (const mode of modes) {
+  mode.addEventListener("click", () => {
+    stopTour();
+    showPreview(mode);
+  });
+}
+
+island.addEventListener("focusin", stopTour);
+island.addEventListener("pointerdown", stopTour);
+
+setInterval(() => {
+  if (document.hidden || hero.classList.contains("paused")) return;
+  // Play through the modes once, returning to music unless a visitor takes control.
+  if (touring && ++tourSeconds % 7 === 0) {
+    const next = tourSeconds / 7;
+    showPreview(modes[next % modes.length]);
+    if (next === modes.length) stopTour();
+  }
+  if (island.dataset.mode === "pets")
+    clock.textContent = new Date().toTimeString().slice(0, 5);
+  if (island.dataset.mode !== "focus") return;
+  remaining = remaining > 0 ? remaining - 1 : 1500;
+  const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
+  const seconds = String(remaining % 60).padStart(2, "0");
+  timer.textContent = `${minutes}:${seconds}`;
+  progress.value = progress.max - remaining;
+}, 1000);
+
+function setupSprites(id, names, onChange) {
+  const panel = document.getElementById(id);
+  const sprite = panel.querySelector(".sprite");
+  const [previous, next] = panel.querySelectorAll("button");
+  let row = 0;
+  function move(delta) {
+    row = (row + delta + names.length) % names.length;
+    sprite.style.setProperty("--row", `${(100 * row) / (names.length - 1)}%`);
+    sprite.setAttribute("aria-label", names[row]);
+    onChange?.(row);
+  }
+  previous.addEventListener("click", () => move(-1));
+  next.addEventListener("click", () => move(1));
+}
+
+setupSprites("pets", [
+  "Orange cat",
+  "Corgi",
+  "Rabbit",
+  "Panda",
+  "Owl",
+  "Penguin",
+  "Capybara",
+  "Whale",
+]);
+const forecasts = ["Sunny", "Cloudy", "Rain", "Storm", "Fog", "Clear"];
+setupSprites("weather", forecasts, (row) => {
+  document.querySelector("#forecast").textContent = forecasts[row];
+  document.querySelector("#weather strong").textContent =
+    `${[26, 21, 18, 17, 11, 16][row]}°C`;
+});
+
+const done = document.querySelector("#done");
+done.addEventListener("change", () => {
+  document.querySelector("#tasks span").textContent = done.checked
+    ? "Completed"
+    : "Today · 2:00 PM";
+});
+
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+function showWorkspace(tab) {
+  for (const item of tabs) {
+    item.setAttribute("aria-selected", String(item === tab));
+    item.tabIndex = item === tab ? 0 : -1;
+    document.getElementById(item.getAttribute("aria-controls")).hidden =
+      item !== tab;
+  }
+}
+tabs.forEach((tab, index) => {
+  tab.addEventListener("click", () => showWorkspace(tab));
+  tab.addEventListener("keydown", (event) => {
+    const target = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    showWorkspace(tabs[target]);
+    tabs[target].focus();
+  });
+});
+
+const menu = document.querySelector(".menu");
+const links = document.querySelector(".links");
+function toggleMenu(open) {
+  links.classList.toggle("open", open);
+  menu.setAttribute("aria-expanded", String(open));
+}
+menu.addEventListener("click", () => {
+  const open = !links.classList.contains("open");
+  toggleMenu(open);
+  if (open) links.querySelector("a").focus();
+});
+document.addEventListener("click", (event) => {
+  if (!menu.contains(event.target)) toggleMenu(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && links.classList.contains("open")) {
+    toggleMenu(false);
+    menu.focus();
+  }
+});
+document.addEventListener("focusin", (event) => {
+  if (!links.contains(event.target) && event.target !== menu) toggleMenu(false);
+});
