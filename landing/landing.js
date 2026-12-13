@@ -2,8 +2,6 @@ const hero = document.querySelector(".hero");
 const island = document.querySelector(".island");
 const modes = [...hero.querySelectorAll(".modes button")];
 const motion = hero.querySelector(".motion");
-const notchCaption = document.querySelector("#notch-caption");
-const musicCaption = notchCaption.textContent;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const clock = document.querySelector(".clock");
 const timer = document.querySelector("#time-left");
@@ -14,7 +12,6 @@ let clockInterval;
 function showPreview(button, moveFocus = false) {
   const active = document.getElementById(button.getAttribute("aria-controls"));
   island.dataset.mode = button.getAttribute("aria-controls");
-  notchCaption.textContent = active.dataset.caption ?? musicCaption;
   for (const mode of modes) {
     mode.setAttribute("aria-pressed", String(mode === button));
     document.getElementById(mode.getAttribute("aria-controls")).hidden =
@@ -111,16 +108,32 @@ setupSprites("weather", forecasts, (row) => {
 });
 
 const done = document.querySelector("#done");
-done.addEventListener("change", () => {
-  document.querySelector("#tasks span").textContent = done.checked
-    ? "Completed"
-    : "Today · 2:00 PM";
-});
+const homeDone = document.querySelector("#home-done");
+for (const checkbox of [done, homeDone]) {
+  checkbox.addEventListener("change", () => {
+    done.checked = checkbox.checked;
+    homeDone.checked = checkbox.checked;
+    document.querySelector("#tasks span").textContent = done.checked
+      ? "Completed"
+      : "Today · 2:00 PM";
+  });
+}
 
 const workspace = document.querySelector(".workspace");
 const tabs = [...workspace.querySelectorAll('[role="tab"]')];
-const caption = document.querySelector("#workspace-caption");
-const homeCaption = caption.textContent;
+const home = document.querySelector("#home");
+const capture = new IntersectionObserver(
+  ([entry]) => {
+    if (!entry.isIntersecting) return;
+    home.classList.add("receiving");
+    capture.disconnect();
+  },
+  { rootMargin: "0px 0px 60px" },
+);
+capture.observe(homeDone);
+home.addEventListener("animationend", (event) => {
+  if (event.animationName === "capture") home.classList.remove("receiving");
+});
 
 function showWorkspace(tab) {
   for (const item of tabs) {
@@ -128,14 +141,14 @@ function showWorkspace(tab) {
     item.tabIndex = item === tab ? 0 : -1;
     const panel = document.getElementById(item.getAttribute("aria-controls"));
     panel.hidden = item !== tab;
-    if (item === tab) {
-      caption.textContent = panel.dataset.caption ?? homeCaption;
-      item.setAttribute("aria-describedby", caption.id);
-    } else {
-      item.removeAttribute("aria-describedby");
-    }
   }
 }
+
+document.querySelector(".source").addEventListener("click", () => {
+  const scrum = document.querySelector("#tab-scrum");
+  showWorkspace(scrum);
+  scrum.focus();
+});
 
 tabs.forEach((tab, index) => {
   tab.addEventListener("click", () => showWorkspace(tab));
