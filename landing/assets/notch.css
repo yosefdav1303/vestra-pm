@@ -130,24 +130,75 @@ h1 { font-size: clamp(70px, 7.1vw, 104px); }
   place-items: center;
 }
 .island {
+  --row-height: 104px;
+  position: relative;
   width: min(466px, 100%);
+  overflow: hidden;
   border: 1px solid #181516;
-  border-radius: 99px;
+  border-radius: 54px;
   background: linear-gradient(175deg, #232124, #090909 49%, #030303);
   box-shadow: inset 0 1px 1px #ffffff42, inset 0 -1px 1px #f8c4a036, 0 16px 35px #16060088, 0 3px 6px #1a0d0677;
+  transition: width .28s ease-out, border-radius .3s ease;
 }
+.island.open { border-radius: 34px; }
+.notch-toggle {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--row-height);
+  justify-content: flex-end;
+  padding-right: 20px;
+  border-radius: inherit;
+  color: var(--muted);
+}
+.notch-toggle:focus-visible { outline-offset: -4px; }
+.notch-toggle svg { transition: transform .3s ease; }
+.open .notch-toggle svg { transform: rotate(180deg); }
+.state :is(button, input, label) { position: relative; z-index: 1; }
+#player {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-10px);
+  transition: grid-template-rows .34s cubic-bezier(.2,.8,.2,1), opacity .15s, transform .3s;
+}
+.open #player {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s, .07s, 0s;
+}
+.player-content { overflow: hidden; min-height: 0; margin: 0 26px; }
+.track { font-size: 14px; font-weight: 550; }
+[data-mode=music] .track { display: none; }
+.playhead, .transport { display: flex; justify-content: center; align-items: center; }
+.playhead {
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  margin: 6px 0 12px;
+}
+.playhead progress { flex: 1; min-width: 0; height: 8px; accent-color: var(--accent); }
+.transport { gap: 22px; padding-bottom: 20px; }
+.transport button { width: 44px; border-radius: 50%; }
+.transport svg { width: 24px; height: 24px; }
+.play-track { background: white; color: #09090b; }
+.play-track:hover { background: var(--accent); color: #09090b; }
+.play-track svg + svg, .track-playing .play-track svg:first-child { display: none; }
+.track-playing .play-track svg + svg { display: block; }
+.island:not(.track-playing) .wave i { animation-play-state: paused; }
 .state {
   display: flex;
   align-items: center;
-  height: 104px;
-  padding: 0 35px 0 21px;
+  height: var(--row-height);
+  padding: 0 60px 0 21px;
   gap: 19px;
   line-height: 1.38;
   text-align: left;
 }
 .state strong { font-size: 23px; font-weight: 620; letter-spacing: -.025em; }
 .state span { display: block; font-size: 17px; color: var(--muted); }
-.cover { border-radius: 21px; }
+.cover { border-radius: 21px; object-fit: cover; }
 .wave {
   margin-left: auto;
   display: flex;
@@ -465,13 +516,12 @@ footer {
 footer .brand { margin-right: auto; color: white; }
 
 .stage { grid-template-columns: 100%; }
-.island { overflow: hidden; transition: width .22s ease-out; }
-.island[data-mode=focus] { width: min(372px, 100%); }
-.island[data-mode=pets] { width: min(310px, 100%); }
-.island[data-mode=weather] { width: min(325px, 100%); }
-.island[data-mode=tasks] { width: min(360px, 100%); }
+.island:not(.open)[data-mode=focus] { width: min(396px, 100%); }
+.island:not(.open)[data-mode=pets] { width: min(354px, 100%); }
+.island:not(.open)[data-mode=weather] { width: min(375px, 100%); }
+.island:not(.open)[data-mode=tasks] { width: min(394px, 100%); }
 .state { white-space: nowrap; }
-.state:not(#music) { justify-content: space-evenly; padding: 0 16px; gap: 8px; }
+.state:not(#music) { justify-content: space-evenly; padding: 0 48px 0 16px; gap: 8px; }
 .state button { width: 44px; color: var(--muted); border-radius: 50%; }
 .state button:hover { background: #29292c; color: white; }
 #focus, .clock { font-variant-numeric: tabular-nums; }
@@ -642,8 +692,10 @@ footer .brand { margin-right: auto; color: white; }
   h1 { font-size: min(14vw, 72px); }
 
   .stage { height: 238px; }
-  .island { max-width: 380px; }
-  .state { gap: 12px; height: 85px; padding: 0 22px 0 16px; }
+  .island { --row-height: 85px; max-width: 380px; }
+  .notch-toggle { padding-right: 13px; }
+  .player-content { margin: 0 20px; }
+  .state { gap: 12px; padding: 0 44px 0 16px; }
   .cover { width: 54px; height: 54px; border-radius: 17px; }
   .state strong { font-size: 19px; }
   .state span { font-size: 15px; }
@@ -697,11 +749,18 @@ footer .brand { margin-right: auto; color: white; }
   summary { font-size: 17px; }
   footer { gap: 10px 26px; font-size: 14px; }
   footer .brand { width: 100%; justify-content: start; }
-  .state:not(#music) { padding: 0 8px; }
+  .state:not(#music) { padding: 0 40px 0 8px; gap: 4px; }
+  #tasks { gap: 12px; }
   .sprite { width: 75px; height: 55px; }
   #weather .sprite { width: 60px; }
 }
 @media (max-width: 359px) {
+  .state { gap: 8px; padding-left: 12px; }
+  .state strong { font-size: 17px; }
+  .state .clock { font-size: 24px; }
+  .state button { flex: none; }
+  #weather .sprite { width: 50px; }
+  #weather div { min-width: 69px; }
   .board { font-size: 12px; }
   .board div { padding: 8px 4px; }
   .wave i:nth-child(n+12), .actions .download svg { display: none; }

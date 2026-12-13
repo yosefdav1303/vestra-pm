@@ -6,8 +6,74 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const clock = document.querySelector(".clock");
 const timer = document.querySelector("#time-left");
 const progress = document.querySelector("#focus progress");
+const notchToggle = island.querySelector(".notch-toggle");
+const player = island.querySelector("#player");
+const playTrack = player.querySelector(".play-track");
+const playhead = player.querySelector("progress");
+const elapsed = player.querySelector("#elapsed");
+const tracks = [
+  {
+    title: "Sunset Lover",
+    artist: "Petit Biscuit",
+    seconds: 237,
+    art: "album",
+  },
+  { title: "Afterglow", artist: "Vestra", seconds: 184, art: "afterglow" },
+  { title: "Twilight", artist: "Vestra", seconds: 216, art: "twilight" },
+];
+let trackIndex = 0;
+let trackPaused = false;
 let remaining = 1499;
 let clockInterval;
+
+function setExpanded(open) {
+  if (!open && player.contains(document.activeElement)) {
+    notchToggle.focus({ preventScroll: true });
+  }
+  island.classList.toggle("open", open);
+  notchToggle.setAttribute("aria-expanded", String(open));
+  notchToggle.setAttribute(
+    "aria-label",
+    open ? "Collapse Notch" : "Expand Notch",
+  );
+  player.inert = !open;
+  syncClock();
+}
+
+notchToggle.addEventListener("click", () => {
+  startNotch();
+  setExpanded(player.inert);
+});
+island.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") setExpanded(false);
+});
+
+function formatTime(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function changeTrack(delta) {
+  trackIndex = (trackIndex + delta + tracks.length) % tracks.length;
+  const track = tracks[trackIndex];
+  island.querySelector("#music strong").textContent = track.title;
+  island.querySelector("#music span").textContent = track.artist;
+  island.querySelector(".cover").src = `assets/${track.art}.webp`;
+  player.querySelector(".track").textContent =
+    `${track.title} · ${track.artist}`;
+  player.querySelector("#duration").textContent = formatTime(track.seconds);
+  playhead.max = track.seconds;
+  playhead.value = 0;
+  elapsed.textContent = formatTime(0);
+}
+
+player
+  .querySelector(".previous")
+  .addEventListener("click", () => changeTrack(-1));
+player.querySelector(".next").addEventListener("click", () => changeTrack(1));
+playTrack.addEventListener("click", () => {
+  trackPaused = island.classList.contains("track-playing");
+  setPaused(false);
+});
 
 function showPreview(button, moveFocus = false) {
   const active = document.getElementById(button.getAttribute("aria-controls"));
@@ -24,6 +90,12 @@ function showPreview(button, moveFocus = false) {
 function setPaused(paused) {
   hero.classList.toggle("paused", paused);
   hero.classList.toggle("playing", !paused);
+  const playing = !paused && !trackPaused;
+  island.classList.toggle("track-playing", playing);
+  playTrack.setAttribute(
+    "aria-label",
+    playing ? "Pause music preview" : "Play music preview",
+  );
   motion.title = paused ? "Play animations" : "Pause animations";
   motion.setAttribute("aria-label", motion.title);
   syncClock();
@@ -67,15 +139,21 @@ function tickFocus() {
 function syncClock() {
   clearInterval(clockInterval);
   if (document.hidden || hero.classList.contains("offscreen")) return;
-  if (island.dataset.mode === "pets") {
-    updateClock();
-    clockInterval = setInterval(updateClock, 1000);
-  } else if (
-    island.dataset.mode === "focus" &&
-    !hero.classList.contains("paused")
-  ) {
-    clockInterval = setInterval(tickFocus, 1000);
-  }
+  const pets = island.dataset.mode === "pets";
+  const focus =
+    island.dataset.mode === "focus" && !hero.classList.contains("paused");
+  const music = !player.inert && island.classList.contains("track-playing");
+  if (pets) updateClock();
+  if (!pets && !focus && !music) return;
+  clockInterval = setInterval(() => {
+    if (pets) updateClock();
+    if (focus) tickFocus();
+    if (music) {
+      playhead.value++;
+      if (playhead.value === playhead.max) changeTrack(1);
+      elapsed.textContent = formatTime(playhead.value);
+    }
+  }, 1000);
 }
 
 const visibility = new IntersectionObserver(([entry]) => {
@@ -195,10 +273,20 @@ function selectTab(tab) {
 layoutTour();
 new ResizeObserver(layoutTour).observe(workspace);
 window.addEventListener("resize", layoutTour);
+let pastOpening = false;
 window.addEventListener(
   "scroll",
   () => {
     if (window.scrollY > 0) startNotch();
+    if (!pastOpening && window.scrollY >= 32) {
+      pastOpening = true;
+      if (!reducedMotion.matches && hero.classList.contains("playing")) {
+        setExpanded(true);
+      }
+    } else if (pastOpening && window.scrollY <= 0) {
+      pastOpening = false;
+      if (!reducedMotion.matches) setExpanded(false);
+    }
     scheduleScrub();
   },
   { passive: true },
