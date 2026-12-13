@@ -837,7 +837,8 @@ pub fn load_settings(s: &mut App) {
 pub fn select_settings(s: &mut App, section: usize) {
     s.set.section = section;
     s.set.said = None;
-    if section == 1 {
+    // Saving replaces the editor. Until then, keep edits across navigation.
+    if section == 1 && s.set.city.history_len().0 == 0 {
         s.set.city = TextEdit::new(saved(s, CITY, ""));
     }
 }
