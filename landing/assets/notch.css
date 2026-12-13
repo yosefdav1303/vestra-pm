@@ -208,7 +208,12 @@ h2 { font-size: clamp(48px, 5vw, 72px); }
   text-align: center;
   font-size: clamp(46px, 7svh, 84px);
 }
-.workspace .controls { margin-top: 18px; }
+.workspace .controls {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+  margin-top: 18px;
+}
 .previews {
   width: min(82%, 1160px, max(560px, 147svh - 293px));
   margin: 52px auto 0;
