@@ -242,6 +242,31 @@ pub fn load_skills(s: &mut App) {
     s.set.pack.skills = parse(&s.store.setting(SETTING).unwrap_or_default());
 }
 
+const ANTISLOP_FLAG: &str = "assistant.skills.antislop-attempted";
+const ANTISLOP_REPO: &str = "miqdadbadjuber/anti-slop";
+
+/// anti-slop is the default pack: installed once in the background, like the Tauri app did.
+/// The flag lands only on success, so a failed download retries next launch while a pack
+/// the user removed on purpose is never reinstalled.
+pub fn auto_install(s: &mut App) {
+    if s.store.setting(ANTISLOP_FLAG).is_some()
+        || s.set.pack.skills.iter().any(|skill| skill.id.starts_with("antislop"))
+        || s.set.pack.busy
+        || FETCHED.lock().map(|fetched| fetched.is_some()).unwrap_or(true)
+    {
+        return;
+    }
+    let slug = ANTISLOP_REPO.to_owned();
+    let work = move || {
+        let files = download(&slug).map(|files| (slug, files));
+        if let Ok(mut fetched) = FETCHED.lock() {
+            *fetched = Some(files);
+        }
+        super::focus::wake_windows();
+    };
+    let _ = std::thread::Builder::new().name("skills-antislop".into()).spawn(work);
+}
+
 fn keep(s: &mut App) {
     let value = stored(&s.set.pack.skills);
     s.set.pack.skills.truncate(MOST);
@@ -307,6 +332,11 @@ pub fn tick_skills(s: &mut App) -> bool {
             s.set.pack.skills.extend(made);
             s.set.pack.repo = TextEdit::new("");
             keep(s);
+            if s.set.pack.skills.iter().any(|skill| skill.id.starts_with("antislop")) {
+                s.store.write(move |connection| {
+                    vestra_core::write_setting(connection, ANTISLOP_FLAG, "1")
+                });
+            }
             let said = t("{0} skills installed").replace("{0}", &count.to_string());
             super::settings_ai::say(s, said);
         }
