@@ -36,6 +36,9 @@ mod assistant_web;
 #[cfg(test)]
 mod assistant_web_tests;
 mod calendar;
+mod checklist;
+mod estimate;
+mod planning;
 mod calendar_drag;
 #[cfg(test)]
 mod calendar_drag_tests;

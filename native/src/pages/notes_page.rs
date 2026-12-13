@@ -66,6 +66,7 @@ impl Font {
 
 #[derive(Default)]
 pub struct NotesView {
+    pub(super) extract: Option<super::checklist::Extract>,
     pub query: TextEdit,
     pub folder: Option<&'static str>,
     /// The line being edited, the Markdown marker it keeps, and its text.
@@ -1352,6 +1353,9 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
         // Paste anywhere in the note, even when no block is being edited: the paste lands
         // at the note's end. A focused block's own paste hook handles the rest.
         .on_paste_content(|s: &mut App, content, _: &mut Tx| {
+            if s.nv.extract.is_some() {
+                return;
+            }
             if s.nv.block.is_none() {
                 let last = lines(s).len().saturating_sub(1);
                 edit_block(s, last);
@@ -1361,7 +1365,9 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
             paste_content(s, content);
         })
         .child(document(s, note, k, layer, window_h));
-    if !s.nv.rail_hidden {
+    if let Some(panel) = super::checklist::panel(s, k, layer) {
+        page = page.child(panel);
+    } else if !s.nv.rail_hidden {
         page = page.child(rail(s, note, k));
     }
     if let Some(id) = s.nv.zoom {
@@ -1562,6 +1568,23 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .on_press(|s: &mut App| {
                     flush_note(s);
                     close_note(s);
+                }),
+        )
+        .children(
+            s.note_body
+                .text
+                .lines()
+                .any(|line| matches!(kind(line.trim_start()).0, Kind::Todo(false)))
+                .then(|| {
+                    super::parts::btn(
+                        Some(&ui::LIST_CHECKS),
+                        t("Create tasks"),
+                        super::parts::Look::Outline,
+                        true,
+                        k,
+                    )
+                    .key("note-extract")
+                    .on_press(move |s: &mut App| super::checklist::open(s, id))
                 }),
         )
         .child(font_menu)

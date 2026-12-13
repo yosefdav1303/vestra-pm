@@ -1,5 +1,83 @@
 /** Terjemahan Indonesia, dikunci teks Inggris. Nama menu sengaja tidak diterjemahkan. */
 export const ID: Record<string, string> = {
+  "Reset selection": "Atur ulang pilihan",
+  "These are not due on the selected date. Drag one onto a date, or click it to make it due on":
+    "Seret tugas ke tanggal lain atau klik untuk menetapkan tenggat pada",
+  tasks: "tugas",
+  "selected tasks": "tugas",
+  "Work schedule": "Jadwal kerja",
+  "Open Day to schedule work sessions or change a deadline.":
+    "Buka Hari untuk menjadwalkan sesi kerja atau mengubah tenggat.",
+  task: "tugas",
+  "Delete reminder": "Hapus pengingat",
+  Date: "Tanggal",
+  End: "Selesai",
+  Available: "Tersedia",
+  "Check at startup. You choose when to install.":
+    "Cek versi saat Vestra dibuka. Kamu pilih kapan memasangnya.",
+  "Download and install": "Unduh dan pasang",
+  "Open GitHub releases": "Buka rilis GitHub",
+  "Last checked": "Terakhir dicek",
+  "Update available": "Pembaruan tersedia",
+  "Installing…": "Memasang…",
+  "GitHub is limiting requests. Try again later.":
+    "GitHub membatasi permintaan. Coba lagi nanti.",
+  "GitHub is limiting requests. Retrying at":
+    "GitHub membatasi permintaan. Vestra akan mencoba lagi pada",
+  "Create tasks": "Buat tugas",
+  "No open checklist items.": "Semua butir sudah selesai.",
+  "In trash": "Di sampah",
+  "Choose items to link to this note.":
+    "Pilih butir yang ingin ditautkan ke catatan ini.",
+  "Tasks from checklist": "Tugas dari checklist",
+  "Use YYYY-MM-DD for the due date.":
+    "Gunakan format YYYY-MM-DD untuk tenggat.",
+  "Checklist changed. Reopen the task list.":
+    "Checklist berubah. Buka lagi daftar tugas.",
+  "Save changes": "Simpan perubahan",
+  "Previous estimate": "Estimasi sebelumnya",
+  "Duration (minutes)": "Durasi (menit)",
+  "Scrum points": "Poin Scrum",
+  "Due time": "Jam tenggat",
+  "Enter numeric points and a duration in minutes or hours.":
+    "Isi poin dengan angka dan durasi dalam menit atau jam.",
+  Duration: "Durasi",
+  Points: "Poin",
+  hours: "jam",
+  hour: "jam",
+  "Open Focus": "Buka Focus",
+  "Continue working": "Lanjutkan pekerjaan",
+  "Daily note (optional)": "Catatan hari ini (opsional)",
+  "and save note": "dan simpan catatan",
+  "Keep due date": "Pertahankan tenggat",
+  "Move to tomorrow": "Pindahkan ke besok",
+  "remaining tasks": "tugas tersisa",
+  "min of focus": "menit fokus",
+  "Back to Today": "Kembali ke Today",
+  "Daily review": "Ulasan harian",
+  "Invalid local time": "Waktu lokal tidak valid",
+  "Remove session": "Hapus sesi",
+  "Task changed. Review it again.": "Tugas berubah. Tinjau kembali.",
+  "Save session": "Simpan sesi",
+  "Scheduling a session keeps the original due date.":
+    "Tenggat tugas tetap sama saat sesi dijadwalkan.",
+  "Reminder off": "Pengingat nonaktif",
+  "Reminder · 5 minutes before": "Ingatkan 5 menit sebelumnya",
+  "This session ends after the deadline.": "Sesi ini berakhir setelah tenggat.",
+  "Choose a free time in the future with the end after the start.":
+    "Pilih waktu kosong mendatang. Jam selesai harus setelah jam mulai.",
+  "Enter a valid date and time (HH:MM).":
+    "Masukkan tanggal dan jam yang valid (JJ:MM).",
+  "Date (YYYY-MM-DD)": "Tanggal (YYYY-MM-DD)",
+  "Change due date": "Ubah tenggat",
+  "Work session": "Waktu kerja",
+  "Change time": "Ubah jam",
+  "Suggested work time": "Usulan waktu kerja",
+  "This time is no longer available.": "Waktu ini sudah terisi.",
+  "Schedule focus": "Jadwalkan Focus",
+  Day: "Hari",
+  "Next day": "Hari berikutnya",
+  "Previous day": "Hari sebelumnya",
   "Attached to the top edge, floating, or glass.":
     "Menempel di tepi atas, mengambang, atau transparan.",
   "Scales the pill and the panel.": "Mengubah ukuran Notch dan panel.",

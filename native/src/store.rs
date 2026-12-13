@@ -12,6 +12,35 @@ static WORKSPACE_GEN: AtomicU64 = AtomicU64::new(0);
 /// Counts saves by any window, so the other window knows to read again.
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
+pub struct WorkBlock {
+    pub id: i64,
+    pub task: i64,
+    pub title: String,
+    pub start: i64,
+    pub end: i64,
+    pub remind: bool,
+}
+
+fn work_blocks(db: &Connection) -> rusqlite::Result<Vec<WorkBlock>> {
+    db.prepare(
+        "SELECT b.id,b.task_id,t.title,b.starts_at,b.ends_at,b.remind
+        FROM work_blocks b JOIN tasks t ON t.id=b.task_id
+        WHERE t.deleted_at IS NULL AND t.status NOT IN ('done','cancelled')
+        ORDER BY b.starts_at",
+    )?
+    .query_map([], |row| {
+        Ok(WorkBlock {
+            id: row.get(0)?,
+            task: row.get(1)?,
+            title: row.get(2)?,
+            start: row.get(3)?,
+            end: row.get(4)?,
+            remind: row.get(5)?,
+        })
+    })?
+    .collect()
+}
+
 #[derive(Default)]
 pub struct Store {
     connection: Option<Connection>,
@@ -21,6 +50,7 @@ pub struct Store {
     pub tasks: Vec<Task>,
     pub projects: Vec<Project>,
     pub sprints: Vec<Sprint>,
+    pub planned: Vec<WorkBlock>,
     pub focus: Vec<FocusSession>,
     pub notes: Vec<Note>,
     pub trashed_notes: Vec<Note>,
@@ -172,6 +202,7 @@ impl Store {
             let tasks = vestra_core::list_tasks(connection)?;
             let projects = vestra_core::list_projects(connection)?;
             let sprints = vestra_core::list_sprints(connection)?;
+            self.planned = work_blocks(connection).map_err(|e| e.to_string())?;
             let focus = vestra_core::list_focus_sessions(connection)?;
             let notes = vestra_core::list_notes(connection, false)?;
             let trashed_notes = vestra_core::list_notes(connection, true)?;
@@ -235,6 +266,10 @@ impl Store {
 
     pub fn note(&self, id: i64) -> Option<&Note> {
         self.notes.iter().find(|note| note.id == id)
+    }
+
+    pub fn reader(&self) -> Option<&Connection> {
+        self.connection.as_ref()
     }
 
     pub fn comments(&self, task: i64) -> Vec<vestra_core::TaskComment> {

@@ -17,8 +17,7 @@ const RED: &str = "#f2716b";
 const OK: &str = "#4fcf8c";
 const ROW: f32 = 35.0;
 
-/// Column widths after the task's name: status, priority, due, owner, estimate, sprint.
-const WIDTHS: [f32; 6] = [150.0, 97.0, 74.0, 91.0, 106.0, 89.0];
+const WIDTHS: [f32; 7] = [143., 91., 114., 84., 68., 78., 86.];
 
 #[derive(Default)]
 pub struct TaskView {
@@ -148,13 +147,8 @@ fn next_status(status: &str) -> &'static str {
     }
 }
 
-fn cell(width: f32, k: &Kit) -> El {
-    row()
-        .w(width)
-        .h_full()
-        .px(10.0)
-        .center_y()
-        .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
+fn cell(width: f32, _k: &Kit) -> El {
+    row().w(width).h_full().px(8.0).center_y()
 }
 
 fn head(s: &App, k: &Kit) -> El {
@@ -169,12 +163,13 @@ fn head(s: &App, k: &Kit) -> El {
                     .color(k.c.text_faint),
             )
     };
-    let columns: [(&Icon, &str); 6] = [
+    let columns: [(&Icon, &str); 7] = [
         (&ui::CIRCLE_DOT, "Status"),
         (&ui::FLAG, t("Priority")),
         (&ui::CALENDAR_PLAIN, t("Due")),
         (&ui::USER, t("Owner")),
-        (&ui::GAUGE, t("Estimate")),
+        (&ui::GAUGE, t("Points")),
+        (&ui::TIMER, t("Duration")),
         (&ui::REPEAT, "Sprint"),
     ];
     let mut line = row()
@@ -217,7 +212,8 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
     let id = task.id;
     let on = s.tasks.picked.contains(&id);
     let done = task.status == "done";
-    let plain = |label: String, ink: Color| text(label).font(face(12.5, 400.0)).color(ink);
+    let plain =
+        |label: String, ink: Color| text(label).font(face(12., 400.0)).color(ink).truncate();
     let code = if task.requirement.is_empty() {
         format!("TSK-{id:03}")
     } else {
@@ -248,6 +244,10 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
         .font(face(12.5, 700.0))
         .color(if done { c.text_muted } else { c.text_base })
         .truncate()
+        .role("button")
+        .focusable(true)
+        .press_on_return()
+        .label(task.title.clone())
         .on_press(move |s: &mut App| s.edit_task(id));
     if done {
         title = title.strike(0, length, None);
@@ -269,40 +269,55 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
                 .write(|connection| vestra_core::set_task_status(connection, id, next));
         });
     let priority = match task.priority.as_str() {
-        "urgent" => chip(ui::rgb(RED)).child(words(task.priority.clone(), ui::rgb(RED))),
-        "high" => chip(ui::rgb(AMBER)).child(words(task.priority.clone(), ui::rgb(AMBER))),
-        "medium" => chip(ui::rgb(BLUE)).child(words(task.priority.clone(), ui::rgb(BLUE))),
-        _ => chip(c.text_muted).child(words(task.priority.clone(), c.text_muted)),
+        "urgent" => chip(ui::rgb(RED)).child(words(
+            ui::priority_label(&task.priority).to_owned(),
+            ui::rgb(RED),
+        )),
+        "high" => chip(ui::rgb(AMBER)).child(words(
+            ui::priority_label(&task.priority).to_owned(),
+            ui::rgb(AMBER),
+        )),
+        "medium" => chip(ui::rgb(BLUE)).child(words(
+            ui::priority_label(&task.priority).to_owned(),
+            ui::rgb(BLUE),
+        )),
+        _ => chip(c.text_muted).child(words(
+            ui::priority_label(&task.priority).to_owned(),
+            c.text_muted,
+        )),
     };
     let today = ui::today();
-    let due = match task.due_date.and_then(day_of) {
-        None => plain("—".into(), c.text_muted),
-        Some(day) if is_open(task) && day < today => {
-            let late = (today - day).num_days();
-            let unit = if crate::i18n::is_indonesian() {
-                "hari"
-            } else if late == 1 {
-                "day"
+    let due = match task.due_date.and_then(|at| day_of(at).map(|day| (day, at))) {
+        Some((day, at)) => {
+            let date = if day == today {
+                t("Today").to_owned()
             } else {
-                "days"
+                let month: String = super::calendar::month_name(day).chars().take(3).collect();
+                format!("{} {month}", day.format("%-d"))
             };
-            chip(ui::rgb(RED)).child(words(format!("{late} {unit}"), ui::rgb(RED)))
+            let color = if !is_open(task) {
+                c.text_faint
+            } else if day < today {
+                ui::rgb(RED)
+            } else if day == today {
+                c.text_base
+            } else {
+                c.text_muted
+            };
+            plain(format!("{date}, {}", super::calendar::clock(at)), color)
         }
-        Some(day) if day == today => {
-            chip(ui::rgb(AMBER)).child(words(t("today").into(), ui::rgb(AMBER)))
-        }
-        Some(day) => plain(day.format("%-d %b").to_string(), c.text_faint),
+        None => plain("—".into(), c.text_faint),
     };
     let owner = if task.owner.is_empty() {
         plain("—".into(), c.text_faint)
     } else {
         plain(task.owner.clone(), c.text_base)
     };
-    let estimate = if task.estimate.is_empty() {
-        "—".to_owned()
-    } else {
-        format!("{} {}", task.estimate, t("points"))
-    };
+    let estimate =
+        super::estimate::points(&task.estimate).map_or_else(|| "—".into(), |v| v.to_string());
+    let duration = super::estimate::duration(task)
+        .map(super::estimate::format_minutes)
+        .unwrap_or_else(|| "—".into());
     let sprint = match task.sprint_id {
         Some(sprint) => s
             .store
@@ -340,6 +355,7 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
         due,
         owner,
         plain(estimate, c.text_muted),
+        plain(duration, c.text_muted),
         plain(sprint, c.text_muted),
     ];
     for ((inner, width), (id, _)) in cells
@@ -352,7 +368,7 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
         }
     }
     line = line.child(last);
-    if on {
+    if on || s.detail.as_ref().is_some_and(|d| d.id == id) {
         line = line.fill(c.text_base.alpha(0.04));
     }
     line
@@ -666,7 +682,8 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     let tools = row()
         .w_full()
-        .gap(8.0)
+        .flex_wrap()
+        .gap(5.0)
         .center_y()
         .child(
             button(&ui::SHEET, t("Export Excel").into(), k)
@@ -674,12 +691,12 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .on_press(super::settings_backup::export_tasks_and_open),
         )
         .child(
-            button(layout.0, format!("{} {}", t("Layout:"), layout.1), k)
+            button(layout.0, layout.1.into(), k)
                 .key("layout")
                 .on_press(|s: &mut App| s.tasks.compact = !s.tasks.compact),
         )
         .child(
-            button(&ui::FILTER, format!("Status: {filter}"), k)
+            button(&ui::FILTER, filter.to_owned(), k)
                 .key("filter")
                 .on_press(|s: &mut App| s.tasks.filter = (s.tasks.filter + 1) % 3),
         )
@@ -689,7 +706,7 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .on_press(|s: &mut App| s.tasks.sort = (s.tasks.sort + 1) % 4),
         )
         .child(
-            button(&ui::ROWS, format!("{} {group}", t("Group:")), k)
+            button(&ui::ROWS, group.to_owned(), k)
                 .key("group")
                 .on_press(|s: &mut App| s.tasks.group = (s.tasks.group + 1) % 3),
         )
@@ -763,8 +780,15 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .tasks
         .iter()
         .filter(|task| is_open(task))
-        .filter_map(|task| task.estimate.trim().parse::<f64>().ok())
+        .filter_map(|task| super::estimate::points(&task.estimate))
         .fold(0.0, |sum, points| sum + points);
+    let duration = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| is_open(task))
+        .filter_map(super::estimate::duration)
+        .sum::<i64>();
     let foot_text = |label: String| text(label).font(face(12.0, 400.0)).color(c.text_muted);
     let foot = row()
         .w_full()
@@ -781,9 +805,10 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(super::task_bulk::actions(s, k, layer))
         .child(el().grow(1.0))
         .child(foot_text(format!(
-            "{} {estimate} {} {late}",
+            "{} {estimate} {} {late} · {}",
             t("Open estimate:"),
-            t("points · Overdue:")
+            t("points · Overdue:"),
+            super::estimate::format_minutes(duration)
         )));
     col()
         .key("page")

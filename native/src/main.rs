@@ -215,7 +215,10 @@ fn workspace(notch: bool) -> App {
         remind_time: TextEdit::new(""),
         query: TextEdit::new(""),
         project_filter: None,
-        tasks: pages::TaskView::default(),
+        tasks: pages::TaskView {
+            hidden: ["id", "sprint"].into_iter().collect(),
+            ..Default::default()
+        },
         slim: false,
         welcome: TextEdit::new(""),
         scrum: pages::ScrumView::default(),
@@ -635,13 +638,18 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .pt(8.0)
         .gap(2.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted);
-    // A new release means nothing if nobody hears about it: the check runs at launch
-    // but only the Settings page told anyone. The banner makes the update one click.
     if !s.slim
         && let Some(info) = s.set.update.info().filter(|info| info.available)
     {
-        let label = format!("v{} · {}", info.latest, t("Update"));
-        let installable = info.installable;
+        let label = format!(
+            "v{} · {}",
+            info.latest,
+            if s.set.update.busy() {
+                t("Downloading…")
+            } else {
+                t("Available")
+            }
+        );
         foot = foot.child(
             row()
                 .key("update-banner")
@@ -659,11 +667,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| {
-                    if installable {
-                        crate::update::install(pages::wake_windows);
-                    } else {
-                        s.page = Page::Settings;
-                    }
+                    s.page = Page::Settings;
+                    pages::select_settings(s, 6);
                 })
                 .child(el().size(6.0, 6.0).radius(3.0).fill(k.c.success.fg))
                 .child(

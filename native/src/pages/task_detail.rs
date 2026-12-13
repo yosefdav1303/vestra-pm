@@ -1,10 +1,9 @@
-//! The task detail dialog: every field on the left, subtasks and comments beside them, as the
-//! React task sheet. Edits are written when the dialog closes.
+//! Task editor anchored to the right edge of the workspace.
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, DateField, DateValue, Dialog, Kit, SelectOption, TextArea, TextInput,
+    Button, ButtonVariant, DateField, DateValue, Kit, SelectOption, TextArea, TextInput,
 };
 use vestra_core::{Task, TaskComment};
 
@@ -25,10 +24,15 @@ const REPEATS: [(&str, &str); 5] = [
 /// The typed fields of the open task, and what was read for it.
 #[derive(Default)]
 pub struct Edits {
+    original: Task,
     pub start: rune_kit::DateFieldState,
     pub due: rune_kit::DateFieldState,
     pub owner: TextEdit,
     pub estimate: TextEdit,
+    pub duration: TextEdit,
+    pub due_time: TextEdit,
+    pub status: String,
+    pub recurrence: String,
     pub requirement: TextEdit,
     pub custom: TextEdit,
     pub subtask: TextEdit,
@@ -45,14 +49,10 @@ fn naive_date(value: DateValue) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(value.year(), value.month().into(), value.day().into())
 }
 
-/// The timestamp for a picked date. An empty field clears it and the same day keeps
-/// `before`'s time of day.
+/// Clearing the date clears the timestamp. A new date keeps the local time.
 pub fn picked_date(value: Option<DateValue>, before: Option<i64>) -> Option<i64> {
     let day = value.and_then(naive_date)?;
-    if before.and_then(day_of) == Some(day) {
-        return before;
-    }
-    ui::noon(day)
+    super::planning::on_date(day, before)
 }
 
 /// `client: Acme` lines for a custom fields object.
@@ -90,10 +90,27 @@ pub fn ordered(start: Option<i64>, due: Option<i64>) -> (Option<i64>, Option<i64
 
 pub fn edits(s: &App, task: &Task) -> Edits {
     Edits {
+        original: task.clone(),
         start: rune_kit::DateFieldState::new(date_value(task.start_date)),
         due: rune_kit::DateFieldState::new(date_value(task.due_date)),
         owner: TextEdit::new(task.owner.clone()),
-        estimate: TextEdit::new(task.estimate.clone()),
+        estimate: TextEdit::new(
+            super::estimate::points(&task.estimate)
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+        ),
+        duration: TextEdit::new(
+            super::estimate::duration(task)
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+        ),
+        due_time: TextEdit::new(
+            task.due_date
+                .map(super::calendar::clock)
+                .unwrap_or_else(|| "12:00".into()),
+        ),
+        status: task.status.clone(),
+        recurrence: task.recurrence.clone(),
         requirement: TextEdit::new(task.requirement.clone()),
         custom: TextEdit::new(custom_lines(&task.custom_fields)),
         comments: s.store.comments(task.id),
@@ -102,22 +119,46 @@ pub fn edits(s: &App, task: &Task) -> Edits {
 }
 
 /// Writes the dialog's fields. An empty title keeps the task's own.
-fn save(s: &mut App) -> bool {
+pub(super) fn save(s: &mut App) -> bool {
     let Some(detail) = &s.detail else {
         return true;
     };
     let id = detail.id;
-    let Some(task) = s.store.task(id) else {
-        return true;
-    };
+    let task = &s.edits.original;
     let title = match s.detail_title.text.trim() {
         "" => task.title.clone(),
         typed => typed.to_owned(),
     };
-    let (start, due) = ordered(
-        picked_date(s.edits.start.value(), task.start_date),
-        picked_date(s.edits.due.value(), task.due_date),
-    );
+    let duration = super::estimate::minutes(&s.edits.duration.text);
+    let points = s.edits.estimate.text.trim();
+    if (!s.edits.duration.text.trim().is_empty() && duration.is_none())
+        || (!points.is_empty() && super::estimate::points(points).is_none())
+    {
+        s.store.error = Some(t("Enter numeric points and a duration in minutes or hours.").into());
+        return false;
+    }
+    let status = (s.edits.status != task.status).then(|| s.edits.status.clone());
+    let recurrence = (s.edits.recurrence != task.recurrence).then(|| s.edits.recurrence.clone());
+    let start = picked_date(s.edits.start.value(), task.start_date);
+    let mut due = picked_date(s.edits.due.value(), task.due_date);
+    if let Some(day) = s.edits.due.value().and_then(naive_date) {
+        if due.map(super::calendar::clock).as_deref() != Some(s.edits.due_time.text.trim()) {
+            due = super::planning::at(day, &s.edits.due_time.text);
+        }
+        if due.is_none() {
+            s.store.error = Some(t("Enter a valid date and time (HH:MM).").into());
+            return false;
+        }
+    }
+    if s.edits.start.value().is_some() && start.is_none() {
+        s.store.error = Some(t("Invalid local time").into());
+        return false;
+    }
+    let (start, due) = if start == task.start_date && due != task.due_date {
+        (start, due)
+    } else {
+        ordered(start, due)
+    };
     let custom = custom_json(&s.edits.custom.text);
     let custom_changed = custom_lines(&task.custom_fields) != custom_lines(&custom);
     let description = s.detail_description.text.clone();
@@ -125,11 +166,16 @@ fn save(s: &mut App) -> bool {
         (detail.priority.clone(), detail.project_id, detail.sprint_id);
     let (owner, estimate, requirement) = (
         s.edits.owner.text.clone(),
-        s.edits.estimate.text.clone(),
+        super::estimate::stored_estimate(&task.estimate, points, duration),
         s.edits.requirement.text.clone(),
     );
     s.store
-        .write(|connection| {
+        .write(|db| {
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            if vestra_core::get_task(&tx, id)? != *task {
+                return Err(t("Task changed. Review it again.").to_owned());
+            }
+            let connection = &tx;
             vestra_core::update_task(
                 connection,
                 id,
@@ -148,7 +194,19 @@ fn save(s: &mut App) -> bool {
             if custom_changed {
                 vestra_core::set_task_custom_fields(connection, id, custom)?;
             }
-            Ok(())
+            connection
+                .execute(
+                    "UPDATE tasks SET duration_minutes=?1 WHERE id=?2",
+                    rusqlite::params![duration, id],
+                )
+                .map_err(|e| e.to_string())?;
+            if let Some(value) = recurrence {
+                vestra_core::set_task_recurrence(connection, id, value)?;
+            }
+            if let Some(value) = status {
+                vestra_core::set_status_in(&tx, id, value)?;
+            }
+            tx.commit().map_err(|e| e.to_string())
         })
         .is_some()
 }
@@ -315,12 +373,13 @@ fn subtasks(s: &App, task: &Task, k: &Kit) -> El {
         )
 }
 
-fn moves(task: &Task, k: &Kit) -> El {
-    let id = task.id;
+fn moves(s: &App, task: &Task, k: &Kit) -> El {
     let mut chips = row().w_full().gap(6.0).wrap();
     for status in STATUSES {
-        let active = task.status == status;
-        let allowed = active || vestra_core::transition_allowed(&task.status, status);
+        let active = s.edits.status == status;
+        let allowed = active
+            || task.status == status
+            || vestra_core::transition_allowed(&task.status, status);
         let mut button = row()
             .key(format!("detail-move-{status}"))
             .h(28.0)
@@ -351,12 +410,11 @@ fn moves(task: &Task, k: &Kit) -> El {
         if active {
             button = button.fill(k.c.hover);
         } else if allowed {
-            button = button.hover_fill(k.c.hover).on_press(move |s: &mut App| {
-                s.store.write(|connection| {
-                    vestra_core::set_task_status(connection, id, status.to_owned())
-                });
-                s.edits.comments = s.store.comments(id);
-            });
+            button = button
+                .focusable(true)
+                .press_on_return()
+                .hover_fill(k.c.hover)
+                .on_press(move |s: &mut App| s.edits.status = status.to_owned());
         }
         chips = chips.child(button);
     }
@@ -409,8 +467,8 @@ fn comments(s: &App, k: &Kit) -> El {
         );
     }
     col()
-        .w(340.0)
-        .h_full()
+        .w_full()
+        .h(325.)
         .padding(16.0)
         .gap(12.0)
         .child(
@@ -513,7 +571,6 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         ));
     }
     let fields = fields
-        .child(subtasks(s, task, k))
         .child(
             col()
                 .w_full()
@@ -534,7 +591,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(6.0)
                 .child(ui::label(t("Move to"), k))
-                .child(moves(task, k)),
+                .child(moves(s, task, k)),
         )
         .child(pair(
             field(
@@ -559,13 +616,8 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     s,
                     "detail-repeat",
                     repeats,
-                    Some(&task.recurrence),
-                    move |s, value| {
-                        let next = value.to_owned();
-                        s.store.write(|connection| {
-                            vestra_core::set_task_recurrence(connection, id, next)
-                        });
-                    },
+                    Some(&s.edits.recurrence),
+                    |s, value| s.edits.recurrence = value.to_owned(),
                 )
                 .build(k, &mut menus),
                 k,
@@ -640,17 +692,50 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 k,
             ),
             field(
-                t("Estimate"),
+                t("Due time"),
                 input(
-                    &s.edits.estimate,
-                    "detail-estimate",
-                    t("5 hours"),
-                    |s| &mut s.edits.estimate,
+                    &s.edits.due_time,
+                    "detail-due-time",
+                    "HH:MM",
+                    |s| &mut s.edits.due_time,
                     k,
                 ),
                 k,
             ),
         ))
+        .child(pair(
+            field(
+                t("Scrum points"),
+                input(
+                    &s.edits.estimate,
+                    "detail-estimate",
+                    "—",
+                    |s| &mut s.edits.estimate,
+                    k,
+                ),
+                k,
+            ),
+            field(
+                t("Duration (minutes)"),
+                input(
+                    &s.edits.duration,
+                    "detail-duration",
+                    "—",
+                    |s| &mut s.edits.duration,
+                    k,
+                ),
+                k,
+            ),
+        ))
+        .children(
+            (!task.estimate.is_empty() && super::estimate::points(&task.estimate).is_none()).then(
+                || {
+                    ui::muted(format!("{} · {}", t("Previous estimate"), task.estimate), k)
+                        .wrap()
+                        .w_full()
+                },
+            ),
+        )
         .child(pair(
             field(
                 t("Requirement"),
@@ -675,7 +760,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 k,
             ),
         ));
-    let actions = row()
+    let manage = row()
         .w_full()
         .px(16.0)
         .py(10.0)
@@ -706,45 +791,69 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     }
                 })
                 .build(k),
-        )
-        .child(el().grow(1.0))
-        .child(ui::muted(t("Saved when this closes"), k))
-        .child(
-            Button::new(t("Done"))
-                .variant(ButtonVariant::Submit)
-                .on_press(close)
-                .build(k)
-                .key("detail-done"),
         );
-    let body = row()
+    let fields = fields
+        .children(super::checklist::source(s, id, k))
+        .child(subtasks(s, task, k))
+        .child(comments(s, k))
+        .child(manage);
+    let actions = row()
         .w_full()
-        .h(520.0)
+        .gap(8.)
+        .padding(16.)
+        .child(
+            super::parts::btn(None, t("Cancel"), super::parts::Look::Ghost, false, k)
+                .key("detail-cancel")
+                .on_press(|s: &mut App| {
+                    s.detail = None;
+                    s.open = None;
+                }),
+        )
+        .child(el().grow(1.))
+        .child(
+            super::parts::btn(
+                Some(&ui::CHECK),
+                t("Save changes"),
+                super::parts::Look::Primary,
+                false,
+                k,
+            )
+            .key("detail-done")
+            .on_press(close),
+        );
+    let panel = col()
+        .w(458.)
+        .h_full()
+        .fill(k.c.layer_01)
+        .border_sides([0., 0., 0., 1.], k.c.border_muted)
         .child(
             col()
                 .key("detail-fields")
-                .grow(1.0)
-                .w(0.0)
-                .min_w(0.0)
-                .h_full()
-                .padding(16.0)
+                .grow(1.)
+                .min_h(0.)
+                .w_full()
+                .padding(21.)
                 .scroll(rune::ScrollSpec::default())
                 .child(fields),
         )
-        .child(el().w(1.0).h_full().fill(k.c.border_muted))
-        .child(comments(s, k));
-    Dialog::new("task-detail", t("Task details"))
-        .width(1080.0)
-        .fit()
-        .open(true)
-        .on_close(close)
-        .child(
-            col()
-                .w_full()
-                .child(body)
-                .child(el().w_full().h(1.0).fill(k.c.border_muted))
-                .child(actions),
+        .children(
+            s.store
+                .error
+                .as_ref()
+                .map(|e| text(e.clone()).px(16.).color(k.c.danger.fg).w_full().wrap()),
         )
-        .build(k, layer);
+        .child(actions);
+    rune_kit::headless::Dialog::new("task-detail")
+        .open(true)
+        .label(t("Task details"))
+        .layer_box(row().justify_end())
+        .content(panel)
+        .click_outside(false)
+        .on_close(|s: &mut App| {
+            s.detail = None;
+            s.open = None;
+        })
+        .build(layer);
     layer.append(&mut menus);
 }
 

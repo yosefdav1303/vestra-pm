@@ -93,7 +93,7 @@ fn button(glyph: &'static Icon, label: String, height: f32, k: &Kit) -> El {
 fn points(tasks: &[&Task]) -> f64 {
     tasks
         .iter()
-        .filter_map(|task| task.estimate.trim().parse::<f64>().ok())
+        .filter_map(|task| super::estimate::points(&task.estimate))
         .fold(0.0, |sum, value| sum + value)
 }
 
@@ -160,9 +160,9 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
         .center_y()
         .child(text(when).font(face(11.5, 400.0)).color(ink))
         .child(el().grow(1.0));
-    if !task.estimate.is_empty() {
+    if !super::estimate::summary(task).is_empty() {
         foot = foot.child(
-            text(format!("{} {}", task.estimate, t("points")))
+            text(super::estimate::summary(task))
                 .font(face(11.5, 400.0))
                 .color(c.text_muted),
         );

@@ -31,6 +31,7 @@ pub enum State {
     #[default]
     Unchecked,
     Checking,
+    Limited(i64),
     Known(Info),
     /// The check or the download failed; what was known before is kept.
     Failed(String, Option<Info>),
@@ -137,7 +138,21 @@ fn agent(seconds: u64) -> ureq::Agent {
         .build()
 }
 
-fn latest() -> Result<Info, String> {
+fn retry_time(now: i64, after: Option<&str>, reset: Option<&str>) -> i64 {
+    let delay = after
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| *v > 0)
+        .or_else(|| {
+            reset
+                .and_then(|v| v.parse::<i64>().ok())
+                .and_then(|v| v.checked_sub(now))
+                .filter(|v| *v > 0)
+        })
+        .unwrap_or(3600);
+    now + delay.clamp(60, 86400)
+}
+
+fn latest() -> Result<State, String> {
     let response = agent(20)
         .get(RELEASES_API)
         .set("Accept", "application/vnd.github+json")
@@ -147,15 +162,23 @@ fn latest() -> Result<Info, String> {
         Ok(response) => response
             .into_json()
             .map_err(|error| format!("Could not read the release: {error}"))?,
-        Err(ureq::Error::Status(403 | 429, _)) => {
-            return Err("GitHub is limiting requests right now. Try again in an hour.".to_owned());
+        Err(ureq::Error::Status(code @ (403 | 429), response))
+            if code == 429
+                || response.header("retry-after").is_some()
+                || response.header("x-ratelimit-remaining") == Some("0") =>
+        {
+            return Ok(State::Limited(retry_time(
+                chrono::Local::now().timestamp(),
+                response.header("retry-after"),
+                response.header("x-ratelimit-reset"),
+            )));
         }
         Err(ureq::Error::Status(code, _)) => {
             return Err(format!("GitHub returned HTTP {code}. Try again later."));
         }
         Err(error) => return Err(format!("Could not reach GitHub: {error}")),
     };
-    Ok(describe(&release, env!("CARGO_PKG_VERSION")))
+    Ok(State::Known(describe(&release, env!("CARGO_PKG_VERSION"))))
 }
 
 /// Looks for a newer release; `changed` is called when the answer is in.
@@ -167,8 +190,8 @@ pub fn check(changed: impl Fn() + Send + 'static) {
     set(State::Checking, &changed);
     std::thread::spawn(move || {
         let state = match latest() {
-            Ok(info) => State::Known(info),
-            Err(error) => State::Failed(error, before.info().cloned()),
+            Ok(state) => state,
+            Err(error) => State::Failed(error, None),
         };
         set(state, &changed);
     });
@@ -229,7 +252,7 @@ fn launch(installer: &std::path::Path) -> Result<(), String> {
 /// Downloads the newer release and starts its installer. The state turns `Installing`
 /// once the installer runs, and the app closes then.
 pub fn install(changed: impl Fn() + Send + 'static) {
-    let State::Known(info) = read() else {
+    let (State::Known(info) | State::Failed(_, Some(info))) = read() else {
         return;
     };
     if !info.available || !info.installable {

@@ -326,6 +326,18 @@ fn save_capture(s: &mut App) {
 
 /// A saved reminder, kept as JSON in the `notch.reminders` setting.
 pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
+    let mut items = saved_reminders(s);
+    items.extend(
+        s.store
+            .planned
+            .iter()
+            .filter(|b| b.remind)
+            .map(|b| (-b.id, format!("Focus · {}", b.title), Some(b.start - 300))),
+    );
+    items
+}
+
+fn saved_reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
     let saved = s.store.setting(REMINDERS).unwrap_or_default();
     let Ok(serde_json::Value::Array(items)) = serde_json::from_str(&saved) else {
         return Vec::new();
@@ -388,14 +400,21 @@ fn add_reminder(s: &mut App) {
 }
 
 pub fn add_reminder_at(s: &mut App, words: String, at: Option<i64>) -> bool {
-    let mut items = reminders(s);
+    let mut items = saved_reminders(s);
     let id = items.iter().map(|item| item.0).max().unwrap_or(0) + 1;
     items.push((id, words, at));
     save_reminders(s, &items)
 }
 
 pub fn remove_reminder(s: &mut App, id: i64) {
-    let mut items = reminders(s);
+    if id < 0 {
+        s.store.write(|db| {
+            db.execute("UPDATE work_blocks SET remind=0 WHERE id=?1", [-id])
+                .map_err(|e| e.to_string())
+        });
+        return;
+    }
+    let mut items = saved_reminders(s);
     items.retain(|item| item.0 != id);
     save_reminders(s, &items);
 }
