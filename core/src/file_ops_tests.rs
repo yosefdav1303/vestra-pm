@@ -154,6 +154,24 @@ fn tray_copies_managed_files_between_projects_once() {
 }
 
 #[test]
+fn tray_reserves_missing_paths_across_case_changes() {
+    let (root, mut db) = workspace("tray-case");
+    let dst = Destination::Files(None);
+    let src = root.join("Résumé.txt");
+    fs::write(&src, "old").unwrap();
+    import_files(&root, &mut db, &[src], &dst).unwrap();
+    let missing = root.join("Files/Résumé.txt");
+    fs::remove_file(&missing).unwrap();
+    let other = root.join("RÉSUMÉ.txt");
+    fs::write(&other, "new").unwrap();
+    import_files(&root, &mut db, &[other], &dst).unwrap();
+    assert!(!missing.exists());
+    assert_eq!(fs::read(root.join("Files/RÉSUMÉ (2).txt")).unwrap(), b"new");
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn tray_rollback_only_removes_copies_from_this_batch() {
     let (root, mut db) = workspace("tray-rollback");
     let dst = Destination::Files(None);

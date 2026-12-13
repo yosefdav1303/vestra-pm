@@ -2,6 +2,7 @@
 use super::*;
 use rusqlite::{OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::io;
 
 #[derive(Clone, Debug)]
@@ -96,6 +97,16 @@ fn existing(db: &Connection, relative: &str) -> Result<Option<(i64, Option<i64>)
     .map_err(|e| e.to_string())
 }
 
+fn reserved_paths(db: &Connection) -> Result<HashSet<String>, String> {
+    // A missing file still owns its name on a case-insensitive volume.
+    db.prepare("SELECT relative_path FROM file_assets WHERE folder='Files' COLLATE NOCASE")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| Ok(row.get::<_, String>(0)?.to_uppercase()))?
+                .collect()
+        })
+        .map_err(|e| e.to_string())
+}
+
 struct Copies(Vec<PathBuf>);
 impl Drop for Copies {
     fn drop(&mut self) {
@@ -111,6 +122,7 @@ fn import_one(
     source: &Path,
     project: Option<i64>,
     copies: &mut Copies,
+    reserved: &mut HashSet<String>,
 ) -> Result<i64, String> {
     if !local_file(source) {
         return Err("Choose an available local file.".into());
@@ -166,7 +178,7 @@ fn import_one(
         } else {
             format!("{stem} ({index}){extension}")
         };
-        if existing(db, &format!("Files/{candidate}"))?.is_some() {
+        if !reserved.insert(format!("Files/{candidate}").to_uppercase()) {
             continue;
         }
         let target = dir.join(candidate);
@@ -208,9 +220,10 @@ pub fn import_files(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let project = destination.validate(&tx)?;
-    let mut ids = std::collections::HashSet::new();
+    let mut ids = HashSet::new();
+    let mut reserved = reserved_paths(&tx)?;
     for source in sources {
-        let id = import_one(&root, &tx, source, project, &mut copies)?;
+        let id = import_one(&root, &tx, source, project, &mut copies, &mut reserved)?;
         if ids.insert(id) {
             if let Destination::Task { id: task, .. } = destination {
                 tx.execute(
