@@ -11,7 +11,13 @@ pub(super) struct Search {
     replacement: TextEdit,
 }
 
-pub(super) fn split_capture(text: &str) -> (String, String) {
+pub(super) fn split_capture(mut text: &str) -> (String, String) {
+    while let Some((line, rest)) = text.split_once('\n') {
+        if !line.trim().is_empty() {
+            break;
+        }
+        text = rest;
+    }
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     let (block, prefix) = kind(first);
     let (title, body) = if block == Kind::Text && !first.trim().is_empty() {
@@ -308,6 +314,10 @@ mod tests {
 
     #[test]
     fn capture_preserves_indents_and_first_line_blocks() {
+        assert_eq!(
+            split_capture("\r\n  \nRapat\n\n    lanjut"),
+            ("Rapat".into(), "\n    lanjut".into())
+        );
         let mut body = TextEdit::new("Rapat\nCek\n    lanjut");
         body.set_caret(9);
         format_line(&mut body, "- [ ] ");
@@ -317,7 +327,7 @@ mod tests {
             ("Rapat".into(), "- [ ] Cek\n- [ ] Cek\n    lanjut".into())
         );
         assert_eq!(
-            split_capture("- [ ] Beli"),
+            split_capture("\n- [ ] Beli"),
             ("Beli".into(), "- [ ] Beli".into())
         );
         format_line(&mut body, "- [ ] ");
