@@ -650,6 +650,7 @@ footer .brand { margin-right: auto; color: white; }
 .sprite { animation: frames 6s steps(40) infinite; }
 .hero:is(.paused, .offscreen) .wave i,
 .hero:is(.paused, .offscreen) .sprite { animation-play-state: paused; }
+.hero:is(.paused, .offscreen) .island.track-playing .wave i { animation-play-state: running; }
 .motion svg:last-child, .paused .motion svg:first-child { display: none; }
 .paused .motion svg:last-child { display: block; }
 [hidden] { display: none; }
