@@ -905,6 +905,11 @@ footer .brand { margin-right: auto; color: white; }
     border-bottom: none;
   }
   #today .agenda-actions button { padding: 0 7px; font-size: 11px; }
+  #focus, #media { flex-wrap: nowrap; }
+  #focus > div, .player-content { flex: 1; max-width: 45%; }
+  #focus progress { width: 100%; }
+  #agenda-title { white-space: normal; line-height: 1.2; }
+  #agenda-title:not([hidden]) { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }
 @media (orientation: landscape) and (max-height: 540px) and (min-width: 851px) {
   .hero { padding-top: 90px; }
