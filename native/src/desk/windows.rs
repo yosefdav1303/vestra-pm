@@ -89,26 +89,26 @@ impl Covers {
         {
             return;
         }
-        let Some(track) = super::with(|shared| {
-            if shared.desk.cover.is_some() {
-                return None;
-            }
-            shared.desk.media.clone()
+        let Some((track, previous)) = super::with(|shared| {
+            let desk = &shared.desk;
+            Some((
+                desk.media.clone()?,
+                desk.cover.as_ref().map(|cover| cover.1),
+            ))
         })
         .flatten() else {
             return;
         };
-        // Some players publish artwork a few seconds after the track title.
-        if self
-            .attempted
-            .as_ref()
-            .is_some_and(|(last, when)| last.same_track(&track) && when.elapsed().as_secs() < 5)
-        {
+        // Players can replace a placeholder while the title stays the same.
+        let interval = if previous.is_some() { 15 } else { 5 };
+        if self.attempted.as_ref().is_some_and(|(last, when)| {
+            last.same_track(&track) && when.elapsed().as_secs() < interval
+        }) {
             return;
         }
         self.attempted = Some((track.clone(), std::time::Instant::now()));
         self.worker = Some(std::thread::spawn(move || {
-            if let Some(cover) = read_cover(&properties)
+            if let Some(cover) = read_cover(&properties, previous)
                 && super::with(|shared| shared.desk.finish_cover(&track, cover)) == Some(true)
             {
                 changed();
@@ -117,7 +117,7 @@ impl Covers {
     }
 }
 
-fn read_cover(properties: &Properties) -> Option<super::Cover> {
+fn read_cover(properties: &Properties, previous: Option<[u8; 32]>) -> Option<super::Cover> {
     use windows::Storage::Streams::DataReader;
     let stream = properties
         .Thumbnail()
@@ -137,7 +137,7 @@ fn read_cover(properties: &Properties) -> Option<super::Cover> {
     }
     let mut bytes = vec![0; size as usize];
     reader.ReadBytes(&mut bytes).ok()?;
-    super::decode_cover(&bytes)
+    super::decode_cover(&bytes, previous)
 }
 
 pub fn control(action: &str) {

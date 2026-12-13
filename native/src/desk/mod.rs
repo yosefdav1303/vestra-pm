@@ -31,7 +31,7 @@ impl Media {
 }
 
 #[derive(Clone, Debug)]
-pub struct Cover(pub rune::Pixels);
+pub struct Cover(pub rune::Pixels, [u8; 32]);
 
 impl PartialEq for Cover {
     fn eq(&self, other: &Self) -> bool {
@@ -40,7 +40,12 @@ impl PartialEq for Cover {
 }
 
 #[cfg(any(windows, test))]
-fn decode_cover(bytes: &[u8]) -> Option<Cover> {
+fn decode_cover(bytes: &[u8], previous: Option<[u8; 32]>) -> Option<Cover> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes).into();
+    if previous == Some(digest) {
+        return None;
+    }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -50,11 +55,10 @@ fn decode_cover(bytes: &[u8]) -> Option<Cover> {
     limits.max_alloc = Some(32 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().ok()?.thumbnail(160, 160).into_rgba8();
-    Some(Cover(rune::Pixels::from_rgba(
-        image.width(),
-        image.height(),
-        image.into_raw(),
-    )))
+    Some(Cover(
+        rune::Pixels::from_rgba(image.width(), image.height(), image.into_raw()),
+        digest,
+    ))
 }
 
 /// Windows timestamps use 100 ns ticks since 1601. An unset timestamp has no age.

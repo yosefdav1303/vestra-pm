@@ -9,7 +9,7 @@ fn artwork_is_shared_until_the_track_or_source_changes() {
         ..Default::default()
     };
     desk.set_media(Some(track.clone()));
-    let cover = Cover(rune::Pixels::from_rgba(1, 1, vec![255; 4]));
+    let cover = Cover(rune::Pixels::from_rgba(1, 1, vec![255; 4]), [1; 32]);
     assert!(desk.finish_cover(&track, cover.clone()));
     track.position = 10.;
     track.playing = true;
@@ -45,13 +45,16 @@ fn cover_decode_bounds_memory_and_rejects_broken_images() {
     image::RgbImage::new(640, 320)
         .write_to(&mut bytes, image::ImageFormat::Png)
         .unwrap();
-    assert_eq!(decode_cover(bytes.get_ref()).unwrap().0.size(), (160, 80));
-    assert!(decode_cover(b"broken").is_none());
+    let cover = decode_cover(bytes.get_ref(), None).unwrap();
+    assert_eq!(cover.0.size(), (160, 80));
+    assert!(decode_cover(bytes.get_ref(), Some(cover.1)).is_none());
+    assert!(decode_cover(bytes.get_ref(), Some([0; 32])).is_some());
+    assert!(decode_cover(b"broken", None).is_none());
     let mut oversized = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(4097, 1)
         .write_to(&mut oversized, image::ImageFormat::Png)
         .unwrap();
-    assert!(decode_cover(oversized.get_ref()).is_none());
+    assert!(decode_cover(oversized.get_ref(), None).is_none());
 }
 
 #[test]
