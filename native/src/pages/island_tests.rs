@@ -19,6 +19,48 @@ fn opening_prefers_running_timer_then_playback_then_the_saved_tab() {
 }
 
 #[test]
+fn a_quick_return_resumes_calendar_on_each_hover_path() {
+    for behavior in [Behavior::Dodge, Behavior::Hide, Behavior::Always] {
+        for exit in [Event::Left, look(false, false)] {
+            let mut notch = shell(behavior);
+            notch.step(Event::Open, true);
+            notch.step(exit, true);
+            assert_eq!(notch.mode, Mode::Pill);
+            assert!(notch.pointer_left_at.is_some());
+            notch.pointer_left_at = Some(Instant::now() - Duration::from_secs(29));
+            notch.step(Event::Entered(Some(0.0)), true);
+            if behavior == Behavior::Hide {
+                notch.since = Instant::now() - OPEN_AFTER;
+                notch.step(Event::Tick, true);
+            }
+            assert!(notch.open());
+            assert_eq!(notch.tab_on_open(4, true, None), 4);
+            assert!(notch.pointer_left_at.is_none());
+        }
+    }
+}
+
+#[test]
+fn expiry_or_deliberate_close_restores_normal_tab_priority() {
+    let mut notch = shell(Behavior::Always);
+    let track = crate::desk::Media {
+        playing: true,
+        ..Default::default()
+    };
+    notch.step(Event::Open, true);
+    notch.step(Event::Left, true);
+    let left = Instant::now() - Duration::from_secs(30);
+    notch.pointer_left_at = Some(left);
+    notch.step(Event::Left, true);
+    assert_eq!(notch.pointer_left_at, Some(left));
+    notch.step(look(true, false), true);
+    assert_eq!(notch.tab_on_open(4, false, Some(&track)), 3);
+    notch.step(Event::Handle, true);
+    notch.step(Event::Open, true);
+    assert_eq!(notch.tab_on_open(4, true, Some(&track)), 2);
+}
+
+#[test]
 fn summoning_ask_keeps_the_panel_open_until_the_pointer_visits() {
     for behavior in [Behavior::Dodge, Behavior::Hide, Behavior::Always] {
         let mut notch = shell(behavior);
@@ -45,16 +87,48 @@ fn shell(behavior: Behavior) -> Shell {
 }
 
 #[test]
+fn step_aside_keeps_the_pill_visible_on_the_way_to_the_top() {
+    let mut notch = shell(Behavior::Dodge);
+    notch.step(Event::Entered(Some(32.0)), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    assert_eq!(notch.wake(true), Some(APPROACH_CHECK));
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+    notch.step(look(true, false), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+    notch.step(Event::Entered(Some(8.0)), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.step(look(true, true), true);
+    assert_eq!(notch.mode, Mode::Open);
+    assert!(notch.approach.is_none());
+}
+
+#[test]
+fn step_aside_cancels_a_pending_dodge_when_the_pointer_leaves() {
+    for exit in [Event::Left, look(false, false)] {
+        let mut notch = shell(Behavior::Dodge);
+        notch.step(look(true, false), true);
+        notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+        notch.step(exit, true);
+        notch.step(Event::Tick, true);
+        assert_eq!(notch.mode, Mode::Pill);
+        assert!(notch.approach.is_none());
+    }
+}
+
+#[test]
 fn step_aside_dodges_from_below_and_opens_from_the_top_edge() {
     let mut notch = shell(Behavior::Dodge);
     notch.step(Event::Entered(Some(20.0)), true);
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+    notch.step(look(true, false), true);
     assert_eq!(notch.mode, Mode::Dodged);
     notch.step(
         Event::Pointer {
             near_pill: true,
             on_panel: true,
             at_edge: false,
-            on_pill: false,
+            pill_depth: None,
         },
         true,
     );
@@ -71,7 +145,7 @@ fn step_aside_dodges_from_below_and_opens_from_the_top_edge() {
             near_pill: false,
             on_panel: false,
             at_edge: false,
-            on_pill: false,
+            pill_depth: None,
         },
         true,
     );
@@ -90,7 +164,7 @@ fn open_on_hover_opens_at_once_and_closes_when_the_pointer_is_off_the_panel() {
             near_pill: false,
             on_panel: true,
             at_edge: false,
-            on_pill: false,
+            pill_depth: None,
         },
         true,
     );
@@ -100,7 +174,7 @@ fn open_on_hover_opens_at_once_and_closes_when_the_pointer_is_off_the_panel() {
             near_pill: false,
             on_panel: false,
             at_edge: false,
-            on_pill: false,
+            pill_depth: None,
         },
         true,
     );
@@ -163,6 +237,8 @@ fn settings_set_the_window_size_and_the_pill() {
 fn step_aside_opens_when_the_screen_says_the_pointer_is_at_the_top_edge() {
     let mut notch = shell(Behavior::Dodge);
     notch.step(Event::Entered(Some(20.0)), true);
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+    notch.step(Event::Blind, true);
     notch.step(Event::Left, true);
     assert_eq!(notch.mode, Mode::Dodged);
     notch.step(
@@ -170,7 +246,7 @@ fn step_aside_opens_when_the_screen_says_the_pointer_is_at_the_top_edge() {
             near_pill: true,
             on_panel: true,
             at_edge: true,
-            on_pill: true,
+            pill_depth: Some(0.0),
         },
         true,
     );
@@ -182,7 +258,7 @@ fn look(on_pill: bool, at_edge: bool) -> Event {
         near_pill: on_pill || at_edge,
         on_panel: on_pill || at_edge,
         at_edge,
-        on_pill,
+        pill_depth: on_pill.then_some(if at_edge { 0.0 } else { 20.0 }),
     }
 }
 
@@ -193,6 +269,9 @@ fn step_aside_follows_the_screen_when_no_enter_arrives() {
     notch.step(Event::Entered(Some(60.0)), true);
     notch.step(look(false, false), true);
     assert_eq!(notch.mode, Mode::Pill);
+    notch.step(look(true, false), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
     notch.step(look(true, false), true);
     assert_eq!(notch.mode, Mode::Dodged);
     notch.step(Event::Entered(Some(20.0)), true);
@@ -218,6 +297,20 @@ fn the_size_slider_saves_any_percentage_within_its_range() {
     assert_eq!(zoom("3"), 1.6);
     assert_eq!(zoom("0.1"), 0.6);
     assert_eq!(zoom("NaN"), 1.0);
+}
+
+#[test]
+fn weather_icon_settings_distinguish_classic_lines_from_grayscale_art() {
+    assert_eq!(Prefs::default().weather_icons, WeatherIcons::Color);
+    for (value, expected) in [
+        ("color", WeatherIcons::Color),
+        ("gray", WeatherIcons::Grayscale),
+        ("mono", WeatherIcons::Classic),
+        ("unknown", WeatherIcons::Color),
+    ] {
+        let prefs = Prefs::read(|key| (key == "notch.weather_icons").then(|| value.to_owned()));
+        assert_eq!(prefs.weather_icons, expected);
+    }
 }
 
 #[test]
