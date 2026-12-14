@@ -69,6 +69,35 @@ function Point([int]$x, [int]$y, [int]$wait = 900) {
   Start-Sleep -Milliseconds $wait
 }
 $middle = [int]($screen.Width / 2)
+function CheckCalendar([string]$name, [int]$railY, [bool]$selected) {
+  # The selected tab's label is amber. Sample the Calendar label on the English CI desktop.
+  Shot $name
+  $image = [System.Drawing.Bitmap]::new((Join-Path (Resolve-Path $Out) "$name.png"))
+  $amber = 0
+  foreach ($x in ($middle + 10)..($middle + 64)) {
+    foreach ($y in ($railY - 10)..($railY + 10)) {
+      $pixel = $image.GetPixel($x, $y)
+      if ($pixel.R -gt 180 -and $pixel.R -gt ($pixel.G + 15) -and $pixel.G -gt ($pixel.B + 50)) {
+        $amber++
+      }
+    }
+  }
+  $image.Dispose()
+  "$name amber pixels = $amber" | Tee-Object -FilePath (Join-Path $Out "calendar.txt") -Append
+  if (($amber -gt 10) -ne $selected) { throw "Unexpected Calendar selection in $name" }
+}
+
+function CalendarReturn([string]$name, [int]$railY) {
+  Point ($middle + 35) $railY 400
+  [Mouse]::Click()
+  Start-Sleep -Milliseconds 900
+  CheckCalendar "$name-selected" $railY $true
+  Point ($middle + 35) 300 4000
+  CheckCalendar "$name-away" $railY $false
+  Point $middle 0 1200
+  CheckCalendar "$name-return" $railY $true
+}
+
 function CheckNotch([string]$name, [bool]$visible) {
   # A cloaked HWND still reports itself as visible. Wait for the desktop to
   # composite the change from a single click before saving the screenshot.
@@ -197,6 +226,13 @@ foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @(
   Point $middle 120 300; Point $middle 60 300; Point $middle 20 1200; Shot ("{0:d2}-{1}-from-below" -f ($number + 1), $name)
   Point $middle 0 1200; Shot ("{0:d2}-{1}-top-edge" -f ($number + 2), $name)
   Point $middle 80 1200; Shot ("{0:d2}-{1}-inside" -f ($number + 3), $name)
+  if ($env:GITHUB_ACTIONS) {
+    switch ($name) {
+      "glass-0.85-always" { CalendarReturn $name 116 }
+      "island-1.2-hide" { CalendarReturn $name 163 }
+      "bar-1-dodge" { CalendarReturn $name 128 }
+    }
+  }
   Point 200 600 4000; Shot ("{0:d2}-{1}-left" -f ($number + 4), $name)
   # Below the pill, inside the Notch window's frame: the click must reach the window behind.
   "{0}: under ({1}, 90) is '{2}'" -f $name, $middle, [Mouse]::Under($middle, 90) | Out-File -Append (Join-Path $Out "click-through.txt")
