@@ -968,7 +968,16 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .child(el().w_full().h(1.0).fill(c.border_muted)),
         Kind::Table => super::notes_table::view(s, index, line, k),
         Kind::Text => {
-            if words.is_empty() {
+            if let Some((label, id)) = tools::note_reference(line) {
+                ui::muted(
+                    if s.store.note(id).is_some() {
+                        label
+                    } else {
+                        t("In trash")
+                    },
+                    k,
+                )
+            } else if words.is_empty() {
                 el().w_full().h(24.0)
             } else {
                 plain(face(14.5, 400.0).lh(24.0), soft)
@@ -1384,11 +1393,16 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
         );
     }
     let link = format!("[[{}]]", note.title);
+    let reference = format!("](vestra-note:{})", note.id);
     let linking: Vec<&Note> = s
         .store
         .notes
         .iter()
-        .filter(|other| other.id != note.id && !note.title.is_empty() && other.body.contains(&link))
+        .filter(|other| {
+            other.id != note.id
+                && ((!note.title.is_empty() && other.body.contains(&link))
+                    || other.body.contains(&reference))
+        })
         .collect();
     side = side.child(
         el().pt(18.0)

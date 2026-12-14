@@ -394,7 +394,11 @@ pub(super) fn save_output(db: &mut Connection, draft: &Draft, body: &str) -> Res
         format!("{} · {}", label, source.title),
         source.folder,
         String::new(),
-        format!("{body}\n\n---\n{} [[{}]]", t("Source"), source.title),
+        format!(
+            "{body}\n\n---\n[{}](vestra-note:{})",
+            t("Source"),
+            source.id
+        ),
         Some(source.id),
         source.project_id,
     )?;
@@ -529,6 +533,10 @@ mod tests {
             let id = save_output(&mut db, &d, &body).unwrap();
             let saved = get_note(&db, id).unwrap();
             assert_eq!(saved.parent_id, Some(note.id));
+            assert_eq!(
+                crate::pages::notes_tools::note_reference(saved.body.lines().last().unwrap()),
+                Some((t("Source"), note.id))
+            );
             assert_eq!(saved.project_id, note.project_id);
             db.execute("UPDATE notes SET body='Edited' WHERE id=?1", [id])
                 .unwrap();

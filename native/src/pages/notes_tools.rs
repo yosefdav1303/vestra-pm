@@ -480,14 +480,26 @@ pub fn placed(s: &mut App, index: usize, rect: [f32; 4]) {
     rows[index] = rect;
 }
 
+pub(super) fn note_reference(line: &str) -> Option<(&str, i64)> {
+    let (label, target) = line.strip_prefix('[')?.split_once("](")?;
+    let id = target
+        .strip_prefix("vestra-note:")?
+        .strip_suffix(')')?
+        .parse()
+        .ok()?;
+    Some((label, id))
+}
+
 /// The pages a block links to, as chips that open them.
 pub fn link_chips(s: &App, line: &str, k: &Kit) -> Option<El> {
     let mut chips = row().pt(2.0).gap(6.0).flex_wrap();
     let mut any = false;
-    for title in links(line) {
-        let Some(note) = s.store.notes.iter().find(|note| note.title == title) else {
-            continue;
-        };
+    let named = links(line)
+        .into_iter()
+        .filter_map(|title| s.store.notes.iter().find(|note| note.title == title));
+    let reference = note_reference(line).and_then(|(_, id)| s.store.note(id));
+    for note in named.chain(reference) {
+        let title = &note.title;
         any = true;
         let id = note.id;
         chips = chips.child(
