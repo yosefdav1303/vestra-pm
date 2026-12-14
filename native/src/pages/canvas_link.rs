@@ -167,11 +167,32 @@ fn path(a: Frame, b: Frame, obstacles: &[Frame], previous: &[Route]) -> Vec<Poin
     }
     consider(&[(x, y), (x, v), (u, v)]);
     consider(&[(x, y), (u, y), (u, v)]);
-    let top = obstacles.iter().map(|r| r.1).fold(f32::INFINITY, f32::min) - 28.0;
+    let left = obstacles.iter().map(|r| r.0).fold(a.0.min(b.0), f32::min) - 28.0;
+    let right = obstacles
+        .iter()
+        .map(|r| r.0 + r.2)
+        .fold((a.0 + a.2).max(b.0 + b.2), f32::max)
+        + 28.0;
+    for lane in [left, right] {
+        consider(&[(x, y), (lane, y), (lane, v), (u, v)]);
+        for start in above(a) {
+            for end in above(b) {
+                consider(&[
+                    (x, y),
+                    (x, start),
+                    (lane, start),
+                    (lane, end),
+                    (u, end),
+                    (u, v),
+                ]);
+            }
+        }
+    }
+    let top = obstacles.iter().map(|r| r.1).fold(a.1.min(b.1), f32::min) - 28.0;
     let bottom = obstacles
         .iter()
         .map(|r| r.1 + r.3)
-        .fold(f32::NEG_INFINITY, f32::max)
+        .fold((a.1 + a.3).max(b.1 + b.3), f32::max)
         + 28.0;
     for start in side(a) {
         for end in side(b) {
@@ -302,6 +323,19 @@ pub(super) fn routes(items: &[CanvasItem], frame: impl Fn(&CanvasItem) -> Frame)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stacked_nodes_route_around_a_wider_middle_box() {
+        let a = (100., 0., 100., 60.);
+        let b = (100., 320., 100., 60.);
+        let obstacle = (0., 140., 300., 100.);
+        let points = path(a, b, &[a, b, obstacle], &[]);
+        assert!(
+            points
+                .windows(2)
+                .all(|p| !overlaps(span(p[0], p[1]), obstacle, 0.))
+        );
+    }
 
     #[test]
     fn long_labels_and_parallel_links_avoid_the_intervening_box() {
