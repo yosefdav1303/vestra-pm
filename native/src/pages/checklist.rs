@@ -30,12 +30,18 @@ pub(super) fn non_code_lines(body: &str) -> impl Iterator<Item = &str> {
     std::iter::from_fn(move || {
         loop {
             let line = lines.next()?.trim_start();
-            let ticks = line.bytes().take_while(|c| *c == b'`').count();
-            if ticks >= 3 {
+            let Some(&marker @ (b'`' | b'~')) = line.as_bytes().first() else {
+                return Some(line);
+            };
+            let width = line.bytes().take_while(|&c| c == marker).count();
+            if width >= 3 {
                 // Native code blocks carry their code on the marker line.
-                if !line[ticks..].trim().contains(char::is_whitespace) {
+                if marker == b'~' || !line[width..].trim().contains(char::is_whitespace) {
                     let mut ahead = lines.clone();
-                    if ahead.any(|raw| raw.trim() == &line[..ticks]) {
+                    if ahead.any(|raw| {
+                        let close = raw.trim();
+                        close.len() >= width && close.bytes().all(|c| c == marker)
+                    }) {
                         lines = ahead;
                     }
                 }
@@ -429,6 +435,8 @@ mod tests {
     use super::*;
     #[test]
     fn only_paired_fences_hide_checklist_examples() {
+        assert!(parse("~~~example md\n- [ ] Demo\n~~~~").is_empty());
+        assert!(parse("```md\n- [ ] Demo\n````").is_empty());
         let items = parse("```sql SELECT 1\n- [ ] First\n```md\n- [ ] Sample\n```\n- [ ] Last");
         assert_eq!(
             items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
