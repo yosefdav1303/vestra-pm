@@ -67,6 +67,7 @@ impl Font {
 
 #[derive(Default)]
 pub struct NotesView {
+    pub(super) meeting: Option<super::meeting_data::Draft>,
     pub(super) source: Option<Box<super::notes_source::Search>>,
     pub(super) extract: Option<super::checklist::Extract>,
     pub query: TextEdit,
@@ -1092,7 +1093,14 @@ fn update(s: &mut App, id: i64, change: impl FnOnce(&mut Note)) {
     });
 }
 
-fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
+fn document(
+    s: &App,
+    note: &Note,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    window_h: f32,
+    compact: bool,
+) -> El {
     let c = &k.c;
     let id = note.id;
     let title = if s.nv.titling {
@@ -1267,13 +1275,26 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
         .grow(1.0)
         .w(0.0)
         .h_full()
-        .px(68.0)
+        .px(if compact || s.nv.meeting.is_some() {
+            24.0
+        } else {
+            68.0
+        })
         .py(34.0)
         .scroll(rune::ScrollSpec::default())
         .child(
-            row().w_full().center_y().pb(14.0)
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.)
+                .pb(14.0)
                 .child(page_icon(44.0, 22.0, 11.0, k))
                 .child(rune::spacer())
+                .children(
+                    s.nv.meeting
+                        .is_none()
+                        .then(|| super::meeting::trigger(id, k)),
+                )
                 .child(super::notes_source::switch(k)),
         )
         .child(title)
@@ -1443,6 +1464,7 @@ pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, _: &mut Tx) {
     if s.page != Page::Notes
         || s.nv.source.is_some()
         || s.nv.extract.is_some()
+        || s.nv.meeting.as_ref().is_some_and(|d| d.editing.is_some())
         || s.note.and_then(|id| s.store.note(id)).is_none()
         || s.sheet.open
         || s.palette.open
@@ -1456,22 +1478,28 @@ pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, _: &mut Tx) {
     }
 }
 
-pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
+pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) -> El {
+    let (width, window_h) = window;
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else {
         return list(s, k);
     };
     if let Some(search) = &s.nv.source {
         return super::notes_source::editor(s, search, window_h, k);
     }
+    let review = super::meeting::panel(s, k);
+    let compact = width < if s.slim { 920. } else { 1104. };
+    if compact && let Some(panel) = review {
+        return panel.w_full();
+    }
     let mut page = row()
         .key(format!("note-doc-{}", note.id))
         .w_full()
         .h_full()
-        .child(document(s, note, k, layer, window_h));
-    if let Some(panel) = super::checklist::panel(s, k, layer) {
+        .child(document(s, note, k, layer, window_h, compact));
+    if let Some(panel) = review.or_else(|| super::checklist::panel(s, k, layer)) {
         page = page.child(panel);
     } else if !s.nv.rail_hidden {
-        page = page.child(rail(s, note, k));
+        page = page.child(rail(s, note, k).key("note-details"));
     }
     if let Some(id) = s.nv.zoom {
         zoom(s, id, k, layer);
@@ -1578,7 +1606,7 @@ fn tool(glyph: &'static Icon, label: &str, k: &Kit) -> El {
 }
 
 /// What Notes adds to the top bar: the list's buttons, or the open page's tools.
-pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> El {
     if s.page != Page::Notes {
         return el();
     }
@@ -1616,15 +1644,16 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let actions = row()
         .gap(6.0)
         .center_y()
-        .child(
+        .children((available >= 845. || s.note_dirty.is_some()).then(|| {
             text(if s.note_dirty.is_some() {
                 t("Saving…")
             } else {
                 t("Saved automatically")
             })
             .font(face(11.5, 400.0))
-            .color(k.c.text_faint),
-        )
+            .color(k.c.text_faint)
+            .key("note-autosave")
+        }))
         .child(
             tool(&ui::LIST, t("All notes"), k)
                 .key("note-back")

@@ -183,6 +183,9 @@ fn bot_icon(k: &Kit) -> El {
 
 fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
     ask(s, design);
+    if s.palette.open {
+        tx.focus("palette-input", false);
+    }
     tx.scroll_to_bottom("chat-thread-scroll");
 }
 
@@ -640,7 +643,7 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
     }
     let fragment = fragment.to_lowercase();
     let mut rows: Vec<El> = Vec::new();
-    let mut add = |id: &str, hint: String, rows: &mut Vec<El>| {
+    let add = |id: &str, hint: String, rows: &mut Vec<El>| {
         if rows.len() >= 6 || !fragment.is_empty() && !id.starts_with(fragment.as_str()) {
             return;
         }
@@ -658,6 +661,12 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
                 .label(hint.clone())
                 .key(format!("skill-hint-{id}"))
                 .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                    if s.chat.docs.is_empty() && super::palette::local(s, written.trim()) {
+                        if s.palette.open {
+                            tx.focus("palette-input", false);
+                        }
+                        return;
+                    }
                     s.chat.prompt = rune::TextEdit::new(written.clone());
                     tx.focus("chat-input", false);
                 })
@@ -674,8 +683,21 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
                 ),
         );
     };
-    add("diagram", t("Draw the request as a diagram").to_owned(), &mut rows);
-    add("document", t("Write the request as a document").to_owned(), &mut rows);
+    add(
+        "diagram",
+        t("Draw the request as a diagram").to_owned(),
+        &mut rows,
+    );
+    add(
+        "document",
+        t("Write the request as a document").to_owned(),
+        &mut rows,
+    );
+    for (id, label, _) in super::palette::COMMANDS {
+        if !s.set.pack.skills.iter().any(|skill| skill.id == id) {
+            add(id, t(label).to_owned(), &mut rows);
+        }
+    }
     for skill in &s.set.pack.skills {
         add(&skill.id.clone(), skill.hint.clone(), &mut rows);
     }
@@ -709,6 +731,21 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             tool(&ui::PANEL_RIGHT, t("Side panel"), k)
                 .key("chat-side-toggle")
                 .on_press(|s: &mut App| super::assistant_side::toggle(s)),
+        )
+        .child(spacer())
+        .child(
+            btn(
+                Some(&ui::SPARKLES),
+                t("Skills and guides"),
+                Look::Ghost,
+                true,
+                k,
+            )
+            .key("meeting-skills")
+            .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                super::open_palette(s, tx);
+                s.query = TextEdit::new("/");
+            }),
         );
     let empty = s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none();
     let main = col().grow(1.0).w(0.0).h_full().child(tools);

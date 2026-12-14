@@ -274,6 +274,10 @@ impl Store {
         self.data_version.is_none() || self.data_version != self.version()
     }
 
+    pub fn revision(&self) -> (u64, u64, Option<i64>) {
+        (self.location_gen, self.read_at, self.data_version)
+    }
+
     pub fn search_notch(&mut self, query: &str) {
         self.notch_query = query.trim().to_lowercase();
         self.hits = NotchHits::default();

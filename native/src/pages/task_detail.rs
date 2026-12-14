@@ -727,6 +727,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                 .children(drafts(&s.edits.description_images, false, k))
                 .children(description_pictures(s, id)),
         )
+        .children(super::checklist::source(s, id, k))
         .child(
             col()
                 .w_full()
@@ -943,7 +944,6 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
     let height = (window.1 - 64.0).clamp(250.0, 760.0);
     let wide = width >= 810.0 && height >= 450.0;
     let fields = fields
-        .children(super::checklist::source(s, id, k))
         .child(super::notch_tray::attachments(s, id, k))
         .child(subtasks(s, task, k))
         .children((!wide).then(|| comments(s, k, 380.0)))

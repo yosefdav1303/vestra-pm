@@ -42,6 +42,9 @@ pub enum Filter {
 
 #[derive(Default)]
 pub struct Workspace {
+    pub weekly: bool,
+    pub previous_week: bool,
+    pub(super) digest: std::cell::RefCell<Option<super::weekly::Digest>>,
     pub tab: Tab,
     pub filter: Filter,
     pub name: TextEdit,
@@ -117,6 +120,8 @@ pub fn close_project(s: &mut App) {
 
 pub(super) fn go(s: &mut App, tab: Tab) {
     save(s, None);
+    s.projects.page.weekly = false;
+    s.projects.page.digest.take();
     s.projects.page.tab = tab;
 }
 
@@ -441,6 +446,9 @@ pub(super) fn notes_list(s: &App, id: i64, limit: usize, k: &Kit) -> Vec<El> {
 }
 
 fn overview(s: &App, project: &Project, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El {
+    if s.projects.page.weekly {
+        return super::weekly::view(s, project.id, sum, k);
+    }
     let c = &k.c;
     let today = ui::today();
     let share = percent(sum.done.len(), sum.items.len());
@@ -563,21 +571,38 @@ fn overview(s: &App, project: &Project, sum: &Sums, k: &Kit, layer: &mut Vec<El>
             k,
         ));
     }
-    col().w_full().gap(12.0).child(kpis).child(
-        row()
-            .w_full()
-            .gap(12.0)
-            .child(col().grow(1.25).w(0.0).gap(12.0).child(next).child(marks))
-            .child(
-                col()
-                    .grow(1.0)
-                    .w(0.0)
-                    .gap(12.0)
-                    .child(files_card(s, project, k))
-                    .child(pages)
-                    .child(activity),
+    col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            row().w_full().center_y().child(
+                super::parts::btn(
+                    Some(&ui::CALENDAR_CHECK),
+                    t("Weekly digest"),
+                    super::parts::Look::Outline,
+                    false,
+                    k,
+                )
+                .key("weekly-open")
+                .on_press(|s: &mut App| s.projects.page.weekly = true),
             ),
-    )
+        )
+        .child(kpis)
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .child(col().grow(1.25).w(0.0).gap(12.0).child(next).child(marks))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .w(0.0)
+                        .gap(12.0)
+                        .child(files_card(s, project, k))
+                        .child(pages)
+                        .child(activity),
+                ),
+        )
 }
 
 fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -774,7 +799,11 @@ pub fn project_page(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) ->
         body
     } else {
         col()
-            .key("pw-body")
+            .key(if s.projects.page.weekly {
+                "weekly-body"
+            } else {
+                "pw-body"
+            })
             .w_full()
             .grow(1.0)
             .min_h(0.0)
