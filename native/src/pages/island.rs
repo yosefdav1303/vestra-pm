@@ -22,6 +22,7 @@ const GAP: f32 = 8.0;
 const MARGIN: f32 = 12.0;
 const TUCK_AFTER: Duration = Duration::from_millis(2500);
 const OPEN_AFTER: Duration = Duration::from_millis(350);
+const RESUME_TAB_FOR: Duration = Duration::from_secs(30);
 const DODGE_CHECK: Duration = Duration::from_millis(150);
 const OPEN_CHECK: Duration = Duration::from_millis(400);
 /// How long a dodged pill waits when the pointer cannot be read.
@@ -256,6 +257,7 @@ pub struct Shell {
     transition: Option<Expansion>,
     summoned: bool,
     hovered: bool,
+    pointer_left_at: Option<Instant>,
     since: Instant,
     checked: Instant,
     size: (f32, f32),
@@ -283,6 +285,7 @@ impl Default for Shell {
             transition: None,
             summoned: false,
             hovered: false,
+            pointer_left_at: None,
             since: Instant::now(),
             checked: Instant::now(),
             size: (0.0, 0.0),
@@ -358,6 +361,22 @@ impl Shell {
         self.mode == Mode::Open
     }
 
+    fn tab_on_open(
+        &mut self,
+        current: usize,
+        timing: bool,
+        media: Option<&crate::desk::Media>,
+    ) -> usize {
+        if self
+            .pointer_left_at
+            .take()
+            .is_some_and(|left| left.elapsed() < RESUME_TAB_FOR)
+        {
+            return current;
+        }
+        self.prefs.opening_tab(timing, media)
+    }
+
     fn turn(&mut self, mode: Mode) {
         if self.mode != mode {
             self.summoned = false;
@@ -368,6 +387,7 @@ impl Shell {
 
     /// Moves between modes; `idle` says the pill has nothing but the clock to show.
     pub fn step(&mut self, event: Event, idle: bool) {
+        let was_open = self.open();
         let behavior = self.prefs.behavior;
         match event {
             Event::Entered(depth) => {
@@ -446,6 +466,10 @@ impl Shell {
                 }
             }
             Event::Tick => {}
+        }
+        if was_open && !self.open() {
+            self.pointer_left_at =
+                matches!(event, Event::Left | Event::Pointer { .. }).then(Instant::now);
         }
         if behavior != Behavior::Dodge && self.mode == Mode::Dodged {
             self.turn(Mode::Pill);
@@ -632,11 +656,11 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
             s.island.detail = None;
             s.island.city_edit = false;
             s.open = None;
-            s.island.tab = s
-                .island
-                .shell
-                .prefs
-                .opening_tab(s.timer.running.is_some(), s.island.desk.media.as_ref());
+            s.island.tab = s.island.shell.tab_on_open(
+                s.island.tab,
+                s.timer.running.is_some(),
+                s.island.desk.media.as_ref(),
+            );
             s.store.reload();
         }
         trace(s, what);

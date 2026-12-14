@@ -19,6 +19,48 @@ fn opening_prefers_running_timer_then_playback_then_the_saved_tab() {
 }
 
 #[test]
+fn a_quick_return_resumes_calendar_on_each_hover_path() {
+    for behavior in [Behavior::Dodge, Behavior::Hide, Behavior::Always] {
+        for exit in [Event::Left, look(false, false)] {
+            let mut notch = shell(behavior);
+            notch.step(Event::Open, true);
+            notch.step(exit, true);
+            assert_eq!(notch.mode, Mode::Pill);
+            assert!(notch.pointer_left_at.is_some());
+            notch.pointer_left_at = Some(Instant::now() - Duration::from_secs(29));
+            notch.step(Event::Entered(Some(0.0)), true);
+            if behavior == Behavior::Hide {
+                notch.since = Instant::now() - OPEN_AFTER;
+                notch.step(Event::Tick, true);
+            }
+            assert!(notch.open());
+            assert_eq!(notch.tab_on_open(4, true, None), 4);
+            assert!(notch.pointer_left_at.is_none());
+        }
+    }
+}
+
+#[test]
+fn expiry_or_deliberate_close_restores_normal_tab_priority() {
+    let mut notch = shell(Behavior::Always);
+    let track = crate::desk::Media {
+        playing: true,
+        ..Default::default()
+    };
+    notch.step(Event::Open, true);
+    notch.step(Event::Left, true);
+    let left = Instant::now() - Duration::from_secs(30);
+    notch.pointer_left_at = Some(left);
+    notch.step(Event::Left, true);
+    assert_eq!(notch.pointer_left_at, Some(left));
+    notch.step(look(true, false), true);
+    assert_eq!(notch.tab_on_open(4, false, Some(&track)), 3);
+    notch.step(Event::Handle, true);
+    notch.step(Event::Open, true);
+    assert_eq!(notch.tab_on_open(4, true, Some(&track)), 2);
+}
+
+#[test]
 fn summoning_ask_keeps_the_panel_open_until_the_pointer_visits() {
     for behavior in [Behavior::Dodge, Behavior::Hide, Behavior::Always] {
         let mut notch = shell(behavior);
