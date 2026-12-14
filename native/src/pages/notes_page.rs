@@ -318,14 +318,22 @@ pub fn split_paste(
 /// Pastes of several lines become several blocks. Without this a pasted document collapses
 /// into one unreadable single-line block.
 pub(super) fn paste_lines(s: &mut App, pasted: &str) {
-    let Some(index) = s.nv.block else { return };
     let mut all = lines(s);
-    if index >= all.len() {
-        return;
-    }
-    let lo = s.nv.line.anchor.min(s.nv.line.focus);
-    let hi = s.nv.line.anchor.max(s.nv.line.focus);
-    let (made, target, caret) = split_paste(&s.nv.prefix, &s.nv.line.text, lo, hi, pasted);
+    let (index, split) = if let Some(index) = s.nv.block {
+        if index >= all.len() {
+            return;
+        }
+        let lo = s.nv.line.anchor.min(s.nv.line.focus);
+        let hi = s.nv.line.anchor.max(s.nv.line.focus);
+        (index, split_paste(&s.nv.prefix, &s.nv.line.text, lo, hi, pasted))
+    } else {
+        // A page paste starts a new block after any existing prose.
+        if all.last().is_some_and(|line| !line.is_empty()) {
+            all.push(String::new());
+        }
+        (all.len() - 1, split_paste("", "", 0, 0, pasted))
+    };
+    let (made, target, caret) = split;
     all.splice(index..=index, made);
     set_body(s, &all);
     edit_block(s, index + target);
@@ -335,7 +343,7 @@ pub(super) fn paste_lines(s: &mut App, pasted: &str) {
 /// Everything the clipboard can offer a note, richest first: HTML keeps paragraphs, tables
 /// and pictures; a copied picture carries its own pixels; picture files paste as pictures.
 /// Shared by the editing block's paste hook and the page's paste when no block is focused.
-pub(super) fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
+fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
     if let Some(html) = content.html() {
         let pieces = super::notes_paste::html_pieces(html);
         let rich = pieces.iter().any(|piece| {
@@ -380,7 +388,7 @@ pub(super) fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bo
     // A copied query becomes code blocks in its language, not plain paragraphs.
     let replacing_line = s.nv.line.anchor.min(s.nv.line.focus) == 0
         && s.nv.line.anchor.max(s.nv.line.focus) == s.nv.line.text.len();
-    if (is_sql(&s.nv.prefix) || (s.nv.prefix.is_empty() && replacing_line))
+    if (s.nv.block.is_none() || is_sql(&s.nv.prefix) || (s.nv.prefix.is_empty() && replacing_line))
         && super::notes_code::looks_like_sql(content.text())
     {
         paste_lines(s, &super::notes_code::sql_lines(content.text()).join("\n"));
@@ -1371,6 +1379,24 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
     ))
 }
 
+/// Rune delivers a paste without a focused input to the window root.
+pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, _: &mut Tx) {
+    if s.page != Page::Notes
+        || s.nv.source.is_some()
+        || s.nv.extract.is_some()
+        || s.note.and_then(|id| s.store.note(id)).is_none()
+        || s.sheet.open
+        || s.palette.open
+        || s.open.is_some()
+    {
+        return;
+    }
+    s.nv.block = None;
+    if !paste_content(s, content) && !content.text().is_empty() {
+        paste_lines(s, content.text());
+    }
+}
+
 pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else {
         return list(s, k);
@@ -1382,20 +1408,6 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
         .key(format!("note-doc-{}", note.id))
         .w_full()
         .h_full()
-        // Paste anywhere in the note, even when no block is being edited: the paste lands
-        // at the note's end. A focused block's own paste hook handles the rest.
-        .on_paste_content(|s: &mut App, content, _: &mut Tx| {
-            if s.nv.extract.is_some() {
-                return;
-            }
-            if s.nv.block.is_none() {
-                let last = lines(s).len().saturating_sub(1);
-                edit_block(s, last);
-                let end = s.nv.line.text.len();
-                s.nv.line.set_caret(end);
-            }
-            paste_content(s, content);
-        })
         .child(document(s, note, k, layer, window_h));
     if let Some(panel) = super::checklist::panel(s, k, layer) {
         page = page.child(panel);

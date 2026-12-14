@@ -1022,7 +1022,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         })
         .child(sidebar(s, &k, cfg!(target_os = "macos")))
         .child(main);
-    rune_kit::root(shell, layer)
+    let root = rune_kit::root(shell, layer);
+    if s.page == Page::Notes {
+        root.on_paste_content(pages::paste_note)
+    } else {
+        root
+    }
 }
 
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
