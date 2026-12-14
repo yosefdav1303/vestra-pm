@@ -83,6 +83,16 @@ describe("notion-style blocks", () => {
     expect(importMarkdown("plain", "file").title).toBe("file");
   });
 
+  it("removes Vestra archive metadata only in the export header", () => {
+    const marker = "<!-- vestra-note 0123456789ABCDEF0123456789ABCDEF:42 -->";
+    const source = ["# Meeting", marker, "", "Decision", marker].join("\r\n");
+    expect(importMarkdown(source, "file")).toEqual({
+      title: "Meeting",
+      body: `Decision\n${marker}`,
+    });
+    expect(importMarkdown(marker, "file").body).toBe(marker);
+  });
+
   it("keeps other leading numbers as text", () => {
     expect(parseBlocks("2026. Review")[0]).toEqual({
       type: "text",

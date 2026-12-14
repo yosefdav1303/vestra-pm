@@ -5032,7 +5032,7 @@ dependencies = [
 
 [[package]]
 name = "vestra-native"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5042,6 +5042,7 @@ dependencies = [
  "libc",
  "lopdf",
  "pdf-extract",
+ "pulldown-cmark",
  "resvg",
  "rune",
  "rune-kit",

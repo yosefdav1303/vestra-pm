@@ -58,6 +58,7 @@ pub fn open_note(s: &mut App, id: i64) {
     let Some(note) = s.store.note(id) else { return };
     s.note_title = TextEdit::new(note.title.clone());
     s.note_body = TextEdit::new(note.body.clone());
+    s.nv.meeting = None;
     s.nv.source = None;
     s.nv.extract = None;
     s.note = Some(id);
@@ -71,6 +72,7 @@ pub fn open_note(s: &mut App, id: i64) {
 }
 
 pub(super) fn close_note(s: &mut App) {
+    s.nv.meeting = None;
     s.nv.source = None;
     s.nv.extract = None;
     s.note = None;

@@ -25,22 +25,37 @@ struct Item {
     due: DateFieldState,
 }
 
+pub(super) fn non_code_lines(body: &str) -> impl Iterator<Item = &str> {
+    let mut lines = body.lines();
+    std::iter::from_fn(move || {
+        loop {
+            let line = lines.next()?.trim_start();
+            let Some(&marker @ (b'`' | b'~')) = line.as_bytes().first() else {
+                return Some(line);
+            };
+            let width = line.bytes().take_while(|&c| c == marker).count();
+            if width >= 3 {
+                // Native code blocks carry their code on the marker line.
+                if marker == b'~' || !line[width..].trim().contains(char::is_whitespace) {
+                    let mut ahead = lines.clone();
+                    if ahead.any(|raw| {
+                        let close = raw.trim();
+                        close.len() >= width && close.bytes().all(|c| c == marker)
+                    }) {
+                        lines = ahead;
+                    }
+                }
+                continue;
+            }
+            return Some(line);
+        }
+    })
+}
+
 fn parse(body: &str) -> Vec<Item> {
     let mut counts = HashMap::new();
     let mut items = Vec::new();
-    let mut lines = body.lines();
-    while let Some(raw) = lines.next() {
-        let line = raw.trim_start();
-        if let Some(language) = line.strip_prefix("```") {
-            // Native code blocks carry their code on the marker line.
-            if !language.trim().contains(char::is_whitespace) {
-                let mut ahead = lines.clone();
-                if ahead.any(|line| line.trim() == "```") {
-                    lines = ahead;
-                }
-            }
-            continue;
-        }
+    for line in non_code_lines(body) {
         let (Kind::Todo(done), marker) = kind(line) else {
             continue;
         };
@@ -110,6 +125,19 @@ fn linked_items(db: &Connection, note: i64, body: &str) -> Result<Vec<Item>, Str
             });
         }
     }
+    let mut stmt = db
+        .prepare("SELECT item,task_id FROM meeting_tasks WHERE note_id=?1")
+        .map_err(|e| e.to_string())?;
+    let links = stmt
+        .query_map([note], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<HashMap<_, _>, _>>()
+        .map_err(|e| e.to_string())?;
+    for item in items.iter_mut().filter(|item| item.linked.is_none()) {
+        item.linked = links.get(&super::meeting_data::key(&item.title)).copied();
+    }
     Ok(items)
 }
 
@@ -127,6 +155,7 @@ pub(super) fn open(s: &mut App, id: i64) {
             return;
         }
     };
+    s.nv.meeting = None;
     s.nv.extract = Some(Extract {
         note: id,
         project: note.project_id,
@@ -175,29 +204,62 @@ fn submit(s: &mut App) {
 }
 
 pub(super) fn source(s: &App, id: i64, k: &Kit) -> Option<El> {
-    let note_id = s
+    let mut query = s
         .store
         .reader()?
-        .query_row(
+        .prepare(
             "SELECT note_id FROM checklist_tasks WHERE task_id=?1
-         UNION ALL SELECT source_note_id FROM tasks WHERE id=?1 LIMIT 1",
-            [id],
-            |r| r.get(0),
+         UNION SELECT source_note_id FROM tasks WHERE id=?1 AND source_note_id IS NOT NULL
+         UNION SELECT note_id FROM meeting_tasks WHERE task_id=?1",
         )
         .ok()?;
-    let note = s.store.note(note_id)?;
-    Some(
-        btn(Some(&ui::NOTES), &note.title, Look::Outline, false, k)
-            .key("detail-note")
-            .on_press(move |s: &mut App| {
-                super::flush_note(s);
-                if s.note_dirty.is_none() && super::task_detail::save(s) {
-                    super::task_detail::dismiss(s);
-                    super::open_note(s, note_id);
-                    s.page = crate::Page::Notes;
-                }
-            }),
-    )
+    let mut links = col().w_full().gap(5.);
+    let mut any = false;
+    for note_id in query
+        .query_map([id], |r| r.get::<_, i64>(0))
+        .ok()?
+        .flatten()
+    {
+        let Some(note) = s.store.note(note_id) else {
+            continue;
+        };
+        links = links.child(
+            row()
+                .w_full()
+                .py(5.)
+                .gap(6.)
+                .center_y()
+                .hover_fill(k.c.hover)
+                .child(rune::icon(&ui::NOTES, 14.).color(k.c.text_muted))
+                .child(
+                    text(note.title.clone())
+                        .font(face(13., 550.))
+                        .color(k.c.text_base)
+                        .grow(1.)
+                        .w(0.)
+                        .wrap(),
+                )
+                .role("button")
+                .label(note.title.clone())
+                .focusable(true)
+                .press_on_return()
+                .key(if any {
+                    format!("detail-note-{note_id}")
+                } else {
+                    "detail-note".into()
+                })
+                .on_press(move |s: &mut App| {
+                    super::flush_note(s);
+                    if s.note_dirty.is_none() && super::task_detail::save(s) {
+                        super::task_detail::dismiss(s);
+                        super::open_note(s, note_id);
+                        s.page = crate::Page::Notes;
+                    }
+                }),
+        );
+        any = true;
+    }
+    any.then_some(links)
 }
 
 pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
@@ -373,6 +435,8 @@ mod tests {
     use super::*;
     #[test]
     fn only_paired_fences_hide_checklist_examples() {
+        assert!(parse("~~~example md\n- [ ] Demo\n~~~~").is_empty());
+        assert!(parse("```md\n- [ ] Demo\n````").is_empty());
         let items = parse("```sql SELECT 1\n- [ ] First\n```md\n- [ ] Sample\n```\n- [ ] Last");
         assert_eq!(
             items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),

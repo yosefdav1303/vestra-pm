@@ -84,6 +84,9 @@ pub fn export_notes_markdown_zip(root: &Path) -> Result<String, String> {
         .map_err(|error| error.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
+    let archive: String = connection
+        .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
     for note in notes {
         let folder = safe_segment(&note.folder, "Notes");
         let title = safe_segment(&note.title, "Untitled");
@@ -96,8 +99,9 @@ pub fn export_notes_markdown_zip(root: &Path) -> Result<String, String> {
             note.tags.trim()
         };
         let content = format!(
-            "# {}\n\n{}\n\n{}\n",
+            "# {}\n<!-- vestra-note {archive}:{} -->\n\n{}\n\n{}\n",
             note.title,
+            note.id,
             if tags.is_empty() {
                 String::new()
             } else {

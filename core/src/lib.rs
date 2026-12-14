@@ -36,7 +36,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: i64 = 19;
+pub const SCHEMA_VERSION: i64 = 20;
 
 #[derive(Debug, Serialize)]
 pub struct FocusSession {
@@ -521,6 +521,25 @@ pub fn open_database(path: &Path) -> Result<Connection, String> {
                      file_id INTEGER NOT NULL REFERENCES file_assets(id) ON DELETE CASCADE,
                      PRIMARY KEY(source_hash, project_key)
                  );",
+            ).map_err(|error| error.to_string())?;
+        }
+        if version < 20 {
+            transaction.execute_batch(
+                "CREATE TABLE IF NOT EXISTS meeting_tasks (
+                    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                    item TEXT NOT NULL,
+                    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    PRIMARY KEY(note_id, item)
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_meeting_task ON meeting_tasks(task_id);
+                 CREATE TABLE IF NOT EXISTS meeting_outputs (
+                    source_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL,
+                    digest BLOB NOT NULL,
+                    note_id INTEGER NOT NULL UNIQUE REFERENCES notes(id) ON DELETE CASCADE,
+                    created_at INTEGER NOT NULL,
+                    PRIMARY KEY(source_id, kind, digest)
+                 );"
             ).map_err(|error| error.to_string())?;
         }
         transaction

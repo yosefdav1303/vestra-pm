@@ -344,6 +344,9 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    if !design && s.chat.docs.is_empty() && super::palette::local(s, &prompt) {
+        return;
+    }
     s.chat.said = None;
     if let Some((answer, act)) = (!design)
         .then(|| super::assistant_act::plan(s, &prompt))

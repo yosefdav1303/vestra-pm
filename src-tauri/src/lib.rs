@@ -1736,50 +1736,7 @@ fn export_workspace_json<R: Runtime>(app: AppHandle<R>) -> Result<String, String
 
 #[tauri::command]
 fn export_notes_markdown_zip<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
-    let (root, connection) = open_workspace_database(&app)?;
-    let export_dir = root.join("Exports");
-    fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
-    let target = export_dir.join(format!("notes-markdown-{}.zip", now_unix()));
-    let file = fs::File::create(&target).map_err(|error| error.to_string())?;
-    let mut zip = zip::ZipWriter::new(file);
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT {NOTE_COLS} FROM notes WHERE deleted_at IS NULL ORDER BY folder, title"
-        ))
-        .map_err(|error| error.to_string())?;
-    let notes = statement
-        .query_map([], map_note_row)
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
-    for note in notes {
-        let folder = safe_segment(&note.folder, "Notes");
-        let title = safe_segment(&note.title, "Untitled");
-        let path = format!("{folder}/{title}-{}.md", note.id);
-        zip.start_file(path, options)
-            .map_err(|error| error.to_string())?;
-        let tags = if note.tags.trim().is_empty() {
-            ""
-        } else {
-            note.tags.trim()
-        };
-        let content = format!(
-            "# {}\n\n{}\n\n{}\n",
-            note.title,
-            if tags.is_empty() {
-                String::new()
-            } else {
-                format!("Tags: {tags}\n")
-            },
-            note.body
-        );
-        zip.write_all(content.as_bytes())
-            .map_err(|error| error.to_string())?;
-    }
-    zip.finish().map_err(|error| error.to_string())?;
-    Ok(target.display().to_string())
+    vestra_core::export_notes_markdown_zip(&workspace_root(&app)?)
 }
 
 #[tauri::command]

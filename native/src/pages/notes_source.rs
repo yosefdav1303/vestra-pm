@@ -101,6 +101,7 @@ pub(super) fn switch(k: &Kit) -> El {
     .on_press_tx(|s: &mut App, tx| {
         s.nv.source = Some(Box::default());
         s.nv.extract = None;
+        s.nv.meeting = None;
         s.nv.selecting_all = false;
         s.nv.drag_sel = None;
         s.nv.titling = false;

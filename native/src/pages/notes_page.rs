@@ -67,6 +67,7 @@ impl Font {
 
 #[derive(Default)]
 pub struct NotesView {
+    pub(super) meeting: Option<super::meeting_data::Draft>,
     pub(super) source: Option<Box<super::notes_source::Search>>,
     pub(super) extract: Option<super::checklist::Extract>,
     pub query: TextEdit,
@@ -704,7 +705,14 @@ fn heading(found: Kind) -> Option<TextStyle> {
     }
 }
 
-fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
+fn block(
+    s: &App,
+    index: usize,
+    line: &str,
+    number: usize,
+    reference: Option<&tools::NoteReference<'_>>,
+    k: &Kit,
+) -> El {
     let c = &k.c;
     let soft = c.text_base.alpha(0.86);
     let sql = query(line);
@@ -967,7 +975,17 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .child(el().w_full().h(1.0).fill(c.border_muted)),
         Kind::Table => super::notes_table::view(s, index, line, k),
         Kind::Text => {
-            if words.is_empty() {
+            if let Some(reference) = reference {
+                let (label, id) = (reference.label, reference.id);
+                ui::muted(
+                    if s.store.note(id).is_some() {
+                        label
+                    } else {
+                        t("In trash")
+                    },
+                    k,
+                )
+            } else if words.is_empty() {
                 el().w_full().h(24.0)
             } else {
                 plain(face(14.5, 400.0).lh(24.0), soft)
@@ -1058,7 +1076,7 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                     edit_block(s, index);
                 })
                 .child(body)
-                .children(tools::link_chips(s, line, k)),
+                .children(tools::link_chips(s, line, reference.map(|r| r.id), k)),
         )
 }
 
@@ -1092,7 +1110,14 @@ fn update(s: &mut App, id: i64, change: impl FnOnce(&mut Note)) {
     });
 }
 
-fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
+fn document(
+    s: &App,
+    note: &Note,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    window_h: f32,
+    compact: bool,
+) -> El {
     let c = &k.c;
     let id = note.id;
     let title = if s.nv.titling {
@@ -1231,13 +1256,20 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
     let mut body = col().w_full();
     let mut number = 0;
     let all = lines(s);
+    let references = tools::note_references(&s.note_body.text);
+    let mut offset = 0;
     for (index, line) in all.iter().enumerate() {
         number = if kind(line).0 == Kind::Number {
             number + 1
         } else {
             0
         };
-        body = body.child(block(s, index, line, number, k));
+        let reference = references
+            .binary_search_by_key(&offset, |r| r.range.start)
+            .ok()
+            .map(|i| &references[i]);
+        body = body.child(block(s, index, line, number, reference, k));
+        offset += line.len() + 1;
     }
     let end = all.len();
     body = body.child(
@@ -1267,13 +1299,26 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
         .grow(1.0)
         .w(0.0)
         .h_full()
-        .px(68.0)
+        .px(if compact || s.nv.meeting.is_some() {
+            24.0
+        } else {
+            68.0
+        })
         .py(34.0)
         .scroll(rune::ScrollSpec::default())
         .child(
-            row().w_full().center_y().pb(14.0)
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.)
+                .pb(14.0)
                 .child(page_icon(44.0, 22.0, 11.0, k))
                 .child(rune::spacer())
+                .children(
+                    s.nv.meeting
+                        .is_none()
+                        .then(|| super::meeting::trigger(id, k)),
+                )
                 .child(super::notes_source::switch(k)),
         )
         .child(title)
@@ -1363,11 +1408,17 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
         );
     }
     let link = format!("[[{}]]", note.title);
+    let reference = format!("](vestra-note:{})", note.id);
     let linking: Vec<&Note> = s
         .store
         .notes
         .iter()
-        .filter(|other| other.id != note.id && !note.title.is_empty() && other.body.contains(&link))
+        .filter(|other| {
+            other.id != note.id
+                && ((!note.title.is_empty() && other.body.contains(&link))
+                    || (other.body.contains(&reference)
+                        && tools::note_references(&other.body).iter().any(|r| r.id == note.id)))
+        })
         .collect();
     side = side.child(
         el().pt(18.0)
@@ -1438,11 +1489,18 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
     ))
 }
 
+fn compact_document(s: &App, width: f32) -> bool {
+    width < if s.slim { 920. } else { 1104. }
+}
+
 /// Rune delivers a paste without a focused input to the window root.
-pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, _: &mut Tx) {
+pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, width: f32) {
     if s.page != Page::Notes
         || s.nv.source.is_some()
         || s.nv.extract.is_some()
+        || s.nv.meeting.as_ref().is_some_and(|draft| {
+            draft.editing.is_some() || compact_document(s, width)
+        })
         || s.note.and_then(|id| s.store.note(id)).is_none()
         || s.sheet.open
         || s.palette.open
@@ -1456,22 +1514,28 @@ pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, _: &mut Tx) {
     }
 }
 
-pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
+pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) -> El {
+    let (width, window_h) = window;
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else {
         return list(s, k);
     };
     if let Some(search) = &s.nv.source {
         return super::notes_source::editor(s, search, window_h, k);
     }
+    let review = super::meeting::panel(s, k);
+    let compact = compact_document(s, width);
+    if compact && let Some(panel) = review {
+        return panel.w_full();
+    }
     let mut page = row()
         .key(format!("note-doc-{}", note.id))
         .w_full()
         .h_full()
-        .child(document(s, note, k, layer, window_h));
-    if let Some(panel) = super::checklist::panel(s, k, layer) {
+        .child(document(s, note, k, layer, window_h, compact));
+    if let Some(panel) = review.or_else(|| super::checklist::panel(s, k, layer)) {
         page = page.child(panel);
     } else if !s.nv.rail_hidden {
-        page = page.child(rail(s, note, k));
+        page = page.child(rail(s, note, k).key("note-details"));
     }
     if let Some(id) = s.nv.zoom {
         zoom(s, id, k, layer);
@@ -1578,7 +1642,7 @@ fn tool(glyph: &'static Icon, label: &str, k: &Kit) -> El {
 }
 
 /// What Notes adds to the top bar: the list's buttons, or the open page's tools.
-pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> El {
     if s.page != Page::Notes {
         return el();
     }
@@ -1616,15 +1680,16 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let actions = row()
         .gap(6.0)
         .center_y()
-        .child(
+        .children((available >= 845. || s.note_dirty.is_some()).then(|| {
             text(if s.note_dirty.is_some() {
                 t("Saving…")
             } else {
                 t("Saved automatically")
             })
             .font(face(11.5, 400.0))
-            .color(k.c.text_faint),
-        )
+            .color(k.c.text_faint)
+            .key("note-autosave")
+        }))
         .child(
             tool(&ui::LIST, t("All notes"), k)
                 .key("note-back")

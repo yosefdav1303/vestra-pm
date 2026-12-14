@@ -480,14 +480,75 @@ pub fn placed(s: &mut App, index: usize, rect: [f32; 4]) {
     rows[index] = rect;
 }
 
+pub(super) fn note_reference(line: &str) -> Option<(&str, i64)> {
+    let (label, target) = line.strip_prefix('[')?.split_once("](")?;
+    let id = target
+        .strip_prefix("vestra-note:")?
+        .strip_suffix(')')?
+        .parse()
+        .ok()?;
+    Some((label, id))
+}
+
+pub(super) struct NoteReference<'a> {
+    pub range: std::ops::Range<usize>,
+    pub label: &'a str,
+    pub id: i64,
+}
+
+// Notes also stores single-line code as "``` text" or "```sql text".
+// Mask unpaired markers for Markdown parsing while retaining byte offsets.
+fn link_markdown(body: &str) -> std::borrow::Cow<'_, str> {
+    let mut markdown = std::borrow::Cow::Borrowed(body);
+    let mut offset = body.len();
+    let mut next_is_close = false;
+    for row in body.split_inclusive('\n').rev() {
+        offset -= row.len();
+        let line = row.trim_end_matches(['\r', '\n']);
+        if !line.trim_start().starts_with("```") {
+            continue;
+        }
+        let close = line.trim().bytes().all(|c| c == b'`');
+        if !close && !next_is_close && line.starts_with("```") && line.contains(' ') {
+            markdown.to_mut().replace_range(offset..offset + 3, "   ");
+        }
+        next_is_close = close && !next_is_close;
+    }
+    markdown
+}
+
+pub(super) fn note_references(body: &str) -> Vec<NoteReference<'_>> {
+    use pulldown_cmark::{Event, Parser, Tag};
+
+    if !body.contains("](vestra-note:") {
+        return Vec::new();
+    }
+    let markdown = link_markdown(body);
+    Parser::new(&markdown)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            if !matches!(event, Event::Start(Tag::Link { .. }))
+                || (range.start > 0 && !body[..range.start].ends_with('\n'))
+                || (range.end < body.len() && !body[range.end..].starts_with(['\r', '\n']))
+            {
+                return None;
+            }
+            let (label, id) = note_reference(&body[range.clone()])?;
+            Some(NoteReference { range, label, id })
+        })
+        .collect()
+}
+
 /// The pages a block links to, as chips that open them.
-pub fn link_chips(s: &App, line: &str, k: &Kit) -> Option<El> {
+pub fn link_chips(s: &App, line: &str, target: Option<i64>, k: &Kit) -> Option<El> {
     let mut chips = row().pt(2.0).gap(6.0).flex_wrap();
     let mut any = false;
-    for title in links(line) {
-        let Some(note) = s.store.notes.iter().find(|note| note.title == title) else {
-            continue;
-        };
+    let named = links(line)
+        .into_iter()
+        .filter_map(|title| s.store.notes.iter().find(|note| note.title == title));
+    let reference = target.and_then(|id| s.store.note(id));
+    for note in named.chain(reference) {
+        let title = &note.title;
         any = true;
         let id = note.id;
         chips = chips.child(

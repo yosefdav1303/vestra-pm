@@ -805,7 +805,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Projects => body,
         Page::Calendar => pages::calendar(s, &k, &mut layer),
         Page::Focus => pages::focus(s, &k, &mut layer),
-        Page::Notes => pages::notes(s, &k, &mut layer, cx.window_size().1),
+        Page::Notes => pages::notes(s, &k, &mut layer, cx.window_size()),
         Page::Canvas => pages::canvas(s, &k),
         Page::Assistant => pages::assistant(s, &k, &mut layer),
         Page::Files => pages::files(s, &k),
@@ -868,6 +868,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         _ => t(title).to_owned(),
     };
     let notch_hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
+    let available = cx.window_size().0 - if s.slim { 52.0 } else { 236.0 };
+    let compact_search = s.page == Page::Notes && available < 1110.;
     let top = row()
         .w_full()
         .h(44.0)
@@ -876,10 +878,26 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .center_y()
         .window_drag()
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
-        .child(crumbs.child(crumb(&title, k.c.text_base)))
+        .child(if compact_search {
+            el()
+        } else {
+            crumbs.child(crumb(&title, k.c.text_base))
+        })
         .child(spacer())
-        .child(pages::notes_actions(s, &k, &mut layer))
-        .child(
+        .child(pages::notes_actions(s, &k, &mut layer, available))
+        .child(if compact_search {
+            el().key("top-search")
+                .size(28., 28.)
+                .center()
+                .radius(7.)
+                .hover_fill(k.c.hover)
+                .role("button")
+                .label(t("Search"))
+                .focusable(true)
+                .press_on_return()
+                .on_press_tx(pages::open_palette)
+                .child(icon(&ui::SEARCH, 15.).color(k.c.text_muted))
+        } else {
             row()
                 .key("top-search")
                 .w(230.0)
@@ -916,8 +934,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                                 .color(k.c.text_muted),
                         ),
                 )
-                .on_press_tx(pages::open_palette),
-        )
+                .on_press_tx(pages::open_palette)
+        })
         .child(
             row()
                 .key("top-notch")
@@ -1024,7 +1042,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(main);
     let root = rune_kit::root(shell, layer);
     if s.page == Page::Notes && s.detail.is_none() {
-        root.on_paste_content(pages::paste_note)
+        let width = cx.window_size().0;
+        root.on_paste_content(move |s: &mut App, content: &rune::ClipboardContent, _: &mut Tx| {
+            pages::paste_note(s, content, width)
+        })
     } else {
         root
     }
