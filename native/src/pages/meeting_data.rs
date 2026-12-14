@@ -75,6 +75,14 @@ pub(super) fn parse(body: &str) -> Sections {
             rationale = false;
             continue;
         }
+        if ty == Kind::Todo(false) {
+            let title = line[offset..].trim();
+            let item = key(title);
+            if !item.is_empty() && seen.insert(item) {
+                result.actions.push(title.to_owned());
+            }
+            continue;
+        }
         let value = line[offset..]
             .trim()
             .trim_start_matches("* ")
@@ -107,8 +115,6 @@ pub(super) fn parse(body: &str) -> Sections {
             (Some(mode), rest.trim())
         } else if value.ends_with('?') {
             (Some(Mode::Agenda), value)
-        } else if ty == Kind::Todo(false) {
-            (Some(Mode::Review), value)
         } else if rationale {
             result.reasons.push(value.to_owned());
             continue;
@@ -442,6 +448,26 @@ mod tests {
         assert_eq!(s.decisions, ["Kirim"]);
         assert_eq!(s.reasons, ["Siap"]);
         assert_eq!(s.questions, ["Siapa?"]);
+    }
+
+    #[test]
+    fn checkbox_titles_take_precedence_over_section_and_question_syntax() {
+        let (mut db, note) = fixture(
+            "## Questions\n- [ ] Approved?\n- [ ] Action: Send slides\n- [ ] Decisions\n~~~md\n- [ ] Example\n~~~",
+        );
+        let d = draft(&db, &note, Mode::Review).unwrap();
+        assert!(d.sections.questions.is_empty());
+        assert_eq!(d.proposals.len(), 3);
+        assert_eq!(d.proposals[0].title.text, "Approved?");
+        assert_eq!(d.proposals[1].source, "action: send slides");
+        assert_eq!(d.proposals[2].title.text, "Decisions");
+        apply(&mut db, &d).unwrap();
+        assert!(
+            draft(&db, &note, Mode::Review)
+                .unwrap()
+                .proposals
+                .is_empty()
+        );
     }
 
     #[test]
