@@ -132,9 +132,34 @@ pub(super) fn page_name(path: &Path) -> String {
 }
 
 struct ImportedPage {
-    export_id: Option<i64>,
+    export_id: Option<(u128, i64)>,
     title: String,
     body: String,
+}
+
+fn imported_page(markdown: &str, name: &str) -> ImportedPage {
+    let (title, mut body) = page_from(markdown, name);
+    let export_id = body.lines().next().and_then(|line| {
+        let marker = line
+            .strip_prefix("<!-- vestra-note ")?
+            .strip_suffix(" -->")?;
+        let (archive, id) = marker.split_once(':')?;
+        if archive.len() != 32 {
+            return None;
+        }
+        Some((u128::from_str_radix(archive, 16).ok()?, id.parse().ok()?))
+    });
+    if export_id.is_some() {
+        body = body
+            .split_once('\n')
+            .map_or("", |(_, rest)| rest.trim_start_matches('\n'))
+            .to_owned();
+    }
+    ImportedPage {
+        export_id,
+        title,
+        body,
+    }
 }
 
 fn insert_pages(db: &mut rusqlite::Connection, pages: Vec<ImportedPage>) -> Result<(), String> {
@@ -162,18 +187,19 @@ fn insert_pages(db: &mut rusqlite::Connection, pages: Vec<ImportedPage>) -> Resu
                 .or_insert(Some(note.id));
         }
         if note.body.contains("](vestra-note:") {
-            linked.push((note.id, note.body));
+            linked.push((note.id, note.body, page.export_id));
         }
     }
     // A file may precede its source in the selection. Resolve only unique IDs
     // from this batch, never an unrelated page in the destination workspace.
-    for (id, body) in linked {
+    for (id, body, export_id) in linked {
         let mut rewritten = String::with_capacity(body.len());
         let mut start = 0;
         for reference in super::notes_tools::note_references(&body) {
             let (label, old) = (reference.label, reference.id);
             rewritten.push_str(&body[start..reference.range.start]);
-            let replacement = match ids.get(&old) {
+            let target = export_id.and_then(|(archive, _)| ids.get(&(archive, old)));
+            let replacement = match target {
                 Some(Some(new)) => format!("[{label}](vestra-note:{new})"),
                 _ => format!("{label} · #{old} ({})", t("unavailable")),
             };
@@ -201,14 +227,7 @@ pub(super) fn import_pages(s: &mut App, paths: Vec<PathBuf>) {
                 name
             };
             let text = std::fs::read_to_string(path).ok()?;
-            let (title, body) = page_from(&text, &name);
-            // export_notes_markdown_zip names each file <title>-<id>.md.
-            let export_id = name.rsplit_once('-').and_then(|(_, id)| id.parse().ok());
-            Some(ImportedPage {
-                export_id,
-                title,
-                body,
-            })
+            Some(imported_page(&text, &name))
         })
         .collect();
     let failed = paths.len() - pages.len();
