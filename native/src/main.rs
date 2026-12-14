@@ -930,14 +930,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .press_on_return()
                 .label(t(if notch_hidden { "Show notch" } else { "Hide notch" }))
                 .focusable(true)
-                .child(icon(&ui::MONITOR, 15.0).color(k.c.text_muted))
-                .on_press_tx(|s: &mut App, _: &mut Tx| {
-                    let hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
-                    let next = if hidden { "false" } else { "true" };
-                    s.store
-                        .write(move |connection| vestra_core::write_setting(connection, "notch.hidden", next));
-                    pages::prefs_saved();
-                }),
+                .child(if notch_hidden {
+                    icon(&ui::EYE_OFF, 15.0).color(k.c.text_base)
+                } else {
+                    icon(&ui::MONITOR, 15.0).color(k.c.text_muted)
+                })
+                .on_press(toggle_notch),
         )
         .child(
             row()
@@ -1024,7 +1022,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         })
         .child(sidebar(s, &k, cfg!(target_os = "macos")))
         .child(main);
-    rune_kit::root(shell, layer)
+    let root = rune_kit::root(shell, layer);
+    if s.page == Page::Notes {
+        root.on_paste_content(pages::paste_note)
+    } else {
+        root
+    }
 }
 
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
@@ -1111,18 +1114,21 @@ fn is_notch() -> bool {
     std::env::args().skip(1).any(|arg| arg == "notch")
 }
 
-/// The Notch window: transparent, bare, on top, hanging from the top centre of the main display.
+fn place_notch(state: &mut App, display: &rune::Display) {
+    let center = display.position.0 + display.size.0 as i32 / 2;
+    state.island.shell.display_width = (f64::from(display.size.0) / display.scale) as f32;
+    state.island.anchor = Some((center, display.position.1, display.scale));
+}
+
 /// One Notch window at the top centre of `display`. The primary display keeps the key
 /// `notch`, so the tray and shortcuts keep finding it; the others count up from `notch-2`.
 fn notch_window(display: &rune::Display, key: &str) -> WindowSpec<App> {
     let (width, height) = pages::NOTCH_SIZE;
     let pill = (f64::from(width) * display.scale).round() as i32;
-    let center = display.position.0 + display.size.0 as i32 / 2;
     let position = Some((display.position.0 + (display.size.0 as i32 - pill) / 2, display.position.1));
     let mut state = workspace(true);
     state.island.key = key.to_owned();
-    state.island.shell.display_width = (f64::from(display.size.0) / display.scale) as f32;
-    state.island.anchor = Some((center, display.position.1, display.scale));
+    place_notch(&mut state, display);
     let transparent = !corners::keyed_notch() && std::env::var_os("VESTRA_NOTCH_OPAQUE").is_none();
     let options = rune::WindowOptions {
         // An X11 session without a compositor shows nothing of a transparent window, so
@@ -1151,24 +1157,54 @@ fn notch_window(display: &rune::Display, key: &str) -> WindowSpec<App> {
 }
 
 /// A Notch for every display: the primary first, then the others left to right.
-fn notch_windows(displays: &[rune::Display]) -> Vec<WindowSpec<App>> {
+fn notch_displays(displays: &[rune::Display]) -> impl Iterator<Item = (String, &rune::Display)> {
     let mut ordered: Vec<&rune::Display> = displays.iter().collect();
     ordered.sort_by_key(|display| (!display.primary, display.position.0));
-    if ordered.is_empty() {
-        return Vec::new();
-    }
-    ordered
-        .into_iter()
-        .enumerate()
-        .map(|(index, display)| {
-            let key = if index == 0 {
-                "notch".to_owned()
-            } else {
-                format!("notch-{}", index + 1)
-            };
-            notch_window(display, &key)
-        })
+    ordered.into_iter().enumerate().map(|(index, display)| {
+        let key = if index == 0 {
+            "notch".to_owned()
+        } else {
+            format!("notch-{}", index + 1)
+        };
+        (key, display)
+    })
+}
+
+fn notch_display<'a>(displays: &'a [rune::Display], key: &str) -> Option<&'a rune::Display> {
+    notch_displays(displays).find_map(|(name, display)| (name == key).then_some(display))
+}
+
+fn notch_windows(displays: &[rune::Display]) -> Vec<WindowSpec<App>> {
+    notch_displays(displays)
+        .map(|(key, display)| notch_window(display, &key))
         .collect()
+}
+
+fn toggle_notch(s: &mut App) {
+    let displays = rune::displays();
+    let hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
+    let show = hidden
+        || notch_displays(&displays).any(|(key, display)| !corners::notch_visible(&key, display));
+    let next = if show { "false" } else { "true" };
+    if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
+        eprintln!("notch toolbar: hidden={hidden} show={show} displays={}", displays.len());
+    }
+    if s.store
+        .write(|db| vestra_core::write_setting(db, "notch.hidden", next))
+        .is_none()
+    {
+        return;
+    }
+    if show {
+        // A closed window cannot poll the saved setting. A hidden host may be asleep.
+        for (key, display) in notch_displays(&displays) {
+            if !corners::show_notch(&key) {
+                rune::open_window(notch_window(display, &key));
+            }
+        }
+        pages::notch_restored();
+    }
+    pages::prefs_saved();
 }
 
 /// The bar draws the three buttons the frameless React window has, as React did on Windows
@@ -1388,6 +1424,27 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notch_recovery_uses_the_same_keys_after_displays_are_reordered() {
+        let display = |x, primary| rune::Display {
+            id: None,
+            name: None,
+            position: (x, 0),
+            size: (1920, 1080),
+            scale: 1.0,
+            primary,
+        };
+        let screens = [display(1920, false), display(-1920, false), display(0, true)];
+        let keys: Vec<_> = notch_displays(&screens)
+            .map(|(key, display)| (key, display.position.0))
+            .collect();
+        assert_eq!(keys, [("notch".into(), 0), ("notch-2".into(), -1920), ("notch-3".into(), 1920)]);
+
+        let remaining = [display(1920, false), display(0, true)];
+        assert_eq!(notch_display(&remaining, "notch-2").unwrap().position, (1920, 0));
+        assert!(notch_display(&remaining, "notch-3").is_none());
+    }
 
     #[test]
     fn pink_follows_the_window_mode_and_resets_for_the_notch() {

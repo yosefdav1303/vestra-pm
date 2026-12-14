@@ -136,7 +136,7 @@ pub use home::home;
 pub use library::new_note;
 pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, tick_alerts, wanted_size as notch_size};
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
-pub use notes_page::{NotesView, notes, notes_actions};
+pub use notes_page::{NotesView, notes, notes_actions, paste_note};
 pub use onboarding::{due as welcome_due, onboarding};
 pub use palette::{PaletteView, open_palette, palette};
 pub use project_page::close_project;
@@ -160,4 +160,4 @@ pub use today::{Day, today};
 
 pub use island::{tick as tick_notch, tick_preview};
 pub use notes_tools::ctx_menu;
-pub use island::prefs_saved;
+pub use island::{notch_restored, prefs_saved};

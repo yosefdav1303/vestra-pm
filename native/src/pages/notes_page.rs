@@ -123,8 +123,11 @@ pub fn kind(line: &str) -> (Kind, usize) {
         return (Kind::Divider, 0);
     }
     if line.starts_with("```") {
-        // The language rides the prefix: "```sql code" keeps "sql" in its marker so the
-        // block colours as SQL and Enter continues the same fence.
+        // Older pastes could stack SQL markers. Hide them without rewriting the note.
+        let sql = line.trim_start_matches("```sql ");
+        if sql.len() != line.len() {
+            return (Kind::Code, line.len() - sql.len());
+        }
         let rest = &line[3..];
         let marker = match rest.find(' ') {
             Some(space) => 3 + space + 1,
@@ -151,9 +154,13 @@ pub fn next_prefix(prefix: &str) -> String {
             let number: u32 = prefix.trim_end_matches(". ").parse().unwrap_or(0);
             format!("{}. ", number + 1)
         }
-        Kind::Code => prefix.to_owned(),
+        Kind::Code if !is_sql(prefix) => prefix.to_owned(),
         _ => String::new(),
     }
+}
+
+fn is_sql(prefix: &str) -> bool {
+    super::notes_code::lang(prefix).is_some_and(|tag| tag.eq_ignore_ascii_case("sql"))
 }
 
 pub(super) fn face(size: f32, weight: f32) -> TextStyle {
@@ -263,7 +270,7 @@ pub(super) fn typed(s: &mut App) {
     // A marker typed at the start of a plain line turns it into that block.
     if s.nv.prefix.is_empty() {
         let (found, marker) = kind(&raw);
-        if marker > 0 && found != Kind::Table && marker <= raw.len() {
+        if marker > 0 && (found != Kind::Code || raw.contains(' ')) {
             s.nv.prefix = raw[..marker].to_owned();
             s.nv.line = TextEdit::new(&raw[marker..]);
             s.nv.line.focused = true;
@@ -287,31 +294,46 @@ pub fn split_paste(
     let after = text.get(hi..).unwrap_or("");
     let pasted = pasted.replace("\r\n", "\n");
     let parts: Vec<&str> = pasted.split('\n').collect();
-    let first = parts[0];
+    let first = if is_sql(prefix) {
+        parts[0].trim_start_matches("```sql ")
+    } else {
+        parts[0]
+    };
     // A one-line paste has no middle and no separate last line: first and last are the same
     // line, so it joins both sides into one block instead of slicing parts[1..0].
     if parts.len() == 1 {
         let merged = format!("{prefix}{before}{first}{after}");
-        return (vec![merged], 0, before.len() + first.len());
+        let end = prefix.len() + before.len() + first.len();
+        let caret = end.saturating_sub(kind(&merged).1);
+        return (vec![merged], 0, caret);
     }
     let last = parts[parts.len() - 1];
     let mut made: Vec<String> = vec![format!("{prefix}{before}{first}")];
     made.extend(parts[1..parts.len() - 1].iter().map(|part| (*part).to_owned()));
     made.push(format!("{last}{after}"));
-    (made, parts.len() - 1, last.len())
+    let caret = last.len().saturating_sub(kind(last).1);
+    (made, parts.len() - 1, caret)
 }
 
 /// Pastes of several lines become several blocks. Without this a pasted document collapses
 /// into one unreadable single-line block.
 pub(super) fn paste_lines(s: &mut App, pasted: &str) {
-    let Some(index) = s.nv.block else { return };
     let mut all = lines(s);
-    if index >= all.len() {
-        return;
-    }
-    let lo = s.nv.line.anchor.min(s.nv.line.focus);
-    let hi = s.nv.line.anchor.max(s.nv.line.focus);
-    let (made, target, caret) = split_paste(&s.nv.prefix.clone(), &s.nv.line.text.clone(), lo, hi, pasted);
+    let (index, split) = if let Some(index) = s.nv.block {
+        if index >= all.len() {
+            return;
+        }
+        let lo = s.nv.line.anchor.min(s.nv.line.focus);
+        let hi = s.nv.line.anchor.max(s.nv.line.focus);
+        (index, split_paste(&s.nv.prefix, &s.nv.line.text, lo, hi, pasted))
+    } else {
+        // A page paste starts a new block after any existing prose.
+        if all.last().is_some_and(|line| !line.is_empty()) {
+            all.push(String::new());
+        }
+        (all.len() - 1, split_paste("", "", 0, 0, pasted))
+    };
+    let (made, target, caret) = split;
     all.splice(index..=index, made);
     set_body(s, &all);
     edit_block(s, index + target);
@@ -321,7 +343,7 @@ pub(super) fn paste_lines(s: &mut App, pasted: &str) {
 /// Everything the clipboard can offer a note, richest first: HTML keeps paragraphs, tables
 /// and pictures; a copied picture carries its own pixels; picture files paste as pictures.
 /// Shared by the editing block's paste hook and the page's paste when no block is focused.
-pub(super) fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
+fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
     if let Some(html) = content.html() {
         let pieces = super::notes_paste::html_pieces(html);
         let rich = pieces.iter().any(|piece| {
@@ -364,7 +386,11 @@ pub(super) fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bo
         }
     }
     // A copied query becomes code blocks in its language, not plain paragraphs.
-    if super::notes_code::looks_like_sql(content.text()) {
+    let replacing_line = s.nv.line.anchor.min(s.nv.line.focus) == 0
+        && s.nv.line.anchor.max(s.nv.line.focus) == s.nv.line.text.len();
+    if (s.nv.block.is_none() || is_sql(&s.nv.prefix) || (s.nv.prefix.is_empty() && replacing_line))
+        && super::notes_code::looks_like_sql(content.text())
+    {
         paste_lines(s, &super::notes_code::sql_lines(content.text()).join("\n"));
         return true;
     }
@@ -406,7 +432,7 @@ fn html_paste(s: &mut App, pieces: &[super::notes_paste::Piece]) -> bool {
     true
 }
 
-fn enter(s: &mut App, _: &mut Tx) {
+fn enter(s: &mut App, shift: bool) {
     if super::notes_tools::enter_picks(s) {
         return;
     }
@@ -415,14 +441,18 @@ fn enter(s: &mut App, _: &mut Tx) {
     if index >= all.len() {
         return;
     }
-    // Enter on an empty list item ends the list.
-    if !s.nv.prefix.is_empty() && s.nv.line.text.is_empty() {
+    let continue_sql = shift && is_sql(&s.nv.prefix);
+    if !continue_sql && !s.nv.prefix.is_empty() && s.nv.line.text.is_empty() {
         all[index] = String::new();
         set_body(s, &all);
         edit_block(s, index);
         return;
     }
-    let prefix = next_prefix(&s.nv.prefix);
+    let prefix = if continue_sql {
+        "```sql ".to_owned()
+    } else {
+        next_prefix(&s.nv.prefix)
+    };
     all.insert(index + 1, prefix);
     set_body(s, &all);
     edit_block(s, index + 1);
@@ -641,10 +671,8 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
     }
     if s.nv.block == Some(index) && found != Kind::Table {
         let lead = match found {
-            Kind::Text | Kind::Table | Kind::Divider | Kind::H1 | Kind::H2 | Kind::H3 => {
-                String::new()
-            }
-            _ => s.nv.prefix.trim_end().to_owned(),
+            Kind::Todo(_) | Kind::Bullet | Kind::Number | Kind::Quote => s.nv.prefix.trim_end(),
+            _ => "",
         };
         let line = row()
             .w_full()
@@ -661,7 +689,7 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                 el().grow(1.0).w(0.0).child(
                     TextArea::new(&s.nv.line)
                         .plain()
-                        .placeholder(t("Type / for blocks"))
+                        .placeholder(if found == Kind::Code { "" } else { t("Type / for blocks") })
                         .width(None)
                         // A block is one logical line, but a long one wraps and grows instead of
                         // scrolling sideways out of sight.
@@ -711,10 +739,10 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                             if key.key != rune::Key::Enter {
                                 return false;
                             }
-                            enter(s, tx);
+                            enter(s, key.mods.shift);
                             true
                         })
-                        .on_submit(enter)
+                        .on_submit(|s: &mut App, _| enter(s, false))
                         .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
                         .build(k)
                         .key(format!("block-input-{index}")),
@@ -1351,6 +1379,24 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
     ))
 }
 
+/// Rune delivers a paste without a focused input to the window root.
+pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, _: &mut Tx) {
+    if s.page != Page::Notes
+        || s.nv.source.is_some()
+        || s.nv.extract.is_some()
+        || s.note.and_then(|id| s.store.note(id)).is_none()
+        || s.sheet.open
+        || s.palette.open
+        || s.open.is_some()
+    {
+        return;
+    }
+    s.nv.block = None;
+    if !paste_content(s, content) && !content.text().is_empty() {
+        paste_lines(s, content.text());
+    }
+}
+
 pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else {
         return list(s, k);
@@ -1362,20 +1408,6 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
         .key(format!("note-doc-{}", note.id))
         .w_full()
         .h_full()
-        // Paste anywhere in the note, even when no block is being edited: the paste lands
-        // at the note's end. A focused block's own paste hook handles the rest.
-        .on_paste_content(|s: &mut App, content, _: &mut Tx| {
-            if s.nv.extract.is_some() {
-                return;
-            }
-            if s.nv.block.is_none() {
-                let last = lines(s).len().saturating_sub(1);
-                edit_block(s, last);
-                let end = s.nv.line.text.len();
-                s.nv.line.set_caret(end);
-            }
-            paste_content(s, content);
-        })
         .child(document(s, note, k, layer, window_h));
     if let Some(panel) = super::checklist::panel(s, k, layer) {
         page = page.child(panel);
@@ -1684,10 +1716,22 @@ mod tests {
     }
 
     #[test]
-    fn a_single_line_paste_into_an_empty_block_stays_whole() {
-        let (made, target, _) = split_paste("```sql ", "", 0, 0, "```sql SELECT 1");
-        assert_eq!(made, vec!["```sql ```sql SELECT 1"]);
+    fn pasting_a_query_into_sql_keeps_one_marker_and_a_visible_caret() {
+        let (made, target, caret) = split_paste("```sql ", "", 0, 0, "```sql SELECT 1");
+        assert_eq!(made, vec!["```sql SELECT 1"]);
         assert_eq!(target, 0);
+        assert_eq!(caret, 8);
+        let (_, _, caret) = split_paste("", "", 0, 0, "```sql SELECT 1\n```sql FROM t");
+        assert_eq!(caret, 6);
+    }
+
+    #[test]
+    fn enter_leaves_sql_and_legacy_duplicate_markers_stay_out_of_the_editor() {
+        for prefix in ["```sql ", "```SQL ", "```sql ```sql "] {
+            assert_eq!(next_prefix(prefix), "");
+            assert_eq!(kind(&format!("{prefix}SELECT 1")), (Kind::Code, prefix.len()));
+        }
+        assert_eq!(next_prefix("```rust "), "```rust ");
     }
 
     #[test]

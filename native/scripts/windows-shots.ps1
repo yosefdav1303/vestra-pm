@@ -6,12 +6,45 @@ Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class Mouse {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  private delegate bool InspectWindow(IntPtr w, IntPtr data);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(InspectWindow inspect, IntPtr data);
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr wp, IntPtr lp);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int command);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect rect);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
+  public static IntPtr FindNotch(uint processId, int center) {
+    var found = IntPtr.Zero;
+    EnumWindows((w, data) => {
+      GetWindowThreadProcessId(w, out uint owner);
+      if (owner == processId && IsWindowVisible(w) && GetWindowRect(w, out Rect r)
+          && r.top == 0 && r.bottom > 0 && r.left <= center && center < r.right) {
+        found = w;
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static void AlignMain(int right) {
+    var w = FindWindow(null, "Vestra");
+    Rect r;
+    if (!GetWindowRect(w, out r) || !SetWindowPos(w, IntPtr.Zero, right - (r.right-r.left), 100, 0, 0, 1))
+      throw new Exception("Cannot position the Vestra toolbar");
+  }
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
   [StructLayout(LayoutKind.Sequential)] public struct P { public int X; public int Y; }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder s, int n);
   public static string Under(int x, int y) { var s = new System.Text.StringBuilder(256); GetWindowText(WindowFromPoint(new P { X = x, Y = y }), s, 256); return s.ToString(); }
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
-  public static void Click() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+  public static void Click() {
+    mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(120);
+    mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+  }
 }
 "@
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -36,6 +69,56 @@ function Point([int]$x, [int]$y, [int]$wait = 900) {
   Start-Sleep -Milliseconds $wait
 }
 $middle = [int]($screen.Width / 2)
+function CheckNotch([string]$name, [bool]$visible) {
+  # A cloaked HWND still reports itself as visible. Wait for the desktop to
+  # composite the change from a single click before saving the screenshot.
+  $timer = [System.Diagnostics.Stopwatch]::StartNew()
+  do {
+    $shot = [System.Drawing.Bitmap]::new(65, 1)
+    $graphics = [System.Drawing.Graphics]::FromImage($shot)
+    $graphics.CopyFromScreen(($middle - 32), 18, 0, 0, $shot.Size)
+    $graphics.Dispose()
+    $dark = 0
+    foreach ($x in 0..64) {
+      if ($shot.GetPixel($x, 0).GetBrightness() -lt 0.4) { $dark++ }
+    }
+    $shot.Dispose()
+    if (($dark -gt 25) -eq $visible) { break }
+    Start-Sleep -Milliseconds 150
+  } while ($timer.Elapsed.TotalSeconds -lt 8)
+  Shot $name
+  "$name dark pixels = $dark" | Tee-Object -FilePath (Join-Path $Out "recovery.txt") -Append
+  if (($dark -gt 25) -ne $visible) {
+    throw "Unexpected Notch visibility in $name"
+  }
+}
+function CheckToolbar {
+  # The default window is wider than the CI desktop. Bring its right edge into view.
+  $right = $screen.Width - 12
+  [Mouse]::AlignMain($right)
+  Point ($right - 235) 122
+  CheckNotch "toolbar-start" $true
+  [Mouse]::Click()
+  Start-Sleep -Milliseconds 1200
+  CheckNotch "toolbar-hidden" $false
+  [Mouse]::Click()
+  Start-Sleep -Milliseconds 1200
+  CheckNotch "toolbar-shown" $true
+  foreach ($action in "minimized", "closed") {
+    $notch = [Mouse]::FindNotch($process.Id, $middle)
+    if ($notch -eq [IntPtr]::Zero) { throw "Missing Notch window before $action" }
+    if ($action -eq "minimized") {
+      [Mouse]::ShowWindow($notch, 6) | Out-Null
+    } else {
+      [Mouse]::PostMessage($notch, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    }
+    Start-Sleep -Milliseconds 1200
+    CheckNotch "toolbar-$action" $false
+    [Mouse]::Click()
+    Start-Sleep -Milliseconds 2000
+    CheckNotch "toolbar-restored-$action" $true
+  }
+}
 $env:VESTRA_NOTCH_LOG = "1"
 $env:RUNE_GPU_LOG = "1"
 function Memory($process, $mode) {
@@ -110,6 +193,7 @@ foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @(
   Start-Sleep -Seconds 12
   if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
   Point 200 600; Shot ("{0:d2}-{1}-idle" -f $number, $name)
+  if ($env:GITHUB_ACTIONS -and $number -eq 7) { CheckToolbar }
   Point $middle 120 300; Point $middle 60 300; Point $middle 20 1200; Shot ("{0:d2}-{1}-from-below" -f ($number + 1), $name)
   Point $middle 0 1200; Shot ("{0:d2}-{1}-top-edge" -f ($number + 2), $name)
   Point $middle 80 1200; Shot ("{0:d2}-{1}-inside" -f ($number + 3), $name)
