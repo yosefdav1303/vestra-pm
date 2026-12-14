@@ -60,6 +60,9 @@ fn submit(s: &mut App) {
             let project = d.project;
             s.nv.meeting = None;
             if let Some(id) = project {
+                if s.projects.open.is_some() {
+                    project_page::close_project(s);
+                }
                 project_page::open_project(s, id, Tab::Board);
             } else {
                 s.page = Page::Tasks;
