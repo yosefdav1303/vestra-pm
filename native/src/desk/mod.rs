@@ -722,11 +722,23 @@ pub fn weather_from(city: &str, forecast: &Value) -> Option<Weather> {
     })
 }
 
-/// The weather in a city from Open-Meteo; only the city's name is sent.
+fn resolve_localized(
+    city: &str,
+    lookup: impl Fn(&str, &str) -> Result<Vec<Value>, ()>,
+) -> Result<Option<Value>, ()> {
+    for language in ["id", "en"] {
+        if let Some(place) = resolve(city, |name| lookup(name, language))? {
+            return Ok(Some(place));
+        }
+    }
+    Ok(None)
+}
+
+/// Geocode the location and request a forecast for its coordinates.
 fn weather(city: &str) -> Result<Option<Weather>, ()> {
-    let Some(place) = resolve(city, |name| {
+    let Some(place) = resolve_localized(city, |name, language| {
         Ok(json(&format!(
-            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=50&language=id&format=json",
+            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=50&language={language}&format=json",
             encode(name)
         ))?
         .and_then(|found| found.get("results")?.as_array().cloned())

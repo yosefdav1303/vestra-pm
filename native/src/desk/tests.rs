@@ -175,6 +175,29 @@ fn district_names_fall_back_to_the_city() {
 }
 
 #[test]
+fn country_qualifiers_match_both_localizations() {
+    let lookup = |name: &str, language: &str| {
+        let country = if language == "id" { "Jepang" } else { "Japan" };
+        Ok(if name == "Tokyo" {
+            vec![serde_json::json!({"name":"Tokyo","country":country})]
+        } else {
+            vec![]
+        })
+    };
+    for name in ["Tokyo, Japan", "Tokyo, Jepang"] {
+        assert_eq!(
+            resolve_localized(name, lookup).unwrap().unwrap()["name"],
+            "Tokyo"
+        );
+    }
+    assert!(
+        resolve_localized("Tokyo, Canada", lookup)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn named_district_must_match_the_neighbourhood() {
     let lookup = |name: &str| {
         Ok(match name {
