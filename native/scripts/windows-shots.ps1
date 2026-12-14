@@ -40,7 +40,11 @@ public static class Mouse {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder s, int n);
   public static string Under(int x, int y) { var s = new System.Text.StringBuilder(256); GetWindowText(WindowFromPoint(new P { X = x, Y = y }), s, 256); return s.ToString(); }
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
-  public static void Click() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+  public static void Click() {
+    mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(120);
+    mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+  }
 }
 "@
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -66,17 +70,27 @@ function Point([int]$x, [int]$y, [int]$wait = 900) {
 }
 $middle = [int]($screen.Width / 2)
 function CheckNotch([string]$name, [bool]$visible) {
+  # A cloaked HWND still reports itself as visible. Wait for the desktop to
+  # composite the change from a single click before saving the screenshot.
+  $timer = [System.Diagnostics.Stopwatch]::StartNew()
+  do {
+    $shot = [System.Drawing.Bitmap]::new(65, 1)
+    $graphics = [System.Drawing.Graphics]::FromImage($shot)
+    $graphics.CopyFromScreen(($middle - 32), 18, 0, 0, $shot.Size)
+    $graphics.Dispose()
+    $dark = 0
+    foreach ($x in 0..64) {
+      if ($shot.GetPixel($x, 0).GetBrightness() -lt 0.4) { $dark++ }
+    }
+    $shot.Dispose()
+    if (($dark -gt 25) -eq $visible) { break }
+    Start-Sleep -Milliseconds 150
+  } while ($timer.Elapsed.TotalSeconds -lt 8)
   Shot $name
-  # The glass pill covers the light desktop at the top centre. Check pixels too:
-  # a cloaked HWND still reports itself as visible.
-  $shot = [System.Drawing.Bitmap]::new((Join-Path $Out "$name.png"))
-  $dark = 0
-  foreach ($x in ($middle - 32)..($middle + 32)) {
-    if ($shot.GetPixel($x, 18).GetBrightness() -lt 0.4) { $dark++ }
-  }
-  $shot.Dispose()
   "$name dark pixels = $dark" | Tee-Object -FilePath (Join-Path $Out "recovery.txt") -Append
-  if (($dark -gt 25) -ne $visible) { throw "Unexpected Notch visibility in $name" }
+  if (($dark -gt 25) -ne $visible) {
+    throw "Unexpected Notch visibility in $name"
+  }
 }
 function CheckToolbar {
   # The default window is wider than the CI desktop. Bring its right edge into view.

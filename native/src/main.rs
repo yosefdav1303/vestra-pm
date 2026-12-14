@@ -1186,6 +1186,9 @@ fn toggle_notch(s: &mut App) {
     let show = hidden
         || notch_displays(&displays).any(|(key, display)| !corners::notch_visible(&key, display));
     let next = if show { "false" } else { "true" };
+    if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
+        eprintln!("notch toolbar: hidden={hidden} show={show} displays={}", displays.len());
+    }
     if s.store
         .write(|db| vestra_core::write_setting(db, "notch.hidden", next))
         .is_none()
