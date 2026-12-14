@@ -5051,6 +5051,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "umya-spreadsheet",
+ "unicode-normalization",
  "ureq",
  "vestra-core",
  "windows 0.61.3",

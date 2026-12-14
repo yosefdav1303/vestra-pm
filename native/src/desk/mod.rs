@@ -592,6 +592,14 @@ fn same_area(place: &Value, district: &Value) -> bool {
     matches!((delta("latitude"), delta("longitude")), (Some(y), Some(x)) if x.hypot(y) <= 0.05)
 }
 
+fn place_key(name: &str) -> String {
+    use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+    name.to_lowercase()
+        .nfd()
+        .filter(|&c| !is_combining_mark(c))
+        .collect()
+}
+
 fn resolve(
     city: &str,
     lookup: impl Fn(&str) -> Result<Vec<Value>, ()>,
@@ -612,7 +620,7 @@ fn resolve(
             let Some(actual) = place["name"].as_str() else {
                 continue;
             };
-            if locality(actual).to_lowercase() != locality(name).to_lowercase() {
+            if place_key(locality(actual)) != place_key(locality(name)) {
                 continue;
             }
             let missing: Vec<_> = extra
@@ -630,7 +638,7 @@ fn resolve(
                     .filter_map(|key| place[key].as_str())
                     .any(|area| {
                         area.split_whitespace()
-                            .any(|part| part.eq_ignore_ascii_case(word))
+                            .any(|part| place_key(part) == place_key(word))
                     })
                 })
                 .collect();
@@ -646,7 +654,7 @@ fn resolve(
                 if !districts.iter().flatten().any(|area| {
                     area["name"]
                         .as_str()
-                        .is_some_and(|n| n.eq_ignore_ascii_case(district))
+                        .is_some_and(|n| place_key(n) == place_key(district))
                         && same_area(&place, area)
                 }) {
                     continue;

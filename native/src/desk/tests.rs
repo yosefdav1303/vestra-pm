@@ -175,6 +175,18 @@ fn district_names_fall_back_to_the_city() {
 }
 
 #[test]
+fn weather_matches_unaccented_input_and_keeps_display_accents() {
+    let lookup = |_: &str| {
+        Ok(vec![
+            serde_json::json!({"name":"São Paulo","country":"Brasil"}),
+        ])
+    };
+    let place = resolve("Sao Paulo", lookup).unwrap().unwrap();
+    assert_eq!(place_label(&place).unwrap(), "São Paulo, Brasil");
+    assert!(resolve("Sao Paolo", lookup).unwrap().is_none());
+}
+
+#[test]
 fn country_qualifiers_match_both_localizations() {
     let lookup = |name: &str, language: &str| {
         let country = if language == "id" { "Jepang" } else { "Japan" };
