@@ -496,13 +496,35 @@ pub(super) struct NoteReference<'a> {
     pub id: i64,
 }
 
+// Notes also stores single-line code as "``` text" or "```sql text".
+// Mask unpaired markers for Markdown parsing while retaining byte offsets.
+fn link_markdown(body: &str) -> std::borrow::Cow<'_, str> {
+    let mut markdown = std::borrow::Cow::Borrowed(body);
+    let mut offset = body.len();
+    let mut next_is_close = false;
+    for row in body.split_inclusive('\n').rev() {
+        offset -= row.len();
+        let line = row.trim_end_matches(['\r', '\n']);
+        if !line.trim_start().starts_with("```") {
+            continue;
+        }
+        let close = line.trim().bytes().all(|c| c == b'`');
+        if !close && !next_is_close && line.starts_with("```") && line.contains(' ') {
+            markdown.to_mut().replace_range(offset..offset + 3, "   ");
+        }
+        next_is_close = close && !next_is_close;
+    }
+    markdown
+}
+
 pub(super) fn note_references(body: &str) -> Vec<NoteReference<'_>> {
     use pulldown_cmark::{Event, Parser, Tag};
 
     if !body.contains("](vestra-note:") {
         return Vec::new();
     }
-    Parser::new(body)
+    let markdown = link_markdown(body);
+    Parser::new(&markdown)
         .into_offset_iter()
         .filter_map(|(event, range)| {
             if !matches!(event, Event::Start(Tag::Link { .. }))

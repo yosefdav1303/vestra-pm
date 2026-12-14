@@ -23,8 +23,11 @@ fn markdown_links_follow_the_imported_source_even_if_its_old_id_is_taken() {
         body: body.into(),
     };
     insert_pages(&mut db, vec![page(1, "Other", "Keep")]).unwrap();
-    let example =
-        "```md title=example\n[Source](vestra-note:1)\n```\n~~~\n[Demo](vestra-note:3)\n~~~";
+    let example = concat!(
+        "```md title=example\n[Source](vestra-note:1)\n```\n",
+        "~~~\n[Demo](vestra-note:3)\n~~~\n",
+        "```sql SELECT 1\n``` print('hello')\n\n---"
+    );
     insert_pages(
         &mut db,
         vec![
