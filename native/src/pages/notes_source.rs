@@ -105,8 +105,12 @@ pub(super) fn switch(k: &Kit) -> El {
         s.nv.drag_sel = None;
         s.nv.titling = false;
         if let Some(index) = s.nv.block.take() {
-            let line = s.note_body.line_range(index);
-            s.note_body.set_caret(line.end);
+            let offset = super::notes_page::lines(s)
+                .iter()
+                .take(index + 1)
+                .map(|block| block.len() + 1)
+                .sum::<usize>();
+            s.note_body.set_caret(offset.saturating_sub(1));
         }
         s.nv.cell = None;
         tx.focus("note-raw", false);

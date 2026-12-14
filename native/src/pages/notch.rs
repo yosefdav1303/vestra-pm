@@ -572,8 +572,43 @@ pub(super) fn idle_line(prefs: &island::Prefs, sky: &crate::desk::Sky, frame: us
     }
 }
 
+fn reminder_text(overdue: usize, today: usize) -> (String, Option<String>) {
+    if overdue > 0 {
+        let extra = (today > 0).then(|| format!("· {} {}", today, t("today")));
+        (format!("{} {}", overdue, t("overdue")), extra)
+    } else {
+        let label = if today == 1 {
+            t("task today")
+        } else {
+            t("tasks today")
+        };
+        (format!("{today} {label}"), None)
+    }
+}
+
+pub(super) fn reminder_width(overdue: usize, today: usize) -> f32 {
+    // Window clipping, pointer checks and drawing all use the same measurement.
+    thread_local! {
+        static LAST: std::cell::Cell<Option<((usize, usize, bool), f32)>> = const { std::cell::Cell::new(None) };
+    }
+    let key = (overdue, today, crate::i18n::is_indonesian());
+    if let Some((previous, width)) = LAST.get()
+        && previous == key
+    {
+        return width;
+    }
+    let (main, extra) = reminder_text(overdue, today);
+    let mut width =
+        2.0 * 12.0 + 6.0 + 8.0 + rune::text::measure(&main, &[], face(11.5, 650.0), None).0;
+    if let Some(extra) = extra {
+        width += 8.0 + rune::text::measure(&extra, &[], face(10.5, 500.0), None).0;
+    }
+    let width = (width + 4.0).ceil().max(island::PILL.0);
+    LAST.set(Some((key, width)));
+    width
+}
+
 fn pill(s: &App) -> El {
-    let strong = |words: String| text(words).font(face(11.5, 650.0)).color(ui::rgb(INK));
     let small = |words: String| text(words).font(face(10.5, 500.0)).color(ink(0.5));
     let mut line = row()
         .w_full()
@@ -612,28 +647,15 @@ fn pill(s: &App) -> El {
                     ),
                 );
         }
-        Pill::Overdue => {
-            let (overdue, today) = due_counts(s);
+        Pill::Tasks { overdue, today } => {
+            let (main, extra) = reminder_text(overdue, today);
+            let color = if overdue > 0 { RED } else { OK };
             line = line
-                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(RED)))
-                .child(strong(format!("{} {}", overdue, t("overdue"))));
-            if today > 0 && s.island.shell.prefs.agenda {
-                line = line.child(small(format!("· {} {}", today, t("today"))));
+                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(color)))
+                .child(text(main).font(face(11.5, 650.0)).color(ui::rgb(INK)));
+            if let Some(extra) = extra {
+                line = line.child(small(extra));
             }
-        }
-        Pill::Agenda => {
-            let (_, today) = due_counts(s);
-            line = line
-                .child(el().size(6.0, 6.0).radius(3.0).fill(ui::rgb(OK)))
-                .child(strong(format!(
-                    "{} {}",
-                    today,
-                    t(if today == 1 {
-                        "task today"
-                    } else {
-                        "tasks today"
-                    })
-                )));
         }
         Pill::Lyric => {
             let words = s.island.desk.lyric().map_or("", |(_, line, _)| line);

@@ -192,8 +192,7 @@ pub(super) fn source(s: &App, id: i64, k: &Kit) -> Option<El> {
             .on_press(move |s: &mut App| {
                 super::flush_note(s);
                 if s.note_dirty.is_none() && super::task_detail::save(s) {
-                    s.detail = None;
-                    s.open = None;
+                    super::task_detail::dismiss(s);
                     super::open_note(s, note_id);
                     s.page = crate::Page::Notes;
                 }

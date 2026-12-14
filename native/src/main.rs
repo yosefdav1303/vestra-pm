@@ -812,7 +812,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Archive => pages::archive(s, &k, body),
         Page::Settings => pages::settings(s, &k),
     };
-    pages::detail_dialog(s, &k, &mut layer);
+    pages::detail_dialog(s, &k, &mut layer, cx.window_size());
     pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
     pages::ctx_menu(s, &k, &mut layer, cx.window_size().1);
@@ -1023,7 +1023,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(sidebar(s, &k, cfg!(target_os = "macos")))
         .child(main);
     let root = rune_kit::root(shell, layer);
-    if s.page == Page::Notes {
+    if s.page == Page::Notes && s.detail.is_none() {
         root.on_paste_content(pages::paste_note)
     } else {
         root

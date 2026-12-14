@@ -172,6 +172,49 @@ fn tray_reserves_missing_paths_across_case_changes() {
 }
 
 #[test]
+fn failed_comment_rolls_back_its_images_and_links() {
+    let (root, mut db) = workspace("clipboard-rollback");
+    db.execute(
+        "INSERT INTO tasks(id,title,created_at,updated_at) VALUES (21,'Test',1,1)",
+        [],
+    )
+    .unwrap();
+    let images: &[&[u8]] = &[b"first", b"second"];
+    let mut paths = Vec::new();
+    let result = commit_task_images(
+        db.transaction().unwrap(),
+        Some(&root),
+        21,
+        images,
+        |db, files| {
+            paths.extend(files.iter().map(|file| root.join(&file.relative_path)));
+            assert_eq!(task_file_links(db).unwrap().len(), 2);
+            add_task_comment_with_images(db, 21, &"x".repeat(4001), files).map(|_| ())
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(paths.len(), 2);
+    assert!(paths.iter().all(|p| !p.exists()));
+    assert!(task_file_links(&db).unwrap().is_empty());
+    assert!(list_file_assets(&root, &db).unwrap().is_empty());
+
+    let text = "é".repeat(4000);
+    commit_task_images(
+        db.transaction().unwrap(),
+        Some(&root),
+        21,
+        images,
+        |db, files| {
+            let comment = add_task_comment_with_images(db, 21, &text, files)?;
+            assert_eq!(comment.body.lines().next(), Some(text.as_str()));
+            assert_eq!(comment.body.matches("](vestra-file:").count(), 2);
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+#[test]
 fn tray_rollback_only_removes_copies_from_this_batch() {
     let (root, mut db) = workspace("tray-rollback");
     let dst = Destination::Files(None);

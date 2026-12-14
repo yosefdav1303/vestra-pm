@@ -156,9 +156,11 @@ pub enum Pill {
     Level,
     Idle,
     Clock,
-    Overdue,
+    Tasks {
+        overdue: usize,
+        today: usize,
+    },
     Focus,
-    Agenda,
     Lyric,
     /// The clock with the weather beside it.
     Sky,
@@ -180,11 +182,17 @@ impl Pill {
         if told.level {
             Pill::Level
         } else if prefs.overdue && told.overdue > 0 {
-            Pill::Overdue
+            Pill::Tasks {
+                overdue: told.overdue,
+                today: if prefs.agenda { told.today } else { 0 },
+            }
         } else if prefs.focus && told.timing {
             Pill::Focus
         } else if prefs.agenda && told.today > 0 {
-            Pill::Agenda
+            Pill::Tasks {
+                overdue: 0,
+                today: told.today,
+            }
         } else if prefs.lyrics && told.lyric {
             Pill::Lyric
         } else if told.sky && prefs.idle == Idle::Weather {
@@ -203,7 +211,7 @@ impl Pill {
 
     /// Task counts give the pill back to the timer, the lyric or the clock in turns.
     fn takes_turns(self) -> bool {
-        matches!(self, Pill::Overdue | Pill::Agenda)
+        matches!(self, Pill::Tasks { .. })
     }
 
     pub(super) fn width(self, prefs: &Prefs) -> f32 {
@@ -214,7 +222,7 @@ impl Pill {
             Pill::Idle => PILL.0,
             Pill::Clock => 76.0,
             Pill::Sky => 128.0,
-            Pill::Overdue | Pill::Agenda => 236.0,
+            Pill::Tasks { overdue, today } => super::notch::reminder_width(overdue, today),
             Pill::Level | Pill::Focus => 200.0,
             Pill::Lyric => 280.0,
         }

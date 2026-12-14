@@ -163,14 +163,81 @@ fn district_names_fall_back_to_the_city() {
         serde_json::json!({"name": "London", "country": "United Kingdom"}),
         serde_json::json!({"name": "London", "admin1": "Ontario", "country": "Canada"}),
     ];
-    let place = best_place("London Ontario", "London", &places).unwrap();
+    let place = resolve("London, Ontario", |_| Ok(places.to_vec()))
+        .unwrap()
+        .unwrap();
     assert_eq!(place["country"], "Canada");
+    assert!(
+        resolve("London Ontario nowhere", |_| Ok(places.to_vec()))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn weather_matches_unaccented_input_and_keeps_display_accents() {
+    let lookup = |_: &str| {
+        Ok(vec![
+            serde_json::json!({"name":"São Paulo","country":"Brasil"}),
+        ])
+    };
+    let place = resolve("Sao Paulo", lookup).unwrap().unwrap();
+    assert_eq!(place_label(&place).unwrap(), "São Paulo, Brasil");
+    assert!(resolve("Sao Paolo", lookup).unwrap().is_none());
+}
+
+#[test]
+fn country_qualifiers_match_both_localizations() {
+    let lookup = |name: &str, language: &str| {
+        let country = if language == "id" { "Jepang" } else { "Japan" };
+        Ok(if name == "Tokyo" {
+            vec![serde_json::json!({"name":"Tokyo","country":country})]
+        } else {
+            vec![]
+        })
+    };
+    for name in ["Tokyo, Japan", "Tokyo, Jepang"] {
+        assert_eq!(
+            resolve_localized(name, lookup).unwrap().unwrap()["name"],
+            "Tokyo"
+        );
+    }
+    assert!(
+        resolve_localized("Tokyo, Canada", lookup)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn named_district_must_match_the_neighbourhood() {
+    let lookup = |name: &str| {
+        Ok(match name {
+            "cikoko" => vec![
+                serde_json::json!({"name":"Cikokol","admin2_id":42}),
+                serde_json::json!({"name":"Cikoko","admin2":"Kotamadya Jakarta Selatan",
+                "admin2_id":1642905,"latitude":-6.24528,"longitude":106.85356}),
+            ],
+            "pancoran" => vec![
+                serde_json::json!({"name":"Pancoran","admin2_id":1637365}),
+                serde_json::json!({"name":"Pancoran","admin2_id":1642905,"latitude":-6.2489,"longitude":106.8382}),
+            ],
+            _ => vec![],
+        })
+    };
+    let found = resolve("cikoko pancoran", lookup).unwrap().unwrap();
+    assert_eq!(place_label(&found).unwrap(), "Cikoko, Jakarta Selatan");
+    assert_eq!(found["latitude"], -6.24528);
+    for invalid in ["cikoko palsu", "cikoko jakarta palsu", "pancoran", "cikok"] {
+        assert!(resolve(invalid, lookup).unwrap().is_none());
+    }
 }
 
 #[test]
 fn reads_an_open_meteo_forecast() {
     let forecast = serde_json::json!({
-        "current": {"temperature_2m": 30.4, "apparent_temperature": 35.0,
+        "timezone":"Asia/Jakarta",
+        "current": {"time":"2026-12-07T13:45", "temperature_2m": 30.4, "apparent_temperature": 35.0,
             "relative_humidity_2m": 70.0, "weather_code": 2, "is_day": 1},
         "daily": {"temperature_2m_max": [32.0], "temperature_2m_min": [25.0]},
         "hourly": {
@@ -183,11 +250,19 @@ fn reads_an_open_meteo_forecast() {
     });
     let weather = weather_from("Jakarta", &forecast).unwrap();
     assert_eq!((weather.temperature, weather.code), (30.4, 2));
+    assert_eq!(weather.local_time, "13:45 WIB");
+    assert_eq!(weather.humidity, 70.0);
     assert_eq!((weather.high, weather.low), (Some(32.0), Some(25.0)));
     assert_eq!(weather.rain, Some(40.0));
     assert_eq!(weather.hours[0].hour, 14);
     assert_eq!(weather.hours[0].rain, Some(80.0));
     assert_eq!(sky_name(weather.hours[0].code), "Rain");
+    let mut later = forecast;
+    later["current"]["time"] = "2026-12-07T14:15".into();
+    let next = weather_from("Jakarta", &later).unwrap();
+    assert_eq!(next.rain, Some(80.0));
+    assert_eq!(next.hours[0].hour, 15);
+    assert_eq!(next.hours[0].rain, None);
     assert!(weather_from("Jakarta", &serde_json::json!({})).is_none());
 }
 
