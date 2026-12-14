@@ -5042,6 +5042,7 @@ dependencies = [
  "libc",
  "lopdf",
  "pdf-extract",
+ "pulldown-cmark",
  "resvg",
  "rune",
  "rune-kit",

@@ -168,19 +168,19 @@ fn insert_pages(db: &mut rusqlite::Connection, pages: Vec<ImportedPage>) -> Resu
     // A file may precede its source in the selection. Resolve only unique IDs
     // from this batch, never an unrelated page in the destination workspace.
     for (id, body) in linked {
-        let rewritten = body
-            .split('\n')
-            .map(|line| {
-                let Some((label, old)) = super::notes_tools::note_reference(line) else {
-                    return line.to_owned();
-                };
-                match ids.get(&old) {
-                    Some(Some(new)) => format!("[{label}](vestra-note:{new})"),
-                    _ => format!("{label} · #{old} ({})", t("unavailable")),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let mut rewritten = String::with_capacity(body.len());
+        let mut start = 0;
+        for reference in super::notes_tools::note_references(&body) {
+            let (label, old) = (reference.label, reference.id);
+            rewritten.push_str(&body[start..reference.range.start]);
+            let replacement = match ids.get(&old) {
+                Some(Some(new)) => format!("[{label}](vestra-note:{new})"),
+                _ => format!("{label} · #{old} ({})", t("unavailable")),
+            };
+            rewritten.push_str(&replacement);
+            start = reference.range.end;
+        }
+        rewritten.push_str(&body[start..]);
         tx.execute(
             "UPDATE notes SET body=?1 WHERE id=?2",
             rusqlite::params![rewritten, id],

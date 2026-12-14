@@ -705,7 +705,14 @@ fn heading(found: Kind) -> Option<TextStyle> {
     }
 }
 
-fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
+fn block(
+    s: &App,
+    index: usize,
+    line: &str,
+    number: usize,
+    reference: Option<&tools::NoteReference<'_>>,
+    k: &Kit,
+) -> El {
     let c = &k.c;
     let soft = c.text_base.alpha(0.86);
     let sql = query(line);
@@ -968,7 +975,8 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .child(el().w_full().h(1.0).fill(c.border_muted)),
         Kind::Table => super::notes_table::view(s, index, line, k),
         Kind::Text => {
-            if let Some((label, id)) = tools::note_reference(line) {
+            if let Some(reference) = reference {
+                let (label, id) = (reference.label, reference.id);
                 ui::muted(
                     if s.store.note(id).is_some() {
                         label
@@ -1068,7 +1076,7 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                     edit_block(s, index);
                 })
                 .child(body)
-                .children(tools::link_chips(s, line, k)),
+                .children(tools::link_chips(s, line, reference.map(|r| r.id), k)),
         )
 }
 
@@ -1248,13 +1256,20 @@ fn document(
     let mut body = col().w_full();
     let mut number = 0;
     let all = lines(s);
+    let references = tools::note_references(&s.note_body.text);
+    let mut offset = 0;
     for (index, line) in all.iter().enumerate() {
         number = if kind(line).0 == Kind::Number {
             number + 1
         } else {
             0
         };
-        body = body.child(block(s, index, line, number, k));
+        let reference = references
+            .binary_search_by_key(&offset, |r| r.range.start)
+            .ok()
+            .map(|i| &references[i]);
+        body = body.child(block(s, index, line, number, reference, k));
+        offset += line.len() + 1;
     }
     let end = all.len();
     body = body.child(
@@ -1401,7 +1416,8 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
         .filter(|other| {
             other.id != note.id
                 && ((!note.title.is_empty() && other.body.contains(&link))
-                    || other.body.contains(&reference))
+                    || (other.body.contains(&reference)
+                        && tools::note_references(&other.body).iter().any(|r| r.id == note.id)))
         })
         .collect();
     side = side.child(

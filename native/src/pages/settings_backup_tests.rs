@@ -23,13 +23,15 @@ fn markdown_links_follow_the_imported_source_even_if_its_old_id_is_taken() {
         body: body.into(),
     };
     insert_pages(&mut db, vec![page(1, "Other", "Keep")]).unwrap();
+    let example =
+        "```md title=example\n[Source](vestra-note:1)\n```\n~~~\n[Demo](vestra-note:3)\n~~~";
     insert_pages(
         &mut db,
         vec![
             page(
                 2,
                 "Decision",
-                "[Source](vestra-note:1)\n[Other](vestra-note:3)",
+                &format!("{example}\n[Source](vestra-note:1)\n[Other](vestra-note:3)"),
             ),
             page(1, "Meeting", "Notes"),
         ],
@@ -38,7 +40,10 @@ fn markdown_links_follow_the_imported_source_even_if_its_old_id_is_taken() {
     assert_eq!(vestra_core::get_note(&db, 1).unwrap().body, "Keep");
     assert_eq!(
         vestra_core::get_note(&db, 2).unwrap().body,
-        format!("[Source](vestra-note:3)\nOther · #3 ({})", t("unavailable"))
+        format!(
+            "{example}\n[Source](vestra-note:3)\nOther · #3 ({})",
+            t("unavailable")
+        )
     );
 }
 

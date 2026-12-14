@@ -490,14 +490,41 @@ pub(super) fn note_reference(line: &str) -> Option<(&str, i64)> {
     Some((label, id))
 }
 
+pub(super) struct NoteReference<'a> {
+    pub range: std::ops::Range<usize>,
+    pub label: &'a str,
+    pub id: i64,
+}
+
+pub(super) fn note_references(body: &str) -> Vec<NoteReference<'_>> {
+    use pulldown_cmark::{Event, Parser, Tag};
+
+    if !body.contains("](vestra-note:") {
+        return Vec::new();
+    }
+    Parser::new(body)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            if !matches!(event, Event::Start(Tag::Link { .. }))
+                || (range.start > 0 && !body[..range.start].ends_with('\n'))
+                || (range.end < body.len() && !body[range.end..].starts_with(['\r', '\n']))
+            {
+                return None;
+            }
+            let (label, id) = note_reference(&body[range.clone()])?;
+            Some(NoteReference { range, label, id })
+        })
+        .collect()
+}
+
 /// The pages a block links to, as chips that open them.
-pub fn link_chips(s: &App, line: &str, k: &Kit) -> Option<El> {
+pub fn link_chips(s: &App, line: &str, target: Option<i64>, k: &Kit) -> Option<El> {
     let mut chips = row().pt(2.0).gap(6.0).flex_wrap();
     let mut any = false;
     let named = links(line)
         .into_iter()
         .filter_map(|title| s.store.notes.iter().find(|note| note.title == title));
-    let reference = note_reference(line).and_then(|(_, id)| s.store.note(id));
+    let reference = target.and_then(|id| s.store.note(id));
     for note in named.chain(reference) {
         let title = &note.title;
         any = true;
