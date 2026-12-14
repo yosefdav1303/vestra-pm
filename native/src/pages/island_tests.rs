@@ -87,16 +87,48 @@ fn shell(behavior: Behavior) -> Shell {
 }
 
 #[test]
+fn step_aside_keeps_the_pill_visible_on_the_way_to_the_top() {
+    let mut notch = shell(Behavior::Dodge);
+    notch.step(Event::Entered(Some(32.0)), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    assert_eq!(notch.wake(true), Some(APPROACH_CHECK));
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+    notch.step(look(true, false), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+    notch.step(Event::Entered(Some(8.0)), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.step(look(true, true), true);
+    assert_eq!(notch.mode, Mode::Open);
+    assert!(notch.approach.is_none());
+}
+
+#[test]
+fn step_aside_cancels_a_pending_dodge_when_the_pointer_leaves() {
+    for exit in [Event::Left, look(false, false)] {
+        let mut notch = shell(Behavior::Dodge);
+        notch.step(look(true, false), true);
+        notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+        notch.step(exit, true);
+        notch.step(Event::Tick, true);
+        assert_eq!(notch.mode, Mode::Pill);
+        assert!(notch.approach.is_none());
+    }
+}
+
+#[test]
 fn step_aside_dodges_from_below_and_opens_from_the_top_edge() {
     let mut notch = shell(Behavior::Dodge);
     notch.step(Event::Entered(Some(20.0)), true);
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+    notch.step(look(true, false), true);
     assert_eq!(notch.mode, Mode::Dodged);
     notch.step(
         Event::Pointer {
             near_pill: true,
             on_panel: true,
             at_edge: false,
-            on_pill: false,
+            pill_depth: None,
         },
         true,
     );
@@ -113,7 +145,7 @@ fn step_aside_dodges_from_below_and_opens_from_the_top_edge() {
             near_pill: false,
             on_panel: false,
             at_edge: false,
-            on_pill: false,
+            pill_depth: None,
         },
         true,
     );
@@ -132,7 +164,7 @@ fn open_on_hover_opens_at_once_and_closes_when_the_pointer_is_off_the_panel() {
             near_pill: false,
             on_panel: true,
             at_edge: false,
-            on_pill: false,
+            pill_depth: None,
         },
         true,
     );
@@ -142,7 +174,7 @@ fn open_on_hover_opens_at_once_and_closes_when_the_pointer_is_off_the_panel() {
             near_pill: false,
             on_panel: false,
             at_edge: false,
-            on_pill: false,
+            pill_depth: None,
         },
         true,
     );
@@ -205,6 +237,8 @@ fn settings_set_the_window_size_and_the_pill() {
 fn step_aside_opens_when_the_screen_says_the_pointer_is_at_the_top_edge() {
     let mut notch = shell(Behavior::Dodge);
     notch.step(Event::Entered(Some(20.0)), true);
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
+    notch.step(Event::Blind, true);
     notch.step(Event::Left, true);
     assert_eq!(notch.mode, Mode::Dodged);
     notch.step(
@@ -212,7 +246,7 @@ fn step_aside_opens_when_the_screen_says_the_pointer_is_at_the_top_edge() {
             near_pill: true,
             on_panel: true,
             at_edge: true,
-            on_pill: true,
+            pill_depth: Some(0.0),
         },
         true,
     );
@@ -224,7 +258,7 @@ fn look(on_pill: bool, at_edge: bool) -> Event {
         near_pill: on_pill || at_edge,
         on_panel: on_pill || at_edge,
         at_edge,
-        on_pill,
+        pill_depth: on_pill.then_some(if at_edge { 0.0 } else { 20.0 }),
     }
 }
 
@@ -235,6 +269,9 @@ fn step_aside_follows_the_screen_when_no_enter_arrives() {
     notch.step(Event::Entered(Some(60.0)), true);
     notch.step(look(false, false), true);
     assert_eq!(notch.mode, Mode::Pill);
+    notch.step(look(true, false), true);
+    assert_eq!(notch.mode, Mode::Pill);
+    notch.approach.as_mut().unwrap().1 -= DODGE_PAUSE;
     notch.step(look(true, false), true);
     assert_eq!(notch.mode, Mode::Dodged);
     notch.step(Event::Entered(Some(20.0)), true);

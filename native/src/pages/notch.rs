@@ -2011,6 +2011,12 @@ pub fn notch(s: &App, k: &Kit) -> El {
                 .child(body.child(contents))
         }
     };
+    #[cfg(not(windows))]
+    let shape = if shell.mode == Mode::Pill && shell.prefs.behavior == island::Behavior::Dodge {
+        shape.on_pointer_move_local(island::moved)
+    } else {
+        shape
+    };
     let shape = super::notch_tray::drop_target(shape).on_hover_change(|s: &mut App, over, tx| {
         if over {
             island::entered(s, tx);

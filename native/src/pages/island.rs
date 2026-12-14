@@ -24,6 +24,8 @@ const TUCK_AFTER: Duration = Duration::from_millis(2500);
 const OPEN_AFTER: Duration = Duration::from_millis(350);
 const RESUME_TAB_FOR: Duration = Duration::from_secs(30);
 const DODGE_CHECK: Duration = Duration::from_millis(150);
+const DODGE_PAUSE: Duration = Duration::from_millis(120);
+const APPROACH_CHECK: Duration = Duration::from_millis(16);
 const OPEN_CHECK: Duration = Duration::from_millis(400);
 /// How long a dodged pill waits when the pointer cannot be read.
 const DODGE_BLIND: Duration = Duration::from_millis(1500);
@@ -244,8 +246,8 @@ pub enum Event {
         on_panel: bool,
         /// At the very top of the screen, over the pill's place.
         at_edge: bool,
-        /// Over the pill itself.
-        on_pill: bool,
+        /// Distance below the top of this display while over the pill.
+        pill_depth: Option<f32>,
     },
     Blind,
     Tick,
@@ -261,6 +263,8 @@ pub struct Shell {
     transition: Option<Expansion>,
     summoned: bool,
     hovered: bool,
+    /// Closest approach to the top edge and when the pointer reached it.
+    approach: Option<(f32, Instant)>,
     pointer_left_at: Option<Instant>,
     since: Instant,
     checked: Instant,
@@ -289,6 +293,7 @@ impl Default for Shell {
             transition: None,
             summoned: false,
             hovered: false,
+            approach: None,
             pointer_left_at: None,
             since: Instant::now(),
             checked: Instant::now(),
@@ -383,9 +388,19 @@ impl Shell {
 
     fn turn(&mut self, mode: Mode) {
         if self.mode != mode {
+            self.approach = None;
             self.summoned = false;
             self.mode = mode;
             self.since = Instant::now();
+        }
+    }
+
+    fn approach_edge(&mut self, depth: f32) {
+        if depth <= TOP_EDGE {
+            self.hovered = true;
+            self.turn(Mode::Open);
+        } else if self.approach.is_none_or(|(last, _)| depth < last) {
+            self.approach = Some((depth, Instant::now()));
         }
     }
 
@@ -397,7 +412,9 @@ impl Shell {
             Event::Entered(depth) => {
                 self.summoned = false;
                 self.hovered = true;
-                self.since = Instant::now();
+                if behavior != Behavior::Dodge {
+                    self.since = Instant::now();
+                }
                 match (behavior, self.mode) {
                     (_, Mode::Open) => {}
                     // Where the screen tells the pointer's place, only the top edge opens.
@@ -406,10 +423,7 @@ impl Shell {
                             self.turn(Mode::Open);
                         }
                     }
-                    (Behavior::Dodge, _) => {
-                        let at_edge = depth.is_some_and(|depth| depth <= TOP_EDGE);
-                        self.turn(if at_edge { Mode::Open } else { Mode::Dodged });
-                    }
+                    (Behavior::Dodge, _) => self.approach_edge(depth.unwrap_or(f32::INFINITY)),
                     (_, Mode::Tucked) => self.turn(Mode::Pill),
                     _ => self.turn(Mode::Open),
                 }
@@ -421,6 +435,7 @@ impl Shell {
             }
             Event::Left if self.summoned => {}
             Event::Left => {
+                self.approach = None;
                 self.hovered = false;
                 if self.mode == Mode::Open {
                     self.turn(Mode::Pill);
@@ -432,7 +447,7 @@ impl Shell {
                 near_pill,
                 on_panel,
                 at_edge,
-                on_pill,
+                pill_depth,
             } => match (self.mode, behavior) {
                 (Mode::Dodged, _) if at_edge => {
                     self.hovered = true;
@@ -450,15 +465,20 @@ impl Shell {
                     self.hovered = true;
                     self.turn(Mode::Open);
                 }
-                (Mode::Pill, Behavior::Dodge) if on_pill => self.turn(Mode::Dodged),
-                (Mode::Pill, Behavior::Always) if on_pill => {
+                (Mode::Pill, Behavior::Dodge) => match pill_depth {
+                    Some(depth) => self.approach_edge(depth),
+                    None => self.approach = None,
+                },
+                (Mode::Pill, Behavior::Always) if pill_depth.is_some() => {
                     self.hovered = true;
                     self.turn(Mode::Open);
                 }
-                (Mode::Pill | Mode::Tucked, Behavior::Hide) if on_pill != self.hovered => {
-                    self.hovered = on_pill;
+                (Mode::Pill | Mode::Tucked, Behavior::Hide)
+                    if pill_depth.is_some() != self.hovered =>
+                {
+                    self.hovered = pill_depth.is_some();
                     self.since = Instant::now();
-                    if on_pill {
+                    if self.hovered {
                         self.turn(Mode::Pill);
                     }
                 }
@@ -470,6 +490,15 @@ impl Shell {
                 }
             }
             Event::Tick => {}
+        }
+        if behavior != Behavior::Dodge || self.minimized || self.mode != Mode::Pill {
+            self.approach = None;
+        } else if !matches!(event, Event::Entered(_))
+            && self
+                .approach
+                .is_some_and(|(_, at)| at.elapsed() >= DODGE_PAUSE)
+        {
+            self.turn(Mode::Dodged);
         }
         if was_open && !self.open() {
             self.pointer_left_at =
@@ -519,6 +548,7 @@ impl Shell {
     /// When the window next needs a look without any input.
     fn wake(&self, idle: bool) -> Option<Duration> {
         match self.mode {
+            Mode::Pill if self.approach.is_some() => Some(APPROACH_CHECK),
             Mode::Dodged => Some(DODGE_CHECK),
             Mode::Open => Some(OPEN_CHECK),
             // Windows tells where the pointer is, so the pill looks for it itself.
@@ -684,6 +714,11 @@ pub fn entered(s: &mut App, tx: &mut Tx) {
     queue(s, Event::Entered(depth), tx);
 }
 
+#[cfg(not(windows))]
+pub fn moved(s: &mut App, point: rune::PointerEvent, tx: &mut Tx) {
+    queue(s, Event::Entered(Some(point.window_y)), tx);
+}
+
 /// On Windows a mode changed inside a hover handler is not drawn until the pointer moves
 /// again, while one changed in `poll` is: hand the hover to the next poll.
 fn queue(s: &mut App, event: Event, tx: &mut Tx) {
@@ -694,6 +729,11 @@ fn queue(s: &mut App, event: Event, tx: &mut Tx) {
 
 pub fn left(s: &mut App, tx: &mut Tx) {
     if s.island.tray.hovering {
+        return;
+    }
+    // Click-through can report a leave under a stationary cursor. The next screen sample
+    // cancels the pending dodge if the pointer has actually moved away.
+    if cfg!(windows) && s.island.shell.approach.is_some() && pointer(s).is_some() {
         return;
     }
     // Resizing the window under a still pointer reports a leave: the screen says where it is.
@@ -760,10 +800,16 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
 
 fn clip(s: &App) {
     let shell = &s.island.shell;
+    // Let clicks reach the app underneath even while Step aside keeps the pill visible.
+    let hit_area = if shell.approach.is_some() {
+        (shell.shape.0, TOP_EDGE)
+    } else {
+        shell.shape
+    };
     crate::corners::clip_notch(
         &s.island.key,
         shell.size,
-        shell.shape,
+        hit_area,
         shell.prefs.style == Style::Glass,
     );
 }
@@ -846,7 +892,6 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     } else {
         clip(s);
     }
-    crate::corners::pass_clicks(&s.island.key);
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
     let shell = &s.island.shell;
@@ -897,6 +942,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     let due = match shell.mode {
         Mode::Dodged => shell.checked.elapsed() >= DODGE_CHECK,
         Mode::Open => shell.checked.elapsed() >= OPEN_CHECK,
+        Mode::Pill if shell.approach.is_some() => cfg!(windows),
         Mode::Pill | Mode::Tucked => cfg!(windows) && shell.checked.elapsed() >= DODGE_CHECK,
     };
     let event = if !due || s.island.tray.hovering {
@@ -916,9 +962,10 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
                         && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
                     on_panel: below && x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
                     at_edge: below && x.abs() <= pill && y <= TOP_EDGE,
-                    on_pill: below
+                    pill_depth: (below
                         && x.abs() <= pill - MARGIN
-                        && y <= shell.window(pill_of(s)).1.max(TOP_EDGE),
+                        && y <= shell.window(pill_of(s)).1.max(TOP_EDGE))
+                    .then_some(y),
                 }
             }
             None => Event::Blind,
@@ -929,6 +976,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= s.island.shell.animate(tx);
     apply(s, event, tx, "tick");
+    crate::corners::pass_clicks(&s.island.key);
     let pill = pill_of(s);
     let weather_visible = matches!(s.island.desk.sky, crate::desk::Sky::Known(_))
         && !s.island.city_edit
@@ -941,7 +989,8 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     };
     if animated && !s.island.shell.minimized {
         let showing_weather = s.island.shell.open() || pill == Pill::Sky;
-        let classic = showing_weather && s.island.shell.prefs.weather_icons == WeatherIcons::Classic;
+        let classic =
+            showing_weather && s.island.shell.prefs.weather_icons == WeatherIcons::Classic;
         changed |= tick_art(s, tx, classic);
     }
     if let Some(wait) = s.island.shell.wake(pill.idle()) {
@@ -970,7 +1019,9 @@ fn tick_art(s: &mut App, tx: &mut Tx, classic_weather: bool) -> bool {
             FRAME_MS
         };
         frame = (elapsed / interval) as usize % FRAMES;
-        tx.wake_after(Duration::from_millis((interval - elapsed % interval) as u64));
+        tx.wake_after(Duration::from_millis(
+            (interval - elapsed % interval) as u64,
+        ));
     }
     std::mem::replace(&mut s.island.frame, frame) != frame
 }

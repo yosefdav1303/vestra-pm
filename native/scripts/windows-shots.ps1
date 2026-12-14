@@ -61,6 +61,13 @@ $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "
 Start-Sleep -Seconds 15
 if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
 Point 200 600; Shot "01-idle"
+# Move up without pausing on the pill, then repeat with a pause for the app underneath.
+foreach ($depth in 34, 28, 22, 16, 10, 5, 0) {
+  Point $middle $depth 40
+  Burst ("01-approach-{0:d2}" -f $depth)
+}
+Point $middle 0 600; Shot "01-open"
+Point 200 600 1200
 # From below, as a pointer on its way to a browser tab would come.
 Point $middle 120 300; Point $middle 60 300; Point $middle 20; Shot "02-from-below"
 # Frame by frame while it opens from the top edge: the shape must never show as a box.
