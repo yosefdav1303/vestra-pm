@@ -434,7 +434,11 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
             s,
             "notch.weather_icons",
             "color",
-            &[("color", t("Full color")), ("mono", t("Black and white"))],
+            &[
+                ("color", t("Full color")),
+                ("gray", t("Grayscale")),
+                ("mono", t("Black and white")),
+            ],
             k,
         )),
         k,

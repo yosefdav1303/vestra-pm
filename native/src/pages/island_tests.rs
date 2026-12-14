@@ -263,6 +263,20 @@ fn the_size_slider_saves_any_percentage_within_its_range() {
 }
 
 #[test]
+fn weather_icon_settings_distinguish_classic_lines_from_grayscale_art() {
+    assert_eq!(Prefs::default().weather_icons, WeatherIcons::Color);
+    for (value, expected) in [
+        ("color", WeatherIcons::Color),
+        ("gray", WeatherIcons::Grayscale),
+        ("mono", WeatherIcons::Classic),
+        ("unknown", WeatherIcons::Color),
+    ] {
+        let prefs = Prefs::read(|key| (key == "notch.weather_icons").then(|| value.to_owned()));
+        assert_eq!(prefs.weather_icons, expected);
+    }
+}
+
+#[test]
 fn idle_modes_are_exclusive_and_weather_falls_back_to_clock() {
     let sky = Told {
         sky: true,

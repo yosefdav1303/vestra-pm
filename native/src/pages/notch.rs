@@ -555,7 +555,8 @@ pub(super) fn idle_line(prefs: &island::Prefs, sky: &crate::desk::Sky, frame: us
                 weather.code,
                 weather.day,
                 frame,
-                prefs.mono_weather,
+                prefs.weather_icons,
+                notch_style::WeatherSlot::Compact,
             ));
             if prefs.idle_text {
                 line = line.child(
@@ -1784,7 +1785,8 @@ fn clock_and_weather(s: &App) -> El {
                         sky.code,
                         sky.day,
                         s.island.frame,
-                        s.island.shell.prefs.mono_weather,
+                        s.island.shell.prefs.weather_icons,
+                        notch_style::WeatherSlot::Compact,
                     ))
                     .child(
                         heading(&format!("{}°", sky.temperature.round() as i64))

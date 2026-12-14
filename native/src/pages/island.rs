@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use rune::Tx;
 
-use super::notch_style::{FRAME_MS, FRAMES, Idle, PETS, THEMES};
+use super::notch_style::{FLOAT_FRAME_MS, FRAME_MS, FRAMES, Idle, PETS, THEMES, WeatherIcons};
 use crate::App;
 
 pub const PILL: (f32, f32) = (102.0, 36.0);
@@ -69,7 +69,7 @@ pub struct Prefs {
     pub pet: usize,
     pub idle: Idle,
     pub idle_text: bool,
-    pub mono_weather: bool,
+    pub weather_icons: WeatherIcons,
     pub style: Style,
     pub behavior: Behavior,
     pub zoom: f32,
@@ -108,7 +108,11 @@ impl Prefs {
                 .and_then(|key| PETS.iter().position(|entry| entry.0 == key))
                 .unwrap_or(0),
             idle_text: on("notch.idle_text"),
-            mono_weather: setting("notch.weather_icons").as_deref() == Some("mono"),
+            weather_icons: match setting("notch.weather_icons").as_deref() {
+                Some("mono") => WeatherIcons::Classic,
+                Some("gray") => WeatherIcons::Grayscale,
+                _ => WeatherIcons::Color,
+            },
             idle: match setting("notch.idle").as_deref() {
                 Some("clock") => Idle::Clock,
                 Some("weather") => Idle::Weather,
@@ -936,7 +940,9 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         Mode::Tucked | Mode::Dodged => false,
     };
     if animated && !s.island.shell.minimized {
-        changed |= tick_art(s, tx);
+        let showing_weather = s.island.shell.open() || pill == Pill::Sky;
+        let classic = showing_weather && s.island.shell.prefs.weather_icons == WeatherIcons::Classic;
+        changed |= tick_art(s, tx, classic);
     }
     if let Some(wait) = s.island.shell.wake(pill.idle()) {
         tx.wake_after(wait);
@@ -945,21 +951,26 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
 }
 
 pub fn tick_preview(s: &mut App, tx: &mut Tx) -> bool {
-    match super::notch_prefs(s).idle {
+    let prefs = super::notch_prefs(s);
+    match prefs.idle {
         Idle::Clock => false,
         Idle::Weather if !matches!(crate::desk::read().sky, crate::desk::Sky::Known(_)) => false,
-        _ => tick_art(s, tx),
+        Idle::Weather => tick_art(s, tx, prefs.weather_icons == WeatherIcons::Classic),
+        Idle::Animal => tick_art(s, tx, false),
     }
 }
 
-fn tick_art(s: &mut App, tx: &mut Tx) -> bool {
+fn tick_art(s: &mut App, tx: &mut Tx, classic_weather: bool) -> bool {
     let mut frame = 0;
     if !s.island.reduced_motion.get() {
         let elapsed = s.island.shell.since.elapsed().as_millis();
-        frame = (elapsed / FRAME_MS) as usize % FRAMES;
-        tx.wake_after(Duration::from_millis(
-            (FRAME_MS - elapsed % FRAME_MS) as u64,
-        ));
+        let interval = if classic_weather {
+            FLOAT_FRAME_MS
+        } else {
+            FRAME_MS
+        };
+        frame = (elapsed / interval) as usize % FRAMES;
+        tx.wake_after(Duration::from_millis((interval - elapsed % interval) as u64));
     }
     std::mem::replace(&mut s.island.frame, frame) != frame
 }

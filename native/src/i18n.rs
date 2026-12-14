@@ -213,6 +213,7 @@ pub fn t(source: &str) -> &str {
         "Choose what appears when the Notch is idle." => "Pilih tampilan Notch saat idle.",
         "Weather icons" => "Ikon cuaca",
         "Full color" => "Berwarna",
+        "Grayscale" => "Abu-abu",
         "Black and white" => "Hitam putih",
         "Bullet list" => "Daftar poin",
         "Edit as text" => "Edit sebagai teks",
