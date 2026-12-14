@@ -86,11 +86,28 @@ fn weather_row(code: i64, day: bool) -> usize {
     }
 }
 
-pub fn weather(code: i64, day: bool, frame: usize) -> El {
+fn weather_frame(code: i64, day: bool, frame: usize, mono: bool) -> &'static Pixels {
     static ART: OnceLock<Vec<Pixels>> = OnceLock::new();
+    static MONO: [OnceLock<Pixels>; 10 * FRAMES] = [const { OnceLock::new() }; 10 * FRAMES];
     let art = ART.get_or_init(|| frames(include_bytes!("../../assets/notch-weather.png"), 10));
-    let row = weather_row(code, day);
-    el().size(24.0, 22.0).pixels(&art[row * FRAMES + frame])
+    let index = weather_row(code, day) * FRAMES + frame;
+    if !mono {
+        return &art[index];
+    }
+    MONO[index].get_or_init(|| {
+        let (width, height, mut data) = art[index].to_rgba().unwrap();
+        for pixel in data.chunks_exact_mut(4) {
+            let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(u16::from);
+            let gray = ((54 * r + 183 * g + 19 * b) >> 8) as u8;
+            pixel[..3].fill(gray);
+        }
+        Pixels::from_rgba(width, height, data)
+    })
+}
+
+pub fn weather(code: i64, day: bool, frame: usize, mono: bool) -> El {
+    el().size(24.0, 22.0)
+        .pixels(weather_frame(code, day, frame, mono))
 }
 
 #[cfg(test)]
@@ -111,6 +128,13 @@ fn weather_art_tracks_the_forecast_and_time_of_day() {
     ] {
         assert_eq!(weather_row(code, true), daytime);
         assert_eq!(weather_row(code, false), nighttime);
-        let _ = weather(code, false, FRAMES - 1);
+        let color = weather_frame(code, false, FRAMES - 1, false).rgba();
+        let mono = weather_frame(code, false, FRAMES - 1, true).rgba();
+        assert_eq!(color.len(), mono.len());
+        for (original, gray) in color.chunks_exact(4).zip(mono.chunks_exact(4)) {
+            assert_eq!(gray[0], gray[1]);
+            assert_eq!(gray[1], gray[2]);
+            assert_eq!(gray[3], original[3]);
+        }
     }
 }

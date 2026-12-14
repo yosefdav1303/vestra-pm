@@ -1,6 +1,5 @@
 //! Settings: a section list on the left, the picked section's rows on the right.
 
-use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, Slider, TextInput};
 
@@ -32,7 +31,7 @@ pub struct SettingsView {
     pub autostart: bool,
     /// The updates setting asked for a check when the app started, and it was made.
     pub auto_checked: bool,
-    pub last_check:Option<i64>,
+    pub last_check: Option<i64>,
     pub safety: super::settings_backup::Safety,
     pub ai: super::settings_ai::Form,
     pub pack: super::skills::Pack,
@@ -314,7 +313,9 @@ fn appearance(s: &App, k: &Kit) -> El {
                             .grow(1.0)
                             .w(0.0),
                     )
-                    .children((palette == id).then(|| icon(&ui::CHECK, 14.0).color(ui::active_ink(k))))
+                    .children(
+                        (palette == id).then(|| icon(&ui::CHECK, 14.0).color(ui::active_ink(k))),
+                    )
                     .key(format!("set-palette-{id}"))
                     .on_press(move |s: &mut App| save(s, PALETTE, id)),
             );
@@ -412,7 +413,7 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
     }
     grid = grid.child(line(
         t("When idle"),
-        t("Show the time with one animation or on its own."),
+        t("Choose what appears when the Notch is idle."),
         Some(choice(
             s,
             "notch.idle",
@@ -420,8 +421,20 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
             &[
                 ("animal", t("Animal")),
                 ("weather", t("Weather")),
-                ("clock", t("Clock only")),
+                ("clock", t("Clock")),
             ],
+            k,
+        )),
+        k,
+    ));
+    grid = grid.child(line(
+        t("Weather icons"),
+        "",
+        Some(choice(
+            s,
+            "notch.weather_icons",
+            "color",
+            &[("color", t("Full color")), ("mono", t("Black and white"))],
             k,
         )),
         k,
@@ -504,7 +517,7 @@ fn notch(s: &App, k: &Kit) -> El {
             )
             .child(spacer());
         if picked {
-            item = item.child(tint(t("opens first").to_owned(), ui::rgb(OK)));
+            item = item.child(tint(t("When idle").to_owned(), ui::rgb(OK)));
         }
         tabs = tabs.child(
             item.key(format!("set-notch-tab-{index}"))
@@ -627,9 +640,10 @@ fn notch(s: &App, k: &Kit) -> El {
             k,
         ))
         .child(el().pt(18.0).pb(8.0).child(ui::eyebrow(
-            t("Panel tabs: pick the one that opens first"),
+            t("Default tab when idle"),
             k,
         )))
+        .child(muted(t("A running timer opens Focus. Otherwise, playback opens Media.").to_owned(), k))
         .child(tabs)
 }
 
@@ -761,36 +775,69 @@ fn about(k: &Kit) -> El {
 /// The Notch pill over its stage, as the settings preview draws it.
 fn preview(s: &App, k: &Kit) -> El {
     let prefs = super::notch_prefs(s);
-    let mut pill = row().h(36.0).px(14.0).gap(8.0).center().child(
-        text(Local::now().format("%H:%M").to_string())
-            .font(face(14.0, 650.0))
-            .color(Color::WHITE),
+    let sky = crate::desk::read().sky;
+    let state = super::island::Pill::pick(
+        &prefs,
+        super::island::Told {
+            sky: matches!(sky, crate::desk::Sky::Known(_)),
+            ..Default::default()
+        },
     );
-    match prefs.idle {
-        Idle::Animal => pill = pill.child(notch_style::pet(prefs.pet, s.island.frame)),
-        Idle::Weather => {
-            if let crate::desk::Sky::Known(sky) = crate::desk::read().sky {
-                pill = pill
-                    .child(notch_style::weather(sky.code, sky.day, s.island.frame))
-                    .child(
-                        text(format!("{}°", sky.temperature.round() as i64))
-                            .font(face(12.0, 600.0))
-                            .color(Color::WHITE),
-                    );
-            }
-        }
-        Idle::Clock => {}
-    }
-    let pill = super::notch::surface(pill, &prefs, 16.0);
+    let zoom = s.set.zoom.unwrap_or(prefs.zoom);
+    let pill = row()
+        .size(state.width(&prefs), super::island::PILL.1)
+        .center()
+        .child(super::notch::idle_line(&prefs, &sky, s.island.frame));
+    let pill = super::notch::surface(pill, &prefs, 18.0, false)
+        .origin(0.5, 0.0)
+        .scale(zoom);
+    let (glyph, label) = if prefs.idle_text {
+        (&ui::EYE, t("Hide idle text"))
+    } else {
+        (&ui::EYE_OFF, t("Show idle text"))
+    };
+    let visibility = row()
+        .h(28.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(7.0)
+        .fill(k.c.layer_02)
+        .hover_fill(k.c.hover)
+        .child(icon(glyph, 15.0).color(k.c.text_base))
+        .child(text(label).font(face(12.0, 600.0)).color(k.c.text_base))
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .key("notch-idle-text")
+        .on_press(move |s: &mut App| {
+            save(
+                s,
+                "notch.idle_text",
+                if prefs.idle_text { "false" } else { "true" },
+            );
+        });
     col()
         .w_full()
-        .gap(10.0)
-        .child(ui::eyebrow(t("Preview"), k))
+        .px(32.0)
+        .pt(12.0)
+        .pb(14.0)
+        .gap(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(ui::eyebrow(t("Preview"), k))
+                .child(spacer())
+                .child(visibility),
+        )
         .child(
             col()
                 .w_full()
-                .h(90.0)
-                .pt(prefs.gap())
+                .h(80.0)
+                .pt(prefs.gap() * zoom)
                 .radius(12.0)
                 .clip_rounded(12.0)
                 .items_center()
@@ -914,17 +961,24 @@ pub fn settings(s: &App, k: &Kit) -> El {
         6 => super::settings_system::updates(s, k),
         _ => about(k),
     };
-    let main = col()
+    let scroll = col()
         .grow(1.0)
-        .w(0.0)
-        .h_full()
+        .w_full()
+        .h(0.0)
         .min_h(0.0)
         .px(32.0)
         .py(24.0)
         .gap(28.0)
         .scroll(rune::ScrollSpec::default())
         .child(section)
+        .child(workspace_info(s, k))
+        .key(format!("settings-scroll-{}", s.set.section));
+    let main = col()
+        .grow(1.0)
+        .w(0.0)
+        .h_full()
+        .min_h(0.0)
         .children((s.set.section == 1).then(|| preview(s, k)))
-        .child(workspace_info(s, k));
+        .child(scroll);
     row().w_full().h_full().child(nav).child(main)
 }

@@ -251,6 +251,7 @@ fn capture(s: &mut App, tx: &mut Tx) {
     let kind = s.island.kind.min(2);
     save_capture(s);
     if s.new_task.text.is_empty() {
+        s.nv.source = None;
         s.island.capture_day = None;
         let first = title.lines().next().unwrap_or_default().to_owned();
         s.island.captured.insert(0, (kind, first));
@@ -262,13 +263,11 @@ fn capture(s: &mut App, tx: &mut Tx) {
 }
 
 fn save_capture(s: &mut App) {
-    let title = s.new_task.text.trim().to_owned();
     if s.island.kind == 2 {
         return add_reminder(s);
     }
     if s.island.kind == 1 {
-        let (first, rest) = title.split_once('\n').unwrap_or((&title, ""));
-        let (first, rest) = (first.to_owned(), rest.to_owned());
+        let (first, rest) = super::notes_source::split_capture(&s.new_task.text);
         if s.store
             .write(|connection| {
                 vestra_core::create_note(
@@ -289,6 +288,7 @@ fn save_capture(s: &mut App) {
     }
     // Capture reads the sentence like the quick sheet does, and lands in Today
     // unless the text says another day: that is where everyone looks first.
+    let title = s.new_task.text.trim().to_owned();
     let quick = super::quickadd::parse(&title, chrono::Local::now());
     if quick.title.is_empty() {
         return;
@@ -459,8 +459,8 @@ pub fn remove_reminder(s: &mut App, id: i64) {
 }
 
 /// The dark surface the pill and the panel share, by the style picked in Settings.
-pub(super) fn surface(shape: El, prefs: &island::Prefs, round: f32) -> El {
-    let shape = notch_style::tint(shape, prefs.theme, prefs.style == Style::Glass);
+pub(super) fn surface(shape: El, prefs: &island::Prefs, round: f32, keyed: bool) -> El {
+    let shape = notch_style::tint(shape, prefs.theme, prefs.style == Style::Glass && !keyed);
     match prefs.style {
         Style::Bar => shape.corners([0.0, 0.0, round, round]),
         Style::Island => shape.radius(round).border(1.0, ink(0.09)),
@@ -539,6 +539,38 @@ fn level_line(level: crate::desk::levels::Level, motion: bool) -> El {
         )
 }
 
+pub(super) fn idle_line(prefs: &island::Prefs, sky: &crate::desk::Sky, frame: usize) -> El {
+    let mut line = row().gap(8.0).center();
+    if prefs.idle_text {
+        line = line.child(
+            text(Local::now().format("%H:%M").to_string())
+                .font(face(14.0, 650.0))
+                .color(Color::WHITE),
+        );
+    }
+    match (prefs.idle, sky) {
+        (notch_style::Idle::Animal, _) => line.child(notch_style::pet(prefs.pet, frame)),
+        (notch_style::Idle::Weather, crate::desk::Sky::Known(weather)) => {
+            line = line.child(notch_style::weather(
+                weather.code,
+                weather.day,
+                frame,
+                prefs.mono_weather,
+            ));
+            if prefs.idle_text {
+                line = line.child(
+                    text(format!("{}°", weather.temperature.round() as i64))
+                        .font(face(11.5, 650.0))
+                        .color(Color::WHITE),
+                );
+            }
+            line
+        }
+        _ if !prefs.idle_text => line.child(icon(&ui::CLOCK, 18.0).color(Color::WHITE)),
+        _ => line,
+    }
+}
+
 fn pill(s: &App) -> El {
     let strong = |words: String| text(words).font(face(11.5, 650.0)).color(ui::rgb(INK));
     let small = |words: String| text(words).font(face(10.5, 500.0)).color(ink(0.5));
@@ -612,20 +644,7 @@ fn pill(s: &App) -> El {
             } else {
                 s.island.frame
             };
-            line = line.child(
-                text(Local::now().format("%H:%M").to_string())
-                    .font(face(14.0, 650.0))
-                    .color(ui::rgb(INK)),
-            );
-            if state == Pill::Idle {
-                line = line.child(notch_style::pet(s.island.shell.prefs.pet, frame));
-            } else if state == Pill::Sky
-                && let crate::desk::Sky::Known(weather) = &s.island.desk.sky
-            {
-                line = line
-                    .child(notch_style::weather(weather.code, weather.day, frame))
-                    .child(strong(format!("{}°", weather.temperature.round() as i64)));
-            }
+            line = idle_line(&s.island.shell.prefs, &s.island.desk.sky, frame);
         }
     }
     row()
@@ -963,6 +982,15 @@ fn calendar_tab(s: &App) -> El {
     for offset in 0..7 {
         let day = first + Duration::days(offset);
         let on = selected == Some(day);
+        let today = day == first;
+        let weekday = days[day.weekday().num_days_from_monday() as usize];
+        let background = if on {
+            ink(0.95)
+        } else if today {
+            ui::rgb(AMBER)
+        } else {
+            ink(0.0)
+        };
         let mut has_events = false;
         for (at, task, reminder) in events.iter().filter(|event| day_of(event.0) == Some(day)) {
             has_events = true;
@@ -996,16 +1024,20 @@ fn calendar_tab(s: &App) -> El {
                 .center()
                 .radius(8.0)
                 .hover_fill(ink(0.06))
-                .child(hint(days[day.weekday().num_days_from_monday() as usize]))
+                .child(if today {
+                    text(weekday).font(face(12.0, 750.0)).color(ui::rgb(AMBER))
+                } else {
+                    hint(weekday)
+                })
                 .child(
                     el().size(28.0, 28.0)
                         .center()
                         .radius(14.0)
-                        .fill(ink(if on { 0.95 } else { 0.0 }))
+                        .fill(background)
                         .child(
                             text(day.day().to_string())
                                 .font(face(13.0, 600.0))
-                                .color(if on { Color::BLACK } else { ink(0.9) }),
+                                .color(if on || today { Color::BLACK } else { ink(0.9) }),
                         ),
                 )
                 .child(
@@ -1014,7 +1046,11 @@ fn calendar_tab(s: &App) -> El {
                         .fill(ui::rgb(AMBER).alpha(if has_events { 1.0 } else { 0.0 })),
                 )
                 .role("button")
-                .label(calendar::long_label(day))
+                .label(if today {
+                    format!("{} · {}", t("Today"), calendar::long_label(day))
+                } else {
+                    calendar::long_label(day)
+                })
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| {
@@ -1036,7 +1072,6 @@ fn calendar_tab(s: &App) -> El {
     } else {
         "Today"
     });
-    let day = selected.unwrap_or(first);
     row()
         .w_full()
         .h_full()
@@ -1048,8 +1083,8 @@ fn calendar_tab(s: &App) -> El {
                 .gap(4.0)
                 .child(heading(&format!(
                     "{} {}",
-                    calendar::month_name(day),
-                    day.year()
+                    calendar::long_label(first),
+                    first.year()
                 )))
                 .child(week),
         )
@@ -1187,10 +1222,24 @@ fn capture_tab(s: &App, k: &Kit) -> El {
     let input = if s.island.kind == 1 {
         rune_kit::TextArea::new(&s.new_task)
             .placeholder(t("Write the note. The first line becomes its title."))
+            .line_home_end(true)
+            .return_inserts_newline(true)
+            .reveal_caret_on_focus(true)
+            .on_key_preview(|s: &mut App, key, tx| {
+                if key.is_command('f') || key.is_command('h') {
+                    super::notes_source::open_search(s, tx);
+                    return true;
+                }
+                if key.is_command('d') {
+                    super::notes_source::duplicate(&mut s.new_task);
+                    return true;
+                }
+                false
+            })
             .plain()
             .width(None)
             .rows(1)
-            .max_height(42.0)
+            .max_height(46.0)
             .on_edit(|s: &mut App| &mut s.new_task)
             .build(k)
     } else {
@@ -1247,9 +1296,7 @@ fn capture_tab(s: &App, k: &Kit) -> El {
             }
         }
         1 => {
-            options = options
-                .child(icon(&ui::NOTES, 15.0).color(ink(0.65)))
-                .child(hint("Notes"))
+            options = super::notes_source::capture_tools();
         }
         _ => {
             let quick = super::quickadd::parse(s.new_task.text.trim(), Local::now());
@@ -1284,21 +1331,41 @@ fn capture_tab(s: &App, k: &Kit) -> El {
     }
     let ready = !s.new_task.text.trim().is_empty()
         && !(s.island.kind == 2 && invalid_time(&s.remind_time.text));
-    let top = row()
-        .w_full()
-        .center_y()
-        .gap(8.0)
-        .child(kinds)
-        .child(
-            el().grow(1.0).min_w(0.0).child(
-                col()
-                    .w_full()
-                    .h(30.0)
-                    .scroll(rune::ScrollSpec::default())
-                    .children(just_captured(s)),
-            ),
-        )
-        .child(options);
+    let top = if let Some(search) = s.nv.source.as_ref().filter(|_| s.island.kind == 1) {
+        row()
+            .w_full()
+            .center_y()
+            .gap(8.)
+            .child(
+                el().grow(1.)
+                    .min_w(0.)
+                    .child(super::notes_source::search_bar(&s.new_task, search, k)),
+            )
+            .child(
+                tool(&ui::CLOSE, t("Close").to_owned())
+                    .key("capture-close-find")
+                    .on_press_tx(|s: &mut App, tx| {
+                        s.nv.source = None;
+                        tx.focus("notch-capture", false);
+                    }),
+            )
+    } else {
+        row()
+            .w_full()
+            .center_y()
+            .gap(8.0)
+            .child(kinds)
+            .child(
+                el().grow(1.0).min_w(0.0).child(
+                    col()
+                        .w_full()
+                        .h(30.0)
+                        .scroll(rune::ScrollSpec::default())
+                        .children(just_captured(s)),
+                ),
+            )
+            .child(options)
+    };
     let save = action(t("Save"))
         .opacity(if ready { 1.0 } else { 0.45 })
         .key("notch-save");
@@ -1713,7 +1780,12 @@ fn clock_and_weather(s: &App) -> El {
                 row()
                     .center_y()
                     .gap(5.0)
-                    .child(notch_style::weather(sky.code, sky.day, s.island.frame))
+                    .child(notch_style::weather(
+                        sky.code,
+                        sky.day,
+                        s.island.frame,
+                        s.island.shell.prefs.mono_weather,
+                    ))
                     .child(
                         heading(&format!("{}°", sky.temperature.round() as i64))
                             .font(face(17.0, 650.0)),
@@ -1927,6 +1999,7 @@ pub fn notch(s: &App, k: &Kit) -> El {
                 row().size(w, h).center().clip_corners(corners),
                 &shell.prefs,
                 round,
+                s.island.anchor.is_some() && crate::corners::keyed_notch(),
             );
             row()
                 .w(w)

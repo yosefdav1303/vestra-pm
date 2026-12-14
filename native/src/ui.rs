@@ -203,6 +203,31 @@ macro_rules! icon {
 }
 
 icon!(
+    CODE,
+    "vestra-code",
+    r#"<path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    QUOTE,
+    "vestra-quote",
+    r#"<path d="M3 6h7v7q0 5-6 6l3-6H3zM14 6h7v7q0 5-6 6l3-6h-4z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>"#
+);
+icon!(
+    EYE,
+    "vestra-eye",
+    r#"<g fill="none" stroke="currentColor" stroke-width="1.75"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></g>"#
+);
+icon!(
+    EYE_OFF,
+    "vestra-eye-off",
+    r#"<path d="M3 3L21 21M9 4.8Q16 2.8 22 12L19 16M15 19Q8 21 2 12L5 8M10 10a3 3 0 0 0 4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    CLOCK,
+    "vestra-clock",
+    r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6V12L16 14"/></g>"#
+);
+icon!(
     HOME,
     "vestra-house",
     r#"<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#

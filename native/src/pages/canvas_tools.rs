@@ -2,6 +2,8 @@
 //! and export.
 
 use std::collections::HashMap;
+use std::io::{self, Write};
+use std::path::PathBuf;
 
 use rune::{Drag, El, Phase, Tx, col, el, row, text};
 use rune_kit::Kit;
@@ -857,38 +859,62 @@ fn png(drawing: &str) -> Result<Vec<u8>, String> {
     pixels.encode_png().map_err(|error| error.to_string())
 }
 
-pub fn export(s: &mut App, format: &'static str) {
-    let Some(root) = s.store.root.clone() else {
-        return;
-    };
+pub fn export(s: &mut App, format: &'static str, tx: &mut Tx) {
+    s.board.tools.said = None;
     let drawing = svg(&s.store.canvas_items, |id| {
         let task = s.store.task(id.parse().ok()?)?;
         Some(task.title.clone())
     });
-    let bytes = if format == "png" {
-        png(&drawing)
-    } else {
-        Ok(drawing.into_bytes())
-    };
-    let folder = root.join("Exports");
-    let path = folder.join(format!(
+    let mut options = rune::FileDialogOptions::new()
+        .add_to_recent(false)
+        .filter(format.to_uppercase(), &[format]);
+    options.file_name = Some(format!(
         "vestra-canvas-{}.{format}",
         chrono::Local::now().format("%Y%m%d-%H%M%S")
     ));
-    let written = bytes.and_then(|bytes| {
-        std::fs::create_dir_all(&folder)
-            .and_then(|()| std::fs::write(&path, bytes))
-            .map_err(|error| error.to_string())
-    });
-    match written {
-        Ok(()) => {
-            s.board.tools.said = Some(format!(
-                "{} {}",
-                t("Canvas exported:"),
-                path.file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-            ));
+    tx.save_file(options, move |s: &mut App, picked, _| {
+        let path = match picked {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(_) => {
+                s.store.error = Some(t("The canvas export failed.").into());
+                return;
+            }
+        };
+        match save_export(path, format, drawing) {
+            Ok(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                s.board.tools.said = Some(format!("{} {name}", t("Canvas exported:")));
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                s.store.error =
+                    Some(t("That name is already in use. Save with a different name.").into());
+            }
+            Err(_) => {
+                s.store.error = Some(
+                    t("Could not save here. Choose a writable folder with enough space.").into(),
+                );
+            }
         }
-        Err(error) => s.store.error = Some(t(&error).to_owned()),
+    });
+}
+
+pub(super) fn save_export(mut path: PathBuf, format: &str, drawing: String) -> io::Result<PathBuf> {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(format))
+    {
+        path.as_mut_os_string().push(format!(".{format}"));
     }
+    let bytes = if format == "png" {
+        png(&drawing).map_err(io::Error::other)?
+    } else {
+        drawing.into_bytes()
+    };
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
+    tmp.write_all(&bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(&path).map_err(|error| error.error)?;
+    Ok(path)
 }

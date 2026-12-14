@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn opening_prefers_running_timer_then_playback_then_the_saved_tab() {
+    let prefs = Prefs {
+        first_tab: 4,
+        ..Prefs::default()
+    };
+    let mut track = crate::desk::Media {
+        playing: true,
+        ..Default::default()
+    };
+    assert_eq!(prefs.opening_tab(true, Some(&track)), 2);
+    assert_eq!(prefs.opening_tab(true, None), 2);
+    assert_eq!(prefs.opening_tab(false, Some(&track)), 3);
+    track.playing = false;
+    assert_eq!(prefs.opening_tab(false, Some(&track)), 4);
+    assert_eq!(prefs.opening_tab(false, None), 4);
+}
+
+#[test]
 fn summoning_ask_keeps_the_panel_open_until_the_pointer_visits() {
     for behavior in [Behavior::Dodge, Behavior::Hide, Behavior::Always] {
         let mut notch = shell(behavior);
@@ -230,7 +248,25 @@ fn idle_modes_are_exclusive_and_weather_falls_back_to_clock() {
         ),
         Pill::Focus
     );
-    assert!(Pill::Clock.width() < Pill::Idle.width() && Pill::Idle.width() < Pill::Sky.width());
+    assert!(Pill::Clock.width(&prefs) < Pill::Idle.width(&prefs));
+    assert!(Pill::Idle.width(&prefs) < Pill::Sky.width(&prefs));
+}
+
+#[test]
+fn icons_only_shrinks_idle_states_and_keeps_active_feedback_readable() {
+    let prefs = Prefs::read(|key| (key == "notch.idle_text").then(|| "false".into()));
+    for pill in [Pill::Idle, Pill::Sky, Pill::Clock] {
+        assert_eq!(pill.width(&prefs), 56.0);
+    }
+    for pill in [
+        Pill::Level,
+        Pill::Focus,
+        Pill::Lyric,
+        Pill::Agenda,
+        Pill::Overdue,
+    ] {
+        assert_eq!(pill.width(&prefs), pill.width(&Prefs::default()));
+    }
 }
 
 #[test]

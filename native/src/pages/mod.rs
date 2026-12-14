@@ -78,6 +78,7 @@ mod notes_images;
 mod notes_images_tests;
 mod notes_inline;
 mod notes_page;
+mod notes_source;
 mod notes_paste;
 mod notes_table;
 #[cfg(test)]

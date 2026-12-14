@@ -67,6 +67,8 @@ pub struct Prefs {
     pub theme: usize,
     pub pet: usize,
     pub idle: Idle,
+    pub idle_text: bool,
+    pub mono_weather: bool,
     pub style: Style,
     pub behavior: Behavior,
     pub zoom: f32,
@@ -84,6 +86,16 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    fn opening_tab(&self, timing: bool, media: Option<&crate::desk::Media>) -> usize {
+        if timing {
+            2 // Focus
+        } else if media.is_some_and(|track| track.playing) {
+            3 // Media, including the intro before the first lyric
+        } else {
+            self.first_tab
+        }
+    }
+
     pub fn read(setting: impl Fn(&str) -> Option<String>) -> Self {
         let on = |key: &str| setting(key).as_deref() != Some("false");
         let reminders = on("notch.task_reminders");
@@ -94,6 +106,8 @@ impl Prefs {
             pet: setting("notch.pet")
                 .and_then(|key| PETS.iter().position(|entry| entry.0 == key))
                 .unwrap_or(0),
+            idle_text: on("notch.idle_text"),
+            mono_weather: setting("notch.weather_icons").as_deref() == Some("mono"),
             idle: match setting("notch.idle").as_deref() {
                 Some("clock") => Idle::Clock,
                 Some("weather") => Idle::Weather,
@@ -185,7 +199,10 @@ impl Pill {
         matches!(self, Pill::Overdue | Pill::Agenda)
     }
 
-    fn width(self) -> f32 {
+    pub(super) fn width(self, prefs: &Prefs) -> f32 {
+        if self.idle() && !prefs.idle_text {
+            return 56.0;
+        }
         match self {
             Pill::Idle => PILL.0,
             Pill::Clock => 76.0,
@@ -314,7 +331,7 @@ impl Shell {
 
     pub fn visible_size(&self, pill: Pill) -> (f32, f32) {
         let t = self.expansion();
-        let width = PANEL.0 - (PANEL.0 - pill.width()) * (1.0 - t).powi(3);
+        let width = PANEL.0 - (PANEL.0 - pill.width(&self.prefs)) * (1.0 - t).powi(3);
         let h = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
         let height = PILL.1 + (PANEL.1 - PILL.1) * h * h * (3.0 - 2.0 * h);
         (width, height)
@@ -467,7 +484,7 @@ impl Shell {
             Mode::Open => (PANEL.0 * zoom, (PANEL.1 + gap) * zoom),
             Mode::Dodged => (PILL.0 * zoom, TOP_EDGE),
             Mode::Tucked => (PILL.0 * zoom, TUCKED_HEIGHT),
-            Mode::Pill => (pill.width() * zoom, (PILL.1 + gap) * zoom),
+            Mode::Pill => (pill.width(&self.prefs) * zoom, (PILL.1 + gap) * zoom),
         }
     }
 
@@ -615,7 +632,11 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
             s.island.detail = None;
             s.island.city_edit = false;
             s.open = None;
-            s.island.tab = s.island.shell.prefs.first_tab;
+            s.island.tab = s
+                .island
+                .shell
+                .prefs
+                .opening_tab(s.timer.running.is_some(), s.island.desk.media.as_ref());
             s.store.reload();
         }
         trace(s, what);
@@ -710,7 +731,13 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
 }
 
 fn clip(s: &App) {
-    crate::corners::clip_notch(&s.island.key, s.island.shell.size, s.island.shell.shape);
+    let shell = &s.island.shell;
+    crate::corners::clip_notch(
+        &s.island.key,
+        shell.size,
+        shell.shape,
+        shell.prefs.style == Style::Glass,
+    );
 }
 
 /// The Notch's turn in `poll`: rereads saved settings, follows the pointer; true on a change.
@@ -770,13 +797,18 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         crate::corners::restore_window(&s.island.key);
         tx.focus("notch-ask-input", false);
     }
+    let desk = crate::desk::read();
+    let desk_changed = desk != s.island.desk;
+    if desk_changed {
+        s.island.desk = desk;
+    }
     match s.island.shell.hover.take() {
         Some(event @ Event::Entered(_)) => apply(s, event, tx, "entered"),
         Some(event) => apply(s, event, tx, "left"),
         None => {}
     }
     let redraw = std::mem::take(&mut s.island.shell.redraw);
-    let mut changed = redraw;
+    let mut changed = redraw || desk_changed;
     if let Some((center, top, _)) = s.island.anchor {
         crate::corners::hang_notch(&s.island.key, center, top);
     }
@@ -789,11 +821,6 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     crate::corners::pass_clicks(&s.island.key);
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
-    let desk = crate::desk::read();
-    if desk != s.island.desk {
-        s.island.desk = desk;
-        changed = true;
-    }
     let shell = &s.island.shell;
     if !shell.minimized
         && let Some(level) = s.island.desk.level
@@ -851,7 +878,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         match pointer(s) {
             Some((x, y)) => {
                 let zoom = shell.zoom();
-                let pill = pill_of(s).width() * zoom / 2.0 + MARGIN;
+                let pill = pill_of(s).width(&shell.prefs) * zoom / 2.0 + MARGIN;
                 let panel = shell.window(Pill::Idle);
                 // A pointer above the top edge is on a display stacked over this one.
                 let below = y >= 0.0;

@@ -66,6 +66,7 @@ impl Font {
 
 #[derive(Default)]
 pub struct NotesView {
+    pub(super) source: Option<Box<super::notes_source::Search>>,
     pub(super) extract: Option<super::checklist::Extract>,
     pub query: TextEdit,
     pub folder: Option<&'static str>,
@@ -1182,7 +1183,12 @@ fn document(s: &App, note: &Note, k: &Kit, layer: &mut Vec<El>, window_h: f32) -
         .px(68.0)
         .py(34.0)
         .scroll(rune::ScrollSpec::default())
-        .child(el().pb(14.0).child(page_icon(44.0, 22.0, 11.0, k)))
+        .child(
+            row().w_full().center_y().pb(14.0)
+                .child(page_icon(44.0, 22.0, 11.0, k))
+                .child(rune::spacer())
+                .child(super::notes_source::switch(k)),
+        )
         .child(title)
         .child(props)
         .child(
@@ -1349,6 +1355,9 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) -> El {
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else {
         return list(s, k);
     };
+    if let Some(search) = &s.nv.source {
+        return super::notes_source::editor(s, search, window_h, k);
+    }
     let mut page = row()
         .key(format!("note-doc-{}", note.id))
         .w_full()
@@ -1513,6 +1522,31 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .child(new_page);
     };
+    let actions = row()
+        .gap(6.0)
+        .center_y()
+        .child(
+            text(if s.note_dirty.is_some() {
+                t("Saving…")
+            } else {
+                t("Saved automatically")
+            })
+            .font(face(11.5, 400.0))
+            .color(k.c.text_faint),
+        )
+        .child(
+            tool(&ui::LIST, t("All notes"), k)
+                .key("note-back")
+                .on_press(|s: &mut App| {
+                    flush_note(s);
+                    if s.note_dirty.is_none() {
+                        close_note(s);
+                    }
+                }),
+        );
+    if s.nv.source.is_some() {
+        return actions.child(new_page);
+    }
     let favorite = s.store.note(id).is_some_and(|note| note.favorite);
     let font_menu = super::menu::menu(
         s,
@@ -1553,26 +1587,7 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             },
         },
     );
-    row()
-        .gap(6.0)
-        .center_y()
-        .child(
-            text(if s.note_dirty.is_some() {
-                t("Saving…")
-            } else {
-                t("Saved automatically")
-            })
-            .font(face(11.5, 400.0))
-            .color(k.c.text_faint),
-        )
-        .child(
-            tool(&ui::LIST, t("All notes"), k)
-                .key("note-back")
-                .on_press(|s: &mut App| {
-                    flush_note(s);
-                    close_note(s);
-                }),
-        )
+    actions
         .child(if s.nv.extract.is_some()
             || s.note_body.text.lines().any(|line| matches!(kind(line.trim_start()).0, Kind::Todo(false)))
         {

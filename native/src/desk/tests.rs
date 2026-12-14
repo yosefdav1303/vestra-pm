@@ -1,6 +1,66 @@
 use super::*;
 
 #[test]
+fn artwork_is_shared_until_the_track_or_source_changes() {
+    let mut desk = Desk::default();
+    let mut track = Media {
+        source: "Spotify".into(),
+        title: "One".into(),
+        ..Default::default()
+    };
+    desk.set_media(Some(track.clone()));
+    let cover = Cover(rune::Pixels::from_rgba(1, 1, vec![255; 4]), [1; 32]);
+    assert!(desk.finish_cover(&track, cover.clone()));
+    track.position = 10.;
+    track.playing = true;
+    desk.set_media(Some(track.clone()));
+    assert_eq!(desk.cover.as_ref(), Some(&cover));
+    let updated = Cover(rune::Pixels::from_rgba(1, 1, vec![128; 4]), [2; 32]);
+    assert!(desk.finish_cover(&track, updated.clone()));
+    assert_eq!(desk.cover.as_ref(), Some(&updated));
+    for next in [
+        Media {
+            title: "Two".into(),
+            ..track.clone()
+        },
+        Media {
+            album: "Live".into(),
+            ..track.clone()
+        },
+        Media {
+            source: "Another player".into(),
+            ..track.clone()
+        },
+    ] {
+        desk.set_media(Some(next.clone()));
+        assert!(desk.cover.is_none());
+        assert!(!desk.finish_cover(&track, cover.clone()));
+        assert!(desk.finish_cover(&next, cover.clone()));
+    }
+    desk.set_media(None);
+    assert!(desk.cover.is_none());
+    assert!(!desk.finish_cover(&track, cover));
+}
+
+#[test]
+fn cover_decode_bounds_memory_and_rejects_broken_images() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(640, 320)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let cover = decode_cover(bytes.get_ref(), None).unwrap();
+    assert_eq!(cover.0.size(), (160, 80));
+    assert!(decode_cover(bytes.get_ref(), Some(cover.1)).is_none());
+    assert!(decode_cover(bytes.get_ref(), Some([0; 32])).is_some());
+    assert!(decode_cover(b"broken", None).is_none());
+    let mut oversized = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(4097, 1)
+        .write_to(&mut oversized, image::ImageFormat::Png)
+        .unwrap();
+    assert!(decode_cover(oversized.get_ref(), None).is_none());
+}
+
+#[test]
 fn lrc_lines_come_out_in_time_order_without_metadata() {
     let lines = parse_lrc("[ar:Artist]\n[00:12.50] second\n[00:01.00][01:00] first\nplain");
     let times: Vec<f64> = lines.iter().map(|(time, _)| *time).collect();
