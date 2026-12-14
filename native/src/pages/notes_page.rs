@@ -1473,12 +1473,18 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
     ))
 }
 
+fn compact_document(s: &App, width: f32) -> bool {
+    width < if s.slim { 920. } else { 1104. }
+}
+
 /// Rune delivers a paste without a focused input to the window root.
-pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, _: &mut Tx) {
+pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, width: f32) {
     if s.page != Page::Notes
         || s.nv.source.is_some()
         || s.nv.extract.is_some()
-        || s.nv.meeting.is_some()
+        || s.nv.meeting.as_ref().is_some_and(|draft| {
+            draft.editing.is_some() || compact_document(s, width)
+        })
         || s.note.and_then(|id| s.store.note(id)).is_none()
         || s.sheet.open
         || s.palette.open
@@ -1501,7 +1507,7 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) -> El {
         return super::notes_source::editor(s, search, window_h, k);
     }
     let review = super::meeting::panel(s, k);
-    let compact = width < if s.slim { 920. } else { 1104. };
+    let compact = compact_document(s, width);
     if compact && let Some(panel) = review {
         return panel.w_full();
     }

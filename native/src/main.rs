@@ -1042,7 +1042,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(main);
     let root = rune_kit::root(shell, layer);
     if s.page == Page::Notes && s.detail.is_none() {
-        root.on_paste_content(pages::paste_note)
+        let width = cx.window_size().0;
+        root.on_paste_content(move |s: &mut App, content: &rune::ClipboardContent, _: &mut Tx| {
+            pages::paste_note(s, content, width)
+        })
     } else {
         root
     }
