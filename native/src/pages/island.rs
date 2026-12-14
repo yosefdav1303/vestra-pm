@@ -280,7 +280,7 @@ pub struct Shell {
     /// The prefs generation this window last read — each window tracks its own, so every
     /// monitor's Notch rereads the settings instead of one window swallowing the news.
     prefs_version: u64,
-    /// The window is shrunk to nothing because the user hid the Notch from the top bar.
+    restore_version: u64,
     minimized: bool,
 }
 
@@ -303,6 +303,7 @@ impl Default for Shell {
             hover: None,
             resting: false,
             prefs_version: 0,
+            restore_version: 0,
             minimized: false,
         }
     }
@@ -316,6 +317,20 @@ struct Expansion {
 }
 
 impl Shell {
+    fn restore(&mut self) {
+        self.minimized = false;
+        self.mode = Mode::Pill;
+        self.transition = None;
+        self.hover = None;
+        self.hovered = false;
+        self.summoned = false;
+        self.approach = None;
+        self.since = Instant::now();
+        self.size = (0.0, 0.0);
+        self.shape = (0.0, 0.0);
+        self.redraw = true;
+    }
+
     pub fn zoom(&self) -> f32 {
         self.prefs
             .zoom
@@ -565,6 +580,11 @@ impl Shell {
 /// `prefs_version` starts at 0). Bumped on every save — never consumed, so a save or the
 /// first read reaches the Notch on every monitor, not only the first window to tick.
 static PREFS_VERSION: AtomicU64 = AtomicU64::new(1);
+static RESTORE_VERSION: AtomicU64 = AtomicU64::new(0);
+
+pub fn notch_restored() {
+    RESTORE_VERSION.fetch_add(1, Ordering::Relaxed);
+}
 
 /// Says the Notch settings were saved, so the Notch windows reread them at once.
 pub fn prefs_saved() {
@@ -826,22 +846,28 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     // concealment so no frame pixels remain; Linux keeps the zero-size fallback alongside
     // Rune's regular hide.
     let hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
-    if hidden != s.island.shell.minimized {
-        s.island.shell.minimized = hidden;
-        if hidden {
-            super::notch_tray::leave(s);
-            s.island.detail = None;
-            let concealed = crate::corners::hide_notch(&s.island.key);
-            if !concealed && cfg!(target_os = "linux") {
-                tx.resize_window_instant((0.0, 0.0));
-            }
-        } else {
-            crate::corners::show_notch(&s.island.key);
-            // Forgetting the size makes the next fit resize the window back into shape after
-            // Linux's zero-size fallback; elsewhere it only reasserts the current frame.
-            s.island.shell.size = (0.0, 0.0);
-            tx.wake_after(Duration::ZERO);
+    let restore = RESTORE_VERSION.load(Ordering::Relaxed);
+    let requested = restore != s.island.shell.restore_version;
+    s.island.shell.restore_version = restore;
+    if hidden && !s.island.shell.minimized {
+        s.island.shell.minimized = true;
+        super::notch_tray::leave(s);
+        s.island.detail = None;
+        let concealed = crate::corners::hide_notch(&s.island.key);
+        if !concealed && cfg!(target_os = "linux") {
+            tx.resize_window_instant((0.0, 0.0));
         }
+    } else if !hidden && (requested || s.island.shell.minimized) {
+        if !requested {
+            crate::corners::show_notch(&s.island.key);
+        }
+        if let Some((_, display)) = crate::notch_displays(&rune::displays())
+            .find(|(key, _)| *key == s.island.key)
+        {
+            crate::place_notch(s, display);
+        }
+        s.island.shell.restore();
+        tx.wake_after(Duration::ZERO);
     }
     // Ctrl+Alt+Space summons the Ask tab from anywhere. Only the primary Notch answers;
     // a hidden window unhides first — the open waits one tick for it — and the others

@@ -160,4 +160,4 @@ pub use today::{Day, today};
 
 pub use island::{tick as tick_notch, tick_preview};
 pub use notes_tools::ctx_menu;
-pub use island::prefs_saved;
+pub use island::{notch_restored, prefs_saved};

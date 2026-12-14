@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn restoring_a_hidden_or_dodged_notch_refits_and_redraws_the_pill() {
+    for minimized in [true, false] {
+        let mut state = shell(Behavior::Dodge);
+        state.display_width = 1280.0;
+        state.minimized = minimized;
+        state.mode = Mode::Dodged;
+        state.approach = Some((18.0, Instant::now()));
+        state.hover = Some(Event::Entered(Some(18.0)));
+        state.size = (700.0, 300.0);
+        state.shape = (100.0, 3.0);
+        state.restore();
+        assert!(!state.minimized && state.redraw);
+        assert!(state.approach.is_none() && state.hover.is_none());
+        assert_eq!(state.mode, Mode::Pill);
+        assert_eq!(state.size, (0.0, 0.0));
+        assert_eq!(state.shape, (0.0, 0.0));
+        assert_eq!(state.display_width, 1280.0);
+        assert_eq!(state.prefs.behavior, Behavior::Dodge);
+    }
+}
+
+#[test]
 fn opening_prefers_running_timer_then_playback_then_the_saved_tab() {
     let prefs = Prefs {
         first_tab: 4,

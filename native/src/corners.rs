@@ -234,13 +234,13 @@ pub fn pass_clicks(key: &str) {
     }
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetCursorPos, GetWindowLongW, SetWindowLongW, WS_EX_TRANSPARENT,
+        GWL_EXSTYLE, GetCursorPos, GetWindowLongW, SetWindowLongW, WS_EX_LAYERED, WS_EX_TRANSPARENT,
     };
     let shown = SHOWN
         .lock()
         .ok()
         .and_then(|shown| shown.as_ref()?.get(key).copied());
-    let Some((shown, _)) = shown else {
+    let Some((shown, glass)) = shown else {
         return;
     };
     let window = notch_window(key);
@@ -254,7 +254,11 @@ pub fn pass_clicks(key: &str) {
             return;
         }
         let over = at.x >= shown[0] && at.x < shown[2] && at.y >= shown[1] && at.y < shown[3];
-        let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+        let mut style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+        if style & WS_EX_LAYERED == 0 {
+            layered(window, glass);
+            style |= WS_EX_LAYERED;
+        }
         let want = if over {
             style & !WS_EX_TRANSPARENT
         } else {
@@ -331,14 +335,100 @@ pub fn hide_notch(key: &str) -> bool {
     false
 }
 
-/// Brings back a Notch hidden by [`hide_notch`].
-pub fn show_notch(key: &str) {
+pub fn notch_visible(key: &str, display: &rune::Display) -> bool {
+    if notch_handle(key).is_none_or(|handle| handle.is_concealed()) {
+        return false;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = display;
+        true
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, WS_EX_TOPMOST,
+        };
+        let window = notch_window(key);
+        let mut rect = RECT::default();
+        let mut cloaked = 0u32;
+        // SAFETY: both output buffers live for the duration of the calls.
+        unsafe {
+            if window.is_null()
+                || IsWindowVisible(window) == 0
+                || IsIconic(window) != 0
+                || GetWindowRect(window, &mut rect) == 0
+                || GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
+            {
+                return false;
+            }
+            DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED as u32,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            );
+        }
+        let center = display.position.0 + display.size.0 as i32 / 2;
+        cloaked == 0
+            && rect.top == display.position.1
+            && rect.bottom > rect.top
+            && rect.left <= center
+            && center < rect.right
+    }
+}
+
+/// Wake a hidden host directly, even when it has stopped polling settings.
+pub fn show_notch(key: &str) -> bool {
     let Some(handle) = notch_handle(key) else {
-        return;
+        return false;
     };
     if !handle.set_concealed(false) {
         handle.show();
     }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            HWND_TOPMOST, IsIconic, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+        };
+        let window = notch_window(key);
+        if !window.is_null() {
+            // Rune can already consider the host shown while Windows has hidden it.
+            let cloak = 0i32;
+            unsafe {
+                if IsIconic(window) != 0 {
+                    ShowWindow(window, SW_SHOWNOACTIVATE);
+                }
+                DwmSetWindowAttribute(
+                    window,
+                    DWMWA_CLOAK as u32,
+                    (&raw const cloak).cast(),
+                    size_of::<i32>() as u32,
+                );
+                SetWindowPos(
+                    window,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+            // Changing cursor hit testing rewrites the extended styles. The next
+            // clip must reapply the color key even if the pill is the same size.
+            if let Ok(mut shown) = SHOWN.lock()
+                && let Some(shown) = shown.as_mut()
+            {
+                shown.remove(key);
+            }
+        }
+    }
+    true
 }
 
 #[cfg(not(windows))]

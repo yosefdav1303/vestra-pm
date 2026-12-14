@@ -753,10 +753,6 @@ pub(super) fn action(name: &str) -> El {
         )
 }
 
-fn separator() -> El {
-    el().w_full().h(1.0).fill(ink(0.12))
-}
-
 fn start_focus(s: &mut App, task: Option<i64>, tx: &mut Tx) {
     s.island.tab = 2;
     let active = s.timer.running.is_some() || s.timer.paused.is_some();
@@ -907,6 +903,24 @@ fn agenda(s: &App) -> El {
                 ),
         );
     }
+    // Today has 88 points above the tabs. Keep the summary outside the scrolling rows.
+    let row_height = 32.0;
+    let total = count + found.done_today;
+    let progress = format!("{} {} {total} {}", found.done_today, t("of"), t("done"));
+    let summary = if total == 0 {
+        heading(t("Reminders"))
+    } else if items.is_empty() {
+        hint(progress)
+    } else {
+        hint(format!("{progress}  ·  {} ({})", t("Reminders"), items.len())).truncate()
+    };
+    let header = row()
+        .w_full()
+        .h(24.0)
+        .gap(8.0)
+        .center_y()
+        .child(el().grow(1.0).min_w(0.0).child(summary))
+        .child(link("Open Today", crate::Page::Today).key("Open Today"));
     let mut body = col().w_full();
     found.today.sort_by_key(|task| task.due_date);
     for task in found.overdue.into_iter().chain(found.today) {
@@ -923,12 +937,9 @@ fn agenda(s: &App) -> El {
         } else {
             calendar::clock(at)
         };
-        body = body.child(task_row(task, when, late));
+        body = body.child(task_row(task, when, late).min_h(row_height));
     }
     if !items.is_empty() {
-        body = body
-            .child(el().py(6.0).w_full().child(separator()))
-            .child(el().h(30.0).center_y().child(heading(t("Reminders"))));
         items.sort_by_key(|item| item.2.unwrap_or(i64::MAX));
         for (id, words, at) in items {
             let when = at
@@ -940,19 +951,10 @@ fn agenda(s: &App) -> El {
                         moment.format("%-d %b %H:%M").to_string()
                     }
                 });
-            body = body.child(reminder_row(id, &words, at, when));
+            body = body.child(reminder_row(id, &words, at, when).min_h(row_height));
         }
     }
-    scroll(body.child(foot(
-        format!(
-            "{} {} {} {}",
-            found.done_today,
-            t("of"),
-            found.done_today + count,
-            t("done")
-        ),
-        Some(("Open Today", crate::Page::Today)),
-    )))
+    col().w_full().h_full().child(header).child(scroll(body))
 }
 
 fn calendar_tab(s: &App) -> El {
