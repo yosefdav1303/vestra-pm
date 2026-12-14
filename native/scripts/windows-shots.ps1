@@ -7,11 +7,28 @@ using System; using System.Runtime.InteropServices;
 public static class Mouse {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  private delegate bool InspectWindow(IntPtr w, IntPtr data);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(InspectWindow inspect, IntPtr data);
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr w);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr wp, IntPtr lp);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int command);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect rect);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
+  public static IntPtr FindNotch(uint processId, int center) {
+    var found = IntPtr.Zero;
+    EnumWindows((w, data) => {
+      GetWindowThreadProcessId(w, out uint owner);
+      if (owner == processId && IsWindowVisible(w) && GetWindowRect(w, out Rect r)
+          && r.top == 0 && r.bottom > 0 && r.left <= center && center < r.right) {
+        found = w;
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
   public static void AlignMain(int right) {
     var w = FindWindow(null, "Vestra");
     Rect r;
@@ -74,7 +91,7 @@ function CheckToolbar {
   Start-Sleep -Milliseconds 1200
   CheckNotch "toolbar-shown" $true
   foreach ($action in "minimized", "closed") {
-    $notch = [Mouse]::FindWindow($null, "Vestra Notch")
+    $notch = [Mouse]::FindNotch($process.Id, $middle)
     if ($notch -eq [IntPtr]::Zero) { throw "Missing Notch window before $action" }
     if ($action -eq "minimized") {
       [Mouse]::ShowWindow($notch, 6) | Out-Null
