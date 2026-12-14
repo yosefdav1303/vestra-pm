@@ -76,10 +76,19 @@ fn known(weather: &Weather, frame: usize, style: WeatherIcons) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(
-                    text(format!("{} · {}", t(sky_name(weather.code)), weather.city))
+                    text(weather.city.clone())
                         .font(face(12.0, 500.0))
                         .color(ui::rgb(INK))
-                        .truncate(),
+                        .wrap(),
+                )
+                .child(
+                    text(format!(
+                        "{} · {}",
+                        t(sky_name(weather.code)),
+                        weather.local_time
+                    ))
+                    .font(face(11.5, 500.0))
+                    .color(ui::rgb(INK)),
                 )
                 .child(text(more).font(face(11.5, 450.0)).color(ink(0.68)).wrap()),
         )
@@ -182,10 +191,7 @@ pub(super) fn weather(s: &App, k: &Kit) -> El {
     let mut card = col().w_full().gap(6.0).child(form);
     if !s.island.city_edit && !city.is_empty() {
         let problem = if *sky == Sky::Missing {
-            format!(
-                "\"{city}\" {}",
-                t("was not found. Try the nearest city, e.g. Jakarta.")
-            )
+            t("Location unclear. Enter a city or add the region.").to_owned()
         } else {
             t("Could not load the weather. Check the internet connection, then press Save again.")
                 .to_owned()

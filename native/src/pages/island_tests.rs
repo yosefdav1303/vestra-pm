@@ -236,8 +236,20 @@ fn settings_set_the_window_size_and_the_pill() {
         lyric: true,
         ..Told::default()
     };
-    assert_eq!(Pill::pick(&prefs, told), Pill::Agenda);
-    assert_eq!(Pill::pick(&Prefs::default(), told), Pill::Overdue);
+    assert_eq!(
+        Pill::pick(&prefs, told),
+        Pill::Tasks {
+            overdue: 0,
+            today: 1
+        }
+    );
+    assert_eq!(
+        Pill::pick(&Prefs::default(), told),
+        Pill::Tasks {
+            overdue: 2,
+            today: 1
+        }
+    );
     let quiet = Told {
         overdue: 0,
         today: 0,
@@ -377,8 +389,14 @@ fn icons_only_shrinks_idle_states_and_keeps_active_feedback_readable() {
         Pill::Level,
         Pill::Focus,
         Pill::Lyric,
-        Pill::Agenda,
-        Pill::Overdue,
+        Pill::Tasks {
+            overdue: 0,
+            today: 1,
+        },
+        Pill::Tasks {
+            overdue: 2,
+            today: 1,
+        },
     ] {
         assert_eq!(pill.width(&prefs), pill.width(&Prefs::default()));
     }
@@ -415,7 +433,44 @@ fn quiet_task_counts_leave_lyrics_and_focus_available() {
         Pill::Focus
     );
     let legacy = Prefs::read(|key| (key == "notch.pill_overdue").then(|| "false".into()));
-    assert_eq!(Pill::pick(&legacy, told), Pill::Agenda);
+    assert_eq!(
+        Pill::pick(&legacy, told),
+        Pill::Tasks {
+            overdue: 0,
+            today: 3
+        }
+    );
+}
+
+#[test]
+fn task_counts_fit_the_visible_text() {
+    let prefs = Prefs::default();
+    let one = Pill::Tasks {
+        overdue: 0,
+        today: 1,
+    }
+    .width(&prefs);
+    assert!((102.0..130.0).contains(&one));
+    assert!(
+        Pill::Tasks {
+            overdue: 0,
+            today: 123
+        }
+        .width(&prefs)
+            > one
+    );
+    assert!(
+        Pill::Tasks {
+            overdue: 1,
+            today: 0
+        }
+        .width(&prefs)
+            < Pill::Tasks {
+                overdue: 1,
+                today: 2
+            }
+            .width(&prefs)
+    );
 }
 
 #[test]
@@ -440,7 +495,10 @@ fn level_feedback_temporarily_overrides_tasks_and_reveals_the_hidden_pill() {
                 ..told
             }
         ),
-        Pill::Overdue
+        Pill::Tasks {
+            overdue: 2,
+            today: 0
+        }
     );
 }
 

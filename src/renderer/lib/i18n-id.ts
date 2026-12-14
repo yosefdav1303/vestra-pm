@@ -1272,6 +1272,8 @@ export const ID: Record<string, string> = {
   Showers: "Hujan lokal",
   Thunderstorm: "Badai petir",
   "Weather city": "Kota untuk cuaca",
+  "Location unclear. Enter a city or add the region.":
+    "Lokasi belum jelas. Masukkan kota atau tambahkan wilayahnya.",
   "e.g. Jakarta": "mis. Jakarta",
   "Shows temperature and conditions in the Notch. Only the city name is sent to Open-Meteo. Leave empty to turn weather off.":
     "Menampilkan suhu dan kondisi cuaca di Notch. Hanya nama kota yang dikirim ke Open-Meteo. Kosongkan untuk mematikan cuaca.",

@@ -180,6 +180,7 @@ pub fn t(source: &str) -> &str {
         "Next day" => "Hari berikutnya",
         "Previous day" => "Hari sebelumnya",
         "Weather city" => "Kota untuk cuaca",
+        "Location unclear. Enter a city or add the region." => "Lokasi belum jelas. Masukkan kota atau tambahkan wilayahnya.",
         "e.g. Jakarta" => "Mis. Jakarta",
         "Overdue tasks in the pill" => "Tugas terlambat",
         "Highest priority when collapsed" => "Ditampilkan lebih dulu saat Notch tertutup",

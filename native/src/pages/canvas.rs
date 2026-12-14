@@ -6,6 +6,7 @@ use rune::{Color, Drag, El, Phase, TextEdit, TextStyle, Tx, WheelEvent, col, el,
 use rune_kit::{Kit, TextInput};
 use vestra_core::{CanvasItem, CanvasPlacement, design_preset, is_ui_shell, parse_canvas_ui};
 
+use super::canvas_link;
 use super::canvas_tools::{self as tools, Fly, Tool, Tools};
 use super::mockup::mockup;
 use super::parts::{Look, btn, face, tool};
@@ -14,12 +15,12 @@ use crate::i18n::t;
 use crate::ui::{self, rgb};
 
 pub const PRESET_SETTING: &str = "canvas.design_preset";
-const ZOOMS: [f32; 6] = [0.25, 0.4, 0.6, 0.8, 1.0, 1.5];
 const HUES: [&str; 8] = [
     "amber", "emerald", "red", "blue", "violet", "pink", "orange", "zinc",
 ];
 
 pub struct Board {
+    viewport: (f32, f32),
     pub pan: (f32, f32),
     pan_from: (f32, f32),
     pub zoom: f32,
@@ -38,6 +39,7 @@ pub struct Board {
 impl Default for Board {
     fn default() -> Self {
         Board {
+            viewport: (0.0, 0.0),
             pan: (24.0, 24.0),
             pan_from: (0.0, 0.0),
             zoom: 1.0,
@@ -52,37 +54,45 @@ impl Default for Board {
     }
 }
 
-/// Shows a canvas from its top-left item, zoomed out far enough to see a whole mockup.
+impl Board {
+    pub(super) fn room(&self) -> (f32, f32) {
+        // Keep the tool rail, canvas switcher and minimap clear.
+        (
+            (self.viewport.0 - 104.0).max(120.0),
+            (self.viewport.1 - 244.0).max(100.0),
+        )
+    }
+}
+
 pub fn show_canvas(s: &mut App, id: i64) {
     if s.store.canvas != id {
         s.store.canvas = id;
         s.store.reload();
     }
-    let placed = || {
-        s.store
-            .canvas_items
-            .iter()
-            .filter(|item| item.kind != "connector")
-    };
-    let left = placed().map(|item| item.x).fold(f64::INFINITY, f64::min);
-    let top = placed().map(|item| item.y).fold(f64::INFINITY, f64::min);
-    let wide = placed().map(|item| item.x + item.w).fold(0.0, f64::max) - left;
-    let zoom = ZOOMS
-        .iter()
-        .rev()
-        .copied()
-        .find(|zoom| wide as f32 * zoom <= 820.0)
-        .unwrap_or(ZOOMS[0]);
-    let pan = if left.is_finite() {
-        (64.0 - left as f32 * zoom, 56.0 - top as f32 * zoom)
-    } else {
-        (24.0, 24.0)
-    };
     s.board = Board {
-        pan,
-        zoom: if left.is_finite() { zoom } else { 1.0 },
+        viewport: s.board.viewport,
         ..Board::default()
     };
+    if s.board.viewport.0 > 0.0 {
+        fit(s);
+    }
+}
+
+pub(super) fn fit(s: &mut App) {
+    let Some(area) = extent(s) else {
+        return;
+    };
+    let routes = canvas_link::routes(&s.store.canvas_items, canvas_link::bounds);
+    let (left, top, right, bottom) = canvas_link::include_routes(&routes, area);
+    let (w, h) = s.board.room();
+    let zoom = (w / (right - left) as f32)
+        .min(h / (bottom - top) as f32)
+        .clamp(0.05, 1.5);
+    s.board.zoom = zoom;
+    s.board.pan = (
+        80.0 + (w - (left + right) as f32 * zoom) / 2.0,
+        64.0 + (h - (top + bottom) as f32 * zoom) / 2.0,
+    );
 }
 
 /// Sticky colors as `canvas.tsx` draws them; a model suffix (`amber:round`) is ignored.
@@ -391,17 +401,14 @@ fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
 
 fn board(s: &App, k: &Kit) -> El {
     let z = s.board.zoom;
-    let at = |item: &CanvasItem| {
+    let position = |item: &CanvasItem| {
         let (dx, dy) = s
             .board
             .grab
             .as_ref()
             .filter(|grab| grab.0.contains(&item.id))
             .map_or((0.0, 0.0), |grab| (grab.1, grab.2));
-        (
-            s.board.pan.0 + (item.x + dx) as f32 * z,
-            s.board.pan.1 + (item.y + dy) as f32 * z,
-        )
+        ((item.x + dx) as f32, (item.y + dy) as f32)
     };
     let mut surface = el()
         .key("board")
@@ -419,10 +426,10 @@ fn board(s: &App, k: &Kit) -> El {
         s.board.pan.1.rem_euclid(step),
         s.board.pan.0.rem_euclid(step),
     );
-    while y < BOARD.1 {
+    while y < s.board.viewport.1 {
         let mut x = x0;
         let mut line = el().absolute(0.0, y).size(BOARD.0, 1.5);
-        while x < BOARD.0 {
+        while x < s.board.viewport.0 {
             line = line.child(el().absolute(x, 0.0).size(1.5, 1.5).radius(1.0).fill(dot));
             x += step;
         }
@@ -435,33 +442,24 @@ fn board(s: &App, k: &Kit) -> El {
             || parse_canvas_ui(&item.text).is_some_and(|part| is_ui_shell(&part.kind))
     };
     let items = &s.store.canvas_items;
-    for item in items
-        .iter()
-        .filter(|item| shell(item))
-        .chain(items.iter().filter(|item| !shell(item)))
-    {
-        if item.kind == "connector" {
-            let frame = |id: Option<i64>| {
-                let other = items.iter().find(|other| Some(other.id) == id)?;
-                let (x, y) = at(other);
-                Some((x, y, other.w as f32 * z, height(other) as f32 * z))
-            };
-            if let (Some(from), Some(to)) = (frame(item.from_id), frame(item.to_id)) {
-                for (index, part) in super::canvas_link::view(&item.text, from, to, z, k)
-                    .into_iter()
-                    .enumerate()
-                {
-                    surface = surface.child(part.key(format!("item-{}-{index}", item.id)));
-                }
-            }
-            continue;
-        }
+    let routes = canvas_link::routes(items, |item| {
+        let sized = tools::sized(s, item);
+        let item = sized.as_ref().unwrap_or(item);
+        let (x, y) = position(item);
+        (x, y, item.w as f32, height(item) as f32)
+    });
+    for item in items.iter().filter(|item| shell(item)).chain(
+        items
+            .iter()
+            .filter(|item| !shell(item) && item.kind != "connector"),
+    ) {
         let sized = tools::sized(s, item);
         let item = sized.as_ref().unwrap_or(item);
         let Some(view) = item_view(s, item, k) else {
             continue;
         };
-        let (x, y) = at(item);
+        let (px, py) = position(item);
+        let (x, y) = (s.board.pan.0 + px * z, s.board.pan.1 + py * z);
         let id = item.id;
         let mut holder = el()
             .key(format!("item-{id}"))
@@ -485,6 +483,9 @@ fn board(s: &App, k: &Kit) -> El {
             let corner = (x + item.w as f32 * z, y + height(item) as f32 * z);
             surface = surface.child(tools::handle(id, corner, k));
         }
+    }
+    for route in routes {
+        surface = surface.children(route.view(s.board.pan, z, k));
     }
     surface
 }
@@ -514,7 +515,7 @@ pub fn wheel_zoom(s: &mut App, wheel: WheelEvent, tx: &mut Tx) -> bool {
 /// Zooms by `factor` keeping the point under `at` put.
 fn zoom_at(s: &mut App, factor: f32, at: (f32, f32)) {
     let before = s.board.zoom;
-    s.board.zoom = (before * factor).clamp(0.2, 3.0);
+    s.board.zoom = (before * factor).clamp(0.05, 3.0);
     let ratio = s.board.zoom / before;
     s.board.pan = (
         at.0 - (at.0 - s.board.pan.0) * ratio,
@@ -523,7 +524,8 @@ fn zoom_at(s: &mut App, factor: f32, at: (f32, f32)) {
 }
 
 fn zoom_by(s: &mut App, by: f32) {
-    s.board.zoom = (s.board.zoom + by).clamp(0.2, 3.0);
+    let (w, h) = s.board.room();
+    zoom_at(s, 1.0 + by / s.board.zoom, (80.0 + w / 2.0, 64.0 + h / 2.0));
 }
 
 /// The corners of everything placed, in canvas units.
@@ -579,8 +581,8 @@ fn minimap(s: &App, k: &Kit) -> Option<El> {
     let view = (
         f64::from(-s.board.pan.0) / z,
         f64::from(-s.board.pan.1) / z,
-        f64::from(BOARD.0) / z,
-        f64::from(BOARD.1) / z,
+        f64::from(s.board.viewport.0) / z,
+        f64::from(s.board.viewport.1) / z,
     );
     let (min_x, min_y) = (left.min(view.0), top.min(view.1));
     let (wide, tall) = (
@@ -921,10 +923,7 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
         .child(
             tool(&ui::FIT, t("Fit to screen"), false, k)
                 .key("zoom-fit")
-                .on_press(|s: &mut App| {
-                    let id = s.store.canvas;
-                    show_canvas(s, id);
-                }),
+                .on_press(fit),
         )
 }
 
@@ -943,6 +942,13 @@ pub fn canvas(s: &App, k: &Kit) -> El {
         .child(col().grow(1.0).items_center().child(bottom(s, k)))
         .child(right.child(zoom_bar(s, k)));
     el().key("canvas")
+        .on_layout(|s: &mut App, rect| {
+            let first = s.board.viewport.0 == 0.0;
+            s.board.viewport = (rect[2], rect[3]);
+            if first {
+                fit(s);
+            }
+        })
         .w_full()
         .h_full()
         .clip_rounded(0.0)

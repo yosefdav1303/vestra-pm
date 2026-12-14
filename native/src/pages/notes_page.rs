@@ -6,6 +6,7 @@ use rune_kit::{Dialog, Kit, SelectOption, TextArea, TextInput};
 use vestra_core::Note;
 
 use super::notes::{ARCHIVE_FOLDER, close_note, edited, flush_note, open_note};
+use super::notes_code::{blocks, looks_like_sql, query, sql_block};
 use super::notes_tools as tools;
 use crate::i18n::t;
 use crate::{App, Page, select, ui};
@@ -236,7 +237,7 @@ fn drag_block(s: &mut App, index: usize, drag: &mut rune::Drag, tx: &mut Tx) {
 }
 
 pub(super) fn lines(s: &App) -> Vec<String> {
-    s.note_body.text.split('\n').map(str::to_owned).collect()
+    blocks(&s.note_body.text)
 }
 
 pub(super) fn edit_block(s: &mut App, index: usize) {
@@ -252,8 +253,13 @@ pub(super) fn edit_block(s: &mut App, index: usize) {
     } else {
         marker.min(line.len())
     };
-    s.nv.prefix = line[..marker].to_owned();
-    s.nv.line = TextEdit::new(&line[marker..]);
+    if let Some(sql) = query(line) {
+        s.nv.prefix = "```sql ".into();
+        s.nv.line = TextEdit::new(sql);
+    } else {
+        s.nv.prefix = line[..marker].to_owned();
+        s.nv.line = TextEdit::new(&line[marker..]);
+    }
     s.nv.line.focused = true;
     s.nv.block = Some(index);
     s.nv.titling = false;
@@ -264,6 +270,11 @@ pub(super) fn typed(s: &mut App) {
     let Some(index) = s.nv.block else { return };
     let mut all = lines(s);
     if index >= all.len() {
+        return;
+    }
+    if is_sql(&s.nv.prefix) {
+        all[index] = sql_block(&s.nv.line.text);
+        set_body(s, &all);
         return;
     }
     let raw = format!("{}{}", s.nv.prefix, s.nv.line.text);
@@ -293,6 +304,20 @@ pub fn split_paste(
     let before = text.get(..lo).unwrap_or("");
     let after = text.get(hi..).unwrap_or("");
     let pasted = pasted.replace("\r\n", "\n");
+    if prefix.is_empty()
+        && let Some(sql) = query(&pasted)
+    {
+        let mut result = Vec::new();
+        if !before.is_empty() {
+            result.push(before.to_owned());
+        }
+        let target = result.len();
+        result.push(pasted);
+        if !after.is_empty() {
+            result.push(after.to_owned());
+        }
+        return (result, target, sql.len());
+    }
     let parts: Vec<&str> = pasted.split('\n').collect();
     let first = if is_sql(prefix) {
         parts[0].trim_start_matches("```sql ")
@@ -309,10 +334,17 @@ pub fn split_paste(
     }
     let last = parts[parts.len() - 1];
     let mut made: Vec<String> = vec![format!("{prefix}{before}{first}")];
-    made.extend(parts[1..parts.len() - 1].iter().map(|part| (*part).to_owned()));
+    made.extend(
+        parts[1..parts.len() - 1]
+            .iter()
+            .map(|part| (*part).to_owned()),
+    );
     made.push(format!("{last}{after}"));
     let caret = last.len().saturating_sub(kind(last).1);
-    (made, parts.len() - 1, caret)
+    let made = blocks(&made.join("\n"));
+    let target = made.len() - 1;
+    let caret = query(&made[target]).map_or(caret, |sql| sql.len());
+    (made, target, caret)
 }
 
 /// Pastes of several lines become several blocks. Without this a pasted document collapses
@@ -325,7 +357,10 @@ pub(super) fn paste_lines(s: &mut App, pasted: &str) {
         }
         let lo = s.nv.line.anchor.min(s.nv.line.focus);
         let hi = s.nv.line.anchor.max(s.nv.line.focus);
-        (index, split_paste(&s.nv.prefix, &s.nv.line.text, lo, hi, pasted))
+        (
+            index,
+            split_paste(&s.nv.prefix, &s.nv.line.text, lo, hi, pasted),
+        )
     } else {
         // A page paste starts a new block after any existing prose.
         if all.last().is_some_and(|line| !line.is_empty()) {
@@ -344,6 +379,24 @@ pub(super) fn paste_lines(s: &mut App, pasted: &str) {
 /// and pictures; a copied picture carries its own pixels; picture files paste as pictures.
 /// Shared by the editing block's paste hook and the page's paste when no block is focused.
 fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
+    let text = content.text();
+    if !text.is_empty() && content.image().is_none() && content.files().is_empty() {
+        if s.nv.block.is_some() && is_sql(&s.nv.prefix) {
+            let text = text.replace("\r\n", "\n").replace('\r', "\n");
+            let sql = query(&text).unwrap_or(text);
+            s.nv.line.insert_user(&sql);
+            typed(s);
+            return true;
+        }
+        let replacing = s.nv.line.range() == (0, s.nv.line.text.len());
+        if s.nv.block.is_none() || (s.nv.prefix.is_empty() && (replacing || text.contains('\n'))) {
+            let text = text.replace("\r\n", "\n").replace('\r', "\n");
+            if let Some(sql) = query(&text).or_else(|| looks_like_sql(&text).then_some(text)) {
+                paste_lines(s, &sql_block(&sql));
+                return true;
+            }
+        }
+    }
     if let Some(html) = content.html() {
         let pieces = super::notes_paste::html_pieces(html);
         let rich = pieces.iter().any(|piece| {
@@ -384,15 +437,6 @@ fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
             super::notes_images::insert(s, &name, id);
             return true;
         }
-    }
-    // A copied query becomes code blocks in its language, not plain paragraphs.
-    let replacing_line = s.nv.line.anchor.min(s.nv.line.focus) == 0
-        && s.nv.line.anchor.max(s.nv.line.focus) == s.nv.line.text.len();
-    if (s.nv.block.is_none() || is_sql(&s.nv.prefix) || (s.nv.prefix.is_empty() && replacing_line))
-        && super::notes_code::looks_like_sql(content.text())
-    {
-        paste_lines(s, &super::notes_code::sql_lines(content.text()).join("\n"));
-        return true;
     }
     if let Some(table) = super::notes_paste::tab_table(content.text()) {
         paste_lines(s, &table.join("\n"));
@@ -441,18 +485,18 @@ fn enter(s: &mut App, shift: bool) {
     if index >= all.len() {
         return;
     }
-    let continue_sql = shift && is_sql(&s.nv.prefix);
-    if !continue_sql && !s.nv.prefix.is_empty() && s.nv.line.text.is_empty() {
+    if shift && is_sql(&s.nv.prefix) {
+        s.nv.line.insert_user("\n");
+        typed(s);
+        return;
+    }
+    if !s.nv.prefix.is_empty() && s.nv.line.text.is_empty() {
         all[index] = String::new();
         set_body(s, &all);
         edit_block(s, index);
         return;
     }
-    let prefix = if continue_sql {
-        "```sql ".to_owned()
-    } else {
-        next_prefix(&s.nv.prefix)
-    };
+    let prefix = next_prefix(&s.nv.prefix);
     all.insert(index + 1, prefix);
     set_body(s, &all);
     edit_block(s, index + 1);
@@ -663,9 +707,14 @@ fn heading(found: Kind) -> Option<TextStyle> {
 fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
     let c = &k.c;
     let soft = c.text_base.alpha(0.86);
-    let (found, marker) = kind(line);
+    let sql = query(line);
+    let (found, marker) = if sql.is_some() {
+        (Kind::Code, 0)
+    } else {
+        kind(line)
+    };
     let picture = super::notes_images::reference(line).map(|(_, id)| id);
-    let words = line.get(marker..).unwrap_or("");
+    let words = sql.as_deref().unwrap_or(&line[marker..]);
     if found == Kind::Table && super::notes_table::is_rule(line) {
         return el().key(format!("block-{index}"));
     }
@@ -682,24 +731,23 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             .radius(6.0)
             .fill(c.text_base.alpha(0.03))
             .children(
-                (!lead.is_empty())
-                    .then(|| text(lead).font(face(12.5, 600.0)).color(c.text_faint)),
+                (!lead.is_empty()).then(|| text(lead).font(face(12.5, 600.0)).color(c.text_faint)),
             )
             .child(
                 el().grow(1.0).w(0.0).child(
                     TextArea::new(&s.nv.line)
                         .plain()
-                        .placeholder(if found == Kind::Code { "" } else { t("Type / for blocks") })
+                        .placeholder(if found == Kind::Code {
+                            ""
+                        } else {
+                            t("Type / for blocks")
+                        })
                         .width(None)
-                        // A block is one logical line, but a long one wraps and grows instead of
-                        // scrolling sideways out of sight.
                         .auto_grow(1, 40)
+                        .reveal_caret_on_focus(true)
                         .autofocus()
                         .on_edit(|s: &mut App| &mut s.nv.line)
                         .on_change(|s: &mut App, _| typed(s))
-                        // A note block is one logical line, so Enter — even with Shift —
-                        // always starts the next block rather than a newline the model
-                        // cannot hold.
                         .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
                             // With everything selected the keys mean something else:
                             // Backspace clears the note, Ctrl+C copies it whole, Escape and
@@ -728,6 +776,9 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                                 }
                             }
                             if key.is_command('a') {
+                                if is_sql(&s.nv.prefix) {
+                                    return false;
+                                }
                                 s.nv.selecting_all = true;
                                 return true;
                             }
@@ -768,7 +819,11 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
                 },
             )
             .child(line)
-            .children(tools::under(s, k));
+            .children(if sql.is_some() {
+                None
+            } else {
+                tools::under(s, k)
+            });
     }
     let plain = |style: TextStyle, ink: Color| {
         let (styled, hidden) = if found == Kind::Code {
@@ -793,7 +848,11 @@ fn block(s: &App, index: usize, line: &str, number: usize, k: &Kit) -> El {
             })
             .collect();
         if found == Kind::Code {
-            if let Some(lang) = super::notes_code::lang(line) {
+            if let Some(lang) = sql
+                .as_ref()
+                .map(|_| "sql")
+                .or_else(|| super::notes_code::lang(line))
+            {
                 let theme = rune_kit::syntax::SyntaxTheme::from_kit(k);
                 spans = theme.spans(&rune_kit::syntax::highlight(Some(lang), words), 0);
             }
@@ -1716,20 +1775,43 @@ mod tests {
     }
 
     #[test]
+    fn pasted_sql_has_one_editor_for_the_entire_query() {
+        let query = "SELECT t.id,\n  t.name,\n  t.amount\nFROM transactions t\nWHERE t.id = 42;";
+        let stored = super::sql_block(query);
+        let (blocks, target, caret) = split_paste("", "", 0, 0, &stored);
+        assert_eq!(blocks, [stored]);
+        assert_eq!((target, caret), (0, query.len()));
+        let (blocks, target, caret) =
+            split_paste("", "BeforeAfter", 6, 6, &super::sql_block(query));
+        assert_eq!(
+            blocks,
+            [
+                "Before".to_owned(),
+                super::sql_block(query),
+                "After".to_owned()
+            ]
+        );
+        assert_eq!((target, caret), (1, query.len()));
+    }
+
+    #[test]
     fn pasting_a_query_into_sql_keeps_one_marker_and_a_visible_caret() {
         let (made, target, caret) = split_paste("```sql ", "", 0, 0, "```sql SELECT 1");
         assert_eq!(made, vec!["```sql SELECT 1"]);
         assert_eq!(target, 0);
         assert_eq!(caret, 8);
         let (_, _, caret) = split_paste("", "", 0, 0, "```sql SELECT 1\n```sql FROM t");
-        assert_eq!(caret, 6);
+        assert_eq!(caret, "SELECT 1\nFROM t".len());
     }
 
     #[test]
     fn enter_leaves_sql_and_legacy_duplicate_markers_stay_out_of_the_editor() {
         for prefix in ["```sql ", "```SQL ", "```sql ```sql "] {
             assert_eq!(next_prefix(prefix), "");
-            assert_eq!(kind(&format!("{prefix}SELECT 1")), (Kind::Code, prefix.len()));
+            assert_eq!(
+                kind(&format!("{prefix}SELECT 1")),
+                (Kind::Code, prefix.len())
+            );
         }
         assert_eq!(next_prefix("```rust "), "```rust ");
     }

@@ -488,6 +488,17 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
 }
 
 fn notch(s: &App, k: &Kit) -> El {
+    let city_hint = if !s.set.city.text.is_empty() && s.set.city.text.trim() == saved(s, CITY, "") {
+        match crate::desk::read().sky {
+            crate::desk::Sky::Known(weather) => format!("{} · {}", weather.city, weather.local_time),
+            crate::desk::Sky::Loading => t("Loading weather…").to_owned(),
+            crate::desk::Sky::Missing => t("Location unclear. Enter a city or add the region.").to_owned(),
+            crate::desk::Sky::Failed => t("Could not load the weather. Check the internet connection, then press Save again.").to_owned(),
+            crate::desk::Sky::Unset => String::new(),
+        }
+    } else {
+        t("Press Enter to save. Clear the city to turn weather off.").to_owned()
+    };
     let first = super::notch_prefs(s).first_tab;
     let reminders = on(s, "notch.task_reminders", true);
     let mut tabs = col().w_full().gap(6.0);
@@ -538,7 +549,7 @@ fn notch(s: &App, k: &Kit) -> El {
         .child(notch_appearance(s,k))
         .child(line(
             t("Weather city"),
-            t("Press Enter to save. Clear the city to turn weather off."),
+            &city_hint,
             Some(row().gap(6.0).center_y().child(
                 field(&s.set.city, t("e.g. Jakarta"), 150.0, k)
                     .on_edit(|s: &mut App| &mut s.set.city)
