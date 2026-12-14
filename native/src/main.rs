@@ -1170,6 +1170,10 @@ fn notch_displays(displays: &[rune::Display]) -> impl Iterator<Item = (String, &
     })
 }
 
+fn notch_display<'a>(displays: &'a [rune::Display], key: &str) -> Option<&'a rune::Display> {
+    notch_displays(displays).find_map(|(name, display)| (name == key).then_some(display))
+}
+
 fn notch_windows(displays: &[rune::Display]) -> Vec<WindowSpec<App>> {
     notch_displays(displays)
         .map(|(key, display)| notch_window(display, &key))
@@ -1433,6 +1437,10 @@ mod tests {
             .map(|(key, display)| (key, display.position.0))
             .collect();
         assert_eq!(keys, [("notch".into(), 0), ("notch-2".into(), -1920), ("notch-3".into(), 1920)]);
+
+        let remaining = [display(1920, false), display(0, true)];
+        assert_eq!(notch_display(&remaining, "notch-2").unwrap().position, (1920, 0));
+        assert!(notch_display(&remaining, "notch-3").is_none());
     }
 
     #[test]

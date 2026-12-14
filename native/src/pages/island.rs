@@ -858,13 +858,16 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
             tx.resize_window_instant((0.0, 0.0));
         }
     } else if !hidden && (requested || s.island.shell.minimized) {
+        let displays = rune::displays();
+        if let Some(display) = crate::notch_display(&displays, &s.island.key) {
+            crate::place_notch(s, display);
+        } else if !displays.is_empty() {
+            // The remaining displays have been renumbered after a disconnect.
+            tx.close_window();
+            return true;
+        }
         if !requested {
             crate::corners::show_notch(&s.island.key);
-        }
-        if let Some((_, display)) = crate::notch_displays(&rune::displays())
-            .find(|(key, _)| *key == s.island.key)
-        {
-            crate::place_notch(s, display);
         }
         s.island.shell.restore();
         tx.wake_after(Duration::ZERO);
