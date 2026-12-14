@@ -1464,7 +1464,7 @@ pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, _: &mut Tx) {
     if s.page != Page::Notes
         || s.nv.source.is_some()
         || s.nv.extract.is_some()
-        || s.nv.meeting.as_ref().is_some_and(|d| d.editing.is_some())
+        || s.nv.meeting.is_some()
         || s.note.and_then(|id| s.store.note(id)).is_none()
         || s.sheet.open
         || s.palette.open
