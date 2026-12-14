@@ -358,7 +358,7 @@ fn post(s: &mut App, tx: &mut Tx) {
     let Some(id) = s.detail.as_ref().map(|detail| detail.id) else {
         return;
     };
-    let mut body = s.edits.comment.text.clone();
+    let body = &s.edits.comment.text;
     let images: Vec<_> = s
         .edits
         .comment_images
@@ -373,11 +373,7 @@ fn post(s: &mut App, tx: &mut Tx) {
         .write(|db| {
             let tx = db.transaction().map_err(|e| e.to_string())?;
             vestra_core::commit_task_images(tx, root.as_deref(), id, &images, |db, assets| {
-                for file in assets {
-                    body.push('\n');
-                    body.push_str(&super::notes_images::image_line(&file.name, file.id));
-                }
-                vestra_core::add_task_comment(db, id, body).map(|_| ())
+                vestra_core::add_task_comment_with_images(db, id, body, assets).map(|_| ())
             })
         })
         .is_some()

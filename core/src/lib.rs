@@ -1200,12 +1200,33 @@ pub fn add_task_comment(
     task_id: i64,
     body: String,
 ) -> Result<TaskComment, String> {
-    let body = body.trim().to_string();
-    if body.is_empty() {
+    add_task_comment_with_images(connection, task_id, &body, &[])
+}
+
+/// A local image reference shared by task comments and notes.
+pub fn image_line(name: &str, id: i64) -> String {
+    let name = name.replace(['[', ']', '\n', '\r'], " ");
+    format!("![{name}](vestra-file:{id})")
+}
+
+pub fn add_task_comment_with_images(
+    connection: &Connection,
+    task_id: i64,
+    text: &str,
+    images: &[FileAsset],
+) -> Result<TaskComment, String> {
+    let mut body = text.trim().to_owned();
+    if body.is_empty() && images.is_empty() {
         return Err("A comment needs text".to_string());
     }
     if body.chars().count() > 4000 {
         return Err("A comment is limited to 4000 characters".to_string());
+    }
+    for file in images {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(&image_line(&file.name, file.id));
     }
     get_task(&connection, task_id)?;
     let timestamp = now_unix();

@@ -189,7 +189,7 @@ fn failed_comment_rolls_back_its_images_and_links() {
         |db, files| {
             paths.extend(files.iter().map(|file| root.join(&file.relative_path)));
             assert_eq!(task_file_links(db).unwrap().len(), 2);
-            add_task_comment(db, 21, "x".repeat(4001)).map(|_| ())
+            add_task_comment_with_images(db, 21, &"x".repeat(4001), files).map(|_| ())
         },
     );
     assert!(result.is_err());
@@ -197,6 +197,21 @@ fn failed_comment_rolls_back_its_images_and_links() {
     assert!(paths.iter().all(|p| !p.exists()));
     assert!(task_file_links(&db).unwrap().is_empty());
     assert!(list_file_assets(&root, &db).unwrap().is_empty());
+
+    let text = "é".repeat(4000);
+    commit_task_images(
+        db.transaction().unwrap(),
+        Some(&root),
+        21,
+        images,
+        |db, files| {
+            let comment = add_task_comment_with_images(db, 21, &text, files)?;
+            assert_eq!(comment.body.lines().next(), Some(text.as_str()));
+            assert_eq!(comment.body.matches("](vestra-file:").count(), 2);
+            Ok(())
+        },
+    )
+    .unwrap();
 }
 
 #[test]
