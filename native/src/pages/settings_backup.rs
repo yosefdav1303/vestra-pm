@@ -131,8 +131,67 @@ pub(super) fn page_name(path: &Path) -> String {
     }
 }
 
+struct ImportedPage {
+    export_id: Option<i64>,
+    title: String,
+    body: String,
+}
+
+fn insert_pages(db: &mut rusqlite::Connection, pages: Vec<ImportedPage>) -> Result<(), String> {
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let mut ids = std::collections::HashMap::new();
+    let mut linked = Vec::new();
+    for page in pages {
+        let body = if page.body.is_empty() {
+            page.title.clone()
+        } else {
+            page.body
+        };
+        let note = vestra_core::create_note(
+            &tx,
+            page.title,
+            String::new(),
+            String::new(),
+            body,
+            None,
+            None,
+        )?;
+        if let Some(old) = page.export_id {
+            ids.entry(old)
+                .and_modify(|id| *id = None)
+                .or_insert(Some(note.id));
+        }
+        if note.body.contains("](vestra-note:") {
+            linked.push((note.id, note.body));
+        }
+    }
+    // A file may precede its source in the selection. Resolve only unique IDs
+    // from this batch, never an unrelated page in the destination workspace.
+    for (id, body) in linked {
+        let rewritten = body
+            .split('\n')
+            .map(|line| {
+                let Some((label, old)) = super::notes_tools::note_reference(line) else {
+                    return line.to_owned();
+                };
+                match ids.get(&old) {
+                    Some(Some(new)) => format!("[{label}](vestra-note:{new})"),
+                    _ => format!("{label} · #{old} ({})", t("unavailable")),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        tx.execute(
+            "UPDATE notes SET body=?1 WHERE id=?2",
+            rusqlite::params![rewritten, id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
 pub(super) fn import_pages(s: &mut App, paths: Vec<PathBuf>) {
-    let pages: Vec<(String, String)> = paths
+    let pages: Vec<_> = paths
         .iter()
         .filter_map(|path| {
             let name = page_name(path);
@@ -141,29 +200,24 @@ pub(super) fn import_pages(s: &mut App, paths: Vec<PathBuf>) {
             } else {
                 name
             };
-            std::fs::read_to_string(path)
-                .ok()
-                .map(|text| page_from(&text, &name))
+            let text = std::fs::read_to_string(path).ok()?;
+            let (title, body) = page_from(&text, &name);
+            // export_notes_markdown_zip names each file <title>-<id>.md.
+            let export_id = name.rsplit_once('-').and_then(|(_, id)| id.parse().ok());
+            Some(ImportedPage {
+                export_id,
+                title,
+                body,
+            })
         })
         .collect();
     let failed = paths.len() - pages.len();
     let done = pages.len();
-    if done > 0 {
-        s.store.write(move |connection| {
-            for (title, body) in pages {
-                let body = if body.is_empty() { title.clone() } else { body };
-                vestra_core::create_note(
-                    connection,
-                    title,
-                    String::new(),
-                    String::new(),
-                    body,
-                    None,
-                    None,
-                )?;
-            }
-            Ok(())
-        });
+    if done > 0
+        && s.store
+            .write(move |connection| insert_pages(connection, pages))
+            .is_some()
+    {
         s.set.said = Some(format!("{done} {}", t("pages imported.")));
     }
     if failed > 0 {

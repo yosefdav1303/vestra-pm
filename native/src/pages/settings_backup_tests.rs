@@ -15,6 +15,34 @@ fn a_markdown_file_is_named_by_its_first_heading_else_by_the_file() {
 }
 
 #[test]
+fn markdown_links_follow_the_imported_source_even_if_its_old_id_is_taken() {
+    let mut db = vestra_core::open_database(Path::new(":memory:")).unwrap();
+    let page = |id, title: &str, body: &str| ImportedPage {
+        export_id: Some(id),
+        title: title.into(),
+        body: body.into(),
+    };
+    insert_pages(&mut db, vec![page(1, "Other", "Keep")]).unwrap();
+    insert_pages(
+        &mut db,
+        vec![
+            page(
+                2,
+                "Decision",
+                "[Source](vestra-note:1)\n[Other](vestra-note:3)",
+            ),
+            page(1, "Meeting", "Notes"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(vestra_core::get_note(&db, 1).unwrap().body, "Keep");
+    assert_eq!(
+        vestra_core::get_note(&db, 2).unwrap().body,
+        format!("[Source](vestra-note:3)\nOther · #3 ({})", t("unavailable"))
+    );
+}
+
+#[test]
 fn a_notion_file_name_loses_its_id() {
     assert_eq!(
         page_name(Path::new("Roadmap 0123456789abcdef0123456789abcdef.md")),
