@@ -99,6 +99,29 @@ fn tagged(line: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("```sql "))
 }
 
+/// A duplicate, move or deletion can bring two old per-line queries together.
+/// Fence only the second query at that boundary to keep the editor indices stable.
+pub fn join_blocks(blocks: &[String]) -> String {
+    let mut body = String::new();
+    let mut legacy = false;
+    for (i, block) in blocks.iter().enumerate() {
+        if i > 0 {
+            body.push('\n');
+        }
+        if legacy
+            && tagged(block)
+            && let Some(sql) = query(block)
+        {
+            body.push_str(&sql_block(&sql));
+            legacy = false;
+        } else {
+            body.push_str(block);
+            legacy = tagged(block);
+        }
+    }
+    body
+}
+
 /// Group complete fences and old per-line SQL markers without rewriting the
 /// stored body. Older HTML pastes can also be plain, terminated SELECTs.
 pub fn blocks(body: &str) -> Vec<String> {
@@ -208,6 +231,17 @@ mod tests {
         assert_eq!(parts.len(), 4);
         assert_eq!(query(&parts[1]).as_deref(), Some(sql));
         assert_eq!(parts.join("\n"), body);
+    }
+
+    #[test]
+    fn adjacent_legacy_queries_keep_distinct_editors() {
+        let old = "```sql SELECT id\n```sql FROM tasks;";
+        let body = join_blocks(&[old.into(), old.into(), "Next paragraph".into()]);
+        let parts = blocks(&body);
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0], old);
+        assert_eq!(query(&parts[1]), query(old));
+        assert_eq!(parts[2], "Next paragraph");
     }
 
     #[test]

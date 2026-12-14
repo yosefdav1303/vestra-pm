@@ -179,7 +179,7 @@ fn ago(at: i64) -> String {
 }
 
 pub(super) fn set_body(s: &mut App, lines: &[String]) {
-    s.note_body = TextEdit::new(lines.join("\n"));
+    s.note_body = TextEdit::new(super::notes_code::join_blocks(lines));
     edited(s);
 }
 
