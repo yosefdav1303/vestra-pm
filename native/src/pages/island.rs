@@ -273,7 +273,6 @@ pub struct Shell {
     hovered: bool,
     /// Closest approach to the top edge and when the pointer reached it.
     approach: Option<(f32, Instant)>,
-    pointer_left_at: Option<Instant>,
     since: Instant,
     checked: Instant,
     size: (f32, f32),
@@ -302,7 +301,6 @@ impl Default for Shell {
             summoned: false,
             hovered: false,
             approach: None,
-            pointer_left_at: None,
             since: Instant::now(),
             checked: Instant::now(),
             size: (0.0, 0.0),
@@ -394,17 +392,13 @@ impl Shell {
     }
 
     fn tab_on_open(
-        &mut self,
-        current: usize,
+        &self,
         timing: bool,
         media: Option<&crate::desk::Media>,
+        shared: Option<(usize, Instant)>,
     ) -> usize {
-        if self
-            .pointer_left_at
-            .take()
-            .is_some_and(|left| left.elapsed() < RESUME_TAB_FOR)
-        {
-            return current;
+        if let Some((tab, _)) = shared.filter(|(_, left)| left.elapsed() < RESUME_TAB_FOR) {
+            return tab;
         }
         self.prefs.opening_tab(timing, media)
     }
@@ -429,7 +423,6 @@ impl Shell {
 
     /// Moves between modes; `idle` says the pill has nothing but the clock to show.
     pub fn step(&mut self, event: Event, idle: bool) {
-        let was_open = self.open();
         let behavior = self.prefs.behavior;
         match event {
             Event::Entered(depth) => {
@@ -523,10 +516,6 @@ impl Shell {
         {
             self.turn(Mode::Dodged);
         }
-        if was_open && !self.open() {
-            self.pointer_left_at =
-                matches!(event, Event::Left | Event::Pointer { .. }).then(Instant::now);
-        }
         if behavior != Behavior::Dodge && self.mode == Mode::Dodged {
             self.turn(Mode::Pill);
         }
@@ -589,6 +578,36 @@ impl Shell {
 /// first read reaches the Notch on every monitor, not only the first window to tick.
 static PREFS_VERSION: AtomicU64 = AtomicU64::new(1);
 static RESTORE_VERSION: AtomicU64 = AtomicU64::new(0);
+
+/// The latest pointer close is shared by the Notch on every monitor.
+static POINTER_CLOSE: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+
+fn remember_pointer_close(tab: usize) {
+    if let Ok(mut close) = POINTER_CLOSE.lock() {
+        *close = Some((tab, Instant::now()));
+    }
+}
+
+fn forget_pointer_close() {
+    if let Ok(mut close) = POINTER_CLOSE.lock() {
+        *close = None;
+    }
+}
+
+fn take_pointer_close() -> Option<(usize, Instant)> {
+    POINTER_CLOSE
+        .lock()
+        .ok()
+        .and_then(|mut close| close.take())
+}
+
+fn record_pointer_close(event: Event, tab: usize) {
+    if matches!(event, Event::Left | Event::Pointer { .. }) {
+        remember_pointer_close(tab);
+    } else {
+        forget_pointer_close();
+    }
+}
 
 pub fn notch_restored() {
     RESTORE_VERSION.fetch_add(1, Ordering::Relaxed);
@@ -713,15 +732,17 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
         }
         if before == Mode::Open {
             super::notch_tray::leave(s);
+            record_pointer_close(event, s.island.tab);
         }
         if s.island.shell.open() {
             s.island.detail = None;
             s.island.city_edit = false;
             s.open = None;
+            let shared = take_pointer_close();
             s.island.tab = s.island.shell.tab_on_open(
-                s.island.tab,
                 s.timer.running.is_some(),
                 s.island.desk.media.as_ref(),
+                shared,
             );
             s.store.reload();
         }
