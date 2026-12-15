@@ -48,16 +48,14 @@ fn a_quick_return_resumes_calendar_on_each_hover_path() {
             notch.step(Event::Open, true);
             notch.step(exit, true);
             assert_eq!(notch.mode, Mode::Pill);
-            assert!(notch.pointer_left_at.is_some());
-            notch.pointer_left_at = Some(Instant::now() - Duration::from_secs(29));
             notch.step(Event::Entered(Some(0.0)), true);
             if behavior == Behavior::Hide {
                 notch.since = Instant::now() - OPEN_AFTER;
                 notch.step(Event::Tick, true);
             }
             assert!(notch.open());
-            assert_eq!(notch.tab_on_open(4, true, None), 4);
-            assert!(notch.pointer_left_at.is_none());
+            let close = Instant::now() - Duration::from_secs(29);
+            assert_eq!(notch.tab_on_open(true, None, Some((4, close))), 4);
         }
     }
 }
@@ -71,15 +69,36 @@ fn expiry_or_deliberate_close_restores_normal_tab_priority() {
     };
     notch.step(Event::Open, true);
     notch.step(Event::Left, true);
-    let left = Instant::now() - Duration::from_secs(30);
-    notch.pointer_left_at = Some(left);
-    notch.step(Event::Left, true);
-    assert_eq!(notch.pointer_left_at, Some(left));
     notch.step(look(true, false), true);
-    assert_eq!(notch.tab_on_open(4, false, Some(&track)), 3);
+    let expired = Instant::now() - Duration::from_secs(30);
+    assert_eq!(notch.tab_on_open(false, Some(&track), Some((4, expired))), 3);
     notch.step(Event::Handle, true);
     notch.step(Event::Open, true);
-    assert_eq!(notch.tab_on_open(4, true, Some(&track)), 2);
+    assert_eq!(notch.tab_on_open(true, Some(&track), None), 2);
+}
+
+#[test]
+fn a_quick_return_on_one_notch_resumes_calendar_on_another() {
+    let other = shell(Behavior::Dodge);
+    let close = Instant::now() - Duration::from_secs(2);
+    assert_eq!(other.tab_on_open(true, None, Some((4, close))), 4);
+
+    let expired = Instant::now() - Duration::from_secs(30);
+    assert_eq!(other.tab_on_open(true, None, Some((4, expired))), 2);
+}
+
+#[test]
+fn pointer_closes_are_shared_and_handles_forget_them() {
+    for exit in [Event::Left, look(false, false)] {
+        record_pointer_close(exit, 4);
+        let close = take_pointer_close().expect("pointer close is remembered");
+        assert_eq!(close.0, 4);
+        assert!(close.1.elapsed() < RESUME_TAB_FOR);
+    }
+
+    record_pointer_close(Event::Left, 4);
+    record_pointer_close(Event::Handle, 0);
+    assert!(take_pointer_close().is_none());
 }
 
 #[test]
