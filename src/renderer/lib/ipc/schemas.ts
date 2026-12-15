@@ -259,6 +259,18 @@ export const fileAssetSchema = z
   );
 export type FileAsset = z.infer<typeof fileAssetSchema>;
 
+export const clipboardImageSchema = z
+  .object({
+    name: z.string(),
+    mime_type: z.string(),
+    bytes: z.array(z.number().int().min(0).max(255)),
+  })
+  .transform(({ mime_type, ...rest }) => ({
+    ...rest,
+    mimeType: mime_type,
+  }));
+export type ClipboardImage = z.infer<typeof clipboardImageSchema>;
+
 export const filesSchema = z.array(fileAssetSchema);
 
 export const filePreviewSchema = z

@@ -1,4 +1,4 @@
-use super::assistant_attach::{Doc, outgoing, shown};
+use super::assistant_attach::{Doc, image_bytes, outgoing, pasted_image, shown};
 use std::path::PathBuf;
 
 fn doc(name: &str, text: &str) -> Doc {
@@ -14,6 +14,54 @@ fn doc(name: &str, text: &str) -> Doc {
 fn a_first_question_without_documents_is_sent_as_typed() {
     assert_eq!(outgoing(&[], &[], "hello"), "hello");
     assert_eq!(shown("hello", &[]), "hello");
+}
+
+#[test]
+fn clipboard_png_bytes_become_a_provider_image_attachment() {
+    use base64::Engine;
+
+    let png = [137, 80, 78, 71, 13, 10, 26, 10];
+    let doc = image_bytes("pasted.png", "image/png", &png, None).expect("image attachment");
+
+    assert_eq!(doc.name, "pasted.png");
+    assert!(doc.text.is_empty());
+    assert!(doc.source.is_none());
+    let image = doc.image.expect("provider image");
+    assert_eq!(image.mime_type, "image/png");
+    assert_eq!(
+        image.data,
+        base64::engine::general_purpose::STANDARD.encode(png)
+    );
+}
+
+#[test]
+fn oversized_clipboard_bitmaps_are_resized_to_provider_jpegs() {
+    let mut pixels = image::ImageBuffer::new(1400, 1200);
+    for (x, y, pixel) in pixels.enumerate_pixels_mut() {
+        let mut noise = x.wrapping_mul(1_664_525).wrapping_add(y.wrapping_mul(1_013_904_223));
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        *pixel = image::Rgba([
+            noise as u8,
+            (noise >> 8) as u8,
+            (noise >> 16) as u8,
+            255,
+        ]);
+    }
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(pixels)
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .expect("png encoding");
+    let png = encoded.into_inner();
+    assert!(png.len() > 5 * 1024 * 1024);
+
+    let (ext, mime, jpeg) = pasted_image(&png).expect("compressed clipboard image");
+
+    assert_eq!(ext, "jpg");
+    assert_eq!(mime, "image/jpeg");
+    assert!(jpeg.len() <= 5 * 1024 * 1024);
+    assert!(jpeg.starts_with(&[255, 216]));
 }
 
 #[test]

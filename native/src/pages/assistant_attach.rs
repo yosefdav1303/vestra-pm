@@ -56,6 +56,28 @@ fn cut(words: &str, most: usize) -> String {
     words.chars().take(most).collect()
 }
 
+pub fn image_bytes(
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+    source: Option<PathBuf>,
+) -> Result<Doc, String> {
+    if bytes.len() > IMAGE_BYTES {
+        return Err(t("Images larger than 5 MB are not supported.").to_owned());
+    }
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(Doc {
+        name: name.to_owned(),
+        text: String::new(),
+        image: Some(Image {
+            mime_type: mime.to_owned(),
+            data,
+        }),
+        source,
+    })
+}
+
 pub fn read(path: &Path) -> Result<Doc, String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
     let name = path
@@ -63,21 +85,7 @@ pub fn read(path: &Path) -> Result<Doc, String> {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     if let Some(mime) = mime(&name) {
-        if bytes.len() > IMAGE_BYTES {
-            return Err(t("Images larger than 5 MB are not supported.").to_owned());
-        }
-        use base64::Engine;
-        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let image = Some(Image {
-            mime_type: mime.to_owned(),
-            data,
-        });
-        return Ok(Doc {
-            name,
-            text: String::new(),
-            image,
-            source: Some(path.to_path_buf()),
-        });
+        return image_bytes(&name, mime, &bytes, Some(path.to_path_buf()));
     }
     let text = super::assistant_docs::text(&name, bytes)?;
     Ok(Doc {
@@ -119,6 +127,59 @@ pub fn add_paths(s: &mut App, paths: &[PathBuf]) {
             Err(error) => s.chat.error = Some(error),
         }
     }
+}
+
+/// Clipboard bitmaps follow the React composer: oversized screenshots are resized
+/// and sent as JPEG so a 4K paste still fits the provider attachment budget.
+pub(super) fn pasted_image(png: &[u8]) -> Result<(String, String, Vec<u8>), String> {
+    if png.len() <= IMAGE_BYTES {
+        return Ok(("png".to_owned(), "image/png".to_owned(), png.to_vec()));
+    }
+    let image = image::load_from_memory(png)
+        .map_err(|_| t("The image could not be read.").to_owned())?
+        .thumbnail(1280, 1280);
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image.to_rgb8())
+        .write_to(&mut encoded, image::ImageFormat::Jpeg)
+        .map_err(|_| t("The image could not be read.").to_owned())?;
+    let bytes = encoded.into_inner();
+    if bytes.len() > IMAGE_BYTES {
+        return Err(t("Images larger than 5 MB are not supported.").to_owned());
+    }
+    Ok(("jpg".to_owned(), "image/jpeg".to_owned(), bytes))
+}
+
+fn push_doc(s: &mut App, doc: Result<Doc, String>) {
+    if s.chat.docs.len() >= MOST {
+        s.chat.error = Some(t("You can attach up to 4 files.").to_owned());
+        return;
+    }
+    match doc {
+        Ok(doc) => s.chat.docs.push(doc),
+        Err(error) => s.chat.error = Some(error),
+    }
+}
+
+/// Clipboard images and files become staged attachments; plain text falls through
+/// to the composer's normal paste. Images win over any alt text or link beside them.
+pub fn paste(s: &mut App, content: &rune::ClipboardContent) -> bool {
+    if let Some(image) = content.image() {
+        s.chat.error = None;
+        let doc = pasted_image(image.png()).and_then(|(ext, mime, bytes)| {
+            let name = format!(
+                "pasted-{}.{ext}",
+                chrono::Local::now().format("%Y-%m-%d-%H-%M-%S")
+            );
+            image_bytes(&name, &mime, &bytes, None)
+        });
+        push_doc(s, doc);
+        return true;
+    }
+    if !content.files().is_empty() {
+        add_paths(s, content.files());
+        return true;
+    }
+    false
 }
 
 /// `VESTRA_PICK_PATHS` (split on `|`) stands in for the dialog in automated tests.
