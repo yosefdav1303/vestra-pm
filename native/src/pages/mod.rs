@@ -47,6 +47,8 @@ mod calendar_drag;
 #[cfg(test)]
 mod calendar_drag_tests;
 mod canvas;
+#[cfg(test)]
+mod canvas_tests;
 mod canvas_layout;
 mod canvas_link;
 #[cfg(test)]
