@@ -548,6 +548,10 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 pick_model,
             )
             .label(t("AI model"))
+            // Model IDs share long vendor prefixes, so the default content-sized menu collapses
+            // before their distinguishing suffixes. Give the popup the same width it would use
+            // for full labels instead of sizing it from truncated text.
+            .menu_width(360.0)
             .build(k, layer),
         )
         .children(context_badge(s, k))
