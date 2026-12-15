@@ -631,19 +631,20 @@ fn pill(s: &App) -> El {
                 .map_or_else(|| t("Free session").to_owned(), |task| task.title.clone());
             let total = s.timer.total().max(1) as f32;
             let done = 1.0 - s.timer.shown as f32 / total;
+            let tone = ui::rgb(if s.timer.on_break { OK } else { AMBER });
             line = line
-                .child(icon(&ui::TIMER, 13.0).color(ui::rgb(AMBER)))
+                .child(icon(&ui::TIMER, 13.0).color(tone))
                 .child(
                     text(clock(s.timer.shown))
                         .font(face(13.0, 700.0))
-                        .color(ui::rgb(AMBER)),
+                        .color(tone),
                 )
                 .child(el().grow(1.0).min_w(0.0).child(small(title).truncate()))
                 .child(
                     el().size(28.0, 3.0).radius(2.0).fill(ink(0.25)).child(
                         el().size(28.0 * done.clamp(0.0, 1.0), 3.0)
                             .radius(2.0)
-                            .fill(ui::rgb(AMBER)),
+                            .fill(tone),
                     ),
                 );
         }
