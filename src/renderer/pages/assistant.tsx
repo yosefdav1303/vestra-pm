@@ -3138,8 +3138,21 @@ export function AssistantPage() {
                 setSkillIndex(0);
               }}
               onPaste={(event) => {
-                const files = Array.from(event.clipboardData.files).filter(
-                  (file) => file.type.startsWith("image/"),
+                const data = event.clipboardData;
+                const directFiles = Array.from(data.files);
+                const itemFiles = Array.from(data.items)
+                  .filter((item) => item.kind === "file")
+                  .map((item) => item.getAsFile())
+                  .filter((file): file is File => file !== null);
+                const files = [...directFiles, ...itemFiles].filter(
+                  (file, index, all) =>
+                    file.type.startsWith("image/") &&
+                    all.findIndex(
+                      (entry) =>
+                        entry.name === file.name &&
+                        entry.size === file.size &&
+                        entry.type === file.type,
+                    ) === index,
                 );
                 if (files.length > 0) {
                   event.preventDefault();
@@ -3147,17 +3160,29 @@ export function AssistantPage() {
                   return;
                 }
                 if (!isDesktop()) return;
-                if (event.clipboardData.getData("text/plain")) return;
-                void readClipboardImage().then((bytes) => {
-                  if (!bytes?.length) return;
-                  event.preventDefault();
-                  const file = new File(
-                    [new Uint8Array(bytes)],
-                    `pasted-${Date.now()}.png`,
-                    { type: "image/png" },
-                  );
-                  void addAttachmentFiles([file]);
-                });
+                const types = Array.from(data.types, (type) =>
+                  type.toLowerCase(),
+                );
+                const mayHaveImage = types.some(
+                  (type) => type === "files" || type.startsWith("image/"),
+                );
+                if (data.getData("text/plain") && !mayHaveImage) return;
+                event.preventDefault();
+                void readClipboardImage()
+                  .then((image) => {
+                    if (!image?.bytes.length) return;
+                    const file = new File(
+                      [new Uint8Array(image.bytes)],
+                      image.name || `pasted-${Date.now()}.png`,
+                      { type: image.mimeType || "image/png" },
+                    );
+                    void addAttachmentFiles([file]);
+                  })
+                  .catch((error) => {
+                    toast.error(
+                      error instanceof Error ? error.message : String(error),
+                    );
+                  });
               }}
               onKeyDown={(event) => {
                 if (skills.length > 0) {

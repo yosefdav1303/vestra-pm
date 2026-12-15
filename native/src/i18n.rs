@@ -970,6 +970,7 @@ pub fn t(source: &str) -> &str {
         }
         "Diagram" => "Diagram",
         "Images larger than 5 MB are not supported." => "Gambar di atas 5 MB tidak didukung.",
+        "The image could not be read." => "Gambar tidak bisa dibaca.",
         "Attach image or document" => "Lampirkan gambar atau dokumen",
         "Answer sources" => "Sumber jawaban",
         "Web search failed" => "Pencarian web gagal",

@@ -2,7 +2,10 @@
 //! UI mockups, stored in the same rows the React canvas uses.
 
 use rune::icon;
-use rune::{Color, Drag, El, Phase, TextEdit, TextStyle, Tx, WheelEvent, col, el, row, text};
+use rune::{
+    Color, Drag, El, Phase, Pixels, PixelsWrap, TextEdit, TextStyle, Tx, WheelEvent, col, el,
+    row, text,
+};
 use rune_kit::{Kit, TextInput};
 use vestra_core::{CanvasItem, CanvasPlacement, design_preset, is_ui_shell, parse_canvas_ui};
 
@@ -23,6 +26,7 @@ pub struct Board {
     viewport: (f32, f32),
     pub pan: (f32, f32),
     pan_from: (f32, f32),
+    pan_moved: bool,
     pub zoom: f32,
     pub pick: Option<i64>,
     /// The items being dragged and how far, in canvas units.
@@ -42,6 +46,7 @@ impl Default for Board {
             viewport: (0.0, 0.0),
             pan: (24.0, 24.0),
             pan_from: (0.0, 0.0),
+            pan_moved: false,
             zoom: 1.0,
             pick: None,
             grab: None,
@@ -162,6 +167,11 @@ fn carried(s: &App, id: i64) -> Vec<i64> {
     ids
 }
 
+/// React's canvas waits for three points of pointer travel before a press becomes a drag.
+pub(super) fn past_drag_slop(dx: f32, dy: f32) -> bool {
+    dx.abs() + dy.abs() > 3.0
+}
+
 fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
     let zoom = f64::from(s.board.zoom);
     let moved = (f64::from(drag.dx) / zoom, f64::from(drag.dy) / zoom);
@@ -180,6 +190,9 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
         }
         Phase::Move if s.board.erasing || s.board.tools.tool == Tool::Link => {}
         Phase::Move => {
+            if s.board.grab.is_none() && !past_drag_slop(drag.dx, drag.dy) {
+                return;
+            }
             s.board.grab = Some((carried(s, id), moved.0, moved.1));
             tx.instant();
         }
@@ -214,11 +227,16 @@ fn drag_board(s: &mut App, drag: &mut Drag, tx: &mut Tx) {
     match drag.phase {
         Phase::Down => {
             s.board.pan_from = s.board.pan;
+            s.board.pan_moved = false;
             (s.board.pick, s.board.menu) = (None, false);
             (s.board.tools.fly, s.board.tools.link_from) = (None, None);
             s.board.tools.said = None;
         }
         Phase::Move => {
+            if !s.board.pan_moved && !past_drag_slop(drag.dx, drag.dy) {
+                return;
+            }
+            s.board.pan_moved = true;
             s.board.pan = (s.board.pan_from.0 + drag.dx, s.board.pan_from.1 + drag.dy);
             tx.instant();
         }
@@ -399,6 +417,50 @@ fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
     Some(view)
 }
 
+/// Grid steps are snapped to quarter points so one small tile can be reused while panning.
+pub(super) fn grid_step(raw: f32) -> (u32, f32) {
+    let key = (raw * 4.0).round().max(80.0) as u32;
+    (key, key as f32 / 4.0)
+}
+
+pub(super) fn grid_tile(key: u32) -> Pixels {
+    thread_local! {
+        static TILE: std::cell::RefCell<Option<(u32, Pixels)>> = const { std::cell::RefCell::new(None) };
+    }
+    TILE.with(|cached| {
+        if let Some((cached_key, tile)) = &*cached.borrow()
+            && *cached_key == key
+        {
+            return tile.clone();
+        }
+        let size = key as usize;
+        let mut rgba = vec![0; size * size * 4];
+        // The tile draws at a quarter of its raster size, so these six raster pixels
+        // land as the same 1.5-point dot the element grid drew.
+        let center = 3.0;
+        let radius = 3.0;
+        for y in 0..size.min(7) {
+            for x in 0..size.min(7) {
+                let distance = ((x as f32 + 0.5 - center).powi(2)
+                    + (y as f32 + 0.5 - center).powi(2))
+                .sqrt();
+                let coverage = (radius + 0.5 - distance).clamp(0.0, 1.0);
+                if coverage <= 0.0 {
+                    continue;
+                }
+                let at = (y * size + x) * 4;
+                rgba[at] = 255;
+                rgba[at + 1] = 255;
+                rgba[at + 2] = 255;
+                rgba[at + 3] = (23.0 * coverage).round() as u8;
+            }
+        }
+        let tile = Pixels::from_rgba(key, key, rgba);
+        *cached.borrow_mut() = Some((key, tile.clone()));
+        tile
+    })
+}
+
 fn board(s: &App, k: &Kit) -> El {
     let z = s.board.zoom;
     let position = |item: &CanvasItem| {
@@ -416,26 +478,26 @@ fn board(s: &App, k: &Kit) -> El {
         .size(BOARD.0, BOARD.1)
         .on_drag(drag_board)
         .on_wheel(wheel_zoom);
-    // The dot grid thins out when zoomed far out, so the count stays bounded.
-    let mut step = 22.0 * z;
-    while step < 20.0 {
-        step *= 2.0;
+    // The dot grid thins out when zoomed far out. It draws as one repeating tile so
+    // panning does not rebuild hundreds of tiny dot elements on every pointer move.
+    let mut raw_step = 22.0 * z;
+    while raw_step < 20.0 {
+        raw_step *= 2.0;
     }
-    let dot = rune::Color::WHITE.alpha(0.09);
-    let (mut y, x0) = (
-        s.board.pan.1.rem_euclid(step),
-        s.board.pan.0.rem_euclid(step),
+    let (tile_key, step) = grid_step(raw_step);
+    let (y0, x0) = (
+        s.board.pan.1.rem_euclid(step) - step,
+        s.board.pan.0.rem_euclid(step) - step,
     );
-    while y < s.board.viewport.1 {
-        let mut x = x0;
-        let mut line = el().absolute(0.0, y).size(BOARD.0, 1.5);
-        while x < s.board.viewport.0 {
-            line = line.child(el().absolute(x, 0.0).size(1.5, 1.5).radius(1.0).fill(dot));
-            x += step;
-        }
-        surface = surface.child(line);
-        y += step;
-    }
+    surface = surface.child(
+        el().absolute(0.0, 0.0)
+            .size(s.board.viewport.0, s.board.viewport.1)
+            .pixels_wrap(
+                &grid_tile(tile_key),
+                [x0, y0, step, step],
+                PixelsWrap::Repeat,
+            ),
+    );
     // Screens sit under the parts placed on them.
     let shell = |item: &&CanvasItem| {
         item.kind == "frame"
@@ -501,13 +563,34 @@ pub(super) fn pop_on(base: El, k: &Kit) -> El {
         .shadow(8.0, 24.0, Color::BLACK.alpha(0.35))
 }
 
-/// The wheel zooms at the pointer, as in React, on the board and on the pen layer over it.
+/// A notched mouse wheel zooms, while continuous trackpad, free-wheel and touch pans move
+/// the board itself. Windows precision touchpads can arrive as fractional line deltas rather
+/// than `precise` pixel deltas, so the continuous-device signal is `!notch` as well. Ctrl keeps
+/// pinch/ctrl-wheel zooming even when the platform marks it precise.
+pub(super) fn wheel_move(wheel: &WheelEvent) -> ((f32, f32), Option<f32>) {
+    if wheel.mods.ctrl {
+        return ((0.0, 0.0), Some((wheel.dy * 0.0015).exp()));
+    }
+    if wheel.precise || wheel.touch || !wheel.notch {
+        return ((wheel.dx, wheel.dy), None);
+    }
+    (
+        (wheel.dx, 0.0),
+        (wheel.dy != 0.0).then(|| (wheel.dy * 0.0015).exp()),
+    )
+}
+
+/// The wheel zooms at the pointer as in React, or pans the board on a trackpad.
 pub fn wheel_zoom(s: &mut App, wheel: WheelEvent, tx: &mut Tx) -> bool {
     // A stroke being drawn keeps its points on screen until it lands, at the zoom it began at.
     if !s.board.tools.points.is_empty() {
         return true;
     }
-    zoom_at(s, (wheel.dy * 0.0015).exp(), (wheel.x, wheel.y));
+    let ((dx, dy), zoom) = wheel_move(&wheel);
+    s.board.pan = (s.board.pan.0 + dx, s.board.pan.1 + dy);
+    if let Some(factor) = zoom {
+        zoom_at(s, factor, (wheel.x, wheel.y));
+    }
     tx.instant();
     true
 }
