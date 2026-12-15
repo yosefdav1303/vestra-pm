@@ -598,6 +598,9 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .auto_grow(2, 160)
                 .placeholder(t("Ask, or type / for skills…"))
                 .on_edit(|s: &mut App| &mut s.chat.prompt)
+                .on_input_paste(|s: &mut App, content, _| {
+                    super::assistant_attach::paste(s, content)
+                })
                 // Enter sends; Shift+Enter keeps its newline.
                 .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
                     if key.key != rune::Key::Enter || key.mods.shift {
