@@ -2801,10 +2801,80 @@ fn clipboard_png() -> Result<Option<Vec<u8>>, String> {
     Ok(Some(bytes))
 }
 
-/// Membaca gambar clipboard sebagai PNG untuk lampiran Assistant tanpa menyimpannya dulu.
+#[derive(Debug, Serialize)]
+pub struct ClipboardImage {
+    pub name: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
+fn clipboard_image_file(paths: &[PathBuf]) -> Result<Option<ClipboardImage>, String> {
+    const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
+
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        let mime_type = mime_for(name);
+        if !mime_type.starts_with("image/") {
+            continue;
+        }
+        let size = fs::metadata(path).map_err(|error| error.to_string())?.len();
+        if size > MAX_IMAGE_BYTES {
+            return Err(format!("{name} exceeds the 50 MB limit and was not pasted."));
+        }
+        let bytes = fs::read(path).map_err(|error| error.to_string())?;
+        return Ok(Some(ClipboardImage {
+            name: name.to_string(),
+            mime_type,
+            bytes,
+        }));
+    }
+    Ok(None)
+}
+
+/// Gambar clipboard untuk Assistant: bitmap langsung lebih dulu, lalu file gambar
+/// yang disalin dari file manager. Beberapa WebView tidak menyerahkan keduanya
+/// lewat event paste DOM.
+fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+    match clipboard.get_image() {
+        Ok(image) => {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder =
+                    png::Encoder::new(&mut bytes, image.width as u32, image.height as u32);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+                writer
+                    .write_image_data(&image.bytes)
+                    .map_err(|error| error.to_string())?;
+            }
+            return Ok(Some(ClipboardImage {
+                name: "pasted-image.png".to_string(),
+                mime_type: "image/png".to_string(),
+                bytes,
+            }));
+        }
+        Err(arboard::Error::ContentNotAvailable | arboard::Error::ConversionFailure) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+
+    let paths = match clipboard.get().file_list() {
+        Ok(paths) => paths,
+        Err(arboard::Error::ContentNotAvailable) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    clipboard_image_file(&paths)
+}
+
+/// Membaca gambar clipboard untuk lampiran Assistant tanpa menyimpannya dulu.
 #[tauri::command]
-fn read_clipboard_image() -> Result<Option<Vec<u8>>, String> {
-    clipboard_png()
+async fn read_clipboard_image() -> Result<Option<ClipboardImage>, String> {
+    tauri::async_runtime::spawn_blocking(clipboard_image)
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// Menyimpan gambar clipboard ke Files; `None` bila clipboard tidak berisi gambar.
