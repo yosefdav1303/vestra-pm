@@ -174,6 +174,10 @@ pub fn delete(s: &mut App, id: i64) {
     {
         push(s, Step::Delete(gone));
     }
+    if s.board.editing == Some(id) {
+        s.board.editing = None;
+        s.board.draft.focused = false;
+    }
     s.board.pick = None;
 }
 
@@ -474,6 +478,22 @@ pub fn handle(id: i64, corner: (f32, f32), k: &Kit) -> El {
 }
 
 pub fn shape_view(item: &CanvasItem, w: f32, h: f32, z: f32, k: &Kit) -> El {
+    shape_view_caption(item, w, h, z, k, true)
+}
+
+/// The shape without its saved caption, for the inline editor that replaces the caption.
+pub fn shape_view_without_caption(item: &CanvasItem, w: f32, h: f32, z: f32, k: &Kit) -> El {
+    shape_view_caption(item, w, h, z, k, false)
+}
+
+fn shape_view_caption(
+    item: &CanvasItem,
+    w: f32,
+    h: f32,
+    z: f32,
+    k: &Kit,
+    caption: bool,
+) -> El {
     let color = ink(&item.color);
     let kind = item.text.lines().next().unwrap_or("rect");
     let label = Caption::shape(item);
@@ -513,7 +533,7 @@ pub fn shape_view(item: &CanvasItem, w: f32, h: f32, z: f32, k: &Kit) -> El {
                 .border(2.0, color),
         ),
     };
-    if label.lines.is_empty() {
+    if !caption || label.lines.is_empty() {
         return view;
     }
     let offset = if kind == "arrow" { -h / 4.0 } else { 0.0 };

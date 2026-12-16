@@ -1024,6 +1024,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 && (key.mods.cmd || key.mods.ctrl)
                 && !s.palette.open
                 && !s.sheet.open
+                && s.board.editing.is_none()
             {
                 pages::open_sheet(s, pages::SheetTab::Task, "");
                 return true;

@@ -1139,6 +1139,8 @@ pub fn t(source: &str) -> &str {
         "New canvas name" => "Nama canvas baru",
         "Save text" => "Simpan teks",
         "Text of the selected item" => "Teks item yang dipilih",
+        "Canvas item" => "Item Canvas",
+        "Write here…" => "Tulis di sini…",
         "Drag the board to pan, drag an item to move it" => {
             "Seret papan untuk menggeser, seret item untuk memindahkannya"
         }
