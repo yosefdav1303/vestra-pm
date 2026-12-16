@@ -6,8 +6,10 @@ use rune::{
     Color, Drag, El, Phase, Pixels, PixelsWrap, TextEdit, TextStyle, Tx, WheelEvent, col, el,
     row, text,
 };
-use rune_kit::{Kit, TextInput};
-use vestra_core::{CanvasItem, CanvasPlacement, design_preset, is_ui_shell, parse_canvas_ui};
+use rune_kit::{Kit, TextArea, TextInput};
+use vestra_core::{
+    CanvasItem, CanvasPlacement, design_preset, encode_canvas_ui, is_ui_shell, parse_canvas_ui,
+};
 
 use super::canvas_link;
 use super::canvas_tools::{self as tools, Fly, Tool, Tools};
@@ -29,10 +31,14 @@ pub struct Board {
     pan_moved: bool,
     pub zoom: f32,
     pub pick: Option<i64>,
+    /// The item whose inline text editor is open.
+    pub editing: Option<i64>,
     /// The items being dragged and how far, in canvas units.
     grab: Option<(Vec<i64>, f64, f64)>,
     pub name: TextEdit,
     pub words: TextEdit,
+    /// The inline editor's draft for the picked item.
+    pub draft: TextEdit,
     /// The canvas list is open.
     pub menu: bool,
     /// A press on an item deletes it.
@@ -49,9 +55,11 @@ impl Default for Board {
             pan_moved: false,
             zoom: 1.0,
             pick: None,
+            editing: None,
             grab: None,
             name: TextEdit::new(""),
             words: TextEdit::new(""),
+            draft: TextEdit::new(""),
             menu: false,
             erasing: false,
             tools: Tools::default(),
@@ -173,12 +181,19 @@ pub(super) fn past_drag_slop(dx: f32, dy: f32) -> bool {
 }
 
 fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
+    // While its editor is open, presses inside the item belong to the text field.
+    if s.board.editing == Some(id) {
+        return;
+    }
     let zoom = f64::from(s.board.zoom);
     let moved = (f64::from(drag.dx) / zoom, f64::from(drag.dy) / zoom);
     match drag.phase {
         Phase::Down if s.board.erasing => tools::delete(s, id),
         Phase::Down if s.board.tools.tool == Tool::Link => tools::link(s, id),
         Phase::Down => {
+            if s.board.editing.is_some_and(|open| open != id) {
+                commit_editing(s);
+            }
             let plain = s
                 .store
                 .canvas_items
@@ -187,6 +202,7 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
                 .filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text"));
             s.board.words = TextEdit::new(plain.map_or(String::new(), |item| item.text.clone()));
             s.board.pick = Some(id);
+            tx.focus(format!("item-{id}"), false);
         }
         Phase::Move if s.board.erasing || s.board.tools.tool == Tool::Link => {}
         Phase::Move => {
@@ -226,6 +242,7 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
 fn drag_board(s: &mut App, drag: &mut Drag, tx: &mut Tx) {
     match drag.phase {
         Phase::Down => {
+            commit_editing(s);
             s.board.pan_from = s.board.pan;
             s.board.pan_moved = false;
             (s.board.pick, s.board.menu) = (None, false);
@@ -311,7 +328,205 @@ fn save_words(s: &mut App, _: &mut Tx) {
         .write(|connection| vestra_core::update_canvas_item(connection, id, placement));
 }
 
+/// The editable text a canvas item exposes: the whole body for plain items, the caption for
+/// shapes, and the mockup label for generated UI components.
+pub(super) fn editable_words(item: &CanvasItem) -> Option<String> {
+    match item.kind.as_str() {
+        "sticky" | "frame" | "text" => Some(item.text.clone()),
+        "shape" => Some(
+            item.text
+                .split_once('\n')
+                .map(|(_, label)| label.to_owned())
+                .unwrap_or_default(),
+        ),
+        "component" => parse_canvas_ui(&item.text).map(|element| element.label),
+        _ => None,
+    }
+}
+
+fn edited_text(kind: &str, old: &str, words: &str) -> Option<String> {
+    match kind {
+        "sticky" | "frame" | "text" => Some(words.to_owned()),
+        "shape" => {
+            let shape = old.lines().next().unwrap_or("rect");
+            let label = words.trim();
+            Some(if label.is_empty() {
+                shape.to_owned()
+            } else {
+                format!("{shape}\n{label}")
+            })
+        }
+        "component" => {
+            let mut element = parse_canvas_ui(old)?;
+            element.label = words.trim().to_owned();
+            Some(encode_canvas_ui(&element))
+        }
+        _ => None,
+    }
+}
+
+/// Puts edited text back into the item's storage format.
+#[cfg(test)]
+pub(super) fn edited_item_text(item: &CanvasItem, words: &str) -> Option<String> {
+    edited_text(&item.kind, &item.text, words)
+}
+
+fn start_editing(s: &mut App, id: i64, tx: &mut Tx) {
+    if s.board.editing == Some(id) {
+        return;
+    }
+    commit_editing(s);
+    let Some(words) = s
+        .store
+        .canvas_items
+        .iter()
+        .find(|item| item.id == id)
+        .and_then(editable_words)
+    else {
+        return;
+    };
+    let mut draft = TextEdit::new(words);
+    draft.focused = true;
+    s.board.draft = draft;
+    s.board.editing = Some(id);
+    s.board.pick = Some(id);
+    tx.focus(format!("edit-{id}"), false);
+}
+
+fn commit_editing(s: &mut App) {
+    let Some(id) = s.board.editing.take() else {
+        return;
+    };
+    let draft = std::mem::take(&mut s.board.draft.text);
+    s.board.draft.focused = false;
+    let Some((kind, placement, old_text)) = s
+        .store
+        .canvas_items
+        .iter()
+        .find(|item| item.id == id)
+        .map(|item| {
+            (
+                item.kind.clone(),
+                CanvasPlacement {
+                    x: item.x,
+                    y: item.y,
+                    w: item.w,
+                    h: item.h,
+                    text: item.text.clone(),
+                    color: item.color.clone(),
+                },
+                item.text.clone(),
+            )
+        })
+    else {
+        return;
+    };
+    // React removes a text item left empty, so it does not leave an invisible object behind.
+    if kind == "text" && draft.trim().is_empty() {
+        tools::delete(s, id);
+        return;
+    }
+    let Some(edited) = edited_text(&kind, &old_text, &draft) else {
+        return;
+    };
+    if edited == old_text {
+        return;
+    }
+    tools::before_set(s, &[id]);
+    s.store.write(|connection| {
+        vestra_core::update_canvas_item(
+            connection,
+            id,
+            CanvasPlacement {
+                text: edited,
+                ..placement
+            },
+        )
+    });
+}
+
+fn edit_keys(s: &mut App, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+    if matches!(key.key, rune::Key::Escape) {
+        commit_editing(s);
+        return true;
+    }
+    false
+}
+
+fn canvas_keys(s: &mut App, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+    // Text fields own Backspace while they are focused; without a selection it is plain typing.
+    if s.board.editing.is_some()
+        || s.board.draft.focused
+        || s.board.words.focused
+        || s.board.name.focused
+    {
+        return false;
+    }
+    if matches!(key.key, rune::Key::Backspace | rune::Key::Delete)
+        && let Some(id) = s.board.pick
+    {
+        tools::delete(s, id);
+        return true;
+    }
+    false
+}
+
+fn editing_view(s: &App, item: &CanvasItem, k: &Kit) -> El {
+    let z = s.board.zoom;
+    let (w, h) = (item.w as f32 * z, height(item) as f32 * z);
+    let editor = TextArea::new(&s.board.draft)
+        .placeholder(t("Write here…"))
+        .plain()
+        .width(None)
+        .auto_grow(1, 5)
+        .return_inserts_newline(true)
+        .on_edit(|s: &mut App| &mut s.board.draft)
+        .on_submit(|s: &mut App, _| commit_editing(s))
+        .on_key(edit_keys)
+        .on_focus_change(|s: &mut App, focused, _| {
+            if !focused {
+                commit_editing(s);
+            }
+        })
+        .build(k)
+        .key(format!("edit-{}", item.id));
+    match item.kind.as_str() {
+        "sticky" => col()
+            .size(w, h)
+            .padding(14.0 * z)
+            .radius(4.0 * z)
+            .fill(ink(&item.color).alpha(0.21))
+            .border(1.0, ink(&item.color).alpha(0.45))
+            .child(editor),
+        "frame" => col()
+            .size(w, h)
+            .padding(10.0 * z)
+            .radius(10.0 * z)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_muted)
+            .child(editor),
+        "shape" => tools::shape_view_without_caption(item, w, h, z, k).child(
+            el().absolute(0.0, 0.0)
+                .size(w, h)
+                .padding(10.0 * z)
+                .center()
+                .child(editor),
+        ),
+        "component" => col()
+            .size(w, h)
+            .padding(10.0 * z)
+            .radius(8.0 * z)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_muted)
+            .child(editor),
+        _ => col().size(w, h).child(editor),
+    }
+}
+
 fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
+    if s.board.editing == Some(item.id) && editable_words(item).is_some() {
+        return Some(editing_view(s, item, k));
+    }
     let z = s.board.zoom;
     let (w, h) = (item.w as f32 * z, height(item) as f32 * z);
     let words = |size: f32, weight: f32, color: Color| {
@@ -526,8 +741,15 @@ fn board(s: &App, k: &Kit) -> El {
         let mut holder = el()
             .key(format!("item-{id}"))
             .absolute(x, y)
+            .role("button")
+            .label(t("Canvas item"))
+            .focusable(true)
             .child(view)
             .on_drag(move |s: &mut App, drag: &mut Drag, tx: &mut Tx| drag_item(s, id, drag, tx));
+        if editable_words(item).is_some() {
+            holder = holder
+                .on_double_press_tx(move |s: &mut App, tx: &mut Tx| start_editing(s, id, tx));
+        }
         // A task card is a link to the task: one click selects it for moving,
         // a double click opens the details — the drag gesture owns the single press.
         if item.kind == "task" {
@@ -1025,6 +1247,7 @@ pub fn canvas(s: &App, k: &Kit) -> El {
         .child(col().grow(1.0).items_center().child(bottom(s, k)))
         .child(right.child(zoom_bar(s, k)));
     el().key("canvas")
+        .on_key_preview(canvas_keys)
         .on_layout(|s: &mut App, rect| {
             let first = s.board.viewport.0 == 0.0;
             s.board.viewport = (rect[2], rect[3]);
