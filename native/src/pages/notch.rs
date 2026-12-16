@@ -88,6 +88,8 @@ pub struct Island {
     pub tr_source: usize,
     /// Index into the target language list in `notch_ask`.
     pub tr_target: usize,
+    /// The language picker's search text.
+    pub tr_language: rune::TextEdit,
     pub tr_output: String,
     pub tr_meta: String,
     pub tr_error: Option<String>,
@@ -131,6 +133,7 @@ impl Default for Island {
             tr_input: rune::TextEdit::default(),
             tr_source: 0,
             tr_target: 1,
+            tr_language: rune::TextEdit::default(),
             tr_output: String::new(),
             tr_meta: String::new(),
             tr_error: None,
@@ -1934,10 +1937,11 @@ fn panel(s: &App, k: &Kit) -> El {
                 .label(*name)
                 .focusable(true)
                 .press_on_return()
-                .on_press(move |s: &mut App| {
+                .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
                     s.island.detail = None;
                     back(s);
                     s.island.tab = index;
+                    island::fit(s, tx);
                 })
                 .key(format!("notch-tab-{index}")),
         );
@@ -1946,9 +1950,10 @@ fn panel(s: &App, k: &Kit) -> El {
         .child(el().grow(1.0))
         .child(el().w(1.0).h(20.0).fill(ink(0.15)))
         .child(tools(s));
+    let panel_height = s.island.shell.panel_height();
     let mut inner = row()
         .w_full()
-        .h(104.0)
+        .h(panel_height - 48.0)
         .px(23.0)
         .py(8.0)
         .center_y()
@@ -1960,7 +1965,10 @@ fn panel(s: &App, k: &Kit) -> El {
                 .key("notch-back"),
         );
     }
-    let mut content = col().grow(1.0).min_w(0.0).h_full().justify_center();
+    let mut content = col().grow(1.0).min_w(0.0).h_full();
+    if s.island.detail.is_some() || tab != TABS.len() - 1 {
+        content = content.justify_center();
+    }
     if let Some(error) = &s.store.error {
         content = content.child(
             text(error.clone())
@@ -1970,7 +1978,7 @@ fn panel(s: &App, k: &Kit) -> El {
         );
     }
     col()
-        .size(PANEL_SIZE.0, PANEL_SIZE.1)
+        .size(PANEL_SIZE.0, panel_height)
         .child(inner.child(content.child(body).key(format!("notch-body-{tab}"))))
         .child(rail)
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx| {

@@ -12,6 +12,8 @@ use crate::App;
 
 pub const PILL: (f32, f32) = (102.0, 36.0);
 pub const PANEL: (f32, f32) = (736.0, 152.0);
+/// The taller open panel used by the Ask chat and translator.
+pub const ASK_PANEL: (f32, f32) = (PANEL.0, 320.0);
 const TUCKED_HEIGHT: f32 = 6.0;
 /// The strip at the top edge of the screen that opens the panel.
 const TOP_EDGE: f32 = 3.0;
@@ -276,6 +278,8 @@ pub struct Shell {
     since: Instant,
     checked: Instant,
     size: (f32, f32),
+    /// The open panel's current height. Ask grows it; closing the panel resets it.
+    panel_height: f32,
     /// The visible part of the window, the only part that takes the pointer on Windows.
     shape: (f32, f32),
     /// The shape changed in a handler: the next poll draws it before the clip shrinks to it.
@@ -304,6 +308,7 @@ impl Default for Shell {
             since: Instant::now(),
             checked: Instant::now(),
             size: (0.0, 0.0),
+            panel_height: PANEL.1,
             shape: (0.0, 0.0),
             redraw: false,
             hover: None,
@@ -333,6 +338,7 @@ impl Shell {
         self.approach = None;
         self.since = Instant::now();
         self.size = (0.0, 0.0);
+        self.panel_height = PANEL.1;
         self.shape = (0.0, 0.0);
         self.redraw = true;
     }
@@ -341,6 +347,10 @@ impl Shell {
         self.prefs
             .zoom
             .min((self.display_width - 16.0).max(1.0) / PANEL.0)
+    }
+
+    pub fn panel_height(&self) -> f32 {
+        self.panel_height
     }
 
     /// Width leads height on the way out. Closing retraces the same path.
@@ -366,7 +376,7 @@ impl Shell {
         let t = self.expansion();
         let width = PANEL.0 - (PANEL.0 - pill.width(&self.prefs)) * (1.0 - t).powi(3);
         let h = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
-        let height = PILL.1 + (PANEL.1 - PILL.1) * h * h * (3.0 - 2.0 * h);
+        let height = PILL.1 + (self.panel_height - PILL.1) * h * h * (3.0 - 2.0 * h);
         (width, height)
     }
 
@@ -541,7 +551,8 @@ impl Shell {
     pub fn frame(&self, pill: Pill) -> (f32, f32) {
         if cfg!(windows) || self.transition.is_some() {
             let zoom = self.zoom();
-            (PANEL.0 * zoom, (PANEL.1 + self.prefs.gap()) * zoom)
+            let height = if cfg!(windows) { ASK_PANEL.1 } else { self.panel_height };
+            (PANEL.0 * zoom, (height + self.prefs.gap()) * zoom)
         } else {
             self.window(pill)
         }
@@ -550,7 +561,7 @@ impl Shell {
     pub fn window(&self, pill: Pill) -> (f32, f32) {
         let (zoom, gap) = (self.zoom(), self.prefs.gap());
         match self.mode {
-            Mode::Open => (PANEL.0 * zoom, (PANEL.1 + gap) * zoom),
+            Mode::Open => (PANEL.0 * zoom, (self.panel_height + gap) * zoom),
             Mode::Dodged => (PILL.0 * zoom, TOP_EDGE),
             Mode::Tucked => (PILL.0 * zoom, TUCKED_HEIGHT),
             Mode::Pill => (pill.width(&self.prefs) * zoom, (PILL.1 + gap) * zoom),
@@ -808,6 +819,25 @@ pub fn toggle_panel(s: &mut App, tx: &mut Tx) {
     }
 }
 
+fn next_panel_height(open: bool, ask: bool, current: f32) -> f32 {
+    if !open {
+        PANEL.1
+    } else if ask {
+        ASK_PANEL.1
+    } else {
+        current.max(PANEL.1)
+    }
+}
+
+/// Keeps the open panel tall after Ask grows it, then resets it when the panel closes.
+/// Keeping the height while open avoids shrinking the surface out from under the pointer.
+pub fn sync_panel_height(s: &mut App) -> bool {
+    let shell = &mut s.island.shell;
+    let ask = shell.open() && s.island.detail.is_none() && s.island.tab == super::notch::TABS.len() - 1;
+    let next = next_panel_height(shell.open(), ask, shell.panel_height);
+    std::mem::replace(&mut shell.panel_height, next) != next
+}
+
 /// Resizes the window when the size setting changed, and shows the shape of the current mode.
 pub fn fit(s: &mut App, tx: &mut Tx) {
     // Hidden windows must not resize while invisible. Unhide forces one fit so Linux's
@@ -815,6 +845,7 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
     if s.island.shell.minimized {
         return;
     }
+    sync_panel_height(s);
     let pill = pill_of(s);
     let frame = s.island.shell.frame(pill);
     let shell = &s.island.shell;
