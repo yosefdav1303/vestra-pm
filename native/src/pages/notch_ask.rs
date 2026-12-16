@@ -15,7 +15,7 @@ use crate::desk::Sky;
 use crate::i18n::{is_indonesian, t};
 use crate::ui;
 
-const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown. When web search results are supplied, use them as the current evidence and do not claim live access beyond them.";
+const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown. When web search results are supplied, use them as the current evidence and do not claim live access beyond them. If a current-events question has no supplied results, say current data is unavailable instead of inventing it.";
 const TR_LIMIT: usize = 800;
 const ASK_TURNS: usize = 8;
 const GOOGLE_TRANSLATE: &str = "https://translate.googleapis.com/translate_a/single";
@@ -505,6 +505,17 @@ fn route_for(s: &mut App) -> Result<super::ai::Route, String> {
     }
 }
 
+fn search_hits(
+    result: Option<Result<Vec<super::assistant_web::Hit>, String>>,
+    explicit: bool,
+) -> Result<Vec<super::assistant_web::Hit>, String> {
+    match result {
+        Some(Ok(hits)) => Ok(hits),
+        Some(Err(error)) if explicit => Err(error),
+        _ => Ok(Vec::new()),
+    }
+}
+
 pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
     let question = s.island.ask_input.text.trim().to_owned();
     if question.is_empty() || s.island.ask_busy {
@@ -523,20 +534,20 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
         }
     };
     let prompt = ask_prompt(&s.island.ask_turns, &question);
-    let web_query = (super::assistant_web::wants(&question)
-        || super::assistant_web::wants_current(&question))
-    .then(|| question.clone());
+    let explicit_web = super::assistant_web::wants(&question);
+    let web_query = (explicit_web || super::assistant_web::wants_current(&question))
+        .then(|| question.clone());
     s.island.ask_pending = Some(question);
     keep_focused_empty(&mut s.island.ask_input);
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {
         let result = (|| {
             let mut prompt = prompt;
-            let mut hits = Vec::new();
-            if let Some(query) = web_query.as_deref() {
-                hits = super::assistant_web::search(query)?;
-                prompt = super::assistant_web::context(&hits, &prompt);
-            }
+            let hits = search_hits(
+                web_query.as_deref().map(super::assistant_web::search),
+                explicit_web,
+            )?;
+            prompt = super::assistant_web::context(&hits, &prompt);
             super::ai::send(&route, ASK_PROMPT, &prompt, &[])
                 .map(|(answer, _)| super::assistant_web::cited_plain(answer, &hits))
         })();
