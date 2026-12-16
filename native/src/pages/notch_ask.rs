@@ -15,7 +15,7 @@ use crate::desk::Sky;
 use crate::i18n::{is_indonesian, t};
 use crate::ui;
 
-const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown.";
+const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown. When web search results are supplied, use them as the current evidence and do not claim live access beyond them.";
 const TR_LIMIT: usize = 800;
 const ASK_TURNS: usize = 8;
 const GOOGLE_TRANSLATE: &str = "https://translate.googleapis.com/translate_a/single";
@@ -523,11 +523,23 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
         }
     };
     let prompt = ask_prompt(&s.island.ask_turns, &question);
+    let web_query = (super::assistant_web::wants(&question)
+        || super::assistant_web::wants_current(&question))
+    .then(|| question.clone());
     s.island.ask_pending = Some(question);
     keep_focused_empty(&mut s.island.ask_input);
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {
-        let result = super::ai::send(&route, ASK_PROMPT, &prompt, &[]).map(|(answer, _)| answer);
+        let result = (|| {
+            let mut prompt = prompt;
+            let mut hits = Vec::new();
+            if let Some(query) = web_query.as_deref() {
+                hits = super::assistant_web::search(query)?;
+                prompt = super::assistant_web::context(&hits, &prompt);
+            }
+            super::ai::send(&route, ASK_PROMPT, &prompt, &[])
+                .map(|(answer, _)| super::assistant_web::cited_plain(answer, &hits))
+        })();
         reply.send(result).ok();
         super::focus::wake_windows();
     };
@@ -751,9 +763,12 @@ fn ask_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
         ));
     }
 
+    let empty = s.island.ask_turns.is_empty() && !s.island.ask_busy && s.island.ask_error.is_none();
     let mut body = col().w_full().gap(6.0).py(6.0);
-    if s.island.ask_turns.is_empty() && !s.island.ask_busy && s.island.ask_error.is_none() {
-        body = body.gap(0.0).py(0.0);
+    if empty {
+        body = body.h_full().justify_center();
+    }
+    if empty {
         for (index, (glyph, question)) in [
             (&ui::SQUARE_CHECK, "What tasks are due today?"),
             (&ui::TIMER, "What time is it?"),
@@ -807,14 +822,36 @@ fn ask_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
     let send = super::notch::tool(&ui::ARROW_UP, t("Ask").to_owned())
         .on_press_tx(ask_submit)
         .key("notch-ask-send");
-    row().w_full().h_full().gap(16.0)
-        .child(col().w(370.0).gap(8.0).child(controls)
-            .child(row().w_full().gap(5.0).center_y()
-                .child(el().grow(1.0).min_w(0.0).child(input)).child(send)))
-        .child(super::notch::divider())
-        .child(col().grow(1.0).min_w(0.0).h_full()
-            .scroll(rune::ScrollSpec::stick_bottom()).child(body)
-            .key("notch-ask-scroll"))
+    let composer = row()
+        .w_full()
+        .gap(5.0)
+        .center_y()
+        .child(el().grow(1.0).min_w(0.0).child(input))
+        .child(send);
+    col()
+        .w_full()
+        .h_full()
+        .gap(8.0)
+        .child(controls)
+        .child(
+            el()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .radius(12.0)
+                .fill(ink(0.03))
+                .border(1.0, ink(0.06))
+                .child(
+                    col()
+                        .w_full()
+                        .h_full()
+                        .scroll(rune::ScrollSpec::stick_bottom())
+                        .child(body.px(10.0))
+                        .key("notch-ask-scroll-body"),
+                )
+                .key("notch-ask-scroll"),
+        )
+        .child(composer)
 }
 
 fn language_trigger(s: &App, source: bool, accent: Color) -> El {
@@ -1039,14 +1076,20 @@ fn translate_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
         .child(swap_button(accent))
         .child(language_trigger(s,false,accent));
 
-    let source_card = col()
+    let picker_open = matches!(s.open.as_deref(), Some("notch-tr-source" | "notch-tr-target"));
+    let mut source_card = col()
         .w_full()
-        .h(88.0)
         .px(10.0)
         .py(6.0)
         .radius(12.0)
         .fill(ink(0.04))
-        .border(1.0, ink(0.08))
+        .border(1.0, ink(0.08));
+    source_card = if picker_open {
+        source_card.h(88.0)
+    } else {
+        source_card.grow(1.0).min_h(88.0)
+    };
+    let source_card = source_card
         .child(
             col()
                 .w_full()
@@ -1058,7 +1101,7 @@ fn translate_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
                         .placeholder(t("Type or paste text, Enter translates"))
                         .plain()
                         .width(None)
-                        .rows(4)
+                        .rows(if picker_open { 4 } else { 10 })
                         .on_edit(|s: &mut App| &mut s.island.tr_input)
                         .on_submit(translate_submit)
                         .build(k)
@@ -1128,17 +1171,18 @@ pub fn ask_home(s: &App, k: &Kit, accent: Color) -> El {
             })
             .key(format!("notch-ask-mode-{name}"))
     };
-    if s.island.ask_translate {
+    let tool = if s.island.ask_translate {
         let modes = col().w_full().gap(6.0)
             .child(segment("Ask", false, false).w_full().grow(0.0))
             .child(segment("Translate", true, true).w_full().grow(0.0));
-        translate_tab(s,k,accent,modes)
+        translate_tab(s,k,accent,modes).key("notch-translate-tool")
     } else {
         let modes = row().w(178.0).gap(6.0)
             .child(segment("Ask", true, false))
             .child(segment("Translate", false, true));
-        ask_tab(s,k,accent,modes)
-    }
+        ask_tab(s,k,accent,modes).key("notch-ask-tool")
+    };
+    col().w_full().h_full().child(tool).key("notch-ask-home")
 }
 
 #[cfg(test)]

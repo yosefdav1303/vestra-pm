@@ -17,6 +17,59 @@ const ASKS: [&str; 10] = [
 ];
 const MOST: usize = 5;
 const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+const LIVE_TOPICS: [&str; 17] = [
+    "ihsg",
+    "idx composite",
+    "stock price",
+    "share price",
+    "harga saham",
+    "harga emas",
+    "gold price",
+    "bitcoin",
+    "crypto",
+    "exchange rate",
+    "kurs",
+    "berita terkini",
+    "latest news",
+    "breaking news",
+    "market cap",
+    "pasar saham",
+    "stock market",
+];
+const PRICE_WORDS: [&str; 5] = ["harga", "price", "saham", "stock", "market"];
+const CURRENT_WORDS: [&str; 10] = [
+    "sekarang",
+    "saat ini",
+    "hari ini",
+    "terkini",
+    "current",
+    "today",
+    "now",
+    "latest",
+    "live",
+    "real-time",
+];
+const PRIVATE_WORDS: [&str; 19] = [
+    "my",
+    "saya",
+    "aku",
+    "task",
+    "tasks",
+    "tugas",
+    "project",
+    "proyek",
+    "meeting",
+    "rapat",
+    "note",
+    "notes",
+    "catatan",
+    "document",
+    "dokumen",
+    "email",
+    "password",
+    "token",
+    "credential",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
@@ -30,6 +83,35 @@ pub struct Hit {
 pub fn wants(question: &str) -> bool {
     let text = question.to_lowercase();
     ASKS.iter().any(|ask| text.contains(ask))
+}
+
+fn word(text: &str, needle: &str) -> bool {
+    text.split(|letter: char| !letter.is_alphanumeric())
+        .any(|part| part == needle)
+}
+
+fn mention(text: &str, needle: &str) -> bool {
+    if needle.contains([' ', '-']) {
+        text.contains(needle)
+    } else {
+        word(text, needle)
+    }
+}
+
+/// True for a clearly public live-data question, such as a market price or current news.
+/// Workspace-shaped or credential-shaped questions stay private even when they mention a price.
+pub fn wants_current(question: &str) -> bool {
+    let text = question.to_lowercase();
+    if PRIVATE_WORDS.iter().any(|needle| word(&text, needle))
+        || text.contains("api key")
+    {
+        return false;
+    }
+    if LIVE_TOPICS.iter().any(|topic| mention(&text, topic)) {
+        return true;
+    }
+    PRICE_WORDS.iter().any(|needle| word(&text, needle))
+        && CURRENT_WORDS.iter().any(|current| mention(&text, current))
 }
 
 fn encode(value: &str) -> String {
@@ -163,6 +245,19 @@ pub fn cited(answer: String, hits: &[Hit]) -> String {
         .iter()
         .enumerate()
         .map(|(index, hit)| format!("{}. [{}]({})", index + 1, hit.title, hit.url))
+        .collect();
+    format!("{answer}\n\n{}:\n{}", t("Answer sources"), list.join("\n"))
+}
+
+/// Sources in plain text for surfaces like the Notch that do not render Markdown.
+pub fn cited_plain(answer: String, hits: &[Hit]) -> String {
+    if hits.is_empty() {
+        return answer;
+    }
+    let list: Vec<String> = hits
+        .iter()
+        .enumerate()
+        .map(|(index, hit)| format!("{}. {} — {}", index + 1, hit.title, hit.url))
         .collect();
     format!("{answer}\n\n{}:\n{}", t("Answer sources"), list.join("\n"))
 }

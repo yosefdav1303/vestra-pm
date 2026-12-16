@@ -278,8 +278,11 @@ pub struct Shell {
     since: Instant,
     checked: Instant,
     size: (f32, f32),
-    /// The open panel's current height. Ask grows it; closing the panel resets it.
+    /// The open panel's current height. Ask grows it; other tabs use the base height.
     panel_height: f32,
+    /// The taller height a just-shrunk panel came from, while the pointer is still below the
+    /// smaller panel because it clicked a tab in the bottom rail.
+    shrunk_from: Option<f32>,
     /// The visible part of the window, the only part that takes the pointer on Windows.
     shape: (f32, f32),
     /// The shape changed in a handler: the next poll draws it before the clip shrinks to it.
@@ -309,6 +312,7 @@ impl Default for Shell {
             checked: Instant::now(),
             size: (0.0, 0.0),
             panel_height: PANEL.1,
+            shrunk_from: None,
             shape: (0.0, 0.0),
             redraw: false,
             hover: None,
@@ -339,6 +343,7 @@ impl Shell {
         self.since = Instant::now();
         self.size = (0.0, 0.0);
         self.panel_height = PANEL.1;
+        self.shrunk_from = None;
         self.shape = (0.0, 0.0);
         self.redraw = true;
     }
@@ -351,6 +356,19 @@ impl Shell {
 
     pub fn panel_height(&self) -> f32 {
         self.panel_height
+    }
+
+    /// The bottom of the area that still counts as hovering after the panel shrank under a
+    /// rail click. Once the pointer enters the smaller panel or leaves the taller area, the
+    /// ordinary bounds take over again.
+    pub fn open_bottom(&self, panel_bottom: f32) -> f32 {
+        self.shrunk_from.map_or(panel_bottom, |height| {
+            panel_bottom.max((height + self.prefs.gap()) * self.zoom())
+        })
+    }
+
+    pub fn clear_shrink_grace(&mut self) {
+        self.shrunk_from = None;
     }
 
     /// Width leads height on the way out. Closing retraces the same path.
@@ -798,7 +816,8 @@ pub fn left(s: &mut App, tx: &mut Tx) {
     }
     // Resizing the window under a still pointer reports a leave: the screen says where it is.
     let panel = s.island.shell.window(Pill::Idle);
-    let inside = pointer(s).is_some_and(|(x, y)| x.abs() <= panel.0 / 2.0 && y <= panel.1);
+    let bottom = s.island.shell.open_bottom(panel.1);
+    let inside = pointer(s).is_some_and(|(x, y)| x.abs() <= panel.0 / 2.0 && y <= bottom);
     if s.island.shell.open() && inside {
         return;
     }
@@ -819,22 +838,22 @@ pub fn toggle_panel(s: &mut App, tx: &mut Tx) {
     }
 }
 
-fn next_panel_height(open: bool, ask: bool, current: f32) -> f32 {
-    if !open {
-        PANEL.1
-    } else if ask {
-        ASK_PANEL.1
-    } else {
-        current.max(PANEL.1)
-    }
+fn next_panel_height(open: bool, ask: bool) -> f32 {
+    if open && ask { ASK_PANEL.1 } else { PANEL.1 }
 }
 
-/// Keeps the open panel tall after Ask grows it, then resets it when the panel closes.
-/// Keeping the height while open avoids shrinking the surface out from under the pointer.
+/// Follows the active tab's height. A shrink remembers the taller height as a hover boundary,
+/// because the pointer that clicked the bottom rail is suddenly below the smaller panel.
 pub fn sync_panel_height(s: &mut App) -> bool {
     let shell = &mut s.island.shell;
     let ask = shell.open() && s.island.detail.is_none() && s.island.tab == super::notch::TABS.len() - 1;
-    let next = next_panel_height(shell.open(), ask, shell.panel_height);
+    let next = next_panel_height(shell.open(), ask);
+    let previous = shell.panel_height;
+    if next < previous && shell.open() {
+        shell.shrunk_from = Some(previous);
+    } else if next != previous || !shell.open() {
+        shell.shrunk_from = None;
+    }
     std::mem::replace(&mut shell.panel_height, next) != next
 }
 
@@ -1027,6 +1046,13 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         s.island.shell.resting = false;
         changed = true;
     }
+    let screen_point = pointer(s);
+    if s.island.shell.open() {
+        let panel = s.island.shell.window(Pill::Idle);
+        if screen_point.is_some_and(|(_, y)| y <= panel.1) {
+            s.island.shell.clear_shrink_grace();
+        }
+    }
     let shell = s.island.shell;
     let due = match shell.mode {
         Mode::Dodged => shell.checked.elapsed() >= DODGE_CHECK,
@@ -1038,18 +1064,19 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         Event::Tick
     } else {
         s.island.shell.checked = Instant::now();
-        match pointer(s) {
+        match screen_point {
             Some((x, y)) => {
                 let zoom = shell.zoom();
                 let pill = pill_of(s).width(&shell.prefs) * zoom / 2.0 + MARGIN;
                 let panel = shell.window(Pill::Idle);
+                let open_bottom = shell.open_bottom(panel.1);
                 // A pointer above the top edge is on a display stacked over this one.
                 let below = y >= 0.0;
                 Event::Pointer {
                     near_pill: below
                         && x.abs() <= pill
                         && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
-                    on_panel: below && x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
+                    on_panel: below && x.abs() <= panel.0 / 2.0 + MARGIN && y <= open_bottom + MARGIN,
                     at_edge: below && x.abs() <= pill && y <= TOP_EDGE,
                     pill_depth: (below
                         && x.abs() <= pill - MARGIN

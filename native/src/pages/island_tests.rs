@@ -533,11 +533,21 @@ fn panel_fits_each_display_without_changing_preferred_zoom() {
 }
 
 #[test]
-fn ask_panel_grows_once_and_only_resets_after_close() {
-    assert_eq!(next_panel_height(true, false, PANEL.1), PANEL.1);
-    assert_eq!(next_panel_height(true, true, PANEL.1), ASK_PANEL.1);
-    assert_eq!(next_panel_height(true, false, ASK_PANEL.1), ASK_PANEL.1);
-    assert_eq!(next_panel_height(false, false, ASK_PANEL.1), PANEL.1);
+fn ask_panel_grows_and_other_tabs_return_to_the_base_height() {
+    assert_eq!(next_panel_height(true, false), PANEL.1);
+    assert_eq!(next_panel_height(true, true), ASK_PANEL.1);
+    assert_eq!(next_panel_height(false, false), PANEL.1);
+}
+
+#[test]
+fn a_shrunk_panel_keeps_only_the_taller_hover_boundary() {
+    let mut notch = shell(Behavior::Always);
+    notch.shrunk_from = Some(ASK_PANEL.1);
+    let base = (PANEL.1 + notch.prefs.gap()) * notch.zoom();
+    let ask = (ASK_PANEL.1 + notch.prefs.gap()) * notch.zoom();
+    assert_eq!(notch.open_bottom(base), ask);
+    notch.clear_shrink_grace();
+    assert_eq!(notch.open_bottom(base), base);
 }
 
 #[test]
