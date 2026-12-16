@@ -807,7 +807,7 @@ fn ask_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
     let send = super::notch::tool(&ui::ARROW_UP, t("Ask").to_owned())
         .on_press_tx(ask_submit)
         .key("notch-ask-send");
-    row().w_full().h_full().center_y().gap(16.0)
+    row().w_full().h_full().gap(16.0)
         .child(col().w(370.0).gap(8.0).child(controls)
             .child(row().w_full().gap(5.0).center_y()
                 .child(el().grow(1.0).min_w(0.0).child(input)).child(send)))
@@ -856,8 +856,16 @@ fn language_trigger(s: &App, source: bool, accent: Color) -> El {
         .label(format!("{small}: {current}"))
         .focusable(true)
         .press_on_return()
-        .on_press(move |s: &mut App| {
-            s.open = if s.open.as_deref() == Some(key) { None } else { Some(key.to_owned()) };
+        .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+            if s.open.as_deref() == Some(key) {
+                s.open = None;
+                s.island.tr_language.focused = false;
+            } else {
+                s.island.tr_language = rune::TextEdit::default();
+                s.island.tr_language.focused = true;
+                s.open = Some(key.to_owned());
+                tx.focus("notch-language-search", false);
+            }
         })
         .key(key)
 }
@@ -876,33 +884,82 @@ fn language_option(name: &'static str, index: usize, current: usize, source: boo
         )
         .role("button")
         .label(name)
+        .focusable(true)
+        .press_on_return()
         .on_press(move |s: &mut App| {
             if source {
                 s.island.tr_source = index;
             } else {
                 s.island.tr_target = index;
             }
+            s.island.tr_language = rune::TextEdit::default();
             s.open = None;
         })
         .key(format!("{}-{}", if source { "source" } else { "target" }, name))
 }
 
-fn language_menu(s: &App, source: bool, accent: Color) -> El {
+fn language_matches(filter: &str, code: &str, name: &str) -> bool {
+    let needle = filter.trim().to_lowercase();
+    needle.is_empty()
+        || name.to_lowercase().contains(&needle)
+        || code.to_lowercase().contains(&needle)
+}
+
+fn language_menu(s: &App, k: &Kit, source: bool, accent: Color) -> El {
     let key = if source { "notch-tr-source" } else { "notch-tr-target" };
     let current = if source { s.island.tr_source } else { s.island.tr_target };
+    let filter = s.island.tr_language.text.clone();
     let mut list = col().w_full();
-    if source {
+    let mut shown = 0;
+    if source && language_matches(&filter, "", t("Auto")) {
         list = list.child(language_option(t("Auto"), 0, current, true, accent));
+        shown += 1;
     }
-    for (index, (_, name)) in LANGS.iter().enumerate() {
+    for (index, &(code, name)) in LANGS.iter().enumerate() {
+        if !language_matches(&filter, code, name) {
+            continue;
+        }
         let choice = if source { index + 1 } else { index };
         list = list.child(language_option(name, choice, current, source, accent));
+        shown += 1;
     }
-    row().grow(1.0).min_w(0.0).h_full().gap(6.0)
-        .child(col().grow(1.0).h_full().scroll(rune::ScrollSpec::default())
-            .child(list).key(format!("{key}-menu")))
+    if shown == 0 {
+        list = list.child(
+            text(t("No languages found"))
+                .font(face(10.0, 500.0))
+                .color(ink(0.45))
+                .px(8.0)
+                .py(6.0),
+        );
+    }
+    let search = row()
+        .w_full()
+        .h(28.0)
+        .px(8.0)
+        .center_y()
+        .radius(8.0)
+        .fill(ink(0.05))
+        .border(1.0, ink(0.10))
+        .child(
+            TextInput::new(&s.island.tr_language)
+                .placeholder(t("Search language"))
+                .plain()
+                .width(None)
+                .on_edit(|s: &mut App| &mut s.island.tr_language)
+                .build(k)
+                .key("notch-language-search"),
+        );
+    row().grow(1.0).min_w(0.0).min_h(0.0).w_full().gap(6.0)
+        .child(col().grow(1.0).min_w(0.0).h_full().gap(5.0)
+            .child(search)
+            .child(col().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default())
+                .child(list).key(format!("{key}-menu"))))
         .child(super::notch::tool(&ui::CLOSE, t("Close language picker").to_owned())
-            .on_press(|s: &mut App| s.open = None).key("notch-lang-close"))
+            .on_press(|s: &mut App| {
+                s.island.tr_language = rune::TextEdit::default();
+                s.open = None;
+            })
+            .key("notch-lang-close"))
 }
 
 fn swap_button(accent: Color) -> El {
@@ -975,7 +1032,7 @@ fn translate_meta(s: &App) -> String {
 }
 
 fn translate_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
-    let mut page = row().w_full().h_full().center_y().gap(12.0);
+    let mut page = row().w_full().h_full().gap(12.0);
     let used = s.island.tr_input.text.chars().count();
     let languages = row().w_full().center_y().gap(6.0)
         .child(language_trigger(s,true,accent))
@@ -984,7 +1041,7 @@ fn translate_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
 
     let source_card = col()
         .w_full()
-        .h(48.0)
+        .h(88.0)
         .px(10.0)
         .py(6.0)
         .radius(12.0)
@@ -1001,7 +1058,7 @@ fn translate_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
                         .placeholder(t("Type or paste text, Enter translates"))
                         .plain()
                         .width(None)
-                        .rows(2)
+                        .rows(4)
                         .on_edit(|s: &mut App| &mut s.island.tr_input)
                         .on_submit(translate_submit)
                         .build(k)
@@ -1016,17 +1073,29 @@ fn translate_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
     }
     let output_card = el()
         .w_full()
+        .h_full()
         .radius(12.0)
         .fill(ink(0.035))
-        .child(output_body);
-    page = page.child(col().w(88.0).gap(4.0).child(modes))
-        .child(col().w(298.0).gap(6.0).child(languages).child(source_card));
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .scroll(rune::ScrollSpec::default())
+                .child(output_body),
+        );
+    let mut input_column = col()
+        .w(298.0)
+        .h_full()
+        .gap(6.0)
+        .child(languages)
+        .child(source_card);
     if let Some(key @ ("notch-tr-source" | "notch-tr-target")) = s.open.as_deref() {
-        return page.child(language_menu(s, key == "notch-tr-source", accent));
+        input_column = input_column.child(language_menu(s, k, key == "notch-tr-source", accent));
     }
+    page = page.child(col().w(88.0).gap(4.0).child(modes))
+        .child(input_column);
     let result = col().grow(1.0).min_w(0.0).h_full().gap(4.0)
-        .child(col().w_full().grow(1.0).min_h(0.0)
-            .scroll(rune::ScrollSpec::default()).child(output_card).key("notch-tr-scroll"));
+        .child(el().w_full().grow(1.0).min_h(0.0).child(output_card).key("notch-tr-scroll"));
     let mut footer = row().w_full().h(18.0).center_y().gap(6.0).child(
         text(translate_meta(s))
             .font(face(9.0, 500.0))

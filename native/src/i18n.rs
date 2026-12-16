@@ -1339,6 +1339,8 @@ pub fn t(source: &str) -> &str {
         "AI fallback" => "cadangan AI",
         "Enter translates · Shift+Enter new line" => "Enter menerjemahkan · Shift+Enter baris baru",
         "Close language picker" => "Tutup pemilih bahasa",
+        "Search language" => "Cari bahasa",
+        "No languages found" => "Bahasa tidak ditemukan",
         "answers, follow-ups, workspace facts" => "jawaban, lanjutan, fakta workspace",
         "Volume" => "Volume",
         "Brightness" => "Kecerahan",

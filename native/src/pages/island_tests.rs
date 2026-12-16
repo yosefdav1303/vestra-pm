@@ -533,6 +533,14 @@ fn panel_fits_each_display_without_changing_preferred_zoom() {
 }
 
 #[test]
+fn ask_panel_grows_once_and_only_resets_after_close() {
+    assert_eq!(next_panel_height(true, false, PANEL.1), PANEL.1);
+    assert_eq!(next_panel_height(true, true, PANEL.1), ASK_PANEL.1);
+    assert_eq!(next_panel_height(true, false, ASK_PANEL.1), ASK_PANEL.1);
+    assert_eq!(next_panel_height(false, false, ASK_PANEL.1), PANEL.1);
+}
+
+#[test]
 fn horizontal_expansion_leads_height_and_retraces_on_close() {
     let mut notch = shell(Behavior::Always);
     let mut previous = PILL;
