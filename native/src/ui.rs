@@ -866,9 +866,3 @@ icon!(
     "vestra-notch-move",
     r#"<path d="M3 7h17l-4-4M21 17H4l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
-
-icon!(
-    CLIPBOARD,
-    "vestra-notch-clipboard",
-    r#"<path d="M8 5H5v16h14V5h-3 M8 3h8v4H8z M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
-);

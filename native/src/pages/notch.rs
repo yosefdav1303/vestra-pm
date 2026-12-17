@@ -159,6 +159,8 @@ impl Island {
                 Some(Detail::Search)
             } else if named("weather") {
                 Some(Detail::Weather)
+            } else if named("tray") {
+                Some(Detail::Tray)
             } else {
                 None
             },

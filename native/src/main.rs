@@ -265,6 +265,9 @@ fn workspace(notch: bool) -> App {
         refreshed: Instant::now(),
     };
     if notch {
+        if wanted.iter().any(|arg| arg == "traydemo") {
+            pages::notch_tray::seed_demo();
+        }
         app.island.shell.prefs = pages::notch_prefs(&app);
         pages::load_ai(&mut app);
         return app;
