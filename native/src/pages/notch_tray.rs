@@ -102,6 +102,35 @@ pub(crate) fn reset() {
     *SHELF.lock().unwrap() = Arc::default();
 }
 
+/// Throwaway local files across the card type colours, so `notch open tray traydemo`
+/// photographs the populated queue without a drag and drop.
+pub(crate) fn seed_demo() {
+    let folder = std::env::temp_dir().join("vestra-tray-demo");
+    let _ = std::fs::create_dir_all(&folder);
+    let names = [
+        "invoice-march.pdf",
+        "mockup-v2.png",
+        "notes-sprint.docx",
+        "budget-2026.xlsx",
+        "assets-final.zip",
+        "demo-recording.mp4",
+        "voice-note.mp3",
+        "readme.txt",
+    ];
+    let mut paths = Vec::new();
+    for name in names {
+        let path = folder.join(name);
+        if !path.exists() {
+            let _ = std::fs::write(&path, b"tray demo");
+        }
+        paths.push(path);
+    }
+    let mut shared = SHELF.lock().unwrap();
+    let mut shelf = (**shared).clone();
+    shelf.collect_paths(0, &paths, false);
+    *shared = Arc::new(shelf);
+}
+
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Page {
     #[default]

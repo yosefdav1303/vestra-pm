@@ -77,7 +77,7 @@ pub(in crate::pages) fn view(s: &App, k: &Kit) -> El {
         };
         row()
             .w_full()
-            .h(76.0)
+            .h(90.0)
             .gap(12.0)
             .center()
             .radius(12.0)
@@ -235,7 +235,7 @@ fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
         ));
     col()
         .w(80.0)
-        .h(84.0)
+        .h(90.0)
         .radius(11.0)
         .fill(ink(0.045))
         .border(1.0, ink(0.09))
@@ -249,7 +249,7 @@ fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
         .child(
             row()
                 .w_full()
-                .h(14.0)
+                .h(11.0)
                 .px(4.0)
                 .center_y()
                 .child(
@@ -284,21 +284,20 @@ fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
                 .gap(2.0)
                 .drag_out(move |s: &App| drag(s, Some(i)))
                 .child(
-                    el().size(28.0, 28.0)
+                    el().size(26.0, 26.0)
                         .center()
                         .radius(8.0)
                         .fill(tone.alpha(0.13))
-                        .child(icon(glyph, 15.0).color(tone)),
+                        .child(icon(glyph, 14.0).color(tone)),
                 )
                 .child(
-                    el().w_full().px(3.0).center().child(
-                        text(name)
-                            .font(face(10.0, 620.0))
-                            .color(ink(0.96))
-                            .max_lines(2)
-                            .wrap_anywhere()
-                            .align(rune::Align::Center),
-                    ),
+                    text(name)
+                        .font(face(10.0, 620.0))
+                        .color(ink(0.96))
+                        .w(72.0)
+                        .max_lines(2)
+                        .wrap_anywhere()
+                        .align(rune::Align::Center),
                 )
                 .child(if missing {
                     text(t("File missing").to_owned())
@@ -315,7 +314,7 @@ fn files(tray: &Tray) -> El {
     if pocket.paths.is_empty() {
         return row()
             .w_full()
-            .h(84.0)
+            .h(90.0)
             .gap(14.0)
             .center()
             .radius(13.0)
