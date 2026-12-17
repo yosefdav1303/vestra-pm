@@ -460,14 +460,14 @@ pub(super) fn ask(s: &mut App, design: bool) {
         called_skill = Some(skill.id.clone());
         prompt = task.to_owned();
     }
-    // Style skills — antislop and anything named after it — apply to every answer,
-    // whether or not the prompt spells them out.
+    // Style skills — antislop, naskah-id, and anything named after them — apply to
+    // every answer, whether or not the prompt spells them out.
     for skill in s
         .set
         .pack
         .skills
         .iter()
-        .filter(|skill| skill.id.starts_with("antislop"))
+        .filter(|skill| super::skills::always_on(&skill.id))
     {
         if called_skill.as_deref() == Some(skill.id.as_str()) {
             continue;
