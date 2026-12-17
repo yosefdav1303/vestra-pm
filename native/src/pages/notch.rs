@@ -1853,7 +1853,6 @@ fn clock_and_weather(s: &App) -> El {
 
 fn tools(s: &App) -> El {
     let mut head = row().gap(8.0).center_y();
-    head = head.child(super::notch_tray::button(s));
     if s.island.detail != Some(Detail::Search) {
         head = head.child(
             tool(&ui::SEARCH, t("Search").to_owned())
@@ -1917,7 +1916,7 @@ fn panel(s: &App, k: &Kit) -> El {
     for (index, (name, glyph)) in TABS.iter().enumerate() {
         let on = index == tab && s.island.detail.is_none();
         let color = if on { ui::rgb(AMBER) } else { ink(0.76) };
-        let mut button = row()
+        let button = row()
             .h(32.0)
             .gap(6.0)
             .px(10.0)
@@ -1926,13 +1925,6 @@ fn panel(s: &App, k: &Kit) -> El {
             .fill(ink(if on { 0.09 } else { 0.0 }))
             .hover_fill(ink(0.12))
             .child(icon(glyph, 16.0).color(color));
-        if s.island.desk.level.is_none() {
-            button = button.child(
-                text(*name)
-                    .font(face(12.5, if on { 650.0 } else { 510.0 }))
-                    .color(color),
-            );
-        }
         rail = rail.child(
             button
                 .role("tab")
@@ -1949,6 +1941,7 @@ fn panel(s: &App, k: &Kit) -> El {
         );
     }
     rail = rail
+        .child(super::notch_tray::button(s))
         .child(el().grow(1.0))
         .child(el().w(1.0).h(20.0).fill(ink(0.15)))
         .child(tools(s));
