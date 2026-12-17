@@ -31,73 +31,44 @@ fn navigate(page: Page) -> impl Fn(&mut App) {
 
 pub(in crate::pages) fn view(s: &App, k: &Kit) -> El {
     let tray = &s.island.tray;
-    let clip = tray.page == Page::Clipboard;
-    let mut left = col().w(192.0).gap(9.0).child(
+    let left = col().w(150.0).gap(9.0).child(
         row()
             .w_full()
             .gap(4.0)
+            .center_y()
             .child(
-                segment(t("Files"), !clip)
-                    .on_press(navigate(Page::Files))
-                    .key("tray-files"),
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h(32.0)
+                    .gap(5.0)
+                    .center_y()
+                    .radius(7.0)
+                    .hover_fill(ink(0.09))
+                    .child(icon(&ui::POCKET, 16.0).color(ui::rgb(AMBER)))
+                    .child(title_of(&tray.pocket().name))
+                    .child(
+                        text(tray.pocket().paths.len().to_string())
+                            .font(face(12.0, 480.0))
+                            .color(ink(0.70))
+                            .key(format!("tray-count-{}", tray.pocket().paths.len()))
+                            .transition(rune::Transition::roll(rune::Edge::Top)),
+                    )
+                    .child(icon(&ui::CHEVRON_DOWN, 13.0).color(ink(0.8)))
+                    .role("button")
+                    .focusable(true)
+                    .press_on_return()
+                    .label(t("Choose a pocket"))
+                    .on_press(navigate(Page::Pockets))
+                    .key("tray-switch"),
             )
             .child(
-                segment(t("Clipboard"), clip)
-                    .on_press_tx(clipboard::refresh)
-                    .key("tray-clipboard"),
+                tool(&ui::PLUS, t("New pocket").into())
+                    .on_press(navigate(Page::New))
+                    .key("tray-add"),
             ),
     );
     let pocket = tray.pocket();
-    if clip {
-        left = left.child(
-            row()
-                .w_full()
-                .gap(4.0)
-                .center_y()
-                .child(
-                    el().grow(1.0)
-                        .min_w(0.0)
-                        .child(field(tray, "Search text…", k)),
-                )
-                .child(
-                    tool(&ui::REFRESH, t("Refresh").into())
-                        .on_press_tx(clipboard::refresh)
-                        .key("tray-refresh"),
-                ),
-        );
-    } else {
-        left = left.child(
-            row()
-                .w_full()
-                .gap(4.0)
-                .center_y()
-                .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .h(32.0)
-                        .gap(5.0)
-                        .center_y()
-                        .radius(7.0)
-                        .hover_fill(ink(0.09))
-                        .child(icon(&ui::POCKET, 16.0).color(ui::rgb(AMBER)))
-                        .child(title_of(&pocket.name))
-                        .child(hint(pocket.paths.len().to_string()))
-                        .child(icon(&ui::CHEVRON_DOWN, 13.0).color(ink(0.8)))
-                        .role("button")
-                        .focusable(true)
-                        .press_on_return()
-                        .label(t("Choose a pocket"))
-                        .on_press(navigate(Page::Pockets))
-                        .key("tray-switch"),
-                )
-                .child(
-                    tool(&ui::PLUS, t("New pocket").into())
-                        .on_press(navigate(Page::New))
-                        .key("tray-add"),
-                ),
-        );
-    }
     let content = if tray.hovering {
         let target = if tray.gesture.turns >= 3 {
             t("New pocket")
@@ -118,7 +89,7 @@ pub(in crate::pages) fn view(s: &App, k: &Kit) -> El {
                     .max_w(330.0)
                     .truncate(),
             )
-    } else if tray.pending.is_some() && !clip {
+    } else if tray.pending.is_some() {
         hint(t("Saving files…"))
     } else {
         match tray.page {
@@ -148,7 +119,6 @@ pub(in crate::pages) fn view(s: &App, k: &Kit) -> El {
             Page::Projects => projects(s),
             Page::Tasks => tasks(s, k),
             Page::Confirm(id) => confirm(s, id),
-            Page::Clipboard => clipboard::view(tray),
         }
     };
     let mut right = col().grow(1.0).min_w(0.0).h_full().justify_center();
@@ -198,81 +168,186 @@ fn drag(s: &App, index: Option<usize>) -> Option<rune::DragItem> {
     )
 }
 
+/// The file-type tile glyph, accent and extension label a card shows, by extension.
+fn kind_of(path: &std::path::Path) -> (&'static rune::Icon, rune::Color, String) {
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let (glyph, hex) = match ext.as_str() {
+        "pdf" => (&ui::NOTES, "#f87171"),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" => {
+            (&ui::IMAGE, "#c084fc")
+        }
+        "doc" | "docx" | "txt" | "md" | "rtf" | "odt" => (&ui::NOTES, "#60a5fa"),
+        "xls" | "xlsx" | "csv" | "ods" | "numbers" => (&ui::SHEET, "#4ade80"),
+        "zip" | "rar" | "7z" | "tar" | "gz" => (&ui::ARCHIVE, "#edbe5a"),
+        "mp4" | "mov" | "mkv" | "avi" | "webm" => (&ui::PLAY, "#f472b6"),
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => (&ui::MUSIC, "#2dd4bf"),
+        _ => (&ui::FILES, "#94a3b8"),
+    };
+    (glyph, ui::rgb(hex), ext)
+}
+
+/// A small corner button on a card, hidden until the card is hovered.
+fn card_button(
+    glyph: &'static rune::Icon,
+    label: &str,
+    key: String,
+    press: impl Fn(&mut App) + Send + 'static,
+) -> El {
+    el().size(16.0, 16.0)
+        .center()
+        .radius(4.0)
+        .hover_fill(ink(0.16))
+        .group_opacity(0.0, 1.0)
+        .role("button")
+        .focusable(true)
+        .press_on_return()
+        .label(label.to_owned())
+        .child(icon(glyph, 10.0).color(ink(0.78)))
+        .on_press(press)
+        .key(key)
+}
+
+/// One file in the tray queue: an 80x84 card with the type tile, name and extension. Cards
+/// key on their path so removing one leaves the others mounted, and the queue's exit collapses
+/// the slot so siblings slide closed.
+fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let (glyph, tone, ext) = kind_of(path);
+    let missing = tray.missing.iter().any(|p| p.as_path() == path);
+    let upper = if ext.is_empty() {
+        "file".to_owned()
+    } else {
+        ext.to_uppercase()
+    };
+    let entrance = rune::Transition::offset(-30.0, 0.0)
+        .combined(rune::Transition::scale(0.72).allow_small_scale())
+        .springs(rune::SpringPair::new(
+            rune::Spring::new(0.38, 0.14),
+            rune::Spring::new(0.2, 0.0),
+        ));
+    col()
+        .w(80.0)
+        .h(84.0)
+        .radius(11.0)
+        .fill(ink(0.045))
+        .border(1.0, ink(0.09))
+        .hover_group()
+        .hover_fill(ink(0.065))
+        .hover_border(ui::rgb(AMBER).alpha(0.45))
+        .key(format!("tray-file-{}", path.display()))
+        .transition(entrance)
+        .enter_delay((i.min(4) as f32) * 0.05)
+        .label(path.display().to_string())
+        .child(
+            row()
+                .w_full()
+                .h(14.0)
+                .px(4.0)
+                .center_y()
+                .child(
+                    icon(&ui::GRIP, 9.0)
+                        .color(ink(0.35))
+                        .group_opacity(0.0, 1.0),
+                )
+                .child(el().grow(1.0))
+                .child(card_button(
+                    &ui::MOVE_FILE,
+                    t("Move to pocket"),
+                    format!("tray-move-{i}"),
+                    navigate(Page::Move(i)),
+                ))
+                .child(card_button(
+                    &ui::CLOSE,
+                    t("Remove from tray"),
+                    format!("tray-remove-{i}"),
+                    move |s: &mut App| {
+                        s.island.tray.change(|shelf, index| {
+                            shelf.pockets[index].paths.remove(i);
+                            Ok(index)
+                        })
+                    },
+                )),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .w_full()
+                .center()
+                .gap(2.0)
+                .drag_out(move |s: &App| drag(s, Some(i)))
+                .child(
+                    el().size(28.0, 28.0)
+                        .center()
+                        .radius(8.0)
+                        .fill(tone.alpha(0.13))
+                        .child(icon(glyph, 15.0).color(tone)),
+                )
+                .child(
+                    el().w_full().px(3.0).center().child(
+                        text(name)
+                            .font(face(10.0, 620.0))
+                            .color(ink(0.96))
+                            .max_lines(2)
+                            .wrap_anywhere()
+                            .align(rune::Align::Center),
+                    ),
+                )
+                .child(if missing {
+                    text(t("File missing").to_owned())
+                        .font(face(8.0, 650.0))
+                        .color(ui::rgb(AMBER))
+                } else {
+                    text(upper).font(face(8.0, 700.0)).color(tone)
+                }),
+        )
+}
+
 fn files(tray: &Tray) -> El {
     let pocket = tray.pocket();
     if pocket.paths.is_empty() {
         return row()
-            .gap(16.0)
-            .center_y()
-            .child(icon(&ui::TRAY_DROP, 28.0).color(ui::rgb(AMBER)))
+            .w_full()
+            .h(84.0)
+            .gap(14.0)
+            .center()
+            .radius(13.0)
+            .border(1.5, ink(0.18))
+            .border_dash(5.0, 4.0)
             .child(
-                col().gap(7.0).child(heading(t("Drop files here"))).child(
+                el().size(34.0, 34.0)
+                    .center()
+                    .radius(9.0)
+                    .fill(ui::rgb(AMBER).alpha(0.14))
+                    .child(icon(&ui::TRAY_DROP, 17.0).color(ui::rgb(AMBER))),
+            )
+            .child(
+                col().gap(2.0).child(heading(t("Drop files here"))).child(
                     hint(t("Tray clears when you quit or switch workspaces."))
                         .max_w(348.0)
-                        .wrap(),
+                        .truncate(),
                 ),
             );
     }
-    let mut list = col().w_full();
-    for (i, path) in pocket.paths.iter().enumerate() {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let parent = path
-            .parent()
-            .and_then(|p| p.file_name())
-            .unwrap_or_default()
-            .to_string_lossy();
-        list = list.child(
-            row()
-                .w_full()
-                .h(40.0)
-                .gap(4.0)
-                .center_y()
-                .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(6.0)
-                        .center_y()
-                        .radius(6.0)
-                        .hover_fill(ink(0.065))
-                        .child(icon(&ui::GRIP, 14.0).color(ink(0.56)))
-                        .child(icon(&ui::NOTES, 16.0).color(ink(0.85)))
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .child(
-                                    text(name.to_string())
-                                        .font(face(13.0, 620.0))
-                                        .color(ink(0.98))
-                                        .truncate(),
-                                )
-                                .child(if tray.missing.contains(path) {
-                                    hint(t("File missing")).color(ui::rgb(AMBER))
-                                } else {
-                                    hint(parent.to_string()).truncate()
-                                }),
-                        )
-                        .label(path.display().to_string())
-                        .drag_out(move |s: &App| drag(s, Some(i))),
-                )
-                .child(
-                    tool(&ui::MOVE_FILE, t("Move to pocket").into())
-                        .on_press(navigate(Page::Move(i)))
-                        .key(format!("tray-move-{i}")),
-                )
-                .child(
-                    tool(&ui::CLOSE, t("Remove from tray").into())
-                        .on_press(move |s: &mut App| {
-                            s.island.tray.change(|shelf, index| {
-                                shelf.pockets[index].paths.remove(i);
-                                Ok(index)
-                            })
-                        })
-                        .key(format!("tray-remove-{i}")),
-                )
-                .key(format!("tray-item-{i}")),
+    let mut queue = row()
+        .gap(8.0)
+        .center_y()
+        .scroll_x()
+        .scroll_edge_fade(20.0)
+        .child_exit(
+            rune::Transition::scale(0.6)
+                .allow_small_scale()
+                .hold_layout(),
         );
+    for (i, path) in pocket.paths.iter().enumerate() {
+        queue = queue.child(card(tray, i, path));
     }
     row()
         .w_full()
@@ -280,12 +355,13 @@ fn files(tray: &Tray) -> El {
         .min_h(0.0)
         .gap(10.0)
         .center_y()
-        .child(col().grow(1.0).min_w(0.0).h_full().child(scroll(list)))
+        .child(col().grow(1.0).min_w(0.0).h_full().justify_center().child(queue))
         .child(divider())
         .child(
             col()
                 .w(172.0)
                 .gap(8.0)
+                .transition(rune::Transition::offset(16.0, 0.0).combined(rune::Transition::opacity()))
                 .child(
                     row()
                         .w_full()

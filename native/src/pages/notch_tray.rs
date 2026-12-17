@@ -14,12 +14,10 @@ use vestra_core::Destination;
 use super::{
     island,
     notch::{
-        AMBER, Detail, action, boxed, divider, face, heading, hint, ink, scroll, segment, title_of,
-        tool,
+        AMBER, Detail, action, boxed, divider, face, heading, hint, ink, scroll, title_of, tool,
     },
 };
 use crate::{App, i18n::t, ui};
-mod clipboard;
 mod view;
 pub(super) use view::{button, view};
 
@@ -116,7 +114,6 @@ enum Page {
     Projects,
     Tasks,
     Confirm(i64),
-    Clipboard,
 }
 
 #[derive(Default)]
@@ -126,7 +123,6 @@ pub(super) struct Tray {
     page: Page,
     previous: Option<Detail>,
     field: TextEdit,
-    clipboard: clipboard::History,
     notice: Option<(String, Instant)>,
     pub(super) hovering: bool,
     gesture: Gesture,
@@ -144,7 +140,6 @@ impl Tray {
         self.checked = None;
         self.page = page;
         self.field = TextEdit::default();
-        self.clipboard = Default::default();
         self.notice = None;
     }
     fn say(&mut self, message: &str) {
@@ -162,9 +157,7 @@ impl Tray {
             .position(|p| &p.name == name)
             .unwrap_or(0);
         self.snapshot = latest;
-        if self.page != Page::Clipboard {
-            self.show(Page::Files);
-        }
+        self.show(Page::Files);
         true
     }
     // Index-based actions are valid only against the snapshot the user saw.
@@ -371,13 +364,9 @@ pub(crate) fn tick(s: &mut App, tx: &mut Tx) -> bool {
         }
     }
     if s.island.detail != Some(Detail::Tray) || !s.island.shell.open() {
-        if tray.page == Page::Clipboard {
-            tray.show(Page::Files);
-        }
         return changed;
     }
     changed |= tray.sync();
-    changed |= tray.clipboard.poll(tx);
     if tray.page == Page::Files && !tray.hovering && !tray.pocket().paths.is_empty() {
         let interval = Duration::from_secs(3);
         if tray.checked.is_none_or(|since| since.elapsed() >= interval) {
