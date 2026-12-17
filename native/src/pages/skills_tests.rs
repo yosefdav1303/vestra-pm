@@ -94,3 +94,26 @@ fn a_prompt_calls_a_skill_by_its_slash_name() {
     assert!(called(&made, "/other thing").is_none());
     assert!(called(&made, "tidy the plan").is_none());
 }
+
+#[test]
+fn writing_style_packs_apply_to_every_answer() {
+    assert!(always_on("antislop"));
+    assert!(always_on("antislop-copywriting"));
+    assert!(always_on("naskah-id"));
+    assert!(always_on("naskah-id-nothinx"));
+    assert!(!always_on("tidy"));
+}
+
+#[test]
+fn a_root_skill_file_uses_its_front_matter_name() {
+    let made = gather(
+        "nothinx/naskah-id",
+        &[file(
+            "SKILL.md",
+            "---\nname: naskah-id\ndescription: Indonesian academic writing\n---\n\nFollow EYD V.\n",
+        )],
+        &[],
+    );
+    assert_eq!(made[0].id, "naskah-id");
+    assert_eq!(made[0].source, "nothinx/naskah-id/SKILL.md");
+}
