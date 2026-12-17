@@ -1909,6 +1909,7 @@ fn panel(s: &App, k: &Kit) -> El {
         .px(16.0)
         .gap(4.0)
         .center_y()
+        .justify_center()
         .border_sides([1.0, 0.0, 0.0, 0.0], ink(0.11));
     if let Some(level) = s.island.desk.level {
         rail = rail.child(level_line(level, !s.island.reduced_motion.get()));
@@ -1942,7 +1943,6 @@ fn panel(s: &App, k: &Kit) -> El {
     }
     rail = rail
         .child(super::notch_tray::button(s))
-        .child(el().grow(1.0))
         .child(el().w(1.0).h(20.0).fill(ink(0.15)))
         .child(tools(s));
     let panel_height = s.island.shell.panel_height();
