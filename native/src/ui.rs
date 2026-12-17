@@ -850,19 +850,7 @@ icon!(
 );
 
 icon!(
-    POCKET,
-    "vestra-notch-pocket",
-    r#"<path d="M4 4h16a1 1 0 0 1 1 1v8q0 5-9 8-9-3-9-8V5a1 1 0 0 1 1-1z M8 10l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
-);
-
-icon!(
     TRAY_DROP,
     "vestra-notch-drop",
     r#"<path d="M3 14v5h18v-5M12 3v11M7 9l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
-);
-
-icon!(
-    MOVE_FILE,
-    "vestra-notch-move",
-    r#"<path d="M3 7h17l-4-4M21 17H4l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
