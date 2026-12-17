@@ -2,7 +2,7 @@
 
 use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Dialog, Kit, SelectOption, TextArea, TextInput};
+use rune_kit::{CodeEditor, Dialog, Kit, SelectOption, TextArea, TextInput};
 use vestra_core::Note;
 
 use super::notes::{ARCHIVE_FOLDER, close_note, edited, flush_note, open_note};
@@ -503,6 +503,52 @@ fn enter(s: &mut App, shift: bool) {
     edit_block(s, index + 1);
 }
 
+fn edit_key(s: &mut App, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    // With everything selected the keys mean something else:
+    // Backspace clears the note, Ctrl+C copies it whole, Escape and
+    // plain typing drop the selection.
+    if s.nv.selecting_all {
+        match key.key {
+            rune::Key::Backspace | rune::Key::Delete => {
+                set_body(s, &[String::new()]);
+                edit_block(s, 0);
+                s.nv.selecting_all = false;
+                return true;
+            }
+            rune::Key::Escape => {
+                s.nv.selecting_all = false;
+                return true;
+            }
+            _ if key.is_command('c') => {
+                tx.copy(lines(s).join("\n"));
+                return true;
+            }
+            _ if key.is_command('a') => return true,
+            _ => {
+                s.nv.selecting_all = false;
+                return false;
+            }
+        }
+    }
+    if key.is_command('a') {
+        if is_sql(&s.nv.prefix) {
+            return false;
+        }
+        s.nv.selecting_all = true;
+        return true;
+    }
+    if key.key == rune::Key::Escape {
+        // Escape steps out of the block, back to reading the note.
+        s.nv.block = None;
+        return true;
+    }
+    if key.key != rune::Key::Enter {
+        return false;
+    }
+    enter(s, key.mods.shift);
+    true
+}
+
 fn chip(words: String, k: &Kit) -> El {
     el().h(19.0)
         .px(7.0)
@@ -731,83 +777,70 @@ fn block(
             Kind::Todo(_) | Kind::Bullet | Kind::Number | Kind::Quote => s.nv.prefix.trim_end(),
             _ => "",
         };
-        let line = row()
+        let editing_sql = is_sql(&s.nv.prefix);
+        let input = if editing_sql {
+            CodeEditor::new(&s.nv.line)
+                .language("sql")
+                .style(TextStyle {
+                    family: rune::Family::Named(
+                        "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
+                    ),
+                    ..face(12.5, 400.0).lh(20.0)
+                })
+                .plain()
+                .line_numbers(false)
+                .highlight_active_line(false)
+                .highlight_matching_brackets(false)
+                .wrap(true)
+                .rows(1)
+                .width(None)
+                .reveal_caret_on_focus(true)
+                .on_edit(|s: &mut App| &mut s.nv.line)
+                .on_change(|s: &mut App, _| typed(s))
+                .on_key(edit_key)
+                .on_submit(|s: &mut App, _| enter(s, false))
+                .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
+                .build(k)
+                .autofocus()
+        } else {
+            TextArea::new(&s.nv.line)
+                .plain()
+                .placeholder(if found == Kind::Code {
+                    ""
+                } else {
+                    t("Type / for blocks")
+                })
+                .width(None)
+                .auto_grow(1, 40)
+                .reveal_caret_on_focus(true)
+                .autofocus()
+                .on_edit(|s: &mut App| &mut s.nv.line)
+                .on_change(|s: &mut App, _| typed(s))
+                .on_key(edit_key)
+                .on_submit(|s: &mut App, _| enter(s, false))
+                .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
+                .build(k)
+        }
+        .key(format!("block-input-{index}"));
+        let mut line = row()
             .w_full()
             .min_h(30.0)
             .gap(8.0)
             .center_y()
-            .radius(6.0)
-            .fill(c.text_base.alpha(0.03))
+            .radius(if editing_sql { 0.0 } else { 6.0 })
+            .fill(if editing_sql {
+                c.layer_02
+            } else {
+                c.text_base.alpha(0.03)
+            })
             .children(
                 (!lead.is_empty()).then(|| text(lead).font(face(12.5, 600.0)).color(c.text_faint)),
             )
-            .child(
-                el().grow(1.0).w(0.0).child(
-                    TextArea::new(&s.nv.line)
-                        .plain()
-                        .placeholder(if found == Kind::Code {
-                            ""
-                        } else {
-                            t("Type / for blocks")
-                        })
-                        .width(None)
-                        .auto_grow(1, 40)
-                        .reveal_caret_on_focus(true)
-                        .autofocus()
-                        .on_edit(|s: &mut App| &mut s.nv.line)
-                        .on_change(|s: &mut App, _| typed(s))
-                        .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
-                            // With everything selected the keys mean something else:
-                            // Backspace clears the note, Ctrl+C copies it whole, Escape and
-                            // plain typing drop the selection.
-                            if s.nv.selecting_all {
-                                match key.key {
-                                    rune::Key::Backspace | rune::Key::Delete => {
-                                        set_body(s, &[String::new()]);
-                                        edit_block(s, 0);
-                                        s.nv.selecting_all = false;
-                                        return true;
-                                    }
-                                    rune::Key::Escape => {
-                                        s.nv.selecting_all = false;
-                                        return true;
-                                    }
-                                    _ if key.is_command('c') => {
-                                        tx.copy(lines(s).join("\n"));
-                                        return true;
-                                    }
-                                    _ if key.is_command('a') => return true,
-                                    _ => {
-                                        s.nv.selecting_all = false;
-                                        return false;
-                                    }
-                                }
-                            }
-                            if key.is_command('a') {
-                                if is_sql(&s.nv.prefix) {
-                                    return false;
-                                }
-                                s.nv.selecting_all = true;
-                                return true;
-                            }
-                            if key.key == rune::Key::Escape {
-                                // Escape steps out of the block, back to reading the note.
-                                s.nv.block = None;
-                                return true;
-                            }
-                            if key.key != rune::Key::Enter {
-                                return false;
-                            }
-                            enter(s, key.mods.shift);
-                            true
-                        })
-                        .on_submit(|s: &mut App, _| enter(s, false))
-                        .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
-                        .build(k)
-                        .key(format!("block-input-{index}")),
-                ),
-            )
+            .child(el().grow(1.0).w(0.0).child(input))
             .child(tools::block_tools(index, k));
+        if editing_sql {
+            line = line.min_h(0.0);
+        }
         let line = row()
             .ml(-22.0)
             .gap(4.0)
