@@ -1,5 +1,5 @@
-//! Web search for the Assistant, as the React app does it: only when the question asks for
-//! it in so many words, through Brave's result page, with the sources listed under the answer.
+//! Web search for the Assistant and the Notch's quick answers, through Brave's result page,
+//! with the sources listed under the answer.
 
 use crate::i18n::t;
 
@@ -15,6 +15,29 @@ const ASKS: [&str; 10] = [
     "pencarian web",
     "pencarian internet",
 ];
+const CURRENT: [&str; 8] = [
+    "current", "latest", "now", "today", "sekarang", "terbaru", "terkini", "hari ini",
+];
+const PUBLIC_FACTS: [&str; 18] = [
+    "stock",
+    "share price",
+    "market",
+    "news",
+    "crypto",
+    "bitcoin",
+    "gold",
+    "exchange rate",
+    "oil price",
+    "saham",
+    "ihsg",
+    "berita",
+    "kurs",
+    "emas",
+    "bensin",
+    "bbm",
+    "minyak",
+    "kripto",
+];
 const MOST: usize = 5;
 const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
@@ -25,11 +48,49 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// True only for an explicit request: a question may hold private details that must not
-/// reach a search engine unasked.
+fn mentions(text: &str, phrase: &str) -> bool {
+    if phrase.contains(' ') {
+        return text.contains(phrase);
+    }
+    text.split(|letter: char| !letter.is_alphanumeric())
+        .any(|word| word == phrase)
+}
+
+/// True for an explicit request or an obviously public current fact, such as a stock price.
+/// Broader questions still go only to the provider because they may hold private details.
 pub fn wants(question: &str) -> bool {
     let text = question.to_lowercase();
     ASKS.iter().any(|ask| text.contains(ask))
+        || (CURRENT.iter().any(|word| mentions(&text, word))
+            && PUBLIC_FACTS.iter().any(|topic| mentions(&text, topic)))
+}
+
+/// The search engine reads public facts better without chat filler and texting shorthand.
+pub fn query(question: &str) -> String {
+    let cleaned: Vec<String> = question
+        .split_whitespace()
+        .filter_map(|word| {
+            let word = word
+                .trim_matches(|letter: char| !letter.is_alphanumeric())
+                .to_lowercase();
+            if matches!(
+                word.as_str(),
+                "bro" | "masbro" | "dong" | "dongh" | "kok" | "kog" | "sih" | "tolong"
+            ) {
+                return None;
+            }
+            Some(if word == "brp" {
+                "berapa".to_owned()
+            } else {
+                word
+            })
+        })
+        .collect();
+    if cleaned.is_empty() {
+        question.trim().to_owned()
+    } else {
+        cleaned.join(" ")
+    }
 }
 
 fn encode(value: &str) -> String {
@@ -116,10 +177,10 @@ pub fn parse(html: &str) -> Vec<Hit> {
         .collect()
 }
 
-pub fn search(query: &str) -> Result<Vec<Hit>, String> {
+pub fn search(question: &str) -> Result<Vec<Hit>, String> {
     let base = std::env::var("VESTRA_SEARCH_URL")
         .unwrap_or_else(|_| "https://search.brave.com/search".to_owned());
-    let page = ureq::get(&format!("{base}?q={}&source=web", encode(query.trim())))
+    let page = ureq::get(&format!("{base}?q={}&source=web", encode(&query(question))))
         .set("User-Agent", AGENT)
         .set("Accept-Language", "en-US,en;q=0.9")
         .set("Accept", "text/html,application/xhtml+xml")
@@ -163,6 +224,19 @@ pub fn cited(answer: String, hits: &[Hit]) -> String {
         .iter()
         .enumerate()
         .map(|(index, hit)| format!("{}. [{}]({})", index + 1, hit.title, hit.url))
+        .collect();
+    format!("{answer}\n\n{}:\n{}", t("Answer sources"), list.join("\n"))
+}
+
+/// Sources as plain lines for surfaces such as the Notch that do not render Markdown.
+pub fn plain_cited(answer: String, hits: &[Hit]) -> String {
+    if hits.is_empty() {
+        return answer;
+    }
+    let list: Vec<String> = hits
+        .iter()
+        .enumerate()
+        .map(|(index, hit)| format!("{}. {}\n{}", index + 1, hit.title, hit.url))
         .collect();
     format!("{answer}\n\n{}:\n{}", t("Answer sources"), list.join("\n"))
 }

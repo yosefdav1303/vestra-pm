@@ -1,10 +1,23 @@
-use super::assistant_web::{Hit, cited, context, parse, wants};
+use super::assistant_web::{Hit, cited, context, parse, plain_cited, query, wants};
 
 #[test]
-fn only_an_explicit_request_searches_the_web() {
+fn explicit_and_public_current_facts_search_the_web() {
     assert!(wants("Cari di web harga kopi"));
     assert!(wants("please search the web for rune"));
+    assert!(wants("bro harga saham sekarang brp"));
+    assert!(wants("harga IHSG sekarang berapa"));
+    assert!(wants("latest bitcoin news"));
     assert!(!wants("what is the weather like"));
+    assert!(!wants("current status of my project"));
+    assert!(!wants("tell me what you know"));
+}
+
+#[test]
+fn search_queries_drop_chat_filler_and_expand_shorthand() {
+    assert_eq!(
+        query("bro harga saham sekarang brp?"),
+        "harga saham sekarang berapa"
+    );
 }
 
 #[test]
@@ -33,4 +46,5 @@ fn results_lead_the_question_and_sources_follow_the_answer() {
     assert!(cited("Murah.".into(), &hits).ends_with("1. [Kopi](https://example.com)"));
     assert_eq!(cited("Murah.".into(), &[]), "Murah.");
     assert_eq!(context(&[], "x"), "x");
+    assert!(plain_cited("Murah.".into(), &hits).ends_with("1. Kopi\nhttps://example.com"));
 }

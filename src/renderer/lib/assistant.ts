@@ -258,14 +258,76 @@ function chatTask(
   };
 }
 
-/** Permintaan yang jelas butuh data web/live, bukan hanya workspace lokal. */
+const CURRENT_WEB_WORDS = [
+  "current",
+  "latest",
+  "now",
+  "today",
+  "sekarang",
+  "terbaru",
+  "terkini",
+  "hari ini",
+];
+const PUBLIC_WEB_FACTS = [
+  "stock",
+  "share price",
+  "market",
+  "news",
+  "crypto",
+  "bitcoin",
+  "gold",
+  "exchange rate",
+  "oil price",
+  "saham",
+  "ihsg",
+  "berita",
+  "kurs",
+  "emas",
+  "bensin",
+  "bbm",
+  "minyak",
+  "kripto",
+];
+const CHAT_FILLER = new Set([
+  "bro",
+  "masbro",
+  "dong",
+  "dongh",
+  "kok",
+  "kog",
+  "sih",
+  "tolong",
+]);
+
+function mentionsPhrase(text: string, phrase: string): boolean {
+  if (phrase.includes(" ")) return text.includes(phrase);
+  return text.split(/[^\p{L}\p{N}]+/u).some((word) => word === phrase);
+}
+
+/** Permintaan eksplisit atau fakta publik terkini yang memang butuh data web/live. */
 export function wantsWebSearch(question: string): boolean {
   const text = question.toLowerCase();
-  // Hanya intent eksplisit. Pertanyaan market/cuaca/berita bisa berisi data
-  // privat dan tidak boleh diam-diam dikirim ke mesin pencari eksternal.
-  return /\b(web search|search the web|search online|search the internet|internet search|cari di web|cari di internet|cari online|pencarian web|pencarian internet)\b/.test(
-    text,
+  const explicit =
+    /\b(web search|search the web|search online|search the internet|internet search|cari di web|cari di internet|cari online|pencarian web|pencarian internet)\b/.test(
+      text,
+    );
+  const current = CURRENT_WEB_WORDS.some((word) => mentionsPhrase(text, word));
+  const publicFact = PUBLIC_WEB_FACTS.some((topic) =>
+    mentionsPhrase(text, topic),
   );
+  return explicit || (current && publicFact);
+}
+
+/** Query publik dibaca mesin pencari lebih baik tanpa filler chat dan shorthand. */
+export function webSearchQuery(question: string): string {
+  const cleaned = question
+    .split(/\s+/)
+    .map((part) =>
+      part.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase(),
+    )
+    .filter((part) => part.length > 0 && !CHAT_FILLER.has(part))
+    .map((part) => (part === "brp" ? "berapa" : part));
+  return cleaned.length > 0 ? cleaned.join(" ") : question.trim();
 }
 
 export function buildWebContext(results: WebResult[]): string {

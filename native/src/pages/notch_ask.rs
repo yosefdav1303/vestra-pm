@@ -15,7 +15,7 @@ use crate::desk::Sky;
 use crate::i18n::{is_indonesian, t};
 use crate::ui;
 
-const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown.";
+const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown. When web search results are supplied, use them as the current evidence. If they still do not identify the requested fact, ask for the missing detail instead of guessing.";
 const TR_LIMIT: usize = 800;
 const ASK_TURNS: usize = 8;
 const GOOGLE_TRANSLATE: &str = "https://translate.googleapis.com/translate_a/single";
@@ -523,11 +523,22 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
         }
     };
     let prompt = ask_prompt(&s.island.ask_turns, &question);
+    let web = super::assistant_web::wants(&question).then(|| question.clone());
     s.island.ask_pending = Some(question);
     keep_focused_empty(&mut s.island.ask_input);
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {
-        let result = super::ai::send(&route, ASK_PROMPT, &prompt, &[]).map(|(answer, _)| answer);
+        let hits = match web.as_deref().map(super::assistant_web::search) {
+            Some(Ok(hits)) => hits,
+            Some(Err(error)) => {
+                reply.send(Err(error)).ok();
+                return super::focus::wake_windows();
+            }
+            None => Vec::new(),
+        };
+        let prompt = super::assistant_web::context(&hits, &prompt);
+        let result = super::ai::send(&route, ASK_PROMPT, &prompt, &[])
+            .map(|(answer, _)| super::assistant_web::plain_cited(answer, &hits));
         reply.send(result).ok();
         super::focus::wake_windows();
     };
