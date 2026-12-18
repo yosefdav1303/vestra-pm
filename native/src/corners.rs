@@ -59,6 +59,9 @@ pub fn register_notch(window: &rune::WindowHandle) {
             windows
                 .get_or_insert_with(HashMap::new)
                 .insert(window.key().to_owned(), hwnd);
+            if window.key() == "main" {
+                round_main(hwnd as Hwnd);
+            }
             if window.key().starts_with("notch") && keyed_notch() {
                 layered(hwnd as Hwnd, false);
             }
@@ -86,6 +89,25 @@ pub fn release_notch(window: &rune::WindowHandle) {
             shown.remove(window.key());
         }
     }
+}
+
+/// Asks Windows 11 for the standard rounded frame on the main window; older Windows ignores it.
+#[cfg(windows)]
+fn round_main(window: Hwnd) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+
+    let preference = DWMWCP_ROUND;
+    // SAFETY: `window` is this process's main HWND and `preference` outlives the call.
+    unsafe {
+        DwmSetWindowAttribute(
+            window,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const preference).cast(),
+            std::mem::size_of_val(&preference) as u32,
+        )
+    };
 }
 
 #[cfg(windows)]
