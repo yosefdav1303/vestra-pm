@@ -265,9 +265,9 @@ pub(super) fn media_tab(s: &App) -> El {
         .on_press(|_: &mut App| crate::desk::control("toggle"))
         .key("media-toggle");
     let art = el()
-        .size(56.0, 56.0)
-        .radius(12.0)
-        .clip_rounded(12.0)
+        .size(52.0, 52.0)
+        .radius(11.0)
+        .clip_rounded(11.0)
         .center()
         .fill(ink(0.06));
     let art = match &desk.cover {
@@ -276,7 +276,7 @@ pub(super) fn media_tab(s: &App) -> El {
                 .h_full()
                 .pixels_fit(&cover.0, rune::SurfaceFit::Fill),
         ),
-        None => art.child(icon(&ui::DISC, 36.0).color(ink(0.65))),
+        None => art.child(icon(&ui::DISC, 32.0).color(ink(0.65))),
     };
     let show_lyrics = s.island.shell.prefs.lyrics;
     let visibility = tool(
@@ -296,7 +296,7 @@ pub(super) fn media_tab(s: &App) -> El {
         );
     })
     .key("media-lyrics-visibility");
-    let head = row().w_full().gap(12.0).child(art).child(
+    let head = row().w_full().gap(14.0).center_y().child(art).child(
         col()
             .grow(1.0)
             .min_w(0.0)
