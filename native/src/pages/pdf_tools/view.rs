@@ -329,6 +329,7 @@ fn library(s: &App, plan: Option<&Plan>, k: &Kit) -> El {
         }
         found = true;
         let relative = asset.relative_path.clone();
+        let external = asset.external_path.clone();
         list = list.child(
             row()
                 .w_full()
@@ -345,7 +346,12 @@ fn library(s: &App, plan: Option<&Plan>, k: &Kit) -> El {
                 .press_on_return()
                 .on_press(move |s: &mut App| {
                     let Some(root) = &s.store.root else { return };
-                    match vestra_core::file_asset_path(root, &relative) {
+                    let found = if external.is_empty() {
+                        vestra_core::file_asset_path(root, &relative)
+                    } else {
+                        Ok(std::path::PathBuf::from(&external))
+                    };
+                    match found {
                         Ok(path) => s.fv.pdf.add(&[path]),
                         Err(_) => s.fv.pdf.error = Some(message(Error::Read).into()),
                     }

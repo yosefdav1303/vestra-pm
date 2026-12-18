@@ -56,7 +56,7 @@ pub fn load(s: &mut App) {
         let Some(file) = s.store.files.iter().find(|file| file.id == id) else {
             continue;
         };
-        let Ok(path) = vestra_core::file_asset_path(&root, &file.relative_path) else {
+        let Ok(path) = file.disk_path(&root) else {
             continue;
         };
         if let Ok(bytes) = std::fs::read(path) {

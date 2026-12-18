@@ -355,15 +355,17 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
         .filter(|file| file.project_id == Some(id))
         .collect();
     if list.is_empty() {
-        card = card.child(note(t("No files in this project."), k));
+        card = card.child(note(t("No files in this project."), k).key("pw-files-empty"));
     }
     for file in list {
         let path = file.relative_path.clone();
+        let linked = file.is_linked();
         card = card.child(
             row()
                 .key(format!("pw-file-{}", file.id))
                 .w_full()
-                .h(30.0)
+                .min_h(if linked { 42.0 } else { 30.0 })
+                .py(4.0)
                 .gap(10.0)
                 .center_y()
                 .radius(7.0)
@@ -373,13 +375,22 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| super::files::open_file(s, &path, false))
-                .child(icon(&ui::PAPERCLIP, 14.0).color(k.c.text_muted))
+                .child(icon(if linked { &ui::LINK } else { &ui::PAPERCLIP }, 14.0).color(k.c.text_muted))
                 .child(
                     el().grow(1.0).w(0.0).child(
-                        text(file.name.clone())
-                            .font(face(13.0, 500.0))
-                            .color(k.c.text_base)
-                            .truncate(),
+                        col().w_full().gap(1.0)
+                            .child(
+                                text(file.name.clone())
+                                    .font(face(13.0, 500.0))
+                                    .color(k.c.text_base)
+                                    .truncate(),
+                            )
+                            .children(linked.then(|| {
+                                text(file.location.clone())
+                                    .font(face(10.5, 400.0))
+                                    .color(k.c.text_faint)
+                                    .truncate()
+                            })),
                     ),
                 )
                 .child(
@@ -390,9 +401,19 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
         );
     }
     card.child(
-        link(t("Open Files"), k)
-            .key("pw-files-open")
-            .on_press(|s: &mut App| s.page = Page::Files),
+        row().key("pw-files-actions").gap(10.0).center_y()
+            .child(
+                link(t("Attach files"), k)
+                    .key("pw-files-attach")
+                    .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                        super::files_actions::link_files(s, tx, Some(id))
+                    }),
+            )
+            .child(
+                link(t("Open Files"), k)
+                    .key("pw-files-open")
+                    .on_press(|s: &mut App| s.page = Page::Files),
+            ),
     )
 }
 

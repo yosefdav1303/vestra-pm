@@ -79,6 +79,9 @@ pub fn notch_prefs(s: &crate::App) -> island::Prefs {
 }
 mod notes;
 mod notes_code;
+mod notes_files;
+#[cfg(test)]
+mod notes_files_tests;
 mod notes_images;
 #[cfg(test)]
 mod notes_images_tests;
