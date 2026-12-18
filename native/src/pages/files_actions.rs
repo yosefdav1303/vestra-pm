@@ -52,6 +52,13 @@ pub fn add_paths(s: &mut App, paths: &[PathBuf]) {
     added(s, files);
 }
 
+pub fn link_paths(s: &mut App, paths: &[PathBuf], project_id: Option<i64>) {
+    let files = run(s, |root, connection| {
+        vestra_core::link_file_paths(root, connection, paths, "Files", project_id)
+    });
+    added(s, files);
+}
+
 fn add_dir(s: &mut App, source: &std::path::Path) {
     let folder = target(s);
     let files = run(s, |root, connection| {
@@ -80,6 +87,21 @@ pub fn add_files(s: &mut App, tx: &mut Tx) {
         rune::FileDialogOptions::new(),
         |s: &mut App, picked: rune::FileDialogFilesResult, _: &mut Tx| match picked {
             Ok(Some(paths)) => add_paths(s, &paths),
+            Ok(None) => {}
+            Err(error) => s.store.error = Some(error.0),
+        },
+    );
+}
+
+/// Picks files as links to their original locations. Nothing is copied or moved.
+pub fn link_files(s: &mut App, tx: &mut Tx, project_id: Option<i64>) {
+    if let Some(paths) = preset(false) {
+        return link_paths(s, &paths, project_id);
+    }
+    tx.open_files(
+        rune::FileDialogOptions::new(),
+        move |s: &mut App, picked: rune::FileDialogFilesResult, _: &mut Tx| match picked {
+            Ok(Some(paths)) => link_paths(s, &paths, project_id),
             Ok(None) => {}
             Err(error) => s.store.error = Some(error.0),
         },
@@ -282,7 +304,7 @@ pub fn actions(s: &App, file: &FileAsset, k: &Kit) -> El {
     .key("file-rename")
     .grow(1.0)
     .w(0.0);
-    change = if file.availability == "available" {
+    change = if file.availability == "available" && !file.is_linked() {
         change.on_press_tx(move |s: &mut App, tx: &mut Tx| {
             s.fv.edit = if renaming {
                 Edit::Idle
@@ -296,7 +318,9 @@ pub fn actions(s: &App, file: &FileAsset, k: &Kit) -> El {
     };
     let remove = btn(
         Some(&ui::TRASH),
-        if asked {
+        if file.is_linked() {
+            if asked { t("Detach linked file?") } else { t("Detach") }
+        } else if asked {
             t("Delete from disk?")
         } else {
             t("Delete")

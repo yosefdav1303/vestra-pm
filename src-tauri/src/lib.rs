@@ -756,21 +756,7 @@ fn create_file_folder<R: Runtime>(app: AppHandle<R>, folder: String) -> Result<S
 #[tauri::command]
 fn delete_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<(), String> {
     let (root, connection) = open_workspace_database(&app)?;
-    let relative_path: String = connection
-        .query_row(
-            "SELECT relative_path FROM file_assets WHERE id = ?1",
-            params![file_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    // File yang sudah hilang di disk tetap bisa dibuang dari daftar.
-    if let Ok(target) = file_asset_path(&root, &relative_path) {
-        fs::remove_file(&target).map_err(|error| error.to_string())?;
-    }
-    connection
-        .execute("DELETE FROM file_assets WHERE id = ?1", params![file_id])
-        .map_err(|error| error.to_string())?;
-    Ok(())
+    vestra_core::delete_file_asset(&root, &connection, file_id)
 }
 
 /// Mengganti nama file dan/atau memindahkannya ke folder lain di workspace.
@@ -782,72 +768,7 @@ fn move_file_asset<R: Runtime>(
     folder: String,
 ) -> Result<FileAsset, String> {
     let (root, connection) = open_workspace_database(&app)?;
-    let relative_path: String = connection
-        .query_row(
-            "SELECT relative_path FROM file_assets WHERE id = ?1",
-            params![file_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    let source = file_asset_path(&root, &relative_path)?;
-    let name = safe_segment(&name, "");
-    if name.is_empty() {
-        return Err("A file needs a name".to_string());
-    }
-    let folder = workspace_file_folder(&folder);
-    let target_folder = root.join(&folder);
-    fs::create_dir_all(&target_folder).map_err(|error| error.to_string())?;
-    let target = target_folder.join(&name);
-    let next_relative = format!("{folder}/{name}");
-    if next_relative == relative_path {
-        return file_asset_by_id(&root, &connection, file_id);
-    }
-    // Nama yang hanya berbeda besar/kecil belum tentu file yang sama. Di
-    // filesystem case-sensitive `a.txt` dan `A.txt` bisa dua file berbeda;
-    // hanya lanjutkan rename case-only bila target benar-benar resolve ke
-    // file sumber (kasus NTFS/Windows).
-    let target_is_symlink = fs::symlink_metadata(&target)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false);
-    let same_file_case_variant = target.exists()
-        && !target_is_symlink
-        && fs::canonicalize(&source).ok().is_some_and(|source_file| {
-            fs::canonicalize(&target).ok() == Some(source_file)
-        });
-    let taken: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM file_assets WHERE relative_path = ?1 AND id != ?2)",
-            params![next_relative, file_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    // Nama yang masih tercatat (walau filenya hilang) tidak boleh dipakai.
-    // Di Windows target.exists() juga true untuk rename yang hanya mengubah
-    // besar/kecil huruf; kasus itu justru harus tetap dilanjutkan.
-    if taken || (target.exists() && !same_file_case_variant) {
-        return Err(format!("{name} already exists in {folder}"));
-    }
-    if same_file_case_variant && target.exists() {
-        // NTFS tidak bisa rename case-only secara langsung. Lewatkan lewat nama
-        // sementara di folder yang sama.
-        let temporary =
-            target_folder.join(format!(".vestra-rename-{}-{}", file_id, std::process::id()));
-        fs::rename(&source, &temporary).map_err(|error| error.to_string())?;
-        if let Err(error) = fs::rename(&temporary, &target) {
-            let _ = fs::rename(&temporary, &source);
-            return Err(error.to_string());
-        }
-    } else {
-        fs::rename(&source, &target).map_err(|error| error.to_string())?;
-    }
-    if let Err(error) = connection.execute(
-        "UPDATE file_assets SET name = ?1, relative_path = ?2, folder = ?3, updated_at = ?4 WHERE id = ?5",
-        params![name, next_relative, folder, now_unix(), file_id],
-    ) {
-        let _ = fs::rename(&target, &source);
-        return Err(error.to_string());
-    }
-    file_asset_by_id(&root, &connection, file_id)
+    vestra_core::move_file_asset(&root, &connection, file_id, &name, &folder)
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -1231,6 +1152,34 @@ fn checked_relative_path(relative_path: &str) -> Result<PathBuf, String> {
     Ok(relative.to_path_buf())
 }
 
+fn file_assets_have_external_path(connection: &Connection) -> bool {
+    connection
+        .prepare("PRAGMA table_info(file_assets)")
+        .and_then(|mut columns| {
+            columns
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .is_ok_and(|names| names.iter().any(|name| name == "external_path"))
+}
+
+/// Where clause for files Vestra manages inside the workspace. Older portable
+/// backups do not have `external_path` yet, so the column is checked first.
+fn managed_file_assets_where(connection: &Connection, only_available: bool) -> String {
+    let mut clauses = Vec::new();
+    if only_available {
+        clauses.push("availability = 'available'");
+    }
+    if file_assets_have_external_path(connection) {
+        clauses.push("external_path = ''");
+    }
+    if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    }
+}
+
 fn workspace_fingerprint(root: &Path, connection: &Connection) -> Result<String, String> {
     let database = database_path(root);
     let wal = database.with_extension("db-wal");
@@ -1317,8 +1266,12 @@ fn copy_snapshot_attachments(
     manifest: &Path,
 ) -> Result<(), String> {
     fs::create_dir_all(companion).map_err(|error| error.to_string())?;
+    let sql = format!(
+        "SELECT relative_path FROM file_assets{} ORDER BY relative_path",
+        managed_file_assets_where(connection, false)
+    );
     let mut statement = connection
-        .prepare("SELECT relative_path FROM file_assets ORDER BY relative_path")
+        .prepare(&sql)
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| row.get::<_, String>(0))
@@ -1799,8 +1752,12 @@ fn export_workspace_copy<R: Runtime>(app: AppHandle<R>) -> Result<String, String
             return Err(error.to_string());
         }
     }
+    let files_sql = format!(
+        "SELECT relative_path FROM file_assets{}",
+        managed_file_assets_where(&source, true)
+    );
     let files = source
-        .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
+        .prepare(&files_sql)
         .map_err(|error| error.to_string())?
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?
@@ -1907,8 +1864,12 @@ fn copy_portable_workspace_contents(source_database: &Path, restored_root: &Path
     // menghindari recursive self-copy, backup nested yang membengkak, dan file
     // arbitrer di luar daftar workspace. Symlink tidak pernah diikuti.
     let connection = Connection::open(source_database).map_err(|error| error.to_string())?;
+    let files_sql = format!(
+        "SELECT relative_path FROM file_assets{}",
+        managed_file_assets_where(&connection, true)
+    );
     let files = connection
-        .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
+        .prepare(&files_sql)
         .map_err(|error| error.to_string())?
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?
@@ -2566,14 +2527,14 @@ fn list_file_assets<R: Runtime>(app: AppHandle<R>) -> Result<Vec<FileAsset>, Str
 fn preview_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<FilePreview, String> {
     const MAX_PREVIEW_BYTES: usize = 256 * 1024;
     let (root, connection) = open_workspace_database(&app)?;
-    let (name, relative_path, mime_type): (String, String, String) = connection
-        .query_row(
-            "SELECT name, relative_path, mime_type FROM file_assets WHERE id = ?1",
-            params![file_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .map_err(|error| error.to_string())?;
-    let target = file_asset_path(&root, &relative_path)?;
+    let asset = file_asset_by_id(&root, &connection, file_id)?;
+    let target = asset.disk_path(&root)?;
+    let FileAsset {
+        name,
+        relative_path,
+        mime_type,
+        ..
+    } = asset;
     const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
     let image_mime = mime_for(&name);
     if image_mime.starts_with("image/") {
@@ -2652,14 +2613,8 @@ fn preview_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<Fil
 #[tauri::command]
 fn open_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<String, String> {
     let (root, connection) = open_workspace_database(&app)?;
-    let relative_path: String = connection
-        .query_row(
-            "SELECT relative_path FROM file_assets WHERE id = ?1",
-            params![file_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    let target = file_asset_path(&root, &relative_path)?;
+    let asset = file_asset_by_id(&root, &connection, file_id)?;
+    let target = asset.disk_path(&root)?;
     open_in_os(&target)?;
     Ok(display_path(&target))
 }
@@ -2668,31 +2623,9 @@ fn open_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<String
 #[tauri::command]
 fn reveal_file_asset<R: Runtime>(app: AppHandle<R>, file_id: i64) -> Result<String, String> {
     let (root, connection) = open_workspace_database(&app)?;
-    let relative_path: String = connection
-        .query_row(
-            "SELECT relative_path FROM file_assets WHERE id = ?1",
-            params![file_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    let target = file_asset_path(&root, &relative_path)?;
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        // Explorer membaca "/select," dan path sebagai satu argumen mentah.
-        Command::new("explorer.exe")
-            .raw_arg(format!("/select,\"{}\"", display_path(&target)))
-            .spawn()
-            .map_err(|error| error.to_string())?;
-    }
-    #[cfg(target_os = "macos")]
-    Command::new("open")
-        .arg("-R")
-        .arg(&target)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    #[cfg(all(unix, not(target_os = "macos")))]
-    open_in_os(target.parent().unwrap_or(&root))?;
+    let asset = file_asset_by_id(&root, &connection, file_id)?;
+    let target = asset.disk_path(&root)?;
+    vestra_core::reveal_in_os(&target)?;
     Ok(display_path(&target))
 }
 

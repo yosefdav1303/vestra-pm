@@ -113,7 +113,7 @@ pub fn workspace_target(s: &crate::App) -> Option<Target> {
     names.sort_by_key(|name| std::cmp::Reverse(name.len()));
     let name = mentioned_name(&s.chat.thread, &names)?;
     let file = s.store.files.iter().find(|file| file.name == name)?;
-    let path = vestra_core::file_asset_path(root, &file.relative_path).ok()?;
+    let path = file.disk_path(root).ok()?;
     path.is_file().then(|| Target {
         name: file.name.clone(),
         path,

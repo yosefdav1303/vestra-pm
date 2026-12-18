@@ -105,7 +105,7 @@ fn picture(s: &App, id: i64) -> Option<El> {
         .files
         .iter()
         .find(|f| f.id == id && f.mime_type == "image/png")?;
-    let path = vestra_core::file_asset_path(s.store.root.as_ref()?, &asset.relative_path).ok()?;
+    let path = asset.disk_path(s.store.root.as_ref()?).ok()?;
     let preview = super::notes_images::cache().file_scaled(path, 360., 1.);
     let relative = asset.relative_path.clone();
     Some(

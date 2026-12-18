@@ -155,9 +155,11 @@ describe("fileAssetSchema", () => {
       index_status: "pending",
       availability: "available",
       updated_at: 1_700_000_300,
+      external_path: "D:\\SMARTFX\\brief.pdf",
     });
 
     expect(parsed.relativePath).toBe("Files/brief.pdf");
+    expect(parsed.externalPath).toBe("D:\\SMARTFX\\brief.pdf");
     expect(parsed.sizeBytes).toBe(2048);
     expect(parsed.previewStatus).toBe("ready");
   });

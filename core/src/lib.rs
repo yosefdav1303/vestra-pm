@@ -36,7 +36,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: i64 = 20;
+pub const SCHEMA_VERSION: i64 = 21;
 
 #[derive(Debug, Serialize)]
 pub struct FocusSession {
@@ -541,6 +541,25 @@ pub fn open_database(path: &Path) -> Result<Connection, String> {
                     PRIMARY KEY(source_id, kind, digest)
                  );"
             ).map_err(|error| error.to_string())?;
+        }
+        if version < 21 {
+            // Lampiran linked menyimpan path asli tanpa menyalin atau memindahkan file.
+            let has_external_path = {
+                let mut columns = transaction
+                    .prepare("PRAGMA table_info(file_assets)")
+                    .map_err(|error| error.to_string())?;
+                let names = columns
+                    .query_map([], |row| row.get::<_, String>(1))
+                    .map_err(|error| error.to_string())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| error.to_string())?;
+                names.iter().any(|name| name == "external_path")
+            };
+            if !has_external_path {
+                transaction
+                    .execute_batch("ALTER TABLE file_assets ADD COLUMN external_path TEXT NOT NULL DEFAULT '';")
+                    .map_err(|error| error.to_string())?;
+            }
         }
         transaction
             .execute(

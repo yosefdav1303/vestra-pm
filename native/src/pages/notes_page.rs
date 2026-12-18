@@ -800,6 +800,7 @@ fn block(
                 .on_key(edit_key)
                 .on_submit(|s: &mut App, _| enter(s, false))
                 .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
+                .field_menu(super::notes_files::extend_menu, super::notes_files::menu_pick)
                 .build(k)
                 .autofocus()
         } else {
@@ -819,6 +820,7 @@ fn block(
                 .on_key(edit_key)
                 .on_submit(|s: &mut App, _| enter(s, false))
                 .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
+                .field_menu(super::notes_files::extend_menu, super::notes_files::menu_pick)
                 .build(k)
         }
         .key(format!("block-input-{index}"));
@@ -909,6 +911,9 @@ fn block(
             .wrap()
     };
     let body = match found {
+        _ if super::notes_files::reference(line).is_some() => {
+            super::notes_files::card(s, line, k)
+        }
         _ if super::notes_images::reference(line).is_some() => {
             super::notes_images::picture(s, line, k)
         }
@@ -1025,6 +1030,7 @@ fn block(
             }
         }
     };
+    let is_document = super::notes_files::reference(line).is_some();
     row()
         .key(format!("block-{index}"))
         .ml(-22.0)
@@ -1104,6 +1110,9 @@ fn block(
                     }
                     if let Some(id) = picture {
                         s.nv.zoom = Some(id);
+                        return;
+                    }
+                    if is_document {
                         return;
                     }
                     edit_block(s, index);

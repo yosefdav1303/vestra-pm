@@ -1,8 +1,9 @@
 //! Adding, moving and deleting workspace files on disk and in `file_assets`.
 
 use crate::backup::safe_segment;
-use crate::files::{file_asset_path, map_file_row, FileAsset, FILE_COLS};
+use crate::files::{display_path, file_asset_path, map_file_row, FileAsset, FILE_COLS};
 use rusqlite::{params, Connection};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -138,6 +139,69 @@ fn copy_into_workspace(
         target
     };
     record_file(root, connection, &target, project_id)
+}
+
+/// Records a picked file as a link to its original location. The source bytes stay exactly
+/// where they are; Vestra only keeps the absolute path, metadata, and project association.
+fn record_linked_file(
+    root: &Path,
+    connection: &Connection,
+    source: &Path,
+    folder: &str,
+    project_id: Option<i64>,
+) -> Result<FileAsset, String> {
+    let canonical = fs::canonicalize(source).map_err(|error| error.to_string())?;
+    if !canonical.is_file() {
+        return Err("Only files can be attached as links".to_owned());
+    }
+    let external = display_path(&canonical);
+    let name = canonical
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(|value| safe_segment(value, "file"))
+        .ok_or_else(|| "The selected file has no usable name".to_owned())?;
+    let key = format!("{}|{}", project_id.unwrap_or(0), external);
+    let digest = format!("{:x}", Sha256::digest(key.as_bytes()));
+    let relative_path = format!("External/{}/{name}", &digest[..16]);
+    let size = fs::metadata(&canonical)
+        .map_err(|error| error.to_string())?
+        .len() as i64;
+    connection
+        .execute(
+            "INSERT INTO file_assets(name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, created_at, updated_at, project_id, external_path) VALUES (?1, ?2, ?3, ?4, ?5, 'unsupported', 'queued', 'available', ?6, ?6, ?7, ?8) ON CONFLICT(relative_path) DO UPDATE SET name = excluded.name, size_bytes = excluded.size_bytes, mime_type = excluded.mime_type, updated_at = excluded.updated_at, availability = 'available', project_id = COALESCE(excluded.project_id, project_id), external_path = excluded.external_path",
+            params![name, relative_path, mime_for(&name), size, folder, crate::now_unix(), project_id, external],
+        )
+        .map_err(|error| error.to_string())?;
+    let id: i64 = connection
+        .query_row(
+            "SELECT id FROM file_assets WHERE relative_path = ?1",
+            params![relative_path],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    file_by_id(root, connection, id)
+}
+
+/// Links files picked from disk without copying or moving them into the workspace.
+pub fn link_file_paths(
+    root: &Path,
+    connection: &Connection,
+    paths: &[PathBuf],
+    folder: &str,
+    project_id: Option<i64>,
+) -> Result<Vec<FileAsset>, String> {
+    let sources: Vec<&PathBuf> = paths
+        .iter()
+        .filter(|path| path.is_absolute() && path.is_file())
+        .collect();
+    if sources.is_empty() {
+        return Err("Only files can be attached here.".to_owned());
+    }
+    let folder = workspace_file_folder(folder);
+    sources
+        .into_iter()
+        .map(|source| record_linked_file(root, connection, source, &folder, project_id))
+        .collect()
 }
 
 /// Copies files picked or dropped from disk into the workspace folder `folder`.
@@ -278,22 +342,25 @@ pub fn create_file_folder(root: &Path, folder: &str) -> Result<String, String> {
     Ok(folder)
 }
 
-fn relative_path_of(connection: &Connection, file_id: i64) -> Result<String, String> {
+fn relative_path_of(connection: &Connection, file_id: i64) -> Result<(String, String), String> {
     connection
         .query_row(
-            "SELECT relative_path FROM file_assets WHERE id = ?1",
+            "SELECT relative_path, external_path FROM file_assets WHERE id = ?1",
             params![file_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|error| error.to_string())
 }
 
-/// Deletes a file from disk and from the list.
+/// Deletes a managed file from disk and the list. A linked file is only detached:
+/// its original file stays untouched at its external location.
 pub fn delete_file_asset(root: &Path, connection: &Connection, file_id: i64) -> Result<(), String> {
-    let relative_path = relative_path_of(connection, file_id)?;
+    let (relative_path, external_path) = relative_path_of(connection, file_id)?;
     // A file already gone from disk can still leave the list.
-    if let Ok(target) = file_asset_path(root, &relative_path) {
-        fs::remove_file(&target).map_err(|error| error.to_string())?;
+    if external_path.is_empty() {
+        if let Ok(target) = file_asset_path(root, &relative_path) {
+            fs::remove_file(&target).map_err(|error| error.to_string())?;
+        }
     }
     connection
         .execute("DELETE FROM file_assets WHERE id = ?1", params![file_id])
@@ -379,7 +446,10 @@ pub fn move_file_asset(
     name: &str,
     folder: &str,
 ) -> Result<FileAsset, String> {
-    let relative_path = relative_path_of(connection, file_id)?;
+    let (relative_path, external_path) = relative_path_of(connection, file_id)?;
+    if !external_path.is_empty() {
+        return Err("Linked files cannot be moved or renamed from Vestra".to_owned());
+    }
     let source = file_asset_path(root, &relative_path)?;
     let name = safe_segment(name, "");
     if name.is_empty() {

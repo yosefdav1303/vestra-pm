@@ -178,8 +178,12 @@ pub fn export_workspace_copy(root: &Path) -> Result<String, String> {
             return Err(error.to_string());
         }
     }
+    let files_sql = format!(
+        "SELECT relative_path FROM file_assets{}",
+        managed_file_assets_where(&source, true)
+    );
     let files = source
-        .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
+        .prepare(&files_sql)
         .map_err(|error| error.to_string())?
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?
@@ -279,8 +283,12 @@ pub(crate) fn copy_portable_workspace_contents(
     // menghindari recursive self-copy, backup nested yang membengkak, dan file
     // arbitrer di luar daftar workspace. Symlink tidak pernah diikuti.
     let connection = Connection::open(source_database).map_err(|error| error.to_string())?;
+    let files_sql = format!(
+        "SELECT relative_path FROM file_assets{}",
+        managed_file_assets_where(&connection, true)
+    );
     let files = connection
-        .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
+        .prepare(&files_sql)
         .map_err(|error| error.to_string())?
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?

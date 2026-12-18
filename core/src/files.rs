@@ -21,15 +21,22 @@ pub struct FileAsset {
     pub updated_at: i64,
     /// Path lengkap di disk, untuk ditampilkan ke pengguna.
     pub location: String,
+    /// Lokasi file asli untuk lampiran linked; kosong untuk file yang disalin ke workspace.
+    pub external_path: String,
     pub project_id: Option<i64>,
     pub sprint_id: Option<i64>,
 }
 
-pub const FILE_COLS: &str = "id, name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, updated_at, project_id, sprint_id";
+pub const FILE_COLS: &str = "id, name, relative_path, mime_type, size_bytes, folder, preview_status, index_status, availability, updated_at, project_id, sprint_id, external_path";
 
 pub fn map_file_row(root: &Path, row: &rusqlite::Row<'_>) -> rusqlite::Result<FileAsset> {
     let relative_path: String = row.get(2)?;
-    let absolute_path = root.join(&relative_path);
+    let external_path: String = row.get(12)?;
+    let absolute_path = if external_path.is_empty() {
+        root.join(&relative_path)
+    } else {
+        PathBuf::from(&external_path)
+    };
     let availability: String = if absolute_path.exists() {
         row.get(8)?
     } else {
@@ -47,6 +54,7 @@ pub fn map_file_row(root: &Path, row: &rusqlite::Row<'_>) -> rusqlite::Result<Fi
         availability,
         updated_at: row.get(9)?,
         location: display_path(&absolute_path),
+        external_path,
         project_id: row.get(10)?,
         sprint_id: row.get(11)?,
     })
@@ -86,6 +94,30 @@ pub fn open_in_os(target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Opens the containing folder with the file selected where the OS supports it.
+pub fn reveal_in_os(target: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", display_path(target)))
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg("-R")
+            .arg(target)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    open_in_os(target.parent().unwrap_or(target))
+}
+
 pub fn file_asset_path(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
     let relative = Path::new(relative_path);
     if relative.is_absolute()
@@ -102,6 +134,25 @@ pub fn file_asset_path(root: &Path, relative_path: &str) -> Result<PathBuf, Stri
         return Err("File path is outside the workspace".to_string());
     }
     Ok(target)
+}
+
+impl FileAsset {
+    pub fn is_linked(&self) -> bool {
+        !self.external_path.is_empty()
+    }
+
+    /// Lokasi nyata asset: di dalam workspace untuk managed file, atau path aslinya
+    /// untuk linked file. Linked file tidak pernah dipindah atau disalin oleh fungsi ini.
+    pub fn disk_path(&self, root: &Path) -> Result<PathBuf, String> {
+        if self.is_linked() {
+            let path = PathBuf::from(&self.external_path);
+            if path.is_absolute() {
+                return Ok(path);
+            }
+            return Err("Linked file path is not absolute".to_string());
+        }
+        file_asset_path(root, &self.relative_path)
+    }
 }
 
 pub fn list_file_assets(root: &Path, connection: &Connection) -> Result<Vec<FileAsset>, String> {
