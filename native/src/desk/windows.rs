@@ -4,6 +4,7 @@ use windows::Devices::Enumeration::DeviceInformation;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager,
+    GlobalSystemMediaTransportControlsSessionMediaProperties as Properties,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 use windows::Media::Devices::{AudioDeviceRole, MediaDevice};
@@ -21,7 +22,7 @@ fn session() -> Option<Session> {
 }
 
 /// The song in the current media session, playing or paused.
-pub fn now_playing() -> Option<Media> {
+pub fn now_playing() -> Option<(Media, Properties)> {
     let session = session()?;
     let properties = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
     let status = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?;
@@ -53,14 +54,90 @@ pub fn now_playing() -> Option<Media> {
     let words = |value: windows::core::Result<windows::core::HSTRING>| {
         value.map(|value| value.to_string()).unwrap_or_default()
     };
-    Some(Media {
+    let media = Media {
+        source: words(session.SourceAppUserModelId()),
         title: words(properties.Title()),
         artist: words(properties.Artist()),
         album: words(properties.AlbumTitle()),
         playing: status == Status::Playing,
         position,
         duration,
-    })
+    };
+    Some((media, properties))
+}
+
+#[derive(Default)]
+pub(super) struct Covers {
+    worker: Option<std::thread::JoinHandle<()>>,
+    attempted: Option<(Media, std::time::Instant)>,
+}
+
+impl Covers {
+    pub(super) fn update(
+        &mut self,
+        properties: Option<Properties>,
+        changed: impl Fn() + Send + 'static,
+    ) {
+        let Some(properties) = properties else {
+            self.attempted = None;
+            return;
+        };
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
+            return;
+        }
+        let Some((track, previous)) = super::with(|shared| {
+            let desk = &shared.desk;
+            Some((
+                desk.media.clone()?,
+                desk.cover.as_ref().map(|cover| cover.1),
+            ))
+        })
+        .flatten() else {
+            return;
+        };
+        // Players can replace a placeholder while the title stays the same.
+        let interval = if previous.is_some() { 15 } else { 5 };
+        if self.attempted.as_ref().is_some_and(|(last, when)| {
+            last.same_track(&track) && when.elapsed().as_secs() < interval
+        }) {
+            return;
+        }
+        self.attempted = Some((track.clone(), std::time::Instant::now()));
+        self.worker = Some(std::thread::spawn(move || {
+            if let Some(cover) = read_cover(&properties, previous)
+                && super::with(|shared| shared.desk.finish_cover(&track, cover)) == Some(true)
+            {
+                changed();
+            }
+        }));
+    }
+}
+
+fn read_cover(properties: &Properties, previous: Option<[u8; 32]>) -> Option<super::Cover> {
+    use windows::Storage::Streams::DataReader;
+    let stream = properties
+        .Thumbnail()
+        .ok()?
+        .OpenReadAsync()
+        .ok()?
+        .get()
+        .ok()?;
+    let size = stream.Size().ok()?;
+    if !(1..=4 * 1024 * 1024).contains(&size) {
+        return None;
+    }
+    let input = stream.GetInputStreamAt(0).ok()?;
+    let reader = DataReader::CreateDataReader(&input).ok()?;
+    if reader.LoadAsync(size as u32).ok()?.get().ok()? != size as u32 {
+        return None;
+    }
+    let mut bytes = vec![0; size as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    super::decode_cover(&bytes, previous)
 }
 
 pub fn control(action: &str) {

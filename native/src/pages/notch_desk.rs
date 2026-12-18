@@ -4,6 +4,7 @@ use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
 use super::notch::{AMBER, CITY, INK, OK, boxed, face, hint, ink, tool};
+use super::notch_style::{self, WeatherIcons, WeatherSlot};
 use crate::desk::{Lyrics, Sky, Weather, sky_name};
 use crate::i18n::t;
 use crate::{App, ui};
@@ -38,7 +39,7 @@ fn degrees(value: f64) -> String {
     format!("{}°", value.round() as i64)
 }
 
-fn known(weather: &Weather, frame: usize) -> El {
+fn known(weather: &Weather, frame: usize, style: WeatherIcons) -> El {
     let mut more = format!("{} {}", t("Feels"), degrees(weather.feels_like));
     if let (Some(high), Some(low)) = (weather.high, weather.low) {
         more.push_str(&format!(
@@ -58,7 +59,13 @@ fn known(weather: &Weather, frame: usize) -> El {
         weather.humidity.round() as i64
     ));
     let head = band()
-        .child(super::notch_style::weather(weather.code, weather.day, frame).size(38., 35.))
+        .child(notch_style::weather(
+            weather.code,
+            weather.day,
+            frame,
+            style,
+            WeatherSlot::Current,
+        ))
         .child(
             text(degrees(weather.temperature))
                 .font(ui::display(22.0, 800.0))
@@ -69,10 +76,19 @@ fn known(weather: &Weather, frame: usize) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(
-                    text(format!("{} · {}", t(sky_name(weather.code)), weather.city))
+                    text(weather.city.clone())
                         .font(face(12.0, 500.0))
                         .color(ui::rgb(INK))
-                        .truncate(),
+                        .wrap(),
+                )
+                .child(
+                    text(format!(
+                        "{} · {}",
+                        t(sky_name(weather.code)),
+                        weather.local_time
+                    ))
+                    .font(face(11.5, 500.0))
+                    .color(ui::rgb(INK)),
                 )
                 .child(text(more).font(face(11.5, 450.0)).color(ink(0.68)).wrap()),
         )
@@ -107,10 +123,13 @@ fn known(weather: &Weather, frame: usize) -> El {
                         col()
                             .gap(5.0)
                             .items_center()
-                            .child(
-                                super::notch_style::weather(hour.code, hour.day, frame)
-                                    .size(20., 18.),
-                            )
+                            .child(notch_style::weather(
+                                hour.code,
+                                hour.day,
+                                frame,
+                                style,
+                                WeatherSlot::Hourly,
+                            ))
                             .child(
                                 text(degrees(hour.temperature))
                                     .font(face(11.5, 700.0))
@@ -138,7 +157,9 @@ pub(super) fn weather(s: &App, k: &Kit) -> El {
     let sky = &s.island.desk.sky;
     if !s.island.city_edit && !city.is_empty() {
         match sky {
-            Sky::Known(weather) => return known(weather, s.island.frame),
+            Sky::Known(weather) => {
+                return known(weather, s.island.frame, s.island.shell.prefs.weather_icons);
+            }
             Sky::Loading | Sky::Unset => {
                 return band().child(hint(t("Loading weather…")));
             }
@@ -170,10 +191,7 @@ pub(super) fn weather(s: &App, k: &Kit) -> El {
     let mut card = col().w_full().gap(6.0).child(form);
     if !s.island.city_edit && !city.is_empty() {
         let problem = if *sky == Sky::Missing {
-            format!(
-                "\"{city}\" {}",
-                t("was not found. Try the nearest city, e.g. Jakarta.")
-            )
+            t("Location unclear. Enter a city or add the region.").to_owned()
         } else {
             t("Could not load the weather. Check the internet connection, then press Save again.")
                 .to_owned()
@@ -246,46 +264,69 @@ pub(super) fn media_tab(s: &App) -> El {
         .label(t(if media.playing { "Pause" } else { "Play" }))
         .on_press(|_: &mut App| crate::desk::control("toggle"))
         .key("media-toggle");
-    let head = row()
-        .w_full()
-        .gap(12.0)
-        .child(
-            el().size(56.0, 56.0)
-                .radius(12.0)
-                .center()
-                .fill(ink(0.06))
-                .child(icon(&ui::DISC, 36.0).color(ink(0.65))),
-        )
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(
-                    text(or(&media.title, "Untitled"))
-                        .font(face(14.0, 700.0))
-                        .color(ui::rgb(INK))
-                        .truncate(),
-                )
-                .child(small(by).truncate())
-                .child(
-                    row()
-                        .gap(14.0)
-                        .pt(1.0)
-                        .center_y()
-                        .child(
-                            tool(&ui::SKIP_BACK, t("Previous").to_owned())
-                                .on_press(|_: &mut App| crate::desk::control("previous"))
-                                .key("media-previous"),
-                        )
-                        .child(play)
-                        .child(
-                            tool(&ui::SKIP, t("Next").to_owned())
-                                .on_press(|_: &mut App| crate::desk::control("next"))
-                                .key("media-next"),
-                        ),
-                ),
+    let art = el()
+        .size(56.0, 56.0)
+        .radius(12.0)
+        .clip_rounded(12.0)
+        .center()
+        .fill(ink(0.06));
+    let art = match &desk.cover {
+        Some(cover) => art.child(
+            el().w_full()
+                .h_full()
+                .pixels_fit(&cover.0, rune::SurfaceFit::Fill),
+        ),
+        None => art.child(icon(&ui::DISC, 36.0).color(ink(0.65))),
+    };
+    let show_lyrics = s.island.shell.prefs.lyrics;
+    let visibility = tool(
+        if show_lyrics { &ui::EYE } else { &ui::EYE_OFF },
+        t(if show_lyrics {
+            "Hide lyrics when collapsed"
+        } else {
+            "Show lyrics when collapsed"
+        })
+        .to_owned(),
+    )
+    .on_press(move |s: &mut App| {
+        super::settings::save(
+            s,
+            "notch.pill_lyrics",
+            if show_lyrics { "false" } else { "true" },
         );
+    })
+    .key("media-lyrics-visibility");
+    let head = row().w_full().gap(12.0).child(art).child(
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(2.0)
+            .child(
+                text(or(&media.title, "Untitled"))
+                    .font(face(14.0, 700.0))
+                    .color(ui::rgb(INK))
+                    .truncate(),
+            )
+            .child(small(by).truncate())
+            .child(
+                row()
+                    .gap(14.0)
+                    .pt(1.0)
+                    .center_y()
+                    .child(
+                        tool(&ui::SKIP_BACK, t("Previous").to_owned())
+                            .on_press(|_: &mut App| crate::desk::control("previous"))
+                            .key("media-previous"),
+                    )
+                    .child(play)
+                    .child(
+                        tool(&ui::SKIP, t("Next").to_owned())
+                            .on_press(|_: &mut App| crate::desk::control("next"))
+                            .key("media-next"),
+                    )
+                    .child(visibility),
+            ),
+    );
     let now = desk.position();
     let share = if media.duration > 0.0 {
         (now / media.duration).clamp(0.0, 1.0) as f32

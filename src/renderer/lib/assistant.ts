@@ -258,35 +258,58 @@ function chatTask(
   };
 }
 
-const CURRENT_WEB_WORDS = [
-  "current",
-  "latest",
-  "now",
-  "today",
-  "sekarang",
-  "terbaru",
-  "terkini",
-  "hari ini",
-];
-const PUBLIC_WEB_FACTS = [
-  "stock",
-  "share price",
-  "market",
-  "news",
-  "crypto",
-  "bitcoin",
-  "gold",
-  "exchange rate",
-  "oil price",
-  "saham",
+const LIVE_WEB_TOPICS = [
   "ihsg",
-  "berita",
+  "idx composite",
+  "stock price",
+  "share price",
+  "harga saham",
+  "harga emas",
+  "gold price",
+  "bitcoin",
+  "crypto",
+  "exchange rate",
   "kurs",
-  "emas",
-  "bensin",
-  "bbm",
-  "minyak",
-  "kripto",
+  "berita terkini",
+  "latest news",
+  "breaking news",
+  "market cap",
+  "pasar saham",
+  "stock market",
+];
+const PRICE_WEB_WORDS = ["harga", "price", "saham", "stock", "market"];
+const CURRENT_WEB_WORDS = [
+  "sekarang",
+  "saat ini",
+  "hari ini",
+  "terkini",
+  "current",
+  "today",
+  "now",
+  "latest",
+  "live",
+  "real-time",
+];
+const PRIVATE_WEB_WORDS = [
+  "my",
+  "saya",
+  "aku",
+  "task",
+  "tasks",
+  "tugas",
+  "project",
+  "proyek",
+  "meeting",
+  "rapat",
+  "note",
+  "notes",
+  "catatan",
+  "document",
+  "dokumen",
+  "email",
+  "password",
+  "token",
+  "credential",
 ];
 const CHAT_FILLER = new Set([
   "bro",
@@ -299,9 +322,31 @@ const CHAT_FILLER = new Set([
   "tolong",
 ]);
 
+function hasWord(text: string, needle: string): boolean {
+  return text.split(/[^\p{L}\p{N}]+/u).some((word) => word === needle);
+}
+
 function mentionsPhrase(text: string, phrase: string): boolean {
-  if (phrase.includes(" ")) return text.includes(phrase);
-  return text.split(/[^\p{L}\p{N}]+/u).some((word) => word === phrase);
+  if (phrase.includes(" ") || phrase.includes("-"))
+    return text.includes(phrase);
+  return hasWord(text, phrase);
+}
+
+function wantsCurrentWebSearch(question: string): boolean {
+  const text = question.toLowerCase();
+  if (
+    PRIVATE_WEB_WORDS.some((word) => hasWord(text, word)) ||
+    text.includes("api key")
+  ) {
+    return false;
+  }
+  if (LIVE_WEB_TOPICS.some((topic) => mentionsPhrase(text, topic))) {
+    return true;
+  }
+  return (
+    PRICE_WEB_WORDS.some((word) => hasWord(text, word)) &&
+    CURRENT_WEB_WORDS.some((current) => mentionsPhrase(text, current))
+  );
 }
 
 /** Permintaan eksplisit atau fakta publik terkini yang memang butuh data web/live. */
@@ -311,11 +356,7 @@ export function wantsWebSearch(question: string): boolean {
     /\b(web search|search the web|search online|search the internet|internet search|cari di web|cari di internet|cari online|pencarian web|pencarian internet)\b/.test(
       text,
     );
-  const current = CURRENT_WEB_WORDS.some((word) => mentionsPhrase(text, word));
-  const publicFact = PUBLIC_WEB_FACTS.some((topic) =>
-    mentionsPhrase(text, topic),
-  );
-  return explicit || (current && publicFact);
+  return explicit || wantsCurrentWebSearch(question);
 }
 
 /** Query publik dibaca mesin pencari lebih baik tanpa filler chat dan shorthand. */

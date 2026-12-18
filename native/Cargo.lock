@@ -5032,7 +5032,7 @@ dependencies = [
 
 [[package]]
 name = "vestra-native"
-version = "0.8.0"
+version = "0.8.17"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5042,6 +5042,7 @@ dependencies = [
  "libc",
  "lopdf",
  "pdf-extract",
+ "pulldown-cmark",
  "resvg",
  "rune",
  "rune-kit",
@@ -5051,6 +5052,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "umya-spreadsheet",
+ "unicode-normalization",
  "ureq",
  "vestra-core",
  "windows 0.61.3",
@@ -5059,6 +5061,7 @@ dependencies = [
  "winresource",
  "wmi",
  "zip 2.6.1",
+ "zopfli",
 ]
 
 [[package]]

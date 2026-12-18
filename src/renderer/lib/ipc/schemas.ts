@@ -231,6 +231,7 @@ export const fileAssetSchema = z
     availability: z.string(),
     updated_at: int,
     location: z.string().default(""),
+    external_path: z.string().default(""),
     project_id: int.nullable().default(null),
     sprint_id: int.nullable().default(null),
   })
@@ -244,11 +245,13 @@ export const fileAssetSchema = z
       preview_status,
       index_status,
       updated_at,
+      external_path,
       ...rest
     }) => ({
       ...rest,
       projectId: project_id,
       sprintId: sprint_id,
+      externalPath: external_path,
       relativePath: relative_path,
       mimeType: mime_type,
       sizeBytes: size_bytes,
@@ -258,6 +261,18 @@ export const fileAssetSchema = z
     }),
   );
 export type FileAsset = z.infer<typeof fileAssetSchema>;
+
+export const clipboardImageSchema = z
+  .object({
+    name: z.string(),
+    mime_type: z.string(),
+    bytes: z.array(z.number().int().min(0).max(255)),
+  })
+  .transform(({ mime_type, ...rest }) => ({
+    ...rest,
+    mimeType: mime_type,
+  }));
+export type ClipboardImage = z.infer<typeof clipboardImageSchema>;
 
 export const filesSchema = z.array(fileAssetSchema);
 

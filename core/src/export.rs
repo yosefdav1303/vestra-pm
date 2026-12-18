@@ -84,6 +84,9 @@ pub fn export_notes_markdown_zip(root: &Path) -> Result<String, String> {
         .map_err(|error| error.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
+    let archive: String = connection
+        .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
     for note in notes {
         let folder = safe_segment(&note.folder, "Notes");
         let title = safe_segment(&note.title, "Untitled");
@@ -96,8 +99,9 @@ pub fn export_notes_markdown_zip(root: &Path) -> Result<String, String> {
             note.tags.trim()
         };
         let content = format!(
-            "# {}\n\n{}\n\n{}\n",
+            "# {}\n<!-- vestra-note {archive}:{} -->\n\n{}\n\n{}\n",
             note.title,
+            note.id,
             if tags.is_empty() {
                 String::new()
             } else {
@@ -174,8 +178,12 @@ pub fn export_workspace_copy(root: &Path) -> Result<String, String> {
             return Err(error.to_string());
         }
     }
+    let files_sql = format!(
+        "SELECT relative_path FROM file_assets{}",
+        managed_file_assets_where(&source, true)
+    );
     let files = source
-        .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
+        .prepare(&files_sql)
         .map_err(|error| error.to_string())?
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?
@@ -275,8 +283,12 @@ pub(crate) fn copy_portable_workspace_contents(
     // menghindari recursive self-copy, backup nested yang membengkak, dan file
     // arbitrer di luar daftar workspace. Symlink tidak pernah diikuti.
     let connection = Connection::open(source_database).map_err(|error| error.to_string())?;
+    let files_sql = format!(
+        "SELECT relative_path FROM file_assets{}",
+        managed_file_assets_where(&connection, true)
+    );
     let files = connection
-        .prepare("SELECT relative_path FROM file_assets WHERE availability = 'available'")
+        .prepare(&files_sql)
         .map_err(|error| error.to_string())?
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?

@@ -259,7 +259,12 @@ pub(crate) fn inspect_snapshot(path: &Path, source: &str) -> Option<WorkspaceSna
         .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
         .unwrap_or(0);
     let file_asset_count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM file_assets", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM file_assets WHERE external_path = ''",
+            [],
+            |row| row.get(0),
+        )
+        .or_else(|_| connection.query_row("SELECT COUNT(*) FROM file_assets", [], |row| row.get(0)))
         .unwrap_or(0);
     let (copied_attachments, missing_attachments, error_attachments) =
         attachment_counts(path, file_asset_count);
@@ -336,18 +341,22 @@ pub(crate) fn workspace_fingerprint(
     // supaya tick berkala tidak membaca ulang semua file besar; mtime+size
     // berubah pada edit file normal.
     let mut statement = connection
-        .prepare("SELECT relative_path FROM file_assets ORDER BY relative_path")
+        .prepare("SELECT relative_path, external_path FROM file_assets ORDER BY relative_path")
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
         .map_err(|error| error.to_string())?;
     for row in rows {
-        let relative_path = row.map_err(|error| error.to_string())?;
+        let (relative_path, external_path) = row.map_err(|error| error.to_string())?;
         combined.push_str(&relative_path);
         combined.push('=');
-        let file_path = checked_relative_path(&relative_path)
-            .ok()
-            .map(|relative| root.join(relative));
+        let file_path = if external_path.is_empty() {
+            checked_relative_path(&relative_path)
+                .ok()
+                .map(|relative| root.join(relative))
+        } else {
+            Some(PathBuf::from(external_path))
+        };
         let metadata = file_path.as_ref().and_then(|path| fs::metadata(path).ok());
         if let (Some(path), Some(metadata)) = (file_path, metadata) {
             let modified = metadata
@@ -401,6 +410,34 @@ pub(crate) fn copy_directory_contents(source: &Path, target: &Path) -> Result<()
     Ok(())
 }
 
+pub(crate) fn file_assets_have_external_path(connection: &Connection) -> bool {
+    connection
+        .prepare("PRAGMA table_info(file_assets)")
+        .and_then(|mut columns| {
+            columns
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .is_ok_and(|names| names.iter().any(|name| name == "external_path"))
+}
+
+/// Where clause for files Vestra manages inside the workspace. Portable backups
+/// from older versions do not have `external_path` yet, so the column is checked first.
+pub(crate) fn managed_file_assets_where(connection: &Connection, only_available: bool) -> String {
+    let mut clauses = Vec::new();
+    if only_available {
+        clauses.push("availability = 'available'");
+    }
+    if file_assets_have_external_path(connection) {
+        clauses.push("external_path = ''");
+    }
+    if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    }
+}
+
 pub(crate) fn copy_snapshot_attachments(
     connection: &Connection,
     root: &Path,
@@ -409,7 +446,7 @@ pub(crate) fn copy_snapshot_attachments(
 ) -> Result<(), String> {
     fs::create_dir_all(companion).map_err(|error| error.to_string())?;
     let mut statement = connection
-        .prepare("SELECT relative_path FROM file_assets ORDER BY relative_path")
+        .prepare("SELECT relative_path FROM file_assets WHERE external_path = '' ORDER BY relative_path")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| row.get::<_, String>(0))

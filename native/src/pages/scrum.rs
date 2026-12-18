@@ -177,6 +177,12 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
         .fill(c.layer_02)
         .border(1.0, c.border_muted)
         .opacity(if held { 0.35 } else { fade })
+        .role("button")
+        .label(task.title.clone())
+        .focusable(true)
+        .press_on_return()
+        .hover_fill(c.hover)
+        .on_press(move |s: &mut App| s.edit_task(id))
         .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
             super::scrum_drag::drag_card(s, id, drag, tx)
         })
@@ -208,11 +214,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
         text(task.title.clone())
             .font(face(12.5, 600.0).lh(17.5))
             .color(c.text_base)
-            .wrap()
-            .on_press(move |s: &mut App| s.edit_task(id))
-            .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
-                super::scrum_drag::drag_card(s, id, drag, tx)
-            }),
+            .wrap(),
     );
     if task.status == "blocked" {
         body = body.child(

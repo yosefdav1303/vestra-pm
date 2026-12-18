@@ -74,17 +74,21 @@ fn inside(file: &FileAsset, folder: &str) -> bool {
 }
 
 pub(super) fn open_file(s: &mut App, relative: &str, parent: bool) {
-    let Some(root) = &s.store.root else { return };
-    let opened = vestra_core::file_asset_path(root, relative).and_then(|path| {
-        let target = if parent {
-            path.parent()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or(path)
-        } else {
-            path
-        };
-        vestra_core::open_in_os(&target)
-    });
+    let Some(root) = s.store.root.clone() else { return };
+    let opened = s
+        .store
+        .files
+        .iter()
+        .find(|file| file.relative_path == relative)
+        .map(|file| file.disk_path(&root))
+        .unwrap_or_else(|| vestra_core::file_asset_path(&root, relative))
+        .and_then(|path| {
+            if parent {
+                vestra_core::reveal_in_os(&path)
+            } else {
+                vestra_core::open_in_os(&path)
+            }
+        });
     if let Err(error) = opened {
         s.store.error = Some(error);
     }
@@ -420,7 +424,7 @@ fn cards(files: &[&FileAsset], current: Option<i64>, k: &Kit) -> El {
 /// The first lines of a text file, or why there is nothing to show.
 fn preview(s: &App, file: &FileAsset) -> Result<String, String> {
     let root = s.store.root.as_ref().ok_or_else(String::new)?;
-    let path = vestra_core::file_asset_path(root, &file.relative_path)?;
+    let path = file.disk_path(root)?;
     if !matches!(
         extension(&file.name).as_str(),
         "md" | "markdown" | "txt" | "log" | "json" | "csv"
@@ -471,7 +475,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"
     ) {
         s.store.root.as_ref().and_then(|root| {
-            vestra_core::file_asset_path(root, &file.relative_path)
+            file.disk_path(root)
                 .ok()
                 .and_then(|path| std::fs::read(path).ok())
         })
@@ -480,6 +484,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
     };
     let paper = if !missing && extension(&file.name) == "pdf" {
         let relative = file.relative_path.clone();
+        let external = file.external_path.clone();
         el().w_full()
             .h(150.)
             .center()
@@ -496,7 +501,12 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
                 .key("file-pdf-tools")
                 .on_press(move |s: &mut App| {
                     let Some(root) = &s.store.root else { return };
-                    match vestra_core::file_asset_path(root, &relative) {
+                    let found = if external.is_empty() {
+                        vestra_core::file_asset_path(root, &relative)
+                    } else {
+                        Ok(std::path::PathBuf::from(&external))
+                    };
+                    match found {
                         Ok(path) => s.fv.pdf.show(Some(path)),
                         Err(error) => s.store.error = Some(error),
                     }

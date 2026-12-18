@@ -2,10 +2,16 @@
 //! UI mockups, stored in the same rows the React canvas uses.
 
 use rune::icon;
-use rune::{Color, Drag, El, Phase, TextEdit, TextStyle, Tx, WheelEvent, col, el, row, text};
-use rune_kit::{Kit, TextInput};
-use vestra_core::{CanvasItem, CanvasPlacement, design_preset, is_ui_shell, parse_canvas_ui};
+use rune::{
+    Color, Drag, El, Phase, Pixels, PixelsWrap, TextEdit, TextStyle, Tx, WheelEvent, col, el,
+    row, text,
+};
+use rune_kit::{Kit, TextArea, TextInput};
+use vestra_core::{
+    CanvasItem, CanvasPlacement, design_preset, encode_canvas_ui, is_ui_shell, parse_canvas_ui,
+};
 
+use super::canvas_link;
 use super::canvas_tools::{self as tools, Fly, Tool, Tools};
 use super::mockup::mockup;
 use super::parts::{Look, btn, face, tool};
@@ -14,20 +20,25 @@ use crate::i18n::t;
 use crate::ui::{self, rgb};
 
 pub const PRESET_SETTING: &str = "canvas.design_preset";
-const ZOOMS: [f32; 6] = [0.25, 0.4, 0.6, 0.8, 1.0, 1.5];
 const HUES: [&str; 8] = [
     "amber", "emerald", "red", "blue", "violet", "pink", "orange", "zinc",
 ];
 
 pub struct Board {
+    viewport: (f32, f32),
     pub pan: (f32, f32),
     pan_from: (f32, f32),
+    pan_moved: bool,
     pub zoom: f32,
     pub pick: Option<i64>,
+    /// The item whose inline text editor is open.
+    pub editing: Option<i64>,
     /// The items being dragged and how far, in canvas units.
     grab: Option<(Vec<i64>, f64, f64)>,
     pub name: TextEdit,
     pub words: TextEdit,
+    /// The inline editor's draft for the picked item.
+    pub draft: TextEdit,
     /// The canvas list is open.
     pub menu: bool,
     /// A press on an item deletes it.
@@ -38,13 +49,17 @@ pub struct Board {
 impl Default for Board {
     fn default() -> Self {
         Board {
+            viewport: (0.0, 0.0),
             pan: (24.0, 24.0),
             pan_from: (0.0, 0.0),
+            pan_moved: false,
             zoom: 1.0,
             pick: None,
+            editing: None,
             grab: None,
             name: TextEdit::new(""),
             words: TextEdit::new(""),
+            draft: TextEdit::new(""),
             menu: false,
             erasing: false,
             tools: Tools::default(),
@@ -52,37 +67,45 @@ impl Default for Board {
     }
 }
 
-/// Shows a canvas from its top-left item, zoomed out far enough to see a whole mockup.
+impl Board {
+    pub(super) fn room(&self) -> (f32, f32) {
+        // Keep the tool rail, canvas switcher and minimap clear.
+        (
+            (self.viewport.0 - 104.0).max(120.0),
+            (self.viewport.1 - 244.0).max(100.0),
+        )
+    }
+}
+
 pub fn show_canvas(s: &mut App, id: i64) {
     if s.store.canvas != id {
         s.store.canvas = id;
         s.store.reload();
     }
-    let placed = || {
-        s.store
-            .canvas_items
-            .iter()
-            .filter(|item| item.kind != "connector")
-    };
-    let left = placed().map(|item| item.x).fold(f64::INFINITY, f64::min);
-    let top = placed().map(|item| item.y).fold(f64::INFINITY, f64::min);
-    let wide = placed().map(|item| item.x + item.w).fold(0.0, f64::max) - left;
-    let zoom = ZOOMS
-        .iter()
-        .rev()
-        .copied()
-        .find(|zoom| wide as f32 * zoom <= 820.0)
-        .unwrap_or(ZOOMS[0]);
-    let pan = if left.is_finite() {
-        (64.0 - left as f32 * zoom, 56.0 - top as f32 * zoom)
-    } else {
-        (24.0, 24.0)
-    };
     s.board = Board {
-        pan,
-        zoom: if left.is_finite() { zoom } else { 1.0 },
+        viewport: s.board.viewport,
         ..Board::default()
     };
+    if s.board.viewport.0 > 0.0 {
+        fit(s);
+    }
+}
+
+pub(super) fn fit(s: &mut App) {
+    let Some(area) = extent(s) else {
+        return;
+    };
+    let routes = canvas_link::routes(&s.store.canvas_items, canvas_link::bounds);
+    let (left, top, right, bottom) = canvas_link::include_routes(&routes, area);
+    let (w, h) = s.board.room();
+    let zoom = (w / (right - left) as f32)
+        .min(h / (bottom - top) as f32)
+        .clamp(0.05, 1.5);
+    s.board.zoom = zoom;
+    s.board.pan = (
+        80.0 + (w - (left + right) as f32 * zoom) / 2.0,
+        64.0 + (h - (top + bottom) as f32 * zoom) / 2.0,
+    );
 }
 
 /// Sticky colors as `canvas.tsx` draws them; a model suffix (`amber:round`) is ignored.
@@ -152,13 +175,25 @@ fn carried(s: &App, id: i64) -> Vec<i64> {
     ids
 }
 
+/// React's canvas waits for three points of pointer travel before a press becomes a drag.
+pub(super) fn past_drag_slop(dx: f32, dy: f32) -> bool {
+    dx.abs() + dy.abs() > 3.0
+}
+
 fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
+    // While its editor is open, presses inside the item belong to the text field.
+    if s.board.editing == Some(id) {
+        return;
+    }
     let zoom = f64::from(s.board.zoom);
     let moved = (f64::from(drag.dx) / zoom, f64::from(drag.dy) / zoom);
     match drag.phase {
         Phase::Down if s.board.erasing => tools::delete(s, id),
         Phase::Down if s.board.tools.tool == Tool::Link => tools::link(s, id),
         Phase::Down => {
+            if s.board.editing.is_some_and(|open| open != id) {
+                commit_editing(s);
+            }
             let plain = s
                 .store
                 .canvas_items
@@ -167,9 +202,13 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
                 .filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text"));
             s.board.words = TextEdit::new(plain.map_or(String::new(), |item| item.text.clone()));
             s.board.pick = Some(id);
+            tx.focus(format!("item-{id}"), false);
         }
         Phase::Move if s.board.erasing || s.board.tools.tool == Tool::Link => {}
         Phase::Move => {
+            if s.board.grab.is_none() && !past_drag_slop(drag.dx, drag.dy) {
+                return;
+            }
             s.board.grab = Some((carried(s, id), moved.0, moved.1));
             tx.instant();
         }
@@ -203,12 +242,18 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
 fn drag_board(s: &mut App, drag: &mut Drag, tx: &mut Tx) {
     match drag.phase {
         Phase::Down => {
+            commit_editing(s);
             s.board.pan_from = s.board.pan;
+            s.board.pan_moved = false;
             (s.board.pick, s.board.menu) = (None, false);
             (s.board.tools.fly, s.board.tools.link_from) = (None, None);
             s.board.tools.said = None;
         }
         Phase::Move => {
+            if !s.board.pan_moved && !past_drag_slop(drag.dx, drag.dy) {
+                return;
+            }
+            s.board.pan_moved = true;
             s.board.pan = (s.board.pan_from.0 + drag.dx, s.board.pan_from.1 + drag.dy);
             tx.instant();
         }
@@ -283,7 +328,205 @@ fn save_words(s: &mut App, _: &mut Tx) {
         .write(|connection| vestra_core::update_canvas_item(connection, id, placement));
 }
 
+/// The editable text a canvas item exposes: the whole body for plain items, the caption for
+/// shapes, and the mockup label for generated UI components.
+pub(super) fn editable_words(item: &CanvasItem) -> Option<String> {
+    match item.kind.as_str() {
+        "sticky" | "frame" | "text" => Some(item.text.clone()),
+        "shape" => Some(
+            item.text
+                .split_once('\n')
+                .map(|(_, label)| label.to_owned())
+                .unwrap_or_default(),
+        ),
+        "component" => parse_canvas_ui(&item.text).map(|element| element.label),
+        _ => None,
+    }
+}
+
+fn edited_text(kind: &str, old: &str, words: &str) -> Option<String> {
+    match kind {
+        "sticky" | "frame" | "text" => Some(words.to_owned()),
+        "shape" => {
+            let shape = old.lines().next().unwrap_or("rect");
+            let label = words.trim();
+            Some(if label.is_empty() {
+                shape.to_owned()
+            } else {
+                format!("{shape}\n{label}")
+            })
+        }
+        "component" => {
+            let mut element = parse_canvas_ui(old)?;
+            element.label = words.trim().to_owned();
+            Some(encode_canvas_ui(&element))
+        }
+        _ => None,
+    }
+}
+
+/// Puts edited text back into the item's storage format.
+#[cfg(test)]
+pub(super) fn edited_item_text(item: &CanvasItem, words: &str) -> Option<String> {
+    edited_text(&item.kind, &item.text, words)
+}
+
+fn start_editing(s: &mut App, id: i64, tx: &mut Tx) {
+    if s.board.editing == Some(id) {
+        return;
+    }
+    commit_editing(s);
+    let Some(words) = s
+        .store
+        .canvas_items
+        .iter()
+        .find(|item| item.id == id)
+        .and_then(editable_words)
+    else {
+        return;
+    };
+    let mut draft = TextEdit::new(words);
+    draft.focused = true;
+    s.board.draft = draft;
+    s.board.editing = Some(id);
+    s.board.pick = Some(id);
+    tx.focus(format!("edit-{id}"), false);
+}
+
+fn commit_editing(s: &mut App) {
+    let Some(id) = s.board.editing.take() else {
+        return;
+    };
+    let draft = std::mem::take(&mut s.board.draft.text);
+    s.board.draft.focused = false;
+    let Some((kind, placement, old_text)) = s
+        .store
+        .canvas_items
+        .iter()
+        .find(|item| item.id == id)
+        .map(|item| {
+            (
+                item.kind.clone(),
+                CanvasPlacement {
+                    x: item.x,
+                    y: item.y,
+                    w: item.w,
+                    h: item.h,
+                    text: item.text.clone(),
+                    color: item.color.clone(),
+                },
+                item.text.clone(),
+            )
+        })
+    else {
+        return;
+    };
+    // React removes a text item left empty, so it does not leave an invisible object behind.
+    if kind == "text" && draft.trim().is_empty() {
+        tools::delete(s, id);
+        return;
+    }
+    let Some(edited) = edited_text(&kind, &old_text, &draft) else {
+        return;
+    };
+    if edited == old_text {
+        return;
+    }
+    tools::before_set(s, &[id]);
+    s.store.write(|connection| {
+        vestra_core::update_canvas_item(
+            connection,
+            id,
+            CanvasPlacement {
+                text: edited,
+                ..placement
+            },
+        )
+    });
+}
+
+fn edit_keys(s: &mut App, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+    if matches!(key.key, rune::Key::Escape) {
+        commit_editing(s);
+        return true;
+    }
+    false
+}
+
+fn canvas_keys(s: &mut App, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+    // Text fields own Backspace while they are focused; without a selection it is plain typing.
+    if s.board.editing.is_some()
+        || s.board.draft.focused
+        || s.board.words.focused
+        || s.board.name.focused
+    {
+        return false;
+    }
+    if matches!(key.key, rune::Key::Backspace | rune::Key::Delete)
+        && let Some(id) = s.board.pick
+    {
+        tools::delete(s, id);
+        return true;
+    }
+    false
+}
+
+fn editing_view(s: &App, item: &CanvasItem, k: &Kit) -> El {
+    let z = s.board.zoom;
+    let (w, h) = (item.w as f32 * z, height(item) as f32 * z);
+    let editor = TextArea::new(&s.board.draft)
+        .placeholder(t("Write here…"))
+        .plain()
+        .width(None)
+        .auto_grow(1, 5)
+        .return_inserts_newline(true)
+        .on_edit(|s: &mut App| &mut s.board.draft)
+        .on_submit(|s: &mut App, _| commit_editing(s))
+        .on_key(edit_keys)
+        .on_focus_change(|s: &mut App, focused, _| {
+            if !focused {
+                commit_editing(s);
+            }
+        })
+        .build(k)
+        .key(format!("edit-{}", item.id));
+    match item.kind.as_str() {
+        "sticky" => col()
+            .size(w, h)
+            .padding(14.0 * z)
+            .radius(4.0 * z)
+            .fill(ink(&item.color).alpha(0.21))
+            .border(1.0, ink(&item.color).alpha(0.45))
+            .child(editor),
+        "frame" => col()
+            .size(w, h)
+            .padding(10.0 * z)
+            .radius(10.0 * z)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_muted)
+            .child(editor),
+        "shape" => tools::shape_view_without_caption(item, w, h, z, k).child(
+            el().absolute(0.0, 0.0)
+                .size(w, h)
+                .padding(10.0 * z)
+                .center()
+                .child(editor),
+        ),
+        "component" => col()
+            .size(w, h)
+            .padding(10.0 * z)
+            .radius(8.0 * z)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_muted)
+            .child(editor),
+        _ => col().size(w, h).child(editor),
+    }
+}
+
 fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
+    if s.board.editing == Some(item.id) && editable_words(item).is_some() {
+        return Some(editing_view(s, item, k));
+    }
     let z = s.board.zoom;
     let (w, h) = (item.w as f32 * z, height(item) as f32 * z);
     let words = |size: f32, weight: f32, color: Color| {
@@ -389,19 +632,60 @@ fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
     Some(view)
 }
 
+/// Grid steps are snapped to quarter points so one small tile can be reused while panning.
+pub(super) fn grid_step(raw: f32) -> (u32, f32) {
+    let key = (raw * 4.0).round().max(80.0) as u32;
+    (key, key as f32 / 4.0)
+}
+
+pub(super) fn grid_tile(key: u32) -> Pixels {
+    thread_local! {
+        static TILE: std::cell::RefCell<Option<(u32, Pixels)>> = const { std::cell::RefCell::new(None) };
+    }
+    TILE.with(|cached| {
+        if let Some((cached_key, tile)) = &*cached.borrow()
+            && *cached_key == key
+        {
+            return tile.clone();
+        }
+        let size = key as usize;
+        let mut rgba = vec![0; size * size * 4];
+        // The tile draws at a quarter of its raster size, so these six raster pixels
+        // land as the same 1.5-point dot the element grid drew.
+        let center = 3.0;
+        let radius = 3.0;
+        for y in 0..size.min(7) {
+            for x in 0..size.min(7) {
+                let distance = ((x as f32 + 0.5 - center).powi(2)
+                    + (y as f32 + 0.5 - center).powi(2))
+                .sqrt();
+                let coverage = (radius + 0.5 - distance).clamp(0.0, 1.0);
+                if coverage <= 0.0 {
+                    continue;
+                }
+                let at = (y * size + x) * 4;
+                rgba[at] = 255;
+                rgba[at + 1] = 255;
+                rgba[at + 2] = 255;
+                rgba[at + 3] = (23.0 * coverage).round() as u8;
+            }
+        }
+        let tile = Pixels::from_rgba(key, key, rgba);
+        *cached.borrow_mut() = Some((key, tile.clone()));
+        tile
+    })
+}
+
 fn board(s: &App, k: &Kit) -> El {
     let z = s.board.zoom;
-    let at = |item: &CanvasItem| {
+    let position = |item: &CanvasItem| {
         let (dx, dy) = s
             .board
             .grab
             .as_ref()
             .filter(|grab| grab.0.contains(&item.id))
             .map_or((0.0, 0.0), |grab| (grab.1, grab.2));
-        (
-            s.board.pan.0 + (item.x + dx) as f32 * z,
-            s.board.pan.1 + (item.y + dy) as f32 * z,
-        )
+        ((item.x + dx) as f32, (item.y + dy) as f32)
     };
     let mut surface = el()
         .key("board")
@@ -409,65 +693,63 @@ fn board(s: &App, k: &Kit) -> El {
         .size(BOARD.0, BOARD.1)
         .on_drag(drag_board)
         .on_wheel(wheel_zoom);
-    // The dot grid thins out when zoomed far out, so the count stays bounded.
-    let mut step = 22.0 * z;
-    while step < 20.0 {
-        step *= 2.0;
+    // The dot grid thins out when zoomed far out. It draws as one repeating tile so
+    // panning does not rebuild hundreds of tiny dot elements on every pointer move.
+    let mut raw_step = 22.0 * z;
+    while raw_step < 20.0 {
+        raw_step *= 2.0;
     }
-    let dot = rune::Color::WHITE.alpha(0.09);
-    let (mut y, x0) = (
-        s.board.pan.1.rem_euclid(step),
-        s.board.pan.0.rem_euclid(step),
+    let (tile_key, step) = grid_step(raw_step);
+    let (y0, x0) = (
+        s.board.pan.1.rem_euclid(step) - step,
+        s.board.pan.0.rem_euclid(step) - step,
     );
-    while y < BOARD.1 {
-        let mut x = x0;
-        let mut line = el().absolute(0.0, y).size(BOARD.0, 1.5);
-        while x < BOARD.0 {
-            line = line.child(el().absolute(x, 0.0).size(1.5, 1.5).radius(1.0).fill(dot));
-            x += step;
-        }
-        surface = surface.child(line);
-        y += step;
-    }
+    surface = surface.child(
+        el().absolute(0.0, 0.0)
+            .size(s.board.viewport.0, s.board.viewport.1)
+            .pixels_wrap(
+                &grid_tile(tile_key),
+                [x0, y0, step, step],
+                PixelsWrap::Repeat,
+            ),
+    );
     // Screens sit under the parts placed on them.
     let shell = |item: &&CanvasItem| {
         item.kind == "frame"
             || parse_canvas_ui(&item.text).is_some_and(|part| is_ui_shell(&part.kind))
     };
     let items = &s.store.canvas_items;
-    for item in items
-        .iter()
-        .filter(|item| shell(item))
-        .chain(items.iter().filter(|item| !shell(item)))
-    {
-        if item.kind == "connector" {
-            let frame = |id: Option<i64>| {
-                let other = items.iter().find(|other| Some(other.id) == id)?;
-                let (x, y) = at(other);
-                Some((x, y, other.w as f32 * z, height(other) as f32 * z))
-            };
-            if let (Some(from), Some(to)) = (frame(item.from_id), frame(item.to_id)) {
-                for (index, part) in super::canvas_link::view(&item.text, from, to, z, k)
-                    .into_iter()
-                    .enumerate()
-                {
-                    surface = surface.child(part.key(format!("item-{}-{index}", item.id)));
-                }
-            }
-            continue;
-        }
+    let routes = canvas_link::routes(items, |item| {
+        let sized = tools::sized(s, item);
+        let item = sized.as_ref().unwrap_or(item);
+        let (x, y) = position(item);
+        (x, y, item.w as f32, height(item) as f32)
+    });
+    for item in items.iter().filter(|item| shell(item)).chain(
+        items
+            .iter()
+            .filter(|item| !shell(item) && item.kind != "connector"),
+    ) {
         let sized = tools::sized(s, item);
         let item = sized.as_ref().unwrap_or(item);
         let Some(view) = item_view(s, item, k) else {
             continue;
         };
-        let (x, y) = at(item);
+        let (px, py) = position(item);
+        let (x, y) = (s.board.pan.0 + px * z, s.board.pan.1 + py * z);
         let id = item.id;
         let mut holder = el()
             .key(format!("item-{id}"))
             .absolute(x, y)
+            .role("button")
+            .label(t("Canvas item"))
+            .focusable(true)
             .child(view)
             .on_drag(move |s: &mut App, drag: &mut Drag, tx: &mut Tx| drag_item(s, id, drag, tx));
+        if editable_words(item).is_some() {
+            holder = holder
+                .on_double_press_tx(move |s: &mut App, tx: &mut Tx| start_editing(s, id, tx));
+        }
         // A task card is a link to the task: one click selects it for moving,
         // a double click opens the details — the drag gesture owns the single press.
         if item.kind == "task" {
@@ -486,6 +768,9 @@ fn board(s: &App, k: &Kit) -> El {
             surface = surface.child(tools::handle(id, corner, k));
         }
     }
+    for route in routes {
+        surface = surface.children(route.view(s.board.pan, z, k));
+    }
     surface
 }
 
@@ -500,13 +785,34 @@ pub(super) fn pop_on(base: El, k: &Kit) -> El {
         .shadow(8.0, 24.0, Color::BLACK.alpha(0.35))
 }
 
-/// The wheel zooms at the pointer, as in React, on the board and on the pen layer over it.
+/// A notched mouse wheel zooms, while continuous trackpad, free-wheel and touch pans move
+/// the board itself. Windows precision touchpads can arrive as fractional line deltas rather
+/// than `precise` pixel deltas, so the continuous-device signal is `!notch` as well. Ctrl keeps
+/// pinch/ctrl-wheel zooming even when the platform marks it precise.
+pub(super) fn wheel_move(wheel: &WheelEvent) -> ((f32, f32), Option<f32>) {
+    if wheel.mods.ctrl {
+        return ((0.0, 0.0), Some((wheel.dy * 0.0015).exp()));
+    }
+    if wheel.precise || wheel.touch || !wheel.notch {
+        return ((wheel.dx, wheel.dy), None);
+    }
+    (
+        (wheel.dx, 0.0),
+        (wheel.dy != 0.0).then(|| (wheel.dy * 0.0015).exp()),
+    )
+}
+
+/// The wheel zooms at the pointer as in React, or pans the board on a trackpad.
 pub fn wheel_zoom(s: &mut App, wheel: WheelEvent, tx: &mut Tx) -> bool {
     // A stroke being drawn keeps its points on screen until it lands, at the zoom it began at.
     if !s.board.tools.points.is_empty() {
         return true;
     }
-    zoom_at(s, (wheel.dy * 0.0015).exp(), (wheel.x, wheel.y));
+    let ((dx, dy), zoom) = wheel_move(&wheel);
+    s.board.pan = (s.board.pan.0 + dx, s.board.pan.1 + dy);
+    if let Some(factor) = zoom {
+        zoom_at(s, factor, (wheel.x, wheel.y));
+    }
     tx.instant();
     true
 }
@@ -514,7 +820,7 @@ pub fn wheel_zoom(s: &mut App, wheel: WheelEvent, tx: &mut Tx) -> bool {
 /// Zooms by `factor` keeping the point under `at` put.
 fn zoom_at(s: &mut App, factor: f32, at: (f32, f32)) {
     let before = s.board.zoom;
-    s.board.zoom = (before * factor).clamp(0.2, 3.0);
+    s.board.zoom = (before * factor).clamp(0.05, 3.0);
     let ratio = s.board.zoom / before;
     s.board.pan = (
         at.0 - (at.0 - s.board.pan.0) * ratio,
@@ -523,7 +829,8 @@ fn zoom_at(s: &mut App, factor: f32, at: (f32, f32)) {
 }
 
 fn zoom_by(s: &mut App, by: f32) {
-    s.board.zoom = (s.board.zoom + by).clamp(0.2, 3.0);
+    let (w, h) = s.board.room();
+    zoom_at(s, 1.0 + by / s.board.zoom, (80.0 + w / 2.0, 64.0 + h / 2.0));
 }
 
 /// The corners of everything placed, in canvas units.
@@ -579,8 +886,8 @@ fn minimap(s: &App, k: &Kit) -> Option<El> {
     let view = (
         f64::from(-s.board.pan.0) / z,
         f64::from(-s.board.pan.1) / z,
-        f64::from(BOARD.0) / z,
-        f64::from(BOARD.1) / z,
+        f64::from(s.board.viewport.0) / z,
+        f64::from(s.board.viewport.1) / z,
     );
     let (min_x, min_y) = (left.min(view.0), top.min(view.1));
     let (wide, tall) = (
@@ -901,9 +1208,9 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
                 .on_press(|s: &mut App| zoom_by(s, 0.15)),
         )
         .child(
-            tool(&ui::DOWNLOAD, t("Export PNG"), false, k)
+            tool(&ui::DOWNLOAD, t("Download PNG"), false, k)
                 .key("export-png")
-                .on_press(|s: &mut App| tools::export(s, "png")),
+                .on_press_tx(|s: &mut App, tx| tools::export(s, "png", tx)),
         )
         .child(
             el().key("export-svg")
@@ -912,19 +1219,16 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
                 .radius(7.0)
                 .hover_fill(k.c.hover)
                 .role("button")
-                .label(t("Export SVG"))
+                .label(t("Download SVG"))
                 .focusable(true)
                 .press_on_return()
-                .on_press(|s: &mut App| tools::export(s, "svg"))
+                .on_press_tx(|s: &mut App, tx| tools::export(s, "svg", tx))
                 .child(text("SVG").font(face(8.5, 800.0)).color(k.c.text_muted)),
         )
         .child(
             tool(&ui::FIT, t("Fit to screen"), false, k)
                 .key("zoom-fit")
-                .on_press(|s: &mut App| {
-                    let id = s.store.canvas;
-                    show_canvas(s, id);
-                }),
+                .on_press(fit),
         )
 }
 
@@ -943,6 +1247,14 @@ pub fn canvas(s: &App, k: &Kit) -> El {
         .child(col().grow(1.0).items_center().child(bottom(s, k)))
         .child(right.child(zoom_bar(s, k)));
     el().key("canvas")
+        .on_key_preview(canvas_keys)
+        .on_layout(|s: &mut App, rect| {
+            let first = s.board.viewport.0 == 0.0;
+            s.board.viewport = (rect[2], rect[3]);
+            if first {
+                fit(s);
+            }
+        })
         .w_full()
         .h_full()
         .clip_rounded(0.0)

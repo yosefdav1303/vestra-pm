@@ -1874,3 +1874,35 @@ fn capture_recurring_tanpa_tanggal_memakai_waktu_dibuat_sebagai_anchor() {
     assert_eq!(task["due_date"], Value::Null);
     assert!(task["recurrence_anchor"].is_i64());
 }
+
+#[test]
+fn clipboard_file_image_memilih_file_gambar_pertama() {
+    let dir = TempWorkspace::new();
+    let text = dir.path.join("notes.txt");
+    let image = dir.path.join("screenshot.png");
+    fs::write(&text, b"text").expect("text file");
+    fs::write(&image, [137, 80, 78, 71]).expect("image file");
+
+    let payload = clipboard_image_file(&[text, image])
+        .expect("clipboard file image")
+        .expect("image payload");
+
+    assert_eq!(payload.name, "screenshot.png");
+    assert_eq!(payload.mime_type, "image/png");
+    assert_eq!(payload.bytes, vec![137, 80, 78, 71]);
+}
+
+#[test]
+fn clipboard_image_payload_memakai_snake_case_untuk_renderer() {
+    let payload = serde_json::to_value(ClipboardImage {
+        name: "screenshot.png".to_string(),
+        mime_type: "image/png".to_string(),
+        bytes: vec![137, 80, 78, 71],
+    })
+    .expect("clipboard image serialization");
+
+    assert_eq!(payload["name"], json!("screenshot.png"));
+    assert_eq!(payload["mime_type"], json!("image/png"));
+    assert_eq!(payload["bytes"], json!([137, 80, 78, 71]));
+    assert!(payload.get("mimeType").is_none());
+}

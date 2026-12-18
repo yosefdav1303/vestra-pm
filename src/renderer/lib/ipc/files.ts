@@ -1,6 +1,8 @@
 import { t } from "@/renderer/lib/i18n";
 import { call, callParsed } from "./client";
 import {
+  type ClipboardImage,
+  clipboardImageSchema,
   type FileAsset,
   type FilePreview,
   fileAssetSchema,
@@ -195,9 +197,11 @@ export async function importFile(
   return importFileBytes(file.name, file.type, bytes, folder, owner);
 }
 
-/** Membaca gambar clipboard sebagai byte PNG; `null` bila clipboard tanpa gambar. */
-export function readClipboardImage(): Promise<number[] | null> {
-  return call("read_clipboard_image");
+/** Membaca gambar clipboard; `null` bila clipboard tanpa gambar atau file gambar. */
+export function readClipboardImage(): Promise<ClipboardImage | null> {
+  return callParsed("read_clipboard_image", (value) =>
+    value === null ? null : clipboardImageSchema.parse(value),
+  );
 }
 
 /** Menyimpan gambar dari clipboard sistem; `null` bila clipboard tanpa gambar. */

@@ -1,4 +1,4 @@
-//! Task editor anchored to the right edge of the workspace.
+//! Task editor and discussion.
 
 use chrono::{Local, TimeZone};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
@@ -37,6 +37,127 @@ pub struct Edits {
     pub subtask: TextEdit,
     pub comment: TextEdit,
     pub comments: Vec<TaskComment>,
+    description_images: Vec<DraftImage>,
+    comment_images: Vec<DraftImage>,
+}
+
+struct DraftImage {
+    source: rune::ClipboardImage,
+    preview: rune::Image,
+}
+
+fn paste_image(images: &mut Vec<DraftImage>, content: &rune::ClipboardContent) -> bool {
+    let Some(image) = content.image() else {
+        return false;
+    };
+    images.push(DraftImage {
+        source: image.clone(),
+        preview: super::notes_images::cache().load_scaled(image.png(), 240., 1.),
+    });
+    true
+}
+
+fn drafts(images: &[DraftImage], comment: bool, k: &Kit) -> Option<El> {
+    if images.is_empty() {
+        return None;
+    }
+    let mut strip = row().w_full().h(68.).gap(6.).scroll_x();
+    for (i, image) in images.iter().enumerate() {
+        strip = strip.child(
+            row()
+                .gap(2.)
+                .center_y()
+                .child(
+                    el().size(100., 66.)
+                        .pixels_fit(image.preview.pixels(), rune::SurfaceFit::Fit),
+                )
+                .child(
+                    super::parts::btn(
+                        Some(&ui::TRASH),
+                        t("Detach"),
+                        super::parts::Look::Ghost,
+                        false,
+                        k,
+                    )
+                    .on_press(move |s: &mut App| {
+                        let list = if comment {
+                            &mut s.edits.comment_images
+                        } else {
+                            &mut s.edits.description_images
+                        };
+                        if i < list.len() {
+                            list.remove(i);
+                        }
+                    }),
+                ),
+        );
+    }
+    Some(strip)
+}
+
+fn picture(s: &App, id: i64) -> Option<El> {
+    let task = s.detail.as_ref()?.id;
+    if !s.store.attachments.contains(&(task, id)) {
+        return None;
+    }
+    let asset = s
+        .store
+        .files
+        .iter()
+        .find(|f| f.id == id && f.mime_type == "image/png")?;
+    let path = asset.disk_path(s.store.root.as_ref()?).ok()?;
+    let preview = super::notes_images::cache().file_scaled(path, 360., 1.);
+    let relative = asset.relative_path.clone();
+    Some(
+        el().w_full()
+            .h(116.)
+            .pixels_fit(preview.pixels(), rune::SurfaceFit::Fit)
+            .role("button")
+            .label(asset.name.clone())
+            .focusable(true)
+            .press_on_return()
+            .on_press(move |s: &mut App| super::files::open_file(s, &relative, false)),
+    )
+}
+
+fn description_pictures(s: &App, task: i64) -> Vec<El> {
+    let in_comments: std::collections::HashSet<_> = s
+        .edits
+        .comments
+        .iter()
+        .flat_map(|c| c.body.lines())
+        .filter_map(super::notes_images::reference)
+        .map(|(_, id)| id)
+        .collect();
+    s.store
+        .attachments
+        .iter()
+        .filter(|(owner, id)| *owner == task && !in_comments.contains(id))
+        .filter_map(|&(_, id)| picture(s, id))
+        .collect()
+}
+
+fn comment_body(s: &App, body: &str, k: &Kit) -> El {
+    let plain = |words: &str| {
+        text(words.to_owned())
+            .font(k.ty.ui)
+            .color(k.c.text_base)
+            .w_full()
+            .wrap()
+    };
+    if !body.contains("](vestra-file:") {
+        return plain(body);
+    }
+    let mut content = col().w_full().gap(4.);
+    for line in body.split('\n') {
+        content = content.child(match super::notes_images::reference(line) {
+            Some((name, id)) => {
+                picture(s, id).unwrap_or_else(|| plain(&format!("{} · {name}", t("File missing"))))
+            }
+            None => plain(line),
+        });
+    }
+    content
 }
 
 /// Clearing the date clears the timestamp. A new date keeps the local time.
@@ -159,6 +280,13 @@ pub(super) fn save(s: &mut App) -> bool {
         super::estimate::stored_estimate(&task.estimate, points, duration),
         s.edits.requirement.text.clone(),
     );
+    let root = s.store.root.clone();
+    let images: Vec<_> = s
+        .edits
+        .description_images
+        .iter()
+        .map(|i| i.source.png())
+        .collect();
     s.store
         .write(|db| {
             let tx = db.transaction().map_err(|e| e.to_string())?;
@@ -196,15 +324,20 @@ pub(super) fn save(s: &mut App) -> bool {
             if let Some(value) = status {
                 vestra_core::set_status_in(&tx, id, value)?;
             }
-            tx.commit().map_err(|e| e.to_string())
+            vestra_core::commit_task_images(tx, root.as_deref(), id, &images, |_, _| Ok(()))
         })
         .is_some()
 }
 
+pub(super) fn dismiss(s: &mut App) {
+    s.edits = Edits::default();
+    s.detail = None;
+    s.open = None;
+}
+
 fn close(s: &mut App) {
     if save(s) {
-        s.detail = None;
-        s.open = None;
+        dismiss(s);
     }
 }
 
@@ -221,20 +354,34 @@ fn add_subtask(s: &mut App, _: &mut Tx) {
     }
 }
 
-fn post(s: &mut App, _: &mut Tx) {
+fn post(s: &mut App, tx: &mut Tx) {
     let Some(id) = s.detail.as_ref().map(|detail| detail.id) else {
         return;
     };
-    let body = s.edits.comment.text.clone();
-    if body.trim().is_empty() {
+    let body = &s.edits.comment.text;
+    let images: Vec<_> = s
+        .edits
+        .comment_images
+        .iter()
+        .map(|i| i.source.png())
+        .collect();
+    if body.trim().is_empty() && images.is_empty() {
         return;
     }
+    let root = s.store.root.clone();
     if s.store
-        .write(|connection| vestra_core::add_task_comment(connection, id, body))
+        .write(|db| {
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            vestra_core::commit_task_images(tx, root.as_deref(), id, &images, |db, assets| {
+                vestra_core::add_task_comment_with_images(db, id, body, assets).map(|_| ())
+            })
+        })
         .is_some()
     {
+        s.edits.comment_images.clear();
         s.edits.comment = TextEdit::new("");
         s.edits.comments = s.store.comments(id);
+        tx.scroll_to_bottom("detail-comments");
     }
 }
 
@@ -411,7 +558,7 @@ fn moves(s: &App, task: &Task, k: &Kit) -> El {
     chips
 }
 
-fn comments(s: &App, k: &Kit) -> El {
+fn comments(s: &App, k: &Kit, height: f32) -> El {
     let mut list = col()
         .key("detail-comments")
         .w_full()
@@ -447,18 +594,13 @@ fn comments(s: &App, k: &Kit) -> El {
                 .radius(8.0)
                 .border(1.0, k.c.border_muted)
                 .fill(if activity { k.c.hover } else { k.c.layer_01 })
-                .child(
-                    text(comment.body.clone())
-                        .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .wrap(),
-                )
+                .child(comment_body(s, &comment.body, k))
                 .child(ui::muted(when, k)),
         );
     }
     col()
         .w_full()
-        .h(325.)
+        .h(height)
         .padding(16.0)
         .gap(12.0)
         .child(
@@ -469,11 +611,15 @@ fn comments(s: &App, k: &Kit) -> El {
                 .child(ui::muted(s.edits.comments.len().to_string(), k)),
         )
         .child(list)
+        .children(drafts(&s.edits.comment_images, true, k))
         .child(
             TextArea::new(&s.edits.comment)
                 .rows(2)
                 .placeholder(t("Write a progress comment…"))
                 .on_edit(|s: &mut App| &mut s.edits.comment)
+                .on_input_paste(|s: &mut App, content, _| {
+                    paste_image(&mut s.edits.comment_images, content)
+                })
                 .on_key(|s: &mut App, key: &KeyEvent, tx: &mut Tx| {
                     let posts = key.key == Key::Enter && !key.mods.shift;
                     if posts {
@@ -511,7 +657,7 @@ fn input(
         .key(key)
 }
 
-pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
+pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     let Some(detail) = &s.detail else { return };
     let Some(task) = s.store.task(detail.id) else {
         return;
@@ -571,11 +717,17 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                         .rows(3)
                         .placeholder(t("Context, scenarios, recovery path…"))
                         .on_edit(|s: &mut App| &mut s.detail_description)
+                        .on_input_paste(|s: &mut App, content, _| {
+                            paste_image(&mut s.edits.description_images, content)
+                        })
                         .build(k)
                         .key("detail-description")
                         .w_full(),
-                ),
+                )
+                .children(drafts(&s.edits.description_images, false, k))
+                .children(description_pictures(s, id)),
         )
+        .children(super::checklist::source(s, id, k))
         .child(
             col()
                 .w_full()
@@ -770,7 +922,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                         .write(|connection| vestra_core::delete_task(connection, id))
                         .is_some()
                     {
-                        s.detail = None;
+                        dismiss(s);
                     }
                 })
                 .build(k),
@@ -783,28 +935,28 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                         .write(|connection| vestra_core::archive_task(connection, id))
                         .is_some()
                     {
-                        s.detail = None;
+                        dismiss(s);
                     }
                 })
                 .build(k),
         );
+    let width = (window.0 - 48.0).clamp(280.0, 940.0);
+    let height = (window.1 - 64.0).clamp(250.0, 760.0);
+    let wide = width >= 810.0 && height >= 450.0;
     let fields = fields
-        .children(super::checklist::source(s, id, k))
         .child(super::notch_tray::attachments(s, id, k))
         .child(subtasks(s, task, k))
-        .child(comments(s, k))
+        .children((!wide).then(|| comments(s, k, 380.0)))
         .child(manage);
     let actions = row()
         .w_full()
         .gap(8.)
         .padding(16.)
+        .border_sides([1., 0., 0., 0.], k.c.border_muted)
         .child(
             super::parts::btn(None, t("Cancel"), super::parts::Look::Ghost, false, k)
                 .key("detail-cancel")
-                .on_press(|s: &mut App| {
-                    s.detail = None;
-                    s.open = None;
-                }),
+                .on_press(dismiss),
         )
         .child(el().grow(1.))
         .child(
@@ -819,19 +971,33 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .on_press(close),
         );
     let panel = col()
-        .w(458.)
-        .h_full()
+        .key("detail-popup")
+        .size(width, height)
+        .radius(16.)
         .fill(k.c.layer_01)
-        .border_sides([0., 0., 0., 1.], k.c.border_muted)
+        .border(1., k.c.border_muted)
         .child(
-            col()
-                .key("detail-fields")
+            row()
+                .w_full()
                 .grow(1.)
                 .min_h(0.)
-                .w_full()
-                .padding(21.)
-                .scroll(rune::ScrollSpec::default())
-                .child(fields),
+                .child(
+                    col()
+                        .key("detail-fields")
+                        .grow(1.)
+                        .w(0.)
+                        .h_full()
+                        .padding(20.)
+                        .scroll(rune::ScrollSpec::default())
+                        .child(fields),
+                )
+                .children(wide.then(|| {
+                    col()
+                        .w(width * 0.38)
+                        .h_full()
+                        .border_sides([0., 0., 0., 1.], k.c.border_muted)
+                        .child(comments(s, k, height - 72.))
+                })),
         )
         .children(
             s.store
@@ -843,13 +1009,11 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
     rune_kit::headless::Dialog::new("task-detail")
         .open(true)
         .label(t("Task details"))
-        .layer_box(row().justify_end())
+        .scrim(el().fill(rune::Color::BLACK.alpha(0.55)))
+        .layer_box(col().center())
         .content(panel)
         .click_outside(false)
-        .on_close(|s: &mut App| {
-            s.detail = None;
-            s.open = None;
-        })
+        .on_close(dismiss)
         .build(layer);
     layer.append(&mut menus);
 }

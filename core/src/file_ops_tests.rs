@@ -172,6 +172,49 @@ fn tray_reserves_missing_paths_across_case_changes() {
 }
 
 #[test]
+fn failed_comment_rolls_back_its_images_and_links() {
+    let (root, mut db) = workspace("clipboard-rollback");
+    db.execute(
+        "INSERT INTO tasks(id,title,created_at,updated_at) VALUES (21,'Test',1,1)",
+        [],
+    )
+    .unwrap();
+    let images: &[&[u8]] = &[b"first", b"second"];
+    let mut paths = Vec::new();
+    let result = commit_task_images(
+        db.transaction().unwrap(),
+        Some(&root),
+        21,
+        images,
+        |db, files| {
+            paths.extend(files.iter().map(|file| root.join(&file.relative_path)));
+            assert_eq!(task_file_links(db).unwrap().len(), 2);
+            add_task_comment_with_images(db, 21, &"x".repeat(4001), files).map(|_| ())
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(paths.len(), 2);
+    assert!(paths.iter().all(|p| !p.exists()));
+    assert!(task_file_links(&db).unwrap().is_empty());
+    assert!(list_file_assets(&root, &db).unwrap().is_empty());
+
+    let text = "é".repeat(4000);
+    commit_task_images(
+        db.transaction().unwrap(),
+        Some(&root),
+        21,
+        images,
+        |db, files| {
+            let comment = add_task_comment_with_images(db, 21, &text, files)?;
+            assert_eq!(comment.body.lines().next(), Some(text.as_str()));
+            assert_eq!(comment.body.matches("](vestra-file:").count(), 2);
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+#[test]
 fn tray_rollback_only_removes_copies_from_this_batch() {
     let (root, mut db) = workspace("tray-rollback");
     let dst = Destination::Files(None);
@@ -203,5 +246,57 @@ fn tray_rollback_only_removes_copies_from_this_batch() {
     );
     assert_eq!(fs::read(root.join("Files/a (3).txt")).unwrap(), b"newer");
     drop(db);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn linked_files_keep_the_original_and_delete_only_detaches() {
+    let (root, connection) = workspace("linked");
+    let outside = root.with_extension("src");
+    fs::create_dir_all(&outside).unwrap();
+    let source = outside.join("specimen.pdf");
+    fs::write(&source, "original").unwrap();
+
+    let linked = link_file_paths(&root, &connection, &[source.clone()], "Files", None).unwrap();
+    assert_eq!(linked.len(), 1);
+    let file = &linked[0];
+    assert!(file.is_linked());
+    assert_eq!(file.disk_path(&root).unwrap(), fs::canonicalize(&source).unwrap());
+    assert!(!root.join(&file.relative_path).exists());
+    assert_eq!(fs::read(&source).unwrap(), b"original");
+
+    let again = link_file_paths(&root, &connection, &[source.clone()], "Files", None).unwrap();
+    assert_eq!(again[0].id, file.id);
+    assert_eq!(list_file_assets(&root, &connection).unwrap().len(), 1);
+    assert!(move_file_asset(&root, &connection, file.id, "other.pdf", "Files").is_err());
+    delete_file_asset(&root, &connection, file.id).unwrap();
+    assert!(source.is_file());
+    assert_eq!(fs::read(&source).unwrap(), b"original");
+    assert!(list_file_assets(&root, &connection).unwrap().is_empty());
+    fs::remove_dir_all(outside).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_same_linked_file_can_belong_to_separate_projects() {
+    let (root, connection) = workspace("linked-projects");
+    connection
+        .execute_batch(
+            "INSERT INTO projects(id,name,created_at,updated_at) VALUES
+             (1,'First',1,1),(2,'Second',1,1);",
+        )
+        .unwrap();
+    let outside = root.with_extension("src");
+    fs::create_dir_all(&outside).unwrap();
+    let source = outside.join("shared.docx");
+    fs::write(&source, "shared").unwrap();
+
+    let first = link_file_paths(&root, &connection, &[source.clone()], "Files", Some(1)).unwrap();
+    let second = link_file_paths(&root, &connection, &[source], "Files", Some(2)).unwrap();
+    assert_ne!(first[0].id, second[0].id);
+    assert_eq!(first[0].external_path, second[0].external_path);
+    assert_eq!(first[0].project_id, Some(1));
+    assert_eq!(second[0].project_id, Some(2));
+    fs::remove_dir_all(outside).unwrap();
     fs::remove_dir_all(root).unwrap();
 }

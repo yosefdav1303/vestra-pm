@@ -14,83 +14,23 @@ use vestra_core::Destination;
 use super::{
     island,
     notch::{
-        AMBER, Detail, action, boxed, divider, face, heading, hint, ink, scroll, segment, title_of,
-        tool,
+        AMBER, Detail, action, boxed, face, heading, hint, ink, scroll, title_of, tool,
     },
 };
 use crate::{App, i18n::t, ui};
-mod clipboard;
 mod view;
 pub(super) use view::{button, view};
 
 #[derive(Clone, Default)]
-struct Pocket {
-    name: String,
+struct Shelf {
     paths: Vec<PathBuf>,
 }
-
-#[derive(Clone)]
-struct Shelf {
-    pockets: Vec<Pocket>,
-}
-impl Default for Shelf {
-    fn default() -> Self {
-        Self {
-            pockets: vec![Pocket {
-                name: "Tray".into(),
-                paths: vec![],
-            }],
-        }
-    }
-}
-
 impl Shelf {
-    fn collect_paths(&mut self, index: usize, paths: &[PathBuf], new: bool) -> usize {
-        let mut target = index;
-        if new {
-            let mut n = self.pockets.len();
-            loop {
-                if let Ok(created) = self.create(&format!("Pocket {n}")) {
-                    target = created;
-                    break;
-                }
-                n += 1;
-            }
-        }
-        let pocket = &mut self.pockets[target];
+    fn collect_paths(&mut self, paths: &[PathBuf]) {
         for path in paths {
-            if !pocket.paths.contains(path) {
-                pocket.paths.push(path.clone());
+            if !self.paths.contains(path) {
+                self.paths.push(path.clone());
             }
-        }
-        target
-    }
-
-    fn create(&mut self, name: &str) -> Result<usize, &'static str> {
-        self.check_name(name, None)?;
-        self.pockets.push(Pocket {
-            name: name.trim().to_owned(),
-            paths: vec![],
-        });
-        Ok(self.pockets.len() - 1)
-    }
-    fn check_name(&self, name: &str, except: Option<usize>) -> Result<(), &'static str> {
-        let name = name.trim().to_lowercase();
-        if name.is_empty()
-            || self
-                .pockets
-                .iter()
-                .enumerate()
-                .any(|(i, p)| Some(i) != except && p.name.to_lowercase() == name)
-        {
-            return Err("Choose a unique pocket name.");
-        }
-        Ok(())
-    }
-    fn transfer(&mut self, from: usize, to: usize, index: usize) {
-        let path = self.pockets[from].paths.remove(index);
-        if !self.pockets[to].paths.contains(&path) {
-            self.pockets[to].paths.push(path);
         }
     }
 }
@@ -104,47 +44,61 @@ pub(crate) fn reset() {
     *SHELF.lock().unwrap() = Arc::default();
 }
 
+/// Throwaway local files across the card type colours, so `notch open tray traydemo`
+/// photographs the populated queue without a drag and drop.
+pub(crate) fn seed_demo() {
+    let folder = std::env::temp_dir().join("vestra-tray-demo");
+    let _ = std::fs::create_dir_all(&folder);
+    let names = [
+        "invoice-march.pdf",
+        "mockup-v2.png",
+        "notes-sprint.docx",
+        "budget-2026.xlsx",
+        "assets-final.zip",
+        "demo-recording.mp4",
+        "voice-note.mp3",
+        "readme.txt",
+    ];
+    let mut paths = Vec::new();
+    for name in names {
+        let path = folder.join(name);
+        if !path.exists() {
+            let _ = std::fs::write(&path, b"tray demo");
+        }
+        paths.push(path);
+    }
+    let mut shared = SHELF.lock().unwrap();
+    let mut shelf = (**shared).clone();
+    shelf.collect_paths(&paths);
+    *shared = Arc::new(shelf);
+}
+
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Page {
     #[default]
     Files,
-    Pockets,
-    New,
-    Rename,
-    Delete,
-    Move(usize),
-    Projects,
     Tasks,
     Confirm(i64),
-    Clipboard,
 }
 
 #[derive(Default)]
 pub(super) struct Tray {
     snapshot: Arc<Shelf>,
-    selected: usize,
     page: Page,
     previous: Option<Detail>,
     field: TextEdit,
-    clipboard: clipboard::History,
     notice: Option<(String, Instant)>,
     pub(super) hovering: bool,
-    gesture: Gesture,
     missing: Vec<PathBuf>,
     checked: Option<Instant>,
     pending: Option<mpsc::Receiver<Result<usize, String>>>,
-    attaching: bool,
 }
 
 impl Tray {
-    fn pocket(&self) -> &Pocket {
-        &self.snapshot.pockets[self.selected]
-    }
     fn show(&mut self, page: Page) {
         self.checked = None;
         self.page = page;
         self.field = TextEdit::default();
-        self.clipboard = Default::default();
         self.notice = None;
     }
     fn say(&mut self, message: &str) {
@@ -155,22 +109,14 @@ impl Tray {
         if Arc::ptr_eq(&latest, &self.snapshot) {
             return false;
         }
-        let name = &self.pocket().name;
-        self.selected = latest
-            .pockets
-            .iter()
-            .position(|p| &p.name == name)
-            .unwrap_or(0);
         self.snapshot = latest;
-        if self.page != Page::Clipboard {
-            self.show(Page::Files);
-        }
+        self.show(Page::Files);
         true
     }
     // Index-based actions are valid only against the snapshot the user saw.
-    fn change(&mut self, edit: impl FnOnce(&mut Shelf, usize) -> Result<usize, &'static str>) {
+    fn change(&mut self, edit: impl FnOnce(&mut Shelf)) {
         if self.sync() {
-            self.say("Tray changed. Try again.");
+            self.say("Archive changed. Try again.");
             return;
         }
         let mut shared = SHELF.lock().unwrap();
@@ -178,50 +124,14 @@ impl Tray {
             return;
         }
         let mut updated = (**shared).clone();
-        match edit(&mut updated, self.selected) {
-            Ok(index) => {
-                *shared = Arc::new(updated);
-                self.snapshot = shared.clone();
-                self.selected = index;
-                self.show(Page::Files);
-                drop(shared);
-                super::focus::wake_windows();
-            }
-            Err(error) => self.say(error),
-        }
+        edit(&mut updated);
+        *shared = Arc::new(updated);
+        self.snapshot = shared.clone();
+        self.show(Page::Files);
+        drop(shared);
+        super::focus::wake_windows();
     }
 }
-
-#[derive(Default)]
-struct Gesture {
-    last: Option<(Instant, f32)>,
-    direction: f32,
-    turns: usize,
-}
-impl Gesture {
-    fn moved(&mut self, x: f32) {
-        if self.turns >= 3 {
-            return;
-        }
-        if let Some((time, old)) = self.last
-            && time.elapsed() < Duration::from_millis(550)
-        {
-            if (x - old).abs() < 38.0 {
-                return;
-            }
-            let sign = (x - old).signum();
-            if sign * self.direction < 0.0 {
-                self.turns += 1;
-            }
-            self.direction = sign;
-        } else {
-            self.turns = 0;
-            self.direction = 0.0;
-        }
-        self.last = Some((Instant::now(), x));
-    }
-}
-
 fn open(s: &mut App) {
     s.open = None;
     if s.island.detail != Some(Detail::Tray) {
@@ -236,13 +146,11 @@ pub(super) fn leave(s: &mut App) {
     let tray = &mut s.island.tray;
     tray.show(Page::Files);
     tray.hovering = false;
-    tray.gesture = Gesture::default();
 }
 
 pub(super) fn back(s: &mut App) {
     let tray = &mut s.island.tray;
     if tray.hovering {
-        tray.gesture = Gesture::default();
         tray.hovering = false;
     } else if tray.page == Page::Files {
         s.island.detail = tray.previous.take();
@@ -258,13 +166,11 @@ pub(super) fn drop_target(shape: El) -> El {
                 tx.set_drop_operation(Some(rune::DragOperation::Copy));
                 island::open_drop(s, tx);
                 open(s);
-                s.island.tray.gesture = Gesture::default();
             }
             s.island.tray.hovering = over;
         })
-        .on_drop_move(|s: &mut App, point, tx| {
+        .on_drop_move(|_: &mut App, _, tx| {
             tx.set_drop_operation(Some(rune::DragOperation::Copy));
-            s.island.tray.gesture.moved(point.x);
         })
         .on_drop_files(|s: &mut App, paths, tx| {
             island::open_drop(s, tx);
@@ -273,12 +179,11 @@ pub(super) fn drop_target(shape: El) -> El {
             }
             let tray = &mut s.island.tray;
             tray.hovering = false;
-            let new = std::mem::take(&mut tray.gesture).turns >= 3;
             if paths.is_empty() || !paths.iter().all(|p| vestra_core::local_file(p)) {
                 tray.say("Drop available local files only.");
                 return;
             }
-            tray.change(|shelf, index| Ok(shelf.collect_paths(index, paths, new)));
+            tray.change(|shelf| shelf.collect_paths(paths));
             tx.request_poll();
         })
 }
@@ -299,7 +204,6 @@ fn import(s: &mut App, dest: Destination, paths: Vec<PathBuf>, tx: &mut Tx) {
         return;
     }
     let (send, recv) = mpsc::channel();
-    s.island.tray.attaching = matches!(dest, Destination::Task { .. });
     s.island.tray.pending = Some(recv);
     std::thread::spawn(move || {
         let db_path = vestra_core::database_path(&root);
@@ -348,15 +252,10 @@ pub(crate) fn tick(s: &mut App, tx: &mut Tx) -> bool {
                 match result.unwrap_or_else(|_| Err("Import failed. Try again.".into())) {
                     Ok(count) => {
                         if s.notch {
-                            if matches!(tray.page, Page::Projects | Page::Confirm(_)) {
+                            if matches!(tray.page, Page::Confirm(_)) {
                                 tray.show(Page::Files);
                             }
-                            let message = if tray.attaching {
-                                t("Attached to task")
-                            } else {
-                                t("Saved to Files")
-                            };
-                            tray.say(&format!("{message} · {count}"));
+                            tray.say(&format!("{} · {count}", t("Attached to task")));
                         }
                     }
                     Err(error) => {
@@ -371,18 +270,14 @@ pub(crate) fn tick(s: &mut App, tx: &mut Tx) -> bool {
         }
     }
     if s.island.detail != Some(Detail::Tray) || !s.island.shell.open() {
-        if tray.page == Page::Clipboard {
-            tray.show(Page::Files);
-        }
         return changed;
     }
     changed |= tray.sync();
-    changed |= tray.clipboard.poll(tx);
-    if tray.page == Page::Files && !tray.hovering && !tray.pocket().paths.is_empty() {
+    if tray.page == Page::Files && !tray.hovering && !tray.snapshot.paths.is_empty() {
         let interval = Duration::from_secs(3);
         if tray.checked.is_none_or(|since| since.elapsed() >= interval) {
             let missing: Vec<_> = tray
-                .pocket()
+                .snapshot
                 .paths
                 .iter()
                 .filter(|path| !vestra_core::local_file(path))
@@ -471,51 +366,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pockets_isolate_same_names_and_remove_only_references() {
+    fn repeated_drop_is_unique_and_removing_one_path_keeps_the_rest() {
         let mut shelf = Shelf::default();
-        let a = shelf.create("Client A").unwrap();
-        let b = shelf.create("Client B").unwrap();
-        assert!(shelf.create(" CLIENT a ").is_err());
-        let one = PathBuf::from("Downloads/price.pdf");
-        let two = PathBuf::from("Documents/price.pdf");
-        shelf.pockets[a].paths.push(one.clone());
-        shelf.pockets[b].paths.push(two.clone());
-        shelf.transfer(a, b, 0);
-        assert!(shelf.pockets[a].paths.is_empty());
-        assert_eq!(shelf.pockets[b].paths, vec![two, one]);
-        shelf.pockets.remove(b);
-        assert!(shelf.pockets[0].paths.is_empty());
+        let one = PathBuf::from("Desktop/brief.txt");
+        let two = PathBuf::from("Downloads/price.pdf");
+        shelf.collect_paths(&[one.clone(), one.clone()]);
+        shelf.collect_paths(&[two.clone()]);
+        assert_eq!(shelf.paths, vec![one, two.clone()]);
+        shelf.paths.remove(0);
+        assert_eq!(shelf.paths, vec![two]);
     }
 
     #[test]
-    fn repeated_drop_is_unique_and_switching_workspaces_clears_the_shelf() {
+    fn switching_workspaces_clears_the_shelf() {
         let mut shelf = Shelf::default();
-        let source = PathBuf::from("Desktop/brief.txt");
-        let paths = [source.clone(), source];
-        let target = shelf.collect_paths(0, &paths, true);
-        shelf.collect_paths(target, &paths, false);
-        assert_eq!(shelf.pockets[target].paths.len(), 1);
+        shelf.collect_paths(&[PathBuf::from("Desktop/brief.txt")]);
         let mut tray = Tray {
             snapshot: Arc::new(shelf),
-            selected: target,
             ..Default::default()
         };
         *SHELF.lock().unwrap() = tray.snapshot.clone();
         reset();
         assert!(tray.sync());
-        assert_eq!(tray.selected, 0);
-        assert_eq!(tray.snapshot.pockets.len(), 1);
-        assert!(tray.pocket().paths.is_empty());
-    }
-
-    #[test]
-    fn three_deliberate_reversals_preview_a_new_pocket() {
-        let mut gesture = Gesture::default();
-        for x in [0., 2., 5., -5., 1., 3., 45., 90., 140., 85., 140.] {
-            gesture.moved(x);
-        }
-        assert_eq!(gesture.turns, 2);
-        gesture.moved(80.);
-        assert_eq!(gesture.turns, 3);
+        assert!(tray.snapshot.paths.is_empty());
     }
 }

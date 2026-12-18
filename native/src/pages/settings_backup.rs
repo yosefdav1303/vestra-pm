@@ -131,8 +131,93 @@ pub(super) fn page_name(path: &Path) -> String {
     }
 }
 
+struct ImportedPage {
+    export_id: Option<(u128, i64)>,
+    title: String,
+    body: String,
+}
+
+fn imported_page(markdown: &str, name: &str) -> ImportedPage {
+    let (title, mut body) = page_from(markdown, name);
+    let export_id = body.lines().next().and_then(|line| {
+        let marker = line
+            .strip_prefix("<!-- vestra-note ")?
+            .strip_suffix(" -->")?;
+        let (archive, id) = marker.split_once(':')?;
+        if archive.len() != 32 {
+            return None;
+        }
+        Some((u128::from_str_radix(archive, 16).ok()?, id.parse().ok()?))
+    });
+    if export_id.is_some() {
+        body = body
+            .split_once('\n')
+            .map_or("", |(_, rest)| rest.trim_start_matches('\n'))
+            .to_owned();
+    }
+    ImportedPage {
+        export_id,
+        title,
+        body,
+    }
+}
+
+fn insert_pages(db: &mut rusqlite::Connection, pages: Vec<ImportedPage>) -> Result<(), String> {
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let mut ids = std::collections::HashMap::new();
+    let mut linked = Vec::new();
+    for page in pages {
+        let body = if page.body.is_empty() {
+            page.title.clone()
+        } else {
+            page.body
+        };
+        let note = vestra_core::create_note(
+            &tx,
+            page.title,
+            String::new(),
+            String::new(),
+            body,
+            None,
+            None,
+        )?;
+        if let Some(old) = page.export_id {
+            ids.entry(old)
+                .and_modify(|id| *id = None)
+                .or_insert(Some(note.id));
+        }
+        if note.body.contains("](vestra-note:") {
+            linked.push((note.id, note.body, page.export_id));
+        }
+    }
+    // A file may precede its source in the selection. Resolve only unique IDs
+    // from this batch, never an unrelated page in the destination workspace.
+    for (id, body, export_id) in linked {
+        let mut rewritten = String::with_capacity(body.len());
+        let mut start = 0;
+        for reference in super::notes_tools::note_references(&body) {
+            let (label, old) = (reference.label, reference.id);
+            rewritten.push_str(&body[start..reference.range.start]);
+            let target = export_id.and_then(|(archive, _)| ids.get(&(archive, old)));
+            let replacement = match target {
+                Some(Some(new)) => format!("[{label}](vestra-note:{new})"),
+                _ => format!("{label} · #{old} ({})", t("unavailable")),
+            };
+            rewritten.push_str(&replacement);
+            start = reference.range.end;
+        }
+        rewritten.push_str(&body[start..]);
+        tx.execute(
+            "UPDATE notes SET body=?1 WHERE id=?2",
+            rusqlite::params![rewritten, id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
 pub(super) fn import_pages(s: &mut App, paths: Vec<PathBuf>) {
-    let pages: Vec<(String, String)> = paths
+    let pages: Vec<_> = paths
         .iter()
         .filter_map(|path| {
             let name = page_name(path);
@@ -141,29 +226,17 @@ pub(super) fn import_pages(s: &mut App, paths: Vec<PathBuf>) {
             } else {
                 name
             };
-            std::fs::read_to_string(path)
-                .ok()
-                .map(|text| page_from(&text, &name))
+            let text = std::fs::read_to_string(path).ok()?;
+            Some(imported_page(&text, &name))
         })
         .collect();
     let failed = paths.len() - pages.len();
     let done = pages.len();
-    if done > 0 {
-        s.store.write(move |connection| {
-            for (title, body) in pages {
-                let body = if body.is_empty() { title.clone() } else { body };
-                vestra_core::create_note(
-                    connection,
-                    title,
-                    String::new(),
-                    String::new(),
-                    body,
-                    None,
-                    None,
-                )?;
-            }
-            Ok(())
-        });
+    if done > 0
+        && s.store
+            .write(move |connection| insert_pages(connection, pages))
+            .is_some()
+    {
         s.set.said = Some(format!("{done} {}", t("pages imported.")));
     }
     if failed > 0 {

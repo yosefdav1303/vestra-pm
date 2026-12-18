@@ -2,10 +2,13 @@
 //! and export.
 
 use std::collections::HashMap;
+use std::io::{self, Write};
+use std::path::PathBuf;
 
+use super::canvas_layout::{Caption, arrange, sized_node};
 use rune::{Drag, El, Phase, Tx, col, el, row, text};
 use rune_kit::Kit;
-use vestra_core::{CanvasItem, CanvasPlacement};
+use vestra_core::{CanvasBounds, CanvasItem, CanvasPlacement};
 
 use super::canvas::{BOARD, add, height, ink, ink_hex, pop_on, segment};
 use super::parts::face;
@@ -48,6 +51,7 @@ pub enum Step {
     Create(i64),
     Delete(Vec<Saved>),
     Set(Vec<Saved>),
+    Layout(Vec<CanvasBounds>),
 }
 
 pub struct Tools {
@@ -116,6 +120,11 @@ pub fn remap(steps: &mut [Step], old: i64, new: i64) {
     for step in steps {
         match step {
             Step::Create(id) => swap(id),
+            Step::Layout(nodes) => {
+                for node in nodes {
+                    swap(&mut node.id);
+                }
+            }
             Step::Delete(items) | Step::Set(items) => {
                 for item in items {
                     swap(&mut item.id);
@@ -165,6 +174,10 @@ pub fn delete(s: &mut App, id: i64) {
     {
         push(s, Step::Delete(gone));
     }
+    if s.board.editing == Some(id) {
+        s.board.editing = None;
+        s.board.draft.focused = false;
+    }
     s.board.pick = None;
 }
 
@@ -185,6 +198,7 @@ pub fn before_set(s: &mut App, ids: &[i64]) {
 /// Carries a step out and returns the step that reverses it.
 fn apply(s: &mut App, step: Step) -> Option<Step> {
     match step {
+        Step::Layout(nodes) => restore_layout(s, &nodes),
         Step::Create(id) => {
             let gone = with_links(s, id);
             s.store
@@ -464,10 +478,25 @@ pub fn handle(id: i64, corner: (f32, f32), k: &Kit) -> El {
 }
 
 pub fn shape_view(item: &CanvasItem, w: f32, h: f32, z: f32, k: &Kit) -> El {
+    shape_view_caption(item, w, h, z, k, true)
+}
+
+/// The shape without its saved caption, for the inline editor that replaces the caption.
+pub fn shape_view_without_caption(item: &CanvasItem, w: f32, h: f32, z: f32, k: &Kit) -> El {
+    shape_view_caption(item, w, h, z, k, false)
+}
+
+fn shape_view_caption(
+    item: &CanvasItem,
+    w: f32,
+    h: f32,
+    z: f32,
+    k: &Kit,
+    caption: bool,
+) -> El {
     let color = ink(&item.color);
-    let mut lines = item.text.splitn(2, '\n');
-    let kind = lines.next().unwrap_or("rect");
-    let label = lines.next().unwrap_or("").to_owned();
+    let kind = item.text.lines().next().unwrap_or("rect");
+    let label = Caption::shape(item);
     let line = |from: (f32, f32), to: (f32, f32)| segment(from, to, 2.0, color);
     let mut view = el().size(w, h);
     view = match kind {
@@ -504,14 +533,15 @@ pub fn shape_view(item: &CanvasItem, w: f32, h: f32, z: f32, k: &Kit) -> El {
                 .border(2.0, color),
         ),
     };
-    if label.is_empty() {
+    if !caption || label.lines.is_empty() {
         return view;
     }
+    let offset = if kind == "arrow" { -h / 4.0 } else { 0.0 };
     view.child(
-        el().absolute(0.0, 0.0)
+        el().absolute(0.0, offset)
             .size(w, h)
             .center()
-            .child(text(label).font(face(12.0 * z, 600.0)).color(k.c.text_base)),
+            .child(label.view(z, k.c.text_base)),
     )
 }
 
@@ -595,59 +625,22 @@ pub fn flyout(s: &App, k: &Kit) -> Option<El> {
     Some(list)
 }
 
-pub struct Node {
-    pub id: i64,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-/// Columns by how far a node sits down its chain of connectors, each column stacked in
-/// the order the nodes already had.
-pub fn layout(nodes: &[Node], edges: &[(i64, i64)]) -> Vec<(i64, f64, f64)> {
-    let mut level: HashMap<i64, usize> = nodes.iter().map(|node| (node.id, 0)).collect();
-    // A cycle stops growing after as many rounds as there are nodes.
-    for _ in 0..nodes.len() {
-        let mut grew = false;
-        for (from, to) in edges {
-            let (Some(&a), Some(&b)) = (level.get(from), level.get(to)) else {
-                continue;
-            };
-            if b < a + 1 && a + 1 < nodes.len() {
-                level.insert(*to, a + 1);
-                grew = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
-    let left = nodes
+fn restore_layout(s: &mut App, bounds: &[CanvasBounds]) -> Option<Step> {
+    let ids: std::collections::HashSet<_> = bounds.iter().map(|node| node.id).collect();
+    let previous: Vec<_> = s
+        .store
+        .canvas_items
         .iter()
-        .map(|node| node.x)
-        .fold(f64::INFINITY, f64::min);
-    let top = nodes
-        .iter()
-        .map(|node| node.y)
-        .fold(f64::INFINITY, f64::min);
-    let depth = level.values().copied().max().unwrap_or(0);
-    let mut placed = Vec::new();
-    let mut x = left;
-    for column in 0..=depth {
-        let mut inside: Vec<&Node> = nodes
-            .iter()
-            .filter(|node| level[&node.id] == column)
-            .collect();
-        inside.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-        let mut y = top;
-        for node in &inside {
-            placed.push((node.id, x.round(), y.round()));
-            y += node.h + 40.0;
-        }
-        x += inside.iter().map(|node| node.w).fold(0.0, f64::max) + 80.0;
+        .filter(|item| ids.contains(&item.id))
+        .map(CanvasBounds::from)
+        .collect();
+    if previous == bounds {
+        return None;
     }
-    placed
+    s.store
+        .write(|connection| vestra_core::set_canvas_bounds(connection, bounds))?;
+    super::canvas::fit(s);
+    Some(Step::Layout(previous))
 }
 
 pub fn auto_layout(s: &mut App) {
@@ -668,32 +661,39 @@ pub fn auto_layout(s: &mut App) {
             Some(t("Auto layout is not available for framed groups yet").to_owned());
         return;
     }
-    if free.len() < 2 {
+    if free.is_empty() {
         return;
     }
-    let nodes: Vec<Node> = free
+    let mut nodes: Vec<_> = free
         .iter()
-        .map(|item| Node {
-            id: item.id,
-            x: item.x,
-            y: item.y,
-            w: item.w,
-            h: height(item),
+        .map(|item| {
+            let title = (item.kind == "task")
+                .then(|| item.text.trim().parse().ok())
+                .flatten()
+                .and_then(|id| s.store.task(id))
+                .map(|task| task.title.as_str());
+            sized_node(item, title)
         })
         .collect();
-    let edges: Vec<(i64, i64)> = items
-        .iter()
-        .filter_map(|item| Some((item.from_id?, item.to_id?)))
-        .collect();
-    let moves = layout(&nodes, &edges);
-    let ids: Vec<i64> = moves.iter().map(|step| step.0).collect();
-    before_set(s, &ids);
-    if s.store
-        .write(|connection| vestra_core::move_canvas_items(connection, &moves))
-        .is_some()
-    {
-        s.board.tools.said = Some(t("Canvas layout tidied").to_owned());
+    let mut gap = (64.0_f64, 64.0_f64);
+    let mut edges = Vec::new();
+    for item in items.iter().filter(|item| item.kind == "connector") {
+        if let (Some(from), Some(to)) = (item.from_id, item.to_id) {
+            edges.push((from, to));
+            let label = Caption::link(&item.text);
+            gap.0 = gap.0.max(label.width as f64 + 48.0);
+            gap.1 = gap.1.max(label.height() as f64 + 44.0);
+        }
     }
+    arrange(&mut nodes, &edges, gap, s.board.room());
+    if let Some(step) = restore_layout(s, &nodes) {
+        push(s, step);
+    } else if s.store.error.is_some() {
+        return;
+    } else {
+        super::canvas::fit(s);
+    }
+    s.board.tools.said = Some(t("Canvas layout tidied").to_owned());
 }
 
 fn escape(words: &str) -> String {
@@ -714,6 +714,9 @@ pub fn svg(items: &[CanvasItem], title: impl Fn(&str) -> Option<String>) -> Stri
     let bottom = placed()
         .map(|item| item.y + height(item))
         .fold(f64::NEG_INFINITY, f64::max);
+    let routes = super::canvas_link::routes(items, super::canvas_link::bounds);
+    let (left, top, right, bottom) =
+        super::canvas_link::include_routes(&routes, (left, top, right, bottom));
     let (left, top, wide, tall) = if left.is_finite() {
         (
             left - 40.0,
@@ -727,9 +730,11 @@ pub fn svg(items: &[CanvasItem], title: impl Fn(&str) -> Option<String>) -> Stri
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{wide}\" height=\"{tall}\" viewBox=\"{left} {top} {wide} {tall}\" font-family=\"sans-serif\">\n<rect x=\"{left}\" y=\"{top}\" width=\"{wide}\" height=\"{tall}\" fill=\"#0b0b0c\"/>\n"
     );
-    let words = |x: f64, y: f64, size: f64, fill: &str, words: &str| {
-        words
-            .lines()
+    let words = |x: f64, y: f64, size: f64, fill: &str, words: &str, width: f64| {
+        let caption = Caption::new(words, size as f32, width as f32);
+        caption
+            .lines
+            .iter()
             .enumerate()
             .map(|(index, line)| {
                 format!(
@@ -745,37 +750,26 @@ pub fn svg(items: &[CanvasItem], title: impl Fn(&str) -> Option<String>) -> Stri
         let (x, y, w, h) = (item.x, item.y, item.w, height(item));
         let color = ink_hex(&item.color);
         match item.kind.as_str() {
-            "connector" => {
-                let middle = |id: Option<i64>| {
-                    let other = items.iter().find(|other| Some(other.id) == id)?;
-                    Some((other.x + other.w / 2.0, other.y + height(other) / 2.0))
-                };
-                if let (Some(from), Some(to)) = (middle(item.from_id), middle(item.to_id)) {
-                    out += &format!(
-                        "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#8a8a8f\" stroke-width=\"1.5\"/>\n",
-                        from.0, from.1, to.0, to.1
-                    );
-                }
-            }
+            "connector" => continue,
             "sticky" => {
                 out += &format!(
                     "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"4\" fill=\"{color}\" fill-opacity=\"0.21\" stroke=\"{color}\" stroke-opacity=\"0.45\"/>\n"
                 );
-                out += &words(x + 14.0, y + 12.0, 12.0, "#f4f4f5", &item.text);
+                out += &words(x + 14.0, y + 12.0, 12.0, "#f4f4f5", &item.text, w - 28.0);
             }
             "frame" => {
                 out += &format!(
                     "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"10\" fill=\"#141416\" stroke=\"#2a2a2e\"/>\n"
                 );
-                out += &words(x + 10.0, y + 8.0, 12.0, "#a1a1aa", &item.text);
+                out += &words(x + 10.0, y + 8.0, 12.0, "#a1a1aa", &item.text, w - 20.0);
             }
-            "text" => out += &words(x, y, 22.0, color, &item.text),
+            "text" => out += &words(x, y, 22.0, color, &item.text, w),
             "task" => {
                 out += &format!(
                     "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"10\" fill=\"#111113\" stroke=\"#2a2a2e\"/>\n"
                 );
                 let name = title(item.text.trim()).unwrap_or_else(|| item.text.clone());
-                out += &words(x + 12.0, y + 30.0, 12.5, "#f4f4f5", &name);
+                out += &words(x + 12.0, y + 30.0, 12.5, "#f4f4f5", &name, w - 24.0);
             }
             "stroke" => {
                 let Ok(points) = serde_json::from_str::<Vec<(f64, f64)>>(&item.text) else {
@@ -826,6 +820,12 @@ pub fn svg(items: &[CanvasItem], title: impl Fn(&str) -> Option<String>) -> Stri
                         h - 4.0
                     ),
                 };
+                let center_y = if item.text.starts_with("arrow\n") {
+                    cy - h / 4.0
+                } else {
+                    cy
+                };
+                caption_svg(&mut out, &Caption::shape(item), cx as f32, center_y as f32);
             }
             // A mockup is drawn as its outline: its parts are not vector shapes.
             _ => {
@@ -835,7 +835,43 @@ pub fn svg(items: &[CanvasItem], title: impl Fn(&str) -> Option<String>) -> Stri
             }
         }
     }
+    for route in &routes {
+        let points = route
+            .points
+            .iter()
+            .map(|(x, y)| format!("{x},{y}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        out += &format!(
+            r##"<polyline points="{points}" fill="none" stroke="#8a8a8f" stroke-width="1.5"/>"##
+        );
+        let &(x, y) = route.points.last().unwrap();
+        for (u, v) in route.wings() {
+            out += &format!(
+                r##"<line x1="{u}" y1="{v}" x2="{x}" y2="{y}" stroke="#8a8a8f" stroke-width="1.5"/>"##
+            );
+        }
+    }
+    for route in &routes {
+        if route.caption.lines.is_empty() {
+            continue;
+        }
+        let (x, y, w, h) = route.label;
+        out += &format!(r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#0b0b0c"/>"##);
+        caption_svg(&mut out, &route.caption, x + w / 2.0, y + h / 2.0);
+    }
     out + "</svg>\n"
+}
+
+fn caption_svg(out: &mut String, caption: &Caption, x: f32, y: f32) {
+    let size = caption.size;
+    for (i, line) in caption.lines.iter().enumerate() {
+        let baseline = y - caption.height() / 2.0 + size * (1.0 + i as f32 * 1.3);
+        let escaped = escape(line);
+        *out += &format!(
+            r##"<text x="{x}" y="{baseline}" text-anchor="middle" font-size="{size}" font-weight="600" fill="#f4f4f5">{escaped}</text>"##
+        );
+    }
 }
 
 fn png(drawing: &str) -> Result<Vec<u8>, String> {
@@ -857,38 +893,62 @@ fn png(drawing: &str) -> Result<Vec<u8>, String> {
     pixels.encode_png().map_err(|error| error.to_string())
 }
 
-pub fn export(s: &mut App, format: &'static str) {
-    let Some(root) = s.store.root.clone() else {
-        return;
-    };
+pub fn export(s: &mut App, format: &'static str, tx: &mut Tx) {
+    s.board.tools.said = None;
     let drawing = svg(&s.store.canvas_items, |id| {
         let task = s.store.task(id.parse().ok()?)?;
         Some(task.title.clone())
     });
-    let bytes = if format == "png" {
-        png(&drawing)
-    } else {
-        Ok(drawing.into_bytes())
-    };
-    let folder = root.join("Exports");
-    let path = folder.join(format!(
+    let mut options = rune::FileDialogOptions::new()
+        .add_to_recent(false)
+        .filter(format.to_uppercase(), &[format]);
+    options.file_name = Some(format!(
         "vestra-canvas-{}.{format}",
         chrono::Local::now().format("%Y%m%d-%H%M%S")
     ));
-    let written = bytes.and_then(|bytes| {
-        std::fs::create_dir_all(&folder)
-            .and_then(|()| std::fs::write(&path, bytes))
-            .map_err(|error| error.to_string())
-    });
-    match written {
-        Ok(()) => {
-            s.board.tools.said = Some(format!(
-                "{} {}",
-                t("Canvas exported:"),
-                path.file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-            ));
+    tx.save_file(options, move |s: &mut App, picked, _| {
+        let path = match picked {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(_) => {
+                s.store.error = Some(t("The canvas export failed.").into());
+                return;
+            }
+        };
+        match save_export(path, format, drawing) {
+            Ok(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                s.board.tools.said = Some(format!("{} {name}", t("Canvas exported:")));
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                s.store.error =
+                    Some(t("That name is already in use. Save with a different name.").into());
+            }
+            Err(_) => {
+                s.store.error = Some(
+                    t("Could not save here. Choose a writable folder with enough space.").into(),
+                );
+            }
         }
-        Err(error) => s.store.error = Some(t(&error).to_owned()),
+    });
+}
+
+pub(super) fn save_export(mut path: PathBuf, format: &str, drawing: String) -> io::Result<PathBuf> {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(format))
+    {
+        path.as_mut_os_string().push(format!(".{format}"));
     }
+    let bytes = if format == "png" {
+        png(&drawing).map_err(io::Error::other)?
+    } else {
+        drawing.into_bytes()
+    };
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
+    tmp.write_all(&bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(&path).map_err(|error| error.error)?;
+    Ok(path)
 }

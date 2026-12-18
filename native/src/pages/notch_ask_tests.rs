@@ -1,4 +1,7 @@
-use super::{ask_prompt, decode_entities, math_answer, parse_google_translate, source_choice, target_choice};
+use super::{
+    ask_prompt, decode_entities, language_matches, math_answer, parse_google_translate, search_hits,
+    source_choice, target_choice,
+};
 
 #[test]
 fn plain_arithmetic() {
@@ -78,4 +81,32 @@ fn language_choices_cover_auto_and_target() {
 #[test]
 fn mymemory_entities_decode_to_plain_text() {
     assert_eq!(decode_entities("it&#39;s &quot;good&quot; &amp; ready"), "it's \"good\" & ready");
+}
+
+#[test]
+fn language_search_matches_names_and_codes_without_case() {
+    assert!(language_matches("ara", "ar", "Arabic"));
+    assert!(language_matches("ZH", "zh-CN", "Chinese"));
+    assert!(language_matches("", "id", "Indonesian"));
+    assert!(!language_matches("swa", "id", "Indonesian"));
+}
+
+#[test]
+fn implicit_live_search_falls_back_to_no_results_when_search_fails() {
+    let result = search_hits(
+        Some(Err("Web search failed: HTTP 429".to_owned())),
+        false,
+    );
+
+    assert_eq!(result, Ok(Vec::new()));
+}
+
+#[test]
+fn explicit_web_search_failure_is_kept() {
+    let result = search_hits(
+        Some(Err("Web search failed: HTTP 429".to_owned())),
+        true,
+    );
+
+    assert_eq!(result, Err("Web search failed: HTTP 429".to_owned()));
 }

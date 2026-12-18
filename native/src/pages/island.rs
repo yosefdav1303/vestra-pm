@@ -7,11 +7,13 @@ use std::time::{Duration, Instant};
 
 use rune::Tx;
 
-use super::notch_style::{FRAME_MS, FRAMES, Idle, PETS, THEMES};
+use super::notch_style::{FLOAT_FRAME_MS, FRAME_MS, FRAMES, Idle, PETS, THEMES, WeatherIcons};
 use crate::App;
 
 pub const PILL: (f32, f32) = (102.0, 36.0);
 pub const PANEL: (f32, f32) = (736.0, 152.0);
+/// The taller open panel used by the Ask chat and translator.
+pub const ASK_PANEL: (f32, f32) = (PANEL.0, 320.0);
 const TUCKED_HEIGHT: f32 = 6.0;
 /// The strip at the top edge of the screen that opens the panel.
 const TOP_EDGE: f32 = 3.0;
@@ -22,8 +24,12 @@ const GAP: f32 = 8.0;
 const MARGIN: f32 = 12.0;
 const TUCK_AFTER: Duration = Duration::from_millis(2500);
 const OPEN_AFTER: Duration = Duration::from_millis(350);
+const RESUME_TAB_FOR: Duration = Duration::from_secs(30);
 const DODGE_CHECK: Duration = Duration::from_millis(150);
+const DODGE_PAUSE: Duration = Duration::from_millis(120);
+const APPROACH_CHECK: Duration = Duration::from_millis(16);
 const OPEN_CHECK: Duration = Duration::from_millis(400);
+const PINNED_CLICK_CHECK: Duration = Duration::from_millis(120);
 /// How long a dodged pill waits when the pointer cannot be read.
 const DODGE_BLIND: Duration = Duration::from_millis(1500);
 /// Task counts stay in the pill this long, then leave it to the rest for `REST_TURN`.
@@ -67,6 +73,8 @@ pub struct Prefs {
     pub theme: usize,
     pub pet: usize,
     pub idle: Idle,
+    pub idle_text: bool,
+    pub weather_icons: WeatherIcons,
     pub style: Style,
     pub behavior: Behavior,
     pub zoom: f32,
@@ -84,6 +92,16 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    fn opening_tab(&self, timing: bool, media: Option<&crate::desk::Media>) -> usize {
+        if timing {
+            2 // Focus
+        } else if media.is_some_and(|track| track.playing) {
+            3 // Media, including the intro before the first lyric
+        } else {
+            self.first_tab
+        }
+    }
+
     pub fn read(setting: impl Fn(&str) -> Option<String>) -> Self {
         let on = |key: &str| setting(key).as_deref() != Some("false");
         let reminders = on("notch.task_reminders");
@@ -94,6 +112,12 @@ impl Prefs {
             pet: setting("notch.pet")
                 .and_then(|key| PETS.iter().position(|entry| entry.0 == key))
                 .unwrap_or(0),
+            idle_text: on("notch.idle_text"),
+            weather_icons: match setting("notch.weather_icons").as_deref() {
+                Some("mono") => WeatherIcons::Classic,
+                Some("gray") => WeatherIcons::Grayscale,
+                _ => WeatherIcons::Color,
+            },
             idle: match setting("notch.idle").as_deref() {
                 Some("clock") => Idle::Clock,
                 Some("weather") => Idle::Weather,
@@ -135,9 +159,11 @@ pub enum Pill {
     Level,
     Idle,
     Clock,
-    Overdue,
+    Tasks {
+        overdue: usize,
+        today: usize,
+    },
     Focus,
-    Agenda,
     Lyric,
     /// The clock with the weather beside it.
     Sky,
@@ -159,11 +185,17 @@ impl Pill {
         if told.level {
             Pill::Level
         } else if prefs.overdue && told.overdue > 0 {
-            Pill::Overdue
+            Pill::Tasks {
+                overdue: told.overdue,
+                today: if prefs.agenda { told.today } else { 0 },
+            }
         } else if prefs.focus && told.timing {
             Pill::Focus
         } else if prefs.agenda && told.today > 0 {
-            Pill::Agenda
+            Pill::Tasks {
+                overdue: 0,
+                today: told.today,
+            }
         } else if prefs.lyrics && told.lyric {
             Pill::Lyric
         } else if told.sky && prefs.idle == Idle::Weather {
@@ -182,15 +214,18 @@ impl Pill {
 
     /// Task counts give the pill back to the timer, the lyric or the clock in turns.
     fn takes_turns(self) -> bool {
-        matches!(self, Pill::Overdue | Pill::Agenda)
+        matches!(self, Pill::Tasks { .. })
     }
 
-    fn width(self) -> f32 {
+    pub(super) fn width(self, prefs: &Prefs) -> f32 {
+        if self.idle() && !prefs.idle_text {
+            return 56.0;
+        }
         match self {
             Pill::Idle => PILL.0,
             Pill::Clock => 76.0,
             Pill::Sky => 128.0,
-            Pill::Overdue | Pill::Agenda => 236.0,
+            Pill::Tasks { overdue, today } => super::notch::reminder_width(overdue, today),
             Pill::Level | Pill::Focus => 200.0,
             Pill::Lyric => 280.0,
         }
@@ -216,14 +251,16 @@ pub enum Event {
     Left,
     /// The thin line was clicked.
     Handle,
+    /// The user clicked the desktop outside the pinned Ask chat.
+    OutsideClick,
     /// The pointer as read from the screen: over the pill's place, and over the open panel.
     Pointer {
         near_pill: bool,
         on_panel: bool,
         /// At the very top of the screen, over the pill's place.
         at_edge: bool,
-        /// Over the pill itself.
-        on_pill: bool,
+        /// Distance below the top of this display while over the pill.
+        pill_depth: Option<f32>,
     },
     Blind,
     Tick,
@@ -239,9 +276,18 @@ pub struct Shell {
     transition: Option<Expansion>,
     summoned: bool,
     hovered: bool,
+    /// Closest approach to the top edge and when the pointer reached it.
+    approach: Option<(f32, Instant)>,
     since: Instant,
     checked: Instant,
     size: (f32, f32),
+    /// The open panel's current height. Ask grows it; other tabs use the base height.
+    panel_height: f32,
+    /// The Ask chat waits for an outside click instead of following the pointer closed.
+    pinned: bool,
+    /// The taller height a just-shrunk panel came from, while the pointer is still below the
+    /// smaller panel because it clicked a tab in the bottom rail.
+    shrunk_from: Option<f32>,
     /// The visible part of the window, the only part that takes the pointer on Windows.
     shape: (f32, f32),
     /// The shape changed in a handler: the next poll draws it before the clip shrinks to it.
@@ -253,7 +299,7 @@ pub struct Shell {
     /// The prefs generation this window last read — each window tracks its own, so every
     /// monitor's Notch rereads the settings instead of one window swallowing the news.
     prefs_version: u64,
-    /// The window is shrunk to nothing because the user hid the Notch from the top bar.
+    restore_version: u64,
     minimized: bool,
 }
 
@@ -266,14 +312,19 @@ impl Default for Shell {
             transition: None,
             summoned: false,
             hovered: false,
+            approach: None,
             since: Instant::now(),
             checked: Instant::now(),
             size: (0.0, 0.0),
+            panel_height: PANEL.1,
+            pinned: false,
+            shrunk_from: None,
             shape: (0.0, 0.0),
             redraw: false,
             hover: None,
             resting: false,
             prefs_version: 0,
+            restore_version: 0,
             minimized: false,
         }
     }
@@ -287,10 +338,44 @@ struct Expansion {
 }
 
 impl Shell {
+    fn restore(&mut self) {
+        self.minimized = false;
+        self.mode = Mode::Pill;
+        self.transition = None;
+        self.hover = None;
+        self.hovered = false;
+        self.summoned = false;
+        self.approach = None;
+        self.since = Instant::now();
+        self.size = (0.0, 0.0);
+        self.panel_height = PANEL.1;
+        self.pinned = false;
+        self.shrunk_from = None;
+        self.shape = (0.0, 0.0);
+        self.redraw = true;
+    }
+
     pub fn zoom(&self) -> f32 {
         self.prefs
             .zoom
             .min((self.display_width - 16.0).max(1.0) / PANEL.0)
+    }
+
+    pub fn panel_height(&self) -> f32 {
+        self.panel_height
+    }
+
+    /// The bottom of the area that still counts as hovering after the panel shrank under a
+    /// rail click. Once the pointer enters the smaller panel or leaves the taller area, the
+    /// ordinary bounds take over again.
+    pub fn open_bottom(&self, panel_bottom: f32) -> f32 {
+        self.shrunk_from.map_or(panel_bottom, |height| {
+            panel_bottom.max((height + self.prefs.gap()) * self.zoom())
+        })
+    }
+
+    pub fn clear_shrink_grace(&mut self) {
+        self.shrunk_from = None;
     }
 
     /// Width leads height on the way out. Closing retraces the same path.
@@ -314,9 +399,9 @@ impl Shell {
 
     pub fn visible_size(&self, pill: Pill) -> (f32, f32) {
         let t = self.expansion();
-        let width = PANEL.0 - (PANEL.0 - pill.width()) * (1.0 - t).powi(3);
+        let width = PANEL.0 - (PANEL.0 - pill.width(&self.prefs)) * (1.0 - t).powi(3);
         let h = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
-        let height = PILL.1 + (PANEL.1 - PILL.1) * h * h * (3.0 - 2.0 * h);
+        let height = PILL.1 + (self.panel_height - PILL.1) * h * h * (3.0 - 2.0 * h);
         (width, height)
     }
 
@@ -341,11 +426,33 @@ impl Shell {
         self.mode == Mode::Open
     }
 
+    fn tab_on_open(
+        &self,
+        timing: bool,
+        media: Option<&crate::desk::Media>,
+        shared: Option<(usize, Instant)>,
+    ) -> usize {
+        if let Some((tab, _)) = shared.filter(|(_, left)| left.elapsed() < RESUME_TAB_FOR) {
+            return tab;
+        }
+        self.prefs.opening_tab(timing, media)
+    }
+
     fn turn(&mut self, mode: Mode) {
         if self.mode != mode {
+            self.approach = None;
             self.summoned = false;
             self.mode = mode;
             self.since = Instant::now();
+        }
+    }
+
+    fn approach_edge(&mut self, depth: f32) {
+        if depth <= TOP_EDGE {
+            self.hovered = true;
+            self.turn(Mode::Open);
+        } else if self.approach.is_none_or(|(last, _)| depth < last) {
+            self.approach = Some((depth, Instant::now()));
         }
     }
 
@@ -356,7 +463,9 @@ impl Shell {
             Event::Entered(depth) => {
                 self.summoned = false;
                 self.hovered = true;
-                self.since = Instant::now();
+                if behavior != Behavior::Dodge {
+                    self.since = Instant::now();
+                }
                 match (behavior, self.mode) {
                     (_, Mode::Open) => {}
                     // Where the screen tells the pointer's place, only the top edge opens.
@@ -365,10 +474,7 @@ impl Shell {
                             self.turn(Mode::Open);
                         }
                     }
-                    (Behavior::Dodge, _) => {
-                        let at_edge = depth.is_some_and(|depth| depth <= TOP_EDGE);
-                        self.turn(if at_edge { Mode::Open } else { Mode::Dodged });
-                    }
+                    (Behavior::Dodge, _) => self.approach_edge(depth.unwrap_or(f32::INFINITY)),
                     (_, Mode::Tucked) => self.turn(Mode::Pill),
                     _ => self.turn(Mode::Open),
                 }
@@ -378,20 +484,21 @@ impl Shell {
                 self.turn(Mode::Open);
                 self.summoned = true;
             }
-            Event::Left if self.summoned => {}
+            Event::Left if self.summoned || self.pinned => {}
             Event::Left => {
+                self.approach = None;
                 self.hovered = false;
                 if self.mode == Mode::Open {
                     self.turn(Mode::Pill);
                 }
                 self.since = Instant::now();
             }
-            Event::Handle => self.turn(Mode::Pill),
+            Event::Handle | Event::OutsideClick => self.turn(Mode::Pill),
             Event::Pointer {
                 near_pill,
                 on_panel,
                 at_edge,
-                on_pill,
+                pill_depth,
             } => match (self.mode, behavior) {
                 (Mode::Dodged, _) if at_edge => {
                     self.hovered = true;
@@ -399,6 +506,7 @@ impl Shell {
                 }
                 (Mode::Dodged, _) if !near_pill => self.turn(Mode::Pill),
                 (Mode::Open, _) if on_panel => self.summoned = false,
+                (Mode::Open, _) if self.pinned => {}
                 (Mode::Open, _) if !self.summoned => {
                     self.hovered = false;
                     self.turn(Mode::Pill);
@@ -409,15 +517,20 @@ impl Shell {
                     self.hovered = true;
                     self.turn(Mode::Open);
                 }
-                (Mode::Pill, Behavior::Dodge) if on_pill => self.turn(Mode::Dodged),
-                (Mode::Pill, Behavior::Always) if on_pill => {
+                (Mode::Pill, Behavior::Dodge) => match pill_depth {
+                    Some(depth) => self.approach_edge(depth),
+                    None => self.approach = None,
+                },
+                (Mode::Pill, Behavior::Always) if pill_depth.is_some() => {
                     self.hovered = true;
                     self.turn(Mode::Open);
                 }
-                (Mode::Pill | Mode::Tucked, Behavior::Hide) if on_pill != self.hovered => {
-                    self.hovered = on_pill;
+                (Mode::Pill | Mode::Tucked, Behavior::Hide)
+                    if pill_depth.is_some() != self.hovered =>
+                {
+                    self.hovered = pill_depth.is_some();
                     self.since = Instant::now();
-                    if on_pill {
+                    if self.hovered {
                         self.turn(Mode::Pill);
                     }
                 }
@@ -429,6 +542,15 @@ impl Shell {
                 }
             }
             Event::Tick => {}
+        }
+        if behavior != Behavior::Dodge || self.minimized || self.mode != Mode::Pill {
+            self.approach = None;
+        } else if !matches!(event, Event::Entered(_))
+            && self
+                .approach
+                .is_some_and(|(_, at)| at.elapsed() >= DODGE_PAUSE)
+        {
+            self.turn(Mode::Dodged);
         }
         if behavior != Behavior::Dodge && self.mode == Mode::Dodged {
             self.turn(Mode::Pill);
@@ -455,7 +577,8 @@ impl Shell {
     pub fn frame(&self, pill: Pill) -> (f32, f32) {
         if cfg!(windows) || self.transition.is_some() {
             let zoom = self.zoom();
-            (PANEL.0 * zoom, (PANEL.1 + self.prefs.gap()) * zoom)
+            let height = if cfg!(windows) { ASK_PANEL.1 } else { self.panel_height };
+            (PANEL.0 * zoom, (height + self.prefs.gap()) * zoom)
         } else {
             self.window(pill)
         }
@@ -464,17 +587,19 @@ impl Shell {
     pub fn window(&self, pill: Pill) -> (f32, f32) {
         let (zoom, gap) = (self.zoom(), self.prefs.gap());
         match self.mode {
-            Mode::Open => (PANEL.0 * zoom, (PANEL.1 + gap) * zoom),
+            Mode::Open => (PANEL.0 * zoom, (self.panel_height + gap) * zoom),
             Mode::Dodged => (PILL.0 * zoom, TOP_EDGE),
             Mode::Tucked => (PILL.0 * zoom, TUCKED_HEIGHT),
-            Mode::Pill => (pill.width() * zoom, (PILL.1 + gap) * zoom),
+            Mode::Pill => (pill.width(&self.prefs) * zoom, (PILL.1 + gap) * zoom),
         }
     }
 
     /// When the window next needs a look without any input.
     fn wake(&self, idle: bool) -> Option<Duration> {
         match self.mode {
+            Mode::Pill if self.approach.is_some() => Some(APPROACH_CHECK),
             Mode::Dodged => Some(DODGE_CHECK),
+            Mode::Open if self.pinned => Some(PINNED_CLICK_CHECK),
             Mode::Open => Some(OPEN_CHECK),
             // Windows tells where the pointer is, so the pill looks for it itself.
             Mode::Pill | Mode::Tucked if cfg!(windows) => Some(DODGE_CHECK),
@@ -490,6 +615,44 @@ impl Shell {
 /// `prefs_version` starts at 0). Bumped on every save — never consumed, so a save or the
 /// first read reaches the Notch on every monitor, not only the first window to tick.
 static PREFS_VERSION: AtomicU64 = AtomicU64::new(1);
+static RESTORE_VERSION: AtomicU64 = AtomicU64::new(0);
+
+/// The latest pointer close is shared by the Notch on every monitor.
+static POINTER_CLOSE: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+
+fn remember_pointer_close(tab: usize) {
+    if let Ok(mut close) = POINTER_CLOSE.lock() {
+        *close = Some((tab, Instant::now()));
+    }
+}
+
+fn forget_pointer_close() {
+    if let Ok(mut close) = POINTER_CLOSE.lock() {
+        *close = None;
+    }
+}
+
+fn take_pointer_close() -> Option<(usize, Instant)> {
+    POINTER_CLOSE
+        .lock()
+        .ok()
+        .and_then(|mut close| close.take())
+}
+
+fn record_pointer_close(event: Event, tab: usize) {
+    if matches!(
+        event,
+        Event::Left | Event::OutsideClick | Event::Pointer { .. }
+    ) {
+        remember_pointer_close(tab);
+    } else {
+        forget_pointer_close();
+    }
+}
+
+pub fn notch_restored() {
+    RESTORE_VERSION.fetch_add(1, Ordering::Relaxed);
+}
 
 /// Says the Notch settings were saved, so the Notch windows reread them at once.
 pub fn prefs_saved() {
@@ -509,6 +672,20 @@ fn screen_pointer() -> Option<(i32, i32)> {
 #[cfg(not(windows))]
 fn screen_pointer() -> Option<(i32, i32)> {
     None
+}
+
+#[cfg(windows)]
+fn primary_click() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    // The low bit reports a press since this process last asked. Reading it every
+    // open-panel poll also consumes clicks inside the Notch, so a later move outside
+    // cannot mistake an old inside click for the close request.
+    unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) & 1 != 0 }
+}
+
+#[cfg(not(windows))]
+fn primary_click() -> bool {
+    false
 }
 
 /// The pointer in this monitor's points, from this Notch window's top centre.
@@ -586,10 +763,19 @@ fn trace(s: &App, what: &str) {
     }
 }
 
+/// True only for the Ask chat itself: Translate keeps the ordinary hover-close behavior.
+fn ask_chat_open(s: &App) -> bool {
+    s.island.shell.open()
+        && s.island.detail.is_none()
+        && s.island.tab == super::notch::TABS.len() - 1
+        && !s.island.ask_translate
+}
+
 fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     let pill = pill_of(s);
     let before = s.island.shell.mode;
     let from = s.island.shell.expansion();
+    s.island.shell.pinned = ask_chat_open(s);
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         let shell = &mut s.island.shell;
@@ -610,12 +796,18 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
         }
         if before == Mode::Open {
             super::notch_tray::leave(s);
+            record_pointer_close(event, s.island.tab);
         }
         if s.island.shell.open() {
             s.island.detail = None;
             s.island.city_edit = false;
             s.open = None;
-            s.island.tab = s.island.shell.prefs.first_tab;
+            let shared = take_pointer_close();
+            s.island.tab = s.island.shell.tab_on_open(
+                s.timer.running.is_some(),
+                s.island.desk.media.as_ref(),
+                shared,
+            );
             s.store.reload();
         }
         trace(s, what);
@@ -635,6 +827,11 @@ pub fn entered(s: &mut App, tx: &mut Tx) {
     queue(s, Event::Entered(depth), tx);
 }
 
+#[cfg(not(windows))]
+pub fn moved(s: &mut App, point: rune::PointerEvent, tx: &mut Tx) {
+    queue(s, Event::Entered(Some(point.window_y)), tx);
+}
+
 /// On Windows a mode changed inside a hover handler is not drawn until the pointer moves
 /// again, while one changed in `poll` is: hand the hover to the next poll.
 fn queue(s: &mut App, event: Event, tx: &mut Tx) {
@@ -647,9 +844,15 @@ pub fn left(s: &mut App, tx: &mut Tx) {
     if s.island.tray.hovering {
         return;
     }
+    // Click-through can report a leave under a stationary cursor. The next screen sample
+    // cancels the pending dodge if the pointer has actually moved away.
+    if cfg!(windows) && s.island.shell.approach.is_some() && pointer(s).is_some() {
+        return;
+    }
     // Resizing the window under a still pointer reports a leave: the screen says where it is.
     let panel = s.island.shell.window(Pill::Idle);
-    let inside = pointer(s).is_some_and(|(x, y)| x.abs() <= panel.0 / 2.0 && y <= panel.1);
+    let bottom = s.island.shell.open_bottom(panel.1);
+    let inside = pointer(s).is_some_and(|(x, y)| x.abs() <= panel.0 / 2.0 && y <= bottom);
     if s.island.shell.open() && inside {
         return;
     }
@@ -670,6 +873,26 @@ pub fn toggle_panel(s: &mut App, tx: &mut Tx) {
     }
 }
 
+fn next_panel_height(open: bool, ask: bool) -> f32 {
+    if open && ask { ASK_PANEL.1 } else { PANEL.1 }
+}
+
+/// Follows the active tab's height. A shrink remembers the taller height as a hover boundary,
+/// because the pointer that clicked the bottom rail is suddenly below the smaller panel.
+pub fn sync_panel_height(s: &mut App) -> bool {
+    s.island.shell.pinned = ask_chat_open(s);
+    let shell = &mut s.island.shell;
+    let ask = shell.open() && s.island.detail.is_none() && s.island.tab == super::notch::TABS.len() - 1;
+    let next = next_panel_height(shell.open(), ask);
+    let previous = shell.panel_height;
+    if next < previous && shell.open() {
+        shell.shrunk_from = Some(previous);
+    } else if next != previous || !shell.open() {
+        shell.shrunk_from = None;
+    }
+    std::mem::replace(&mut shell.panel_height, next) != next
+}
+
 /// Resizes the window when the size setting changed, and shows the shape of the current mode.
 pub fn fit(s: &mut App, tx: &mut Tx) {
     // Hidden windows must not resize while invisible. Unhide forces one fit so Linux's
@@ -677,6 +900,7 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
     if s.island.shell.minimized {
         return;
     }
+    sync_panel_height(s);
     let pill = pill_of(s);
     let frame = s.island.shell.frame(pill);
     let shell = &s.island.shell;
@@ -710,7 +934,19 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
 }
 
 fn clip(s: &App) {
-    crate::corners::clip_notch(&s.island.key, s.island.shell.size, s.island.shell.shape);
+    let shell = &s.island.shell;
+    // Let clicks reach the app underneath even while Step aside keeps the pill visible.
+    let hit_area = if shell.approach.is_some() {
+        (shell.shape.0, TOP_EDGE)
+    } else {
+        shell.shape
+    };
+    crate::corners::clip_notch(
+        &s.island.key,
+        shell.size,
+        hit_area,
+        shell.prefs.style == Style::Glass,
+    );
 }
 
 /// The Notch's turn in `poll`: rereads saved settings, follows the pointer; true on a change.
@@ -725,22 +961,31 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     // concealment so no frame pixels remain; Linux keeps the zero-size fallback alongside
     // Rune's regular hide.
     let hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
-    if hidden != s.island.shell.minimized {
-        s.island.shell.minimized = hidden;
-        if hidden {
-            super::notch_tray::leave(s);
-            s.island.detail = None;
-            let concealed = crate::corners::hide_notch(&s.island.key);
-            if !concealed && cfg!(target_os = "linux") {
-                tx.resize_window_instant((0.0, 0.0));
-            }
-        } else {
-            crate::corners::show_notch(&s.island.key);
-            // Forgetting the size makes the next fit resize the window back into shape after
-            // Linux's zero-size fallback; elsewhere it only reasserts the current frame.
-            s.island.shell.size = (0.0, 0.0);
-            tx.wake_after(Duration::ZERO);
+    let restore = RESTORE_VERSION.load(Ordering::Relaxed);
+    let requested = restore != s.island.shell.restore_version;
+    s.island.shell.restore_version = restore;
+    if hidden && !s.island.shell.minimized {
+        s.island.shell.minimized = true;
+        super::notch_tray::leave(s);
+        s.island.detail = None;
+        let concealed = crate::corners::hide_notch(&s.island.key);
+        if !concealed && cfg!(target_os = "linux") {
+            tx.resize_window_instant((0.0, 0.0));
         }
+    } else if !hidden && (requested || s.island.shell.minimized) {
+        let displays = rune::displays();
+        if let Some(display) = crate::notch_display(&displays, &s.island.key) {
+            crate::place_notch(s, display);
+        } else if !displays.is_empty() {
+            // The remaining displays have been renumbered after a disconnect.
+            tx.close_window();
+            return true;
+        }
+        if !requested {
+            crate::corners::show_notch(&s.island.key);
+        }
+        s.island.shell.restore();
+        tx.wake_after(Duration::ZERO);
     }
     // Ctrl+Alt+Space summons the Ask tab from anywhere. Only the primary Notch answers;
     // a hidden window unhides first — the open waits one tick for it — and the others
@@ -770,13 +1015,18 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         crate::corners::restore_window(&s.island.key);
         tx.focus("notch-ask-input", false);
     }
+    let desk = crate::desk::read();
+    let desk_changed = desk != s.island.desk;
+    if desk_changed {
+        s.island.desk = desk;
+    }
     match s.island.shell.hover.take() {
         Some(event @ Event::Entered(_)) => apply(s, event, tx, "entered"),
         Some(event) => apply(s, event, tx, "left"),
         None => {}
     }
     let redraw = std::mem::take(&mut s.island.shell.redraw);
-    let mut changed = redraw;
+    let mut changed = redraw || desk_changed;
     if let Some((center, top, _)) = s.island.anchor {
         crate::corners::hang_notch(&s.island.key, center, top);
     }
@@ -786,14 +1036,8 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     } else {
         clip(s);
     }
-    crate::corners::pass_clicks(&s.island.key);
     crate::desk::start(super::focus::wake_windows);
     crate::desk::set_city(&s.store.setting(super::notch::CITY).unwrap_or_default());
-    let desk = crate::desk::read();
-    if desk != s.island.desk {
-        s.island.desk = desk;
-        changed = true;
-    }
     let shell = &s.island.shell;
     if !shell.minimized
         && let Some(level) = s.island.desk.level
@@ -838,42 +1082,66 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         s.island.shell.resting = false;
         changed = true;
     }
+    let screen_point = pointer(s);
+    if s.island.shell.open() {
+        let panel = s.island.shell.window(Pill::Idle);
+        if screen_point.is_some_and(|(_, y)| y <= panel.1) {
+            s.island.shell.clear_shrink_grace();
+        }
+    }
     let shell = s.island.shell;
     let due = match shell.mode {
         Mode::Dodged => shell.checked.elapsed() >= DODGE_CHECK,
+        Mode::Open if shell.pinned => shell.checked.elapsed() >= PINNED_CLICK_CHECK,
         Mode::Open => shell.checked.elapsed() >= OPEN_CHECK,
+        Mode::Pill if shell.approach.is_some() => cfg!(windows),
         Mode::Pill | Mode::Tucked => cfg!(windows) && shell.checked.elapsed() >= DODGE_CHECK,
     };
+    let clicked = due && shell.mode == Mode::Open && primary_click();
+    let mut outside_panel = false;
     let event = if !due || s.island.tray.hovering {
         Event::Tick
     } else {
         s.island.shell.checked = Instant::now();
-        match pointer(s) {
+        match screen_point {
             Some((x, y)) => {
                 let zoom = shell.zoom();
-                let pill = pill_of(s).width() * zoom / 2.0 + MARGIN;
+                let pill = pill_of(s).width(&shell.prefs) * zoom / 2.0 + MARGIN;
                 let panel = shell.window(Pill::Idle);
+                let open_bottom = shell.open_bottom(panel.1);
                 // A pointer above the top edge is on a display stacked over this one.
                 let below = y >= 0.0;
+                let panel_top = shell.prefs.gap() * zoom;
+                outside_panel = !(below
+                    && x.abs() <= panel.0 / 2.0
+                    && y >= panel_top
+                    && y <= panel.1);
                 Event::Pointer {
                     near_pill: below
                         && x.abs() <= pill
                         && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
-                    on_panel: below && x.abs() <= panel.0 / 2.0 + MARGIN && y <= panel.1 + MARGIN,
+                    on_panel: below && x.abs() <= panel.0 / 2.0 + MARGIN && y <= open_bottom + MARGIN,
                     at_edge: below && x.abs() <= pill && y <= TOP_EDGE,
-                    on_pill: below
+                    pill_depth: (below
                         && x.abs() <= pill - MARGIN
-                        && y <= shell.window(pill_of(s)).1.max(TOP_EDGE),
+                        && y <= shell.window(pill_of(s)).1.max(TOP_EDGE))
+                    .then_some(y),
                 }
             }
             None => Event::Blind,
         }
+    };
+    let event = if clicked && ask_chat_open(s) && outside_panel {
+        Event::OutsideClick
+    } else {
+        event
     };
     if s.island.reduced_motion.get() || s.island.shell.minimized {
         changed |= s.island.shell.transition.take().is_some();
     }
     changed |= s.island.shell.animate(tx);
     apply(s, event, tx, "tick");
+    crate::corners::pass_clicks(&s.island.key);
     let pill = pill_of(s);
     let weather_visible = matches!(s.island.desk.sky, crate::desk::Sky::Known(_))
         && !s.island.city_edit
@@ -885,7 +1153,10 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         Mode::Tucked | Mode::Dodged => false,
     };
     if animated && !s.island.shell.minimized {
-        changed |= tick_art(s, tx);
+        let showing_weather = s.island.shell.open() || pill == Pill::Sky;
+        let classic =
+            showing_weather && s.island.shell.prefs.weather_icons == WeatherIcons::Classic;
+        changed |= tick_art(s, tx, classic);
     }
     if let Some(wait) = s.island.shell.wake(pill.idle()) {
         tx.wake_after(wait);
@@ -894,20 +1165,27 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
 }
 
 pub fn tick_preview(s: &mut App, tx: &mut Tx) -> bool {
-    match super::notch_prefs(s).idle {
+    let prefs = super::notch_prefs(s);
+    match prefs.idle {
         Idle::Clock => false,
         Idle::Weather if !matches!(crate::desk::read().sky, crate::desk::Sky::Known(_)) => false,
-        _ => tick_art(s, tx),
+        Idle::Weather => tick_art(s, tx, prefs.weather_icons == WeatherIcons::Classic),
+        Idle::Animal => tick_art(s, tx, false),
     }
 }
 
-fn tick_art(s: &mut App, tx: &mut Tx) -> bool {
+fn tick_art(s: &mut App, tx: &mut Tx, classic_weather: bool) -> bool {
     let mut frame = 0;
     if !s.island.reduced_motion.get() {
         let elapsed = s.island.shell.since.elapsed().as_millis();
-        frame = (elapsed / FRAME_MS) as usize % FRAMES;
+        let interval = if classic_weather {
+            FLOAT_FRAME_MS
+        } else {
+            FRAME_MS
+        };
+        frame = (elapsed / interval) as usize % FRAMES;
         tx.wake_after(Duration::from_millis(
-            (FRAME_MS - elapsed % FRAME_MS) as u64,
+            (interval - elapsed % interval) as u64,
         ));
     }
     std::mem::replace(&mut s.island.frame, frame) != frame

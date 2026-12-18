@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clipboardImageSchema,
   fileAssetSchema,
   noteSchema,
   providerSettingsSchema,
@@ -154,11 +155,39 @@ describe("fileAssetSchema", () => {
       index_status: "pending",
       availability: "available",
       updated_at: 1_700_000_300,
+      external_path: "D:\\SMARTFX\\brief.pdf",
     });
 
     expect(parsed.relativePath).toBe("Files/brief.pdf");
+    expect(parsed.externalPath).toBe("D:\\SMARTFX\\brief.pdf");
     expect(parsed.sizeBytes).toBe(2048);
     expect(parsed.previewStatus).toBe("ready");
+  });
+});
+
+describe("clipboardImageSchema", () => {
+  it("memetakan gambar clipboard Rust ke bentuk camelCase", () => {
+    const parsed = clipboardImageSchema.parse({
+      name: "screenshot.png",
+      mime_type: "image/png",
+      bytes: [137, 80, 78, 71],
+    });
+
+    expect(parsed).toEqual({
+      name: "screenshot.png",
+      mimeType: "image/png",
+      bytes: [137, 80, 78, 71],
+    });
+  });
+
+  it("menolak byte di luar rentang", () => {
+    expect(() =>
+      clipboardImageSchema.parse({
+        name: "screenshot.png",
+        mime_type: "image/png",
+        bytes: [256],
+      }),
+    ).toThrow();
   });
 });
 

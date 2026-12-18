@@ -146,6 +146,7 @@ describe("assistant grounding", () => {
     expect(wantsWebSearch("What is the weather in Jakarta today?")).toBe(false);
     expect(wantsWebSearch("apa itu inflasi")).toBe(false);
     expect(wantsWebSearch("tell me what you know")).toBe(false);
+    expect(wantsWebSearch("harga saham untuk project saya")).toBe(false);
   });
 
   it("membersihkan filler chat dari query web", () => {

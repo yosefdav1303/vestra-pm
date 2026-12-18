@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, TextInput};
+use rune_kit::{Kit, Placement, Popover, TextInput};
 use vestra_core::Task;
 
 use super::task_views;
@@ -141,16 +141,6 @@ fn status_name(status: &str) -> &'static str {
     }
 }
 
-/// The status a press on the chip moves a task to.
-fn next_status(status: &str) -> &'static str {
-    match status {
-        "todo" => "in_progress",
-        "in_progress" => "done",
-        "blocked" => "in_progress",
-        _ => "todo",
-    }
-}
-
 fn cell(width: f32, _k: &Kit) -> El {
     row().w(width).h_full().px(8.0).center_y()
 }
@@ -211,7 +201,78 @@ fn head(s: &App, k: &Kit) -> El {
     )
 }
 
-fn task_row(s: &App, task: &Task, k: &Kit) -> El {
+fn status_choices(current: &str) -> Vec<&'static str> {
+    let mut statuses = ui::STATUSES.to_vec();
+    if current == "cancelled" {
+        statuses.push("cancelled");
+    }
+    statuses
+        .into_iter()
+        .filter(|status| *status == current || vestra_core::transition_allowed(current, status))
+        .collect()
+}
+
+/// The current status and its valid transitions under one row's chip, matching the React table.
+fn status_menu(s: &App, k: &Kit, layer: &mut Vec<El>, task: &Task, trigger: El) -> El {
+    let key = format!("task-status-{}", task.id);
+    let trigger_key = key.clone();
+    let trigger = trigger.on_press(move |s: &mut App| {
+        s.open = if s.open.as_deref() == Some(&trigger_key) {
+            None
+        } else {
+            Some(trigger_key.clone())
+        };
+    });
+    let mut menu = Popover::new(key.clone())
+        .trigger(trigger)
+        .open(s.open.as_deref() == Some(&key))
+        .padding(4.0)
+        .placement(Placement::BottomStart)
+        .on_close(|s: &mut App| s.open = None)
+        .label(t("Status"))
+        .width(170.0);
+    for (at, status) in status_choices(&task.status).into_iter().enumerate() {
+        let current = status == task.status;
+        let ink = status_ink(status, k);
+        let id = task.id;
+        let mut line = row()
+            .key(format!("{key}-{at}"))
+            .w_full()
+            .h(28.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(7.0)
+            .role("menuitemradio")
+            .label(ui::status_label(status))
+            .child(el().size(7.0, 7.0).radius(3.5).fill(ink))
+            .child(
+                text(ui::status_label(status))
+                    .font(face(12.5, 500.0))
+                    .color(k.c.text_base)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            );
+        line = line.hover_fill(k.c.hover).focusable(true).press_on_return().on_press(
+            move |s: &mut App| {
+                if !current {
+                    s.store.write(|connection| {
+                        vestra_core::set_task_status(connection, id, status.to_owned())
+                    });
+                }
+                s.open = None;
+            },
+        );
+        if current {
+            line = line.child(icon(&ui::CHECK, 14.0).color(k.c.text_muted));
+        }
+        menu = menu.child(line);
+    }
+    menu.build(k, layer)
+}
+
+fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let id = task.id;
     let on = s.tasks.picked.contains(&id);
@@ -257,8 +318,7 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
         title = title.strike(0, length, None);
     }
     let ink = status_ink(&task.status, k);
-    let status = task.status.clone();
-    let state = chip(ink)
+    let state_trigger = chip(ink)
         .pr(6.0)
         .role("button")
         .label(format!("{} {}", t("Status"), task.title))
@@ -267,11 +327,8 @@ fn task_row(s: &App, task: &Task, k: &Kit) -> El {
         .child(el().size(6.0, 6.0).radius(3.0).fill(ink))
         .child(words(status_name(&task.status).into(), ink))
         .child(icon(&ui::CHEVRON_DOWN, 12.0).color(ink))
-        .on_press(move |s: &mut App| {
-            let next = next_status(&status).to_owned();
-            s.store
-                .write(|connection| vestra_core::set_task_status(connection, id, next));
-        });
+        .key(format!("task-status-trigger-{id}"));
+    let state = status_menu(s, k, layer, task, state_trigger);
     let priority = match task.priority.as_str() {
         "urgent" => chip(ui::rgb(RED)).child(words(
             ui::priority_label(&task.priority).to_owned(),
@@ -534,7 +591,7 @@ fn quick_add(s: &mut App, _: &mut Tx) {
     }
 }
 
-fn table(s: &App, k: &Kit) -> El {
+fn table(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let mut table = col().w_full().child(head(s, k));
     for group in groups(s) {
@@ -587,7 +644,7 @@ fn table(s: &App, k: &Kit) -> El {
             continue;
         }
         for task in &group.items {
-            table = table.child(task_row(s, task, k));
+            table = table.child(task_row(s, task, k, layer));
         }
         if s.tasks.group == 1 {
             continue;
@@ -841,9 +898,13 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     row()
                         .w_full()
                         .scroll_x()
-                        .child(table(s, k).grow(1.0).min_w(840.0)),
+                        .child(table(s, k, layer).grow(1.0).min_w(840.0)),
                 ),
         )
         .children(super::task_bulk::preview(s, k))
         .child(foot)
 }
+
+#[cfg(test)]
+#[path = "tasklist_tests.rs"]
+mod tests;

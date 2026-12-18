@@ -268,6 +268,48 @@ fn register_file(
     Ok(asset.id)
 }
 
+/// Publish clipboard images alongside the pending task edit or comment. If the
+/// write or commit fails, Copies removes only the files created by this attempt.
+pub fn commit_task_images(
+    tx: rusqlite::Transaction<'_>,
+    root: Option<&Path>,
+    task: i64,
+    images: &[&[u8]],
+    finish: impl FnOnce(&Connection, &[FileAsset]) -> Result<(), String>,
+) -> Result<(), String> {
+    use std::io::Write;
+    let mut copies = Copies(Vec::new());
+    let mut assets = Vec::new();
+    if !images.is_empty() {
+        let root = root
+            .ok_or("Workspace not found")?
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        let project = crate::get_task(&tx, task)?.project_id;
+        let mut reserved = reserved_paths(&tx)?;
+        let staging = file_asset_path(&root, ".vestra")?;
+        for bytes in images {
+            let mut file = tempfile::NamedTempFile::new_in(&staging).map_err(|e| e.to_string())?;
+            file.write_all(bytes).map_err(|e| e.to_string())?;
+            file.as_file().sync_all().map_err(|e| e.to_string())?;
+            let name = format!("Task-{task}-{}.png", crate::now_unix());
+            let path = publish_copy(&root, file.into_temp_path(), name, &mut reserved)?;
+            copies.0.push(path.clone());
+            let image = record_file(&root, &tx, &path, project)?;
+            tx.execute(
+                "INSERT INTO task_files(task_id,file_id) VALUES (?1,?2)",
+                [task, image.id],
+            )
+            .map_err(|e| e.to_string())?;
+            assets.push(image);
+        }
+    }
+    finish(&tx, &assets)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    copies.0.clear();
+    Ok(())
+}
+
 pub fn import_files(
     root: &Path,
     db: &mut Connection,

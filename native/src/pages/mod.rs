@@ -37,6 +37,9 @@ mod assistant_web;
 mod assistant_web_tests;
 mod calendar;
 mod checklist;
+mod meeting;
+mod meeting_data;
+mod weekly;
 mod date_picker;
 mod estimate;
 mod planning;
@@ -44,6 +47,9 @@ mod calendar_drag;
 #[cfg(test)]
 mod calendar_drag_tests;
 mod canvas;
+#[cfg(test)]
+mod canvas_tests;
+mod canvas_layout;
 mod canvas_link;
 #[cfg(test)]
 mod canvas_link_tests;
@@ -65,6 +71,7 @@ mod mockup;
 mod notch;
 pub(crate) mod notch_tray;
 pub(crate) mod notch_ask;
+mod notch_ask_chat;
 mod notch_desk;
 mod notch_style;
 
@@ -73,11 +80,15 @@ pub fn notch_prefs(s: &crate::App) -> island::Prefs {
 }
 mod notes;
 mod notes_code;
+mod notes_files;
+#[cfg(test)]
+mod notes_files_tests;
 mod notes_images;
 #[cfg(test)]
 mod notes_images_tests;
 mod notes_inline;
 mod notes_page;
+mod notes_source;
 mod notes_paste;
 mod notes_table;
 #[cfg(test)]
@@ -135,7 +146,7 @@ pub use home::home;
 pub use library::new_note;
 pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, tick_alerts, wanted_size as notch_size};
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
-pub use notes_page::{NotesView, notes, notes_actions};
+pub use notes_page::{NotesView, notes, notes_actions, paste_note};
 pub use onboarding::{due as welcome_due, onboarding};
 pub use palette::{PaletteView, open_palette, palette};
 pub use project_page::close_project;
@@ -159,4 +170,4 @@ pub use today::{Day, today};
 
 pub use island::{tick as tick_notch, tick_preview};
 pub use notes_tools::ctx_menu;
-pub use island::prefs_saved;
+pub use island::{notch_restored, prefs_saved};

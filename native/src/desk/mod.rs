@@ -12,12 +12,53 @@ mod windows;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Media {
+    pub source: String,
     pub title: String,
     pub artist: String,
     pub album: String,
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
+}
+
+impl Media {
+    fn same_track(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.title == other.title
+            && self.artist == other.artist
+            && self.album == other.album
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Cover(pub rune::Pixels, [u8; 32]);
+
+impl PartialEq for Cover {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.signature() == other.0.signature()
+    }
+}
+
+#[cfg(any(windows, test))]
+fn decode_cover(bytes: &[u8], previous: Option<[u8; 32]>) -> Option<Cover> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes).into();
+    if previous == Some(digest) {
+        return None;
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?.thumbnail(160, 160).into_rgba8();
+    Some(Cover(
+        rune::Pixels::from_rgba(image.width(), image.height(), image.into_raw()),
+        digest,
+    ))
 }
 
 /// Windows timestamps use 100 ns ticks since 1601. An unset timestamp has no age.
@@ -53,6 +94,7 @@ pub struct Hour {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Weather {
     pub city: String,
+    pub local_time: String,
     pub temperature: f64,
     pub feels_like: f64,
     pub humidity: f64,
@@ -87,6 +129,7 @@ pub enum Lyrics {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Desk {
     pub media: Option<Media>,
+    pub cover: Option<Cover>,
     /// When `media.position` was true.
     pub heard: Option<Instant>,
     pub lyrics: Lyrics,
@@ -96,6 +139,31 @@ pub struct Desk {
 }
 
 impl Desk {
+    fn set_media(&mut self, media: Option<Media>) {
+        if !self
+            .media
+            .as_ref()
+            .zip(media.as_ref())
+            .is_some_and(|(old, new)| old.same_track(new))
+        {
+            self.cover = None;
+        }
+        self.media = media;
+    }
+
+    #[cfg(any(windows, test))]
+    fn finish_cover(&mut self, track: &Media, cover: Cover) -> bool {
+        if !self
+            .media
+            .as_ref()
+            .is_some_and(|current| current.same_track(track))
+        {
+            return false;
+        }
+        self.cover = Some(cover);
+        true
+    }
+
     /// Where the song is now, counted on from the last reading.
     pub fn position(&self) -> f64 {
         let Some(media) = &self.media else {
@@ -222,13 +290,6 @@ pub fn control(action: &'static str) {
     });
 }
 
-fn now_playing() -> Option<Media> {
-    #[cfg(windows)]
-    return windows::now_playing();
-    #[cfg(not(windows))]
-    None
-}
-
 fn power() -> Power {
     #[cfg(windows)]
     return windows::power();
@@ -247,6 +308,8 @@ pub fn start(changed: impl Fn() + Send + Sync + Clone + 'static) {
 
 fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
     let mut power_read: Option<Instant> = None;
+    #[cfg(windows)]
+    let mut covers = windows::Covers::default();
     loop {
         let fresh_power = power_read
             .is_none_or(|read| read.elapsed() >= POWER_EVERY)
@@ -254,7 +317,10 @@ fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
                 power_read = Some(Instant::now());
                 power()
             });
-        let media = now_playing();
+        #[cfg(windows)]
+        let (media, properties) = windows::now_playing().unzip();
+        #[cfg(not(windows))]
+        let media: Option<Media> = None;
         let heard = media.as_ref().map(|_| Instant::now());
         let mut song_to_find = None;
         let mut city_to_ask = None;
@@ -270,7 +336,7 @@ fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
                 .as_ref()
                 .is_some_and(|sample| (sample.position - shared.desk.position()).abs() > 0.1);
             shared.desk.heard = heard;
-            shared.desk.media = media;
+            shared.desk.set_media(media);
             if let Some(power) = fresh_power {
                 shared.desk.power = power;
             }
@@ -306,6 +372,8 @@ fn watch(changed: impl Fn() + Send + Sync + Clone + 'static) {
             seek || before != after
         })
         .unwrap_or(false);
+        #[cfg(windows)]
+        covers.update(properties, changed.clone());
         if let Some(((artist, title), duration)) = song_to_find {
             let changed = changed.clone();
             std::thread::spawn(move || {
@@ -461,13 +529,18 @@ pub fn spread_plain(count: usize, duration: f64) -> Vec<f64> {
     } else {
         0.0
     };
-    (0..count).map(|index| start + index as f64 * step).collect()
+    (0..count)
+        .map(|index| start + index as f64 * step)
+        .collect()
 }
 
-/// The names to look a city up by, most exact first: Open-Meteo doesn't know "Jakarta Selatan"
-/// or "Kota Bandung", so the kind of place and then the last words are dropped.
+/// Search shorter names only as candidates. Every remaining word must match the area.
 pub fn city_names(city: &str) -> Vec<String> {
+    let city = city.replace(',', " ");
     let mut words: Vec<&str> = city.split_whitespace().collect();
+    if words.is_empty() || words.len() > 8 {
+        return vec![];
+    }
     let mut names = vec![words.join(" ")];
     let kind = words.first().map(|word| word.to_lowercase());
     if words.len() > 1
@@ -487,29 +560,123 @@ pub fn city_names(city: &str) -> Vec<String> {
     names
 }
 
-/// The place that best fits what was typed: the words dropped from the name ("Ontario" in
-/// "London Ontario") pick the region or country, otherwise the first, largest place.
-fn best_place<'a>(city: &str, searched: &str, places: &'a [Value]) -> Option<&'a Value> {
-    let searched: Vec<String> = searched.split_whitespace().map(str::to_lowercase).collect();
-    let extra: Vec<String> = city
-        .split_whitespace()
-        .map(|word| word.trim_matches(',').to_lowercase())
-        .filter(|word| !word.is_empty() && !searched.contains(word))
-        .collect();
-    places
+fn locality(name: &str) -> &str {
+    let Some((kind, rest)) = name.split_once(' ') else {
+        return name;
+    };
+    match kind.to_lowercase().as_str() {
+        "kota" | "kotamadya" | "kabupaten" | "kab." | "kab" | "kecamatan" | "kec." | "kec" => rest,
+        _ => name,
+    }
+}
+
+fn place_label(place: &Value) -> Option<String> {
+    let name = place["name"].as_str()?;
+    let region = ["admin2", "admin1", "country"]
         .iter()
-        .find(|place| {
-            ["admin1", "admin2", "country", "country_code"]
-                .iter()
-                .filter_map(|key| place.get(key).and_then(Value::as_str))
-                .any(|value| {
-                    let value = value.to_lowercase();
-                    extra
-                        .iter()
-                        .any(|word| value.split_whitespace().any(|part| part == word))
+        .filter_map(|key| place[key].as_str())
+        .map(locality)
+        .find(|region| !region.eq_ignore_ascii_case(locality(name)));
+    Some(match region {
+        Some(region) => format!("{name}, {region}"),
+        None => name.to_owned(),
+    })
+}
+
+fn same_area(place: &Value, district: &Value) -> bool {
+    if place["admin2_id"].is_null() || place["admin2_id"] != district["admin2_id"] {
+        return false;
+    }
+    let delta = |key: &str| Some(place[key].as_f64()? - district[key].as_f64()?);
+    // A nearby named district can disambiguate a neighbourhood when admin3 is absent.
+    matches!((delta("latitude"), delta("longitude")), (Some(y), Some(x)) if x.hypot(y) <= 0.05)
+}
+
+fn place_key(name: &str) -> String {
+    use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+    name.to_lowercase()
+        .nfd()
+        .filter(|&c| !is_combining_mark(c))
+        .collect()
+}
+
+fn resolve(
+    city: &str,
+    lookup: impl Fn(&str) -> Result<Vec<Value>, ()>,
+) -> Result<Option<Value>, ()> {
+    let names = city_names(city);
+    let Some(full) = names.first() else {
+        return Ok(None);
+    };
+    for name in &names {
+        let places = lookup(name)?;
+        let extra = locality(full)
+            .strip_prefix(locality(name))
+            .unwrap_or("")
+            .trim();
+        let mut matches = Vec::new();
+        let mut districts = None;
+        for place in places {
+            let Some(actual) = place["name"].as_str() else {
+                continue;
+            };
+            if place_key(locality(actual)) != place_key(locality(name)) {
+                continue;
+            }
+            let missing: Vec<_> = extra
+                .split_whitespace()
+                .filter(|word| {
+                    ![
+                        "admin1",
+                        "admin2",
+                        "admin3",
+                        "admin4",
+                        "country",
+                        "country_code",
+                    ]
+                    .iter()
+                    .filter_map(|key| place[key].as_str())
+                    .any(|area| {
+                        area.split_whitespace()
+                            .any(|part| place_key(part) == place_key(word))
+                    })
                 })
-        })
-        .or(places.first())
+                .collect();
+            if !missing.is_empty() {
+                if missing.len() != 1 || place["admin2_id"].is_null() || !place["admin3"].is_null()
+                {
+                    continue;
+                }
+                let district = missing[0];
+                if districts.is_none() {
+                    districts = Some(lookup(district)?);
+                }
+                if !districts.iter().flatten().any(|area| {
+                    area["name"]
+                        .as_str()
+                        .is_some_and(|n| place_key(n) == place_key(district))
+                        && same_area(&place, area)
+                }) {
+                    continue;
+                }
+            }
+            matches.push(place);
+        }
+        if matches.is_empty() {
+            continue;
+        }
+        // Keep well-known city searches, but require a region for names shared by small towns.
+        matches.sort_by_key(|p| std::cmp::Reverse(p["population"].as_u64().unwrap_or(0)));
+        if matches.len() > 1 {
+            let largest = matches[0]["population"].as_u64().unwrap_or(0);
+            let next = matches[1]["population"].as_u64().unwrap_or(0);
+            if largest < 100_000 || largest < next.saturating_mul(3) {
+                return Ok(None);
+            }
+        }
+        return Ok(matches.into_iter().next());
+    }
+    Ok(None)
 }
 
 pub fn weather_from(city: &str, forecast: &Value) -> Option<Weather> {
@@ -517,9 +684,24 @@ pub fn weather_from(city: &str, forecast: &Value) -> Option<Weather> {
     let number = |key: &str| current.get(key).and_then(Value::as_f64);
     let daily = |key: &str| forecast.get("daily")?.get(key)?.get(0)?.as_f64();
     let hourly = |key: &str, index: usize| forecast.get("hourly")?.get(key)?.get(index);
+    let time = current["time"].as_str()?;
+    let local = chrono::NaiveDateTime::parse_from_str(time, "%Y-%m-%dT%H:%M").ok()?;
+    let zone = match forecast["timezone"].as_str() {
+        Some("Asia/Jakarta" | "Asia/Pontianak") => "WIB",
+        Some("Asia/Makassar") => "WITA",
+        Some("Asia/Jayapura") => "WIT",
+        _ => forecast["timezone_abbreviation"].as_str().unwrap_or(""),
+    };
+    let start = forecast["hourly"]["time"].as_array().and_then(|times| {
+        times
+            .iter()
+            .position(|stamp| stamp.as_str().and_then(|s| s.get(..13)) == time.get(..13))
+    });
     // Open-Meteo's chance of rain is for the hour before its stamp, so an hour reads the next.
     let rain = |index: usize| hourly("precipitation_probability", index + 1)?.as_f64();
-    let hours = (1..=5)
+    let hours = start
+        .into_iter()
+        .flat_map(|i| i + 1..=i + 5)
         .filter_map(|index| {
             Some(Hour {
                 hour: hourly("time", index)?.as_str()?.get(11..13)?.parse().ok()?,
@@ -533,49 +715,59 @@ pub fn weather_from(city: &str, forecast: &Value) -> Option<Weather> {
     let temperature = number("temperature_2m")?;
     Some(Weather {
         city: city.to_owned(),
+        local_time: format!("{} {zone}", local.format("%H:%M"))
+            .trim_end()
+            .to_owned(),
         temperature,
-        feels_like: number("apparent_temperature").unwrap_or(temperature),
-        humidity: number("relative_humidity_2m").unwrap_or_default(),
+        feels_like: number("apparent_temperature")?,
+        humidity: number("relative_humidity_2m")?,
         code: current.get("weather_code")?.as_i64()?,
         day: current.get("is_day").and_then(Value::as_i64) != Some(0),
         high: daily("temperature_2m_max"),
         low: daily("temperature_2m_min"),
-        rain: rain(0),
+        rain: start.and_then(rain),
         hours,
     })
 }
 
-/// The weather in a city from Open-Meteo; only the city's name is sent.
+fn resolve_localized(
+    city: &str,
+    lookup: impl Fn(&str, &str) -> Result<Vec<Value>, ()>,
+) -> Result<Option<Value>, ()> {
+    for language in ["id", "en"] {
+        if let Some(place) = resolve(city, |name| lookup(name, language))? {
+            return Ok(Some(place));
+        }
+    }
+    Ok(None)
+}
+
+/// Geocode the location and request a forecast for its coordinates.
 fn weather(city: &str) -> Result<Option<Weather>, ()> {
-    for (index, name) in city_names(city).into_iter().enumerate() {
-        let places = json(&format!(
-            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language=en&format=json",
-            encode(&name)
+    let Some(place) = resolve_localized(city, |name, language| {
+        Ok(json(&format!(
+            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=50&language={language}&format=json",
+            encode(name)
         ))?
         .and_then(|found| found.get("results")?.as_array().cloned())
-        .unwrap_or_default();
-        let Some(place) = best_place(city, &name, &places) else {
-            continue;
-        };
-        let at = |key: &str| place.get(key).and_then(Value::as_f64);
-        let (Some(latitude), Some(longitude)) = (at("latitude"), at("longitude")) else {
-            return Ok(None);
-        };
-        // A place found under a shortened name keeps the name as typed.
-        let label = if index == 0 {
-            place.get("name").and_then(Value::as_str).unwrap_or(city)
-        } else {
-            city
-        };
-        let forecast = json(&format!(
-            "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}\
+        .unwrap_or_default())
+    })?
+    else {
+        return Ok(None);
+    };
+    let latitude = place["latitude"].as_f64().ok_or(())?;
+    let longitude = place["longitude"].as_f64().ok_or(())?;
+    let label = place_label(&place).ok_or(())?;
+    let forecast = json(&format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}\
              &current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m\
              &hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=7\
              &daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
-        ))?;
-        return Ok(forecast.and_then(|forecast| weather_from(label, &forecast)));
-    }
-    Ok(None)
+    ))?;
+    forecast
+        .and_then(|forecast| weather_from(&label, &forecast))
+        .map(Some)
+        .ok_or(())
 }
 
 /// What a WMO weather code is called.
