@@ -116,6 +116,34 @@ pub fn wants_current(question: &str) -> bool {
         && CURRENT_WORDS.iter().any(|current| mention(&text, current))
 }
 
+/// The search engine reads public facts better without chat filler and texting shorthand.
+pub fn query(question: &str) -> String {
+    let cleaned: Vec<String> = question
+        .split_whitespace()
+        .filter_map(|word| {
+            let word = word
+                .trim_matches(|letter: char| !letter.is_alphanumeric())
+                .to_lowercase();
+            if matches!(
+                word.as_str(),
+                "bro" | "masbro" | "dong" | "dongh" | "kok" | "kog" | "sih" | "tolong"
+            ) {
+                return None;
+            }
+            Some(if word == "brp" {
+                "berapa".to_owned()
+            } else {
+                word
+            })
+        })
+        .collect();
+    if cleaned.is_empty() {
+        question.trim().to_owned()
+    } else {
+        cleaned.join(" ")
+    }
+}
+
 fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -332,15 +360,16 @@ fn search_bing(query: &str) -> Result<Vec<Hit>, String> {
     .map(|page| parse_bing(&page))
 }
 
-pub fn search(query: &str) -> Result<Vec<Hit>, String> {
-    if let Some(hit) = direct_live_hit(query) {
+pub fn search(question: &str) -> Result<Vec<Hit>, String> {
+    let cleaned = query(question);
+    if let Some(hit) = direct_live_hit(&cleaned) {
         return Ok(vec![hit]);
     }
-    let brave = search_brave(query);
+    let brave = search_brave(&cleaned);
     if brave.as_ref().is_ok_and(|hits| !hits.is_empty()) {
         return brave;
     }
-    let bing = search_bing(query);
+    let bing = search_bing(&cleaned);
     if bing.as_ref().is_ok_and(|hits| !hits.is_empty()) {
         return bing;
     }

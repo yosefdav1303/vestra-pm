@@ -65,6 +65,7 @@ import {
   readReasoningEffort,
   safeWebText,
   wantsWebSearch,
+  webSearchQuery,
 } from "@/renderer/lib/assistant";
 import {
   type AssistantMemory,
@@ -1612,7 +1613,7 @@ export function AssistantPage() {
           ? []
           : await collectHits(subject, useWebSearch);
       const webSources = useWebSearch
-        ? (await webSearch(sentText)).slice(0, 5)
+        ? (await webSearch(webSearchQuery(sentText))).slice(0, 5)
         : [];
       const skillRequest = detected
         ? skillTask(

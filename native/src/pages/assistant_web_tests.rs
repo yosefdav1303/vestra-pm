@@ -1,5 +1,6 @@
 use super::assistant_web::{
-    Hit, cited, cited_plain, context, parse, parse_bing, quote_hit, search, wants, wants_current,
+    Hit, cited, cited_plain, context, parse, parse_bing, query, quote_hit, search, wants,
+    wants_current,
 };
 
 #[test]
@@ -11,6 +12,7 @@ fn only_an_explicit_request_searches_the_web() {
 
 #[test]
 fn public_live_market_questions_can_search_without_private_workspace_words() {
+    assert!(wants_current("bro harga saham sekarang brp"));
     assert!(wants_current("harga ihsg sekarang"));
     assert!(wants_current("berapa harga bitcoin hari ini"));
     assert!(wants_current("latest stock market news"));
@@ -19,6 +21,14 @@ fn public_live_market_questions_can_search_without_private_workspace_words() {
     assert!(!wants_current("do you know the market"));
     assert!(!wants_current("what should I do today"));
     assert!(!wants_current("what is the weather like"));
+}
+
+#[test]
+fn search_queries_drop_chat_filler_and_expand_shorthand() {
+    assert_eq!(
+        query("bro harga saham sekarang brp?"),
+        "harga saham sekarang berapa"
+    );
 }
 
 #[test]

@@ -2013,7 +2013,7 @@ pub fn notch(s: &App, k: &Kit) -> El {
         Mode::Open | Mode::Pill => {
             let gap = shell.prefs.gap();
             let (w, h) = shell.visible_size(live);
-            let round = (h / 2.0).min(23.0);
+            let round = (h / 2.0).min(34.0);
             let corners = if shell.prefs.style == Style::Bar {
                 [0.0, 0.0, round, round]
             } else {
