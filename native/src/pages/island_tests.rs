@@ -117,6 +117,29 @@ fn summoning_ask_keeps_the_panel_open_until_the_pointer_visits() {
     }
 }
 
+#[test]
+fn pinned_ask_waits_for_an_outside_click_instead_of_hover_loss() {
+    for behavior in [Behavior::Dodge, Behavior::Hide, Behavior::Always] {
+        let mut notch = shell(behavior);
+        notch.step(Event::Open, true);
+        notch.pinned = true;
+        notch.step(Event::Left, true);
+        assert_eq!(notch.mode, Mode::Open);
+        notch.step(look(false, false), true);
+        assert_eq!(notch.mode, Mode::Open);
+        notch.step(Event::OutsideClick, true);
+        assert_eq!(notch.mode, Mode::Pill);
+    }
+}
+
+#[test]
+fn the_unpinned_panel_still_closes_when_the_pointer_leaves() {
+    let mut notch = shell(Behavior::Always);
+    notch.step(Event::Open, true);
+    notch.step(Event::Left, true);
+    assert_eq!(notch.mode, Mode::Pill);
+}
+
 fn shell(behavior: Behavior) -> Shell {
     Shell {
         prefs: Prefs {

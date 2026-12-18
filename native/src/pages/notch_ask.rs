@@ -10,6 +10,7 @@ use rune::{Color, El, col, el, icon, row, text};
 use rune_kit::{Kit, TextArea, TextInput};
 
 use super::notch::{buckets, face, ink, next_task};
+use super::notch_ask_chat::{answer_lines, assistant_bubble, chat_turn, user_bubble};
 use crate::App;
 use crate::desk::Sky;
 use crate::i18n::{is_indonesian, t};
@@ -534,6 +535,14 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
         }
     };
     let prompt = ask_prompt(&s.island.ask_turns, &question);
+    // The main window owns installation progress; reread the saved pack here because the
+    // Notch is a separate App state and may have started before the download landed.
+    super::skills::load_skills(s);
+    let system = super::assistant::with_style_skills(
+        ASK_PROMPT.to_owned(),
+        &s.set.pack.skills,
+        None,
+    );
     let explicit_web = super::assistant_web::wants(&question);
     let web_query = (explicit_web || super::assistant_web::wants_current(&question))
         .then(|| question.clone());
@@ -548,7 +557,7 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
                 explicit_web,
             )?;
             prompt = super::assistant_web::context(&hits, &prompt);
-            super::ai::send(&route, ASK_PROMPT, &prompt, &[])
+            super::ai::send(&route, &system, &prompt, &[])
                 .map(|(answer, _)| super::assistant_web::cited_plain(answer, &hits))
         })();
         reply.send(result).ok();
@@ -666,18 +675,6 @@ pub fn poll(s: &mut App) -> bool {
     changed
 }
 
-fn answer_lines(content: &str, color: Color) -> Vec<El> {
-    content
-        .lines()
-        .map(|line| {
-            text(if line.is_empty() { " " } else { line })
-                .font(face(13.0, 480.0))
-                .color(color)
-                .wrap()
-        })
-        .collect()
-}
-
 fn copy_button(label: String, content: String, key: &str) -> El {
     row()
         .h(22.0)
@@ -727,19 +724,6 @@ fn new_chat_button() -> El {
             s.island.ask_pending = None;
         })
         .key("notch-ask-new")
-}
-
-fn chat_turn(question: &str, answer: &str, accent: Color) -> El {
-    let mut turn = col().w_full().gap(4.0).child(
-        text(question.to_owned())
-            .font(face(13.0, 650.0))
-            .color(accent)
-            .wrap(),
-    );
-    for line in answer_lines(answer, ink(0.9)) {
-        turn = turn.child(line);
-    }
-    turn
 }
 
 fn ask_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
@@ -809,18 +793,13 @@ fn ask_tab(s: &App, k: &Kit, accent: Color, modes: El) -> El {
             if !s.island.ask_turns.is_empty() {
                 body = body.child(el().w_full().h(1.0).fill(ink(0.07)));
             }
-            body = body.child(
-                text(question.clone())
-                    .font(face(10.0, 650.0))
-                    .color(accent)
-                    .wrap(),
-            );
+            body = body.child(user_bubble(question, accent));
         }
-        body = body.child(
+        body = body.child(assistant_bubble(vec![
             text(t("Thinking…"))
-                .font(face(11.0, 500.0))
+                .font(face(12.0, 500.0).lh(17.0))
                 .color(ink(0.55)),
-        );
+        ]));
     }
     if let Some(error) = &s.island.ask_error {
         body = body.child(

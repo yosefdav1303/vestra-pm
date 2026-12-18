@@ -270,6 +270,7 @@ fn workspace(notch: bool) -> App {
         }
         app.island.shell.prefs = pages::notch_prefs(&app);
         pages::load_ai(&mut app);
+        pages::load_skills(&mut app);
         return app;
     }
     // Canvas opens on the newest canvas, where the Assistant puts a design.
