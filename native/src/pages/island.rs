@@ -29,6 +29,7 @@ const DODGE_CHECK: Duration = Duration::from_millis(150);
 const DODGE_PAUSE: Duration = Duration::from_millis(120);
 const APPROACH_CHECK: Duration = Duration::from_millis(16);
 const OPEN_CHECK: Duration = Duration::from_millis(400);
+const PINNED_CLICK_CHECK: Duration = Duration::from_millis(120);
 /// How long a dodged pill waits when the pointer cannot be read.
 const DODGE_BLIND: Duration = Duration::from_millis(1500);
 /// Task counts stay in the pill this long, then leave it to the rest for `REST_TURN`.
@@ -250,6 +251,8 @@ pub enum Event {
     Left,
     /// The thin line was clicked.
     Handle,
+    /// The user clicked the desktop outside the pinned Ask chat.
+    OutsideClick,
     /// The pointer as read from the screen: over the pill's place, and over the open panel.
     Pointer {
         near_pill: bool,
@@ -280,6 +283,8 @@ pub struct Shell {
     size: (f32, f32),
     /// The open panel's current height. Ask grows it; other tabs use the base height.
     panel_height: f32,
+    /// The Ask chat waits for an outside click instead of following the pointer closed.
+    pinned: bool,
     /// The taller height a just-shrunk panel came from, while the pointer is still below the
     /// smaller panel because it clicked a tab in the bottom rail.
     shrunk_from: Option<f32>,
@@ -312,6 +317,7 @@ impl Default for Shell {
             checked: Instant::now(),
             size: (0.0, 0.0),
             panel_height: PANEL.1,
+            pinned: false,
             shrunk_from: None,
             shape: (0.0, 0.0),
             redraw: false,
@@ -343,6 +349,7 @@ impl Shell {
         self.since = Instant::now();
         self.size = (0.0, 0.0);
         self.panel_height = PANEL.1;
+        self.pinned = false;
         self.shrunk_from = None;
         self.shape = (0.0, 0.0);
         self.redraw = true;
@@ -477,7 +484,7 @@ impl Shell {
                 self.turn(Mode::Open);
                 self.summoned = true;
             }
-            Event::Left if self.summoned => {}
+            Event::Left if self.summoned || self.pinned => {}
             Event::Left => {
                 self.approach = None;
                 self.hovered = false;
@@ -486,7 +493,7 @@ impl Shell {
                 }
                 self.since = Instant::now();
             }
-            Event::Handle => self.turn(Mode::Pill),
+            Event::Handle | Event::OutsideClick => self.turn(Mode::Pill),
             Event::Pointer {
                 near_pill,
                 on_panel,
@@ -499,6 +506,7 @@ impl Shell {
                 }
                 (Mode::Dodged, _) if !near_pill => self.turn(Mode::Pill),
                 (Mode::Open, _) if on_panel => self.summoned = false,
+                (Mode::Open, _) if self.pinned => {}
                 (Mode::Open, _) if !self.summoned => {
                     self.hovered = false;
                     self.turn(Mode::Pill);
@@ -591,6 +599,7 @@ impl Shell {
         match self.mode {
             Mode::Pill if self.approach.is_some() => Some(APPROACH_CHECK),
             Mode::Dodged => Some(DODGE_CHECK),
+            Mode::Open if self.pinned => Some(PINNED_CLICK_CHECK),
             Mode::Open => Some(OPEN_CHECK),
             // Windows tells where the pointer is, so the pill looks for it itself.
             Mode::Pill | Mode::Tucked if cfg!(windows) => Some(DODGE_CHECK),
@@ -631,7 +640,10 @@ fn take_pointer_close() -> Option<(usize, Instant)> {
 }
 
 fn record_pointer_close(event: Event, tab: usize) {
-    if matches!(event, Event::Left | Event::Pointer { .. }) {
+    if matches!(
+        event,
+        Event::Left | Event::OutsideClick | Event::Pointer { .. }
+    ) {
         remember_pointer_close(tab);
     } else {
         forget_pointer_close();
@@ -660,6 +672,20 @@ fn screen_pointer() -> Option<(i32, i32)> {
 #[cfg(not(windows))]
 fn screen_pointer() -> Option<(i32, i32)> {
     None
+}
+
+#[cfg(windows)]
+fn primary_click() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    // The low bit reports a press since this process last asked. Reading it every
+    // open-panel poll also consumes clicks inside the Notch, so a later move outside
+    // cannot mistake an old inside click for the close request.
+    unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) & 1 != 0 }
+}
+
+#[cfg(not(windows))]
+fn primary_click() -> bool {
+    false
 }
 
 /// The pointer in this monitor's points, from this Notch window's top centre.
@@ -737,10 +763,19 @@ fn trace(s: &App, what: &str) {
     }
 }
 
+/// True only for the Ask chat itself: Translate keeps the ordinary hover-close behavior.
+fn ask_chat_open(s: &App) -> bool {
+    s.island.shell.open()
+        && s.island.detail.is_none()
+        && s.island.tab == super::notch::TABS.len() - 1
+        && !s.island.ask_translate
+}
+
 fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     let pill = pill_of(s);
     let before = s.island.shell.mode;
     let from = s.island.shell.expansion();
+    s.island.shell.pinned = ask_chat_open(s);
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         let shell = &mut s.island.shell;
@@ -845,6 +880,7 @@ fn next_panel_height(open: bool, ask: bool) -> f32 {
 /// Follows the active tab's height. A shrink remembers the taller height as a hover boundary,
 /// because the pointer that clicked the bottom rail is suddenly below the smaller panel.
 pub fn sync_panel_height(s: &mut App) -> bool {
+    s.island.shell.pinned = ask_chat_open(s);
     let shell = &mut s.island.shell;
     let ask = shell.open() && s.island.detail.is_none() && s.island.tab == super::notch::TABS.len() - 1;
     let next = next_panel_height(shell.open(), ask);
@@ -1056,10 +1092,13 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     let shell = s.island.shell;
     let due = match shell.mode {
         Mode::Dodged => shell.checked.elapsed() >= DODGE_CHECK,
+        Mode::Open if shell.pinned => shell.checked.elapsed() >= PINNED_CLICK_CHECK,
         Mode::Open => shell.checked.elapsed() >= OPEN_CHECK,
         Mode::Pill if shell.approach.is_some() => cfg!(windows),
         Mode::Pill | Mode::Tucked => cfg!(windows) && shell.checked.elapsed() >= DODGE_CHECK,
     };
+    let clicked = due && shell.mode == Mode::Open && primary_click();
+    let mut outside_panel = false;
     let event = if !due || s.island.tray.hovering {
         Event::Tick
     } else {
@@ -1072,6 +1111,11 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
                 let open_bottom = shell.open_bottom(panel.1);
                 // A pointer above the top edge is on a display stacked over this one.
                 let below = y >= 0.0;
+                let panel_top = shell.prefs.gap() * zoom;
+                outside_panel = !(below
+                    && x.abs() <= panel.0 / 2.0
+                    && y >= panel_top
+                    && y <= panel.1);
                 Event::Pointer {
                     near_pill: below
                         && x.abs() <= pill
@@ -1086,6 +1130,11 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
             }
             None => Event::Blind,
         }
+    };
+    let event = if clicked && ask_chat_open(s) && outside_panel {
+        Event::OutsideClick
+    } else {
+        event
     };
     if s.island.reduced_motion.get() || s.island.shell.minimized {
         changed |= s.island.shell.transition.take().is_some();

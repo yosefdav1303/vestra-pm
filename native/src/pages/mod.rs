@@ -71,6 +71,7 @@ mod mockup;
 mod notch;
 pub(crate) mod notch_tray;
 pub(crate) mod notch_ask;
+mod notch_ask_chat;
 mod notch_desk;
 mod notch_style;
 
