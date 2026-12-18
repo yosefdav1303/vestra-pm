@@ -29,6 +29,7 @@ fn search_queries_drop_chat_filler_and_expand_shorthand() {
         query("bro harga saham sekarang brp?"),
         "harga saham sekarang berapa"
     );
+    assert_eq!(query("arti kata bro"), "arti kata bro");
 }
 
 #[test]

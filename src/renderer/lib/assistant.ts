@@ -361,12 +361,21 @@ export function wantsWebSearch(question: string): boolean {
 
 /** Query publik dibaca mesin pencari lebih baik tanpa filler chat dan shorthand. */
 export function webSearchQuery(question: string): string {
-  const cleaned = question
-    .split(/\s+/)
+  const parts = question.split(/\s+/).filter(Boolean);
+  const cleaned = parts
     .map((part) =>
       part.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase(),
     )
-    .filter((part) => part.length > 0 && !CHAT_FILLER.has(part))
+    .filter((part, index) => {
+      if (part.length === 0) return false;
+      const vocative = (part === "bro" || part === "masbro") && index === 0;
+      const particle =
+        CHAT_FILLER.has(part) &&
+        part !== "bro" &&
+        part !== "masbro" &&
+        part !== "tolong";
+      return !vocative && !particle && !(part === "tolong" && index === 0);
+    })
     .map((part) => (part === "brp" ? "berapa" : part));
   return cleaned.length > 0 ? cleaned.join(" ") : question.trim();
 }

@@ -118,16 +118,18 @@ pub fn wants_current(question: &str) -> bool {
 
 /// The search engine reads public facts better without chat filler and texting shorthand.
 pub fn query(question: &str) -> String {
-    let cleaned: Vec<String> = question
-        .split_whitespace()
-        .filter_map(|word| {
-            let word = word
+    let parts: Vec<&str> = question.split_whitespace().collect();
+    let cleaned: Vec<String> = parts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, part)| {
+            let word = part
                 .trim_matches(|letter: char| !letter.is_alphanumeric())
                 .to_lowercase();
-            if matches!(
-                word.as_str(),
-                "bro" | "masbro" | "dong" | "dongh" | "kok" | "kog" | "sih" | "tolong"
-            ) {
+            let vocative = matches!(word.as_str(), "bro" | "masbro") && index == 0;
+            let particle = matches!(word.as_str(), "dong" | "dongh" | "kok" | "kog" | "sih")
+                || (word == "tolong" && index == 0);
+            if vocative || particle {
                 return None;
             }
             Some(if word == "brp" {
