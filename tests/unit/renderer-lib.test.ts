@@ -153,6 +153,7 @@ describe("assistant grounding", () => {
     expect(webSearchQuery("bro harga saham sekarang brp?")).toBe(
       "harga saham sekarang berapa",
     );
+    expect(webSearchQuery("arti kata bro")).toBe("arti kata bro");
   });
 
   it("menyusun dan menjawab hasil web tanpa mengarang", () => {
