@@ -974,6 +974,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                         .child(dot(match task.status.as_str() {
                             "done" => ui::rgb(OK),
                             "in_progress" => ui::rgb(AMBER),
+                            "review" => ui::rgb("#a78bfa"),
                             "blocked" => ui::rgb("#f2716b"),
                             _ => ui::rgb(BLUE),
                         })),

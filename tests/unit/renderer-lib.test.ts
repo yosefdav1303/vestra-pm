@@ -27,7 +27,7 @@ import {
   webResultSchema,
 } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
-import { ALLOWED_STATUS } from "@/renderer/lib/task-utils";
+import { ALLOWED_STATUS, statusPath } from "@/renderer/lib/task-utils";
 
 const hit = (overrides: Partial<SearchHit> = {}): SearchHit => ({
   entityType: "note",
@@ -75,6 +75,18 @@ describe("format", () => {
 describe("task status flow", () => {
   it("mengizinkan task blocked diselesaikan langsung", () => {
     expect(ALLOWED_STATUS.blocked).toContain("done");
+  });
+
+  it("menjangkau review lewat in progress untuk task baru", () => {
+    expect(statusPath("todo", "review")).toEqual([
+      "todo",
+      "in_progress",
+      "review",
+    ]);
+    expect(statusPath("in_progress", "review")).toEqual([
+      "in_progress",
+      "review",
+    ]);
   });
 });
 

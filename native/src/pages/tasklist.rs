@@ -125,6 +125,7 @@ fn status_ink(status: &str, k: &Kit) -> Color {
     match status {
         "todo" => ui::rgb(BLUE),
         "in_progress" => ui::rgb(AMBER),
+        "review" => ui::rgb("#a78bfa"),
         "blocked" => ui::rgb(RED),
         "done" => ui::rgb(OK),
         _ => k.c.text_muted,
@@ -135,6 +136,7 @@ fn status_name(status: &str) -> &'static str {
     match status {
         "todo" => "Todo",
         "in_progress" => "In progress",
+        "review" => "Review",
         "blocked" => "Blocked",
         "done" => "Done",
         _ => t("Archived"),

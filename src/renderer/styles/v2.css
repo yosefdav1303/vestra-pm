@@ -27,6 +27,8 @@
   --amber-bg: oklch(0.79 0.16 84 / 15%);
   --blue: oklch(0.76 0.12 230);
   --blue-bg: oklch(0.7 0.14 230 / 15%);
+  --violet: oklch(0.78 0.13 290);
+  --violet-bg: oklch(0.7 0.15 290 / 15%);
   --ok: oklch(0.75 0.16 155);
   --ok-bg: oklch(0.75 0.16 155 / 14%);
   --notch-panel: #0a0a0c;
@@ -69,6 +71,8 @@ html[data-theme="light"] {
   --amber-bg: oklch(0.75 0.15 80 / 20%);
   --blue: oklch(0.5 0.14 245);
   --blue-bg: oklch(0.6 0.14 245 / 12%);
+  --violet: oklch(0.48 0.16 290);
+  --violet-bg: oklch(0.58 0.16 290 / 13%);
   --ok: oklch(0.5 0.14 155);
   --ok-bg: oklch(0.6 0.15 155 / 14%);
   --tint: 0 0 0;
@@ -536,6 +540,10 @@ html .stage {
     background: var(--blue-bg);
     color: var(--blue);
   }
+  .chip.v {
+    background: var(--violet-bg);
+    color: var(--violet);
+  }
   .chip.g {
     background: var(--ok-bg);
     color: var(--ok);
@@ -559,6 +567,9 @@ html .stage {
   }
   .dot.b {
     background: var(--blue);
+  }
+  .dot.v {
+    background: var(--violet);
   }
   .dot.g {
     background: var(--ok);
@@ -1617,7 +1628,7 @@ html .stage {
   }
   .board {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 12px;
     flex: 1;
     min-height: 0;

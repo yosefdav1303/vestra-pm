@@ -23,11 +23,11 @@ pub enum Carry {
 #[derive(Default)]
 pub struct Lanes {
     pub board: [f32; 4],
-    pub columns: [[f32; 4]; 4],
+    pub columns: [[f32; 4]; 5],
 }
 
 /// The column whose horizontal span holds the pointer.
-pub fn over(columns: &[[f32; 4]; 4], at: [f32; 2]) -> Option<usize> {
+pub fn over(columns: &[[f32; 4]; 5], at: [f32; 2]) -> Option<usize> {
     columns
         .iter()
         .position(|lane| lane[2] > 0.0 && at[0] >= lane[0] && at[0] < lane[0] + lane[2])

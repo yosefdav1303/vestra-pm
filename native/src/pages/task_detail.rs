@@ -11,7 +11,7 @@ use crate::i18n::t;
 use crate::ui;
 use crate::{App, select};
 
-const STATUSES: [&str; 4] = ["todo", "in_progress", "blocked", "done"];
+const STATUSES: [&str; 5] = ["todo", "in_progress", "blocked", "review", "done"];
 const REPEATS: [(&str, &str); 5] = [
     ("", "Does not repeat"),
     ("daily", "Daily"),

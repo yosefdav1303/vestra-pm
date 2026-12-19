@@ -124,7 +124,7 @@ flowchart LR
     end
 
     subgraph EXEC["Eksekusi"]
-        SB["Scrum board<br/>todo → in_progress → done"]
+        SB["Scrum board<br/>todo → in_progress → review → done"]
     end
 
     QN --> N
@@ -159,10 +159,16 @@ stateDiagram-v2
     [*] --> todo: create_task / convert_note_to_task
     todo --> in_progress
     todo --> done
+    in_progress --> review
     in_progress --> done
     in_progress --> blocked
     in_progress --> cancelled
+    review --> done
+    review --> in_progress
+    review --> blocked
+    review --> cancelled
     blocked --> in_progress
+    blocked --> review
     blocked --> todo
     blocked --> cancelled
     done --> todo: reopen eksplisit
@@ -172,7 +178,7 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Catatan: `todo → blocked` **tidak** diizinkan; harus lewat `in_progress`. `done` hanya bisa dibuka kembali ke `todo`, tidak langsung ke `in_progress`.
+Catatan: `todo → blocked` dan `todo → review` **tidak** diizinkan; harus lewat `in_progress`. `done` hanya bisa dibuka kembali ke `todo`, tidak langsung ke `in_progress`.
 
 Dua jalur pembuangan di Inbox berperilaku beda:
 

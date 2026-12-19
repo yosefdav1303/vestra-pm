@@ -5,8 +5,9 @@ import type { UpdateTaskInput } from "@/renderer/lib/ipc/tasks";
 /** Transisi status yang diizinkan backend (lihat `set_task_status`). */
 export const ALLOWED_STATUS: Record<TaskStatus, TaskStatus[]> = {
   todo: ["in_progress", "done", "cancelled"],
-  in_progress: ["done", "blocked", "cancelled"],
-  blocked: ["in_progress", "todo", "done", "cancelled"],
+  in_progress: ["review", "blocked", "done", "cancelled"],
+  review: ["in_progress", "blocked", "done", "cancelled"],
+  blocked: ["in_progress", "review", "todo", "done", "cancelled"],
   done: ["todo"],
   cancelled: ["todo"],
 };
@@ -14,6 +15,7 @@ export const ALLOWED_STATUS: Record<TaskStatus, TaskStatus[]> = {
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   todo: "Todo",
   in_progress: "In progress",
+  review: "Review",
   blocked: "Blocked",
   done: "Done",
   cancelled: t("Archived"),
@@ -22,10 +24,29 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
 export const STATUS_DOT: Record<TaskStatus, string> = {
   todo: "bg-sky-400",
   in_progress: "bg-amber-400",
+  review: "bg-violet-400",
   blocked: "bg-red-400",
   done: "bg-emerald-400",
   cancelled: "bg-zinc-500",
 };
+
+/** Jalur transisi terpendek; dipakai saat task baru dibuat langsung dari kolom board. */
+export function statusPath(from: TaskStatus, target: TaskStatus): TaskStatus[] {
+  if (from === target) return [from];
+  const queue: TaskStatus[][] = [[from]];
+  const seen = new Set<TaskStatus>([from]);
+  for (const path of queue) {
+    const current = path[path.length - 1];
+    for (const next of ALLOWED_STATUS[current]) {
+      if (seen.has(next)) continue;
+      const candidate = [...path, next];
+      if (next === target) return candidate;
+      seen.add(next);
+      queue.push(candidate);
+    }
+  }
+  return [from, target];
+}
 
 export const PRIORITY_RANK: Record<string, number> = {
   urgent: 0,

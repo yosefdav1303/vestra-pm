@@ -230,6 +230,7 @@ fn status_tone(status: &str) -> &'static str {
     match status {
         "todo" => BLUE,
         "in_progress" => AMBER,
+        "review" => "#a78bfa",
         "blocked" => RED,
         "done" => OK,
         _ => "",

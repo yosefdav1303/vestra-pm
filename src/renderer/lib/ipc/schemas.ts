@@ -12,6 +12,7 @@ const int = z.number().int();
 export const taskStatusSchema = z.enum([
   "todo",
   "in_progress",
+  "review",
   "blocked",
   "done",
   "cancelled",

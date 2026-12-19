@@ -252,6 +252,12 @@ fn transisi_status_mengikuti_aturan_backend() {
     );
     assert_eq!(in_progress["status"], "in_progress");
 
+    let review = harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "review" }),
+    );
+    assert_eq!(review["status"], "review");
+
     let done = harness.ok(
         "set_task_status",
         json!({ "taskId": id, "nextStatus": "done" }),

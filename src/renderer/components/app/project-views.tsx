@@ -3,6 +3,7 @@ import { useCreateTask, useSetTaskStatus } from "@/renderer/hooks/use-tasks";
 import { t } from "@/renderer/lib/i18n";
 import type { Task } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
+import { statusPath } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 
 type Props = { items: Task[]; onOpen: (id: number) => void };
@@ -32,9 +33,13 @@ export function ProjectBoard({
             },
             {
               onSuccess: (task) => {
-                if (status !== "todo") {
-                  setStatus.mutate({ id: task.id, nextStatus: status });
-                }
+                void (async () => {
+                  for (const nextStatus of statusPath("todo", status).slice(
+                    1,
+                  )) {
+                    await setStatus.mutateAsync({ id: task.id, nextStatus });
+                  }
+                })().catch(() => undefined);
               },
             },
           );

@@ -113,7 +113,10 @@ describe("taskSchema", () => {
   });
 
   it("menolak status yang tidak dikenal backend", () => {
-    expect(() => taskSchema.parse({ ...wireTask, status: "review" })).toThrow();
+    expect(taskSchema.parse({ ...wireTask, status: "review" }).status).toBe(
+      "review",
+    );
+    expect(() => taskSchema.parse({ ...wireTask, status: "paused" })).toThrow();
   });
 
   it("membiarkan priority bebas karena backend tidak memvalidasinya", () => {
