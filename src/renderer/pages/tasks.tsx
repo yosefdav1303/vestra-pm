@@ -132,7 +132,13 @@ const COLUMNS: Array<[Column, string]> = [
   ["estimate", t("Estimate")],
   ["sprint", "Sprint"],
 ];
-const STATUS_ORDER: TaskStatus[] = ["in_progress", "todo", "blocked", "done"];
+const STATUS_ORDER: TaskStatus[] = [
+  "in_progress",
+  "todo",
+  "blocked",
+  "review",
+  "done",
+];
 
 function next<T>(list: Array<[T, string]>, value: T): T {
   const index = list.findIndex(([key]) => key === value);

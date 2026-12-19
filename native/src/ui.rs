@@ -52,6 +52,7 @@ pub fn light_of(value: &str) -> &str {
         "#6bbfe8" => "#1f66b3",
         "#f2716b" => "#c8312f",
         "#edbe5a" => "#99660f",
+        "#a78bfa" => "#6d28d9",
         "#4fcf8c" | "#4ade80" => "#0f7a43",
         other => other,
     }
@@ -68,7 +69,7 @@ pub fn active_ink(k: &Kit) -> Color {
     if theme().pink { k.c.bg_contrast } else { k.c.text_base }
 }
 
-pub const STATUSES: [&str; 4] = ["todo", "in_progress", "blocked", "done"];
+pub const STATUSES: [&str; 5] = ["todo", "in_progress", "blocked", "review", "done"];
 pub const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
 
 pub fn is_open(task: &Task) -> bool {
@@ -78,6 +79,7 @@ pub fn is_open(task: &Task) -> bool {
 pub fn status_label(status: &str) -> &'static str {
     match status {
         "in_progress" => t("In progress"),
+        "review" => t("Review"),
         "blocked" => t("Blocked"),
         "done" => t("Done"),
         "cancelled" => t("Archived"),

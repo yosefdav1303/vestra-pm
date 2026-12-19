@@ -12,6 +12,7 @@ export const BOARD_COLUMNS: TaskStatus[] = [
   "todo",
   "in_progress",
   "blocked",
+  "review",
   "done",
 ];
 
@@ -211,7 +212,7 @@ function ColumnInput({
   );
 }
 
-/** Board empat kolom dengan input tetap di tiap kolom dan drag-and-drop. */
+/** Board lima kolom dengan input tetap di tiap kolom dan drag-and-drop. */
 export function TaskBoard({
   items,
   onOpen,

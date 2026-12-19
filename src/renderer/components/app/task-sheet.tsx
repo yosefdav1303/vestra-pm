@@ -57,6 +57,7 @@ const STATUS_OPTIONS: Array<{ value: TaskStatus; label: string }> = [
   { value: "todo", label: "Todo" },
   { value: "in_progress", label: "In progress" },
   { value: "blocked", label: "Blocked" },
+  { value: "review", label: "Review" },
   { value: "done", label: "Done" },
 ];
 

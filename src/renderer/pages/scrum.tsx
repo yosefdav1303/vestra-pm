@@ -29,7 +29,7 @@ import {
 import { plural, t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
 import { DAY_SECS, dayStart, formatDay } from "@/renderer/lib/planning";
-import { PRIORITY_RANK } from "@/renderer/lib/task-utils";
+import { PRIORITY_RANK, statusPath } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 import { taskCode } from "./tasks";
 
@@ -143,9 +143,11 @@ export function ScrumPage() {
       },
       {
         onSuccess: (task) => {
-          if (status !== "todo") {
-            setStatus.mutate({ id: task.id, nextStatus: status });
-          }
+          void (async () => {
+            for (const nextStatus of statusPath("todo", status).slice(1)) {
+              await setStatus.mutateAsync({ id: task.id, nextStatus });
+            }
+          })().catch(() => undefined);
         },
       },
     );

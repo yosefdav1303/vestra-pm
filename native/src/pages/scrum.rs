@@ -11,6 +11,7 @@ use crate::ui::{self, day_of};
 pub(crate) const BLUE: &str = "#6bbfe8";
 const AMBER: &str = "#edbe5a";
 const RED: &str = "#f2716b";
+const REVIEW: &str = "#a78bfa";
 pub(crate) const OK: &str = "#4fcf8c";
 
 #[derive(Default)]
@@ -26,7 +27,7 @@ pub struct ScrumView {
     pub name: rune::TextEdit,
     pub goal: rune::TextEdit,
     /// One "Add a task" line per column.
-    pub adds: [rune::TextEdit; 4],
+    pub adds: [rune::TextEdit; 5],
     pub carry: super::scrum_drag::Carry,
     pub lanes: super::scrum_drag::Lanes,
 }
@@ -39,6 +40,7 @@ fn ink_of(status: &str) -> Color {
     ui::rgb(match status {
         "todo" => BLUE,
         "in_progress" => AMBER,
+        "review" => REVIEW,
         "blocked" => RED,
         _ => OK,
     })
@@ -48,6 +50,7 @@ fn name_of(status: &str) -> &'static str {
     match status {
         "todo" => "Todo",
         "in_progress" => "In progress",
+        "review" => "Review",
         "blocked" => "Blocked",
         _ => "Done",
     }
@@ -56,7 +59,8 @@ fn name_of(status: &str) -> &'static str {
 fn next_status(status: &str) -> &'static str {
     match status {
         "todo" | "blocked" => "in_progress",
-        "in_progress" => "done",
+        "in_progress" => "review",
+        "review" => "done",
         _ => "todo",
     }
 }
@@ -256,8 +260,8 @@ fn add_to(s: &mut App, index: usize) {
         if status == "todo" {
             return Ok(task);
         }
-        // A new task starts in Todo; Done is reached through In progress.
-        if status == "done" {
+        // A new task starts in Todo; Review and Done are reached through In progress.
+        if matches!(status, "review" | "done") {
             vestra_core::set_task_status(connection, task.id, "in_progress".into())?;
         }
         vestra_core::set_task_status(connection, task.id, status.into())
@@ -307,7 +311,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
     let mut body = col()
         .key(format!("column-{status}"))
         .grow(1.0)
-        .min_w(if status == "blocked" { 114.0 } else { 244.0 })
+        .min_w(if status == "blocked" { 104.0 } else { 180.0 })
         .h_full()
         .px(10.0)
         .py(10.0)
@@ -395,7 +399,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
     )
 }
 
-/// The four status columns, with the card being dragged drawn on top.
+/// The five status columns, with the card being dragged drawn on top.
 pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
     let mut board = row()
         .w_full()

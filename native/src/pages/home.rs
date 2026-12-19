@@ -644,6 +644,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 ("Todo", count("todo"), "#60a5fa"),
                 ("In progress", count("in_progress"), "#fbbf24"),
                 ("Blocked", count("blocked"), "#f87171"),
+                ("Review", count("review"), "#a78bfa"),
                 ("Done", done, "#4ade80"),
             ]
             .iter()

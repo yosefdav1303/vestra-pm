@@ -398,9 +398,9 @@ Setiap use case wajib menghasilkan perubahan state yang terlihat. Tombol tidak b
 
 InboxItem: captured → triaged → converted → archived, atau dismissed.
 
-Task.status: todo, in_progress, blocked, done, cancelled. Inbox adalah view needs_triage=true; backlog adalah view task tanpa sprint_id; archived_at adalah flag terpisah. Bukan rantai status wajib.
+Task.status: todo, in_progress, review, blocked, done, cancelled. Inbox adalah view needs_triage=true; backlog adalah view task tanpa sprint_id; archived_at adalah flag terpisah. Bukan rantai status wajib.
 
-Transisi: todo → in_progress atau done; in_progress → blocked atau done; blocked → in_progress atau todo; done → todo melalui Reopen. Task aktif dapat cancelled; cancelled → todo melalui Restore. Blocked wajib memiliki alasan. Reopen menghapus completed_at aktif tetapi mempertahankan riwayat completion. Archive tidak mengubah status atau menghapus sumber.
+Transisi: todo → in_progress atau done; in_progress → review, blocked, atau done; review → in_progress, blocked, atau done; blocked → in_progress, review, atau todo; done → todo melalui Reopen. Task aktif dapat cancelled; cancelled → todo melalui Restore. Blocked wajib memiliki alasan. Reopen menghapus completed_at aktif tetapi mempertahankan riwayat completion. Archive tidak mengubah status atau menghapus sumber.
 
 FileAsset: discovered → available setelah copy atau link sukses. preview_status (ready/unsupported/failed), index_status (queued/indexing/indexed/stale/failed/unsupported), dan availability (available/missing/trashed) terpisah. File boleh dibuka sebelum indexing selesai. Index gagal tidak berarti file hilang.
 

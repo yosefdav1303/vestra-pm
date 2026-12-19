@@ -1024,6 +1024,7 @@ pub fn t(source: &str) -> &str {
         "Due today" => "Jatuh tempo hari ini",
         "In progress" => "Sedang dikerjakan",
         "To do" => "Belum dikerjakan",
+        "Review" => "Dalam review",
         "Blocked" => "Terhambat",
         "Done" => "Selesai",
         "Nothing due today" => "Tidak ada yang jatuh tempo hari ini",

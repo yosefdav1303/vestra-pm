@@ -503,6 +503,10 @@ export function OverviewPage() {
                         Blocked {count("blocked")}
                       </span>
                       <span className="row">
+                        <i className="dot v" />
+                        Review {count("review")}
+                      </span>
+                      <span className="row">
                         <i className="dot g" />
                         Done {sprintDone}
                       </span>

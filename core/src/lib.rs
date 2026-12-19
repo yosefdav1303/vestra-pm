@@ -618,8 +618,18 @@ pub fn immediate_write<T>(
 pub fn transition_allowed(current: &str, next: &str) -> bool {
     match current {
         "todo" => matches!(next, "in_progress" | "done" | "cancelled"),
-        "in_progress" => matches!(next, "blocked" | "done" | "cancelled"),
-        "blocked" => matches!(next, "in_progress" | "todo" | "done" | "cancelled"),
+        "in_progress" => matches!(
+            next,
+            "review" | "blocked" | "done" | "cancelled"
+        ),
+        "review" => matches!(
+            next,
+            "in_progress" | "blocked" | "done" | "cancelled"
+        ),
+        "blocked" => matches!(
+            next,
+            "in_progress" | "review" | "todo" | "done" | "cancelled"
+        ),
         "done" => next == "todo",
         "cancelled" => next == "todo",
         _ => false,
@@ -1348,7 +1358,7 @@ pub fn restore_task_state(
 ) -> Result<Task, String> {
     if !matches!(
         status.as_str(),
-        "todo" | "in_progress" | "blocked" | "done" | "cancelled"
+        "todo" | "in_progress" | "review" | "blocked" | "done" | "cancelled"
     ) {
         return Err("Unsupported task status".to_string());
     }
@@ -1416,7 +1426,7 @@ pub fn set_status_in(
     }
     if !matches!(
         next_status.as_str(),
-        "todo" | "in_progress" | "blocked" | "done" | "cancelled"
+        "todo" | "in_progress" | "review" | "blocked" | "done" | "cancelled"
     ) {
         return Err("Unsupported task status".to_string());
     }

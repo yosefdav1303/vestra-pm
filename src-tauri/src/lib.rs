@@ -3503,8 +3503,12 @@ mod tests {
     #[test]
     fn task_transitions_keep_done_reopen_explicit() {
         assert!(transition_allowed("todo", "in_progress"));
+        assert!(transition_allowed("in_progress", "review"));
+        assert!(transition_allowed("review", "done"));
+        assert!(transition_allowed("blocked", "review"));
         assert!(transition_allowed("done", "todo"));
         assert!(!transition_allowed("todo", "blocked"));
+        assert!(!transition_allowed("todo", "review"));
     }
 
     #[test]

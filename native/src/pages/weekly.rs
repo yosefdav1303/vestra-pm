@@ -251,6 +251,7 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
         ("todo", "#6bbfe8"),
         ("in_progress", "#edbe5a"),
         ("blocked", "#f2716b"),
+        ("review", "#a78bfa"),
         ("done", "#4fcf8c"),
     ] {
         let count = sum
