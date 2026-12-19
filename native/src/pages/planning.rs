@@ -45,7 +45,7 @@ pub(super) fn insert_task(
 ) -> Result<i64, String> {
     tx.execute(
         "INSERT INTO tasks(title,status,priority,project_id,due_date,needs_triage,created_at,updated_at)
-         VALUES(?1,'todo','medium',?2,?3,0,?4,?4)",
+         VALUES(?1,'backlog','medium',?2,?3,0,?4,?4)",
         rusqlite::params![title, project, due, Local::now().timestamp()],
     ).map_err(|e| e.to_string())?;
     let id = tx.last_insert_rowid();

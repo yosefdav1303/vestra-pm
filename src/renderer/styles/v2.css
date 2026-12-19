@@ -2204,6 +2204,23 @@ html .stage {
     white-space: nowrap;
     overflow: hidden;
   }
+  .tl-days {
+    display: grid;
+  }
+  .tl-days > div {
+    padding: 11px 0 0;
+    border-right: 1px solid oklch(var(--tint) / 5%);
+    color: var(--mut);
+    font-size: 10px;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .tl-days > div.week {
+    border-right-color: var(--bd);
+    color: var(--fg);
+    font-weight: 700;
+  }
   .tl-lines {
     position: absolute;
     inset: 34px 0 0 0;
@@ -2211,7 +2228,10 @@ html .stage {
     pointer-events: none;
   }
   .tl-lines > div {
-    border-right: 1px solid oklch(var(--tint) / 11%);
+    border-right: 1px solid oklch(var(--tint) / 4%);
+  }
+  .tl-lines > div.week {
+    border-right-color: oklch(var(--tint) / 11%);
   }
   .tl-add {
     gap: 8px;
@@ -2290,11 +2310,71 @@ html .stage {
     position: absolute;
     border-radius: 6px;
     overflow: hidden;
+    color: var(--fg);
+    font-family: inherit;
     font-size: 11px;
     font-weight: 650;
+    text-align: left;
     display: flex;
     align-items: center;
     padding: 0 8px;
+  }
+  .tl-bar.task {
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+  .tl-bar.task:hover {
+    filter: brightness(1.08);
+  }
+  .tl-bar.task:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 1px;
+  }
+  .tl-bar.drag {
+    cursor: grabbing;
+    opacity: 0.78;
+  }
+  .tl-bar-title {
+    position: relative;
+    z-index: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tl-resize {
+    position: absolute;
+    z-index: 2;
+    width: 8px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: ew-resize;
+    touch-action: none;
+  }
+  .tl-resize:hover,
+  .tl-resize:focus-visible {
+    background: oklch(var(--tint) / 8%);
+  }
+  .tl-resize:focus-visible {
+    outline: 1px solid var(--blue);
+    outline-offset: -1px;
+  }
+  .tl-resize::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    border-radius: 2px;
+    background: oklch(var(--tint) / 42%);
+  }
+  .tl-resize.s::after {
+    left: 3px;
+  }
+  .tl-resize.e::after {
+    right: 3px;
   }
   .tl-bar i {
     position: absolute;
