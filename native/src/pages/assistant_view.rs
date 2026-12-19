@@ -12,7 +12,7 @@ use crate::{App, Page, select, ui};
 
 const PROMPTS: [&str; 4] = [
     "What was the last architecture decision?",
-    "Which tasks are still blocked?",
+    "Which tasks are in review?",
     "Summarize the latest research note",
     "Which files relate to this sprint?",
 ];

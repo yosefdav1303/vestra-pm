@@ -303,10 +303,10 @@ pub(super) fn agenda<'a>(draft: &Draft, tasks: &'a [Task]) -> Vec<&'a Task> {
             task.project_id == draft.project
                 && !matches!(task.status.as_str(), "done" | "cancelled")
                 && (draft.linked.binary_search(&task.id).is_ok()
-                    || (draft.project.is_some() && task.status == "blocked"))
+                    || (draft.project.is_some() && task.status == "review"))
         })
         .collect();
-    items.sort_by_key(|task| (task.status != "blocked", task.id));
+    items.sort_by_key(|task| (task.status != "review", task.id));
     items
 }
 
@@ -517,8 +517,8 @@ mod tests {
         );
         let review = draft(&db, &note, Mode::Review).unwrap();
         apply(&mut db, &review).unwrap();
-        let blocked = add_task(&mut db, "DRC", note.project_id);
-        db.execute("UPDATE tasks SET status='blocked' WHERE id=?1", [blocked])
+        let review = add_task(&mut db, "DRC", note.project_id);
+        db.execute("UPDATE tasks SET status='review' WHERE id=?1", [review])
             .unwrap();
         add_task(&mut db, "Unrelated", None);
         let tasks = list_tasks(&db).unwrap();

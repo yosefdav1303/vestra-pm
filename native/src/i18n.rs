@@ -871,7 +871,7 @@ pub fn t(source: &str) -> &str {
         "The title can stay empty. Ctrl+Enter saves and opens the note in the editor." => {
             "Judul boleh kosong. Ctrl+Enter menyimpan dan membuka note di editor."
         }
-        "New tasks show up in Tasks as Todo." => "Task baru muncul di Tasks sebagai Todo.",
+        "New tasks start in Backlog." => "Task baru mulai di Backlog.",
         "Parsed" => "Terparse",
         "Saved to" => "Tersimpan di",
         "Understand the request and recent chat" => "Memahami permintaan dan chat terakhir",
@@ -1166,7 +1166,7 @@ pub fn t(source: &str) -> &str {
         "Remind me… (add 14:30 for a time)" => "Ingatkan saya… (tambah 14:30 untuk jam)",
         "Reminder" => "Pengingat",
         "Reset" => "Reset",
-        "Saved as a Todo task in Tasks." => "Disimpan sebagai task Todo di Tasks.",
+        "Saved as a Backlog task in Tasks." => "Disimpan sebagai task Backlog di Tasks.",
         "Saved as a page in Notes." => "Disimpan sebagai halaman di Notes.",
         "Search workspace…" => "Cari workspace…",
         "Shown in the Reminders tab of this notch." => "Tampil di tab Reminders notch ini.",

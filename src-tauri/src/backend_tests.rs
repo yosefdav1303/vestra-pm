@@ -226,7 +226,7 @@ fn note_yang_dikonversi_menjadi_task_masuk_antrean_triage() {
 
     let task = harness.ok("convert_note_to_task", json!({ "noteId": id }));
     assert_eq!(task["title"], "Tindak lanjut");
-    assert_eq!(task["status"], "todo");
+    assert_eq!(task["status"], "backlog");
     assert_eq!(task["needs_triage"], true);
 }
 
@@ -239,11 +239,17 @@ fn transisi_status_mengikuti_aturan_backend() {
         json!({ "title": "Kerjakan laporan", "description": "", "priority": "medium", "projectId": null, "sprintId": null }),
     );
     let id = created["id"].as_i64().unwrap();
+    assert_eq!(created["status"], "backlog");
 
-    // todo -> blocked tidak boleh langsung.
+    // Todo harus melewati In progress sebelum Review.
+    let todo = harness.ok(
+        "set_task_status",
+        json!({ "taskId": id, "nextStatus": "todo" }),
+    );
+    assert_eq!(todo["status"], "todo");
     harness.err(
         "set_task_status",
-        json!({ "taskId": id, "nextStatus": "blocked" }),
+        json!({ "taskId": id, "nextStatus": "review" }),
     );
 
     let in_progress = harness.ok(
@@ -264,7 +270,7 @@ fn transisi_status_mengikuti_aturan_backend() {
     );
     assert_eq!(done["status"], "done");
 
-    // done hanya bisa dibuka ke todo.
+    // Done hanya bisa dibuka ke todo.
     harness.err(
         "set_task_status",
         json!({ "taskId": id, "nextStatus": "in_progress" }),
@@ -276,19 +282,11 @@ fn transisi_status_mengikuti_aturan_backend() {
     );
     assert_eq!(reopened["status"], "todo");
 
-    harness.ok(
+    let backlogged = harness.ok(
         "set_task_status",
-        json!({ "taskId": id, "nextStatus": "in_progress" }),
+        json!({ "taskId": id, "nextStatus": "backlog" }),
     );
-    harness.ok(
-        "set_task_status",
-        json!({ "taskId": id, "nextStatus": "blocked" }),
-    );
-    let blocked_done = harness.ok(
-        "set_task_status",
-        json!({ "taskId": id, "nextStatus": "done" }),
-    );
-    assert_eq!(blocked_done["status"], "done");
+    assert_eq!(backlogged["status"], "backlog");
 }
 
 #[test]
@@ -369,7 +367,42 @@ fn dismiss_menyembunyikan_task_tanpa_mengubah_status() {
 
     let dismissed = harness.ok("dismiss_task", json!({ "taskId": id }));
     assert_eq!(dismissed["needs_triage"], false);
-    assert_eq!(dismissed["status"], "todo");
+    assert_eq!(dismissed["status"], "backlog");
+}
+
+#[test]
+fn migrasi_v22_memindahkan_blocked_ke_in_progress() {
+    let dir = std::env::temp_dir().join(format!("vestra-migrate-v22-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("workspace.db");
+    {
+        let old = rusqlite::Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+             INSERT INTO schema_migrations VALUES (21, 1);
+             CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'todo', source_note_id INTEGER, updated_at INTEGER NOT NULL DEFAULT 1);
+             INSERT INTO tasks(title, status) VALUES ('Tertahan', 'blocked'), ('Biasa', 'todo');",
+        )
+        .unwrap();
+    }
+    let connection = crate::open_database(&path).unwrap();
+    let rows: Vec<(String, String)> = connection
+        .prepare("SELECT title, status FROM tasks ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("Tertahan".to_string(), "in_progress".to_string()),
+            ("Biasa".to_string(), "todo".to_string()),
+        ]
+    );
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -661,7 +694,7 @@ fn task_yang_dihapus_masuk_sampah_dan_retensi_tiga_hari_membersihkannya() {
     );
 
     let restored = harness.ok("restore_task", json!({ "taskId": id }));
-    assert_eq!(restored["status"], "todo");
+    assert_eq!(restored["status"], "backlog");
     assert!(restored["deleted_at"].is_null());
     harness.ok("delete_task", json!({ "taskId": id }));
 
@@ -1808,7 +1841,7 @@ fn komentar_task_manual_dan_aktivitas_status_berurutan() {
     assert!(items.iter().any(|item| item["body"]
         .as_str()
         .unwrap()
-        .contains("Status changed from todo to in_progress")));
+        .contains("Status changed from backlog to in_progress")));
 
     let error = harness.err(
         "add_task_comment",

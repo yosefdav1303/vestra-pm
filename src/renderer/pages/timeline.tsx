@@ -54,14 +54,16 @@ const TONE: Record<string, string> = {
   a: "var(--amber)",
   r: "var(--red)",
   b: "var(--blue)",
+  v: "var(--violet)",
   n: "oklch(0.6 0 0)",
 };
 
 /** Warna task di Timeline sama dengan kolomnya di Board. */
 const STATUS_BAR: Record<string, string> = {
+  backlog: "n",
   todo: "b",
   in_progress: "a",
-  blocked: "r",
+  review: "v",
   done: "g",
 };
 

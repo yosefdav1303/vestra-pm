@@ -4,28 +4,28 @@ import type { UpdateTaskInput } from "@/renderer/lib/ipc/tasks";
 
 /** Transisi status yang diizinkan backend (lihat `set_task_status`). */
 export const ALLOWED_STATUS: Record<TaskStatus, TaskStatus[]> = {
-  todo: ["in_progress", "done", "cancelled"],
-  in_progress: ["review", "blocked", "done", "cancelled"],
-  review: ["in_progress", "blocked", "done", "cancelled"],
-  blocked: ["in_progress", "review", "todo", "done", "cancelled"],
+  backlog: ["todo", "in_progress", "done", "cancelled"],
+  todo: ["backlog", "in_progress", "done", "cancelled"],
+  in_progress: ["todo", "review", "done", "cancelled"],
+  review: ["in_progress", "todo", "done", "cancelled"],
   done: ["todo"],
   cancelled: ["todo"],
 };
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
-  todo: "Todo",
+  backlog: "Backlog",
+  todo: "To do",
   in_progress: "In progress",
   review: "Review",
-  blocked: "Blocked",
   done: "Done",
   cancelled: t("Archived"),
 };
 
 export const STATUS_DOT: Record<TaskStatus, string> = {
+  backlog: "bg-zinc-400",
   todo: "bg-sky-400",
   in_progress: "bg-amber-400",
   review: "bg-violet-400",
-  blocked: "bg-red-400",
   done: "bg-emerald-400",
   cancelled: "bg-zinc-500",
 };

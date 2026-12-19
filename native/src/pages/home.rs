@@ -390,9 +390,8 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
             open.iter()
                 .copied()
                 .filter(|task| {
-                    task.status != "blocked"
-                        && (task.status == "in_progress"
-                            || task.due_date.and_then(day_of).is_some_and(|d| d <= now))
+                    task.status == "in_progress"
+                        || task.due_date.and_then(day_of).is_some_and(|d| d <= now)
                 })
                 .min_by_key(|task| {
                     (
@@ -641,9 +640,9 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 done * 100 / inside.len()
             };
             let legend = [
-                ("Todo", count("todo"), "#60a5fa"),
+                ("Backlog", count("backlog"), "#8b95a5"),
+                ("To do", count("todo"), "#60a5fa"),
                 ("In progress", count("in_progress"), "#fbbf24"),
-                ("Blocked", count("blocked"), "#f87171"),
                 ("Review", count("review"), "#a78bfa"),
                 ("Done", done, "#4ade80"),
             ]
@@ -956,7 +955,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
     }
     let prompts = [
         "Summarize the active sprint",
-        "What is blocked?",
+        "What needs review?",
         "Draft a retro",
     ];
     let chips = |names: &[&'static str]| {

@@ -306,8 +306,8 @@ export const ID: Record<string, string> = {
   Description: "Deskripsi",
   "Definition of done, sources, or notes…":
     "Definisi selesai, sumber, atau catatan…",
-  "New tasks land in Inbox as Todo until you triage them.":
-    "Task baru masuk Inbox dengan status Todo sampai kamu triage.",
+  "New tasks land in Inbox as Backlog until you triage them.":
+    "Task baru masuk Inbox dengan status Backlog sampai kamu triage.",
   "Create task": "Buat task",
   "Destination folder": "Folder tujuan",
   "Importing…": "Mengimpor…",
@@ -506,7 +506,7 @@ export const ID: Record<string, string> = {
   "Indexed files": "File terindeks",
   "What was the last architecture decision?":
     "Apa keputusan terakhir soal arsitektur?",
-  "Which tasks are still blocked?": "Task apa yang masih blocked?",
+  "Which tasks are in review?": "Task apa yang sedang direview?",
   "Summarize the latest research note": "Ringkas note riset terbaru",
   "Which files relate to this sprint?": "File apa yang terkait sprint ini?",
   "Could not answer: {0}": "Gagal menjawab: {0}",
@@ -764,7 +764,7 @@ export const ID: Record<string, string> = {
   "to save.": "simpan.",
   "Recently opened": "Terakhir dibuka",
   "Summarize the active sprint": "Rangkum sprint aktif",
-  "What is blocked?": "Apa yang blocked?",
+  "What needs review?": "Apa yang perlu direview?",
   "Draft a retro": "Draft retro",
   "Reminder saved": "Pengingat disimpan",
   "Start 25m focus": "Mulai fokus 25m",
@@ -1210,8 +1210,7 @@ export const ID: Record<string, string> = {
   "{0} open tasks have no due date": "{0} task terbuka belum punya tenggat",
   "Every open task has a due date": "Semua task terbuka sudah punya tenggat",
   "Open Tasks": "Buka Tasks",
-  "New tasks show up in Tasks as Todo.":
-    "Task baru muncul di Tasks sebagai Todo.",
+  "New tasks start in Backlog.": "Task baru mulai di Backlog.",
   "Notes: previous / next line": "Notes: baris sebelumnya / berikutnya",
   "Quick add: save": "Quick add: simpan",
   "From template": "Dari template",
@@ -1239,7 +1238,7 @@ export const ID: Record<string, string> = {
     "Tulis catatannya. Baris pertama jadi judul.",
   "Remind me to… (add 14:30 for a time)":
     "Ingatkan saya… (tambah 14:30 untuk jam)",
-  "Saved as a Todo task in Tasks.": "Disimpan sebagai task Todo di Tasks.",
+  "Saved as a Backlog task in Tasks.": "Disimpan sebagai task Backlog di Tasks.",
   "Saved as a page in Notes, folder Work.":
     "Disimpan sebagai halaman di Notes, folder Work.",
   "Shown in the Reminders tab of this notch.":

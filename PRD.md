@@ -183,7 +183,7 @@ P0:
 
 - Backlog.
 - Sprint aktif.
-- Board Todo, In Progress, Done.
+- Board Backlog, To do, In progress, Review, Done.
 - Task title, description, priority, estimate, assignee, due date, dan source link.
 - Perubahan status yang eksplisit dan mudah dipahami.
 - Progress sprint berbasis task atau story point.
@@ -398,9 +398,9 @@ Setiap use case wajib menghasilkan perubahan state yang terlihat. Tombol tidak b
 
 InboxItem: captured → triaged → converted → archived, atau dismissed.
 
-Task.status: todo, in_progress, review, blocked, done, cancelled. Inbox adalah view needs_triage=true; backlog adalah view task tanpa sprint_id; archived_at adalah flag terpisah. Bukan rantai status wajib.
+Task.status: backlog, todo, in_progress, review, done, cancelled. Inbox adalah view needs_triage=true; archived_at adalah flag terpisah. Status menggambarkan tahapan board utama, tetapi bukan rantai yang wajib dilewati satu per satu dari Backlog sampai Done.
 
-Transisi: todo → in_progress atau done; in_progress → review, blocked, atau done; review → in_progress, blocked, atau done; blocked → in_progress, review, atau todo; done → todo melalui Reopen. Task aktif dapat cancelled; cancelled → todo melalui Restore. Blocked wajib memiliki alasan. Reopen menghapus completed_at aktif tetapi mempertahankan riwayat completion. Archive tidak mengubah status atau menghapus sumber.
+Transisi: backlog → todo, in_progress, atau done; todo → backlog, in_progress, atau done; in_progress → todo, review, atau done; review → in_progress, todo, atau done; done → todo melalui Reopen. Task aktif dapat cancelled; cancelled → todo melalui Restore. Reopen menghapus completed_at aktif tetapi mempertahankan riwayat completion. Archive tidak mengubah status atau menghapus sumber.
 
 FileAsset: discovered → available setelah copy atau link sukses. preview_status (ready/unsupported/failed), index_status (queued/indexing/indexed/stale/failed/unsupported), dan availability (available/missing/trashed) terpisah. File boleh dibuka sebelum indexing selesai. Index gagal tidak berarti file hilang.
 
@@ -835,7 +835,7 @@ Status seluruh skenario berikut: BELUM DIJALANKAN pada aplikasi nyata. Semua mer
 | UX-02 | Buat note, edit, pindah layar saat save gagal                                       | Buffer tidak hilang; Saved tidak muncul; Retry/Export tersedia; reopen membaca versi commit terakhir                                                                                                  |
 | UX-03 | Convert satu Inbox item dua kali                                                    | Satu object target; source backlink tetap ada; Today tidak bertambah tanpa penjadwalan                                                                                                                |
 | UX-04 | Buat project tanpa sprint lalu rencanakan sprint, ubah filter, complete/reopen task | Task yang sama di semua view; progress 60% → 80% → 60%; sprint kosong bukan 100%                                                                                                                      |
-| UX-05 | Close sprint dengan task blocked                                                    | User menentukan carry-over; status blocked dan source tidak hilang; review sprint lama tidak berubah                                                                                                  |
+| UX-05 | Close sprint dengan task review                                                   | User menentukan carry-over; status review dan source tidak hilang; review sprint lama tidak berubah                                                                                                   |
 | UX-06 | Import file, rename/move, index gagal, external move, Relink                        | Reader tetap bekerja jika file ada; retry index terpisah; id/source links tidak berubah saat Relink terkonfirmasi                                                                                     |
 | UX-07 | Simulasikan disk penuh/crash antara copy dan metadata commit                        | Tidak ada success palsu; startup memulihkan pending operation tanpa menghapus original atau membuat duplikat                                                                                          |
 | UX-08 | AI key salah, offline, cancelled generation, provider unsupported                   | Error spesifik; input tersimpan; tidak pindah provider/cloud diam-diam; fitur lokal tetap bekerja                                                                                                     |

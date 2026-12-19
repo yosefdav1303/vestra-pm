@@ -228,10 +228,10 @@ fn ink(tone: &str, k: &Kit) -> Color {
 
 fn status_tone(status: &str) -> &'static str {
     match status {
+        "backlog" => "#8b95a5",
         "todo" => BLUE,
         "in_progress" => AMBER,
         "review" => "#a78bfa",
-        "blocked" => RED,
         "done" => OK,
         _ => "",
     }

@@ -49,7 +49,7 @@ describe("assistant skills", () => {
       "document",
     );
     expect(detectSkill("Which document mentions the budget?")).toBeNull();
-    expect(detectSkill("Which tasks are still blocked?")).toBeNull();
+    expect(detectSkill("Which tasks are in review?")).toBeNull();
   });
 
   it("splits the title from the body", () => {

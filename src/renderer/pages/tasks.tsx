@@ -133,9 +133,9 @@ const COLUMNS: Array<[Column, string]> = [
   ["sprint", "Sprint"],
 ];
 const STATUS_ORDER: TaskStatus[] = [
-  "in_progress",
+  "backlog",
   "todo",
-  "blocked",
+  "in_progress",
   "review",
   "done",
 ];

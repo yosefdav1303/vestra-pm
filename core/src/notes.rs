@@ -402,7 +402,7 @@ pub fn convert_note_to_task(connection: &Connection, note_id: i64) -> Result<cra
         .map_err(|error| error.to_string())?;
     let now = now_unix();
     connection
-        .execute("INSERT INTO tasks(title, description, status, priority, needs_triage, source_note_id, created_at, updated_at) VALUES (?1, ?2, 'todo', 'medium', 1, ?3, ?4, ?4)", params![title, body, note_id, now])
+        .execute("INSERT INTO tasks(title, description, status, priority, needs_triage, source_note_id, created_at, updated_at) VALUES (?1, ?2, 'backlog', 'medium', 1, ?3, ?4, ?4)", params![title, body, note_id, now])
         .map_err(|error| error.to_string())?;
     let task_id = connection.last_insert_rowid();
     connection

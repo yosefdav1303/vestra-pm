@@ -200,7 +200,6 @@ pub(super) fn suggestion(s: &App, k: &Kit) -> Option<El> {
         .iter()
         .filter(|task| {
             is_open(task)
-                && task.status != "blocked"
                 && task
                     .due_date
                     .is_some_and(|at| day_of(at) == Some(today()) && at >= time + SESSION_SECONDS)
