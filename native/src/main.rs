@@ -291,7 +291,6 @@ fn workspace(notch: bool) -> App {
 fn palette_colors(name: Option<&str>) -> (&'static str, &'static str) {
     match name.unwrap_or("vestra") {
         "pink" => ("#120e13", ui::PINK_DARK),
-        "troupe" => ("#08090a", "#3b9eff"),
         "cursor" => ("#181818", "#88c0d0"),
         "catppuccin" => ("#1e1e2e", "#b4befe"),
         "dracula" => ("#1d1e28", "#bd93f9"),
@@ -1490,6 +1489,7 @@ mod tests {
         assert_eq!(palette_colors(Some("vestra")), ("#08090b", "#e5e5e5"));
         assert_eq!(palette_colors(Some("nord")), ("#2e3440", "#88c0d0"));
         assert_eq!(palette_colors(Some("tokyonight")), ("#1a1b26", "#7aa2f7"));
+        assert_eq!(palette_colors(Some("troupe")), ("#08090b", "#e5e5e5"));
         assert_eq!(palette_colors(Some("unknown")), ("#08090b", "#e5e5e5"));
     }
 

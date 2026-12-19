@@ -58,10 +58,9 @@ const NAV: [(&str, &[(&str, &Icon)]); 3] = [
 ];
 
 /// Desktop palette id, name, dark surface and accent.
-const PALETTES: [(&str, &str, &str, &str); 12] = [
+const PALETTES: [(&str, &str, &str, &str); 11] = [
     ("vestra", "Vestra", "#0a0a0a", "#e8e8e8"),
     ("pink", "Pink", "#201920", ui::PINK_DARK),
-    ("troupe", "Troupe", "#08090a", "#3b9eff"),
     ("cursor", "Cursor", "#181818", "#88c0d0"),
     ("catppuccin", "Catppuccin", "#1e1e2e", "#b4befe"),
     ("dracula", "Dracula", "#1d1e28", "#bd93f9"),
@@ -263,7 +262,12 @@ fn save_city(s: &mut App, _: &mut Tx) {
 }
 
 fn appearance(s: &App, k: &Kit) -> El {
-    let palette = saved(s, PALETTE, "vestra");
+    let stored = saved(s, PALETTE, "vestra");
+    let palette = if PALETTES.iter().any(|(id, _, _, _)| *id == stored) {
+        stored
+    } else {
+        "vestra".to_owned()
+    };
     let mut grid = col().w_full().gap(8.0).pt(10.0).pb(4.0);
     for group in PALETTES.chunks(4) {
         let mut cells = row().w_full().gap(8.0);

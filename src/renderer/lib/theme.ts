@@ -17,12 +17,6 @@ export const PALETTES: Palette[] = [
     light: { neutral: "#ffffff", ink: "#1a1a1a", primary: "#1f1f1f" },
   },
   {
-    id: "troupe",
-    name: "Troupe",
-    dark: { neutral: "#08090a", ink: "#e8e8ea", primary: "#3b9eff" },
-    light: { neutral: "#fcfcfd", ink: "#1c2024", primary: "#0d74ce" },
-  },
-  {
     id: "cursor",
     name: "Cursor",
     dark: { neutral: "#181818", ink: "#e4e4e4", primary: "#88c0d0" },
