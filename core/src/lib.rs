@@ -36,7 +36,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: i64 = 21;
+pub const SCHEMA_VERSION: i64 = 22;
 
 #[derive(Debug, Serialize)]
 pub struct FocusSession {
@@ -253,7 +253,7 @@ pub fn open_database(path: &Path) -> Result<Connection, String> {
                      id INTEGER PRIMARY KEY AUTOINCREMENT,
                      title TEXT NOT NULL,
                      description TEXT NOT NULL DEFAULT '',
-                     status TEXT NOT NULL DEFAULT 'todo',
+                     status TEXT NOT NULL DEFAULT 'backlog',
                      priority TEXT NOT NULL DEFAULT 'medium',
                      project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
                      sprint_id INTEGER REFERENCES sprints(id) ON DELETE SET NULL,
@@ -561,6 +561,13 @@ pub fn open_database(path: &Path) -> Result<Connection, String> {
                     .map_err(|error| error.to_string())?;
             }
         }
+        if version < 22 {
+            // Blocked dihapus dari workflow; pekerjaan lama yang terhenti tetap
+            // terlihat sebagai pekerjaan aktif, bukan hilang dari board.
+            transaction
+                .execute_batch("UPDATE tasks SET status = 'in_progress' WHERE status = 'blocked';")
+                .map_err(|error| error.to_string())?;
+        }
         transaction
             .execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
@@ -617,19 +624,10 @@ pub fn immediate_write<T>(
 
 pub fn transition_allowed(current: &str, next: &str) -> bool {
     match current {
-        "todo" => matches!(next, "in_progress" | "done" | "cancelled"),
-        "in_progress" => matches!(
-            next,
-            "review" | "blocked" | "done" | "cancelled"
-        ),
-        "review" => matches!(
-            next,
-            "in_progress" | "blocked" | "done" | "cancelled"
-        ),
-        "blocked" => matches!(
-            next,
-            "in_progress" | "review" | "todo" | "done" | "cancelled"
-        ),
+        "backlog" => matches!(next, "todo" | "in_progress" | "done" | "cancelled"),
+        "todo" => matches!(next, "backlog" | "in_progress" | "done" | "cancelled"),
+        "in_progress" => matches!(next, "todo" | "review" | "done" | "cancelled"),
+        "review" => matches!(next, "in_progress" | "todo" | "done" | "cancelled"),
         "done" => next == "todo",
         "cancelled" => next == "todo",
         _ => false,
@@ -1094,7 +1092,7 @@ pub fn create_task(
             .map_err(|error| error.to_string())?;
         transaction
             .execute(
-                "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, 1, ?6, ?6)",
+                "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'backlog', ?3, ?4, ?5, 1, ?6, ?6)",
                 params![title, description, priority, project_id, sprint_id, updated_at],
             )
             .map_err(|error| error.to_string())?;
@@ -1129,7 +1127,7 @@ pub fn create_capture_task(
             .map_err(|error| error.to_string())?;
         transaction
             .execute(
-                "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'todo', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4)",
+                "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'backlog', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4)",
                 params![title, priority, recurrence, due_date, updated_at],
             )
             .map_err(|error| error.to_string())?;
@@ -1217,7 +1215,7 @@ pub fn create_subtask(
     let timestamp = now_unix();
     connection
         .execute(
-            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, needs_triage, created_at, updated_at) VALUES (?1, '', 'todo', ?2, ?3, ?4, ?5, 0, ?6, ?6)",
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, needs_triage, created_at, updated_at) VALUES (?1, '', 'backlog', ?2, ?3, ?4, ?5, 0, ?6, ?6)",
             params![title, parent.priority, parent.project_id, parent.sprint_id, parent_id, timestamp],
         )
         .map_err(|error| error.to_string())?;
@@ -1358,7 +1356,7 @@ pub fn restore_task_state(
 ) -> Result<Task, String> {
     if !matches!(
         status.as_str(),
-        "todo" | "in_progress" | "review" | "blocked" | "done" | "cancelled"
+        "backlog" | "todo" | "in_progress" | "review" | "done" | "cancelled"
     ) {
         return Err("Unsupported task status".to_string());
     }
@@ -1373,7 +1371,7 @@ pub fn restore_task_state(
             if let Some(done_at) = previous.completed_at {
                 transaction
                     .execute(
-                        "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE recurring_parent_id = ?2 AND status = 'todo' AND created_at >= ?3 AND updated_at = created_at",
+                        "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE recurring_parent_id = ?2 AND status IN ('backlog', 'todo') AND created_at >= ?3 AND updated_at = created_at",
                         params![now_unix(), task_id, done_at.saturating_sub(2)],
                     )
                     .map_err(|error| error.to_string())?;
@@ -1426,7 +1424,7 @@ pub fn set_status_in(
     }
     if !matches!(
         next_status.as_str(),
-        "todo" | "in_progress" | "review" | "blocked" | "done" | "cancelled"
+        "backlog" | "todo" | "in_progress" | "review" | "done" | "cancelled"
     ) {
         return Err("Unsupported task status".to_string());
     }

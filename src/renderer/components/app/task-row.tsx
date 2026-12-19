@@ -61,7 +61,7 @@ export function TaskRow({
       <button
         type="button"
         aria-label={done ? t("Already done") : t("Mark done: {0}", task.title)}
-        disabled={done || !onComplete || task.status === "blocked"}
+        disabled={done || !onComplete}
         onClick={onComplete}
         className={cn(
           "relative grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors after:absolute after:-inset-1 after:content-['']",
@@ -82,11 +82,6 @@ export function TaskRow({
       >
         {task.title}
       </button>
-      {task.status === "blocked" ? (
-        <span className="shrink-0 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-red-300">
-          blocked
-        </span>
-      ) : null}
       <span
         className={cn(
           "shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold",

@@ -461,7 +461,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             k,
         )),
     )
-    .child(hint(t("New tasks show up in Tasks as Todo."), k))
+    .child(hint(t("New tasks start in Backlog."), k))
     .child(
         Button::new(t("Create task"))
             .variant(ButtonVariant::Submit)

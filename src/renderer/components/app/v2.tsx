@@ -13,10 +13,10 @@ export const PRIORITY_CHIP: Record<string, string> = {
 };
 
 export const STATUS_TONE: Record<TaskStatus, string> = {
+  backlog: "",
   todo: "b",
   in_progress: "a",
   review: "v",
-  blocked: "r",
   done: "g",
   cancelled: "",
 };

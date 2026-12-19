@@ -348,7 +348,7 @@ const TYPE_LABEL: Record<SearchHit["entityType"], string> = {
 
 const suggestions = [
   t("What was the last architecture decision?"),
-  t("Which tasks are still blocked?"),
+  t("Which tasks are in review?"),
   t("Summarize the latest research note"),
   t("Which files relate to this sprint?"),
 ];

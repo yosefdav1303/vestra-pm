@@ -388,7 +388,7 @@ export function QuickAdd() {
               />
             </div>
             <p className="text-[11px] text-muted-foreground">
-              {t("New tasks show up in Tasks as Todo.")}
+              {t("New tasks start in Backlog.")}
             </p>
             <Button
               onClick={submitTask}

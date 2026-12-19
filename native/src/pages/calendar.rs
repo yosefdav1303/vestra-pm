@@ -975,7 +975,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                             "done" => ui::rgb(OK),
                             "in_progress" => ui::rgb(AMBER),
                             "review" => ui::rgb("#a78bfa"),
-                            "blocked" => ui::rgb("#f2716b"),
+                            "backlog" => ui::rgb("#8b95a5"),
                             _ => ui::rgb(BLUE),
                         })),
                 )
