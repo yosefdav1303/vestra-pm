@@ -5077,16 +5077,6 @@ html.win-frameless.win-max #root {
   }
 }
 
-.sprint-intel {
-  flex: none;
-}
-
-.si-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
 .board-scroll.swimlanes {
   flex-direction: column;
   overflow-y: auto;
@@ -5097,50 +5087,6 @@ html.win-frameless.win-max #root {
   min-width: 0;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--bd);
-}
-
-.si-metric {
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--soft);
-}
-
-.si-metric span,
-.si-metric small {
-  display: block;
-  color: var(--mut2);
-  font-size: 9.5px;
-}
-
-.si-metric b {
-  display: block;
-  margin: 3px 0 2px;
-  font-family: var(--display);
-  font-size: 18px;
-  line-height: 1.1;
-}
-
-.si-bars {
-  display: flex;
-  align-items: end;
-  gap: 4px;
-  height: 42px;
-  margin-top: 10px;
-}
-
-.si-bars i {
-  flex: 1;
-  min-height: 5px;
-  border-radius: 3px 3px 0 0;
-  background: oklch(var(--tint) / 45%);
-}
-
-@media (max-width: 900px) {
-  .si-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .asst-action {

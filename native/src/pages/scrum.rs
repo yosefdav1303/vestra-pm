@@ -847,10 +847,6 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(14.0)
         .child(row().child(super::work_tabs(s, k)))
         .child(head);
-    if let Some(sprint) = sprint {
-        let intel = super::scrum_intel::compute(s, sprint);
-        page = page.child(super::scrum_intel::card(s, k, &intel));
-    }
     if view.form {
         let input = |edit: &rune::TextEdit,
                      hint: &'static str,
