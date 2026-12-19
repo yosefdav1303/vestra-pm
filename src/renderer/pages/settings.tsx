@@ -1883,7 +1883,7 @@ export function SettingsPage() {
                 {t("About")}
               </h1>
               <p className="mut" style={{ margin: "4px 0 14px" }}>
-                {t("Vestra PM, a local workspace for notes and work.")}
+                {t("Vestra keeps your notes and projects on this device.")}
               </p>
               <SetRow title={t("Interface")}>
                 <span className="mut">React 18 · TypeScript · Tailwind v4</span>

@@ -615,6 +615,9 @@ pub fn t(source: &str) -> &str {
         }
         "Version" => "Versi",
         "is ready to install" => "siap dipasang",
+        "Vestra keeps your notes and projects on this device." => {
+            "Vestra menyimpan catatan dan proyekmu di perangkat ini."
+        }
         "Vestra is up to date" => "Vestra sudah versi terbaru",
         "Not checked yet" => "Belum dicek",
         "Check for updates" => "Cek update",

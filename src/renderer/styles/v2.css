@@ -129,9 +129,8 @@ html .stage {
   box-shadow: 0 30px 80px var(--shadow);
 }
 .onb-mark {
-  width: 36px;
-  height: 36px;
-  margin-bottom: 6px;
+  width: 60px;
+  height: 60px;
 }
 .onb-k {
   margin-top: 10px;
@@ -305,16 +304,9 @@ html .stage {
     margin-bottom: 6px;
   }
   .ws-mark {
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
-    background: var(--primary);
-    color: var(--primary-fg);
-    display: grid;
-    place-items: center;
-    font:
-      800 12px "Manrope Variable",
-      sans-serif;
+    width: 34px;
+    height: 34px;
+    flex: none;
   }
   .ws b {
     font:
@@ -3598,11 +3590,6 @@ html.win-frameless.win-max #root {
   box-shadow: none;
 }
 @layer components {
-  .ws-mark svg {
-    width: 15px;
-    height: 15px;
-    display: block;
-  }
   .top-drag {
     align-self: stretch;
   }

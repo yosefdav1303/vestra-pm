@@ -762,7 +762,7 @@ fn about(k: &Kit) -> El {
         .w_full()
         .child(head(
             t("About"),
-            t("Vestra PM, a local workspace for notes and work."),
+            t("Vestra keeps your notes and projects on this device."),
             k,
         ))
         .child(line(
