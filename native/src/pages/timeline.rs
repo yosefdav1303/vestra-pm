@@ -1,4 +1,4 @@
-//! Timeline: projects, sprints and dated tasks on a week grid, as the React Timeline page.
+//! Timeline: projects, sprints and dated tasks on a day grid, as the React Timeline page.
 
 use std::collections::HashSet;
 
@@ -37,6 +37,22 @@ impl Zoom {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Grab {
+    Move,
+    Start,
+    End,
+}
+
+#[derive(Clone, Copy)]
+pub struct TaskDrag {
+    id: i64,
+    grab: Grab,
+    start: Option<i64>,
+    due: Option<i64>,
+    days: i64,
+}
+
 pub struct TimelineView {
     /// Weeks the range is moved from its default start.
     pub offset: i64,
@@ -55,6 +71,8 @@ pub struct TimelineView {
     pub project: Option<i64>,
     pub from: DateFieldState,
     pub to: DateFieldState,
+    /// The task bar being moved or resized, with its original dates.
+    pub drag: Option<TaskDrag>,
     /// The lanes' width, as layout last reported it.
     pub width: f32,
 }
@@ -64,7 +82,7 @@ impl Default for TimelineView {
         let today = ui::today();
         TimelineView {
             offset: 0,
-            zoom: Zoom::Month,
+            zoom: Zoom::Week,
             grouped: true,
             milestones: true,
             closed: HashSet::new(),
@@ -77,6 +95,7 @@ impl Default for TimelineView {
             project: None,
             from: DateFieldState::new(Some(date_picker::value(today))),
             to: DateFieldState::new(Some(date_picker::value(today + Duration::days(13)))),
+            drag: None,
             width: 0.0,
         }
     }
@@ -237,6 +256,167 @@ fn status_tone(status: &str) -> &'static str {
     }
 }
 
+fn at_on_day(day: NaiveDate, before: i64) -> Option<i64> {
+    super::planning::on_date(day, Some(before)).or_else(|| ui::noon(day))
+}
+
+fn shift_at(at: i64, days: i64) -> Option<i64> {
+    let day = day_of(at)? + Duration::days(days);
+    at_on_day(day, at)
+}
+
+pub fn dates_after(
+    start: Option<i64>,
+    due: Option<i64>,
+    grab: Grab,
+    days: i64,
+) -> (Option<i64>, Option<i64>) {
+    if days == 0 {
+        return (start, due);
+    }
+    if grab == Grab::Move {
+        return (
+            start.and_then(|at| shift_at(at, days)),
+            due.and_then(|at| shift_at(at, days)),
+        );
+    }
+    let (Some(start_at), Some(due_at)) = (start, due) else {
+        return (start, due);
+    };
+    let (Some(start_day), Some(due_day)) = (day_of(start_at), day_of(due_at)) else {
+        return (start, due);
+    };
+    match grab {
+        Grab::Start => {
+            let day = (start_day + Duration::days(days)).min(due_day);
+            (at_on_day(day, start_at), due)
+        }
+        Grab::End => {
+            let day = (due_day + Duration::days(days)).max(start_day);
+            (start, at_on_day(day, due_at))
+        }
+        Grab::Move => unreachable!(),
+    }
+}
+
+pub fn pixel_days(dx: f32, width: f32, days: i64) -> i64 {
+    if width <= 0.0 {
+        return 0;
+    }
+    (dx * days as f32 / width).round() as i64
+}
+
+fn save_task_dates(s: &mut App, id: i64, start: Option<i64>, due: Option<i64>) {
+    let Some(task) = s.store.task(id).cloned() else {
+        return;
+    };
+    s.store.write(|connection| {
+        vestra_core::update_task(
+            connection,
+            id,
+            task.title,
+            task.description,
+            task.priority,
+            task.owner,
+            task.estimate,
+            task.requirement,
+            task.project_id,
+            task.sprint_id,
+            due,
+            start,
+            None,
+        )
+        .map(|_| ())
+    });
+}
+
+fn drag_task(s: &mut App, id: i64, grab: Grab, drag: &mut rune::Drag, tx: &mut rune::Tx) {
+    let scale = Scale {
+        start: range_start(ui::today(), s.timeline.offset),
+        days: s.timeline.zoom.weeks() * 7,
+        weeks: s.timeline.zoom.weeks(),
+        width: s.timeline.width,
+        today: ui::today(),
+    };
+    let days = pixel_days(drag.dx, scale.width, scale.days);
+    match drag.phase {
+        rune::Phase::Down => {
+            if let Some(task) = s.store.task(id) {
+                s.timeline.drag = Some(TaskDrag {
+                    id,
+                    grab,
+                    start: task.start_date,
+                    due: task.due_date,
+                    days: 0,
+                });
+            }
+        }
+        rune::Phase::Move => {
+            if !matches!(s.timeline.drag, Some(active) if active.id == id && active.grab == grab)
+                && let Some(task) = s.store.task(id)
+            {
+                s.timeline.drag = Some(TaskDrag {
+                    id,
+                    grab,
+                    start: task.start_date,
+                    due: task.due_date,
+                    days: 0,
+                });
+            }
+            if let Some(active) = &mut s.timeline.drag
+                && active.id == id
+                && active.days != days
+            {
+                active.days = days;
+                tx.instant();
+            }
+        }
+        rune::Phase::Up => {
+            if let Some(active) = &mut s.timeline.drag {
+                active.days = days;
+            }
+            let Some(active) = s.timeline.drag.take() else {
+                return;
+            };
+            if drag.cancelled() || active.id != id || active.days == 0 {
+                return;
+            }
+            let (start, due) = dates_after(active.start, active.due, active.grab, active.days);
+            save_task_dates(s, id, start, due);
+        }
+    }
+}
+
+fn resize_handle(id: i64, grab: Grab, x: f32, k: &Kit) -> El {
+    row()
+        .key(format!(
+            "tl-resize-{id}-{}",
+            if grab == Grab::Start { "s" } else { "e" }
+        ))
+        .absolute(x, 0.0)
+        .w(8.0)
+        .h_full()
+        .center()
+        .role("button")
+        .hover_fill(k.c.text_base.alpha(0.08))
+        .label(if grab == Grab::Start {
+            t("Move start date")
+        } else {
+            t("Move end date")
+        })
+        .on_drag(
+            move |s: &mut App, drag: &mut rune::Drag, tx: &mut rune::Tx| {
+                drag_task(s, id, grab, drag, tx)
+            },
+        )
+        .child(
+            el().w(2.0)
+                .h(10.0)
+                .radius(1.0)
+                .fill(k.c.text_base.alpha(0.55)),
+        )
+}
+
 fn add(s: &mut App) {
     let title = s.timeline.title.text.trim().to_owned();
     if title.is_empty() {
@@ -245,7 +425,7 @@ fn add(s: &mut App) {
     let from = date_picker::selected(&s.timeline.from);
     let to = date_picker::selected(&s.timeline.to);
     let sprint = s.timeline.sprint;
-    if from.is_none() || (sprint && !matches!((from, to), (Some(a), Some(b)) if a <= b)) {
+    if !matches!((from, to), (Some(a), Some(b)) if a <= b) {
         s.store.error = Some(t("Pick valid dates first").to_owned());
         return;
     }
@@ -258,7 +438,23 @@ fn add(s: &mut App) {
             let made = vestra_core::create_sprint(&tx, title, String::new(), project)?;
             vestra_core::set_sprint_dates(&tx, made.id, from, to)?;
         } else {
-            super::planning::insert_task(&tx, &title, project, from)?;
+            let id = super::planning::insert_task(&tx, &title, project, to)?;
+            let task = vestra_core::get_task(&tx, id)?;
+            vestra_core::update_task(
+                &tx,
+                id,
+                task.title,
+                task.description,
+                task.priority,
+                task.owner,
+                task.estimate,
+                task.requirement,
+                task.project_id,
+                task.sprint_id,
+                to,
+                from,
+                None,
+            )?;
         }
         tx.commit().map_err(|error| error.to_string())
     });
@@ -289,7 +485,7 @@ fn save_dates(s: &mut App) {
 fn form(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let view = &s.timeline;
     let kinds = vec![
-        SelectOption::new("task", t("Task with a due date")),
+        SelectOption::new("task", t("Task with a date range")),
         SelectOption::new("sprint", "Sprint"),
     ];
     let project = view.project.map(|id| id.to_string());
@@ -339,29 +535,27 @@ fn form(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(el().w(148.).child(date_picker::field(
             &view.from,
             "tl-from",
-            if view.sprint {
-                t("Start date")
-            } else {
-                t("Due date")
-            },
+            t("Start date"),
             Style::Required,
             |s| &mut s.timeline.from,
             k,
             layer,
         )));
-    if view.sprint {
-        line = line
-            .child(text("–").color(k.c.text_muted))
-            .child(el().w(148.).child(date_picker::field(
-                &view.to,
-                "tl-to",
-                t("End date"),
-                Style::Required,
-                |s| &mut s.timeline.to,
-                k,
-                layer,
-            )));
-    }
+    line = line
+        .child(text("–").color(k.c.text_muted))
+        .child(el().w(148.).child(date_picker::field(
+            &view.to,
+            "tl-to",
+            if view.sprint {
+                t("End date")
+            } else {
+                t("Due date")
+            },
+            Style::Required,
+            |s| &mut s.timeline.to,
+            k,
+            layer,
+        )));
     line.child(
         Button::new(t("Add"))
             .variant(ButtonVariant::Submit)
@@ -600,6 +794,15 @@ impl Scale {
     }
 }
 
+fn bar_metrics(scale: &Scale, start: Option<i64>, end: Option<i64>) -> Option<(f32, f32)> {
+    let (from, to) = span(
+        start.and_then(|at| scale.index(at)),
+        end.and_then(|at| scale.index(at)),
+        scale.days,
+    )?;
+    Some((scale.x(from as f32), scale.x((to - from) as f32)))
+}
+
 fn bar(
     scale: &Scale,
     start: Option<i64>,
@@ -608,16 +811,12 @@ fn bar(
     tall: bool,
     k: &Kit,
 ) -> Option<El> {
-    let (from, to) = span(
-        start.and_then(|at| scale.index(at)),
-        end.and_then(|at| scale.index(at)),
-        scale.days,
-    )?;
+    let (x, width) = bar_metrics(scale, start, end)?;
     let color = ink(tone, k);
     Some(
         row()
-            .absolute(scale.x(from as f32), if tall { 11.0 } else { 9.0 })
-            .w(scale.x((to - from) as f32))
+            .absolute(x, if tall { 11.0 } else { 9.0 })
+            .w(width)
             .h(if tall { 22.0 } else { 18.0 })
             .center_y()
             .clip_rounded(6.0)
@@ -703,26 +902,54 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
         Line::Task(task) => {
             let id = task.id;
             let tone = status_tone(&task.status);
-            if let (Some(from), Some(due)) = (task.start_date, task.due_date)
-                && from < due
-                && let Some(shape) = bar(scale, Some(from), Some(due), tone, false, k)
+            let (start, due) = s
+                .timeline
+                .drag
+                .filter(|active| active.id == id)
+                .map_or((task.start_date, task.due_date), |active| {
+                    dates_after(active.start, active.due, active.grab, active.days)
+                });
+            let mut ranged = false;
+            if let (Some(from), Some(end)) = (start, due)
+                && from <= end
+                && let (Some(shape), Some((_, width))) = (
+                    bar(scale, start, due, tone, false, k),
+                    bar_metrics(scale, start, due),
+                )
             {
-                // The bar itself is the obvious click target, not just the milestone diamond.
-                item = item.child(
-                    shape
-                        .key(format!("tl-bar-{id}"))
-                        .role("button")
-                        .label(task.title.clone())
-                        .on_press(move |s: &mut App| s.edit_task(id)),
-                );
+                ranged = true;
+                let mut shape = shape
+                    .hover_fill(ink(tone, k).alpha(0.34))
+                    .key(format!("tl-bar-{id}"))
+                    .role("button")
+                    .label(task.title.clone())
+                    .focusable(true)
+                    .press_on_return()
+                    .on_press(move |s: &mut App| s.edit_task(id))
+                    .on_drag(
+                        move |s: &mut App, drag: &mut rune::Drag, tx: &mut rune::Tx| {
+                            drag_task(s, id, Grab::Move, drag, tx)
+                        },
+                    );
+                if width > 62.0 {
+                    shape = shape.child(
+                        text(task.title.clone())
+                            .font(face(10.5, 650.0))
+                            .color(c.text_base)
+                            .max_w(width - 22.0)
+                            .truncate()
+                            .absolute(11.0, 2.0),
+                    );
+                }
+                shape = shape
+                    .child(resize_handle(id, Grab::Start, 0.0, k))
+                    .child(resize_handle(id, Grab::End, width - 8.0, k));
+                item = item.child(shape);
             }
-            let index = task_day(task).and_then(|at| scale.index(at));
-            if let Some(index) = index.filter(|index| (0..scale.days).contains(index)) {
+            let index = due.or(start).and_then(|at| scale.index(at));
+            if !ranged && let Some(index) = index.filter(|index| (0..scale.days).contains(index)) {
                 let late = task.status != "done"
-                    && task
-                        .due_date
-                        .and_then(day_of)
-                        .is_some_and(|day| day < scale.today);
+                    && due.and_then(day_of).is_some_and(|day| day < scale.today);
                 let mut mark = el()
                     .size(13.0, 13.0)
                     .radius(2.0)
@@ -744,7 +971,14 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
                         .center_y()
                         .role("button")
                         .label(task.title.clone())
+                        .focusable(true)
+                        .press_on_return()
                         .on_press(move |s: &mut App| s.edit_task(id))
+                        .on_drag(
+                            move |s: &mut App, drag: &mut rune::Drag, tx: &mut rune::Tx| {
+                                drag_task(s, id, Grab::Move, drag, tx)
+                            },
+                        )
                         .child(mark)
                         .child(
                             text(task.title.clone())
@@ -784,24 +1018,48 @@ pub fn timeline(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .h(34.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted);
-    for week in 0..weeks {
-        let day = scale.start + Duration::days(week * 7);
-        let words = if view.zoom != Zoom::Quarter || week % 2 == 0 {
-            date_picker::short_day(day)
-        } else {
-            String::new()
-        };
-        heads = heads.child(
-            row()
-                .grow(1.0)
-                .w(0.0)
-                .h_full()
-                .px(8.0)
-                .center_y()
-                .clip_corners([0.0; 4])
-                .border_sides([0.0, 1.0, 0.0, 0.0], c.border_muted)
-                .child(text(words).font(face(11.5, 400.0)).color(c.text_faint)),
-        );
+    if view.zoom == Zoom::Week {
+        for index in 0..scale.days {
+            let day = scale.start + Duration::days(index);
+            let week = index % 7 == 0;
+            heads = heads.child(
+                row()
+                    .grow(1.0)
+                    .w(0.0)
+                    .h_full()
+                    .center()
+                    .clip_corners([0.0; 4])
+                    .border_sides(
+                        [0.0, 1.0, 0.0, 0.0],
+                        c.text_base.alpha(if week { 0.16 } else { 0.05 }),
+                    )
+                    .child(
+                        text(day.day().to_string())
+                            .font(face(10.0, if week { 700.0 } else { 400.0 }))
+                            .color(if week { c.text_muted } else { c.text_faint }),
+                    ),
+            );
+        }
+    } else {
+        for week in 0..weeks {
+            let day = scale.start + Duration::days(week * 7);
+            let words = if view.zoom != Zoom::Quarter || week % 2 == 0 {
+                date_picker::short_day(day)
+            } else {
+                String::new()
+            };
+            heads = heads.child(
+                row()
+                    .grow(1.0)
+                    .w(0.0)
+                    .h_full()
+                    .px(8.0)
+                    .center_y()
+                    .clip_corners([0.0; 4])
+                    .border_sides([0.0, 1.0, 0.0, 0.0], c.border_muted)
+                    .child(text(words).font(face(11.5, 400.0)).color(c.text_faint)),
+            );
+        }
     }
     let mut lanes = col()
         .grow(1.0)
@@ -809,6 +1067,19 @@ pub fn timeline(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .clip_corners([0.0; 4])
         .on_layout(|s: &mut App, rect| s.timeline.width = rect[2])
         .child(heads);
+    if scale.width > 0.0 {
+        for day in 1..scale.days {
+            if day % 7 == 0 {
+                continue;
+            }
+            lanes = lanes.child(
+                el().absolute(scale.x(day as f32), 34.0)
+                    .w(0.5)
+                    .h_full()
+                    .fill(c.text_base.alpha(0.035)),
+            );
+        }
+    }
     for (index, line) in all.iter().enumerate() {
         names = names.child(left(s, line, k, layer));
         lanes = lanes.child(lane(s, line, &scale, index == 0, k));
