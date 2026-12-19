@@ -3501,12 +3501,16 @@ mod tests {
     }
 
     #[test]
-    fn task_transitions_keep_done_reopen_explicit() {
+    fn task_transitions_allow_done_to_reopen_backward() {
         assert!(transition_allowed("backlog", "todo"));
         assert!(transition_allowed("todo", "in_progress"));
         assert!(transition_allowed("in_progress", "review"));
         assert!(transition_allowed("review", "done"));
         assert!(transition_allowed("done", "todo"));
+        assert!(transition_allowed("done", "in_progress"));
+        assert!(transition_allowed("done", "review"));
+        assert!(transition_allowed("done", "backlog"));
+        assert!(!transition_allowed("done", "cancelled"));
         assert!(!transition_allowed("backlog", "review"));
         assert!(!transition_allowed("todo", "review"));
     }

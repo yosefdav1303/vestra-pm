@@ -8,7 +8,7 @@ export const ALLOWED_STATUS: Record<TaskStatus, TaskStatus[]> = {
   todo: ["backlog", "in_progress", "done", "cancelled"],
   in_progress: ["todo", "review", "done", "cancelled"],
   review: ["in_progress", "todo", "done", "cancelled"],
-  done: ["todo"],
+  done: ["backlog", "todo", "in_progress", "review"],
   cancelled: ["todo"],
 };
 

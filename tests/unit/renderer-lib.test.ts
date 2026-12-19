@@ -78,6 +78,16 @@ describe("task status flow", () => {
     expect(ALLOWED_STATUS.backlog).toContain("done");
   });
 
+  it("mengizinkan task selesai dibuka ulang ke kolom aktif", () => {
+    expect(ALLOWED_STATUS.done).toEqual([
+      "backlog",
+      "todo",
+      "in_progress",
+      "review",
+    ]);
+    expect(ALLOWED_STATUS.done).not.toContain("cancelled");
+  });
+
   it("menjangkau review lewat in progress untuk task baru", () => {
     expect(statusPath("backlog", "review")).toEqual([
       "backlog",

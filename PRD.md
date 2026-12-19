@@ -400,7 +400,7 @@ InboxItem: captured → triaged → converted → archived, atau dismissed.
 
 Task.status: backlog, todo, in_progress, review, done, cancelled. Inbox adalah view needs_triage=true; archived_at adalah flag terpisah. Status menggambarkan tahapan board utama, tetapi bukan rantai yang wajib dilewati satu per satu dari Backlog sampai Done.
 
-Transisi: backlog → todo, in_progress, atau done; todo → backlog, in_progress, atau done; in_progress → todo, review, atau done; review → in_progress, todo, atau done; done → todo melalui Reopen. Task aktif dapat cancelled; cancelled → todo melalui Restore. Reopen menghapus completed_at aktif tetapi mempertahankan riwayat completion. Archive tidak mengubah status atau menghapus sumber.
+Transisi: backlog → todo, in_progress, atau done; todo → backlog, in_progress, atau done; in_progress → todo, review, atau done; review → in_progress, todo, atau done; done → backlog, todo, in_progress, atau review melalui Reopen yang dikonfirmasi. Task aktif dapat cancelled; cancelled → todo melalui Restore. Reopen menghapus completed_at aktif tetapi mempertahankan riwayat completion. Archive tidak mengubah status atau menghapus sumber.
 
 FileAsset: discovered → available setelah copy atau link sukses. preview_status (ready/unsupported/failed), index_status (queued/indexing/indexed/stale/failed/unsupported), dan availability (available/missing/trashed) terpisah. File boleh dibuka sebelum indexing selesai. Index gagal tidak berarti file hilang.
 

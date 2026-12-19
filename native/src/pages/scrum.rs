@@ -1,9 +1,10 @@
 //! The Scrum board, drawn after the React client's sprint board.
 
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, TextInput};
+use rune_kit::{Dialog, Kit, TextInput};
 use vestra_core::{Sprint, Task};
 
+use super::parts::{Look, btn};
 use crate::App;
 use crate::i18n::t;
 use crate::ui::{self, day_of};
@@ -31,6 +32,8 @@ pub struct ScrumView {
     pub adds: [rune::TextEdit; 5],
     pub carry: super::scrum_drag::Carry,
     pub lanes: super::scrum_drag::Lanes,
+    /// The Done-card move waiting for explicit confirmation.
+    pub reopen: Option<(i64, &'static str)>,
 }
 
 pub(super) fn face(size: f32, weight: f32) -> TextStyle {
@@ -139,6 +142,10 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
                 .press_on_return()
                 .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
                 .on_press(move |s: &mut App| {
+                    if done {
+                        s.scrum.reopen = Some((id, next));
+                        return;
+                    }
                     s.store.write(|connection| {
                         vestra_core::set_task_status(connection, id, next.into())
                     });
@@ -294,7 +301,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         };
         head = head
             .child(el().grow(1.0))
-            .child(chip(format!("WIP {} / 3", list.len()), ink));
+            .child(chip(format!("{} {} / 3", t("Limit"), list.len()), ink));
     }
     let (lane_fill, lane_edge) = match super::scrum_drag::verdict(s, index) {
         super::scrum_drag::Verdict::Elsewhere => (c.layer_01, c.border_muted),
@@ -304,7 +311,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
     let mut body = col()
         .key(format!("column-{status}"))
         .grow(1.0)
-        .min_w(180.0)
+        .min_w(160.0)
         .h_full()
         .px(10.0)
         .py(10.0)
@@ -391,16 +398,73 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
 
 /// The five status columns, with the card being dragged drawn on top.
 pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
-    let mut board = row()
+    let mut lanes = row()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(14.0)
-        .on_layout(|s: &mut App, rect| s.scrum.lanes.board = rect);
+        .scroll_x()
+        .scroll_drag_auto_scroll(rune::DragAutoScroll::default().on_pointer_drag(true));
     for index in 0..ui::STATUSES.len() {
-        board = board.child(column(s, index, items, k));
+        lanes = lanes.child(column(s, index, items, k));
     }
-    board.children(super::scrum_drag::ghost(s, k))
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .on_layout(|s: &mut App, rect| s.scrum.lanes.board = rect)
+        .child(lanes)
+        .children(super::scrum_drag::ghost(s, k))
+}
+
+/// The confirmation shown before a completed task leaves Done through a board drag.
+pub fn reopen_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some((id, next)) = s.scrum.reopen else {
+        return;
+    };
+    let target = ui::status_label(next);
+    let move_label = format!("{} {target}", t("Move to"));
+    let mut dialog = Dialog::new("board-reopen", t("Move out of Done?"))
+        .description(t(
+            "Warning: this task is already marked done. Moving it will reopen the task and clear its completion date.",
+        ))
+        .width(430.0)
+        .fit()
+        .open(true)
+        .click_outside(false)
+        .close_button(false)
+        .on_close(|s: &mut App| s.scrum.reopen = None);
+    if let Some(task) = s.store.task(id) {
+        dialog = dialog.child(
+            col().w_full().padding(16.0).child(
+                text(task.title.clone())
+                    .font(face(12.5, 650.0))
+                    .color(k.c.text_base)
+                    .wrap(),
+            ),
+        );
+    }
+    dialog
+        .footer(
+            row()
+                .gap(8.0)
+                .child(
+                    btn(None, t("Keep done"), Look::Outline, false, k)
+                        .key("reopen-cancel")
+                        .on_press(|s: &mut App| s.scrum.reopen = None),
+                )
+                .child(
+                    btn(None, &move_label, Look::Primary, false, k)
+                        .key("reopen-confirm")
+                        .on_press(move |s: &mut App| {
+                            s.scrum.reopen = None;
+                            s.store.write(|connection| {
+                                vestra_core::set_task_status(connection, id, next.into())
+                            });
+                        }),
+                ),
+        )
+        .build(k, layer);
 }
 
 /// The sprint on the board: the picked one, else the active one, else the first.

@@ -173,13 +173,16 @@ stateDiagram-v2
     review --> todo
     review --> done
     review --> cancelled
-    done --> todo: reopen eksplisit
+    done --> backlog: reopen terkonfirmasi
+    done --> todo: reopen terkonfirmasi
+    done --> in_progress: reopen terkonfirmasi
+    done --> review: reopen terkonfirmasi
     cancelled --> todo: reopen eksplisit
     done --> [*]
     cancelled --> [*]
 ```
 
-Catatan: `todo → review` dan `in_progress → backlog` **tidak** diizinkan langsung; Review harus lewat `in_progress`, sedangkan kembali ke Backlog dari pekerjaan aktif lewat `todo`. `done` hanya bisa dibuka kembali ke `todo`, tidak langsung ke `in_progress`.
+Catatan: `todo → review` dan `in_progress → backlog` **tidak** diizinkan langsung; Review harus lewat `in_progress`, sedangkan kembali ke Backlog dari pekerjaan aktif lewat `todo`. `done` dapat dibuka kembali ke kolom aktif mana pun, tetapi drag board menampilkan konfirmasi karena `completed_at` akan dikosongkan.
 
 Dua jalur pembuangan di Inbox berperilaku beda:
 
