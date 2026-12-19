@@ -69,7 +69,7 @@ pub fn active_ink(k: &Kit) -> Color {
     if theme().pink { k.c.bg_contrast } else { k.c.text_base }
 }
 
-pub const STATUSES: [&str; 5] = ["todo", "in_progress", "blocked", "review", "done"];
+pub const STATUSES: [&str; 5] = ["backlog", "todo", "in_progress", "review", "done"];
 pub const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
 
 pub fn is_open(task: &Task) -> bool {
@@ -78,9 +78,10 @@ pub fn is_open(task: &Task) -> bool {
 
 pub fn status_label(status: &str) -> &'static str {
     match status {
+        "backlog" => t("Backlog"),
+        "todo" => t("To do"),
         "in_progress" => t("In progress"),
         "review" => t("Review"),
-        "blocked" => t("Blocked"),
         "done" => t("Done"),
         "cancelled" => t("Archived"),
         _ => t("To do"),

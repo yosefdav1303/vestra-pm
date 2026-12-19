@@ -135,7 +135,7 @@ export function ScrumPage() {
       {
         onSuccess: (task) => {
           void (async () => {
-            for (const nextStatus of statusPath("todo", status).slice(1)) {
+            for (const nextStatus of statusPath("backlog", status).slice(1)) {
               await setStatus.mutateAsync({ id: task.id, nextStatus });
             }
           })().catch(() => undefined);

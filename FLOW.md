@@ -156,29 +156,30 @@ Backend memvalidasi transisi di `transition_allowed()`. Transisi yang tidak vali
 
 ```mermaid
 stateDiagram-v2
-    [*] --> todo: create_task / convert_note_to_task
+    [*] --> backlog: create_task / convert_note_to_task
+    backlog --> todo
+    backlog --> in_progress
+    backlog --> done
+    backlog --> cancelled
+    todo --> backlog
     todo --> in_progress
     todo --> done
+    todo --> cancelled
+    in_progress --> todo
     in_progress --> review
     in_progress --> done
-    in_progress --> blocked
     in_progress --> cancelled
-    review --> done
     review --> in_progress
-    review --> blocked
+    review --> todo
+    review --> done
     review --> cancelled
-    blocked --> in_progress
-    blocked --> review
-    blocked --> todo
-    blocked --> cancelled
     done --> todo: reopen eksplisit
     cancelled --> todo: reopen eksplisit
-    todo --> cancelled
     done --> [*]
     cancelled --> [*]
 ```
 
-Catatan: `todo → blocked` dan `todo → review` **tidak** diizinkan; harus lewat `in_progress`. `done` hanya bisa dibuka kembali ke `todo`, tidak langsung ke `in_progress`.
+Catatan: `todo → review` dan `in_progress → backlog` **tidak** diizinkan langsung; Review harus lewat `in_progress`, sedangkan kembali ke Backlog dari pekerjaan aktif lewat `todo`. `done` hanya bisa dibuka kembali ke `todo`, tidak langsung ke `in_progress`.
 
 Dua jalur pembuangan di Inbox berperilaku beda:
 

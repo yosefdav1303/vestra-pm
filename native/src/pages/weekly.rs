@@ -8,13 +8,11 @@ use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use rune::{El, col, icon, row, spacer, text};
 use rune_kit::Kit;
 use rusqlite::{Connection, params};
-use std::collections::HashMap;
 
 pub(super) struct Digest {
     revision: (u64, u64, Option<i64>),
     first: NaiveDate,
     changes: Vec<Event>,
-    blocked: HashMap<i64, i64>,
     questions: Option<(i64, Vec<String>)>,
 }
 
@@ -26,15 +24,6 @@ fn read(
     end: NaiveDate,
 ) -> rusqlite::Result<Digest> {
     let changes = events(db, id, start(first), start(end))?;
-    let mut query = db.prepare_cached(
-        "SELECT t.id, MAX(c.created_at) FROM tasks t JOIN task_comments c ON c.task_id=t.id
-         WHERE t.project_id=?1 AND t.status='blocked' AND t.deleted_at IS NULL
-           AND c.kind='activity' AND c.body LIKE 'Status changed from % to blocked'
-         GROUP BY t.id",
-    )?;
-    let blocked = query
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
     let mut sources = db.prepare_cached(
         "SELECT id FROM notes WHERE project_id=?1 AND deleted_at IS NULL AND folder!=?2
          AND NOT EXISTS (SELECT 1 FROM meeting_outputs WHERE note_id=notes.id)
@@ -55,7 +44,6 @@ fn read(
         revision: s.store.revision(),
         first,
         changes,
-        blocked,
         questions,
     })
 }
@@ -248,9 +236,9 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
         .child(ui::eyebrow(t("Current progress"), k))
         .child(ui::bar(sum.done.len(), sum.items.len(), k));
     for (status, color) in [
+        ("backlog", "#8b95a5"),
         ("todo", "#6bbfe8"),
         ("in_progress", "#edbe5a"),
-        ("blocked", "#f2716b"),
         ("review", "#a78bfa"),
         ("done", "#4fcf8c"),
     ] {
@@ -281,36 +269,6 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
     );
     if previous {
         return row().w_full().gap(22.).child(timeline).child(progress);
-    }
-    for task in sum.open.iter().filter(|t| t.status == "blocked") {
-        let task_id = task.id;
-        let since = digest.blocked.get(&task_id).copied().and_then(ui::day_of);
-        let label = since.map_or_else(
-            || t("Blocked").to_owned(),
-            |day| format!("{} {}", t("Blocked since"), short_day(day)),
-        );
-        timeline = timeline.child(
-            col()
-                .w_full()
-                .gap(5.)
-                .padding(12.)
-                .radius(9.)
-                .fill(ui::rgb("#edbe5a").alpha(0.09))
-                .role("button")
-                .label(task.title.clone())
-                .focusable(true)
-                .press_on_return()
-                .key(format!("weekly-blocked-{task_id}"))
-                .on_press(move |s: &mut App| s.edit_task(task_id))
-                .child(text(label).font(face(12., 600.)).color(ui::rgb("#edbe5a")))
-                .child(
-                    text(task.title.clone())
-                        .font(face(14., 600.))
-                        .color(k.c.text_base)
-                        .w_full()
-                        .wrap(),
-                ),
-        );
     }
     if let Some((note, questions)) = &digest.questions {
         let note = *note;
@@ -369,10 +327,10 @@ mod tests {
             params![from, until, id],
         )
         .unwrap();
-        db.execute("INSERT INTO task_comments(task_id,kind,body,created_at) VALUES(?1,'activity','Status changed from todo to blocked',?2)",params![id,until-1]).unwrap();
+        db.execute("INSERT INTO task_comments(task_id,kind,body,created_at) VALUES(?1,'activity','Status changed from todo to review',?2)",params![id,until-1]).unwrap();
         let changes = events(&db, project, from, until).unwrap();
         assert_eq!(changes.len(), 2);
-        assert!(changes[0].kind.ends_with("to blocked"));
+        assert!(changes[0].kind.ends_with("to review"));
         assert_eq!(changes[1].kind, "new");
         assert_eq!(
             events(&db, project, until, until + 1).unwrap()[0].kind,

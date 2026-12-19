@@ -2326,14 +2326,17 @@ html .stage {
     flex: none;
   }
   /* Warna mengikuti status, sama dengan kolom Board. */
+  .tl-ms i.st-backlog {
+    background: var(--dim);
+  }
   .tl-ms i.st-todo {
     background: var(--blue);
   }
   .tl-ms i.st-in_progress {
     background: var(--amber);
   }
-  .tl-ms i.st-blocked {
-    background: var(--red);
+  .tl-ms i.st-review {
+    background: var(--violet);
   }
   .tl-ms i.st-done {
     background: var(--ok);
@@ -4397,6 +4400,10 @@ html.win-frameless.win-max #root {
     border: 1px solid var(--bd);
     cursor: default;
   }
+  .pw-tl-bar.st-backlog {
+    background: color-mix(in srgb, var(--dim) 16%, transparent);
+    border-color: var(--dim);
+  }
   .pw-tl-bar.st-todo {
     background: var(--blue-bg);
     border-color: var(--blue);
@@ -4405,9 +4412,9 @@ html.win-frameless.win-max #root {
     background: var(--amber-bg);
     border-color: var(--amber);
   }
-  .pw-tl-bar.st-blocked {
-    background: var(--red-bg);
-    border-color: var(--red);
+  .pw-tl-bar.st-review {
+    background: var(--violet-bg);
+    border-color: var(--violet);
   }
   .pw-tl-bar.st-done {
     background: var(--ok-bg);

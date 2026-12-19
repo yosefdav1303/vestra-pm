@@ -1,4 +1,4 @@
-import { CornerDownLeft, GripVertical, OctagonAlert, Trash2 } from "lucide-react";
+import { CornerDownLeft, GripVertical, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
 import { useArchiveTask, useSetTaskStatus } from "@/renderer/hooks/use-tasks";
@@ -9,9 +9,9 @@ import { ALLOWED_STATUS, STATUS_LABEL } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 
 export const BOARD_COLUMNS: TaskStatus[] = [
+  "backlog",
   "todo",
   "in_progress",
-  "blocked",
   "review",
   "done",
 ];
@@ -136,14 +136,6 @@ function Card({
         </div>
       ) : null}
       <p>{task.title}</p>
-      {task.status === "blocked" ? (
-        <div className="row red" style={{ fontSize: 11.5 }}>
-          <OctagonAlert />
-          {task.description
-            ? t("Waiting on: {0}", task.description.slice(0, 60))
-            : "Blocked"}
-        </div>
-      ) : null}
       <div className="row" style={{ fontSize: 11.5 }}>
         <span
           className={cn("row", late ? "red" : today ? "amber" : "mut")}
@@ -298,9 +290,7 @@ export function TaskBoard({
                   : t("+ {0} more done tasks", list.length - 3)}
               </button>
             ) : null}
-            {/* Kolom blocked tidak punya input: todo → blocked bukan transisi
-                yang valid, task dibuat dulu lalu dipindah. */}
-            {onAdd && status !== "blocked" ? (
+            {onAdd ? (
               <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
             ) : null}
           </div>

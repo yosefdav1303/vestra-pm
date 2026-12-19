@@ -34,7 +34,7 @@ export function ProjectBoard({
             {
               onSuccess: (task) => {
                 void (async () => {
-                  for (const nextStatus of statusPath("todo", status).slice(
+                  for (const nextStatus of statusPath("backlog", status).slice(
                     1,
                   )) {
                     await setStatus.mutateAsync({ id: task.id, nextStatus });

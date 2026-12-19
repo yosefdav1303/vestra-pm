@@ -9,6 +9,7 @@ use crate::i18n::t;
 use crate::ui::{self, day_of};
 
 pub(crate) const BLUE: &str = "#6bbfe8";
+const BACKLOG: &str = "#8b95a5";
 const AMBER: &str = "#edbe5a";
 const RED: &str = "#f2716b";
 const REVIEW: &str = "#a78bfa";
@@ -38,27 +39,28 @@ pub(super) fn face(size: f32, weight: f32) -> TextStyle {
 
 fn ink_of(status: &str) -> Color {
     ui::rgb(match status {
+        "backlog" => BACKLOG,
         "todo" => BLUE,
         "in_progress" => AMBER,
         "review" => REVIEW,
-        "blocked" => RED,
         _ => OK,
     })
 }
 
 fn name_of(status: &str) -> &'static str {
     match status {
-        "todo" => "Todo",
+        "backlog" => "Backlog",
+        "todo" => "To do",
         "in_progress" => "In progress",
         "review" => "Review",
-        "blocked" => "Blocked",
         _ => "Done",
     }
 }
 
 fn next_status(status: &str) -> &'static str {
     match status {
-        "todo" | "blocked" => "in_progress",
+        "backlog" => "todo",
+        "todo" => "in_progress",
         "in_progress" => "review",
         "review" => "done",
         _ => "todo",
@@ -220,15 +222,6 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
             .color(c.text_base)
             .wrap(),
     );
-    if task.status == "blocked" {
-        body = body.child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(icon(&ui::ALERT, 13.0).color(ui::rgb(RED)))
-                .child(text("Blocked").font(face(11.5, 400.0)).color(ui::rgb(RED))),
-        );
-    }
     body.child(foot)
 }
 
@@ -257,11 +250,11 @@ fn add_to(s: &mut App, index: usize) {
             project,
             sprint,
         )?;
-        if status == "todo" {
+        if status == "backlog" {
             return Ok(task);
         }
-        // A new task starts in Todo; Review and Done are reached through In progress.
-        if matches!(status, "review" | "done") {
+        // A new task starts in Backlog; Review is reached through In progress.
+        if status == "review" {
             vestra_core::set_task_status(connection, task.id, "in_progress".into())?;
         }
         vestra_core::set_task_status(connection, task.id, status.into())
@@ -311,7 +304,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
     let mut body = col()
         .key(format!("column-{status}"))
         .grow(1.0)
-        .min_w(if status == "blocked" { 104.0 } else { 180.0 })
+        .min_w(180.0)
         .h_full()
         .px(10.0)
         .py(10.0)
@@ -365,9 +358,6 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
             .min_h(0.0)
             .scroll(rune::ScrollSpec::default()),
     );
-    if status == "blocked" {
-        return body;
-    }
     body.child(
         row()
             .w_full()

@@ -73,11 +73,17 @@ describe("format", () => {
 });
 
 describe("task status flow", () => {
-  it("mengizinkan task blocked diselesaikan langsung", () => {
-    expect(ALLOWED_STATUS.blocked).toContain("done");
+  it("mengizinkan backlog diprioritaskan atau diselesaikan langsung", () => {
+    expect(ALLOWED_STATUS.backlog).toContain("todo");
+    expect(ALLOWED_STATUS.backlog).toContain("done");
   });
 
   it("menjangkau review lewat in progress untuk task baru", () => {
+    expect(statusPath("backlog", "review")).toEqual([
+      "backlog",
+      "in_progress",
+      "review",
+    ]);
     expect(statusPath("todo", "review")).toEqual([
       "todo",
       "in_progress",

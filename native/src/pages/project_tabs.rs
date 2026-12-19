@@ -29,10 +29,10 @@ fn chip(words: String, ink: Color) -> El {
 
 fn status_ink(status: &str, k: &Kit) -> Color {
     match status {
+        "backlog" => ui::rgb("#8b95a5"),
         "todo" => ui::rgb(BLUE),
         "in_progress" => ui::rgb(AMBER),
         "review" => ui::rgb("#a78bfa"),
-        "blocked" => ui::rgb(RED),
         "done" => ui::rgb(OK),
         _ => k.c.text_muted,
     }

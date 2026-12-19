@@ -10,10 +10,10 @@ import { z } from "zod";
 const int = z.number().int();
 
 export const taskStatusSchema = z.enum([
+  "backlog",
   "todo",
   "in_progress",
   "review",
-  "blocked",
   "done",
   "cancelled",
 ]);
