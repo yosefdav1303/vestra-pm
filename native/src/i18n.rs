@@ -1055,6 +1055,7 @@ pub fn t(source: &str) -> &str {
         "Undo last bulk edit" => "Undo bulk edit terakhir",
         "Move to trash" => "Pindahkan ke sampah",
         "Edit task" => "Edit task",
+        "Off" => "Nonaktif",
         "Low" => "Rendah",
         "Medium" => "Sedang",
         "High" => "Tinggi",

@@ -252,9 +252,9 @@ pub fn outgoing(earlier: &[(bool, String)], docs: &[Doc], prompt: &str) -> Strin
 }
 
 pub fn button(k: &Kit) -> El {
-    el().size(26.0, 26.0)
+    el().size(28.0, 28.0)
         .center()
-        .radius(7.0)
+        .radius(8.0)
         .hover_fill(k.c.layer_02)
         .role("button")
         .label(t("Attach image or document"))
