@@ -18,6 +18,9 @@ fn status_menus_show_only_the_current_status_and_valid_moves() {
         status_choices("review"),
         ["todo", "in_progress", "review", "done"]
     );
-    assert_eq!(status_choices("done"), ["todo", "done"]);
+    assert_eq!(
+        status_choices("done"),
+        ["backlog", "todo", "in_progress", "review", "done"]
+    );
     assert_eq!(status_choices("cancelled"), ["todo", "cancelled"]);
 }

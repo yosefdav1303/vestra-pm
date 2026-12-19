@@ -816,6 +816,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Settings => pages::settings(s, &k),
     };
     pages::detail_dialog(s, &k, &mut layer, cx.window_size());
+    pages::scrum_reopen_dialog(s, &k, &mut layer);
     pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
     pages::ctx_menu(s, &k, &mut layer, cx.window_size().1);

@@ -81,16 +81,18 @@ pub fn drag_card(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
                 return;
             };
             let next = ui::STATUSES[index];
-            let moves = s
-                .store
-                .tasks
-                .iter()
-                .find(|task| task.id == id)
-                .is_some_and(|task| vestra_core::transition_allowed(&task.status, next));
-            if moves {
-                s.store
-                    .write(|connection| vestra_core::set_task_status(connection, id, next.into()));
+            let Some(task) = s.store.tasks.iter().find(|task| task.id == id) else {
+                return;
+            };
+            if !vestra_core::transition_allowed(&task.status, next) {
+                return;
             }
+            if task.status == "done" && next != "done" {
+                s.scrum.reopen = Some((id, next));
+                return;
+            }
+            s.store
+                .write(|connection| vestra_core::set_task_status(connection, id, next.into()));
         }
     }
 }

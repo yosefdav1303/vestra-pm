@@ -628,7 +628,7 @@ pub fn transition_allowed(current: &str, next: &str) -> bool {
         "todo" => matches!(next, "backlog" | "in_progress" | "done" | "cancelled"),
         "in_progress" => matches!(next, "todo" | "review" | "done" | "cancelled"),
         "review" => matches!(next, "in_progress" | "todo" | "done" | "cancelled"),
-        "done" => next == "todo",
+        "done" => matches!(next, "backlog" | "todo" | "in_progress" | "review"),
         "cancelled" => next == "todo",
         _ => false,
     }

@@ -270,11 +270,13 @@ fn transisi_status_mengikuti_aturan_backend() {
     );
     assert_eq!(done["status"], "done");
 
-    // Done hanya bisa dibuka ke todo.
-    harness.err(
+    // Done bisa dibuka lagi ke kolom aktif; completion metadata ikut bersih.
+    let reopened_active = harness.ok(
         "set_task_status",
         json!({ "taskId": id, "nextStatus": "in_progress" }),
     );
+    assert_eq!(reopened_active["status"], "in_progress");
+    assert!(reopened_active["completed_at"].is_null());
 
     let reopened = harness.ok(
         "set_task_status",

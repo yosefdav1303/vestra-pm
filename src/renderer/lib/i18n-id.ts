@@ -300,6 +300,12 @@ export const ID: Record<string, string> = {
   "Add a task, press Enter…": "Tulis task, lalu Enter…",
   "Drop tasks here": "Seret task ke sini",
   "Move to": "Pindah ke",
+  "Move out of Done?": "Pindahkan dari Selesai?",
+  "Warning: this task is already marked done. Moving it will reopen the task and clear its completion date.":
+    "Peringatan: task ini sudah ditandai selesai. Memindahkannya akan membuka ulang task dan menghapus tanggal selesainya.",
+  "Keep done": "Tetap selesai",
+  "Move to {0}": "Pindah ke {0}",
+  "Limit {0} / 3": "Batas {0} / 3",
   "Not a valid move from {0}": "Tidak bisa pindah dari {0}",
   "Project color {0}": "Warna project {0}",
   "No sprint": "Tanpa sprint",
