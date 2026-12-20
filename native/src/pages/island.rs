@@ -1149,11 +1149,15 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
             || (s.island.tab == 0 && s.island.detail.is_none()));
     let animated = match s.island.shell.mode {
         Mode::Pill => matches!(pill, Pill::Idle | Pill::Sky),
-        Mode::Open => weather_visible,
+        Mode::Open => weather_visible || agenda_pet_visible(s),
         Mode::Tucked | Mode::Dodged => false,
     };
     if animated && !s.island.shell.minimized {
-        let showing_weather = s.island.shell.open() || pill == Pill::Sky;
+        let showing_weather = if s.island.shell.open() {
+            weather_visible
+        } else {
+            pill == Pill::Sky
+        };
         let classic =
             showing_weather && s.island.shell.prefs.weather_icons == WeatherIcons::Classic;
         changed |= tick_art(s, tx, classic);
@@ -1162,6 +1166,14 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         tx.wake_after(wait);
     }
     changed || before != (s.island.shell.mode, s.island.shell.prefs)
+}
+
+fn agenda_pet_visible(s: &App) -> bool {
+    s.island.tab == 0
+        && s.island.detail.is_none()
+        && s.island.shell.prefs.idle == Idle::Animal
+        && super::notch::due_counts(s) == (0, 0)
+        && super::notch::reminders(s).is_empty()
 }
 
 pub fn tick_preview(s: &mut App, tx: &mut Tx) -> bool {
