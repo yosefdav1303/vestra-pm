@@ -186,8 +186,18 @@ fn clock(title: &mut String) -> Option<NaiveTime> {
 }
 
 pub fn parse(input: &str, now: DateTime<Local>) -> Quick {
+    parse_with_clock(input, now, None)
+}
+
+pub(super) fn parse_with_clock(
+    input: &str,
+    now: DateTime<Local>,
+    picked: Option<NaiveTime>,
+) -> Quick {
     let mut title = input.trim().to_owned();
-    let time = clock(&mut title);
+    // Strip the typed clock even when the picker overrides it. Infer the day
+    // from the time that will actually be saved.
+    let time = picked.or(clock(&mut title));
     let pick = |title: &mut String, table: &[(&[&str], &'static str)]| {
         table
             .iter()

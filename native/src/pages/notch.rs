@@ -303,7 +303,7 @@ fn save_capture(s: &mut App, project: Option<i64>) -> Option<Captured> {
         });
     }
     let words = s.new_task.text.trim().to_owned();
-    let quick = super::quickadd::parse(&words, Local::now());
+    let quick = capture_input(s);
     let Ok(due) = capture_due(s, quick.due) else {
         s.store.error = Some(t("Enter a valid date and time (HH:MM).").to_owned());
         return None;
@@ -1193,8 +1193,12 @@ fn invalid_time(value: &str) -> bool {
     !input.is_empty() && (input.split_whitespace().count() != 1 || time_in(input).is_none())
 }
 
-// An explicit clock wins over text. Without a date or time, reminders
-// stay unscheduled and tasks default to noon today.
+fn capture_input(s: &App) -> super::quickadd::Quick {
+    let time = chrono::NaiveTime::parse_from_str(s.remind_time.text.trim(), "%H:%M").ok();
+    super::quickadd::parse_with_clock(&s.new_task.text, Local::now(), time)
+}
+
+// Without a date or time, reminders stay unscheduled and tasks default to noon today.
 fn capture_due(s: &App, parsed: Option<i64>) -> Result<Option<i64>, ()> {
     resolve_due(
         s.island.capture_day,
@@ -1322,7 +1326,7 @@ fn capture_dates(s: &App) -> El {
     } else {
         calendar::DAYS_EN
     };
-    let parsed = super::quickadd::parse(&s.new_task.text, Local::now());
+    let parsed = capture_input(s);
     let selected = capture_due(s, parsed.due).ok().flatten().and_then(day_of);
     for i in 0..7 {
         let date = first + Duration::days(i);
@@ -1441,7 +1445,7 @@ fn capture_tab(s: &App, k: &Kit) -> El {
     let options = if s.island.kind == 1 {
         super::notes_source::capture_tools()
     } else {
-        let quick = super::quickadd::parse(s.new_task.text.trim(), Local::now());
+        let quick = capture_input(s);
         let due = capture_due(s, quick.due);
         ready &= due.is_ok();
         let at = due.ok().flatten();
