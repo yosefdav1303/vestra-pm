@@ -1472,6 +1472,55 @@ pub fn t(source: &str) -> &str {
         "Preview in PDF tools" => "Pratinjau di PDF tools",
         "Loading preview…" => "Memuat pratinjau…",
         "Select all" => "Tandai semua",
+        "1 day left" => "Sisa 1 hari",
+        "1 task left" => "Sisa 1 tugas",
+        "Add a time like 14:30 to be reminded then." => {
+            "Tulis jam seperti 14:30 supaya diingatkan saat itu."
+        }
+        "Behavior" => "Perilaku",
+        "Ended" => "Sudah berakhir",
+        "Ends today" => "Berakhir hari ini",
+        "Focus session" => "Sesi fokus",
+        "Hide widget" => "Sembunyikan widget",
+        "Jot something down and add a time to be reminded." => {
+            "Tulis catatan, tambahkan jam kalau mau diingatkan."
+        }
+        "Keep widgets above other windows" => "Widget selalu di atas jendela lain",
+        "Next note" => "Catatan berikutnya",
+        "No active sprint" => "Belum ada sprint aktif",
+        "Nothing planned" => "Belum ada rencana",
+        "Off: widgets sit on the desktop like any window." => {
+            "Mati: widget berada di desktop seperti jendela biasa."
+        }
+        "Plan a task on the Calendar and it shows here." => {
+            "Jadwalkan tugas di Calendar, nanti muncul di sini."
+        }
+        "Remind today" => "Ingatkan hari ini",
+        "Remind tomorrow" => "Ingatkan besok",
+        "Small windows on your desktop. Switch on the ones you want, drag them where you like, and close one with its × button." => {
+            "Jendela kecil di desktop. Nyalakan yang kamu mau, geser ke posisi yang kamu suka, dan tutup dengan tombol ×."
+        }
+        "Small" => "Kecil",
+        "Start a sprint in Scrum and its progress shows here." => {
+            "Mulai sprint di Scrum, progresnya muncul di sini."
+        }
+        "Tall" => "Tinggi",
+        "Task for today, then Enter" => "Tugas hari ini, lalu Enter",
+        "Type a task or note" => "Ketik tugas atau catatan",
+        "Write a note" => "Tulis catatan",
+        "days left" => "hari lagi",
+        "done today" => "selesai hari ini",
+        "more in Today" => "lagi di Today",
+        "of 4" => "dari 4",
+        "tasks left" => "tugas tersisa",
+        "A sticky note with a reminder time" => "Catatan tempel dengan jam pengingat",
+        "Tasks due today, tick them off here" => "Tugas hari ini, centang langsung di sini",
+        "Type a task or note without opening Vestra" => {
+            "Ketik tugas atau catatan tanpa membuka Vestra"
+        }
+        "The running focus session" => "Sesi fokus yang sedang berjalan",
+        "What is planned for today" => "Rencana hari ini",
+        "Progress of the active sprint" => "Progres sprint aktif",
         other => other,
     }
 }

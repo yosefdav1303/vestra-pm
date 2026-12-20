@@ -228,7 +228,7 @@ pub fn tick_models(s: &mut App, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
-    if !(s.page == crate::Page::Settings && s.set.section == 5) {
+    if !(s.page == crate::Page::Settings && s.set.section == 6) {
         return changed;
     }
     let form = &s.set.ai;

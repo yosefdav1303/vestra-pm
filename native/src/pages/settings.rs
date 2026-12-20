@@ -44,6 +44,7 @@ const NAV: [(&str, &[(&str, &Icon)]); 3] = [
             ("Appearance", &ui::PALETTE),
             ("Notch", &ui::MONITOR),
             ("Shortcuts", &ui::KEYBOARD),
+            ("Widgets", &ui::GRID),
         ],
     ),
     (
@@ -1002,10 +1003,11 @@ pub fn settings(s: &App, k: &Kit) -> El {
         0 => appearance(s, k),
         1 => notch(s, k),
         2 => shortcuts(k),
-        3 => super::settings_system::workspace(s, k),
-        4 => super::settings_backup::backup(s, k),
-        5 => super::settings_ai::provider(s, k),
-        6 => super::settings_system::updates(s, k),
+        3 => super::desk_widgets::settings(s, k),
+        4 => super::settings_system::workspace(s, k),
+        5 => super::settings_backup::backup(s, k),
+        6 => super::settings_ai::provider(s, k),
+        7 => super::settings_system::updates(s, k),
         _ => about(k),
     };
     let scroll = col()

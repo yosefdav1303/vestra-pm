@@ -425,6 +425,45 @@ fn edit_reminders(s: &mut App, edit: impl FnOnce(&mut Vec<serde_json::Value>)) -
         .is_some()
 }
 
+/// How long a reminder may be late and still be announced; older ones are settled quietly.
+const ALERT_LATE: i64 = 600;
+
+fn alert_due(item: &serde_json::Value, now: i64) -> bool {
+    item["alerted"].as_bool() != Some(true) && item["at"].as_i64().is_some_and(|at| at <= now)
+}
+
+/// Whether a timed reminder is waiting to be announced, and the seconds until the next one.
+pub(super) fn unalerted_reminders(s: &App, now: i64) -> (bool, Option<i64>) {
+    let saved = s.store.setting(REMINDERS).unwrap_or_default();
+    let items = serde_json::from_str::<Vec<serde_json::Value>>(&saved).unwrap_or_default();
+    let due = items.iter().any(|item| alert_due(item, now));
+    let next = items
+        .iter()
+        .filter(|item| item["alerted"].as_bool() != Some(true))
+        .filter_map(|item| item["at"].as_i64())
+        .filter(|at| *at > now)
+        .min()
+        .map(|at| at - now);
+    (due, next)
+}
+
+/// Marks due reminders as announced and returns the words of those this window should
+/// announce. The mark is made under the write lock, so only one window gets each.
+pub(super) fn claim_reminder_alerts(s: &mut App, now: i64) -> Vec<String> {
+    let mut words = Vec::new();
+    edit_reminders(s, |items| {
+        for item in items.iter_mut().filter(|item| alert_due(item, now)) {
+            if item["at"].as_i64().is_some_and(|at| now - at <= ALERT_LATE)
+                && let Some(text) = item["text"].as_str()
+            {
+                words.push(text.to_owned());
+            }
+            item["alerted"] = serde_json::Value::Bool(true);
+        }
+    });
+    words
+}
+
 /// A time written as `14:30` in the words, as today's timestamp (tomorrow's once it has passed).
 pub fn time_in(words: &str) -> Option<i64> {
     let at = words.split_whitespace().find_map(|word| {
@@ -1973,6 +2012,16 @@ fn clock_and_weather(s: &App) -> El {
             .child(icon(&ui::CLOUD, 19.0).color(ink(0.75)))
             .child(hint(t("Weather")));
     }
+    let mut clock = row()
+        .gap(10.0)
+        .center_y()
+        .child(heading(&Local::now().format("%H:%M").to_string()).font(face(30.0, 680.0)));
+    // The empty agenda shows the pet large; beside the clock it keeps the busy days company.
+    let prefs = s.island.shell.prefs;
+    let busy = due_counts(s) != (0, 0) || !reminders(s).is_empty();
+    if prefs.idle == notch_style::Idle::Animal && busy {
+        clock = clock.child(notch_style::pet(prefs.pet, s.island.frame).size(38.0, 28.0));
+    }
     row()
         .w(258.0)
         .center_y()
@@ -1981,7 +2030,7 @@ fn clock_and_weather(s: &App) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(1.0)
-                .child(heading(&Local::now().format("%H:%M").to_string()).font(face(30.0, 680.0)))
+                .child(clock)
                 .child(hint(calendar::long_label(ui::today())).truncate()),
         )
         .child(

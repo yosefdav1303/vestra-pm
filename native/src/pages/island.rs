@@ -1195,8 +1195,6 @@ fn agenda_pet_visible(s: &App) -> bool {
     s.island.tab == 0
         && s.island.detail.is_none()
         && s.island.shell.prefs.idle == Idle::Animal
-        && super::notch::due_counts(s) == (0, 0)
-        && super::notch::reminders(s).is_empty()
 }
 
 pub fn tick_preview(s: &mut App, tx: &mut Tx) -> bool {

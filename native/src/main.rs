@@ -133,7 +133,10 @@ pub struct App {
     pub notch: bool,
     pub island: pages::Island,
     pub day: pages::Day,
-    refreshed: Instant,
+    /// This window is a desktop widget.
+    pub widget: Option<pages::Widget>,
+    pub wv: pages::WidgetView,
+    pub(crate) refreshed: Instant,
 }
 
 impl App {
@@ -168,7 +171,18 @@ impl App {
 }
 
 fn init() -> App {
+    // `widget today` on the command line draws that desktop widget alone.
+    if let Some(widget) = named_widget() {
+        let mut app = workspace(true);
+        app.widget = Some(widget);
+        return app;
+    }
     workspace(is_notch())
+}
+
+fn named_widget() -> Option<pages::Widget> {
+    let mut args = std::env::args().skip(1).skip_while(|arg| arg != "widget");
+    args.nth(1).and_then(|id| pages::Widget::named(&id))
 }
 
 fn workspace(notch: bool) -> App {
@@ -262,6 +276,8 @@ fn workspace(notch: bool) -> App {
         // `notch open agenda` on the command line draws that tab of the open panel.
         island: pages::Island::shown(wanted),
         day: pages::Day::default(),
+        widget: None,
+        wv: pages::WidgetView::default(),
         refreshed: Instant::now(),
     };
     if notch {
@@ -675,7 +691,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 .press_on_return()
                 .on_press(move |s: &mut App| {
                     s.page = Page::Settings;
-                    pages::select_settings(s, 6);
+                    pages::select_settings(s, 7);
                 })
                 .child(el().size(6.0, 6.0).radius(3.0).fill(k.c.success.fg))
                 .child(
@@ -729,6 +745,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .flatten();
     let k = kit(light, palette.as_deref());
     s.island.reduced_motion.set(cx.system_reduced_motion());
+    if let Some(widget) = s.widget {
+        return pages::widget_view(s, widget, &k);
+    }
     if s.notch {
         cx.zoom(s.island.shell.zoom());
         let notch = pages::notch(s, &k);
@@ -1052,6 +1071,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
+    if let Some(widget) = s.widget {
+        return pages::desk_widgets::poll(s, widget, tx);
+    }
     let mut changed = pages::poll_chat(s, tx);
     if single_instance::take_open_main() {
         show_main(tx);
@@ -1069,6 +1091,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         if moved {
             s.refreshed = Instant::now();
             s.timer.task = None;
+            if s.island.key == "notch" {
+                pages::desk_widgets::apply(s);
+            }
             s.query = TextEdit::new("");
             s.island.city = rune::TextEdit::new("");
             s.island.city_edit = false;
@@ -1119,6 +1144,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= pages::tick_alerts(s, tx);
+    changed |= pages::desk_widgets::tick_note_alerts(s, tx);
     changed
 }
 
@@ -1177,6 +1203,48 @@ fn notch_window(display: &rune::Display, key: &str) -> WindowSpec<App> {
         .resize_anchor(rune::ResizeAnchor::Top)
         .on_window(corners::register_notch)
         .on_window_released(corners::release_notch)
+}
+
+/// One desktop widget, where it was last left.
+pub fn widget_window(
+    widget: pages::Widget,
+    store: &store::Store,
+    displays: &[rune::Display],
+) -> WindowSpec<App> {
+    let saved = pages::desk_widgets::saved_place(store, widget);
+    let mut state = workspace(true);
+    state.widget = Some(widget);
+    // As the Notch: native alpha where there is a GPU window, a keyed CPU window on Windows.
+    let transparent = !corners::keyed_notch() && std::env::var_os("VESTRA_NOTCH_OPAQUE").is_none();
+    let options = rune::WindowOptions {
+        transparent,
+        borderless: true,
+        always_on_top: store.setting("widgets.on_top").as_deref() == Some("true"),
+        resizable: false,
+        position: pages::desk_widgets::position(widget, saved, displays),
+        min_size: Some((0.0, 0.0)),
+        ..rune::WindowOptions::default()
+    }
+    .windows(rune::WindowsWindowOptions::default().skip_taskbar(true));
+    let window = WindowSpec::new(widget.key(), spec("Vestra widget", widget.size()));
+    let window = if transparent {
+        window
+    } else {
+        window.cpu_first(rune::CpuFirst::Only)
+    };
+    window
+        .state(state)
+        .configured_options(options)
+        .on_window(pages::desk_widgets::register)
+        .on_window_released(pages::desk_widgets::release)
+}
+
+fn widget_windows(displays: &[rune::Display]) -> Vec<WindowSpec<App>> {
+    let store = store::Store::open(true);
+    pages::desk_widgets::parse(&store.setting("widgets.shown").unwrap_or_default())
+        .into_iter()
+        .map(|widget| widget_window(widget, &store, displays))
+        .collect()
 }
 
 /// A Notch for every display: the primary first, then the others left to right.
@@ -1448,7 +1516,9 @@ fn main() {
         .skip(1)
         .any(|arg| arg.starts_with("--") && arg != autostart::FLAG)
     {
-        let size = if is_notch() {
+        let size = if let Some(widget) = named_widget() {
+            widget.size()
+        } else if is_notch() {
             pages::notch_size(&workspace(true))
         } else {
             (1180.0, 760.0)
@@ -1467,11 +1537,13 @@ fn main() {
     hotkey::start();
     rune::run_windows(|displays| {
         // Started at sign-in, only the Notch shows; it opens the main window when asked.
-        if autostart::launched_at_login() {
-            return notch_windows(displays);
-        }
-        let mut windows = vec![centered_main_window(displays)];
+        let mut windows = if autostart::launched_at_login() {
+            Vec::new()
+        } else {
+            vec![centered_main_window(displays)]
+        };
         windows.extend(notch_windows(displays));
+        windows.extend(widget_windows(displays));
         windows
     });
     drop(claim);

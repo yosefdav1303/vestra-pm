@@ -255,7 +255,7 @@ pub fn tick_ai(s: &mut App, tx: &mut Tx) -> bool {
         land(s, index, reply);
     }
     let shown =
-        (s.page == crate::Page::Settings && s.set.section == 5) || s.page == crate::Page::Assistant;
+        (s.page == crate::Page::Settings && s.set.section == 6) || s.page == crate::Page::Assistant;
     let busy = s
         .set
         .ai

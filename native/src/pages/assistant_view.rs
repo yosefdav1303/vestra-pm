@@ -561,7 +561,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             tool(&ui::SETTINGS, t("Set up provider"), k)
                 .key("chat-provider")
                 .on_press(|s: &mut App| {
-                    s.set.section = 5;
+                    s.set.section = 6;
                     s.page = Page::Settings;
                 }),
         )
