@@ -1,6 +1,6 @@
 //! Canvases and the items placed on them.
 
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::now_unix;
@@ -157,6 +157,48 @@ pub fn move_canvas_items(connection: &Connection, moves: &[(i64, f64, f64)]) -> 
                 params![x, y, now_unix(), id],
             )
             .map_err(|error| error.to_string())?;
+    }
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasBounds {
+    pub id: i64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl From<&CanvasItem> for CanvasBounds {
+    fn from(item: &CanvasItem) -> Self {
+        Self {
+            id: item.id,
+            x: item.x,
+            y: item.y,
+            w: item.w,
+            h: item.h,
+        }
+    }
+}
+
+/// Layout and its undo change geometry together without rewriting item content.
+pub fn set_canvas_bounds(
+    connection: &mut Connection,
+    items: &[CanvasBounds],
+) -> Result<(), String> {
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let now = now_unix();
+    for item in items {
+        let changed = transaction.execute(
+            "UPDATE canvas_items SET x = ?1, y = ?2, w = ?3, h = ?4, updated_at = ?5 WHERE id = ?6",
+            params![item.x, item.y, item.w, item.h, now, item.id],
+        ).map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Err("Canvas item not found".to_owned());
+        }
     }
     transaction.commit().map_err(|error| error.to_string())
 }

@@ -39,20 +39,7 @@ pub fn reference(line: &str) -> Option<(&str, i64)> {
     Some((name, id))
 }
 
-/// The line a note keeps for the picture `name` stored as file `id`.
-pub fn image_line(name: &str, id: i64) -> String {
-    let name: String = name
-        .chars()
-        .map(|c| {
-            if matches!(c, '[' | ']' | '\n') {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    format!("![{name}](vestra-file:{id})")
-}
+pub use vestra_core::image_line;
 
 /// Starts decoding every picture the open note points at and has not loaded yet.
 pub fn load(s: &mut App) {
@@ -69,7 +56,7 @@ pub fn load(s: &mut App) {
         let Some(file) = s.store.files.iter().find(|file| file.id == id) else {
             continue;
         };
-        let Ok(path) = vestra_core::file_asset_path(&root, &file.relative_path) else {
+        let Ok(path) = file.disk_path(&root) else {
             continue;
         };
         if let Ok(bytes) = std::fs::read(path) {

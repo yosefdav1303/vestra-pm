@@ -1,4 +1,7 @@
-use super::math_answer;
+use super::{
+    ask_prompt, decode_entities, language_matches, math_answer, parse_google_translate, search_hits,
+    source_choice, target_choice,
+};
 
 #[test]
 fn plain_arithmetic() {
@@ -36,4 +39,74 @@ fn words_are_not_math() {
     assert_eq!(math_answer("++++"), None);
     assert_eq!(math_answer("1/0"), None);
     assert_eq!(math_answer("(2+3"), None);
+}
+
+#[test]
+fn google_translate_response_joins_chunks_and_reads_detection() {
+    let data = serde_json::json!([
+        [["Bonjour ", "Good morning", null, null, 0], ["! Rendez-vous à la gare.", " See you at the station.", null, null, 0]],
+        null,
+        "en"
+    ]);
+    assert_eq!(
+        parse_google_translate(&data),
+        Ok(("Bonjour ! Rendez-vous à la gare.".to_owned(), "en".to_owned()))
+    );
+}
+
+#[test]
+fn google_translate_response_rejects_empty_text() {
+    let data = serde_json::json!([[], null, "en"]);
+    assert!(parse_google_translate(&data).is_err());
+}
+
+#[test]
+fn ask_history_goes_before_the_current_question() {
+    let turns = vec![
+        ("what’s due today?".to_owned(), "Three tasks.".to_owned()),
+        ("which first?".to_owned(), "Release notes.".to_owned()),
+    ];
+    let prompt = ask_prompt(&turns, "how long?");
+    assert!(prompt.find("what’s due today?").unwrap() < prompt.find("which first?").unwrap());
+    assert!(prompt.ends_with("User: how long?\nAssistant:"));
+}
+
+#[test]
+fn language_choices_cover_auto_and_target() {
+    assert_eq!(source_choice(0), None);
+    assert_eq!(source_choice(1), Some("id"));
+    assert_eq!(target_choice(1), ("en", "English"));
+}
+
+#[test]
+fn mymemory_entities_decode_to_plain_text() {
+    assert_eq!(decode_entities("it&#39;s &quot;good&quot; &amp; ready"), "it's \"good\" & ready");
+}
+
+#[test]
+fn language_search_matches_names_and_codes_without_case() {
+    assert!(language_matches("ara", "ar", "Arabic"));
+    assert!(language_matches("ZH", "zh-CN", "Chinese"));
+    assert!(language_matches("", "id", "Indonesian"));
+    assert!(!language_matches("swa", "id", "Indonesian"));
+}
+
+#[test]
+fn implicit_live_search_falls_back_to_no_results_when_search_fails() {
+    let result = search_hits(
+        Some(Err("Web search failed: HTTP 429".to_owned())),
+        false,
+    );
+
+    assert_eq!(result, Ok(Vec::new()));
+}
+
+#[test]
+fn explicit_web_search_failure_is_kept() {
+    let result = search_hits(
+        Some(Err("Web search failed: HTTP 429".to_owned())),
+        true,
+    );
+
+    assert_eq!(result, Err("Web search failed: HTTP 429".to_owned()));
 }

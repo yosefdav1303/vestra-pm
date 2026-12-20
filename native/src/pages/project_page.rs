@@ -42,12 +42,15 @@ pub enum Filter {
 
 #[derive(Default)]
 pub struct Workspace {
+    pub weekly: bool,
+    pub previous_week: bool,
+    pub(super) digest: std::cell::RefCell<Option<super::weekly::Digest>>,
     pub tab: Tab,
     pub filter: Filter,
     pub name: TextEdit,
     pub description: TextEdit,
     pub title: TextEdit,
-    pub due: TextEdit,
+    pub due: rune_kit::DateFieldState,
     pub confirm: bool,
 }
 
@@ -117,6 +120,8 @@ pub fn close_project(s: &mut App) {
 
 pub(super) fn go(s: &mut App, tab: Tab) {
     save(s, None);
+    s.projects.page.weekly = false;
+    s.projects.page.digest.take();
     s.projects.page.tab = tab;
 }
 
@@ -126,27 +131,15 @@ fn add_task(s: &mut App) {
     if title.is_empty() {
         return;
     }
-    let words = s.projects.page.due.text.trim().to_owned();
-    let due = super::timeline::parse_day(&words);
-    if !words.is_empty() && due.is_none() {
-        s.store.error = Some(t("Pick valid dates first").to_owned());
-        return;
-    }
-    let due = due.and_then(ui::noon);
-    let made = s.store.write(|connection| {
-        let task = vestra_core::create_task(
-            connection,
-            title,
-            String::new(),
-            "medium".into(),
-            Some(id),
-            None,
-        )?;
-        vestra_core::triage_task(connection, task.id, Some(id), None, None, due).map(|_| ())
+    let due = super::date_picker::selected(&s.projects.page.due).and_then(ui::noon);
+    let made = s.store.write(|db| {
+        let tx = db.transaction().map_err(|error| error.to_string())?;
+        super::planning::insert_task(&tx, &title, Some(id), due)?;
+        tx.commit().map_err(|error| error.to_string())
     });
     if made.is_some() {
         s.projects.page.title = TextEdit::new("");
-        s.projects.page.due = TextEdit::new("");
+        s.projects.page.due = Default::default();
     }
 }
 
@@ -264,7 +257,7 @@ pub(super) fn due_chip(task: &Task, k: &Kit) -> El {
     };
     let today = ui::today();
     let (words, ink) = if task.status == "done" {
-        (day.format("%-d %b").to_string(), k.c.text_muted)
+        (super::date_picker::short_day(day), k.c.text_muted)
     } else if day < today {
         (
             format!("{} {}", (today - day).num_days(), t("days")),
@@ -273,7 +266,7 @@ pub(super) fn due_chip(task: &Task, k: &Kit) -> El {
     } else if day == today {
         (t("today").to_owned(), ui::rgb(AMBER))
     } else {
-        (day.format("%-d %b").to_string(), k.c.text_muted)
+        (super::date_picker::short_day(day), k.c.text_muted)
     };
     text(words).font(face(12.0, 500.0)).color(ink)
 }
@@ -300,7 +293,7 @@ fn task_line(task: &Task, k: &Kit) -> El {
         .child(due_chip(task, k))
 }
 
-pub(super) fn add_row(s: &App, key: &'static str, k: &Kit) -> El {
+pub(super) fn add_row(s: &App, key: &'static str, k: &Kit, layer: &mut Vec<El>) -> El {
     row()
         .key(key)
         .w_full()
@@ -319,16 +312,15 @@ pub(super) fn add_row(s: &App, key: &'static str, k: &Kit) -> El {
                     .build(k),
             ),
         )
-        .child(
-            el().w(112.0).child(
-                TextInput::new(&s.projects.page.due)
-                    .placeholder("YYYY-MM-DD")
-                    .width(None)
-                    .on_edit(|s: &mut App| &mut s.projects.page.due)
-                    .on_submit(|s: &mut App, _: &mut Tx| add_task(s))
-                    .build(k),
-            ),
-        )
+        .child(el().w(156.).child(super::date_picker::field(
+            &s.projects.page.due,
+            "project-due",
+            t("Due date"),
+            super::date_picker::Style::Optional,
+            |s| &mut s.projects.page.due,
+            k,
+            layer,
+        )))
         .child(
             Button::new(t("Add"))
                 .variant(ButtonVariant::Outline)
@@ -363,15 +355,17 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
         .filter(|file| file.project_id == Some(id))
         .collect();
     if list.is_empty() {
-        card = card.child(note(t("No files in this project."), k));
+        card = card.child(note(t("No files in this project."), k).key("pw-files-empty"));
     }
     for file in list {
         let path = file.relative_path.clone();
+        let linked = file.is_linked();
         card = card.child(
             row()
                 .key(format!("pw-file-{}", file.id))
                 .w_full()
-                .h(30.0)
+                .min_h(if linked { 42.0 } else { 30.0 })
+                .py(4.0)
                 .gap(10.0)
                 .center_y()
                 .radius(7.0)
@@ -381,13 +375,22 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| super::files::open_file(s, &path, false))
-                .child(icon(&ui::PAPERCLIP, 14.0).color(k.c.text_muted))
+                .child(icon(if linked { &ui::LINK } else { &ui::PAPERCLIP }, 14.0).color(k.c.text_muted))
                 .child(
                     el().grow(1.0).w(0.0).child(
-                        text(file.name.clone())
-                            .font(face(13.0, 500.0))
-                            .color(k.c.text_base)
-                            .truncate(),
+                        col().w_full().gap(1.0)
+                            .child(
+                                text(file.name.clone())
+                                    .font(face(13.0, 500.0))
+                                    .color(k.c.text_base)
+                                    .truncate(),
+                            )
+                            .children(linked.then(|| {
+                                text(file.location.clone())
+                                    .font(face(10.5, 400.0))
+                                    .color(k.c.text_faint)
+                                    .truncate()
+                            })),
                     ),
                 )
                 .child(
@@ -398,9 +401,19 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
         );
     }
     card.child(
-        link(t("Open Files"), k)
-            .key("pw-files-open")
-            .on_press(|s: &mut App| s.page = Page::Files),
+        row().key("pw-files-actions").gap(10.0).center_y()
+            .child(
+                link(t("Attach files"), k)
+                    .key("pw-files-attach")
+                    .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                        super::files_actions::link_files(s, tx, Some(id))
+                    }),
+            )
+            .child(
+                link(t("Open Files"), k)
+                    .key("pw-files-open")
+                    .on_press(|s: &mut App| s.page = Page::Files),
+            ),
     )
 }
 
@@ -453,7 +466,10 @@ pub(super) fn notes_list(s: &App, id: i64, limit: usize, k: &Kit) -> Vec<El> {
         .collect()
 }
 
-fn overview(s: &App, project: &Project, sum: &Sums, k: &Kit) -> El {
+fn overview(s: &App, project: &Project, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El {
+    if s.projects.page.weekly {
+        return super::weekly::view(s, project.id, sum, k);
+    }
     let c = &k.c;
     let today = ui::today();
     let share = percent(sum.done.len(), sum.items.len());
@@ -506,7 +522,7 @@ fn overview(s: &App, project: &Project, sum: &Sums, k: &Kit) -> El {
             c.text_base,
             dim(sum.target.map_or_else(
                 || t("No due dates yet").to_owned(),
-                |day| format!("{} {}", t("Target"), day.format("%-d %b")),
+                |day| format!("{} {}", t("Target"), super::date_picker::short_day(day)),
             )),
             k,
         ));
@@ -528,7 +544,7 @@ fn overview(s: &App, project: &Project, sum: &Sums, k: &Kit) -> El {
     for task in sum.open.iter().take(5) {
         next = next.child(task_line(task, k));
     }
-    next = next.child(add_row(s, "pw-add", k));
+    next = next.child(add_row(s, "pw-add", k, layer));
     let mut marks = panel(k).child(ui::eyebrow(t("Milestones"), k));
     let mut dated: Vec<&&Task> = sum
         .items
@@ -576,21 +592,38 @@ fn overview(s: &App, project: &Project, sum: &Sums, k: &Kit) -> El {
             k,
         ));
     }
-    col().w_full().gap(12.0).child(kpis).child(
-        row()
-            .w_full()
-            .gap(12.0)
-            .child(col().grow(1.25).w(0.0).gap(12.0).child(next).child(marks))
-            .child(
-                col()
-                    .grow(1.0)
-                    .w(0.0)
-                    .gap(12.0)
-                    .child(files_card(s, project, k))
-                    .child(pages)
-                    .child(activity),
+    col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            row().w_full().center_y().child(
+                super::parts::btn(
+                    Some(&ui::CALENDAR_CHECK),
+                    t("Weekly digest"),
+                    super::parts::Look::Outline,
+                    false,
+                    k,
+                )
+                .key("weekly-open")
+                .on_press(|s: &mut App| s.projects.page.weekly = true),
             ),
-    )
+        )
+        .child(kpis)
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .child(col().grow(1.25).w(0.0).gap(12.0).child(next).child(marks))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .w(0.0)
+                        .gap(12.0)
+                        .child(files_card(s, project, k))
+                        .child(pages)
+                        .child(activity),
+                ),
+        )
 }
 
 fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -776,8 +809,8 @@ pub fn project_page(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) ->
         .count();
     let tab = s.projects.page.tab;
     let body = match tab {
-        Tab::Overview => overview(s, project, &sum, k),
-        Tab::Tasks => super::project_tabs::tasks_tab(s, &sum, k),
+        Tab::Overview => overview(s, project, &sum, k, layer),
+        Tab::Tasks => super::project_tabs::tasks_tab(s, &sum, k, layer),
         Tab::Files => files_card(s, project, k),
         Tab::Notes => super::project_tabs::notes_tab(s, id, k),
         Tab::Board => super::scrum::board(s, &sum.items, k),
@@ -787,7 +820,11 @@ pub fn project_page(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) ->
         body
     } else {
         col()
-            .key("pw-body")
+            .key(if s.projects.page.weekly {
+                "weekly-body"
+            } else {
+                "pw-body"
+            })
             .w_full()
             .grow(1.0)
             .min_h(0.0)

@@ -8,6 +8,7 @@ import {
   localWebAnswer,
   providerReady,
   wantsWebSearch,
+  webSearchQuery,
 } from "@/renderer/lib/assistant";
 import {
   fileExtension,
@@ -26,7 +27,7 @@ import {
   webResultSchema,
 } from "@/renderer/lib/ipc/integrations";
 import type { SearchHit } from "@/renderer/lib/ipc/schemas";
-import { ALLOWED_STATUS } from "@/renderer/lib/task-utils";
+import { ALLOWED_STATUS, statusPath } from "@/renderer/lib/task-utils";
 
 const hit = (overrides: Partial<SearchHit> = {}): SearchHit => ({
   entityType: "note",
@@ -72,8 +73,36 @@ describe("format", () => {
 });
 
 describe("task status flow", () => {
-  it("mengizinkan task blocked diselesaikan langsung", () => {
-    expect(ALLOWED_STATUS.blocked).toContain("done");
+  it("mengizinkan backlog diprioritaskan atau diselesaikan langsung", () => {
+    expect(ALLOWED_STATUS.backlog).toContain("todo");
+    expect(ALLOWED_STATUS.backlog).toContain("done");
+  });
+
+  it("mengizinkan task selesai dibuka ulang ke kolom aktif", () => {
+    expect(ALLOWED_STATUS.done).toEqual([
+      "backlog",
+      "todo",
+      "in_progress",
+      "review",
+    ]);
+    expect(ALLOWED_STATUS.done).not.toContain("cancelled");
+  });
+
+  it("menjangkau review lewat in progress untuk task baru", () => {
+    expect(statusPath("backlog", "review")).toEqual([
+      "backlog",
+      "in_progress",
+      "review",
+    ]);
+    expect(statusPath("todo", "review")).toEqual([
+      "todo",
+      "in_progress",
+      "review",
+    ]);
+    expect(statusPath("in_progress", "review")).toEqual([
+      "in_progress",
+      "review",
+    ]);
   });
 });
 
@@ -137,12 +166,22 @@ describe("assistant grounding", () => {
 
   it("mengenali permintaan yang butuh web search", () => {
     expect(wantsWebSearch("coba web search")).toBe(true);
-    expect(wantsWebSearch("harga IHSG sekarang berapa")).toBe(false);
+    expect(wantsWebSearch("harga IHSG sekarang berapa")).toBe(true);
+    expect(wantsWebSearch("bro harga saham sekarang brp")).toBe(true);
     expect(wantsWebSearch("Search the internet for Rust documentation")).toBe(
       true,
     );
     expect(wantsWebSearch("What is the weather in Jakarta today?")).toBe(false);
     expect(wantsWebSearch("apa itu inflasi")).toBe(false);
+    expect(wantsWebSearch("tell me what you know")).toBe(false);
+    expect(wantsWebSearch("harga saham untuk project saya")).toBe(false);
+  });
+
+  it("membersihkan filler chat dari query web", () => {
+    expect(webSearchQuery("bro harga saham sekarang brp?")).toBe(
+      "harga saham sekarang berapa",
+    );
+    expect(webSearchQuery("arti kata bro")).toBe("arti kata bro");
   });
 
   it("menyusun dan menjawab hasil web tanpa mengarang", () => {

@@ -1,6 +1,23 @@
-use vestra_core::CanvasItem;
+use vestra_core::{CanvasBounds as Node, CanvasItem};
 
-use super::canvas_tools::{Node, Saved, Step, layout, remap, stroke_box, svg};
+use super::canvas_layout::{Caption, arrange, sized_node};
+use super::canvas_tools::{Saved, Step, remap, save_export, stroke_box, svg};
+
+#[test]
+fn downloads_use_the_selected_name_and_leave_existing_files_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = dir.path().join("Rencana 1.2");
+    let drawing = svg(&[], |_| None);
+    let output = save_export(name.clone(), "svg", drawing.clone()).unwrap();
+    assert_eq!(output, dir.path().join("Rencana 1.2.svg"));
+    let error = save_export(name, "svg", "different".into()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(output).unwrap(), drawing);
+    let png = dir.path().join("Preview.PNG");
+    assert_eq!(save_export(png.clone(), "png", drawing).unwrap(), png);
+    assert!(image::open(png).is_ok());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
 
 fn saved(id: i64, from: Option<i64>, to: Option<i64>) -> Saved {
     Saved {
@@ -60,16 +77,42 @@ fn layout_puts_connected_nodes_in_later_columns() {
         node(2, 10.0, 10.0),
         node(3, 50.0, 400.0),
     ];
-    let placed = layout(&nodes, &[(1, 2), (2, 1)]);
-    // The cycle 1 -> 2 -> 1 must end; 3 has no connector and stays in the first column.
-    assert_eq!(placed.len(), 3);
-    let at = |id| placed.iter().find(|step| step.0 == id).unwrap();
-    assert!(at(1).1 != at(2).1);
-    let placed = layout(&nodes, &[(2, 1)]);
-    let at = |id| *placed.iter().find(|step| step.0 == id).unwrap();
-    assert_eq!(at(2), (2, 10.0, 10.0));
-    assert_eq!(at(3), (3, 10.0, 100.0));
-    assert_eq!(at(1), (1, 190.0, 10.0));
+    let layout = |edges: &[(i64, i64)]| {
+        let mut placed = nodes.clone();
+        arrange(&mut placed, edges, (80.0, 64.0), (900.0, 400.0));
+        placed
+    };
+    let cycle = layout(&[(1, 2), (2, 1)]);
+    assert_ne!(cycle[0].x, cycle[1].x);
+    let placed = layout(&[(2, 1)]);
+    assert_eq!((placed[1].x, placed[1].y), (10.0, 10.0));
+    assert_eq!((placed[2].x, placed[2].y), (10.0, 100.0));
+    assert_eq!(placed[0].x, 190.0);
+}
+
+#[test]
+fn long_diamond_captions_fit_without_changing_the_saved_label() {
+    let item = CanvasItem {
+        id: 1,
+        x: 5.0,
+        y: 5.0,
+        w: 170.0,
+        h: 64.0,
+        kind: "shape".into(),
+        text: "diamond\nSettlement sukses?\nX-Request-ID\n構成の確認".into(),
+        color: "amber".into(),
+        from_id: None,
+        to_id: None,
+        updated_at: 0,
+    };
+    let bounds = sized_node(&item, None);
+    let caption = Caption::shape(&item);
+    assert!(bounds.h > item.h);
+    assert!(caption.width as f64 / bounds.w + caption.height() as f64 / bounds.h < 0.95);
+    assert_eq!(
+        caption.lines.join("").replace(' ', ""),
+        "Settlementsukses?X-Request-ID構成の確認"
+    );
 }
 
 #[test]

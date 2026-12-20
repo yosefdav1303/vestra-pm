@@ -3,9 +3,31 @@
 use rune::{El, Icon, Key, KeyEvent, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, TextInput};
 
+use super::meeting_data::Mode;
 use super::parts::{face, page_icon};
 use crate::i18n::t;
 use crate::{App, PAGES, Page, ui};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Command {
+    Note(Mode),
+    Weekly,
+    Board,
+    Tasks,
+}
+
+pub(super) const COMMANDS: [(&str, &str, Command); 6] = [
+    (
+        "tindak-lanjut",
+        "Review meeting",
+        Command::Note(Mode::Review),
+    ),
+    ("keputusan", "View decisions", Command::Note(Mode::Decision)),
+    ("mingguan", "Weekly digest", Command::Weekly),
+    ("agenda", "Prepare agenda", Command::Note(Mode::Agenda)),
+    ("board", "Open Board", Command::Board),
+    ("tasks", "Tasks", Command::Tasks),
+];
 
 #[derive(Default)]
 pub struct PaletteView {
@@ -17,6 +39,8 @@ pub struct PaletteView {
 
 #[derive(Clone)]
 enum Run {
+    Local(Command, Option<i64>),
+    Guide(&'static str),
     Note(i64),
     Task(i64),
     Go(Page),
@@ -37,6 +61,144 @@ struct Entry {
 const SCOPES: [&str; 4] = ["All", "Pages", "Task", "File"];
 const HITS: usize = 8;
 
+fn launch(s: &mut App, command: Command, target: Option<i64>) {
+    super::flush_note(s);
+    if s.note_dirty.is_some() {
+        return;
+    }
+    match command {
+        Command::Note(mode) => {
+            if let Some(id) = target {
+                super::meeting::open(s, id, mode);
+            } else {
+                s.page = Page::Notes;
+            }
+        }
+        Command::Tasks => s.page = Page::Tasks,
+        Command::Weekly | Command::Board => {
+            if let Some(id) = target {
+                if s.projects.open.is_some() {
+                    super::close_project(s);
+                }
+                let weekly = matches!(command, Command::Weekly);
+                let tab = if weekly {
+                    super::project_page::Tab::Overview
+                } else {
+                    super::project_page::Tab::Board
+                };
+                super::project_page::open_project(s, id, tab);
+                s.projects.page.weekly = weekly;
+            } else {
+                s.page = Page::Projects;
+            }
+        }
+    }
+}
+
+pub(super) fn local(s: &mut App, prompt: &str) -> bool {
+    let Some(id) = prompt.strip_prefix('/') else {
+        return false;
+    };
+    let Some((_, _, cmd)) = COMMANDS.iter().find(|(name, _, _)| *name == id) else {
+        return false;
+    };
+    if s.set.pack.skills.iter().any(|skill| skill.id == id) {
+        return false;
+    }
+    s.chat.prompt = super::assistant::cleared_prompt();
+    if matches!(cmd, Command::Tasks) {
+        s.page = Page::Tasks;
+    } else {
+        s.palette.open = true;
+        s.palette.scope = 0;
+        s.palette.index = 0;
+        s.query = rune::TextEdit::new(format!("/{id} "));
+    }
+    true
+}
+
+fn commands(s: &App, fragment: &str) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let (prefix, filter) = fragment.split_once(' ').unwrap_or((fragment, ""));
+    let filter = filter.trim();
+    let note = if s.page == Page::Notes {
+        s.note.and_then(|id| s.store.note(id))
+    } else {
+        None
+    };
+    let current = if s.page == Page::Projects {
+        s.projects.open
+    } else {
+        note.and_then(|n| n.project_id)
+    };
+    for (id, label, cmd) in COMMANDS {
+        if !id.starts_with(prefix) {
+            continue;
+        }
+        let hint = format!("/{id}");
+        let mut push = |title: &str, target: Option<i64>| {
+            out.push(Entry {
+                group: "Skills",
+                glyph: &ui::SPARKLES,
+                label: title.to_owned(),
+                hint: hint.clone(),
+                kbd: "",
+                run: Run::Local(cmd, target),
+            })
+        };
+        let context = match cmd {
+            Command::Note(_) => note.map(|n| n.id),
+            Command::Weekly | Command::Board => current,
+            Command::Tasks => None,
+        };
+        if id != prefix || matches!(cmd, Command::Tasks) || (context.is_some() && filter.is_empty())
+        {
+            push(t(label), context);
+        } else if matches!(cmd, Command::Note(_)) {
+            for n in s
+                .store
+                .notes
+                .iter()
+                .filter(|n| {
+                    n.folder != super::ARCHIVE_FOLDER && n.title.to_lowercase().contains(filter)
+                })
+                .take(HITS)
+            {
+                push(&n.title, Some(n.id));
+            }
+        } else {
+            for project in s
+                .store
+                .projects
+                .iter()
+                .filter(|p| p.name.to_lowercase().contains(filter))
+                .take(HITS)
+            {
+                push(&project.name, Some(project.id));
+            }
+        }
+    }
+    if fragment.is_empty() {
+        for id in [
+            "database-designer",
+            "spec-to-implementation",
+            "knowledge-capture",
+            "meeting-prep",
+            "weekly-project-digest",
+        ] {
+            out.push(Entry {
+                group: "Notion Cookbook",
+                glyph: &ui::ARROW_UP_RIGHT,
+                label: id.to_owned(),
+                hint: "GitHub".into(),
+                kbd: "",
+                run: Run::Guide(id),
+            });
+        }
+    }
+    out
+}
+
 pub fn open_palette(s: &mut App, tx: &mut Tx) {
     s.palette.open = true;
     s.palette.scope = 0;
@@ -50,6 +212,18 @@ fn entries(s: &App) -> Vec<Entry> {
     let lower = needle.to_lowercase();
     let has = |words: &str| words.to_lowercase().contains(&lower);
     let scope = s.palette.scope;
+    if scope == 0
+        && let Some(fragment) = lower.strip_prefix('/')
+    {
+        let choices = commands(s, fragment);
+        if !choices.is_empty()
+            || COMMANDS
+                .iter()
+                .any(|(id, _, _)| fragment.split_whitespace().next() == Some(*id))
+        {
+            return choices;
+        }
+    }
     let mut out = Vec::new();
     if !lower.is_empty() {
         if scope == 0 || scope == 2 {
@@ -181,11 +355,26 @@ fn entries(s: &App) -> Vec<Entry> {
     out
 }
 
-fn run(s: &mut App, action: Run) {
+fn run(s: &mut App, action: Run, tx: &mut Tx) {
     let needle = s.query.text.trim().to_owned();
     s.palette.open = false;
     s.query = rune::TextEdit::new("");
     match action {
+        Run::Local(cmd, id) => {
+            if id.is_none() && !matches!(cmd, Command::Tasks) {
+                let name = COMMANDS.iter().find(|(_, _, v)| *v == cmd).unwrap().0;
+                open_palette(s, tx);
+                s.query = rune::TextEdit::new(format!("/{name} "));
+            } else {
+                launch(s, cmd, id);
+            }
+        }
+        Run::Guide(id) => {
+            tx.open_url(&format!(
+                "https://github.com/makenotion/notion-cookbook/tree/main/skills/mcp-clients/{id}"
+            ))
+            .ok();
+        }
         Run::Note(id) => {
             super::open_note(s, id);
             s.page = Page::Notes;
@@ -223,7 +412,7 @@ fn keys(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Tab => {
             if let Some(action) = pick("Tab") {
-                run(s, action);
+                run(s, action, tx);
             }
         }
         Key::Enter => {
@@ -233,7 +422,7 @@ fn keys(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
                 list.get(s.palette.index).map(|entry| entry.run.clone())
             };
             if let Some(action) = action {
-                run(s, action);
+                run(s, action, tx);
             }
         }
         _ => return false,
@@ -319,6 +508,9 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
         )
         .child(scopes);
     let mut rows = col().w_full().padding(6.0);
+    if list.is_empty() {
+        rows = rows.child(ui::muted(t("No results"), k).padding(10.));
+    }
     let mut last = "";
     for (index, entry) in list.iter().enumerate() {
         if entry.group != last {
@@ -352,7 +544,7 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     .grow(1.0)
                     .w(0.0),
             )
-            .on_press(move |s: &mut App| run(s, action.clone()));
+            .on_press_tx(move |s: &mut App, tx: &mut Tx| run(s, action.clone(), tx));
         if !entry.hint.is_empty() {
             item = item.child(
                 text(entry.hint.clone())
@@ -413,7 +605,7 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .click_outside(true)
         .label(t("Search"))
         .scrim(el().fill(rune::Color::BLACK.alpha(0.55)))
-        .layer_box(col().pt(134.0).pl(236.0).items_center())
+        .layer_box(col().center())
         .content(panel)
         .on_close(|s: &mut App| s.palette.open = false)
         .build(layer);

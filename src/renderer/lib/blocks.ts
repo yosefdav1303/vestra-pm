@@ -338,6 +338,12 @@ export function importMarkdown(
   fallbackTitle: string,
 ): { title: string; body: string } {
   const lines = source.replace(/^\uFEFF/, "").split(/\r?\n/);
+  if (
+    lines[0]?.startsWith("# ") &&
+    /^<!-- vestra-note [0-9a-f]{32}:\d+ -->$/i.test(lines[1] ?? "")
+  ) {
+    lines.splice(1, 1);
+  }
   const out: string[] = [];
   let title = "";
   // Panjang pagar pembuka; penutup harus sama panjang atau lebih.

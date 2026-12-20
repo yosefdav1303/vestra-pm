@@ -15,13 +15,14 @@ pub const NAMING: &str = "task-view-name";
 pub const COLUMNS_MENU: &str = "task-columns";
 const FIELD: &str = "task-view-name-field";
 /// Ids match the React Tasks page's `COLUMNS`.
-pub const COLUMNS: [(&str, &str); 7] = [
+pub const COLUMNS: [(&str, &str); 8] = [
     ("id", "ID"),
     ("status", "Status"),
     ("priority", "Priority"),
     ("due", "Due"),
     ("owner", "Owner"),
-    ("estimate", "Estimate"),
+    ("estimate", "Points"),
+    ("duration", "Duration"),
     ("sprint", "Sprint"),
 ];
 

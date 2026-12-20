@@ -8,16 +8,37 @@ use vestra_core::Task;
 use crate::i18n::t;
 
 thread_local! {
-    static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static THEME: std::cell::Cell<Theme> = const { std::cell::Cell::new(Theme { light: false, pink: false }) };
 }
 
-/// Says which theme the view being built paints in.
-pub fn set_light(on: bool) {
-    LIGHT.with(|light| light.set(on));
+#[derive(Clone, Copy)]
+pub struct Theme {
+    pub light: bool,
+    pub pink: bool,
 }
 
-pub fn light() -> bool {
-    LIGHT.with(std::cell::Cell::get)
+pub fn set_theme(theme: Theme) {
+    THEME.set(theme);
+}
+
+pub fn theme() -> Theme {
+    THEME.get()
+}
+
+pub const PINK_DARK: &str = "#f3a9c5";
+pub const PINK_LIGHT: &str = "#b52461";
+
+fn pink_color(value: &str, light: bool) -> &str {
+    let (dark, pale) = match value {
+        "#e5e5e5" => (PINK_DARK, PINK_LIGHT),
+        "#171717" => ("#301220", "#ffffff"),
+        "#0c0e11" => ("#191319", "#fff7fa"),
+        "#111112" | "#10141d" => ("#201920", "#ffffff"),
+        "#171b23" | "#171d2a" => ("#402735", "#fce4ef"),
+        "#fbbf24" if light => return "#8a5405",
+        _ => return value,
+    };
+    if light { pale } else { dark }
 }
 
 /// The light theme's value for one of the dark theme's surface colours.
@@ -31,17 +52,24 @@ pub fn light_of(value: &str) -> &str {
         "#6bbfe8" => "#1f66b3",
         "#f2716b" => "#c8312f",
         "#edbe5a" => "#99660f",
+        "#a78bfa" => "#6d28d9",
         "#4fcf8c" | "#4ade80" => "#0f7a43",
         other => other,
     }
 }
 
 pub fn rgb(value: &str) -> Color {
-    let value = if light() { light_of(value) } else { value };
+    let Theme { light, pink } = theme();
+    let value = if pink { pink_color(value, light) } else { value };
+    let value = if light { light_of(value) } else { value };
     rune::color::hex(value).unwrap_or(Color::WHITE)
 }
 
-pub const STATUSES: [&str; 4] = ["todo", "in_progress", "blocked", "done"];
+pub fn active_ink(k: &Kit) -> Color {
+    if theme().pink { k.c.bg_contrast } else { k.c.text_base }
+}
+
+pub const STATUSES: [&str; 5] = ["backlog", "todo", "in_progress", "review", "done"];
 pub const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
 
 pub fn is_open(task: &Task) -> bool {
@@ -50,8 +78,10 @@ pub fn is_open(task: &Task) -> bool {
 
 pub fn status_label(status: &str) -> &'static str {
     match status {
+        "backlog" => t("Backlog"),
+        "todo" => t("To do"),
         "in_progress" => t("In progress"),
-        "blocked" => t("Blocked"),
+        "review" => t("Review"),
         "done" => t("Done"),
         "cancelled" => t("Archived"),
         _ => t("To do"),
@@ -175,6 +205,31 @@ macro_rules! icon {
     };
 }
 
+icon!(
+    CODE,
+    "vestra-code",
+    r#"<path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    QUOTE,
+    "vestra-quote",
+    r#"<path d="M3 6h7v7q0 5-6 6l3-6H3zM14 6h7v7q0 5-6 6l3-6h-4z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>"#
+);
+icon!(
+    EYE,
+    "vestra-eye",
+    r#"<g fill="none" stroke="currentColor" stroke-width="1.75"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></g>"#
+);
+icon!(
+    EYE_OFF,
+    "vestra-eye-off",
+    r#"<path d="M3 3L21 21M9 4.8Q16 2.8 22 12L19 16M15 19Q8 21 2 12L5 8M10 10a3 3 0 0 0 4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    CLOCK,
+    "vestra-clock",
+    r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6V12L16 14"/></g>"#
+);
 icon!(
     HOME,
     "vestra-house",
@@ -321,6 +376,16 @@ icon!(
     r#"<path d="M12 22v-5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M15 8V2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M9 8V2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    VOLUME,
+    "vestra-volume",
+    r#"<path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    MUTED,
+    "vestra-muted",
+    r#"<path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     AUDIO,
     "vestra-headphones",
     r#"<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
@@ -329,11 +394,6 @@ icon!(
     CLOUD,
     "vestra-cloud-sun",
     r#"<path d="M12 2v2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m4.93 4.93 1.41 1.41" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M20 12h2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m19.07 4.93-1.41 1.41" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
-);
-icon!(
-    MOON,
-    "vestra-moon",
-    r#"<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
     TRASH,
@@ -717,6 +777,11 @@ icon!(
     r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m15 5 4 4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    MOON,
+    "vestra-moon",
+    r#"<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     CLOUD_RAIN,
     "vestra-cloud-rain",
     r#"<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M16 14v6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M8 14v6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M12 16v6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
@@ -742,6 +807,16 @@ icon!(
     r#"<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M8 19v1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M8 14v1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M16 19v1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M16 14v1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M12 21v1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M12 16v1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    OVERCAST,
+    "vestra-overcast",
+    r#"<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    CLOUD_MOON,
+    "vestra-cloud-moon",
+    r#"<path d="M13 16a3 3 0 0 1 0 6H7a5 5 0 1 1 4.9-6z M18.376 14.512a6 6 0 0 0 3.461-4.127c.148-.625-.659-.97-1.248-.714a4 4 0 0 1-5.259-5.26c.255-.589-.09-1.395-.716-1.248a6 6 0 0 0-4.594 5.36" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     CLOUD_SUN,
     "vestra-cloud-sun",
     r#"<path d="M12 2v2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m4.93 4.93 1.41 1.41" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M20 12h2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m19.07 4.93-1.41 1.41" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
@@ -765,4 +840,16 @@ icon!(
     MESSAGE,
     "vestra-message",
     r#"<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+
+icon!(
+    TRAY,
+    "vestra-notch-tray",
+    r#"<path d="M3 13 6 5h12l3 8v6H3z M3 13h5l2 3h4l2-3h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+
+icon!(
+    TRAY_DROP,
+    "vestra-notch-drop",
+    r#"<path d="M3 14v5h18v-5M12 3v11M7 9l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );

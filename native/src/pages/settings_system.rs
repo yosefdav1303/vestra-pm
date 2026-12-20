@@ -32,9 +32,22 @@ fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
         return;
     }
     super::flush_note(s);
+    if s.note_dirty.is_some() {
+        return;
+    }
     match s.store.move_to(target.as_deref()) {
         Ok(adopted) => {
             s.timer.task = None;
+            s.nv.extract = None;
+            s.cal = Default::default();
+            s.month = s.cal.selected;
+            s.day = Default::default();
+            s.detail = None;
+            if adopted {
+                super::notes::close_note(s);
+                // A city draft belongs to the workspace where it was typed.
+                s.set.city = rune::TextEdit::new(super::settings::saved(s, super::notch::CITY, ""));
+            }
             super::load_chats(s);
             s.set.said = Some(format!(
                 "{} {}",
@@ -179,8 +192,25 @@ pub fn tick_update(s: &mut App, tx: &mut Tx) -> bool {
         }
     }
     let state = crate::update::read();
+    if !s.notch
+        && let State::Limited(retry) = state
+        && s.store.setting("updates.auto").as_deref() != Some("false")
+    {
+        let wait = retry - chrono::Local::now().timestamp();
+        if wait <= 0 {
+            crate::update::check(super::focus::wake_windows);
+        } else {
+            tx.wake_after(std::time::Duration::from_secs(wait as u64));
+        }
+    }
     if state == s.set.update {
         return false;
+    }
+    if matches!(
+        state,
+        State::Known(_) | State::Limited(_) | State::Failed(_, None)
+    ) {
+        s.set.last_check = Some(chrono::Local::now().timestamp());
     }
     s.set.update = state;
     if s.set.update == State::Installing {
@@ -207,28 +237,31 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
     let state = &s.set.update;
     let info = state.info();
     let busy = state.busy();
-    let found = match (state, info) {
-        (State::Failed(error, _), _) => t(error).to_owned(),
-        (_, Some(info)) if info.available => {
-            format!(
-                "{} {} {}",
-                t("Version"),
-                info.latest,
-                t("is ready to install")
-            )
-        }
-        (_, Some(_)) => t("Vestra is up to date").to_owned(),
-        _ => t("Not checked yet").to_owned(),
+    let auto = s.store.setting("updates.auto").as_deref() != Some("false");
+    let date = |v| {
+        chrono::DateTime::from_timestamp(v, 0)
+            .map(|d| {
+                d.with_timezone(&chrono::Local)
+                    .format("%d/%m %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default()
     };
-    let mut latest = row().gap(8.0).center_y();
-    if let Some(info) = info {
-        let version = format!("v{}", info.latest);
-        latest = latest.child(if info.available {
-            green(&version)
-        } else {
-            chip(&version, false, k)
-        });
-    }
+    let found = match state {
+        State::Limited(retry) if auto => format!(
+            "{} {}.",
+            t("GitHub is limiting requests. Retrying at"),
+            date(*retry)
+        ),
+        State::Limited(_) => t("GitHub is limiting requests. Try again later.").to_owned(),
+        State::Failed(error, _) => t(error).to_owned(),
+        State::Checking => t("Checking…").to_owned(),
+        State::Downloading(_) => t("Downloading…").to_owned(),
+        State::Installing => t("Installing…").to_owned(),
+        State::Known(info) if info.available => t("Update available").to_owned(),
+        State::Known(_) => t("Vestra is up to date").to_owned(),
+        State::Unchecked => t("Not checked yet").to_owned(),
+    };
     let mut check = btn(
         None,
         t(if *state == State::Checking {
@@ -244,25 +277,63 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
     if !busy {
         check = check.on_press(|_: &mut App| crate::update::check(super::focus::wake_windows));
     }
-    let mut page = col()
+    let version = env!("CARGO_PKG_VERSION");
+    let versions = if let Some(new) = info.filter(|i| i.available) {
+        format!("v{version} → v{}", new.latest)
+    } else {
+        format!("{} · v{version}", t("Installed version"))
+    };
+    let mut status = ui::card(k)
         .w_full()
-        .child(head(
-            t("Updates"),
-            t("New versions come from GitHub Releases. Updating keeps your notes and workspace."),
-            k,
-        ))
-        .child(line(
-            t("Installed version"),
-            "",
-            Some(chip(&format!("v{}", env!("CARGO_PKG_VERSION")), false, k)),
-            k,
-        ))
-        .child(line(
-            t("Latest version"),
-            &found,
-            Some(latest.child(check)),
+        .padding(22.)
+        .gap(14.)
+        .child(
+            text(found)
+                .font(face(14., 650.))
+                .color(if matches!(state, State::Failed(..) | State::Limited(_)) {
+                    k.c.danger.fg
+                } else {
+                    k.c.text_muted
+                })
+                .w_full()
+                .wrap(),
+        )
+        .child(
+            text(versions)
+                .font(ui::display(22., 750.))
+                .color(k.c.text_base),
+        );
+    if let Some(last) = s.set.last_check {
+        status = status.child(ui::muted(
+            format!("{} · {}", t("Last checked"), date(last)),
             k,
         ));
+    }
+    if matches!(state, State::Limited(_) | State::Failed(_, None)) {
+        status = status.child(
+            btn(
+                Some(&ui::ARROW_UP_RIGHT),
+                t("Open GitHub releases"),
+                Look::Primary,
+                false,
+                k,
+            )
+            .key("update-releases")
+            .on_press(open_page),
+        );
+    }
+    let mut page = col().w_full().gap(12.).child(
+        row()
+            .w_full()
+            .center_y()
+            .child(
+                text(t("Updates"))
+                    .font(ui::display(25., 750.))
+                    .color(k.c.text_base),
+            )
+            .child(el().grow(1.))
+            .child(check),
+    );
     if let Some(info) = info.filter(|info| info.available) {
         let note = if info.installable {
             format!(
@@ -279,7 +350,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
             t(if matches!(state, State::Downloading(_)) {
                 "Downloading…"
             } else if info.installable {
-                "Update now"
+                "Download and install"
             } else {
                 "Open download page"
             }),
@@ -295,12 +366,13 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
                 install.on_press(open_page)
             };
         }
-        page = page.child(line(t("Install update"), &note, Some(install), k));
+        status = status
+            .child(ui::muted(note, k).w_full().wrap())
+            .child(install);
     }
-    let auto = s.store.setting("updates.auto").as_deref() != Some("false");
-    page = page.child(line(
+    page = page.child(status).child(line(
         t("Check automatically"),
-        t("Looks for a new version when Vestra starts"),
+        t("Check at startup. You choose when to install."),
         Some(
             toggle(auto, t("Check for updates automatically"), k)
                 .key("set-switch-updates.auto")

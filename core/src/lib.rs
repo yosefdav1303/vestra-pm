@@ -22,7 +22,7 @@ pub use backup::{
 };
 pub use canvas::*;
 pub use design::*;
-pub use docx::{document_xml, docx_bytes, file_name};
+pub use docx::{document_xml, docx_bytes, docx_text_pages, file_name};
 pub use export::*;
 pub use file_ops::*;
 pub use files::*;
@@ -36,7 +36,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 22;
 
 #[derive(Debug, Serialize)]
 pub struct FocusSession {
@@ -56,7 +56,7 @@ pub struct Project {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Task {
     pub id: i64,
     pub title: String,
@@ -70,6 +70,7 @@ pub struct Task {
     pub due_date: Option<i64>,
     pub owner: String,
     pub estimate: String,
+    pub duration_minutes: Option<i64>,
     pub requirement: String,
     pub completed_at: Option<i64>,
     pub start_date: Option<i64>,
@@ -82,7 +83,7 @@ pub struct Task {
     pub deleted_at: Option<i64>,
 }
 
-pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, deleted_at";
+pub const TASK_COLS: &str = "id, title, description, status, priority, project_id, sprint_id, needs_triage, updated_at, due_date, owner, estimate, requirement, completed_at, start_date, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, deleted_at, duration_minutes";
 
 pub fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -108,6 +109,7 @@ pub fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         recurring_parent_id: row.get(19)?,
         recurrence_anchor: row.get(20)?,
         deleted_at: row.get(21)?,
+        duration_minutes: row.get(22)?,
     })
 }
 
@@ -251,7 +253,7 @@ pub fn open_database(path: &Path) -> Result<Connection, String> {
                      id INTEGER PRIMARY KEY AUTOINCREMENT,
                      title TEXT NOT NULL,
                      description TEXT NOT NULL DEFAULT '',
-                     status TEXT NOT NULL DEFAULT 'todo',
+                     status TEXT NOT NULL DEFAULT 'backlog',
                      priority TEXT NOT NULL DEFAULT 'medium',
                      project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
                      sprint_id INTEGER REFERENCES sprints(id) ON DELETE SET NULL,
@@ -483,6 +485,89 @@ pub fn open_database(path: &Path) -> Result<Connection, String> {
                 .execute_batch("ALTER TABLE tasks ADD COLUMN deleted_at INTEGER;")
                 .map_err(|error| error.to_string())?;
         }
+        if version < 18 {
+            transaction
+                .execute_batch(
+                    "ALTER TABLE tasks ADD COLUMN duration_minutes INTEGER;
+                 CREATE TABLE work_blocks (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                     starts_at INTEGER NOT NULL,
+                     ends_at INTEGER NOT NULL CHECK(ends_at > starts_at),
+                     remind INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE INDEX idx_work_blocks_time ON work_blocks(starts_at, ends_at);
+                 CREATE TABLE checklist_tasks (
+                     note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                     item TEXT NOT NULL,
+                     occurrence INTEGER NOT NULL,
+                     task_id INTEGER NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+                     PRIMARY KEY(note_id, item, occurrence)
+                 );",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if version < 19 {
+            transaction.execute_batch(
+                "CREATE TABLE task_files (
+                     task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                     file_id INTEGER NOT NULL REFERENCES file_assets(id) ON DELETE CASCADE,
+                     PRIMARY KEY(task_id, file_id)
+                 );
+                 CREATE INDEX idx_task_files_asset ON task_files(file_id);
+                 CREATE TABLE file_imports (
+                     source_hash BLOB NOT NULL,
+                     project_key INTEGER NOT NULL,
+                     file_id INTEGER NOT NULL REFERENCES file_assets(id) ON DELETE CASCADE,
+                     PRIMARY KEY(source_hash, project_key)
+                 );",
+            ).map_err(|error| error.to_string())?;
+        }
+        if version < 20 {
+            transaction.execute_batch(
+                "CREATE TABLE IF NOT EXISTS meeting_tasks (
+                    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                    item TEXT NOT NULL,
+                    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    PRIMARY KEY(note_id, item)
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_meeting_task ON meeting_tasks(task_id);
+                 CREATE TABLE IF NOT EXISTS meeting_outputs (
+                    source_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL,
+                    digest BLOB NOT NULL,
+                    note_id INTEGER NOT NULL UNIQUE REFERENCES notes(id) ON DELETE CASCADE,
+                    created_at INTEGER NOT NULL,
+                    PRIMARY KEY(source_id, kind, digest)
+                 );"
+            ).map_err(|error| error.to_string())?;
+        }
+        if version < 21 {
+            // Lampiran linked menyimpan path asli tanpa menyalin atau memindahkan file.
+            let has_external_path = {
+                let mut columns = transaction
+                    .prepare("PRAGMA table_info(file_assets)")
+                    .map_err(|error| error.to_string())?;
+                let names = columns
+                    .query_map([], |row| row.get::<_, String>(1))
+                    .map_err(|error| error.to_string())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| error.to_string())?;
+                names.iter().any(|name| name == "external_path")
+            };
+            if !has_external_path {
+                transaction
+                    .execute_batch("ALTER TABLE file_assets ADD COLUMN external_path TEXT NOT NULL DEFAULT '';")
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        if version < 22 {
+            // Blocked dihapus dari workflow; pekerjaan lama yang terhenti tetap
+            // terlihat sebagai pekerjaan aktif, bukan hilang dari board.
+            transaction
+                .execute_batch("UPDATE tasks SET status = 'in_progress' WHERE status = 'blocked';")
+                .map_err(|error| error.to_string())?;
+        }
         transaction
             .execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
@@ -539,10 +624,11 @@ pub fn immediate_write<T>(
 
 pub fn transition_allowed(current: &str, next: &str) -> bool {
     match current {
-        "todo" => matches!(next, "in_progress" | "done" | "cancelled"),
-        "in_progress" => matches!(next, "blocked" | "done" | "cancelled"),
-        "blocked" => matches!(next, "in_progress" | "todo" | "done" | "cancelled"),
-        "done" => next == "todo",
+        "backlog" => matches!(next, "todo" | "in_progress" | "done" | "cancelled"),
+        "todo" => matches!(next, "backlog" | "in_progress" | "done" | "cancelled"),
+        "in_progress" => matches!(next, "todo" | "review" | "done" | "cancelled"),
+        "review" => matches!(next, "in_progress" | "todo" | "done" | "cancelled"),
+        "done" => matches!(next, "backlog" | "todo" | "in_progress" | "review"),
         "cancelled" => next == "todo",
         _ => false,
     }
@@ -747,7 +833,7 @@ pub fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(),
     let timestamp = now_unix();
     connection
         .execute(
-            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, needs_triage, created_at, updated_at, due_date, start_date) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?12, ?13, ?14)",
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, recurrence, depends_on, custom_fields, recurring_parent_id, recurrence_anchor, needs_triage, created_at, updated_at, due_date, start_date, estimate, duration_minutes) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?12, ?13, ?14, ?15, ?16)",
             params![
                 task.title,
                 task.description,
@@ -762,7 +848,9 @@ pub fn spawn_recurring_task(connection: &Connection, task_id: i64) -> Result<(),
                 series_anchor,
                 timestamp,
                 next_due,
-                next_start
+                next_start,
+                task.estimate,
+                task.duration_minutes
             ],
         )
         .map_err(|error| error.to_string())?;
@@ -1004,7 +1092,7 @@ pub fn create_task(
             .map_err(|error| error.to_string())?;
         transaction
             .execute(
-                "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'todo', ?3, ?4, ?5, 1, ?6, ?6)",
+                "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, needs_triage, created_at, updated_at) VALUES (?1, ?2, 'backlog', ?3, ?4, ?5, 1, ?6, ?6)",
                 params![title, description, priority, project_id, sprint_id, updated_at],
             )
             .map_err(|error| error.to_string())?;
@@ -1039,7 +1127,7 @@ pub fn create_capture_task(
             .map_err(|error| error.to_string())?;
         transaction
             .execute(
-                "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'todo', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4)",
+                "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'backlog', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4)",
                 params![title, priority, recurrence, due_date, updated_at],
             )
             .map_err(|error| error.to_string())?;
@@ -1127,7 +1215,7 @@ pub fn create_subtask(
     let timestamp = now_unix();
     connection
         .execute(
-            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, needs_triage, created_at, updated_at) VALUES (?1, '', 'todo', ?2, ?3, ?4, ?5, 0, ?6, ?6)",
+            "INSERT INTO tasks(title, description, status, priority, project_id, sprint_id, parent_id, needs_triage, created_at, updated_at) VALUES (?1, '', 'backlog', ?2, ?3, ?4, ?5, 0, ?6, ?6)",
             params![title, parent.priority, parent.project_id, parent.sprint_id, parent_id, timestamp],
         )
         .map_err(|error| error.to_string())?;
@@ -1158,12 +1246,33 @@ pub fn add_task_comment(
     task_id: i64,
     body: String,
 ) -> Result<TaskComment, String> {
-    let body = body.trim().to_string();
-    if body.is_empty() {
+    add_task_comment_with_images(connection, task_id, &body, &[])
+}
+
+/// A local image reference shared by task comments and notes.
+pub fn image_line(name: &str, id: i64) -> String {
+    let name = name.replace(['[', ']', '\n', '\r'], " ");
+    format!("![{name}](vestra-file:{id})")
+}
+
+pub fn add_task_comment_with_images(
+    connection: &Connection,
+    task_id: i64,
+    text: &str,
+    images: &[FileAsset],
+) -> Result<TaskComment, String> {
+    let mut body = text.trim().to_owned();
+    if body.is_empty() && images.is_empty() {
         return Err("A comment needs text".to_string());
     }
     if body.chars().count() > 4000 {
         return Err("A comment is limited to 4000 characters".to_string());
+    }
+    for file in images {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(&image_line(&file.name, file.id));
     }
     get_task(&connection, task_id)?;
     let timestamp = now_unix();
@@ -1247,7 +1356,7 @@ pub fn restore_task_state(
 ) -> Result<Task, String> {
     if !matches!(
         status.as_str(),
-        "todo" | "in_progress" | "blocked" | "done" | "cancelled"
+        "backlog" | "todo" | "in_progress" | "review" | "done" | "cancelled"
     ) {
         return Err("Unsupported task status".to_string());
     }
@@ -1262,7 +1371,7 @@ pub fn restore_task_state(
             if let Some(done_at) = previous.completed_at {
                 transaction
                     .execute(
-                        "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE recurring_parent_id = ?2 AND status = 'todo' AND created_at >= ?3 AND updated_at = created_at",
+                        "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE recurring_parent_id = ?2 AND status IN ('backlog', 'todo') AND created_at >= ?3 AND updated_at = created_at",
                         params![now_unix(), task_id, done_at.saturating_sub(2)],
                     )
                     .map_err(|error| error.to_string())?;
@@ -1287,63 +1396,67 @@ pub fn set_task_status(
     task_id: i64,
     next_status: String,
 ) -> Result<Task, String> {
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let task = set_status_in(&transaction, task_id, next_status)?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(task)
+}
+
+pub fn set_status_in(
+    transaction: &rusqlite::Transaction<'_>,
+    task_id: i64,
+    next_status: String,
+) -> Result<Task, String> {
     let next_status = next_status.trim().to_string();
-    {
-        let transaction = connection
-            .transaction()
+    let current_status: String = transaction
+        .query_row(
+            "SELECT status FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if current_status != next_status && !transition_allowed(&current_status, &next_status) {
+        return Err(format!(
+            "Invalid task transition: {current_status} -> {next_status}"
+        ));
+    }
+    if !matches!(
+        next_status.as_str(),
+        "backlog" | "todo" | "in_progress" | "review" | "done" | "cancelled"
+    ) {
+        return Err("Unsupported task status".to_string());
+    }
+    // Status yang sama bukan transisi: tanpa penjaga ini completed_at
+    // task yang sudah done tertimpa seolah-olah selesai hari ini.
+    if current_status == next_status {
+        let task = transaction
+            .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
             .map_err(|error| error.to_string())?;
-        let current_status: String = transaction
-            .query_row(
-                "SELECT status FROM tasks WHERE id = ?1",
-                params![task_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
-        if current_status != next_status && !transition_allowed(&current_status, &next_status) {
-            return Err(format!(
-                "Invalid task transition: {current_status} -> {next_status}"
-            ));
-        }
-        if !matches!(
-            next_status.as_str(),
-            "todo" | "in_progress" | "blocked" | "done" | "cancelled"
-        ) {
-            return Err("Unsupported task status".to_string());
-        }
-        // Status yang sama bukan transisi: tanpa penjaga ini completed_at
-        // task yang sudah done tertimpa seolah-olah selesai hari ini.
-        if current_status == next_status {
-            let task = transaction
-                .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
-                .map_err(|error| error.to_string())?;
-            transaction.commit().map_err(|error| error.to_string())?;
-            return Ok(task);
-        }
-        let updated_at = now_unix();
-        let completed_at = if next_status == "done" {
-            Some(updated_at)
-        } else {
-            None
-        };
-        transaction
+        return Ok(task);
+    }
+    let updated_at = now_unix();
+    let completed_at = if next_status == "done" {
+        Some(updated_at)
+    } else {
+        None
+    };
+    transaction
             .execute(
                 "UPDATE tasks SET status = ?1, updated_at = ?2, completed_at = ?3, needs_triage = 0 WHERE id = ?4",
                 params![next_status, updated_at, completed_at, task_id],
             )
             .map_err(|error| error.to_string())?;
-        add_task_activity(
-            &transaction,
-            task_id,
-            format!("Status changed from {current_status} to {next_status}"),
-        )?;
-        if next_status == "done" {
-            spawn_recurring_task(&transaction, task_id)?;
-        }
-        transaction.commit().map_err(|error| error.to_string())?;
+    add_task_activity(
+        transaction,
+        task_id,
+        format!("Status changed from {current_status} to {next_status}"),
+    )?;
+    if next_status == "done" {
+        spawn_recurring_task(transaction, task_id)?;
     }
-    connection
-        .query_row(&task_select("id = ?1"), params![task_id], map_task_row)
-        .map_err(|error| error.to_string())
+    get_task(transaction, task_id)
 }
 
 pub fn set_task_sprint(

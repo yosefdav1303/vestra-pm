@@ -258,14 +258,126 @@ function chatTask(
   };
 }
 
-/** Permintaan yang jelas butuh data web/live, bukan hanya workspace lokal. */
+const LIVE_WEB_TOPICS = [
+  "ihsg",
+  "idx composite",
+  "stock price",
+  "share price",
+  "harga saham",
+  "harga emas",
+  "gold price",
+  "bitcoin",
+  "crypto",
+  "exchange rate",
+  "kurs",
+  "berita terkini",
+  "latest news",
+  "breaking news",
+  "market cap",
+  "pasar saham",
+  "stock market",
+];
+const PRICE_WEB_WORDS = ["harga", "price", "saham", "stock", "market"];
+const CURRENT_WEB_WORDS = [
+  "sekarang",
+  "saat ini",
+  "hari ini",
+  "terkini",
+  "current",
+  "today",
+  "now",
+  "latest",
+  "live",
+  "real-time",
+];
+const PRIVATE_WEB_WORDS = [
+  "my",
+  "saya",
+  "aku",
+  "task",
+  "tasks",
+  "tugas",
+  "project",
+  "proyek",
+  "meeting",
+  "rapat",
+  "note",
+  "notes",
+  "catatan",
+  "document",
+  "dokumen",
+  "email",
+  "password",
+  "token",
+  "credential",
+];
+const CHAT_FILLER = new Set([
+  "bro",
+  "masbro",
+  "dong",
+  "dongh",
+  "kok",
+  "kog",
+  "sih",
+  "tolong",
+]);
+
+function hasWord(text: string, needle: string): boolean {
+  return text.split(/[^\p{L}\p{N}]+/u).some((word) => word === needle);
+}
+
+function mentionsPhrase(text: string, phrase: string): boolean {
+  if (phrase.includes(" ") || phrase.includes("-"))
+    return text.includes(phrase);
+  return hasWord(text, phrase);
+}
+
+function wantsCurrentWebSearch(question: string): boolean {
+  const text = question.toLowerCase();
+  if (
+    PRIVATE_WEB_WORDS.some((word) => hasWord(text, word)) ||
+    text.includes("api key")
+  ) {
+    return false;
+  }
+  if (LIVE_WEB_TOPICS.some((topic) => mentionsPhrase(text, topic))) {
+    return true;
+  }
+  return (
+    PRICE_WEB_WORDS.some((word) => hasWord(text, word)) &&
+    CURRENT_WEB_WORDS.some((current) => mentionsPhrase(text, current))
+  );
+}
+
+/** Permintaan eksplisit atau fakta publik terkini yang memang butuh data web/live. */
 export function wantsWebSearch(question: string): boolean {
   const text = question.toLowerCase();
-  // Hanya intent eksplisit. Pertanyaan market/cuaca/berita bisa berisi data
-  // privat dan tidak boleh diam-diam dikirim ke mesin pencari eksternal.
-  return /\b(web search|search the web|search online|search the internet|internet search|cari di web|cari di internet|cari online|pencarian web|pencarian internet)\b/.test(
-    text,
-  );
+  const explicit =
+    /\b(web search|search the web|search online|search the internet|internet search|cari di web|cari di internet|cari online|pencarian web|pencarian internet)\b/.test(
+      text,
+    );
+  return explicit || wantsCurrentWebSearch(question);
+}
+
+/** Query publik dibaca mesin pencari lebih baik tanpa filler chat dan shorthand. */
+export function webSearchQuery(question: string): string {
+  const parts = question.split(/\s+/).filter(Boolean);
+  const cleaned = parts
+    .map((part) =>
+      part.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase(),
+    )
+    .filter((part, index) => {
+      if (part.length === 0) return false;
+      const vocative = (part === "bro" || part === "masbro") && index === 0;
+      const particle =
+        CHAT_FILLER.has(part) &&
+        part !== "bro" &&
+        part !== "masbro" &&
+        part !== "tolong";
+      return !vocative && !particle && !(part === "tolong" && index === 0);
+    })
+    .map((part) => (part === "brp" ? "berapa" : part));
+  return cleaned.length > 0 ? cleaned.join(" ") : question.trim();
 }
 
 export function buildWebContext(results: WebResult[]): string {

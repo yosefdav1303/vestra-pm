@@ -29,15 +29,16 @@ fn chip(words: String, ink: Color) -> El {
 
 fn status_ink(status: &str, k: &Kit) -> Color {
     match status {
+        "backlog" => ui::rgb("#8b95a5"),
         "todo" => ui::rgb(BLUE),
         "in_progress" => ui::rgb(AMBER),
-        "blocked" => ui::rgb(RED),
+        "review" => ui::rgb("#a78bfa"),
         "done" => ui::rgb(OK),
         _ => k.c.text_muted,
     }
 }
 
-pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit) -> El {
+pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let filter = s.projects.page.filter;
     let mut picks = row().w_full().gap(6.0).center_y();
@@ -158,6 +159,7 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit) -> El {
         s,
         "pw-add-table",
         k,
+        layer,
     )));
     col().w_full().gap(12.0).child(picks).child(table)
 }
@@ -195,7 +197,7 @@ pub(super) fn timeline_tab(sum: &Sums, k: &Kit) -> El {
         .max(today);
     let last = from + chrono::Duration::days(((to - from).num_days() + 1).max(14) - 1);
     let day = |day: NaiveDate| {
-        text(day.format("%-d %b").to_string())
+        text(super::date_picker::short_day(day))
             .font(face(12.0, 400.0))
             .color(c.text_muted)
     };
@@ -268,8 +270,8 @@ pub(super) fn timeline_tab(sum: &Sums, k: &Kit) -> El {
                                         .label(format!(
                                             "{}: {} – {}",
                                             task.title,
-                                            start.format("%-d %b"),
-                                            end.format("%-d %b")
+                                            super::date_picker::short_day(start),
+                                            super::date_picker::short_day(end)
                                         ))
                                         .on_press(move |s: &mut App| s.edit_task(id)),
                                 )

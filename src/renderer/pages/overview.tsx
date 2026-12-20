@@ -58,7 +58,7 @@ type CaptureKind = "task" | "note" | "ingat";
 
 const PROMPTS = [
   t("Summarize the active sprint"),
-  t("What is blocked?"),
+  t("What needs review?"),
   t("Draft a retro"),
 ];
 
@@ -491,16 +491,20 @@ export function OverviewPage() {
                     </div>
                     <div className="row sprint-legend">
                       <span className="row">
+                        <i className="dot" />
+                        Backlog {count("backlog")}
+                      </span>
+                      <span className="row">
                         <i className="dot b" />
-                        Todo {count("todo")}
+                        To do {count("todo")}
                       </span>
                       <span className="row">
                         <i className="dot a" />
                         In progress {count("in_progress")}
                       </span>
                       <span className="row">
-                        <i className="dot r" />
-                        Blocked {count("blocked")}
+                        <i className="dot v" />
+                        Review {count("review")}
                       </span>
                       <span className="row">
                         <i className="dot g" />

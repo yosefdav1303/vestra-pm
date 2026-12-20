@@ -58,3 +58,10 @@ fn release_notes_become_titled_groups_of_plain_lines() {
         ]
     );
 }
+
+#[test]
+fn retries_use_server_timing_or_wait_an_hour() {
+    assert_eq!(super::retry_time(100, Some("120"), Some("400")), 220);
+    assert_eq!(super::retry_time(100, None, Some("400")), 400);
+    assert_eq!(super::retry_time(100, None, Some("90")), 3700);
+}

@@ -1,83 +1,45 @@
 //! The Notch's views of the desk: the weather card, the song with its lyrics, and the device.
 
-use rune::{El, Icon, Tx, col, el, icon, row, text};
+use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
-use super::notch::{
-    AMBER, CITY, INK, OK, boxed, face, hint, ink, tool,
-};
+use super::notch::{AMBER, CITY, INK, OK, boxed, face, hint, ink, tool};
+use super::notch_style::{self, WeatherIcons, WeatherSlot};
 use crate::desk::{Lyrics, Sky, Weather, sky_name};
 use crate::i18n::t;
 use crate::{App, ui};
 
-/// The icon for a WMO weather code.
-/// The weather icon's slow float, as the React client's `wx-float`.
-static FLOAT: [rune::Beat; 3] = [
-    rune::Beat::new(0.0),
-    rune::Beat::new(1.6).translate(0.0, -2.0),
-    rune::Beat::new(3.2),
-];
-
-pub(super) fn sky_icon(code: i64, day: bool) -> &'static Icon {
-    match code {
-        0 | 1 if day => &ui::SUN,
-        0 | 1 => &ui::MOON,
-        2 => &ui::CLOUD_SUN,
-        45 | 48 => &ui::CLOUD_FOG,
-        51..=57 => &ui::CLOUD_DRIZZLE,
-        61..=67 | 80..=82 => &ui::CLOUD_RAIN,
-        71..=77 | 85 | 86 => &ui::CLOUD_SNOW,
-        95.. => &ui::CLOUD_LIGHTNING,
-        _ => &ui::CLOUD,
-    }
-}
-
 fn save_city(s: &mut App, _: &mut Tx) {
     let city = s.island.city.text.trim().to_owned();
-    if city.is_empty() {
-        return;
-    }
-    let saved = s
-        .store
-        .write(|connection| vestra_core::write_setting(connection, CITY, &city));
-    if saved.is_some() {
+    if !city.is_empty() && set_weather_city(s, &city) {
         s.island.city = rune::TextEdit::new("");
         s.island.city_edit = false;
-        crate::desk::set_city(&city);
-        // The same city again is asked again: that is how a failed load is retried.
+    }
+}
+
+pub(super) fn set_weather_city(s: &mut App, city: &str) -> bool {
+    if s.store
+        .write(|connection| vestra_core::write_setting(connection, CITY, city))
+        .is_none()
+    {
+        return false;
+    }
+    crate::desk::set_city(city);
+    if !city.is_empty() {
         crate::desk::retry_sky();
     }
+    true
 }
 
-fn wash(code: Option<(i64, bool)>) -> rune::Color {
-    match code {
-        Some((0 | 1, true)) => ui::rgb("#e8b04a").alpha(0.24),
-        Some((0 | 1, false)) => ui::rgb("#5b4fa8").alpha(0.3),
-        _ => ui::rgb("#3f8fd6").alpha(0.22),
-    }
-}
-
-fn band(code: Option<(i64, bool)>) -> El {
-    row()
-        .w_full()
-        .min_h(34.0)
-        .gap(10.0)
-        .px(10.0)
-        .py(8.0)
-        .center_y()
-        .radius(10.0)
-        .border(1.0, ink(0.08))
-        .linear_gradient(
-            120.0_f32.to_radians(),
-            [(0.0, wash(code)), (1.0, ink(0.04))],
-        )
+fn band() -> El {
+    row().w_full().min_h(42.0).gap(12.0).py(10.0).center_y()
 }
 
 fn degrees(value: f64) -> String {
     format!("{}°", value.round() as i64)
 }
 
-fn known(weather: &Weather) -> El {
+fn known(weather: &Weather, frame: usize, style: WeatherIcons) -> El {
     let mut more = format!("{} {}", t("Feels"), degrees(weather.feels_like));
     if let (Some(high), Some(low)) = (weather.high, weather.low) {
         more.push_str(&format!(
@@ -96,13 +58,14 @@ fn known(weather: &Weather) -> El {
         t("Humidity"),
         weather.humidity.round() as i64
     ));
-    let head = band(Some((weather.code, weather.day)))
-        .child(
-            icon(sky_icon(weather.code, weather.day), 24.0)
-                .color(ui::rgb(INK))
-                .sequence(rune::Sequence::new(&FLOAT).repeating())
-                .key("notch-sky-float"),
-        )
+    let head = band()
+        .child(notch_style::weather(
+            weather.code,
+            weather.day,
+            frame,
+            style,
+            WeatherSlot::Current,
+        ))
         .child(
             text(degrees(weather.temperature))
                 .font(ui::display(22.0, 800.0))
@@ -113,17 +76,21 @@ fn known(weather: &Weather) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(
-                    text(format!("{} · {}", t(sky_name(weather.code)), weather.city))
+                    text(weather.city.clone())
                         .font(face(12.0, 500.0))
                         .color(ui::rgb(INK))
-                        .truncate(),
+                        .wrap(),
                 )
                 .child(
-                    text(more)
-                        .font(face(10.0, 450.0))
-                        .color(ink(0.55))
-                        .truncate(),
-                ),
+                    text(format!(
+                        "{} · {}",
+                        t(sky_name(weather.code)),
+                        weather.local_time
+                    ))
+                    .font(face(11.5, 500.0))
+                    .color(ui::rgb(INK)),
+                )
+                .child(text(more).font(face(11.5, 450.0)).color(ink(0.68)).wrap()),
         )
         .child(
             tool(&ui::PENCIL, t("Change city").to_owned())
@@ -134,9 +101,9 @@ fn known(weather: &Weather) -> El {
                 })
                 .key("notch-city-edit"),
         );
-    let mut card = col().w_full().gap(6.0).child(head);
+    let mut card = row().w_full().gap(12.0).center_y().child(head.w(308.0));
     if !weather.hours.is_empty() {
-        let mut hours = row().w_full().gap(6.0);
+        let mut hours = row().grow(1.0).min_w(0.0).gap(6.0);
         for hour in &weather.hours {
             hours = hours.child(
                 col()
@@ -153,10 +120,16 @@ fn known(weather: &Weather) -> El {
                             .color(ink(0.5)),
                     )
                     .child(
-                        row()
-                            .gap(4.0)
-                            .center_y()
-                            .child(icon(sky_icon(hour.code, hour.day), 13.0).color(ui::rgb(INK)))
+                        col()
+                            .gap(5.0)
+                            .items_center()
+                            .child(notch_style::weather(
+                                hour.code,
+                                hour.day,
+                                frame,
+                                style,
+                                WeatherSlot::Hourly,
+                            ))
                             .child(
                                 text(degrees(hour.temperature))
                                     .font(face(11.5, 700.0))
@@ -184,9 +157,11 @@ pub(super) fn weather(s: &App, k: &Kit) -> El {
     let sky = &s.island.desk.sky;
     if !s.island.city_edit && !city.is_empty() {
         match sky {
-            Sky::Known(weather) => return known(weather),
+            Sky::Known(weather) => {
+                return known(weather, s.island.frame, s.island.shell.prefs.weather_icons);
+            }
             Sky::Loading | Sky::Unset => {
-                return band(None).child(hint(t("Loading weather…")));
+                return band().child(hint(t("Loading weather…")));
             }
             Sky::Missing | Sky::Failed => {}
         }
@@ -216,10 +191,7 @@ pub(super) fn weather(s: &App, k: &Kit) -> El {
     let mut card = col().w_full().gap(6.0).child(form);
     if !s.island.city_edit && !city.is_empty() {
         let problem = if *sky == Sky::Missing {
-            format!(
-                "\"{city}\" {}",
-                t("was not found. Try the nearest city, e.g. Jakarta.")
-            )
+            t("Location unclear. Enter a city or add the region.").to_owned()
         } else {
             t("Could not load the weather. Check the internet connection, then press Save again.")
                 .to_owned()
@@ -240,23 +212,32 @@ fn minutes(seconds: f64) -> String {
 }
 
 fn nothing_playing() -> El {
-    col().w_full().grow(1.0).center().child(
-        text(t(
-            "Nothing is playing. Play a song in a Windows music app and its controls show up here.",
-        ))
-        .font(face(10.5, 450.0))
-        .color(ink(0.5))
-        .wrap()
-        .align(rune::Align::Center),
-    )
+    col()
+        .w_full()
+        .h_full()
+        .center()
+        .gap(3.0)
+        .child(icon(&ui::MUSIC, 30.0).color(ink(0.55)))
+        .child(
+            text(t("Nothing playing"))
+                .font(face(16.0, 650.0))
+                .color(ink(0.96)),
+        )
+        .child(
+            text(t("Start a song or video to see playback controls."))
+                .font(face(12.5, 480.0))
+                .color(ink(0.68))
+                .wrap()
+                .align(rune::Align::Center),
+        )
 }
 
-pub(super) fn media_tab(s: &App, accent: rune::Color) -> El {
+pub(super) fn media_tab(s: &App) -> El {
     let desk = &s.island.desk;
     let Some(media) = &desk.media else {
         return nothing_playing();
     };
-    let small = |words: String| text(words).font(face(10.5, 450.0)).color(ink(0.5));
+    let small = |words: String| text(words).font(face(12.0, 450.0)).color(ink(0.7));
     let or = |words: &str, fallback: &'static str| {
         if words.is_empty() {
             t(fallback).to_owned()
@@ -278,49 +259,74 @@ pub(super) fn media_tab(s: &App, accent: rune::Color) -> El {
                 .color(ui::rgb("#000000")),
         )
         .role("button")
+        .focusable(true)
+        .press_on_return()
         .label(t(if media.playing { "Pause" } else { "Play" }))
         .on_press(|_: &mut App| crate::desk::control("toggle"))
         .key("media-toggle");
-    let head = row()
-        .w_full()
-        .gap(12.0)
-        .child(
-            el().size(76.0, 76.0)
-                .radius(12.0)
-                .center()
-                .fill(accent)
-                .child(icon(&ui::DISC, 26.0).color(ink(0.5))),
-        )
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(
-                    text(or(&media.title, "Untitled"))
-                        .font(face(14.0, 700.0))
-                        .color(ui::rgb(INK))
-                        .truncate(),
-                )
-                .child(small(by).truncate())
-                .child(
-                    row()
-                        .gap(14.0)
-                        .pt(8.0)
-                        .center_y()
-                        .child(
-                            tool(&ui::SKIP_BACK, t("Previous").to_owned())
-                                .on_press(|_: &mut App| crate::desk::control("previous"))
-                                .key("media-previous"),
-                        )
-                        .child(play)
-                        .child(
-                            tool(&ui::SKIP, t("Up next").to_owned())
-                                .on_press(|_: &mut App| crate::desk::control("next"))
-                                .key("media-next"),
-                        ),
-                ),
+    let art = el()
+        .size(52.0, 52.0)
+        .radius(11.0)
+        .clip_rounded(11.0)
+        .center()
+        .fill(ink(0.06));
+    let art = match &desk.cover {
+        Some(cover) => art.child(
+            el().w_full()
+                .h_full()
+                .pixels_fit(&cover.0, rune::SurfaceFit::Fill),
+        ),
+        None => art.child(icon(&ui::DISC, 32.0).color(ink(0.65))),
+    };
+    let show_lyrics = s.island.shell.prefs.lyrics;
+    let visibility = tool(
+        if show_lyrics { &ui::EYE } else { &ui::EYE_OFF },
+        t(if show_lyrics {
+            "Hide lyrics when collapsed"
+        } else {
+            "Show lyrics when collapsed"
+        })
+        .to_owned(),
+    )
+    .on_press(move |s: &mut App| {
+        super::settings::save(
+            s,
+            "notch.pill_lyrics",
+            if show_lyrics { "false" } else { "true" },
         );
+    })
+    .key("media-lyrics-visibility");
+    let head = row().w_full().gap(14.0).center_y().child(art).child(
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(2.0)
+            .child(
+                text(or(&media.title, "Untitled"))
+                    .font(face(14.0, 700.0))
+                    .color(ui::rgb(INK))
+                    .truncate(),
+            )
+            .child(small(by).truncate())
+            .child(
+                row()
+                    .gap(14.0)
+                    .pt(1.0)
+                    .center_y()
+                    .child(
+                        tool(&ui::SKIP_BACK, t("Previous").to_owned())
+                            .on_press(|_: &mut App| crate::desk::control("previous"))
+                            .key("media-previous"),
+                    )
+                    .child(play)
+                    .child(
+                        tool(&ui::SKIP, t("Next").to_owned())
+                            .on_press(|_: &mut App| crate::desk::control("next"))
+                            .key("media-next"),
+                    )
+                    .child(visibility),
+            ),
+    );
     let now = desk.position();
     let share = if media.duration > 0.0 {
         (now / media.duration).clamp(0.0, 1.0) as f32
@@ -347,81 +353,108 @@ pub(super) fn media_tab(s: &App, accent: rune::Color) -> El {
                 .child(el().grow((1.0 - share).max(0.0001))),
         )
         .child(small(minutes(media.duration)));
-    let mut lyrics = col().w_full().min_h(62.0).py(6.0).gap(5.0).center();
+    let mut lyrics = col().grow(1.0).min_w(0.0).center();
     match (&desk.lyrics, desk.lyric()) {
         (Lyrics::Loading, _) => lyrics = lyrics.child(small(t("Looking for lyrics…").to_owned())),
         (Lyrics::Lines(lines), sung) if !lines.is_empty() => {
             let (before, line, after) = sung.unwrap_or((None, "", lines.first().map(|l| &*l.1)));
-            lyrics = lyrics
-                .child(small(before.unwrap_or(" ").to_owned()).truncate())
+            let mut lines_view = col()
+                .w_full()
+                .gap(5.0)
+                .center()
+                .child(
+                    small(before.unwrap_or(" ").to_owned())
+                        .color(ink(0.42))
+                        .truncate(),
+                )
                 .child(
                     text(line.to_owned())
-                        .font(face(14.0, 700.0))
+                        .font(face(15.0, 700.0))
                         .color(ui::rgb(INK))
-                        .wrap()
+                        .truncate()
                         .align(rune::Align::Center),
                 )
                 .child(small(after.unwrap_or(" ").to_owned()).truncate());
+            if media.playing {
+                lines_view = roll(lines_view, s.island.lyric_cues);
+            }
+            lyrics = lyrics.child(lines_view);
         }
         _ => {
             lyrics = lyrics.child(small(t("No lyrics available for this song.").to_owned()));
         }
     }
-    let mut body = col()
-        .w_full()
-        .grow(1.0)
-        .gap(10.0)
-        .child(head)
-        .child(bar)
-        .child(lyrics)
-        .child(el().grow(1.0));
+    let mut playback = col().w(274.0).gap(2.0).child(head).child(bar);
     if let Some(output) = &desk.power.audio {
-        body = body.child(
-            row().child(
-                row()
-                    .h(24.0)
-                    .px(8.0)
-                    .gap(6.0)
-                    .center_y()
-                    .radius(7.0)
-                    .fill(ink(0.07))
-                    .child(icon(&ui::AUDIO, 12.0).color(ink(0.6)))
-                    .child(small(or(output, "Active device")).truncate()),
-            ),
+        playback = playback.child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .center_y()
+                .child(icon(&ui::AUDIO, 11.0).color(ink(0.65)))
+                .child(small(or(output, "Active device")).max_w(252.0).truncate()),
         );
+    }
+    let mut body = row()
+        .w_full()
+        .center_y()
+        .gap(14.0)
+        .child(playback)
+        .child(super::notch::divider())
+        .child(lyrics);
+    if media.playing && !s.island.reduced_motion.get() {
+        body = body.child(bars());
     }
     body
 }
 
-/// The three bars a playing song shows in the pill.
-/// One equalizer bar's beat, as the React client's `eq` keyframes: down to 3 points and back.
-const fn eq_beats(tall: f32) -> [rune::Beat; 3] {
+/// Keep the current line readable from the first frame of each cue.
+pub(super) fn roll(line: El, cue: usize) -> El {
+    static ROLL: [rune::Beat; 3] = [
+        rune::Beat::new(0.0)
+            .translate(0.0, 7.0)
+            .opacity(0.55)
+            .scale(0.975),
+        rune::Beat::new(0.13).translate(0.0, 1.0).opacity(0.95),
+        rune::Beat::new(0.22),
+    ];
+    line.sequence(rune::Sequence::new(&ROLL).fps(30.0))
+        .key(format!("notch-lyric-{cue}"))
+}
+
+const fn wave(height: f32, seconds: f64) -> [rune::Beat; 5] {
     [
         rune::Beat::new(0.0),
-        rune::Beat::new(0.9).translate(0.0, tall - 3.0),
-        rune::Beat::new(1.8),
+        rune::Beat::new(seconds * 0.24).translate(0.0, height - 3.0),
+        rune::Beat::new(seconds * 0.48).translate(0.0, 1.0),
+        rune::Beat::new(seconds * 0.69).translate(0.0, height * 0.46),
+        rune::Beat::new(seconds),
     ]
 }
 
-static EQ: [[rune::Beat; 3]; 3] = [eq_beats(5.0), eq_beats(11.0), eq_beats(7.0)];
-const EQ_TALL: [f32; 3] = [5.0, 11.0, 7.0];
-
-/// The three bars beside a lyric, bouncing like the React client's equalizer.
 pub(super) fn bars() -> El {
-    let bar = |index: usize| {
-        let tall = EQ_TALL[index];
-        el().size(2.0, 11.0).clip_rounded(1.0).pt(11.0 - tall).child(
-            el().size(2.0, tall)
-                .radius(1.0)
-                .fill(ui::rgb(OK))
-                .sequence(
-                    rune::Sequence::new(&EQ[index])
-                        .delay(index as f64 * 0.2)
-                        .repeating(),
-                )
-                .key(format!("notch-eq-{index}")),
-        )
-    };
-    row().gap(2.0).h(11.0).child(bar(0)).child(bar(1)).child(bar(2))
+    const HEIGHT: [f32; 5] = [7., 11., 14., 10., 6.];
+    static WAVES: [[rune::Beat; 5]; 5] = [
+        wave(HEIGHT[0], 1.1),
+        wave(HEIGHT[1], 0.82),
+        wave(HEIGHT[2], 1.24),
+        wave(HEIGHT[3], 0.94),
+        wave(HEIGHT[4], 1.12),
+    ];
+    let mut bars = row().gap(2.0).h(14.0);
+    for (index, height) in HEIGHT.iter().copied().enumerate() {
+        bars = bars.child(
+            el().size(2.0, 14.0)
+                .clip_rounded(1.0)
+                .pt(14.0 - height)
+                .child(
+                    el().size(2.0, height)
+                        .radius(1.0)
+                        .fill(ui::rgb(OK))
+                        .sequence(rune::Sequence::new(&WAVES[index]).repeating().fps(20.0))
+                        .key(format!("notch-eq-{index}")),
+                ),
+        );
+    }
+    bars
 }
-

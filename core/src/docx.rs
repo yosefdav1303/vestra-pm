@@ -174,10 +174,7 @@ fn table(rows: &[&str]) -> String {
 
 /// Isi `word/document.xml` untuk sebuah judul dan isi Markdown.
 pub fn document_xml(title: &str, body: &str) -> String {
-    let mut out = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
-    );
+    let mut out = String::new();
     if !title.trim().is_empty() {
         out.push_str(&paragraph(
             Some("Title"),
@@ -252,11 +249,33 @@ pub fn document_xml(title: &str, body: &str) -> String {
         };
         out.push_str(&block);
     }
-    out.push_str(r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#);
-    out
+    wrap_body(&out)
+}
+
+fn wrap_body(body: &str) -> String {
+    format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#)
+}
+
+/// Preserve literal PDF text (including Markdown punctuation) and page boundaries.
+pub fn docx_text_pages(pages: &[String]) -> Result<Vec<u8>, String> {
+    let mut body = String::new();
+    for (index, page) in pages.iter().enumerate() {
+        if index > 0 {
+            body.push_str(r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#);
+        }
+        for line in page.lines() {
+            body.push_str(&paragraph(None, 0, &run(line, false, false, false)));
+        }
+    }
+    pack(wrap_body(&body))
 }
 
 pub fn docx_bytes(title: &str, body: &str) -> Result<Vec<u8>, String> {
+    pack(document_xml(title, body))
+}
+
+fn pack(document: String) -> Result<Vec<u8>, String> {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
@@ -265,7 +284,7 @@ pub fn docx_bytes(title: &str, body: &str) -> Result<Vec<u8>, String> {
         ("_rels/.rels", RELS.to_string()),
         ("word/_rels/document.xml.rels", DOCUMENT_RELS.to_string()),
         ("word/styles.xml", styles()),
-        ("word/document.xml", document_xml(title, body)),
+        ("word/document.xml", document),
     ];
     for (name, content) in parts {
         zip.start_file(name, options)

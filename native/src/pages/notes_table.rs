@@ -2,7 +2,7 @@
 //! from the table itself. A table is the run of `|` lines around a row.
 
 use rune::{El, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, TextInput};
+use rune_kit::{Kit, TextArea};
 
 use super::notes_page::{lines, set_body};
 use super::parts::face;
@@ -246,10 +246,12 @@ pub fn view(s: &App, index: usize, found: &str, k: &Kit) -> El {
     for (column, cell) in row_cells.into_iter().enumerate() {
         let typing = s.nv.block == Some(index) && s.nv.cell == Some(column);
         let inner = if typing {
-            TextInput::new(&s.nv.line)
+            TextArea::new(&s.nv.line)
                 .plain()
                 .width(None)
-                .autofocus()
+                .rows(1)
+                .auto_grow(1, 12)
+                .return_inserts_newline(false)
                 .on_edit(|s: &mut App| &mut s.nv.line)
                 .on_change(|s: &mut App, _| {
                     typed(s);

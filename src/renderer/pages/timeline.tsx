@@ -7,7 +7,15 @@ import {
   Plus,
   Rows3,
 } from "lucide-react";
-import { type CSSProperties, type FormEvent, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { Pick } from "@/renderer/components/app/pick";
 import { TaskSheet } from "@/renderer/components/app/task-sheet";
@@ -15,11 +23,15 @@ import { Crumbs } from "@/renderer/components/app/topbar";
 import { WorkTabs } from "@/renderer/components/app/work-tabs";
 import { useProjects } from "@/renderer/hooks/use-projects";
 import { useSetSprintDates, useSprints } from "@/renderer/hooks/use-sprints";
-import { useTasks } from "@/renderer/hooks/use-tasks";
+import { useTasks, useUpdateTask } from "@/renderer/hooks/use-tasks";
 import { dateLocale, t } from "@/renderer/lib/i18n";
 import type { Sprint, Task } from "@/renderer/lib/ipc/schemas";
 import { createSprint, setSprintDates } from "@/renderer/lib/ipc/sprints";
-import { createTask, triageTask } from "@/renderer/lib/ipc/tasks";
+import {
+  createTask,
+  triageTask,
+  updateTask as writeTask,
+} from "@/renderer/lib/ipc/tasks";
 import {
   DAY_SECS,
   dateInputToUnix,
@@ -27,6 +39,14 @@ import {
   unixToDateInput,
 } from "@/renderer/lib/planning";
 import { queryKeys } from "@/renderer/lib/query/keys";
+import {
+  type DragMode,
+  dateUpdate,
+  draggedDates,
+  pixelsToDays,
+  shiftUnix,
+  type TimelineDrag,
+} from "@/renderer/lib/timeline-drag";
 import { cn } from "@/renderer/lib/utils";
 
 type Zoom = "week" | "month" | "quarter";
@@ -54,14 +74,16 @@ const TONE: Record<string, string> = {
   a: "var(--amber)",
   r: "var(--red)",
   b: "var(--blue)",
+  v: "var(--violet)",
   n: "oklch(0.6 0 0)",
 };
 
 /** Warna task di Timeline sama dengan kolomnya di Board. */
 const STATUS_BAR: Record<string, string> = {
+  backlog: "n",
   todo: "b",
   in_progress: "a",
-  blocked: "r",
+  review: "v",
   done: "g",
 };
 
@@ -84,13 +106,21 @@ export function TimelinePage() {
   const projects = useProjects();
   const setDates = useSetSprintDates();
   const [offset, setOffset] = useState(0);
-  const [zoom, setZoom] = useState<Zoom>("month");
+  const [zoom, setZoom] = useState<Zoom>("week");
   const [grouped, setGrouped] = useState(true);
   const [milestones, setMilestones] = useState(true);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<number | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
   const queryClient = useQueryClient();
+  const updateTask = useUpdateTask();
+  const [drag, setDragState] = useState<TimelineDrag | null>(null);
+  const dragRef = useRef<TimelineDrag | null>(null);
+  const suppressClick = useRef(false);
+  const setDrag = (value: TimelineDrag | null) => {
+    dragRef.current = value;
+    setDragState(value);
+  };
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
@@ -107,10 +137,7 @@ export function TimelinePage() {
     const from = dateInputToUnix(form.from);
     const to = dateInputToUnix(form.to);
     if (!title || saving) return;
-    if (
-      from === null ||
-      (form.kind === "sprint" && (to === null || to < from))
-    ) {
+    if (from === null || to === null || to < from) {
       toast.error(t("Pick valid dates first"));
       return;
     }
@@ -125,7 +152,8 @@ export function TimelinePage() {
           projectId,
           sprintId: null,
         });
-        await triageTask(task.id, projectId, null, null, from);
+        const triaged = await triageTask(task.id, projectId, null, null, to);
+        await writeTask(task.id, dateUpdate(triaged, from, to));
         queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
       } else {
         const sprint = await createSprint(title, "", projectId);
@@ -170,6 +198,120 @@ export function TimelinePage() {
   const dayIndex = (unix: number) =>
     Math.round((dayStart(new Date(unix * 1000)) - rangeStart) / DAY_SECS);
   const position = (unix: number) => (dayIndex(unix) / days) * 100;
+
+  const beginDrag = (
+    event: ReactPointerEvent<HTMLElement>,
+    task: Task,
+    mode: DragMode,
+  ) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    const lane = event.currentTarget.closest(".tl-lane");
+    const laneWidth =
+      lane instanceof HTMLElement ? lane.getBoundingClientRect().width : 0;
+    if (laneWidth <= 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDrag({
+      id: task.id,
+      mode,
+      pointerStart: event.clientX,
+      laneWidth,
+      start: task.startDate,
+      due: task.dueDate,
+      delta: 0,
+    });
+  };
+
+  const moveDrag = (event: ReactPointerEvent<HTMLElement>, mode: DragMode) => {
+    const active = dragRef.current;
+    if (!active || active.mode !== mode) return;
+    const delta = pixelsToDays(
+      event.clientX - active.pointerStart,
+      active.laneWidth,
+      days,
+    );
+    if (delta !== active.delta) setDrag({ ...active, delta });
+  };
+
+  const saveDates = (task: Task, start: number | null, due: number | null) => {
+    const previous = queryClient.getQueryData<Task[]>(queryKeys.tasks);
+    queryClient.setQueryData<Task[]>(queryKeys.tasks, (current) =>
+      current?.map((item) =>
+        item.id === task.id
+          ? { ...item, startDate: start, dueDate: due }
+          : item,
+      ),
+    );
+    updateTask.mutate(
+      { id: task.id, input: dateUpdate(task, start, due) },
+      {
+        onError: () => {
+          if (previous) queryClient.setQueryData(queryKeys.tasks, previous);
+        },
+      },
+    );
+  };
+
+  const finishDrag = (event: ReactPointerEvent<HTMLElement>, task: Task) => {
+    const active = dragRef.current;
+    if (!active || active.id !== task.id) return;
+    const delta = pixelsToDays(
+      event.clientX - active.pointerStart,
+      active.laneWidth,
+      days,
+    );
+    const finished = { ...active, delta };
+    setDrag(null);
+    if (delta === 0) return;
+    suppressClick.current = true;
+    window.setTimeout(() => {
+      suppressClick.current = false;
+    }, 150);
+    const dates = draggedDates(finished);
+    saveDates(task, dates.start, dates.due);
+  };
+
+  const cancelDrag = () => setDrag(null);
+
+  const moveRangeByKeyboard = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    task: Task,
+  ) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (task.startDate === null || task.dueDate === null) return;
+    event.preventDefault();
+    const delta = event.key === "ArrowLeft" ? -1 : 1;
+    saveDates(
+      task,
+      shiftUnix(task.startDate, delta),
+      shiftUnix(task.dueDate, delta),
+    );
+  };
+
+  const resizeByKeyboard = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    task: Task,
+    edge: "start" | "end",
+  ) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (task.startDate === null || task.dueDate === null) return;
+    event.preventDefault();
+    const delta = event.key === "ArrowLeft" ? -1 : 1;
+    const start =
+      edge === "start"
+        ? Math.min(shiftUnix(task.startDate, delta), task.dueDate)
+        : task.startDate;
+    const due =
+      edge === "end"
+        ? Math.max(shiftUnix(task.dueDate, delta), task.startDate)
+        : task.dueDate;
+    saveDates(task, start, due);
+  };
+
+  const openTaskFromTimeline = (id: number) => {
+    if (suppressClick.current) return;
+    setOpenId(id);
+  };
 
   const live = useMemo(
     () => (tasks.data ?? []).filter((task) => task.status !== "cancelled"),
@@ -366,7 +508,7 @@ export function TimelinePage() {
               })
             }
           >
-            <option value="task">{t("Task with a due date")}</option>
+            <option value="task">{t("Task with a date range")}</option>
             <option value="sprint">Sprint</option>
           </Pick>
           <input
@@ -400,18 +542,16 @@ export function TimelinePage() {
           </Pick>
           <input
             type="date"
-            aria-label={form.kind === "task" ? t("Due date") : t("Start date")}
+            aria-label={t("Start date")}
             value={form.from}
             onChange={(event) => setForm({ ...form, from: event.target.value })}
           />
-          {form.kind === "sprint" ? (
-            <input
-              type="date"
-              aria-label={t("End date")}
-              value={form.to}
-              onChange={(event) => setForm({ ...form, to: event.target.value })}
-            />
-          ) : null}
+          <input
+            type="date"
+            aria-label={form.kind === "task" ? t("Due date") : t("End date")}
+            value={form.to}
+            onChange={(event) => setForm({ ...form, to: event.target.value })}
+          />
           <button
             type="submit"
             className="btn p sm"
@@ -525,26 +665,45 @@ export function TimelinePage() {
 
           <div className="rel">
             <div
-              className="tl-head tl-weeks"
-              style={{ gridTemplateColumns: `repeat(${weeks}, 1fr)` }}
+              className={cn(
+                "tl-head",
+                zoom === "week" ? "tl-days" : "tl-weeks",
+              )}
+              style={{
+                gridTemplateColumns: `repeat(${zoom === "week" ? days : weeks}, 1fr)`,
+              }}
             >
-              {Array.from({ length: weeks }, (_, index) =>
-                dayAt(index * 7),
-              ).map((date, index) => (
-                <div key={date.getTime()} className="note">
-                  {zoom !== "quarter" || index % 2 === 0 ? short(date) : ""}
-                </div>
-              ))}
+              {zoom === "week"
+                ? Array.from({ length: days }, (_, index) => dayAt(index)).map(
+                    (date, index) => (
+                      <div
+                        key={date.getTime()}
+                        className={cn(index % 7 === 0 && "week")}
+                      >
+                        {date.getDate()}
+                      </div>
+                    ),
+                  )
+                : Array.from({ length: weeks }, (_, index) =>
+                    dayAt(index * 7),
+                  ).map((date, index) => (
+                    <div key={date.getTime()} className="note">
+                      {zoom !== "quarter" || index % 2 === 0 ? short(date) : ""}
+                    </div>
+                  ))}
             </div>
             <div
               className="tl-lines"
-              style={{ gridTemplateColumns: `repeat(${weeks}, 1fr)` }}
+              style={{ gridTemplateColumns: `repeat(${days}, 1fr)` }}
             >
-              {Array.from({ length: weeks }, (_, index) =>
-                dayAt(index * 7),
-              ).map((date) => (
-                <div key={date.getTime()} />
-              ))}
+              {Array.from({ length: days }, (_, index) => dayAt(index)).map(
+                (date, index) => (
+                  <div
+                    key={date.getTime()}
+                    className={cn(index % 7 === 0 && "week")}
+                  />
+                ),
+              )}
             </div>
             {todayIndex >= 0 && todayIndex < days ? (
               <div
@@ -556,29 +715,103 @@ export function TimelinePage() {
             ) : null}
             {rows.map((row) => {
               if (row.kind === "task") {
-                const at = taskDay(row.task) ?? 0;
+                const active = drag?.id === row.task.id ? drag : null;
+                const dates = active
+                  ? draggedDates(active)
+                  : {
+                      start: row.task.startDate,
+                      due: row.task.dueDate,
+                    };
+                const at = dates.due ?? dates.start ?? 0;
                 const index = dayIndex(at);
                 const inRange = index >= 0 && index < days;
                 // Task dengan tanggal mulai tampil sebagai rentang mulai–tenggat.
                 const span =
-                  row.task.startDate !== null &&
-                  row.task.startDate < (row.task.dueDate ?? 0)
+                  dates.start !== null &&
+                  dates.due !== null &&
+                  dates.start <= dates.due
                     ? bar(
-                        row.task.startDate,
-                        row.task.dueDate,
+                        dates.start,
+                        dates.due,
                         STATUS_BAR[row.task.status] ?? "n",
                         false,
                       )
                     : null;
                 return (
                   <div key={row.key} className="tl-lane">
-                    {span ? <div className="tl-bar" style={span} /> : null}
-                    {inRange ? (
+                    {span ? (
+                      <>
+                        <button
+                          type="button"
+                          className={cn("tl-bar task", active && "drag")}
+                          style={span}
+                          onClick={() => openTaskFromTimeline(row.task.id)}
+                          onKeyDown={(event) =>
+                            moveRangeByKeyboard(event, row.task)
+                          }
+                          onPointerDown={(event) =>
+                            beginDrag(event, row.task, "move")
+                          }
+                          onPointerMove={(event) => moveDrag(event, "move")}
+                          onPointerUp={(event) => finishDrag(event, row.task)}
+                          onPointerCancel={cancelDrag}
+                        >
+                          <span className="tl-bar-title">{row.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="tl-resize s"
+                          style={{
+                            left: span.left,
+                            top: span.top,
+                            height: span.height,
+                          }}
+                          aria-label={t("Move start date")}
+                          onClick={(event) => event.stopPropagation()}
+                          onKeyDown={(event) =>
+                            resizeByKeyboard(event, row.task, "start")
+                          }
+                          onPointerDown={(event) =>
+                            beginDrag(event, row.task, "start")
+                          }
+                          onPointerMove={(event) => moveDrag(event, "start")}
+                          onPointerUp={(event) => finishDrag(event, row.task)}
+                          onPointerCancel={cancelDrag}
+                        />
+                        <button
+                          type="button"
+                          className="tl-resize e"
+                          style={{
+                            left: `calc(${span.left} + ${span.width} - 8px)`,
+                            top: span.top,
+                            height: span.height,
+                          }}
+                          aria-label={t("Move end date")}
+                          onClick={(event) => event.stopPropagation()}
+                          onKeyDown={(event) =>
+                            resizeByKeyboard(event, row.task, "end")
+                          }
+                          onPointerDown={(event) =>
+                            beginDrag(event, row.task, "end")
+                          }
+                          onPointerMove={(event) => moveDrag(event, "end")}
+                          onPointerUp={(event) => finishDrag(event, row.task)}
+                          onPointerCancel={cancelDrag}
+                        />
+                      </>
+                    ) : null}
+                    {!span && inRange ? (
                       <button
                         type="button"
                         className="tl-ms"
                         style={{ left: `${position(at)}%` }}
-                        onClick={() => setOpenId(row.task.id)}
+                        onClick={() => openTaskFromTimeline(row.task.id)}
+                        onPointerDown={(event) =>
+                          beginDrag(event, row.task, "move")
+                        }
+                        onPointerMove={(event) => moveDrag(event, "move")}
+                        onPointerUp={(event) => finishDrag(event, row.task)}
+                        onPointerCancel={cancelDrag}
                       >
                         <i
                           className={cn(

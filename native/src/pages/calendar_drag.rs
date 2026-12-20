@@ -1,5 +1,5 @@
 //! Dragging a task onto a calendar day, as the React calendar does: the day under the pointer
-//! lights up and the drop moves the task's due date to noon of that day.
+//! lights up and the drop moves the task's due date while preserving its local time.
 
 use std::collections::HashMap;
 
@@ -80,8 +80,7 @@ pub fn drag_task(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
                 .and_then(ui::day_of)
                 == Some(day);
             if !same {
-                super::calendar::set_due(s, id, ui::noon(day));
-                s.cal.selected = day;
+                super::planning::drop_on(s, id, day);
             }
         }
     }

@@ -1,6 +1,15 @@
-import { CornerDownLeft, GripVertical, OctagonAlert, Trash2 } from "lucide-react";
+import { CornerDownLeft, GripVertical, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
+import { Button } from "@/renderer/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/renderer/components/ui/dialog";
 import { useArchiveTask, useSetTaskStatus } from "@/renderer/hooks/use-tasks";
 import { t } from "@/renderer/lib/i18n";
 import type { Task, TaskStatus } from "@/renderer/lib/ipc/schemas";
@@ -9,9 +18,10 @@ import { ALLOWED_STATUS, STATUS_LABEL } from "@/renderer/lib/task-utils";
 import { cn } from "@/renderer/lib/utils";
 
 export const BOARD_COLUMNS: TaskStatus[] = [
+  "backlog",
   "todo",
   "in_progress",
-  "blocked",
+  "review",
   "done",
 ];
 
@@ -34,10 +44,10 @@ function code(task: Task): string {
 
 // Drag yang sedang berjalan di level modul: tiap TaskBoard punya state
 // sendiri, jadi drop di swimlane lain hanya bisa membaca payload ini.
-let activeDrag: { id: number; status: TaskStatus } | null = null;
+let activeDrag: { id: number; status: TaskStatus; title: string } | null = null;
 
 // Panah memindahkan ke kolom terdekat di arah itu yang transisinya valid;
-// kolom yang tidak valid dilompati (mis. done hanya bisa kembali ke todo).
+// kolom yang tidak valid dilompati.
 function moveTarget(status: TaskStatus, direction: 1 | -1): TaskStatus | null {
   for (
     let index = BOARD_COLUMNS.indexOf(status) + direction;
@@ -56,13 +66,19 @@ function Card({
   project,
   onOpen,
   onDragEnd,
+  onMove,
 }: {
   task: Task;
   project: CardProject | undefined;
   onOpen: (id: number) => void;
   onDragEnd: () => void;
+  onMove: (
+    id: number,
+    from: TaskStatus,
+    nextStatus: TaskStatus,
+    title: string,
+  ) => void;
 }) {
-  const setStatus = useSetTaskStatus();
   const archiveTask = useArchiveTask();
   const start = dayStart();
   const late =
@@ -84,7 +100,7 @@ function Card({
         // WebKitGTK membatalkan drag yang tidak membawa data.
         event.dataTransfer.setData("text/plain", String(task.id));
         event.dataTransfer.effectAllowed = "move";
-        activeDrag = { id: task.id, status: task.status };
+        activeDrag = { id: task.id, status: task.status, title: task.title };
       }}
       onDragEnd={() => {
         activeDrag = null;
@@ -104,7 +120,7 @@ function Card({
         );
         if (!next) return;
         event.preventDefault();
-        setStatus.mutate({ id: task.id, nextStatus: next });
+        onMove(task.id, task.status, next, task.title);
       }}
     >
       <div className="row">
@@ -135,14 +151,6 @@ function Card({
         </div>
       ) : null}
       <p>{task.title}</p>
-      {task.status === "blocked" ? (
-        <div className="row red" style={{ fontSize: 11.5 }}>
-          <OctagonAlert />
-          {task.description
-            ? t("Waiting on: {0}", task.description.slice(0, 60))
-            : "Blocked"}
-        </div>
-      ) : null}
       <div className="row" style={{ fontSize: 11.5 }}>
         <span
           className={cn("row", late ? "red" : today ? "amber" : "mut")}
@@ -211,7 +219,7 @@ function ColumnInput({
   );
 }
 
-/** Board empat kolom dengan input tetap di tiap kolom dan drag-and-drop. */
+/** Board lima kolom dengan input tetap di tiap kolom dan drag-and-drop. */
 export function TaskBoard({
   items,
   onOpen,
@@ -222,89 +230,161 @@ export function TaskBoard({
   const setStatus = useSetTaskStatus();
   const [over, setOver] = useState<TaskStatus | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
+  const [reopen, setReopen] = useState<{
+    id: number;
+    nextStatus: TaskStatus;
+    title: string;
+  } | null>(null);
+
+  const move = (
+    id: number,
+    from: TaskStatus,
+    nextStatus: TaskStatus,
+    title: string,
+  ) => {
+    if (from === nextStatus || !ALLOWED_STATUS[from].includes(nextStatus)) {
+      return;
+    }
+    if (from === "done") {
+      setReopen({ id, nextStatus, title });
+      return;
+    }
+    setStatus.mutate({ id, nextStatus });
+  };
 
   const drop = (status: TaskStatus) => {
     setOver(null);
-    if (
-      activeDrag &&
-      activeDrag.status !== status &&
-      ALLOWED_STATUS[activeDrag.status].includes(status)
-    ) {
-      setStatus.mutate({ id: activeDrag.id, nextStatus: status });
+    if (activeDrag) {
+      move(activeDrag.id, activeDrag.status, status, activeDrag.title);
     }
   };
 
   return (
-    <div className="board">
-      {BOARD_COLUMNS.map((status) => {
-        const list = items.filter((task) => task.status === status);
-        const denied =
-          activeDrag !== null &&
-          activeDrag.status !== status &&
-          !ALLOWED_STATUS[activeDrag.status].includes(status);
-        return (
-          // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah target drop
-          <div
-            key={status}
-            className={cn(
-              "kcol",
-              over === status && (denied ? "deny" : "over"),
-            )}
-            onDragOver={(event) => {
-              event.preventDefault();
-              setOver(status);
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              drop(status);
-            }}
-          >
-            <div className="row" style={{ padding: "2px 2px 4px" }}>
-              <i className={cn("dot", STATUS_TONE[status])} />
-              <b>{STATUS_LABEL[status]}</b>
-              <span className="dim">{list.length}</span>
-              {status === "in_progress" ? (
-                <span className={cn("chip sp", list.length > 3 && "r")}>
-                  WIP {list.length} / 3
-                </span>
+    <>
+      <div className="board">
+        {BOARD_COLUMNS.map((status) => {
+          const list = items.filter((task) => task.status === status);
+          const denied =
+            activeDrag !== null &&
+            activeDrag.status !== status &&
+            !ALLOWED_STATUS[activeDrag.status].includes(status);
+          return (
+            // biome-ignore lint/a11y/noStaticElementInteractions: kolom adalah target drop
+            <div
+              key={status}
+              className={cn(
+                "kcol",
+                over === status && (denied ? "deny" : "over"),
+              )}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setOver(status);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                drop(status);
+              }}
+            >
+              <div className="row" style={{ padding: "2px 2px 4px" }}>
+                <i className={cn("dot", STATUS_TONE[status])} />
+                <b>{STATUS_LABEL[status]}</b>
+                <span className="dim">{list.length}</span>
+                {status === "in_progress" ? (
+                  <span className={cn("chip sp", list.length > 3 && "r")}>
+                    {t("Limit {0} / 3", list.length)}
+                  </span>
+                ) : null}
+              </div>
+              {onAdd ? (
+                <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
               ) : null}
-            </div>
-            {(status === "done" && !showAllDone ? list.slice(0, 3) : list).map(
-              (task) => (
+              {(status === "done" && !showAllDone
+                ? list.slice(0, 3)
+                : list
+              ).map((task) => (
                 <Card
                   key={task.id}
                   task={task}
                   project={projectOf?.(task)}
                   onOpen={onOpen}
                   onDragEnd={() => setOver(null)}
+                  onMove={move}
                 />
-              ),
-            )}
-            {list.length === 0 ? (
-              <p className="mut" style={{ fontSize: 11.5, padding: "0 2px" }}>
-                {t("Drop tasks here")}
-              </p>
-            ) : null}
-            {status === "done" && list.length > 3 ? (
-              <button
-                type="button"
-                className="note"
-                style={{ textAlign: "center", padding: 4, fontSize: 11.5 }}
-                onClick={() => setShowAllDone((value) => !value)}
-              >
-                {showAllDone
-                  ? t("Compact")
-                  : t("+ {0} more done tasks", list.length - 3)}
-              </button>
-            ) : null}
-            {/* Kolom blocked tidak punya input: todo → blocked bukan transisi
-                yang valid, task dibuat dulu lalu dipindah. */}
-            {onAdd && status !== "blocked" ? (
-              <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
-            ) : null}
-          </div>
-        );
-      })}
-    </div>
+              ))}
+              {list.length === 0 ? (
+                <p className="mut" style={{ fontSize: 11.5, padding: "0 2px" }}>
+                  {t("Drop tasks here")}
+                </p>
+              ) : null}
+              {status === "done" && list.length > 3 ? (
+                <button
+                  type="button"
+                  className="note"
+                  style={{ textAlign: "center", padding: 4, fontSize: 11.5 }}
+                  onClick={() => setShowAllDone((value) => !value)}
+                >
+                  {showAllDone
+                    ? t("Compact")
+                    : t("+ {0} more done tasks", list.length - 3)}
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <Dialog
+        open={reopen !== null}
+        onOpenChange={(open) => {
+          if (!open) setReopen(null);
+        }}
+      >
+        <DialogContent
+          className="sm:max-w-md"
+          showCloseButton={false}
+          onInteractOutside={(event) => event.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle>{t("Move out of Done?")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Warning: this task is already marked done. Moving it will reopen the task and clear its completion date.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          {reopen?.title ? (
+            <div className="rounded-md border bg-secondary/40 px-3 py-2 text-sm font-medium">
+              {reopen.title}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setReopen(null)}
+            >
+              {t("Keep done")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={setStatus.isPending}
+              onClick={() => {
+                if (!reopen) return;
+                setStatus.mutate({
+                  id: reopen.id,
+                  nextStatus: reopen.nextStatus,
+                });
+                setReopen(null);
+              }}
+            >
+              {reopen
+                ? t("Move to {0}", STATUS_LABEL[reopen.nextStatus])
+                : t("Move")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

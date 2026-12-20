@@ -111,7 +111,7 @@ pub fn onboarding(s: &App, k: &Kit, controls: Option<El>) -> El {
         .border(1.0, c.border_base)
         .role("dialog")
         .label(t("Welcome to Vestra"))
-        .child(icon(&ui::MARK, 60.0))
+        .child(row().mb(6.0).child(icon(&ui::MARK, 36.0)))
         .child(
             text(t("Welcome to Vestra"))
                 .font(face(24.0, 700.0))

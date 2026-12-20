@@ -19,6 +19,7 @@ const PREVIEW_BYTES: usize = 1200;
 
 #[derive(Default)]
 pub struct FilesView {
+    pub pdf: super::pdf_tools::View,
     pub term: rune::TextEdit,
     pub folder: Option<String>,
     pub kind: Option<usize>,
@@ -73,17 +74,21 @@ fn inside(file: &FileAsset, folder: &str) -> bool {
 }
 
 pub(super) fn open_file(s: &mut App, relative: &str, parent: bool) {
-    let Some(root) = &s.store.root else { return };
-    let opened = vestra_core::file_asset_path(root, relative).and_then(|path| {
-        let target = if parent {
-            path.parent()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or(path)
-        } else {
-            path
-        };
-        vestra_core::open_in_os(&target)
-    });
+    let Some(root) = s.store.root.clone() else { return };
+    let opened = s
+        .store
+        .files
+        .iter()
+        .find(|file| file.relative_path == relative)
+        .map(|file| file.disk_path(&root))
+        .unwrap_or_else(|| vestra_core::file_asset_path(&root, relative))
+        .and_then(|path| {
+            if parent {
+                vestra_core::reveal_in_os(&path)
+            } else {
+                vestra_core::open_in_os(&path)
+            }
+        });
     if let Err(error) = opened {
         s.store.error = Some(error);
     }
@@ -419,7 +424,7 @@ fn cards(files: &[&FileAsset], current: Option<i64>, k: &Kit) -> El {
 /// The first lines of a text file, or why there is nothing to show.
 fn preview(s: &App, file: &FileAsset) -> Result<String, String> {
     let root = s.store.root.as_ref().ok_or_else(String::new)?;
-    let path = vestra_core::file_asset_path(root, &file.relative_path)?;
+    let path = file.disk_path(root)?;
     if !matches!(
         extension(&file.name).as_str(),
         "md" | "markdown" | "txt" | "log" | "json" | "csv"
@@ -470,36 +475,69 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"
     ) {
         s.store.root.as_ref().and_then(|root| {
-            vestra_core::file_asset_path(root, &file.relative_path)
+            file.disk_path(root)
                 .ok()
                 .and_then(|path| std::fs::read(path).ok())
         })
     } else {
         None
     };
-    let paper = if let Some(bytes) = picture {
+    let paper = if !missing && extension(&file.name) == "pdf" {
+        let relative = file.relative_path.clone();
+        let external = file.external_path.clone();
+        el().w_full()
+            .h(150.)
+            .center()
+            .radius(10.)
+            .fill(k.c.layer_01)
+            .child(
+                btn(
+                    Some(&ui::LAYERS),
+                    t("Preview in PDF tools"),
+                    Look::Outline,
+                    false,
+                    k,
+                )
+                .key("file-pdf-tools")
+                .on_press(move |s: &mut App| {
+                    let Some(root) = &s.store.root else { return };
+                    let found = if external.is_empty() {
+                        vestra_core::file_asset_path(root, &relative)
+                    } else {
+                        Ok(std::path::PathBuf::from(&external))
+                    };
+                    match found {
+                        Ok(path) => s.fv.pdf.show(Some(path)),
+                        Err(error) => s.store.error = Some(error),
+                    }
+                }),
+            )
+    } else if let Some(bytes) = picture {
         let image = super::notes_images::cache().load(bytes);
         // The pixels element sizes from its width; without a width driver it collapses to
         // nothing, so it fills the paper up to a cap and keeps the picture's aspect.
         paper.clip_rounded(10.0).center().child(
-            el().w_full().max_w(280.0).max_h(166.0).pixels(image.pixels()),
+            el().w_full()
+                .max_w(280.0)
+                .max_h(166.0)
+                .pixels(image.pixels()),
         )
     } else {
-    match shown {
-        Ok(words) => paper.clip_rounded(10.0).child(
-            text(words)
-                .font(face(10.0, 400.0).lh(14.5))
-                .color(ui::rgb("#222222"))
-                .w_full()
-                .wrap(),
-        ),
-        Err(why) => paper.center().child(
-            text(why)
-                .font(face(11.5, 400.0))
-                .color(ui::rgb("#666666"))
-                .wrap(),
-        ),
-    }
+        match shown {
+            Ok(words) => paper.clip_rounded(10.0).child(
+                text(words)
+                    .font(face(10.0, 400.0).lh(14.5))
+                    .color(ui::rgb("#222222"))
+                    .w_full()
+                    .wrap(),
+            ),
+            Err(why) => paper.center().child(
+                text(why)
+                    .font(face(11.5, 400.0))
+                    .color(ui::rgb("#666666"))
+                    .wrap(),
+            ),
+        }
     };
     let ext = extension(&file.name).to_uppercase();
     let mut side = col()
@@ -531,6 +569,21 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
         .child(property(t("Imported"), ago(file.updated_at), k));
     if let Some(project) = s.store.project_name(file.project_id) {
         side = side.child(property("Project", project.to_owned(), k));
+    }
+    for &(task_id, file_id) in &s.store.attachments {
+        if file_id == file.id
+            && let Some(task) = s.store.task(task_id)
+        {
+            side = side.child(
+                property(t("Attached to"), task.title.clone(), k)
+                    .role("button")
+                    .focusable(true)
+                    .press_on_return()
+                    .label(task.title.clone())
+                    .on_press(move |s: &mut App| s.edit_task(task_id))
+                    .key(format!("file-task-{task_id}")),
+            );
+        }
     }
     side = side.child(
         el().pt(14.0)
@@ -656,6 +709,9 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
 }
 
 pub fn files(s: &App, k: &Kit) -> El {
+    if s.fv.pdf.open {
+        return super::pdf_tools::draw(s, k);
+    }
     let c = &k.c;
     let shown = visible(s);
     let current = shown
@@ -671,18 +727,20 @@ pub fn files(s: &App, k: &Kit) -> El {
         .gap(8.0)
         .flex_wrap()
         .center_y()
-        .child(search(
-            k,
-            280.0,
-            TextInput::new(&s.fv.term)
-                .plain()
-                .placeholder(t("Search file names"))
-                .width(None)
-                .on_edit(|s: &mut App| &mut s.fv.term)
-                .build(k)
-                .key("files-search"),
-        ))
-        .child(spacer())
+        .child(
+            search(
+                k,
+                156.0,
+                TextInput::new(&s.fv.term)
+                    .plain()
+                    .placeholder(t("Search file names"))
+                    .width(None)
+                    .on_edit(|s: &mut App| &mut s.fv.term)
+                    .build(k)
+                    .key("files-search"),
+            )
+            .grow(1.0),
+        )
         .child(
             btn(Some(&ui::SORT), sort, Look::Outline, true, k)
                 .key("files-sort")
@@ -697,19 +755,42 @@ pub fn files(s: &App, k: &Kit) -> El {
             tool(&ui::LIST, t("List view"), !s.fv.grid, k)
                 .key("files-list")
                 .on_press(|s: &mut App| s.fv.grid = false),
+        );
+    let actions = row()
+        .w_full()
+        .center_y()
+        .px(22.)
+        .py(15.)
+        .gap(10.)
+        .flex_wrap()
+        .border_sides([0., 0., 1., 0.], c.border_muted)
+        .child(
+            text(t("Files"))
+                .font(ui::display(23., 740.))
+                .color(c.text_base),
+        )
+        .child(spacer())
+        .child(
+            btn(Some(&ui::LAYERS), t("PDF tools"), Look::Outline, false, k)
+                .h(32.)
+                .key("files-pdf-tools")
+                .on_press(|s: &mut App| s.fv.pdf.show(None)),
         )
         .child(
-            btn(Some(&ui::FILES), t("Open folder"), Look::Outline, true, k)
+            btn(Some(&ui::FILES), t("Open folder"), Look::Outline, false, k)
+                .h(32.)
                 .key("files-open-folder")
                 .on_press(move |s: &mut App| open_folder(s, &folder)),
         )
         .child(
-            btn(Some(&ui::FOLDER), t("Add folder"), Look::Outline, true, k)
+            btn(Some(&ui::FOLDER), t("Add folder"), Look::Outline, false, k)
+                .h(32.)
                 .key("files-add-folder")
                 .on_press_tx(act::add_folder),
         )
         .child(
-            btn(Some(&ui::PLUS), t("Add files"), Look::Primary, true, k)
+            btn(Some(&ui::PLUS), t("Add files"), Look::Primary, false, k)
+                .h(32.)
                 .key("files-add")
                 .on_press_tx(act::add_files),
         );
@@ -738,7 +819,10 @@ pub fn files(s: &App, k: &Kit) -> El {
                 t("Drop files here or click · goes to folder")
             ))
             .font(face(12.5, 400.0))
-            .color(c.text_faint),
+            .color(c.text_faint)
+            .w(0.)
+            .grow(1.)
+            .wrap(),
         );
     let body = if shown.is_empty() {
         el().padding(14.0).child(
@@ -749,7 +833,7 @@ pub fn files(s: &App, k: &Kit) -> El {
     } else if s.fv.grid {
         cards(&shown, current.map(|file| file.id), k)
     } else {
-        list(s, &shown, current.map(|file| file.id), k)
+        list(s, &shown, current.map(|file| file.id), k).min_w(458.)
     };
     let mut main = col().grow(1.0).w(0.0).h_full().px(20.0).py(16.0).gap(12.0);
     if let Some(error) = &s.store.error {
@@ -760,31 +844,23 @@ pub fn files(s: &App, k: &Kit) -> El {
                 .wrap(),
         );
     }
-    main = main.child(bar).child(drop).child(
-        el().w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(rune::ScrollSpec::default())
-            .child(body),
-    );
-    let side = match current {
-        Some(file) => details(s, file, k),
-        None => col()
-            .w(320.0)
-            .h_full()
-            .padding(16.0)
-            .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
-            .child(
-                text(t("Select a file to preview it."))
-                    .font(face(11.5, 400.0))
-                    .color(c.text_faint),
-            ),
-    };
-    row()
+    main = main
+        .child(bar)
+        .child(drop)
+        .child(el().w_full().grow(1.0).min_h(0.0).scroll_xy().child(body));
+    let mut content = row()
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .child(nav(s, k))
+        .child(main);
+    if let Some(file) = current {
+        content = content.child(details(s, file, k).scroll(rune::ScrollSpec::default()));
+    }
+    col()
         .key("page")
         .w_full()
         .h_full()
-        .child(nav(s, k))
-        .child(main)
-        .child(side)
+        .child(actions)
+        .child(content)
 }

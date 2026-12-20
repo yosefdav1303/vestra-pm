@@ -16,7 +16,7 @@ const BLUE: &str = "#6bbfe8";
 const AMBER: &str = "#edbe5a";
 const OK: &str = "#4fcf8c";
 
-const MONTHS_ID: [&str; 12] = [
+pub(super) const MONTHS_ID: [&str; 12] = [
     "Januari",
     "Februari",
     "Maret",
@@ -30,8 +30,8 @@ const MONTHS_ID: [&str; 12] = [
     "November",
     "Desember",
 ];
-const DAYS_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const DAYS_ID: [&str; 7] = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+pub(super) const DAYS_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub(super) const DAYS_ID: [&str; 7] = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const LONG_DAYS_ID: [&str; 7] = [
     "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
 ];
@@ -40,12 +40,14 @@ const LONG_DAYS_ID: [&str; 7] = [
 pub enum Span {
     Month,
     Week,
+    Day,
     Agenda,
 }
 
 pub struct CalendarView {
     pub selected: NaiveDate,
     pub span: Span,
+    pub plan: Option<super::planning::Draft>,
     pub tasks: bool,
     pub sprints: bool,
     /// The add form makes a reminder instead of a task.
@@ -60,6 +62,7 @@ impl Default for CalendarView {
         CalendarView {
             selected: today(),
             span: Span::Month,
+            plan: None,
             tasks: true,
             sprints: true,
             reminder: false,
@@ -72,7 +75,9 @@ impl Default for CalendarView {
 
 /// One line in a day: a sprint mark or a task.
 struct Entry<'a> {
+    at: i64,
     label: String,
+    work: bool,
     task: Option<&'a Task>,
     /// A future repeat of a recurring task, shown but not editable.
     projected: bool,
@@ -93,7 +98,7 @@ pub(super) fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
 }
 
-fn month_name(day: NaiveDate) -> String {
+pub(super) fn month_name(day: NaiveDate) -> String {
     if i18n::is_indonesian() {
         MONTHS_ID[day.month0() as usize].to_owned()
     } else {
@@ -101,7 +106,7 @@ fn month_name(day: NaiveDate) -> String {
     }
 }
 
-fn long_label(day: NaiveDate) -> String {
+pub(super) fn long_label(day: NaiveDate) -> String {
     let name = if i18n::is_indonesian() {
         LONG_DAYS_ID[day.weekday().num_days_from_monday() as usize].to_owned()
     } else {
@@ -110,37 +115,12 @@ fn long_label(day: NaiveDate) -> String {
     format!("{name}, {} {}", day.day(), month_name(day))
 }
 
-fn clock(at: i64) -> String {
+pub(super) fn clock(at: i64) -> String {
     chrono::TimeZone::timestamp_opt(&Local, at, 0)
         .single()
         .map_or_else(String::new, |moment| {
             format!("{:02}:{:02}", moment.hour(), moment.minute())
         })
-}
-
-/// Sets a task's due date, keeping its other fields.
-pub(super) fn set_due(s: &mut App, id: i64, due: Option<i64>) {
-    s.store.reload();
-    let Some(task) = s.store.task(id) else {
-        return;
-    };
-    let task = (
-        task.title.clone(),
-        task.description.clone(),
-        task.priority.clone(),
-        task.owner.clone(),
-        task.estimate.clone(),
-        task.requirement.clone(),
-        task.project_id,
-        task.sprint_id,
-        task.start_date,
-    );
-    s.store.write(|connection| {
-        vestra_core::update_task(
-            connection, id, task.0, task.1, task.2, task.3, task.4, task.5, task.6, task.7, due,
-            task.8, None,
-        )
-    });
 }
 
 /// The grid's days: whole weeks from the Monday on or before the 1st.
@@ -161,14 +141,29 @@ fn by_day<'a>(s: &'a App, end: NaiveDate) -> HashMap<NaiveDate, Vec<Entry<'a>>> 
     if s.cal.sprints {
         for sprint in &s.store.sprints {
             for (at, word) in [(sprint.starts_at, t("starts")), (sprint.ends_at, t("ends"))] {
-                if let Some(day) = at.and_then(day_of) {
+                if let Some(at) = at
+                    && let Some(day) = day_of(at)
+                {
                     map.entry(day).or_default().push(Entry {
+                        at,
+                        work: false,
                         label: format!("{} {word}", sprint.name),
                         task: None,
                         projected: false,
                     });
                 }
             }
+        }
+    }
+    for block in &s.store.planned {
+        if let Some(day) = day_of(block.start) {
+            map.entry(day).or_default().push(Entry {
+                at: block.start,
+                work: true,
+                label: format!("{} · Focus · {}", clock(block.start), block.title),
+                task: None,
+                projected: false,
+            });
         }
     }
     if !s.cal.tasks {
@@ -185,6 +180,8 @@ fn by_day<'a>(s: &'a App, end: NaiveDate) -> HashMap<NaiveDate, Vec<Entry<'a>>> 
             format!("↻ {}", task.title)
         };
         map.entry(day).or_default().push(Entry {
+            at: due,
+            work: false,
             label: label.clone(),
             task: Some(task),
             projected: false,
@@ -202,18 +199,26 @@ fn by_day<'a>(s: &'a App, end: NaiveDate) -> HashMap<NaiveDate, Vec<Entry<'a>>> 
             };
             at = next;
             map.entry(day).or_default().push(Entry {
+                at: next,
+                work: false,
                 label: label.clone(),
                 task: Some(task),
                 projected: true,
             });
         }
     }
+    for entries in map.values_mut() {
+        entries.sort_by_key(|entry| entry.at);
+    }
     map
 }
 
 fn shift(s: &mut App, step: i32) {
-    if s.cal.span == Span::Week {
-        s.cal.selected += Duration::days(i64::from(step) * 7);
+    s.cal.hand.days.clear();
+    s.cal.plan = None;
+    if matches!(s.cal.span, Span::Week | Span::Day) {
+        let days = if s.cal.span == Span::Day { 1 } else { 7 };
+        s.cal.selected += Duration::days(i64::from(step) * days);
         s.month = s.cal.selected;
         return;
     }
@@ -224,6 +229,7 @@ fn shift(s: &mut App, step: i32) {
         first.checked_add_months(Months::new(1))
     };
     s.month = moved.unwrap_or(first);
+    s.cal.selected = s.month;
 }
 
 pub(super) fn small(label: &str, on: bool, k: &Kit) -> El {
@@ -271,19 +277,22 @@ fn head(s: &App, k: &Kit) -> El {
     };
     let mut line = row()
         .w_full()
-        .px(20.0)
+        .px(16.0)
         .py(14.0)
-        .gap(8.0)
+        .gap(4.0)
+        .flex_wrap()
         .center_y()
         .child(
             text(format!("{} {}", month_name(s.month), s.month.year()))
-                .font(ui::display(22.0, 800.0))
+                .font(ui::display(20.0, 750.0))
                 .color(k.c.text_base),
         )
         .child(
             arrow(
                 &ui::CHEVRON_LEFT,
-                if week {
+                if s.cal.span == Span::Day {
+                    t("Previous day")
+                } else if week {
                     t("Previous week")
                 } else {
                     t("Previous month")
@@ -296,7 +305,9 @@ fn head(s: &App, k: &Kit) -> El {
         .child(
             arrow(
                 &ui::CHEVRON_RIGHT,
-                if week {
+                if s.cal.span == Span::Day {
+                    t("Next day")
+                } else if week {
                     t("Next week")
                 } else {
                     t("Next month")
@@ -307,9 +318,11 @@ fn head(s: &App, k: &Kit) -> El {
             .on_press(|s: &mut App| shift(s, 1)),
         )
         .child(
-            small(t("Today"), true, k)
+            small(t("Go to today"), true, k)
                 .key("cal-today")
                 .on_press(|s: &mut App| {
+                    s.cal.hand.days.clear();
+                    s.cal.plan = None;
                     s.month = today();
                     s.cal.selected = today();
                 }),
@@ -318,14 +331,17 @@ fn head(s: &App, k: &Kit) -> El {
     for (span, name) in [
         (Span::Month, t("Month")),
         (Span::Week, t("Week")),
+        (Span::Day, t("Day")),
         (Span::Agenda, "Agenda"),
     ] {
         line = line.child(
             small(name, s.cal.span == span, k)
                 .key(format!("cal-span-{name}"))
                 .on_press(move |s: &mut App| {
-                    if span == Span::Week && !cells(s.month).contains(&s.cal.selected) {
-                        s.cal.selected = s.month.with_day(1).unwrap_or(s.month);
+                    s.cal.hand.days.clear();
+                    s.cal.plan = None;
+                    if matches!(span, Span::Day | Span::Week) {
+                        s.month = s.cal.selected;
                     }
                     s.cal.span = span;
                 }),
@@ -346,7 +362,10 @@ fn head(s: &App, k: &Kit) -> El {
             .press_on_return()
             .key("cal-filter")
             .child(icon(&ui::FILTER, 14.0).color(k.c.text_base))
-            .child(text(filter).font(face(11.5, 650.0)).color(k.c.text_base))
+            .children(
+                (!s.cal.tasks || !s.cal.sprints)
+                    .then(|| text(filter).font(face(11.5, 650.)).color(k.c.text_base)),
+            )
             .on_press(|s: &mut App| {
                 (s.cal.tasks, s.cal.sprints) = match (s.cal.tasks, s.cal.sprints) {
                     (true, true) => (true, false),
@@ -427,7 +446,7 @@ fn cell(
         .clip_corners([0.0; 4])
         .border_sides([0.0, 1.0, 1.0, 0.0], c.border_muted)
         .role("button")
-        .label(format!("{} {day}", t("Date")))
+        .label(super::date_picker::display(day))
         .focusable(true)
         .press_on_return()
         .on_press(move |s: &mut App| s.cal.selected = day)
@@ -623,24 +642,62 @@ fn submit(s: &mut App, _: &mut Tx) {
         };
         add_reminder_at(s, words, Some(at.timestamp()))
     } else {
-        let made = s.store.write(|connection| {
-            vestra_core::create_task(
-                connection,
-                words,
-                String::new(),
-                "medium".into(),
-                None,
-                None,
-            )
-        });
-        if let Some(task) = &made {
-            set_due(s, task.id, ui::noon(day));
-        }
-        made.is_some()
+        s.store
+            .write(|connection| {
+                vestra_core::create_capture_task(
+                    connection,
+                    words,
+                    "medium".into(),
+                    ui::noon(day),
+                    String::new(),
+                )
+            })
+            .is_some()
     };
     if done {
         s.cal.text = rune::TextEdit::new("");
     }
+}
+
+/// Overlapping timed tasks and reminders closer than 30 minutes on the same day —
+/// the conflict warning the Tauri calendar showed.
+fn conflicts(
+    map: &HashMap<NaiveDate, Vec<Entry>>,
+    day: NaiveDate,
+    due: &[(i64, String, Option<i64>)],
+) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let timed: Vec<&vestra_core::Task> = map
+        .get(&day)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.task)
+        .filter(|task| task.start_date.is_some() && task.due_date.is_some())
+        .collect();
+    for left in 0..timed.len() {
+        for right in (left + 1)..timed.len() {
+            let (a, b) = (timed[left], timed[right]);
+            let overlap = a.start_date.unwrap_or(0) < b.due_date.unwrap_or(0)
+                && b.start_date.unwrap_or(0) < a.due_date.unwrap_or(0);
+            if overlap && a.id != b.id {
+                found.push(format!("{} + {}", a.title, b.title));
+            }
+        }
+    }
+    let mut times: Vec<(i64, &str)> = due
+        .iter()
+        .filter_map(|(_, words, at)| at.map(|at| (at, words.as_str())))
+        .collect();
+    times.sort();
+    for index in 1..times.len() {
+        if (times[index].0 - times[index - 1].0).abs() < 30 * 60 {
+            found.push(format!("{} + {}", times[index - 1].1, times[index].1));
+        }
+    }
+    found.sort();
+    found.dedup();
+    found.truncate(3);
+    found
 }
 
 fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
@@ -753,15 +810,60 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
         .py(16.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
         .scroll(rune::ScrollSpec::default())
-        .child(ui::eyebrow(&label, k))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(ui::eyebrow(&label, k))
+                .child(el().grow(1.))
+                .children((s.cal.span != Span::Day).then(|| {
+                    arrow(&ui::TIMER, t("Day"), k)
+                        .key("cal-show-day")
+                        .on_press(|s: &mut App| {
+                            s.cal.span = Span::Day;
+                            s.month = s.cal.selected;
+                            s.cal.hand.days.clear();
+                        })
+                })),
+        )
         .child(el().h(10.0))
-        .child(add);
+        .child(add)
+        .children(
+            s.store
+                .error
+                .as_ref()
+                .map(|e| text(e.clone()).color(c.danger.fg).wrap().w_full()),
+        );
     let mut due: Vec<_> = reminders(s)
         .into_iter()
         .filter(|item| item.2.and_then(day_of) == Some(day))
         .collect();
     due.sort_by_key(|item| item.2);
+    let clashes = conflicts(map, day, &due);
     let mut items = col().w_full().gap(6.0).pt(10.0);
+    if !clashes.is_empty() {
+        let mut warning = card()
+            .px(11.0)
+            .py(9.0)
+            .gap(4.0)
+            .border(1.0, ui::rgb(AMBER).alpha(0.45))
+            .child(
+                text(t("Possible time conflict"))
+                    .font(face(12.0, 700.0))
+                    .color(ui::rgb(AMBER)),
+            );
+        for clash in clashes {
+            warning = warning.child(
+                text(clash)
+                    .font(face(11.5, 400.0))
+                    .color(c.text_muted)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        items = items.child(warning);
+    }
+    let has_reminders = !due.is_empty();
     for (id, words, at) in due {
         items = items.child(
             card().px(11.0).py(9.0).child(
@@ -797,7 +899,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
         );
     }
     let entries = map.get(&day);
-    if entries.is_none() {
+    if entries.is_none() && !has_reminders {
         items = items.child(note(t("Nothing scheduled on this date.").to_owned()));
     }
     for entry in entries.into_iter().flatten() {
@@ -813,7 +915,10 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                                 .color(c.text_base),
                         ),
                     )
-                    .child(el().pl(15.0).child(note("Sprint".to_owned()))),
+                    .child(
+                        el().pl(15.0)
+                            .child(note(if entry.work { "Focus" } else { "Sprint" }.to_owned())),
+                    ),
             );
             continue;
         };
@@ -839,9 +944,10 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                 .label(task.title.clone())
                 .on_press(move |s: &mut App| s.toggle_done(id));
         }
-        let mut detail = format!("Task · {}", code(task));
-        if !task.estimate.is_empty() {
-            detail.push_str(&format!(" · {} {}", task.estimate, t("points")));
+        let mut detail = format!("{} · {}", clock(entry.at), code(task));
+        let estimate = super::estimate::summary(task);
+        if !estimate.is_empty() {
+            detail.push_str(&format!(" · {estimate}"));
         }
         if let Some(name) = s.store.project_name(task.project_id) {
             detail.push_str(&format!(" · {name}"));
@@ -868,12 +974,29 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                         .child(dot(match task.status.as_str() {
                             "done" => ui::rgb(OK),
                             "in_progress" => ui::rgb(AMBER),
-                            "blocked" => ui::rgb("#f2716b"),
+                            "review" => ui::rgb("#a78bfa"),
+                            "backlog" => ui::rgb("#8b95a5"),
                             _ => ui::rgb(BLUE),
                         })),
                 )
                 .child(el().w_full().pl(23.0).child(note(detail))),
         );
+        if s.cal.span == Span::Day && !done && !entry.projected {
+            items = items.child(
+                row()
+                    .gap(6.0)
+                    .child(
+                        small(t("Schedule focus"), true, k)
+                            .key(format!("plan-{id}"))
+                            .on_press(move |s: &mut App| super::planning::start(s, id, day)),
+                    )
+                    .child(
+                        small(t("Reschedule"), false, k)
+                            .key(format!("move-{id}"))
+                            .on_press(move |s: &mut App| super::planning::reschedule(s, id, day)),
+                    ),
+            );
+        }
     }
     panel = panel.child(items);
     let loose: Vec<&Task> = s
@@ -922,8 +1045,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| {
-                    let due = ui::noon(s.cal.selected);
-                    set_due(s, id, due);
+                    super::planning::drop_on(s, id, s.cal.selected);
                 })
                 .on_drag(
                     move |s: &mut App, drag: &mut rune::Drag, tx: &mut rune::Tx| {
@@ -940,23 +1062,25 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                 ),
         );
     }
+    panel = panel.child(list);
+    if s.cal.span != Span::Day {
+        panel = panel.child(el().grow(1.0).min_h(10.0)).child(note(
+            t("Open Day to schedule work sessions or change a deadline.").to_owned(),
+        ));
+    }
     panel
-        .child(list)
-        .child(el().grow(1.0).min_h(10.0))
-        .child(note(
-            t("The calendar shows local data: task due dates, sprint ranges, and reminders.")
-                .to_owned(),
-        ))
 }
 
-pub fn calendar(s: &App, k: &Kit) -> El {
+pub fn calendar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let days = cells(s.month);
     let end = days.last().copied().unwrap_or(s.month);
     let map = by_day(s, end.max(s.cal.selected));
     let saved = reminders(s);
     let mut main = col().grow(1.0).w(0.0).h_full().child(head(s, k));
-    if s.cal.span == Span::Agenda {
+    if s.cal.span == Span::Day {
+        main = main.child(super::planning::timeline(s, s.cal.selected, k));
+    } else if s.cal.span == Span::Agenda {
         main = main.child(agenda(s, &days, &map, &saved, k));
     } else {
         let names = if i18n::is_indonesian() {
@@ -1009,6 +1133,6 @@ pub fn calendar(s: &App, k: &Kit) -> El {
         .h_full()
         .on_layout(|s: &mut App, rect| s.cal.hand.page = rect)
         .child(main)
-        .child(side(s, &map, k))
+        .child(super::planning::panel(s, k, layer).unwrap_or_else(|| side(s, &map, k)))
         .children(super::calendar_drag::ghost(s, k))
 }

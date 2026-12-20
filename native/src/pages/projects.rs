@@ -239,7 +239,7 @@ fn card(s: &App, project: &Project, k: &Kit) -> El {
                 .child(icon(&ui::CALENDAR_PLAIN, 14.0).color(c.text_muted))
                 .child(muted(item.target.map_or_else(
                     || "—".to_owned(),
-                    |day| day.format("%-d %b").to_string(),
+                    |day| super::date_picker::short_day(day),
                 ))),
         )
         .child(
@@ -440,7 +440,7 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
                 .child(
                     el().px(10.0).w(WIDTHS[3]).child(muted(
                         item.target
-                            .map_or_else(|| "—".to_owned(), |day| day.format("%-d %b").to_string()),
+                            .map_or_else(|| "—".to_owned(), |day| super::date_picker::short_day(day)),
                     )),
                 ),
         );

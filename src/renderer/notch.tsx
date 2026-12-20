@@ -948,7 +948,6 @@ function NotchApp() {
         type="button"
         className="cb"
         aria-label={t("Mark done: {0}", task.title)}
-        disabled={task.status === "blocked"}
         onClick={() => completeTask(task)}
       />
       <button
@@ -1302,7 +1301,7 @@ function NotchApp() {
                   <span className="sm2 grow trunc" role="status">
                     {captureInfo ||
                       (capture === "task"
-                        ? t("Saved as a Todo task in Tasks.")
+                        ? t("Saved as a Backlog task in Tasks.")
                         : capture === "note"
                           ? t("Saved as a page in Notes, folder Work.")
                           : t("Shown in the Reminders tab of this notch."))}
@@ -1668,7 +1667,6 @@ function NotchApp() {
                         type="button"
                         className="cb"
                         aria-label={t("Mark done: {0}", item.task.title)}
-                        disabled={item.task.status === "blocked"}
                         onClick={() => completeTask(item.task)}
                       />
                       <button

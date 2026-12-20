@@ -42,5 +42,5 @@ fn undo_skips_a_task_changed_since() {
     assert!(untouched(&after, &snapshot));
     after.completed_at = Some(9);
     assert!(!untouched(&after, &snapshot));
-    assert!(!untouched(&task(1, "blocked"), &snapshot));
+    assert!(!untouched(&task(1, "todo"), &snapshot));
 }

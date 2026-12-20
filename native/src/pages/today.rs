@@ -1,6 +1,11 @@
 //! Today: the day's tasks beside the schedule of focus sessions, as the desktop app's Today page.
 
-use chrono::{Duration, Local, Timelike};
+use super::{
+    calendar,
+    parts::{Look, btn},
+    planning,
+};
+use chrono::{Duration, Local};
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
@@ -10,18 +15,17 @@ use crate::i18n::t;
 use crate::ui::{self, day_of, is_open};
 use crate::{App, Page};
 
-const ROW: f32 = 66.0;
-const ROWS: i64 = 10;
 const RED: &str = "#f2716b";
 const BLUE: &str = "#6bbfe8";
 const AMBER: &str = "#edbe5a";
-const OK: &str = "#4fcf8c";
 
 /// What the Today page has open.
 #[derive(Default)]
 pub struct Day {
     pub adding: bool,
     pub closing: bool,
+    pub chosen: std::collections::HashMap<i64, i64>,
+    pub note: rune::TextEdit,
     pub reminding: bool,
     pub reminder: rune::TextEdit,
 }
@@ -78,13 +82,9 @@ fn tool(glyph: &'static Icon, name: String, k: &Kit) -> El {
         .hover_fill(k.c.hover)
         .child(icon(glyph, 14.0).color(k.c.text_muted))
         .role("button")
+        .focusable(true)
+        .press_on_return()
         .label(name)
-}
-
-/// Moves a task's due date to noon of today plus `days`, keeping its other fields.
-fn move_to(s: &mut App, id: i64, days: i64) {
-    let due = ui::noon(ui::today() + Duration::days(days));
-    super::calendar::set_due(s, id, due);
 }
 
 fn add(s: &mut App, _: &mut Tx) {
@@ -93,18 +93,16 @@ fn add(s: &mut App, _: &mut Tx) {
         return;
     }
     let made = s.store.write(|connection| {
-        vestra_core::create_task(
+        vestra_core::create_capture_task(
             connection,
             title,
-            String::new(),
             "medium".into(),
-            None,
-            None,
+            ui::noon(ui::today()),
+            String::new(),
         )
     });
-    if let Some(task) = made {
+    if made.is_some() {
         s.new_task = rune::TextEdit::new("");
-        move_to(s, task.id, 0);
     }
 }
 
@@ -156,36 +154,38 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
         .hover_border(k.c.border_muted)
         .child(check(task, k))
         .child(
-            el().grow(1.0)
-                .min_w(0.0)
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .gap(4.)
                 .child(
                     text(task.title.clone())
-                        .font(face(12.5, 600.0))
+                        .font(face(14., 600.))
                         .color(k.c.text_base)
                         .truncate(),
                 )
+                .child(note(s.store.project_name(task.project_id).unwrap_or(""), k))
+                .role("button")
+                .label(task.title.clone())
+                .focusable(true)
+                .press_on_return()
                 .on_press(move |s: &mut App| s.edit_task(id)),
+        )
+        .child(
+            text(task.due_date.map(calendar::clock).unwrap_or_default())
+                .font(face(12., 500.))
+                .color(if late { k.c.danger.fg } else { k.c.text_muted }),
         );
     line = if focusing {
-        line.child(chip(
-            format!("{} {}", t("focus"), super::focus::clock(s.timer.shown)),
-            ui::rgb(AMBER),
-        ))
+        line.child(chip(super::focus::clock(s.timer.shown), ui::rgb(AMBER)))
     } else {
         line.child(
             tool(
                 &ui::TIMER,
-                format!("{}: {}", t("Start focus"), task.title),
+                format!("{} · {}", t("Start focus"), task.title),
                 k,
             )
-            .on_press(move |s: &mut App| {
-                if s.timer.running.is_none() {
-                    s.timer.task = Some(id);
-                    s.timer.start();
-                    s.page = Page::Focus;
-                }
-            })
-            .group_opacity(0.0, 1.0)
+            .on_press(move |s: &mut App| planning::focus(s, id))
             .key(format!("today-focus-{id}")),
         )
     };
@@ -203,8 +203,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
         };
         line.child(chip(format!("{days} {unit}"), ui::rgb(RED)))
     } else {
-        // The React chip prints the stored priority as is.
-        let words = task.priority.clone();
+        let words = ui::priority_label(&task.priority).to_owned();
         match task.priority.as_str() {
             "urgent" => line.child(chip(words, ui::rgb(RED))),
             "high" => line.child(chip(words, ui::rgb(AMBER))),
@@ -219,9 +218,12 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
             ),
         }
     };
-    if !task.estimate.is_empty() {
+    let summary = super::estimate::summary(task);
+    if !summary.is_empty() {
         line = line.child(
-            text(format!("{} {}", task.estimate, t("points")))
+            text(summary)
+                .max_w(110.)
+                .truncate()
                 .font(face(12.5, 400.0))
                 .color(k.c.text_muted),
         );
@@ -245,12 +247,11 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
         small("Reschedule")
             .child(icon(&ui::CALENDAR_PLAIN, 15.0).color(k.c.text_base))
             .child(words("Reschedule"))
-            .on_press(move |s: &mut App| move_to(s, id, 0))
+            .on_press(move |s: &mut App| planning::reschedule(s, id, ui::today()))
     } else {
         small("Tomorrow")
             .child(words("Tomorrow"))
-            .group_opacity(0.0, 1.0)
-            .on_press(move |s: &mut App| move_to(s, id, 1))
+            .on_press(move |s: &mut App| planning::drop_on(s, id, ui::today() + Duration::days(1)))
     };
     line.child(mover.key(format!("today-move-{id}")))
         .key(format!("today-task-{id}"))
@@ -259,18 +260,20 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
 fn main_column(s: &App, k: &Kit) -> El {
     let now = ui::today();
     let due = |task: &Task| task.due_date.and_then(day_of);
-    let overdue: Vec<&Task> = s
+    let mut overdue: Vec<&Task> = s
         .store
         .tasks
         .iter()
         .filter(|task| is_open(task) && due(task).is_some_and(|day| day < now))
         .collect();
-    let today: Vec<&Task> = s
+    let mut today: Vec<&Task> = s
         .store
         .tasks
         .iter()
         .filter(|task| is_open(task) && due(task) == Some(now))
         .collect();
+    today.sort_by_key(|t| t.due_date);
+    overdue.sort_by_key(|t| t.due_date);
     let mut done: Vec<&Task> = s
         .store
         .tasks
@@ -291,10 +294,7 @@ fn main_column(s: &App, k: &Kit) -> El {
         .child(
             col()
                 .gap(4.0)
-                .child(eyebrow(
-                    &Local::now().format("%A, %-d %B").to_string(),
-                    k.c.text_faint,
-                ))
+                .child(eyebrow(&calendar::long_label(now), k.c.text_faint))
                 .child(
                     text(t("Today"))
                         .font(TextStyle {
@@ -326,10 +326,17 @@ fn main_column(s: &App, k: &Kit) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .px(34.0)
+        .w(0.)
+        .px(30.0)
         .py(28.0)
         .gap(6.0)
-        .child(head.center_y());
+        .child(
+            head.center_y().gap(10.).flex_wrap().child(
+                button(t("Close the day").into(), k)
+                    .key("today-review")
+                    .on_press(|s: &mut App| s.day.closing = true),
+            ),
+        );
     if !overdue.is_empty() {
         body = body.child(el().pt(6.0).child(eyebrow(t("Overdue"), k.c.text_faint)));
         for task in overdue.iter() {
@@ -410,205 +417,299 @@ fn main_column(s: &App, k: &Kit) -> El {
             );
         }
     }
-    let mut close = row()
-        .w_full()
-        .gap(10.0)
-        .px(16.0)
-        .py(17.0)
-        .center_y()
-        .radius(12.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_muted)
-        .child(icon(&ui::MOON, 15.0).color(k.c.text_muted))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(
-                    text(t("Close the day"))
-                        .font(face(12.5, 700.0))
-                        .color(k.c.text_base),
-                )
-                .child(
-                    note(
-                        t("Move the remaining tasks to tomorrow and write a short note."),
-                        k,
-                    )
-                    .wrap(),
-                ),
-        );
-    if s.day.closing {
-        let ids: Vec<i64> = overdue.iter().chain(&today).map(|task| task.id).collect();
-        let words = format!("{} {} {}", t("Move"), ids.len(), t("tasks to tomorrow"));
-        close = close
-            .child(
-                button(t("Cancel").to_owned(), k)
-                    .border(1.0, k.c.page.alpha(0.0))
-                    .on_press(|s: &mut App| s.day.closing = false)
-                    .key("today-close-cancel"),
-            )
-            .child(
-                row()
-                    .h(28.0)
-                    .px(10.0)
-                    .center()
-                    .radius(7.0)
-                    .fill(ui::rgb("#e5e5e5"))
-                    .child(text(words.clone()).font(face(12.0, 650.0)).color(k.c.page))
-                    .role("button")
-                    .label(words)
-                    .on_press(move |s: &mut App| {
-                        for id in &ids {
-                            move_to(s, *id, 1);
-                        }
-                        s.day.closing = false;
-                        super::new_note(s, "Untitled", "", "", "");
-                    })
-                    .key("today-close-move"),
-            );
-    } else {
-        close = close.child(
-            button(t("Start review").to_owned(), k)
-                .on_press(|s: &mut App| s.day.closing = true)
-                .key("today-review"),
-        );
-    }
-    body.child(el().grow(1.0).min_h(8.0)).child(close)
+    body
 }
 
-fn schedule(s: &App, k: &Kit) -> El {
-    let now = Local::now();
-    let today = now.date_naive();
-    let now_hours = now.hour() as f32 + now.minute() as f32 / 60.0;
-    let hours_of = |at: i64| {
-        chrono::DateTime::from_timestamp(at, 0).map(|at| {
-            let at = at.with_timezone(&Local);
-            at.hour() as f32 + at.minute() as f32 / 60.0
-        })
-    };
-    let hhmm = |at: i64| {
-        chrono::DateTime::from_timestamp(at, 0).map_or(String::new(), |at| {
-            at.with_timezone(&Local).format("%H:%M").to_string()
-        })
-    };
-    let sessions: Vec<_> = s
+fn finish(
+    db: &mut rusqlite::Connection,
+    selected: &[(i64, i64)],
+    date: chrono::NaiveDate,
+    body: &str,
+) -> Result<(), String> {
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    for &(id, original) in selected {
+        let task = vestra_core::get_task(&tx, id)?;
+        if task.deleted_at.is_some() || !is_open(&task) || task.due_date != Some(original) {
+            return Err(t("Task changed. Review it again.").into());
+        }
+        let time = planning::on_date(date + Duration::days(1), Some(original))
+            .ok_or_else(|| t("Invalid local time").to_owned())?;
+        planning::change_due(&tx, id, Some(time))?;
+    }
+    if !body.trim().is_empty() {
+        vestra_core::create_note(
+            &tx,
+            format!("{} · {}", t("Daily review"), super::date_picker::display(date)),
+            String::new(),
+            String::new(),
+            body.trim().to_owned(),
+            None,
+            None,
+        )?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn review(s: &App, k: &Kit) -> El {
+    let now = ui::today();
+    let tomorrow = now + Duration::days(1);
+    let mut tasks: Vec<_> = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| is_open(task) && task.due_date.and_then(day_of).is_some_and(|d| d <= now))
+        .collect();
+    tasks.sort_by_key(|task| task.due_date);
+    let minutes = s
         .store
         .focus
         .iter()
-        .filter(|session| day_of(session.started_at) == Some(today))
-        .collect();
-    let earliest = sessions
+        .filter(|v| day_of(v.started_at) == Some(now))
+        .map(|v| v.seconds)
+        .sum::<i64>()
+        / 60;
+    let done = s
+        .store
+        .tasks
         .iter()
-        .filter_map(|session| hours_of(session.started_at))
-        .fold(now_hours, f32::min);
-    let first = (earliest.min(9.0).floor() as i64).clamp(0, 24 - ROWS);
-    let rows = (now_hours.floor() as i64 + 2 - first)
-        .max(ROWS)
-        .min(24 - first);
-    let top = |hours: f32| (hours - first as f32) * ROW;
-    let mut grid = col().w_full();
-    for hour in first..first + rows {
-        grid = grid.child(
+        .filter(|v| v.status == "done" && v.completed_at.and_then(day_of) == Some(now))
+        .count();
+    let mut page = col()
+        .key("page")
+        .w_full()
+        .h_full()
+        .px(68.)
+        .py(36.)
+        .gap(14.)
+        .scroll(rune::ScrollSpec::default())
+        .child(note(calendar::long_label(now), k))
+        .child(
             row()
                 .w_full()
-                .h(ROW)
-                .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
-                .child(el().w(44.0).pt(4.0).child(note(format!("{hour:02}:00"), k))),
-        );
-    }
-    let block = |title: String, sub: String, at: f32, seconds: i64, ink: Color, key: String| {
-        let height = (seconds as f32 / 3600.0 * ROW - 4.0).max(30.0);
-        let name = text(title)
-            .font(face(12.0, 700.0))
-            .color(k.c.text_base)
-            .truncate();
-        // A block too short for two lines puts its time beside the title.
-        let inner = if height >= 44.0 {
-            col().py(6.0).child(name).child(note(sub, k).truncate())
-        } else {
-            row()
-                .gap(8.0)
                 .center_y()
-                .child(name)
-                .child(note(sub, k).truncate())
-        };
-        row()
-            .absolute(48.0, top(at) + 2.0)
-            .w(346.0)
-            .h(height)
-            .radius(8.0)
-            .clip_corners([8.0; 4])
-            .fill(ink.alpha(0.14))
-            .child(el().w(3.0).h_full().fill(ink))
-            .child(inner.grow(1.0).min_w(0.0).px(10.0))
-            .key(key)
-    };
-    let mut sched = el().w_full().child(grid);
-    for session in sessions {
-        let Some(at) = hours_of(session.started_at) else {
-            continue;
-        };
-        let title = session.task_id.and_then(|id| s.store.task(id)).map_or_else(
-            || t("Focus session without a task").to_owned(),
-            |task| task.title.clone(),
+                .child(
+                    text(t("Close the day"))
+                        .font(ui::display(28., 750.))
+                        .color(k.c.text_base),
+                )
+                .child(el().grow(1.))
+                .child(
+                    button(t("Back to Today").into(), k)
+                        .key("back-today")
+                        .on_press(|s: &mut App| s.day.closing = false),
+                ),
+        )
+        .child(ui::muted(
+            format!(
+                "{done} {}     ·     {minutes} {}     ·     {} {}",
+                t("done"),
+                t("min of focus"),
+                tasks.len(),
+                t("remaining tasks")
+            ),
+            k,
+        ))
+        .child(el().h(1.).w_full().fill(k.c.border_muted))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    text(t("Move to tomorrow"))
+                        .font(face(17., 700.))
+                        .color(k.c.text_base),
+                )
+                .child(el().grow(1.))
+                .child(ui::muted(calendar::long_label(tomorrow), k)),
         );
-        let sub = format!(
-            "{} – {} · {}",
-            hhmm(session.started_at),
-            hhmm(session.started_at + session.seconds),
-            t("done")
-        );
-        sched = sched.child(block(
-            title,
-            sub,
-            at,
-            session.seconds,
-            ui::rgb(OK),
-            format!("today-session-{}", session.id),
-        ));
-    }
-    if let Some((_, started_at)) = s.timer.running {
-        if let Some(at) = hours_of(started_at) {
-            let title = s
-                .timer
-                .task
-                .and_then(|id| s.store.task(id))
-                .map_or_else(|| t("Focus session").to_owned(), |task| task.title.clone());
-            let sub = format!(
-                "{} · {} {}",
-                hhmm(started_at),
-                super::focus::clock(s.timer.shown),
-                t("left")
-            );
-            sched = sched.child(block(
-                title,
-                sub,
-                at,
-                s.timer.minutes * 60,
-                ui::rgb(AMBER),
-                "today-session-live".into(),
-            ));
+    let mut selected = Vec::new();
+    for task in tasks {
+        let id = task.id;
+        let original = task.due_date.unwrap();
+        let checked = s.day.chosen.get(&id) == Some(&original);
+        let mut mark = el()
+            .size(16., 16.)
+            .radius(4.)
+            .center()
+            .border(1., k.c.text_muted);
+        if checked {
+            selected.push((id, original));
+            mark = mark
+                .fill(k.c.text_base)
+                .child(icon(&ui::CHECK, 12.).color(k.c.page));
         }
+        let dest = if checked {
+            format!("{} · {}", t("Tomorrow"), calendar::clock(original))
+        } else {
+            t("Keep due date").into()
+        };
+        page = page.child(
+            row()
+                .w_full()
+                .min_h(54.)
+                .center_y()
+                .gap(12.)
+                .border_sides([0., 0., 1., 0.], k.c.border_muted)
+                .key(format!("review-{id}"))
+                .role("checkbox")
+                .label(task.title.clone())
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |s: &mut App| {
+                    if checked {
+                        s.day.chosen.remove(&id);
+                    } else {
+                        s.day.chosen.insert(id, original);
+                    }
+                })
+                .child(mark)
+                .child(
+                    col()
+                        .grow(1.)
+                        .w(0.)
+                        .gap(4.)
+                        .child(
+                            text(task.title.clone())
+                                .font(face(14., 600.))
+                                .color(k.c.text_base)
+                                .truncate(),
+                        )
+                        .child(note(s.store.project_name(task.project_id).unwrap_or(""), k)),
+                )
+                .child(
+                    ui::muted(
+                        format!(
+                            "{} · {}",
+                            super::date_picker::display(day_of(original).unwrap()),
+                            calendar::clock(original)
+                        ),
+                        k,
+                    )
+                    .w(180.),
+                )
+                .child(
+                    text(dest)
+                        .font(face(13., 550.))
+                        .color(if checked {
+                            k.c.text_base
+                        } else {
+                            k.c.text_muted
+                        })
+                        .w(165.),
+                ),
+        );
     }
-    let line = top(now_hours);
-    if (0.0..=rows as f32 * ROW).contains(&line) {
-        sched = sched
-            .child(
-                el().absolute(44.0, line)
-                    .w(354.0)
-                    .h(1.5)
-                    .fill(ui::rgb(RED))
-                    .key("today-now"),
+    let body = s.day.note.text.trim().to_owned();
+    let n = selected.len();
+    let caption = match (n, body.is_empty()) {
+        (0, _) => t("Save note").to_owned(),
+        (_, true) => format!(
+            "{} {n} {}",
+            t("Move"),
+            if n == 1 {
+                t("task")
+            } else {
+                t("selected tasks")
+            }
+        ),
+        _ => format!(
+            "{} {n} {} {}",
+            t("Move"),
+            if n == 1 {
+                t("task")
+            } else {
+                t("selected tasks")
+            },
+            t("and save note")
+        ),
+    };
+    let mut actions = row().w_full().gap(10.).child(el().grow(1.)).child(
+        button(t("Cancel").into(), k)
+            .key("today-close-cancel")
+            .on_press(|s: &mut App| {
+                s.day.closing = false;
+                s.day.chosen.clear();
+                s.day.note = Default::default();
+            }),
+    );
+    if n != s.day.chosen.len() {
+        page = page.child(text(t("Task changed. Review it again.")).color(k.c.danger.fg));
+        actions = actions.child(
+            button(t("Reset selection").into(), k)
+                .key("review-reset")
+                .on_press(|s: &mut App| s.day.chosen.clear()),
+        );
+    } else if n > 0 || !body.is_empty() {
+        actions = actions.child(
+            btn(Some(&ui::CHECK), &caption, Look::Primary, false, k)
+                .key("today-close-move")
+                .on_press(move |s: &mut App| {
+                    if s.store
+                        .write(|db| finish(db, &selected, now, &body))
+                        .is_some()
+                    {
+                        s.day.closing = false;
+                        s.day.chosen.clear();
+                        s.day.note = Default::default();
+                    }
+                }),
+        );
+    }
+    page.child(ui::label(t("Daily note (optional)"), k))
+        .child(
+            rune_kit::TextArea::new(&s.day.note)
+                .rows(3)
+                .on_edit(|s: &mut App| &mut s.day.note)
+                .build(k)
+                .w_full()
+                .key("review-note"),
+        )
+        .children(
+            s.store
+                .error
+                .as_ref()
+                .map(|error| text(error.clone()).color(k.c.danger.fg).wrap()),
+        )
+        .child(actions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn review_moves_only_selected_and_rolls_back_on_stale_date() {
+        let mut db = vestra_core::open_database(std::path::Path::new(":memory:")).unwrap();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+        let due = ui::noon(day).unwrap() + 9000;
+        let mut add = || {
+            let task = vestra_core::create_task(
+                &mut db,
+                "Review".into(),
+                "".into(),
+                "medium".into(),
+                None,
+                None,
             )
-            .child(
-                el().absolute(40.0, line - 3.0)
-                    .size(8.0, 8.0)
-                    .radius(4.0)
-                    .fill(ui::rgb(RED))
-                    .key("today-now-dot"),
-            );
+            .unwrap();
+            planning::change_due(&db, task.id, Some(due)).unwrap();
+            task.id
+        };
+        let (a, b) = (add(), add());
+        assert!(finish(&mut db, &[(a, due), (b, due + 60)], day, "Test").is_err());
+        assert_eq!(vestra_core::get_task(&db, a).unwrap().due_date, Some(due));
+        finish(&mut db, &[(a, due)], day, " ").unwrap();
+        assert_eq!(
+            vestra_core::get_task(&db, a).unwrap().due_date,
+            planning::on_date(day.succ_opt().unwrap(), Some(due))
+        );
+        assert_eq!(vestra_core::get_task(&db, b).unwrap().due_date, Some(due));
+        assert!(vestra_core::list_notes(&db, false).unwrap().is_empty());
+        finish(&mut db, &[], day, "Tomorrow").unwrap();
+        assert_eq!(
+            vestra_core::list_notes(&db, false).unwrap()[0].body,
+            "Tomorrow"
+        );
     }
-    sched
 }
 
 fn add_reminder(s: &mut App, _: &mut Tx) {
@@ -632,36 +733,47 @@ fn side_column(s: &App, k: &Kit) -> El {
             })
             .color(k.c.text_base)
     };
-    let mut side = col()
-        .w(430.0)
-        .h_full()
-        .px(16.0)
-        .py(18.0)
-        .border_sides([0.0, 0.0, 0.0, 1.0], k.c.border_muted)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(title("Schedule"))
-                .child(el().grow(1.0))
-                .child(note(t("focus sessions today"), k)),
-        )
-        .child(el().w_full().pt(10.0).child(schedule(s, k)))
-        .child(
-            row()
-                .w_full()
-                .pt(14.0)
-                .center_y()
-                .child(title("Today's reminders"))
-                .child(el().grow(1.0))
-                .child(
-                    button(t("Add reminder").to_owned(), k)
-                        .h(24.0)
-                        .px(8.0)
-                        .on_press(|s: &mut App| s.day.reminding = true)
-                        .key("today-remind"),
-                ),
-        );
+    let mut side =
+        col()
+            .w(356.0)
+            .h_full()
+            .px(16.0)
+            .py(18.0)
+            .border_sides([0.0, 0.0, 0.0, 1.0], k.c.border_muted)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .child(title("Work schedule"))
+                    .child(el().grow(1.0))
+                    .child(button("Calendar".into(), k).key("today-cal").on_press(
+                        |s: &mut App| {
+                            s.cal.selected = ui::today();
+                            s.month = s.cal.selected;
+                            s.cal.span = calendar::Span::Day;
+                            s.cal.plan = None;
+                            s.cal.hand.days.clear();
+                            s.page = Page::Calendar;
+                        },
+                    )),
+            )
+            .children(planning::suggestion(s, k).map(|e| el().w_full().pt(12.).child(e)))
+            .child(planning::timeline(s, ui::today(), k).pt(14.))
+            .child(
+                row()
+                    .w_full()
+                    .pt(14.0)
+                    .center_y()
+                    .child(title("Today's reminders"))
+                    .child(el().grow(1.0))
+                    .child(
+                        button(t("Add reminder").to_owned(), k)
+                            .h(24.0)
+                            .px(8.0)
+                            .on_press(|s: &mut App| s.day.reminding = true)
+                            .key("today-remind"),
+                    ),
+            );
     if s.day.reminding {
         side = side.child(
             el().w_full().pt(8.0).child(
@@ -739,6 +851,9 @@ fn side_column(s: &App, k: &Kit) -> El {
 
 /// The Today page, edge to edge under the top bar.
 pub fn today(s: &App, k: &Kit) -> El {
+    if s.day.closing {
+        return review(s, k);
+    }
     row()
         .key("page")
         .w_full()
