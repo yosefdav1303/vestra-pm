@@ -1394,8 +1394,24 @@ fn centered_main_window(displays: &[rune::Display]) -> WindowSpec<App> {
     let Some(display) = displays.iter().find(|display| display.primary).or(displays.first()) else {
         return main_window();
     };
-    let position = centered(display.work_area(), display.scale);
+    let (left, top) = centered(display.work_area(), display.scale);
+    // The position is the frame's corner, and the frame starts one resize border left of what shows.
+    let position = (left - resize_border(display.scale), top);
     main_window().options(rune::WindowOptions { position: Some(position), ..rune::WindowOptions::default() })
+}
+
+#[cfg(windows)]
+fn resize_border(scale: f64) -> i32 {
+    use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SM_CXPADDEDBORDER, SM_CXSIZEFRAME};
+    let dpi = (scale * 96.0).round() as u32;
+    // SAFETY: reads two system metrics.
+    unsafe { GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) }
+}
+
+#[cfg(not(windows))]
+fn resize_border(_: f64) -> i32 {
+    0
 }
 
 fn centered(((left, top), (wide, tall)): ((i32, i32), (u32, u32)), scale: f64) -> (i32, i32) {
