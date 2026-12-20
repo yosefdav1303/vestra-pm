@@ -90,10 +90,7 @@ pub fn paste(s: &mut App, png: &[u8]) -> bool {
 /// Drops the note line that points at file `id`; false when the note does not hold it.
 pub fn remove(s: &mut App, id: i64) -> bool {
     let mut all = lines(s);
-    let Some(at) = all
-        .iter()
-        .position(|line| reference(line).is_some_and(|(_, got)| got == id))
-    else {
+    let Some(at) = all.iter().position(|line| reference(line).is_some_and(|(_, got)| got == id)) else {
         return false;
     };
     all.remove(at);

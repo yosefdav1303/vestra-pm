@@ -142,8 +142,7 @@ fn keep_stray(cell: &mut Option<String>, words: &str) {
 
 fn end_cell(cell: &mut Option<String>, row: &mut Option<Vec<String>>) {
     if let Some(text) = cell.take() {
-        row.get_or_insert_with(Vec::new)
-            .push(text.trim().to_owned());
+        row.get_or_insert_with(Vec::new).push(text.trim().to_owned());
     }
 }
 
@@ -309,20 +308,12 @@ pub fn html_pieces(html: &str) -> Vec<Piece> {
 pub fn tab_table(text: &str) -> Option<Vec<String>> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.trim_matches('\n').split('\n').collect();
-    if lines.is_empty()
-        || !lines
-            .iter()
-            .all(|line| line.is_empty() || line.contains('\t'))
-    {
+    if lines.is_empty() || !lines.iter().all(|line| line.is_empty() || line.contains('\t')) {
         return None;
     }
     let mut rows: Vec<Vec<String>> = lines
         .into_iter()
-        .map(|line| {
-            line.split('\t')
-                .map(|cell| cell.trim().to_owned())
-                .collect()
-        })
+        .map(|line| line.split('\t').map(|cell| cell.trim().to_owned()).collect())
         .collect();
     let wide = rows.iter().map(Vec::len).max().unwrap_or(0);
     if wide < 2 {

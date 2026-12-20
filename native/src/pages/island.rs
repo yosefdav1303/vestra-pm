@@ -588,11 +588,7 @@ impl Shell {
     pub fn frame(&self, pill: Pill) -> (f32, f32) {
         if cfg!(windows) || self.transition.is_some() {
             let zoom = self.zoom();
-            let height = if cfg!(windows) {
-                ASK_PANEL.1
-            } else {
-                self.panel_height
-            };
+            let height = if cfg!(windows) { ASK_PANEL.1 } else { self.panel_height };
             (PANEL.0 * zoom, (height + self.prefs.gap()) * zoom)
         } else {
             self.window(pill)
@@ -648,7 +644,10 @@ fn forget_pointer_close() {
 }
 
 fn take_pointer_close() -> Option<(usize, Instant)> {
-    POINTER_CLOSE.lock().ok().and_then(|mut close| close.take())
+    POINTER_CLOSE
+        .lock()
+        .ok()
+        .and_then(|mut close| close.take())
 }
 
 fn record_pointer_close(event: Event, tab: usize) {
@@ -894,8 +893,7 @@ fn next_panel_height(open: bool, ask: bool) -> f32 {
 pub fn sync_panel_height(s: &mut App) -> bool {
     s.island.shell.pinned = ask_chat_open(s);
     let shell = &mut s.island.shell;
-    let ask =
-        shell.open() && s.island.detail.is_none() && s.island.tab == super::notch::TABS.len() - 1;
+    let ask = shell.open() && s.island.detail.is_none() && s.island.tab == super::notch::TABS.len() - 1;
     let next = next_panel_height(shell.open(), ask);
     let previous = shell.panel_height;
     if next < previous && shell.open() {
@@ -1125,15 +1123,15 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
                 // A pointer above the top edge is on a display stacked over this one.
                 let below = y >= 0.0;
                 let panel_top = shell.prefs.gap() * zoom;
-                outside_panel =
-                    !(below && x.abs() <= panel.0 / 2.0 && y >= panel_top && y <= panel.1);
+                outside_panel = !(below
+                    && x.abs() <= panel.0 / 2.0
+                    && y >= panel_top
+                    && y <= panel.1);
                 Event::Pointer {
                     near_pill: below
                         && x.abs() <= pill
                         && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
-                    on_panel: below
-                        && x.abs() <= panel.0 / 2.0 + MARGIN
-                        && y <= open_bottom + MARGIN,
+                    on_panel: below && x.abs() <= panel.0 / 2.0 + MARGIN && y <= open_bottom + MARGIN,
                     at_edge: below && x.abs() <= pill && y <= TOP_EDGE,
                     pill_depth: (below
                         && x.abs() <= pill - MARGIN

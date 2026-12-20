@@ -3,8 +3,8 @@
 
 use rune::icon;
 use rune::{
-    Color, Drag, El, Phase, Pixels, PixelsWrap, TextEdit, TextStyle, Tx, WheelEvent, col, el, row,
-    text,
+    Color, Drag, El, Phase, Pixels, PixelsWrap, TextEdit, TextStyle, Tx, WheelEvent, col, el,
+    row, text,
 };
 use rune_kit::{Kit, TextArea, TextInput};
 use vestra_core::{
@@ -656,8 +656,9 @@ pub(super) fn grid_tile(key: u32) -> Pixels {
         let radius = 3.0;
         for y in 0..size.min(7) {
             for x in 0..size.min(7) {
-                let distance =
-                    ((x as f32 + 0.5 - center).powi(2) + (y as f32 + 0.5 - center).powi(2)).sqrt();
+                let distance = ((x as f32 + 0.5 - center).powi(2)
+                    + (y as f32 + 0.5 - center).powi(2))
+                .sqrt();
                 let coverage = (radius + 0.5 - distance).clamp(0.0, 1.0);
                 if coverage <= 0.0 {
                     continue;
@@ -746,8 +747,8 @@ fn board(s: &App, k: &Kit) -> El {
             .child(view)
             .on_drag(move |s: &mut App, drag: &mut Drag, tx: &mut Tx| drag_item(s, id, drag, tx));
         if editable_words(item).is_some() {
-            holder =
-                holder.on_double_press_tx(move |s: &mut App, tx: &mut Tx| start_editing(s, id, tx));
+            holder = holder
+                .on_double_press_tx(move |s: &mut App, tx: &mut Tx| start_editing(s, id, tx));
         }
         // A task card is a link to the task: one click selects it for moving,
         // a double click opens the details — the drag gesture owns the single press.

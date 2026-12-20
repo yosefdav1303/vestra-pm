@@ -104,7 +104,9 @@ fn mention(text: &str, needle: &str) -> bool {
 /// Workspace-shaped or credential-shaped questions stay private even when they mention a price.
 pub fn wants_current(question: &str) -> bool {
     let text = question.to_lowercase();
-    if PRIVATE_WORDS.iter().any(|needle| word(&text, needle)) || text.contains("api key") {
+    if PRIVATE_WORDS.iter().any(|needle| word(&text, needle))
+        || text.contains("api key")
+    {
         return false;
     }
     if LIVE_TOPICS.iter().any(|topic| mention(&text, topic)) {
@@ -337,9 +339,11 @@ fn ihsg_hit() -> Option<Hit> {
 /// Exact public market data beats a scraped result page when the question names IHSG.
 fn direct_live_hit(question: &str) -> Option<Hit> {
     let text = question.to_lowercase();
-    (text.contains("ihsg") || text.contains("idx composite") || text.contains("jakarta composite"))
-        .then(ihsg_hit)
-        .flatten()
+    (text.contains("ihsg")
+        || text.contains("idx composite")
+        || text.contains("jakarta composite"))
+    .then(ihsg_hit)
+    .flatten()
 }
 
 fn search_brave(query: &str) -> Result<Vec<Hit>, String> {

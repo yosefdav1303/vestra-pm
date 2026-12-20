@@ -486,7 +486,14 @@ pub fn shape_view_without_caption(item: &CanvasItem, w: f32, h: f32, z: f32, k: 
     shape_view_caption(item, w, h, z, k, false)
 }
 
-fn shape_view_caption(item: &CanvasItem, w: f32, h: f32, z: f32, k: &Kit, caption: bool) -> El {
+fn shape_view_caption(
+    item: &CanvasItem,
+    w: f32,
+    h: f32,
+    z: f32,
+    k: &Kit,
+    caption: bool,
+) -> El {
     let color = ink(&item.color);
     let kind = item.text.lines().next().unwrap_or("rect");
     let label = Caption::shape(item);

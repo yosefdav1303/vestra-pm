@@ -256,18 +256,16 @@ fn status_menu(s: &App, k: &Kit, layer: &mut Vec<El>, task: &Task, trigger: El) 
                     .min_w(0.0)
                     .truncate(),
             );
-        line = line
-            .hover_fill(k.c.hover)
-            .focusable(true)
-            .press_on_return()
-            .on_press(move |s: &mut App| {
+        line = line.hover_fill(k.c.hover).focusable(true).press_on_return().on_press(
+            move |s: &mut App| {
                 if !current {
                     s.store.write(|connection| {
                         vestra_core::set_task_status(connection, id, status.to_owned())
                     });
                 }
                 s.open = None;
-            });
+            },
+        );
         if current {
             line = line.child(icon(&ui::CHECK, 14.0).color(k.c.text_muted));
         }

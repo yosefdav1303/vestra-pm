@@ -517,11 +517,7 @@ fn preview(v: &View, plan: &Plan, k: &Kit) -> El {
 }
 
 fn choice(title: &str, detail: &str, selected: bool, k: &Kit) -> El {
-    let ink = if selected {
-        k.c.bg_contrast
-    } else {
-        k.c.text_muted
-    };
+    let ink = if selected { k.c.bg_contrast } else { k.c.text_muted };
     row()
         .w_full()
         .center_y()

@@ -36,21 +36,13 @@ pub fn t(source: &str) -> &str {
         "Open questions" => "Pertanyaan terbuka",
         "Next agenda" => "Agenda berikutnya",
         "Apply selection" => "Terapkan pilihan",
-        "Use a Follow-ups heading or add unchecked items in Notes." => {
-            "Gunakan judul bagian Tindak lanjut atau tambahkan daftar centang di Notes."
-        }
+        "Use a Follow-ups heading or add unchecked items in Notes." => "Gunakan judul bagian Tindak lanjut atau tambahkan daftar centang di Notes.",
         "Add a Decisions heading in Notes." => "Tambahkan judul bagian Keputusan di Notes.",
         "Shared task in this selection" => "Judul sama, gunakan satu tugas",
         "A task needs a title" => "Isi judul tugas.",
-        "Multiple tasks match. Change the title or deselect it." => {
-            "Beberapa tugas cocok. Ubah judul atau hapus centang."
-        }
-        "Tasks changed. Reopen the meeting review." => {
-            "Daftar tugas berubah. Buka ulang tinjauan rapat."
-        }
-        "The note changed. Reopen the meeting review." => {
-            "Catatan berubah. Buka ulang tinjauan rapat."
-        }
+        "Multiple tasks match. Change the title or deselect it." => "Beberapa tugas cocok. Ubah judul atau hapus centang.",
+        "Tasks changed. Reopen the meeting review." => "Daftar tugas berubah. Buka ulang tinjauan rapat.",
+        "The note changed. Reopen the meeting review." => "Catatan berubah. Buka ulang tinjauan rapat.",
         "Review open tasks" => "Tinjau tugas terbuka",
         "Save to Notes" => "Simpan ke Notes",
         "Restore this page from Trash first." => "Pulihkan halaman ini dari Trash terlebih dahulu.",
@@ -79,9 +71,7 @@ pub fn t(source: &str) -> &str {
         "Detach" => "Lepas",
         "Saving files…" => "Menyimpan file…",
         "Temporary archive" => "Arsip sementara",
-        "Clears when you quit or switch workspaces." => {
-            "Arsip dikosongkan saat kamu keluar atau berganti workspace."
-        }
+        "Clears when you quit or switch workspaces." => "Arsip dikosongkan saat kamu keluar atau berganti workspace.",
         "Remove from archive" => "Keluarkan dari arsip",
         "Attach to task" => "Lampirkan ke task",
         "Search tasks…" => "Cari task…",
@@ -92,15 +82,9 @@ pub fn t(source: &str) -> &str {
         "The file changed during import." => "File berubah saat diimpor.",
         "Project not found" => "Proyek tidak ditemukan",
         "Download failed. Try again." => "Unduhan gagal. Coba lagi.",
-        "Could not reach GitHub. Check your connection." => {
-            "GitHub tidak dapat diakses. Periksa koneksi internet."
-        }
-        "Could not read the release. Try again later." => {
-            "Informasi rilis gagal dibaca. Coba lagi nanti."
-        }
-        "GitHub returned HTTP {code}. Try again later." => {
-            "GitHub mengembalikan kode HTTP {code}. Coba lagi nanti."
-        }
+        "Could not reach GitHub. Check your connection." => "GitHub tidak dapat diakses. Periksa koneksi internet.",
+        "Could not read the release. Try again later." => "Informasi rilis gagal dibaca. Coba lagi nanti.",
+        "GitHub returned HTTP {code}. Try again later." => "GitHub mengembalikan kode HTTP {code}. Coba lagi nanti.",
         "Reset selection" => "Atur ulang pilihan",
         "Saved automatically" => "Tersimpan otomatis",
         "Open estimate:" => "Estimasi tugas terbuka:",
@@ -108,25 +92,17 @@ pub fn t(source: &str) -> &str {
         "Save view" => "Simpan tampilan",
         "Saved views" => "Tampilan tersimpan",
         "New task" => "Tugas baru",
-        "Try: follow up vendor tomorrow priority high every week" => {
-            "Contoh: hubungi vendor besok prioritas tinggi setiap minggu"
-        }
-        "Quick capture: type a task, note, or reminder, then Enter" => {
-            "Catat tugas, ide, atau pengingat, lalu tekan Enter"
-        }
+        "Try: follow up vendor tomorrow priority high every week" => "Contoh: hubungi vendor besok prioritas tinggi setiap minggu",
+        "Quick capture: type a task, note, or reminder, then Enter" => "Catat tugas, ide, atau pengingat, lalu tekan Enter",
         "Customize widgets" => "Atur widget",
         "Up next ·" => "Berikutnya ·",
         "Due today ·" => "Tenggat hari ini ·",
         "Overdue ·" => "Terlambat ·",
-        "These are not due on the selected date. Drag one onto a date, or click it to make it due on" => {
-            "Seret tugas ke tanggal lain atau klik untuk menetapkan tenggat pada"
-        }
+        "These are not due on the selected date. Drag one onto a date, or click it to make it due on" => "Seret tugas ke tanggal lain atau klik untuk menetapkan tenggat pada",
         "Today's reminders" => "Pengingat hari ini",
         "selected tasks" => "tugas",
         "Work schedule" => "Jadwal kerja",
-        "Open Day to schedule work sessions or change a deadline." => {
-            "Buka Hari untuk menjadwalkan sesi kerja atau mengubah tenggat."
-        }
+        "Open Day to schedule work sessions or change a deadline." => "Buka Hari untuk menjadwalkan sesi kerja atau mengubah tenggat.",
         "task" => "tugas",
         "starts" => "mulai",
         "points · Overdue:" => "poin · Terlambat:",
@@ -134,9 +110,7 @@ pub fn t(source: &str) -> &str {
         "ends" => "selesai",
         "Week" => "Minggu",
         "Upcoming" => "Mendatang",
-        "The calendar shows local data: task due dates, sprint ranges, and reminders." => {
-            "Calendar memuat tenggat tugas, sprint, jadwal kerja, dan pengingat dari workspace ini."
-        }
+        "The calendar shows local data: task due dates, sprint ranges, and reminders." => "Calendar memuat tenggat tugas, sprint, jadwal kerja, dan pengingat dari workspace ini.",
         "Tasks without a due date ·" => "Tugas tanpa tenggat ·",
         "Task title, then Enter" => "Judul tugas, lalu Enter",
         "Reschedule" => "Jadwal ulang",
@@ -159,19 +133,13 @@ pub fn t(source: &str) -> &str {
         "End" => "Selesai",
         "Schedule" => "Jadwalkan",
         "Available" => "Tersedia",
-        "Check at startup. You choose when to install." => {
-            "Cek versi saat Vestra dibuka. Kamu pilih kapan memasangnya."
-        }
+        "Check at startup. You choose when to install." => "Cek versi saat Vestra dibuka. Kamu pilih kapan memasangnya.",
         "Download and install" => "Unduh dan pasang",
         "Open GitHub releases" => "Buka rilis GitHub",
         "Last checked" => "Terakhir dicek",
         "Update available" => "Pembaruan tersedia",
-        "GitHub is limiting requests. Try again later." => {
-            "GitHub membatasi permintaan. Coba lagi nanti."
-        }
-        "GitHub is limiting requests. Retrying at" => {
-            "GitHub membatasi permintaan. Vestra akan mencoba lagi pada"
-        }
+        "GitHub is limiting requests. Try again later." => "GitHub membatasi permintaan. Coba lagi nanti.",
+        "GitHub is limiting requests. Retrying at" => "GitHub membatasi permintaan. Vestra akan mencoba lagi pada",
         "Create" => "Buat",
         "Create tasks" => "Buat tugas",
         "No open checklist items." => "Semua butir sudah selesai.",
@@ -181,9 +149,7 @@ pub fn t(source: &str) -> &str {
         "Pick a date" => "Pilih tanggal",
         "End date" => "Tanggal selesai",
         "Add due date" => "Tambah tenggat",
-        "Select items to save as tasks on this device." => {
-            "Pilih butir untuk disimpan di Tasks pada perangkat ini."
-        }
+        "Select items to save as tasks on this device." => "Pilih butir untuk disimpan di Tasks pada perangkat ini.",
         "Saved in Tasks on this device." => "Tersimpan di Tasks pada perangkat ini.",
         "Create one task from the whole note" => "Buat satu tugas dari seluruh catatan",
         "Checklist tasks" => "Tugas dari checklist",
@@ -194,9 +160,7 @@ pub fn t(source: &str) -> &str {
         "Duration (minutes)" => "Durasi (menit)",
         "Scrum points" => "Poin Scrum",
         "Due time" => "Jam tenggat",
-        "Enter numeric points and a duration in minutes or hours." => {
-            "Isi poin dengan angka dan durasi dalam menit atau jam."
-        }
+        "Enter numeric points and a duration in minutes or hours." => "Isi poin dengan angka dan durasi dalam menit atau jam.",
         "Duration" => "Durasi",
         "Points" => "Poin",
         "hours" => "jam",
@@ -214,15 +178,11 @@ pub fn t(source: &str) -> &str {
         "Remove session" => "Hapus sesi",
         "Task changed. Review it again." => "Tugas berubah. Tinjau kembali.",
         "Save session" => "Simpan sesi",
-        "Scheduling a session keeps the original due date." => {
-            "Tenggat tugas tetap sama saat sesi dijadwalkan."
-        }
+        "Scheduling a session keeps the original due date." => "Tenggat tugas tetap sama saat sesi dijadwalkan.",
         "Reminder off" => "Pengingat nonaktif",
         "Reminder · 5 minutes before" => "Ingatkan 5 menit sebelumnya",
         "This session ends after the deadline." => "Sesi ini berakhir setelah tenggat.",
-        "Choose a free time in the future with the end after the start." => {
-            "Pilih waktu kosong mendatang. Jam selesai harus setelah jam mulai."
-        }
+        "Choose a free time in the future with the end after the start." => "Pilih waktu kosong mendatang. Jam selesai harus setelah jam mulai.",
         "Enter a valid date and time (HH:MM)." => "Masukkan tanggal dan jam yang valid (JJ:MM).",
         "Change due date" => "Ubah tenggat",
         "Work session" => "Waktu kerja",
@@ -234,9 +194,7 @@ pub fn t(source: &str) -> &str {
         "Next day" => "Hari berikutnya",
         "Previous day" => "Hari sebelumnya",
         "Weather city" => "Kota untuk cuaca",
-        "Location unclear. Enter a city or add the region." => {
-            "Lokasi belum jelas. Masukkan kota atau tambahkan wilayahnya."
-        }
+        "Location unclear. Enter a city or add the region." => "Lokasi belum jelas. Masukkan kota atau tambahkan wilayahnya.",
         "e.g. Jakarta" => "Mis. Jakarta",
         "Overdue tasks in the pill" => "Tugas terlambat",
         "Highest priority when collapsed" => "Ditampilkan lebih dulu saat Notch tertutup",
@@ -245,21 +203,15 @@ pub fn t(source: &str) -> &str {
         "Today's agenda in the pill" => "Agenda hari ini",
         "Number of tasks due today" => "Jumlah tugas yang jatuh tempo hari ini",
         "Lyrics while music plays" => "Lirik saat musik diputar",
-        "LRCLIB, only title and artist are sent" => {
-            "Hanya judul dan nama artis yang dikirim ke LRCLIB"
-        }
+        "LRCLIB, only title and artist are sent" => "Hanya judul dan nama artis yang dikirim ke LRCLIB",
         "Notch style" => "Bentuk Notch",
-        "Attached to the top edge, floating, or glass." => {
-            "Menempel di tepi atas, mengambang, atau transparan."
-        }
+        "Attached to the top edge, floating, or glass." => "Menempel di tepi atas, mengambang, atau transparan.",
         "Notch size" => "Ukuran Notch",
         "Scales the pill and the panel." => "Mengubah ukuran Notch dan panel.",
         "When the cursor comes near" => "Saat kursor mendekat",
         "How the Notch behaves over other apps." => "Pilih respons Notch di atas aplikasi lain.",
         "Default tab when idle" => "Tab bawaan saat idle",
-        "A running timer opens Focus. Otherwise, playback opens Media." => {
-            "Saat timer berjalan, Notch membuka Focus. Jika hanya musik yang diputar, Notch membuka Media."
-        }
+        "A running timer opens Focus. Otherwise, playback opens Media." => "Saat timer berjalan, Notch membuka Focus. Jika hanya musik yang diputar, Notch membuka Media.",
         "opens first" => "dibuka pertama",
         "Step aside" => "Menyingkir",
         "Hide when idle" => "Sembunyikan saat idle",
@@ -288,12 +240,8 @@ pub fn t(source: &str) -> &str {
         "Duplicate line" => "Duplikat baris",
         "Line" => "Baris",
         "Clock only" => "Jam saja",
-        "Show the time with one animation or on its own." => {
-            "Tampilkan jam saja atau bersama satu animasi."
-        }
-        "Press Enter to save. Clear the city to turn weather off." => {
-            "Tekan Enter untuk menyimpan. Kosongkan kota untuk menonaktifkan cuaca."
-        }
+        "Show the time with one animation or on its own." => "Tampilkan jam saja atau bersama satu animasi.",
+        "Press Enter to save. Clear the city to turn weather off." => "Tekan Enter untuk menyimpan. Kosongkan kota untuk menonaktifkan cuaca.",
         "Notifications" => "Notifikasi",
         "Graphite" => "Grafit",
         "Steel blue" => "Biru baja",
@@ -350,9 +298,7 @@ pub fn t(source: &str) -> &str {
         "What time is it?" => "Sekarang jam berapa?",
         "How is the weather?" => "Bagaimana cuaca hari ini?",
         "Nothing playing" => "Tidak ada media yang diputar",
-        "Start a song or video to see playback controls." => {
-            "Putar lagu atau video untuk melihat kontrol pemutaran."
-        }
+        "Start a song or video to see playback controls." => "Putar lagu atau video untuk melihat kontrol pemutaran.",
         "Skip to break" => "Lewati ke istirahat",
         "Skip break" => "Lewati istirahat",
         "Overdue" => "Terlambat",
@@ -907,9 +853,7 @@ pub fn t(source: &str) -> &str {
         "Add subtask" => "Tambah subtask",
         "Move to" => "Pindah ke",
         "Move out of Done?" => "Pindahkan dari Selesai?",
-        "Warning: this task is already marked done. Moving it will reopen the task and clear its completion date." => {
-            "Peringatan: task ini sudah ditandai selesai. Memindahkannya akan membuka ulang task dan menghapus tanggal selesainya."
-        }
+        "Warning: this task is already marked done. Moving it will reopen the task and clear its completion date." => "Peringatan: task ini sudah ditandai selesai. Memindahkannya akan membuka ulang task dan menghapus tanggal selesainya.",
         "Keep done" => "Tetap selesai",
         "Limit" => "Batas",
         "Repeat" => "Ulangi",
@@ -954,9 +898,7 @@ pub fn t(source: &str) -> &str {
         "Save reminder" => "Simpan pengingat",
         "Open note" => "Buka catatan",
         "Open task" => "Buka tugas",
-        "Project unavailable. Choose another project." => {
-            "Proyek tidak tersedia. Pilih proyek lain."
-        }
+        "Project unavailable. Choose another project." => "Proyek tidak tersedia. Pilih proyek lain.",
         "Save note" => "Simpan note",
         "What needs to move forward?" => "Apa yang perlu maju?",
         "Definition of done, sources, or notes…" => "Definisi selesai, sumber, atau catatan…",
@@ -1170,9 +1112,7 @@ pub fn t(source: &str) -> &str {
         "Language and theme of the main window." => "Bahasa dan tema jendela utama.",
         "Shown in the greeting on Home." => "Tampil di sapaan pada Home.",
         "Menu names stay in English." => "Nama menu tetap dalam bahasa Inggris.",
-        "Applies to this window only. The Notch always stays dark." => {
-            "Hanya untuk jendela ini. Notch selalu gelap."
-        }
+        "Applies to this window only. The Notch always stays dark." => "Hanya untuk jendela ini. Notch selalu gelap.",
         "Color theme" => "Tema warna",
         "Each theme has a dark and a light version." => "Tiap tema punya versi gelap dan terang.",
         "Welcome to Vestra" => "Selamat datang di Vestra",
@@ -1373,45 +1313,29 @@ pub fn t(source: &str) -> &str {
         "The answer never arrived" => "Jawaban tidak pernah tiba",
         "Set a model in Assistant first." => "Atur model di Assistant dulu.",
         "Ask anything… 25*18 works offline" => "Tanya apa saja… 25*18 bisa offline",
-        "Answers flow in here. Math is answered locally; anything else uses your Assistant model." => {
-            "Jawaban mengalir di sini. Matematika dijawab lokal; lainnya memakai model Assistant-mu."
-        }
+        "Answers flow in here. Math is answered locally; anything else uses your Assistant model." => "Jawaban mengalir di sini. Matematika dijawab lokal; lainnya memakai model Assistant-mu.",
         "Type or paste text, Enter translates" => "Ketik atau tempel teks, Enter menerjemahkan",
         "Indonesian ↔ English, detected for you" => "Indonesia ↔ Inggris, terdeteksi otomatis",
         "The translation appears here." => "Terjemahan muncul di sini.",
         "Messages" => "Pesan",
-        "Notifications need your yes" => "Notifikasi butuh izinmu",
-        "Windows keeps the choice: allow Vestra in its notification settings and messages start flowing in." => {
-            "Windows yang menjaga pilihan ini: izinkan Vestra di pengaturan notifikasinya dan pesan mulai mengalir."
-        }
+                "Notifications need your yes" => "Notifikasi butuh izinmu",
+        "Windows keeps the choice: allow Vestra in its notification settings and messages start flowing in." => "Windows yang menjaga pilihan ini: izinkan Vestra di pengaturan notifikasinya dan pesan mulai mengalir.",
         "Open Windows settings" => "Buka pengaturan Windows",
         "Only Windows can mirror notifications" => "Hanya Windows yang bisa memirror notifikasi",
-        "This tab listens to Windows toasts; on this system there is nothing to hear." => {
-            "Tab ini mendengar toast Windows; di sistem ini tidak ada yang bisa didengar."
-        }
+        "This tab listens to Windows toasts; on this system there is nothing to hear." => "Tab ini mendengar toast Windows; di sistem ini tidak ada yang bisa didengar.",
         "Try Windows settings" => "Coba pengaturan Windows",
         "No notifications right now" => "Belum ada notifikasi",
-        "New toasts from WhatsApp, Outlook, Discord and friends land here." => {
-            "Toast baru dari WhatsApp, Outlook, Discord dan kawan-kawan mendarat di sini."
-        }
-        "Ask or translate… math like 25*18 is instant" => {
-            "Tanya atau terjemahkan… matematika seperti 25*18 instan"
-        }
-        "No active reminders — capture one as a Reminder." => {
-            "Tidak ada reminder aktif — capture satu sebagai Reminder."
-        }
+        "New toasts from WhatsApp, Outlook, Discord and friends land here." => "Toast baru dari WhatsApp, Outlook, Discord dan kawan-kawan mendarat di sini.",
+        "Ask or translate… math like 25*18 is instant" => "Tanya atau terjemahkan… matematika seperti 25*18 instan",
+        "No active reminders — capture one as a Reminder." => "Tidak ada reminder aktif — capture satu sebagai Reminder.",
         "notifications" => "notifikasi",
         "quick answers" => "jawaban cepat",
-        "Reminders" => "Pengingat",
+                "Reminders" => "Pengingat",
         "Ask anything… tasks, time, math" => "Tanya apa saja… task, waktu, matematika",
         "Offline: time · tasks · weather · math" => "Offline: waktu · task · cuaca · matematika",
         "New chat" => "Chat baru",
-        "Ask about your day, or type 25*18. Follow-ups stay in this chat." => {
-            "Tanya tentang harimu, atau ketik 25*18. Lanjutan tetap di chat ini."
-        }
-        "Enter sends · follow-ups remember this chat" => {
-            "Enter mengirim · lanjutan mengingat chat ini"
-        }
+        "Ask about your day, or type 25*18. Follow-ups stay in this chat." => "Tanya tentang harimu, atau ketik 25*18. Lanjutan tetap di chat ini.",
+        "Enter sends · follow-ups remember this chat" => "Enter mengirim · lanjutan mengingat chat ini",
         "Question" => "Pertanyaan",
         "From" => "Dari",
         "To" => "Ke",
@@ -1423,9 +1347,7 @@ pub fn t(source: &str) -> &str {
         "Google free" => "Google gratis",
         "MyMemory free" => "MyMemory gratis",
         "AI fallback" => "cadangan AI",
-        "Enter translates · Shift+Enter new line" => {
-            "Enter menerjemahkan · Shift+Enter baris baru"
-        }
+        "Enter translates · Shift+Enter new line" => "Enter menerjemahkan · Shift+Enter baris baru",
         "Close language picker" => "Tutup pemilih bahasa",
         "Search language" => "Cari bahasa",
         "No languages found" => "Bahasa tidak ditemukan",
@@ -1434,9 +1356,7 @@ pub fn t(source: &str) -> &str {
         "Brightness" => "Kecerahan",
         "Muted" => "Senyap",
         "Task reminders in Notch" => "Pengingat tugas di Notch",
-        "Show recurring counts for overdue tasks and tasks due today." => {
-            "Tampilkan jumlah tugas yang terlambat dan jatuh tempo hari ini secara berkala."
-        }
+        "Show recurring counts for overdue tasks and tasks due today." => "Tampilkan jumlah tugas yang terlambat dan jatuh tempo hari ini secara berkala.",
         "Merge PDF" => "Gabung PDF",
         "Compress PDF" => "Kompres PDF",
         "PDF to Word" => "PDF ke Word",
@@ -1445,9 +1365,7 @@ pub fn t(source: &str) -> &str {
         "Images to PDF" => "Gambar ke PDF",
         "Combine files into one document." => "Gabungkan file jadi satu dokumen.",
         "Shrink a file and compare quality." => "Perkecil ukuran file dan bandingkan kualitas.",
-        "Convert text into an editable .docx file." => {
-            "Ubah teks menjadi file .docx yang bisa diedit."
-        }
+        "Convert text into an editable .docx file." => "Ubah teks menjadi file .docx yang bisa diedit.",
         "Reorder, rotate or remove pages." => "Susun ulang, putar, atau hapus halaman.",
         "Extract pages into a new PDF." => "Simpan halaman pilihan sebagai PDF baru.",
         "Turn photos and scans into a PDF." => "Ubah foto dan hasil pindai menjadi PDF.",
@@ -1462,9 +1380,7 @@ pub fn t(source: &str) -> &str {
         "Drop files here" => "Taruh file di sini",
         "Choose from Files" => "Pilih dari Files",
         "Clear selection" => "Hapus pilihan",
-        "No matching files here. Select a file from your computer." => {
-            "Belum ada file yang cocok. Pilih dari komputer."
-        }
+        "No matching files here. Select a file from your computer." => "Belum ada file yang cocok. Pilih dari komputer.",
         "From computer" => "Dari komputer",
         "Reading files…" => "Membaca file…",
         "Converting pages to Word…" => "Mengubah halaman ke Word…",
@@ -1483,14 +1399,10 @@ pub fn t(source: &str) -> &str {
         "Smaller file" => "File lebih kecil",
         "Photo details may be less clear." => "Detail foto bisa berkurang.",
         "Editable text" => "Teks yang bisa diedit",
-        "Includes text and page breaks. Images and table layouts are omitted." => {
-            "Memuat teks dan pemisah halaman. Gambar dan tata letak tabel tidak ikut."
-        }
+        "Includes text and page breaks. Images and table layouts are omitted." => "Memuat teks dan pemisah halaman. Gambar dan tata letak tabel tidak ikut.",
         "Pages without selectable text:" => "Halaman tanpa teks yang bisa dipilih:",
         "Read scans with local OCR" => "Baca hasil pindai dengan OCR lokal",
-        "Uses installed languages. Unreadable pages stay blank." => {
-            "Pakai bahasa yang terpasang. Halaman yang tidak terbaca akan kosong."
-        }
+        "Uses installed languages. Unreadable pages stay blank." => "Pakai bahasa yang terpasang. Halaman yang tidak terbaca akan kosong.",
         "Move earlier" => "Majukan",
         "Move later" => "Mundurkan",
         "Remove file" => "Hapus dari daftar",
@@ -1508,42 +1420,26 @@ pub fn t(source: &str) -> &str {
         "Extract pages" => "Pisahkan halaman",
         "Apply changes" => "Terapkan perubahan",
         "Add at least one more PDF." => "Tambahkan satu PDF lagi untuk digabung.",
-        "One image per A4 page. Drag to reorder." => {
-            "Satu gambar per halaman A4. Seret untuk mengatur urutan."
-        }
-        "Drag files or use the arrows to change the order." => {
-            "Seret file atau pakai panah untuk mengubah urutan."
-        }
-        "Uncheck pages to omit them. Drag to reorder or click the angle to rotate." => {
-            "Hapus centang untuk melewati halaman. Seret untuk mengatur urutan atau klik sudut untuk memutar."
-        }
-        "Check the pages you want in the new PDF." => {
-            "Centang halaman yang ingin disimpan di PDF baru."
-        }
+        "One image per A4 page. Drag to reorder." => "Satu gambar per halaman A4. Seret untuk mengatur urutan.",
+        "Drag files or use the arrows to change the order." => "Seret file atau pakai panah untuk mengubah urutan.",
+        "Uncheck pages to omit them. Drag to reorder or click the angle to rotate." => "Hapus centang untuk melewati halaman. Seret untuk mengatur urutan atau klik sudut untuk memutar.",
+        "Check the pages you want in the new PDF." => "Centang halaman yang ingin disimpan di PDF baru.",
         "Compare sizes before saving." => "Bandingkan ukuran sebelum menyimpan.",
         "Review the text before saving." => "Periksa teks sebelum menyimpan.",
         "Output" => "Hasil",
         "This folder may sync online" => "Folder ini mungkin tersinkron ke internet",
-        "Choose a local folder to keep this copy on your computer." => {
-            "Pilih folder lokal agar salinan tetap di komputer ini."
-        }
+        "Choose a local folder to keep this copy on your computer." => "Pilih folder lokal agar salinan tetap di komputer ini.",
         "Choose another folder" => "Pilih folder lain",
         "Save here anyway" => "Tetap simpan di sini",
         "Compression result" => "Hasil kompresi",
-        "The original is already smaller or the same size." => {
-            "Ukuran file asli sama atau lebih kecil."
-        }
-        "Keep the original or try another quality setting." => {
-            "Pakai file asli atau coba kualitas lain."
-        }
+        "The original is already smaller or the same size." => "Ukuran file asli sama atau lebih kecil.",
+        "Keep the original or try another quality setting." => "Pakai file asli atau coba kualitas lain.",
         "smaller" => "lebih kecil",
         "Change quality" => "Ubah kualitas",
         "Text preview" => "Pratinjau teks",
         "No text recognized on pages:" => "Teks tidak terbaca di halaman:",
         "Ready to save" => "Siap disimpan",
-        "Choose a new name and location. The original stays intact." => {
-            "Pilih nama dan lokasi baru. File asli tetap utuh."
-        }
+        "Choose a new name and location. The original stays intact." => "Pilih nama dan lokasi baru. File asli tetap utuh.",
         "Save a copy" => "Simpan salinan",
         "Open result" => "Buka hasil",
         "Copy saved" => "Salinan tersimpan",
@@ -1552,48 +1448,24 @@ pub fn t(source: &str) -> &str {
         "PDF tools" => "PDF tools",
         "Go back" => "Kembali",
         "Free · Works offline" => "Gratis · Berfungsi offline",
-        "Could not open this file. Check its location and permissions." => {
-            "File tidak bisa dibuka. Periksa lokasi dan izin akses."
-        }
-        "This PDF is protected. Choose an unprotected copy." => {
-            "PDF ini terkunci. Pilih salinan tanpa proteksi."
-        }
-        "To preserve forms and signatures, choose a PDF without these features." => {
-            "Pilih PDF tanpa formulir interaktif atau tanda tangan digital."
-        }
-        "These PDFs have conflicting layers or internal links. Choose a different combination." => {
-            "Lapisan atau tautan internal antar-PDF ini bentrok. Pilih kombinasi file lain."
-        }
-        "This PDF is empty or unreadable. Choose another PDF." => {
-            "PDF kosong atau tidak terbaca. Pilih PDF lain."
-        }
-        "This image could not be read. Choose a JPG or PNG." => {
-            "Gambar tidak terbaca. Pilih JPG atau PNG."
-        }
-        "The source changed. Select it again before continuing." => {
-            "File asli berubah. Pilih ulang file untuk melanjutkan."
-        }
-        "Local OCR is unavailable. Check the installed OCR languages." => {
-            "OCR lokal belum tersedia. Periksa bahasa OCR yang terpasang."
-        }
-        "No readable text found. Try a clearer scan." => {
-            "Teks tidak terbaca. Coba hasil pindai yang lebih jelas."
-        }
-        "Could not create the copy. Check available disk space." => {
-            "Gagal membuat salinan. Periksa ruang penyimpanan."
-        }
+        "Could not open this file. Check its location and permissions." => "File tidak bisa dibuka. Periksa lokasi dan izin akses.",
+        "This PDF is protected. Choose an unprotected copy." => "PDF ini terkunci. Pilih salinan tanpa proteksi.",
+        "To preserve forms and signatures, choose a PDF without these features." => "Pilih PDF tanpa formulir interaktif atau tanda tangan digital.",
+        "These PDFs have conflicting layers or internal links. Choose a different combination." => "Lapisan atau tautan internal antar-PDF ini bentrok. Pilih kombinasi file lain.",
+        "This PDF is empty or unreadable. Choose another PDF." => "PDF kosong atau tidak terbaca. Pilih PDF lain.",
+        "This image could not be read. Choose a JPG or PNG." => "Gambar tidak terbaca. Pilih JPG atau PNG.",
+        "The source changed. Select it again before continuing." => "File asli berubah. Pilih ulang file untuk melanjutkan.",
+        "Local OCR is unavailable. Check the installed OCR languages." => "OCR lokal belum tersedia. Periksa bahasa OCR yang terpasang.",
+        "No readable text found. Try a clearer scan." => "Teks tidak terbaca. Coba hasil pindai yang lebih jelas.",
+        "Could not create the copy. Check available disk space." => "Gagal membuat salinan. Periksa ruang penyimpanan.",
         "Processing stopped. Try another file." => "Proses berhenti. Coba file lain.",
         "Preview unavailable" => "Pratinjau tidak tersedia",
         "Choose PDFs or images separately." => "Pilih PDF dan gambar secara terpisah.",
         "Select one PDF for this tool." => "Pilih satu PDF untuk alat ini.",
         "Select JPG or PNG images." => "Pilih gambar JPG atau PNG.",
         "Select PDF files only." => "Pilih file PDF saja.",
-        "That name is already in use. Save with a different name." => {
-            "Nama file sudah dipakai. Pilih nama lain."
-        }
-        "Could not save here. Choose a writable folder with enough space." => {
-            "Gagal menyimpan. Periksa izin tulis dan ruang penyimpanan folder tujuan."
-        }
+        "That name is already in use. Save with a different name." => "Nama file sudah dipakai. Pilih nama lain.",
+        "Could not save here. Choose a writable folder with enough space." => "Gagal menyimpan. Periksa izin tulis dan ruang penyimpanan folder tujuan.",
         "PDF and images" => "PDF dan gambar",
         "Preview in PDF tools" => "Pratinjau di PDF tools",
         "Loading preview…" => "Memuat pratinjau…",

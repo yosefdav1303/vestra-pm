@@ -375,15 +375,10 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| super::files::open_file(s, &path, false))
-                .child(
-                    icon(if linked { &ui::LINK } else { &ui::PAPERCLIP }, 14.0)
-                        .color(k.c.text_muted),
-                )
+                .child(icon(if linked { &ui::LINK } else { &ui::PAPERCLIP }, 14.0).color(k.c.text_muted))
                 .child(
                     el().grow(1.0).w(0.0).child(
-                        col()
-                            .w_full()
-                            .gap(1.0)
+                        col().w_full().gap(1.0)
                             .child(
                                 text(file.name.clone())
                                     .font(face(13.0, 500.0))
@@ -406,10 +401,7 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
         );
     }
     card.child(
-        row()
-            .key("pw-files-actions")
-            .gap(10.0)
-            .center_y()
+        row().key("pw-files-actions").gap(10.0).center_y()
             .child(
                 link(t("Attach files"), k)
                     .key("pw-files-attach")

@@ -1,6 +1,6 @@
 //! Chat bubbles for the Notch Ask tab.
 
-use rune::{Color, El, col, el, row, text};
+use rune::{col, el, row, text, Color, El};
 
 use super::notch::{face, ink};
 

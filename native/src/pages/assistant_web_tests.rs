@@ -94,9 +94,5 @@ fn ihsg_searches_find_a_live_quote() {
 #[test]
 #[ignore = "uses the public network"]
 fn a_general_live_search_finds_results_through_an_available_engine() {
-    assert!(
-        !search("latest indonesia news")
-            .expect("live search")
-            .is_empty()
-    );
+    assert!(!search("latest indonesia news").expect("live search").is_empty());
 }

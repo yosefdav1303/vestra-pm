@@ -894,7 +894,8 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
     let c = &k.c;
     // Overlay entries only escape the root's normal flow when absolute, as Dialog's layer is.
     layer.push(
-        el().absolute(0.0, 0.0)
+        el()
+            .absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .key("ctx-menu-dismiss")
@@ -946,68 +947,39 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
         .shadow(12.0, 32.0, rune::Color::BLACK.alpha(0.45))
         .absolute(x.min(760.0), top)
         .key("ctx-menu")
-        .child(item(
-            &ui::NOTES,
-            t("Open").to_owned(),
-            false,
-            |s, id| {
-                s.page = crate::Page::Notes;
-                super::notes::open_note(s, id);
-            },
-            "ctx-open",
-        ))
-        .child(item(
-            &ui::PLUS,
-            t("New subpage").to_owned(),
-            false,
-            subpage,
-            "ctx-subpage",
-        ))
+        .child(item(&ui::NOTES, t("Open").to_owned(), false, |s, id| {
+            s.page = crate::Page::Notes;
+            super::notes::open_note(s, id);
+        }, "ctx-open"))
+        .child(item(&ui::PLUS, t("New subpage").to_owned(), false, subpage, "ctx-subpage"))
         .child(item(
             &ui::STAR,
-            t(if favorite {
-                "Remove from favorites"
-            } else {
-                "Add to favorites"
-            })
-            .to_owned(),
+            t(if favorite { "Remove from favorites" } else { "Add to favorites" }).to_owned(),
             false,
             toggle_favorite,
             "ctx-favorite",
         ))
         .child(el().h(1.0).mx(4.0).my(3.0).fill(c.border_muted))
-        .child(item(
-            &ui::ARCHIVE,
-            t("Archive").to_owned(),
-            false,
-            |s, id| {
-                flush_note(s);
-                if s.store
-                    .write(|connection| vestra_core::archive_note(connection, id))
-                    .is_some()
-                    && s.note == Some(id)
-                {
-                    super::notes::close_note(s);
-                }
-            },
-            "ctx-archive",
-        ))
-        .child(item(
-            &ui::TRASH,
-            t("Move to trash").to_owned(),
-            true,
-            |s, id| {
-                flush_note(s);
-                if s.store
-                    .write(|connection| vestra_core::delete_note(connection, id))
-                    .is_some()
-                    && s.note == Some(id)
-                {
-                    super::notes::close_note(s);
-                }
-            },
-            "ctx-trash",
-        ));
+        .child(item(&ui::ARCHIVE, t("Archive").to_owned(), false, |s, id| {
+            flush_note(s);
+            if s.store
+                .write(|connection| vestra_core::archive_note(connection, id))
+                .is_some()
+                && s.note == Some(id)
+            {
+                super::notes::close_note(s);
+            }
+        }, "ctx-archive"))
+        .child(item(&ui::TRASH, t("Move to trash").to_owned(), true, |s, id| {
+            flush_note(s);
+            if s.store
+                .write(|connection| vestra_core::delete_note(connection, id))
+                .is_some()
+                && s.note == Some(id)
+            {
+                super::notes::close_note(s);
+            }
+        }, "ctx-trash"));
     layer.push(
         el().absolute(0.0, 0.0)
             .w_full()

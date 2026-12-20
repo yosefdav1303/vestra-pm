@@ -38,13 +38,16 @@ fn clipboard_png_bytes_become_a_provider_image_attachment() {
 fn oversized_clipboard_bitmaps_are_resized_to_provider_jpegs() {
     let mut pixels = image::ImageBuffer::new(1400, 1200);
     for (x, y, pixel) in pixels.enumerate_pixels_mut() {
-        let mut noise = x
-            .wrapping_mul(1_664_525)
-            .wrapping_add(y.wrapping_mul(1_013_904_223));
+        let mut noise = x.wrapping_mul(1_664_525).wrapping_add(y.wrapping_mul(1_013_904_223));
         noise ^= noise << 13;
         noise ^= noise >> 17;
         noise ^= noise << 5;
-        *pixel = image::Rgba([noise as u8, (noise >> 8) as u8, (noise >> 16) as u8, 255]);
+        *pixel = image::Rgba([
+            noise as u8,
+            (noise >> 8) as u8,
+            (noise >> 16) as u8,
+            255,
+        ]);
     }
     let mut encoded = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(pixels)
