@@ -129,7 +129,7 @@ fn take(title: &mut String, phrases: &[&str]) -> bool {
 }
 
 /// A clock time in the words (`14:30`, `3pm`, `at 9`, `jam 7 malam`), cut out of the title.
-fn clock(title: &mut String, reminder: bool) -> Option<NaiveTime> {
+fn clock(title: &mut String, allow_short_minutes: bool) -> Option<NaiveTime> {
     let words: Vec<String> = title.split_whitespace().map(str::to_lowercase).collect();
     for (index, word) in words.iter().enumerate() {
         let led = index > 0 && matches!(words[index - 1].as_str(), "at" | "jam");
@@ -140,7 +140,8 @@ fn clock(title: &mut String, reminder: bool) -> Option<NaiveTime> {
         let (hour, minute) = digits
             .split_once([':', '.'])
             .filter(|(_, minute)| {
-                minute.len() == 2 || (reminder && digits.contains(':') && minute.len() == 1)
+                minute.len() == 2
+                    || (allow_short_minutes && digits.contains(':') && minute.len() == 1)
             })
             .unwrap_or((digits, ""));
         let (Ok(mut hour), Ok(minute)) = (
@@ -200,7 +201,14 @@ pub(super) fn parse_with_clock(
     let mut title = input.trim().to_owned();
     // Strip the typed clock even when the picker overrides it. Infer the day
     // from the time that will actually be saved.
-    let time = picked.or(clock(&mut title, reminder));
+    // A short reminder clock like 9:5 can also be a ratio. Prefer an
+    // unambiguous time anywhere in the sentence before trying that form.
+    let typed = clock(&mut title, false);
+    let time = if reminder && typed.is_none() && picked.is_none() {
+        clock(&mut title, true)
+    } else {
+        picked.or(typed)
+    };
     let pick = |title: &mut String, table: &[(&[&str], &'static str)]| {
         table
             .iter()

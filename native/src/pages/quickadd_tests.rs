@@ -27,6 +27,10 @@ fn reminder_accepts_a_single_minute_digit_without_changing_task_titles() {
         assert_eq!(quick.due, Some(expected.timestamp()));
     }
     assert_eq!(parse("Score 2:1", now).title, "Score 2:1");
+    let words = "Review the 2:1 ratio tomorrow at 16:00";
+    let quick = super::quickadd::parse_with_clock(words, now, None, true);
+    let afternoon = Local.with_ymd_and_hms(2026, 12, 8, 16, 0, 0).unwrap();
+    assert_eq!(quick.due, Some(afternoon.timestamp()));
 }
 
 #[test]
