@@ -1,5 +1,5 @@
 import { GripVertical, Plus, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 import { PRIORITY_CHIP } from "@/renderer/components/app/v2";
 import { Button } from "@/renderer/components/ui/button";
 import {
@@ -195,10 +195,12 @@ function Card({
 }
 
 function ColumnInput({
+  id,
   status,
   onAdd,
   disabled,
 }: {
+  id: string;
   status: TaskStatus;
   onAdd: (status: TaskStatus, title: string) => void;
   disabled?: boolean;
@@ -215,7 +217,7 @@ function ColumnInput({
     <form className="kadd" onSubmit={submit}>
       <Plus aria-hidden />
       <input
-        id={`kadd-${status}`}
+        id={id}
         className="inp"
         value={title}
         disabled={disabled}
@@ -236,6 +238,7 @@ export function TaskBoard({
   adding,
 }: BoardProps) {
   const setStatus = useSetTaskStatus();
+  const boardId = useId();
   const [over, setOver] = useState<TaskStatus | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
   const [reopen, setReopen] = useState<{
@@ -311,7 +314,7 @@ export function TaskBoard({
                     )}
                     aria-label={t("Add task {0}", STATUS_LABEL[status])}
                     onClick={() =>
-                      document.getElementById(`kadd-${status}`)?.focus()
+                      document.getElementById(`${boardId}-${status}`)?.focus()
                     }
                   >
                     <Plus />
@@ -344,7 +347,12 @@ export function TaskBoard({
                 </button>
               ) : null}
               {onAdd ? (
-                <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
+                <ColumnInput
+                  id={`${boardId}-${status}`}
+                  status={status}
+                  onAdd={onAdd}
+                  disabled={adding}
+                />
               ) : null}
             </div>
           );
