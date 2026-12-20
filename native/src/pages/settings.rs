@@ -579,6 +579,45 @@ fn notch(s: &App, k: &Kit) -> El {
             t("Control what the notch at the top center of the screen shows and does. Applies immediately."),
             k,
         ))
+        .child(line(
+            t("Notch style"),
+            t("Attached to the top edge, floating, or glass."),
+            Some(choice(
+                s,
+                "notch.style",
+                "bar",
+                &[
+                    ("bar", t("Attached")),
+                    ("island", t("Island")),
+                    ("glass", t("Glass")),
+                ],
+                k,
+            )),
+            k,
+        ))
+        .child(line(
+            t("Notch size"),
+            t("Scales the pill and the panel."),
+            Some(notch_size(s, k)),
+            k,
+        ))
+        .child(line(
+            t("When the cursor comes near"),
+            t("How the Notch behaves over other apps."),
+            Some(choice(
+                s,
+                "notch.behavior",
+                "dodge",
+                &[
+                    ("dodge", t("Step aside")),
+                    ("hide", t("Hide when idle")),
+                    ("always", t("Open on hover")),
+                ],
+                k,
+            )),
+            k,
+        ))
+        .child(el().h(14.0))
         .child(notch_appearance(s,k))
         .child(line(
             t("Weather city"),
@@ -649,44 +688,6 @@ fn notch(s: &App, k: &Kit) -> El {
             k,
         ))
         .children(super::settings_system::startup(s, k))
-        .child(line(
-            t("Notch style"),
-            t("Attached to the top edge, floating, or glass."),
-            Some(choice(
-                s,
-                "notch.style",
-                "bar",
-                &[
-                    ("bar", t("Attached")),
-                    ("island", t("Island")),
-                    ("glass", t("Glass")),
-                ],
-                k,
-            )),
-            k,
-        ))
-        .child(line(
-            t("Notch size"),
-            t("Scales the pill and the panel."),
-            Some(notch_size(s, k)),
-            k,
-        ))
-        .child(line(
-            t("When the cursor comes near"),
-            t("How the Notch behaves over other apps."),
-            Some(choice(
-                s,
-                "notch.behavior",
-                "dodge",
-                &[
-                    ("dodge", t("Step aside")),
-                    ("hide", t("Hide when idle")),
-                    ("always", t("Open on hover")),
-                ],
-                k,
-            )),
-            k,
-        ))
         .child(el().pt(18.0).pb(8.0).child(ui::eyebrow(
             t("Default tab when idle"),
             k,
