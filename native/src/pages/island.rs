@@ -1154,6 +1154,11 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     apply(s, event, tx, "tick");
     crate::corners::pass_clicks(&s.island.key);
     let pill = pill_of(s);
+    // Give the next 30-second clock turn a full attack from its first frame.
+    if s.island.shell.mode == Mode::Pill && pill.takes_turns() {
+        s.island.hero_started = None;
+        s.island.attack_frame = None;
+    }
     let weather_visible = matches!(s.island.desk.sky, crate::desk::Sky::Known(_))
         && !s.island.city_edit
         && (s.island.detail == Some(super::notch::Detail::Weather)
