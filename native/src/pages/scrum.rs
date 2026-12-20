@@ -351,7 +351,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         );
     }
     cards = cards.child(
-        el().w_full().h(32.0).child(
+        el().key(format!("add-{status}")).w_full().h(32.0).child(
             TextInput::new(&s.scrum.adds[index])
                 .placeholder(t("Add a task"))
                 .plain()
