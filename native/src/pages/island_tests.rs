@@ -596,3 +596,24 @@ fn horizontal_expansion_leads_height_and_retraces_on_close() {
     }
     assert_eq!(previous, PANEL);
 }
+
+#[test]
+fn only_heroes_with_a_visible_clock_attack_every_thirty_seconds() {
+    for (index, &(key, _)) in PETS.iter().chain(&HEROES).enumerate() {
+        let mut prefs = Prefs::read(|name| (name == "notch.pet").then(|| key.to_owned()));
+        assert_eq!(prefs.pet, index);
+        assert_eq!(prefs.clock_hero(), index.checked_sub(PETS.len()));
+        prefs.idle_text = false;
+        assert_eq!(prefs.clock_hero(), None);
+        prefs.idle_text = true;
+        prefs.idle = Idle::Weather;
+        assert_eq!(prefs.clock_hero(), None);
+    }
+    for start in [0, 30_000, 60_000] {
+        assert_eq!(attack_frame(start), Some(0));
+        assert_eq!(attack_frame(start + 1500), Some(30));
+        assert_eq!(attack_frame(start + 2999), Some(59));
+        assert_eq!(attack_frame(start + 3000), None);
+        assert_eq!(attack_frame(start + 29_999), None);
+    }
+}

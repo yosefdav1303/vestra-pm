@@ -1072,6 +1072,8 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             s.query = TextEdit::new("");
             s.island.city = rune::TextEdit::new("");
             s.island.city_edit = false;
+            s.island.capture_project = None;
+            s.island.captured.clear();
             s.island.shell.prefs = pages::notch_prefs(s);
         }
         changed = true;
