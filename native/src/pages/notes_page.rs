@@ -800,7 +800,10 @@ fn block(
                 .on_key(edit_key)
                 .on_submit(|s: &mut App, _| enter(s, false))
                 .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
-                .field_menu(super::notes_files::extend_menu, super::notes_files::menu_pick)
+                .field_menu(
+                    super::notes_files::extend_menu,
+                    super::notes_files::menu_pick,
+                )
                 .build(k)
                 .autofocus()
         } else {
@@ -820,7 +823,10 @@ fn block(
                 .on_key(edit_key)
                 .on_submit(|s: &mut App, _| enter(s, false))
                 .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
-                .field_menu(super::notes_files::extend_menu, super::notes_files::menu_pick)
+                .field_menu(
+                    super::notes_files::extend_menu,
+                    super::notes_files::menu_pick,
+                )
                 .build(k)
         }
         .key(format!("block-input-{index}"));
@@ -911,9 +917,7 @@ fn block(
             .wrap()
     };
     let body = match found {
-        _ if super::notes_files::reference(line).is_some() => {
-            super::notes_files::card(s, line, k)
-        }
+        _ if super::notes_files::reference(line).is_some() => super::notes_files::card(s, line, k),
         _ if super::notes_images::reference(line).is_some() => {
             super::notes_images::picture(s, line, k)
         }
@@ -924,7 +928,10 @@ fn block(
                 Kind::H2 => 6.0,
                 _ => 4.0,
             })
-            .child(plain(heading(found).unwrap_or(face(14.5, 400.0).lh(24.0)), c.text_base)),
+            .child(plain(
+                heading(found).unwrap_or(face(14.5, 400.0).lh(24.0)),
+                c.text_base,
+            )),
         Kind::Todo(done) => {
             let mut check = el()
                 .size(15.0, 15.0)
@@ -993,20 +1000,15 @@ fn block(
             .radius(10.0)
             .fill(ui::rgb(AMBER).alpha(0.12))
             .child(plain(face(13.5, 400.0).lh(21.0), soft)),
-        Kind::Code => el()
-            .w_full()
-            .px(12.0)
-            .py(4.0)
-            .fill(c.layer_02)
-            .child(plain(
-                TextStyle {
-                    family: rune::Family::Named(
-                        "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
-                    ),
-                    ..face(12.5, 400.0).lh(20.0)
-                },
-                soft,
-            )),
+        Kind::Code => el().w_full().px(12.0).py(4.0).fill(c.layer_02).child(plain(
+            TextStyle {
+                family: rune::Family::Named(
+                    "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
+                ),
+                ..face(12.5, 400.0).lh(20.0)
+            },
+            soft,
+        )),
         Kind::Divider => el()
             .w_full()
             .py(10.0)
@@ -1459,7 +1461,9 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
             other.id != note.id
                 && ((!note.title.is_empty() && other.body.contains(&link))
                     || (other.body.contains(&reference)
-                        && tools::note_references(&other.body).iter().any(|r| r.id == note.id)))
+                        && tools::note_references(&other.body)
+                            .iter()
+                            .any(|r| r.id == note.id)))
         })
         .collect();
     side = side.child(
@@ -1540,9 +1544,10 @@ pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, width: f32) {
     if s.page != Page::Notes
         || s.nv.source.is_some()
         || s.nv.extract.is_some()
-        || s.nv.meeting.as_ref().is_some_and(|draft| {
-            draft.editing.is_some() || compact_document(s, width)
-        })
+        || s.nv
+            .meeting
+            .as_ref()
+            .is_some_and(|draft| draft.editing.is_some() || compact_document(s, width))
         || s.note.and_then(|id| s.store.note(id)).is_none()
         || s.sheet.open
         || s.palette.open
@@ -1621,20 +1626,23 @@ fn zoom(s: &App, id: i64, k: &Kit, layer: &mut Vec<El>) {
     };
     let mut actions = row().w_full().pt(10.0).gap(8.0).center_y();
     if has_image {
-        actions = actions.child(
-            action(&ui::COPY, t("Copy image"), k).on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        actions = actions.child(action(&ui::COPY, t("Copy image"), k).on_press_tx(
+            move |s: &mut App, tx: &mut Tx| {
                 if let Some(image) = s.nv.tools.pictures.get(id) {
                     tx.copy_image(image);
                 }
-            }),
-        );
+            },
+        ));
     }
-    actions = actions.child(el().grow(1.0)).child(
-        action(&ui::TRASH, t("Delete image"), k).on_press(move |s: &mut App| {
-            super::notes_images::remove(s, id);
-            s.nv.zoom = None;
-        }),
-    );
+    actions =
+        actions
+            .child(el().grow(1.0))
+            .child(
+                action(&ui::TRASH, t("Delete image"), k).on_press(move |s: &mut App| {
+                    super::notes_images::remove(s, id);
+                    s.nv.zoom = None;
+                }),
+            );
     Dialog::new("note-zoom", t("Picture"))
         .open(true)
         .width(900.0)
@@ -1786,16 +1794,20 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
         },
     );
     actions
-        .child(if s.nv.extract.is_some()
-            || s.note_body.text.lines().any(|line| matches!(kind(line.trim_start()).0, Kind::Todo(false)))
-        {
-            super::parts::btn(
-                Some(&ui::LIST_CHECKS),
-                t("Checklist tasks"),
-                super::parts::Look::Outline,
-                true,
-                k,
-            )
+        .child(
+            if s.nv.extract.is_some()
+                || s.note_body
+                    .text
+                    .lines()
+                    .any(|line| matches!(kind(line.trim_start()).0, Kind::Todo(false)))
+            {
+                super::parts::btn(
+                    Some(&ui::LIST_CHECKS),
+                    t("Checklist tasks"),
+                    super::parts::Look::Outline,
+                    true,
+                    k,
+                )
                 .key("note-extract")
                 .on_press(move |s: &mut App| {
                     if s.nv.extract.is_some() {
@@ -1804,11 +1816,12 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
                         super::checklist::open(s, id)
                     }
                 })
-        } else {
-            tool(&ui::LIST_CHECKS, t("Turn into task"), k)
-                .key("note-to-task")
-                .on_press(move |s: &mut App| tools::to_task(s, id))
-        })
+            } else {
+                tool(&ui::LIST_CHECKS, t("Turn into task"), k)
+                    .key("note-to-task")
+                    .on_press(move |s: &mut App| tools::to_task(s, id))
+            },
+        )
         .child(font_menu)
         .child(
             tool(&ui::PANEL, t("Toggle page details"), k)

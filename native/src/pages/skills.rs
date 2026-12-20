@@ -262,7 +262,12 @@ pub fn always_on(id: &str) -> bool {
 /// failed download retries next launch while a pack the user removed on purpose is never
 /// reinstalled.
 pub fn auto_install(s: &mut App) {
-    if s.set.pack.busy || FETCHED.lock().map(|fetched| fetched.is_some()).unwrap_or(true) {
+    if s.set.pack.busy
+        || FETCHED
+            .lock()
+            .map(|fetched| fetched.is_some())
+            .unwrap_or(true)
+    {
         return;
     }
     let Some((_, repo, prefix)) = DEFAULT_STYLE_PACKS.iter().find(|(flag, _, prefix)| {
@@ -355,12 +360,14 @@ pub fn tick_skills(s: &mut App) -> bool {
             s.set.pack.repo = TextEdit::new("");
             keep(s);
             for (flag, repo, prefix) in DEFAULT_STYLE_PACKS {
-                if s.set.pack.skills.iter().any(|skill| {
-                    skill.id.starts_with(prefix) && same_repo(&skill.source, repo)
-                }) {
-                    s.store.write(move |connection| {
-                        vestra_core::write_setting(connection, flag, "1")
-                    });
+                if s.set
+                    .pack
+                    .skills
+                    .iter()
+                    .any(|skill| skill.id.starts_with(prefix) && same_repo(&skill.source, repo))
+                {
+                    s.store
+                        .write(move |connection| vestra_core::write_setting(connection, flag, "1"));
                 }
             }
             let said = t("{0} skills installed").replace("{0}", &count.to_string());

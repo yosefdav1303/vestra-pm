@@ -437,12 +437,14 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
                     item.done,
                     item.items.len()
                 ))))
-                .child(
-                    el().px(10.0).w(WIDTHS[3]).child(muted(
-                        item.target
-                            .map_or_else(|| "—".to_owned(), |day| super::date_picker::short_day(day)),
-                    )),
-                ),
+                .child(el().px(10.0).w(WIDTHS[3]).child(
+                    muted(
+                        item.target.map_or_else(
+                            || "—".to_owned(),
+                            |day| super::date_picker::short_day(day),
+                        ),
+                    ),
+                )),
         );
     }
     body

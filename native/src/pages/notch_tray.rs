@@ -13,9 +13,7 @@ use vestra_core::Destination;
 
 use super::{
     island,
-    notch::{
-        AMBER, Detail, action, boxed, face, heading, hint, ink, scroll, title_of, tool,
-    },
+    notch::{AMBER, Detail, action, boxed, face, heading, hint, ink, scroll, title_of, tool},
 };
 use crate::{App, i18n::t, ui};
 mod view;

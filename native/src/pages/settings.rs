@@ -522,10 +522,17 @@ fn pet_grid(
 fn notch(s: &App, k: &Kit) -> El {
     let city_hint = if !s.set.city.text.is_empty() && s.set.city.text.trim() == saved(s, CITY, "") {
         match crate::desk::read().sky {
-            crate::desk::Sky::Known(weather) => format!("{} · {}", weather.city, weather.local_time),
+            crate::desk::Sky::Known(weather) => {
+                format!("{} · {}", weather.city, weather.local_time)
+            }
             crate::desk::Sky::Loading => t("Loading weather…").to_owned(),
-            crate::desk::Sky::Missing => t("Location unclear. Enter a city or add the region.").to_owned(),
-            crate::desk::Sky::Failed => t("Could not load the weather. Check the internet connection, then press Save again.").to_owned(),
+            crate::desk::Sky::Missing => {
+                t("Location unclear. Enter a city or add the region.").to_owned()
+            }
+            crate::desk::Sky::Failed => t(
+                "Could not load the weather. Check the internet connection, then press Save again.",
+            )
+            .to_owned(),
             crate::desk::Sky::Unset => String::new(),
         }
     } else {

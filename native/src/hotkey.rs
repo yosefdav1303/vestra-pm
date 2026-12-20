@@ -21,7 +21,13 @@ pub fn start() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
 
         // A hotkey registered against no window reports to this thread's own message queue.
-        if RegisterHotKey(std::ptr::null_mut(), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE as u32) == 0 {
+        if RegisterHotKey(
+            std::ptr::null_mut(),
+            1,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            VK_SPACE as u32,
+        ) == 0
+        {
             // Another app holds the chord — the Notch simply stays manual.
             return;
         }
@@ -33,7 +39,10 @@ pub fn start() {
             }
         }
     };
-    if let Err(error) = std::thread::Builder::new().name("hotkey".into()).spawn(work) {
+    if let Err(error) = std::thread::Builder::new()
+        .name("hotkey".into())
+        .spawn(work)
+    {
         eprintln!("hotkey thread failed to start: {error}");
     }
 }

@@ -51,7 +51,10 @@ fn entities_decode_in_text_and_sources() {
 #[test]
 fn inline_tags_do_not_split_words() {
     let html = "<p>one <b>two</b> <i>three</i></p>";
-    assert_eq!(html_pieces(html), vec![Piece::Line("one two three".to_owned())]);
+    assert_eq!(
+        html_pieces(html),
+        vec![Piece::Line("one two three".to_owned())]
+    );
 }
 
 #[test]
@@ -59,14 +62,20 @@ fn scripts_are_dropped() {
     let html = "<div>keep</div><script>var x = 1;</script><div>here</div>";
     assert_eq!(
         html_pieces(html),
-        vec![Piece::Line("keep".to_owned()), Piece::Line("here".to_owned())]
+        vec![
+            Piece::Line("keep".to_owned()),
+            Piece::Line("here".to_owned())
+        ]
     );
 }
 
 #[test]
 fn whitespace_collapses_as_html_renders() {
     let html = "<p>lots   of\n\n   space</p>";
-    assert_eq!(html_pieces(html), vec![Piece::Line("lots of space".to_owned())]);
+    assert_eq!(
+        html_pieces(html),
+        vec![Piece::Line("lots of space".to_owned())]
+    );
 }
 
 #[test]

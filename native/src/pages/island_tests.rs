@@ -71,7 +71,10 @@ fn expiry_or_deliberate_close_restores_normal_tab_priority() {
     notch.step(Event::Left, true);
     notch.step(look(true, false), true);
     let expired = Instant::now() - Duration::from_secs(30);
-    assert_eq!(notch.tab_on_open(false, Some(&track), Some((4, expired))), 3);
+    assert_eq!(
+        notch.tab_on_open(false, Some(&track), Some((4, expired))),
+        3
+    );
     notch.step(Event::Handle, true);
     notch.step(Event::Open, true);
     assert_eq!(notch.tab_on_open(true, Some(&track), None), 2);

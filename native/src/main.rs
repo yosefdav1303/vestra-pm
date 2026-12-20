@@ -5,8 +5,8 @@
 mod acp;
 mod autostart;
 mod corners;
-mod hotkey;
 mod desk;
+mod hotkey;
 mod i18n;
 mod pages;
 mod pdf;
@@ -403,7 +403,11 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
     });
     for note in roots.take(LIMIT) {
         let (id, on) = (note.id, s.page == Page::Notes && s.note == Some(note.id));
-        let ink = if on { ui::active_ink(k) } else { k.c.text_muted };
+        let ink = if on {
+            ui::active_ink(k)
+        } else {
+            k.c.text_muted
+        };
         let title = if note.title.is_empty() {
             t("Untitled").to_owned()
         } else {
@@ -451,7 +455,11 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         // Scrum is a view of Tasks, so the Tasks row stays lit on it.
         let on = s.page == page
             || (page == Page::Tasks && matches!(s.page, Page::Scrum | Page::Timeline));
-        let ink = if on { ui::active_ink(k) } else { k.c.text_muted };
+        let ink = if on {
+            ui::active_ink(k)
+        } else {
+            k.c.text_muted
+        };
         let mut item = row()
             .key(name)
             .w_full()
@@ -945,7 +953,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .hover_fill(k.c.hover)
                 .role("button")
                 .press_on_return()
-                .label(t(if notch_hidden { "Show notch" } else { "Hide notch" }))
+                .label(t(if notch_hidden {
+                    "Show notch"
+                } else {
+                    "Hide notch"
+                }))
                 .focusable(true)
                 .child(if notch_hidden {
                     icon(&ui::EYE_OFF, 15.0).color(k.c.text_base)
@@ -1043,9 +1055,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let root = rune_kit::root(shell, layer);
     if s.page == Page::Notes && s.detail.is_none() {
         let width = cx.window_size().0;
-        root.on_paste_content(move |s: &mut App, content: &rune::ClipboardContent, _: &mut Tx| {
-            pages::paste_note(s, content, width)
-        })
+        root.on_paste_content(
+            move |s: &mut App, content: &rune::ClipboardContent, _: &mut Tx| {
+                pages::paste_note(s, content, width)
+            },
+        )
     } else {
         root
     }
@@ -1148,7 +1162,10 @@ fn place_notch(state: &mut App, display: &rune::Display) {
 fn notch_window(display: &rune::Display, key: &str) -> WindowSpec<App> {
     let (width, height) = pages::NOTCH_SIZE;
     let pill = (f64::from(width) * display.scale).round() as i32;
-    let position = Some((display.position.0 + (display.size.0 as i32 - pill) / 2, display.position.1));
+    let position = Some((
+        display.position.0 + (display.size.0 as i32 - pill) / 2,
+        display.position.1,
+    ));
     let mut state = workspace(true);
     state.island.key = key.to_owned();
     place_notch(&mut state, display);
@@ -1210,7 +1227,10 @@ fn toggle_notch(s: &mut App) {
         || notch_displays(&displays).any(|(key, display)| !corners::notch_visible(&key, display));
     let next = if show { "false" } else { "true" };
     if std::env::var_os("VESTRA_NOTCH_LOG").is_some() {
-        eprintln!("notch toolbar: hidden={hidden} show={show} displays={}", displays.len());
+        eprintln!(
+            "notch toolbar: hidden={hidden} show={show} displays={}",
+            displays.len()
+        );
     }
     if s.store
         .write(|db| vestra_core::write_setting(db, "notch.hidden", next))
@@ -1458,14 +1478,28 @@ mod tests {
             scale: 1.0,
             primary,
         };
-        let screens = [display(1920, false), display(-1920, false), display(0, true)];
+        let screens = [
+            display(1920, false),
+            display(-1920, false),
+            display(0, true),
+        ];
         let keys: Vec<_> = notch_displays(&screens)
             .map(|(key, display)| (key, display.position.0))
             .collect();
-        assert_eq!(keys, [("notch".into(), 0), ("notch-2".into(), -1920), ("notch-3".into(), 1920)]);
+        assert_eq!(
+            keys,
+            [
+                ("notch".into(), 0),
+                ("notch-2".into(), -1920),
+                ("notch-3".into(), 1920)
+            ]
+        );
 
         let remaining = [display(1920, false), display(0, true)];
-        assert_eq!(notch_display(&remaining, "notch-2").unwrap().position, (1920, 0));
+        assert_eq!(
+            notch_display(&remaining, "notch-2").unwrap().position,
+            (1920, 0)
+        );
         assert!(notch_display(&remaining, "notch-3").is_none());
     }
 

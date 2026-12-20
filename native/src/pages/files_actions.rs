@@ -240,18 +240,20 @@ pub fn folder_rename_field(s: &App, folder: &str, k: &Kit) -> Option<El> {
     if old != folder {
         return None;
     }
-    Some(el().w_full().py(2.0).child(
-        TextInput::new(name)
-            .placeholder(t("Folder name, then Enter"))
-            .width(None)
-            .on_edit(|s: &mut App| match &mut s.fv.edit {
-                Edit::FolderRename(_, name) => name,
-                _ => &mut s.fv.term,
-            })
-            .on_submit(rename_folder)
-            .build(k)
-            .key("files-folder-rename"),
-    ))
+    Some(
+        el().w_full().py(2.0).child(
+            TextInput::new(name)
+                .placeholder(t("Folder name, then Enter"))
+                .width(None)
+                .on_edit(|s: &mut App| match &mut s.fv.edit {
+                    Edit::FolderRename(_, name) => name,
+                    _ => &mut s.fv.term,
+                })
+                .on_submit(rename_folder)
+                .build(k)
+                .key("files-folder-rename"),
+        ),
+    )
 }
 
 /// The file's name in the details panel, or the field that renames it.
@@ -319,7 +321,11 @@ pub fn actions(s: &App, file: &FileAsset, k: &Kit) -> El {
     let remove = btn(
         Some(&ui::TRASH),
         if file.is_linked() {
-            if asked { t("Detach linked file?") } else { t("Detach") }
+            if asked {
+                t("Detach linked file?")
+            } else {
+                t("Detach")
+            }
         } else if asked {
             t("Delete from disk?")
         } else {

@@ -7,7 +7,11 @@ fn bold_code_and_italic_hide_their_markers() {
     let words: Vec<_> = styled.iter().map(|(r, s)| (&line[r.clone()], *s)).collect();
     assert_eq!(
         words,
-        [("1. Wrapper", Style::Bold), ("SWIFT", Style::Code), ("this", Style::Italic)]
+        [
+            ("1. Wrapper", Style::Bold),
+            ("SWIFT", Style::Code),
+            ("this", Style::Italic)
+        ]
     );
     let gone: String = hidden.iter().map(|r| &line[r.clone()]).collect();
     assert_eq!(gone, "****``**");

@@ -1,6 +1,6 @@
 use super::{
-    ask_prompt, decode_entities, language_matches, math_answer, parse_google_translate, search_hits,
-    source_choice, target_choice,
+    ask_prompt, decode_entities, language_matches, math_answer, parse_google_translate,
+    search_hits, source_choice, target_choice,
 };
 
 #[test]
@@ -44,13 +44,25 @@ fn words_are_not_math() {
 #[test]
 fn google_translate_response_joins_chunks_and_reads_detection() {
     let data = serde_json::json!([
-        [["Bonjour ", "Good morning", null, null, 0], ["! Rendez-vous à la gare.", " See you at the station.", null, null, 0]],
+        [
+            ["Bonjour ", "Good morning", null, null, 0],
+            [
+                "! Rendez-vous à la gare.",
+                " See you at the station.",
+                null,
+                null,
+                0
+            ]
+        ],
         null,
         "en"
     ]);
     assert_eq!(
         parse_google_translate(&data),
-        Ok(("Bonjour ! Rendez-vous à la gare.".to_owned(), "en".to_owned()))
+        Ok((
+            "Bonjour ! Rendez-vous à la gare.".to_owned(),
+            "en".to_owned()
+        ))
     );
 }
 
@@ -80,7 +92,10 @@ fn language_choices_cover_auto_and_target() {
 
 #[test]
 fn mymemory_entities_decode_to_plain_text() {
-    assert_eq!(decode_entities("it&#39;s &quot;good&quot; &amp; ready"), "it's \"good\" & ready");
+    assert_eq!(
+        decode_entities("it&#39;s &quot;good&quot; &amp; ready"),
+        "it's \"good\" & ready"
+    );
 }
 
 #[test]
@@ -93,20 +108,14 @@ fn language_search_matches_names_and_codes_without_case() {
 
 #[test]
 fn implicit_live_search_falls_back_to_no_results_when_search_fails() {
-    let result = search_hits(
-        Some(Err("Web search failed: HTTP 429".to_owned())),
-        false,
-    );
+    let result = search_hits(Some(Err("Web search failed: HTTP 429".to_owned())), false);
 
     assert_eq!(result, Ok(Vec::new()));
 }
 
 #[test]
 fn explicit_web_search_failure_is_kept() {
-    let result = search_hits(
-        Some(Err("Web search failed: HTTP 429".to_owned())),
-        true,
-    );
+    let result = search_hits(Some(Err("Web search failed: HTTP 429".to_owned())), true);
 
     assert_eq!(result, Err("Web search failed: HTTP 429".to_owned()));
 }

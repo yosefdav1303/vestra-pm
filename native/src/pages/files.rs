@@ -74,7 +74,9 @@ fn inside(file: &FileAsset, folder: &str) -> bool {
 }
 
 pub(super) fn open_file(s: &mut App, relative: &str, parent: bool) {
-    let Some(root) = s.store.root.clone() else { return };
+    let Some(root) = s.store.root.clone() else {
+        return;
+    };
     let opened = s
         .store
         .files

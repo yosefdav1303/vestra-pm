@@ -11,7 +11,6 @@ pub(in crate::pages) fn button(s: &App) -> El {
         .key("notch-tray")
 }
 
-
 fn navigate(page: Page) -> impl Fn(&mut App) {
     move |s| s.island.tray.show(page)
 }
@@ -237,7 +236,14 @@ fn files(tray: &Tray) -> El {
         .min_h(0.0)
         .gap(12.0)
         .center_y()
-        .child(col().grow(1.0).min_w(0.0).h_full().justify_center().child(queue))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .justify_center()
+                .child(queue),
+        )
         .child(
             action(t("Attach to task"))
                 .on_press(navigate(Page::Tasks))

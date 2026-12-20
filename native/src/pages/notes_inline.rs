@@ -16,17 +16,24 @@ pub fn inline(line: &str) -> (Vec<(Range<usize>, Style)>, Vec<Range<usize>>) {
     let mut at = 0;
     while at < line.len() {
         let rest = &line[at..];
-        let found = [("`", Style::Code), ("**", Style::Bold), ("*", Style::Italic)]
-            .into_iter()
-            .find(|(marker, _)| rest.starts_with(marker))
-            .and_then(|(marker, style)| {
-                let inner = &rest[marker.len()..];
-                let close = inner.find(marker)?;
-                let words = &inner[..close];
-                let tight = !words.is_empty() && !words.starts_with(' ') && !words.ends_with(' ');
-                (tight && (style == Style::Code || !words.contains('`')))
-                    .then_some((marker.len(), close, style))
-            });
+        let found = [
+            ("`", Style::Code),
+            ("**", Style::Bold),
+            ("*", Style::Italic),
+        ]
+        .into_iter()
+        .find(|(marker, _)| rest.starts_with(marker))
+        .and_then(|(marker, style)| {
+            let inner = &rest[marker.len()..];
+            let close = inner.find(marker)?;
+            let words = &inner[..close];
+            let tight = !words.is_empty() && !words.starts_with(' ') && !words.ends_with(' ');
+            (tight && (style == Style::Code || !words.contains('`'))).then_some((
+                marker.len(),
+                close,
+                style,
+            ))
+        });
         match found {
             Some((width, close, style)) => {
                 let (start, end) = (at + width, at + width + close);

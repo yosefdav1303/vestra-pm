@@ -36,29 +36,24 @@ mod assistant_web;
 #[cfg(test)]
 mod assistant_web_tests;
 mod calendar;
-mod checklist;
-mod meeting;
-mod meeting_data;
-mod weekly;
-mod date_picker;
-mod estimate;
-mod planning;
 mod calendar_drag;
 #[cfg(test)]
 mod calendar_drag_tests;
 mod canvas;
-#[cfg(test)]
-mod canvas_tests;
 mod canvas_layout;
 mod canvas_link;
 #[cfg(test)]
 mod canvas_link_tests;
+#[cfg(test)]
+mod canvas_tests;
 mod canvas_tools;
 #[cfg(test)]
 mod canvas_tools_tests;
+mod checklist;
+mod date_picker;
+mod estimate;
 mod files;
 mod files_actions;
-pub(crate) mod pdf_tools;
 mod focus;
 mod home;
 mod home_widgets;
@@ -66,14 +61,19 @@ mod home_widgets;
 mod home_widgets_tests;
 mod island;
 mod library;
+mod meeting;
+mod meeting_data;
 mod menu;
 mod mockup;
 mod notch;
-pub(crate) mod notch_tray;
 pub(crate) mod notch_ask;
 mod notch_ask_chat;
 mod notch_desk;
 mod notch_style;
+pub(crate) mod notch_tray;
+pub(crate) mod pdf_tools;
+mod planning;
+mod weekly;
 
 pub fn notch_prefs(s: &crate::App) -> island::Prefs {
     island::Prefs::read(|key| s.store.setting(key))
@@ -88,8 +88,8 @@ mod notes_images;
 mod notes_images_tests;
 mod notes_inline;
 mod notes_page;
-mod notes_source;
 mod notes_paste;
+mod notes_source;
 mod notes_table;
 #[cfg(test)]
 mod notes_table_tests;
@@ -167,6 +167,6 @@ pub use templates::templates;
 pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
 
+pub use island::{notch_restored, prefs_saved};
 pub use island::{tick as tick_notch, tick_preview};
 pub use notes_tools::ctx_menu;
-pub use island::{notch_restored, prefs_saved};

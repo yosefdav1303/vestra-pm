@@ -711,14 +711,16 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
     if rows.is_empty() {
         return rows;
     }
-    vec![col()
-        .w_full()
-        .gap(1.0)
-        .py(4.0)
-        .radius(10.0)
-        .fill(k.c.layer_01.alpha(0.6))
-        .children(rows)
-        .key("skill-hints")]
+    vec![
+        col()
+            .w_full()
+            .gap(1.0)
+            .py(4.0)
+            .radius(10.0)
+            .fill(k.c.layer_01.alpha(0.6))
+            .children(rows)
+            .key("skill-hints"),
+    ]
 }
 
 pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {

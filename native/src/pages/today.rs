@@ -439,7 +439,11 @@ fn finish(
     if !body.trim().is_empty() {
         vestra_core::create_note(
             &tx,
-            format!("{} · {}", t("Daily review"), super::date_picker::display(date)),
+            format!(
+                "{} · {}",
+                t("Daily review"),
+                super::date_picker::display(date)
+            ),
             String::new(),
             String::new(),
             body.trim().to_owned(),

@@ -291,12 +291,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
             )
         },
     );
-    let bar = row()
-        .w_full()
-        .h(48.0)
-        .px(14.0)
-        .gap(8.0)
-        .center_y();
+    let bar = row().w_full().h(48.0).px(14.0).gap(8.0).center_y();
     let bar = if pink {
         bar.radius(8.0).fill(c.layer_01)
     } else {
@@ -849,7 +844,11 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
     }
     let pips = (0..4).fold(row().w_full().gap(5.0).pt(10.0), |line, index| {
         line.child(el().grow(1.0).h(6.0).radius(3.0).fill(if index < sessions {
-            if pink { c.bg_contrast } else { ui::rgb("#4ade80") }
+            if pink {
+                c.bg_contrast
+            } else {
+                ui::rgb("#4ade80")
+            }
         } else if pink {
             c.border_muted
         } else {
@@ -887,7 +886,11 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     text(format!(
                         "{sessions} {}\n{streak} {}",
                         t("sessions done"),
-                        if streak == 1 { t("day in a row") } else { t("days in a row") }
+                        if streak == 1 {
+                            t("day in a row")
+                        } else {
+                            t("days in a row")
+                        }
                     ))
                     .font(face(12.0, 400.0).lh(17.0))
                     .color(c.text_muted),
