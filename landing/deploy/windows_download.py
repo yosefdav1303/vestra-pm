@@ -70,10 +70,19 @@ def ensure_installer(version):
         url = f"{RELEASE_DOWNLOAD}/v{version}/{filename}"
         try:
             with urllib.request.urlopen(request(url, timeout=20), timeout=20) as response:
+                expected_header = response.headers.get("Content-Length")
+                expected_size = int(expected_header) if expected_header else None
+                written = 0
                 with temporary.open("wb") as output:
-                    shutil.copyfileobj(response, output, 256 * 1024)
-            if temporary.stat().st_size == 0:
+                    while chunk := response.read(256 * 1024):
+                        output.write(chunk)
+                        written += len(chunk)
+            if written == 0:
                 raise OSError("Downloaded installer is empty")
+            if expected_size is not None and written != expected_size:
+                raise OSError(
+                    f"Downloaded installer is truncated: {written} of {expected_size} bytes"
+                )
             os.replace(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
