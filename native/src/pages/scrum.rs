@@ -360,12 +360,6 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         );
     }
     body = body.child(
-        cards
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(rune::ScrollSpec::default()),
-    );
-    body.child(
         row()
             .w_full()
             .gap(6.0)
@@ -393,6 +387,12 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
                     .child(icon(&ui::ENTER, 14.0).color(c.text_muted))
                     .on_press(move |s: &mut App| add_to(s, index)),
             ),
+    );
+    body.child(
+        cards
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::default()),
     )
 }
 

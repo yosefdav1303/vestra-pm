@@ -295,6 +295,9 @@ export function TaskBoard({
                   </span>
                 ) : null}
               </div>
+              {onAdd ? (
+                <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
+              ) : null}
               {(status === "done" && !showAllDone
                 ? list.slice(0, 3)
                 : list
@@ -324,9 +327,6 @@ export function TaskBoard({
                     ? t("Compact")
                     : t("+ {0} more done tasks", list.length - 3)}
                 </button>
-              ) : null}
-              {onAdd ? (
-                <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
               ) : null}
             </div>
           );
