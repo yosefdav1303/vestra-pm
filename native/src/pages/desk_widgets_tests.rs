@@ -77,3 +77,15 @@ fn the_focus_clock_reads_minutes_and_seconds() {
     assert_eq!(clock(18 * 60 + 42), "18:42");
     assert_eq!(clock(5), "00:05");
 }
+
+#[test]
+fn first_places_stay_on_a_small_scaled_display() {
+    let mut small = display(0, true);
+    (small.size, small.scale) = ((1366, 768), 2.0);
+    for widget in ALL {
+        let (x, y) = position(widget, None, std::slice::from_ref(&small)).unwrap();
+        let (_, height) = widget.size();
+        assert!(x >= 0 && x < 1366);
+        assert!(y >= 0 && y + (height * 2.0) as i32 <= 768);
+    }
+}

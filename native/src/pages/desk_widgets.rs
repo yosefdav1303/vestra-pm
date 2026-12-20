@@ -213,11 +213,14 @@ pub fn position(
         .find(|display| display.primary)
         .or(displays.first())?;
     let (column, down) = widget.slot();
-    let right = (24.0 + (column + 1.0) * WIDTH + column * GAP) as f64 * display.scale;
-    let top = (72.0 + down) as f64 * display.scale;
+    let points = |length: f32| (f64::from(length) * display.scale).round() as i32;
+    let (_, height) = widget.size();
+    let x = display.size.0 as i32 - points(24.0 + (column + 1.0) * WIDTH + column * GAP);
+    let y = points(72.0 + down);
+    // A small or heavily scaled display has no room for every slot: keep the widget on it.
     Some((
-        display.position.0 + display.size.0 as i32 - right.round() as i32,
-        display.position.1 + top.round() as i32,
+        display.position.0 + x.max(0),
+        display.position.1 + y.min(display.size.1 as i32 - points(height)).max(0),
     ))
 }
 
@@ -229,9 +232,10 @@ fn save_shown(s: &mut App, list: &[Widget]) {
     }
 }
 
-/// Opens the windows of shown widgets and closes the rest.
+/// Opens the windows of shown widgets, closes the rest and pins them as the workspace says.
 pub fn apply(s: &App) {
     let list = shown(s);
+    let top = on_top(s);
     let displays = rune::displays();
     for widget in ALL {
         let open = handle(&widget.key());
@@ -240,6 +244,7 @@ pub fn apply(s: &App) {
                 rune::open_window(crate::widget_window(widget, &s.store, &displays));
             }
             (false, Some(window)) => window.close(),
+            (true, Some(window)) => window.set_always_on_top(top),
             _ => {}
         }
     }
@@ -360,8 +365,10 @@ pub fn tick_note_alerts(s: &mut App, tx: &mut Tx) -> bool {
     if !due {
         return false;
     }
-    for words in super::notch::claim_reminder_alerts(s, now) {
-        crate::tray::notify("Vestra", &words);
+    // The tray shows one notification at a time, so notes due together share it.
+    let words = super::notch::claim_reminder_alerts(s, now);
+    if !words.is_empty() {
+        crate::tray::notify("Vestra", &words.join("\n"));
     }
     true
 }
