@@ -1377,13 +1377,30 @@ fn close_main(s: &mut App, tx: &mut Tx) {
 
 fn main_window() -> WindowSpec<App> {
     MAIN_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
-    WindowSpec::new("main", spec("Vestra", (1180.0, 760.0)))
+    WindowSpec::new("main", spec("Vestra", MAIN_SIZE))
+        .centered()
         .titlebar(bar())
         .state(workspace(false))
         .on_window(corners::register_notch)
         .on_focus(reread)
         .on_close_request(ask_close)
         .on_close(close_main)
+}
+
+const MAIN_SIZE: (f32, f32) = (1180.0, 760.0);
+
+/// The main window in the exact middle of the primary display's work area, at its normal size.
+fn centered_main_window(displays: &[rune::Display]) -> WindowSpec<App> {
+    let Some(display) = displays.iter().find(|display| display.primary).or(displays.first()) else {
+        return main_window();
+    };
+    let position = centered(display.work_area(), display.scale);
+    main_window().options(rune::WindowOptions { position: Some(position), ..rune::WindowOptions::default() })
+}
+
+fn centered(((left, top), (wide, tall)): ((i32, i32), (u32, u32)), scale: f64) -> (i32, i32) {
+    let gap = |room: u32, side: f32| ((f64::from(room) - f64::from(side) * scale) / 2.0).max(0.0) as i32;
+    (left + gap(wide, MAIN_SIZE.0), top + gap(tall, MAIN_SIZE.1))
 }
 
 /// Brings the main window forward, opening it first when the app started without it.
@@ -1437,7 +1454,7 @@ fn main() {
         if autostart::launched_at_login() {
             return notch_windows(displays);
         }
-        let mut windows = vec![main_window()];
+        let mut windows = vec![centered_main_window(displays)];
         windows.extend(notch_windows(displays));
         windows
     });
@@ -1447,6 +1464,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_main_window_opens_in_the_middle_of_the_work_area() {
+        // 1920x1040 above a 40px taskbar, at 100% and at 125%.
+        assert_eq!(centered(((0, 0), (1920, 1040)), 1.0), (370, 140));
+        assert_eq!(centered(((0, 0), (1920, 1040)), 1.25), (222, 45));
+        // A second monitor to the left, and one too small for the window.
+        assert_eq!(centered(((-1920, 0), (1920, 1040)), 1.0), (-1550, 140));
+        assert_eq!(centered(((0, 0), (1024, 728)), 1.0), (0, 0));
+    }
 
     #[test]
     fn notch_recovery_uses_the_same_keys_after_displays_are_reordered() {
