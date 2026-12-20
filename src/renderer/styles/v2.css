@@ -4882,11 +4882,10 @@ html.win-frameless.win-max #root {
   font-size: 11px;
   margin-top: -4px;
 }
-/* Input tetap di dasar tiap kolom board. */
+/* Input quick-add tetap di bawah header tiap kolom board. */
 .kadd {
   display: flex;
   gap: 6px;
-  margin-top: auto;
 }
 .kadd .inp {
   flex: 1;
