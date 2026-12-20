@@ -1099,6 +1099,8 @@ pub fn t(source: &str) -> &str {
         "Paused" => "Dijeda",
         "Archived" => "Diarsipkan",
         "Previous" => "Sebelumnya",
+        "Show lyrics only" => "Tampilkan lirik saja",
+        "Show player" => "Tampilkan pemutar",
         "Next" => "Berikutnya",
         "more" => "lagi",
         "Start" => "Mulai",
