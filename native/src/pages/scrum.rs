@@ -366,7 +366,10 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
             .focusable(true)
             .press_on_return()
             .child(icon(&ui::PLUS, 14.0).color(c.text_muted))
-            .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.focus(format!("add-{status}"), false)),
+            .on_press_tx(move |_: &mut App, tx: &mut Tx| {
+                tx.scroll_into_view(format!("add-{status}"));
+                tx.focus(format!("add-{status}"), false)
+            }),
     );
     let (lane_fill, lane_edge) = match super::scrum_drag::verdict(s, index) {
         super::scrum_drag::Verdict::Elsewhere => (c.layer_01, c.border_muted),
