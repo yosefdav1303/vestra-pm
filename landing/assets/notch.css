@@ -85,7 +85,8 @@ nav {
   font-size: 15px;
   font-weight: 540;
 }
-.brand { gap: 6px; font-size: 25px; }
+.brand { gap: 8px; font-size: 25px; }
+.brand img { width: 34px; height: 34px; flex: none; }
 .links { position: absolute; left: 50%; transform: translateX(-50%); gap: 38px; color: #cccbd0; }
 .links a:first-child { color: white; }
 .links a { min-width: 44px; }
@@ -749,7 +750,7 @@ footer .brand { margin-right: auto; color: white; }
 }
 @media (max-width: 620px) {
   .brand { font-size: 21px; gap: 7px; }
-  .brand img { width: 48px; height: 48px; }
+  .brand img { width: 30px; height: 30px; }
   .actions .download { font-size: 14px; padding: 0 14px; }
   .hero { padding: 128px 14px 60px; }
   h1 { font-size: min(14vw, 72px); }
