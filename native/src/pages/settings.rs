@@ -448,46 +448,73 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
         k,
     ));
     if prefs.idle == Idle::Animal {
-        for (group, pets) in PETS.chunks(4).enumerate() {
-            let mut cells = row().w_full().gap(8.0);
-            for (column, &(key, name)) in pets.iter().enumerate() {
-                let index = group * 4 + column;
-                let selected = prefs.pet == index;
-                let frame = if selected { s.island.frame } else { 0 };
-                cells = cells.child(
-                    row()
-                        .grow(1.0)
-                        .w(0.0)
-                        .h(44.0)
-                        .gap(6.0)
-                        .center()
-                        .radius(9.0)
-                        .border(
-                            1.0,
-                            if selected {
-                                k.c.text_muted
-                            } else {
-                                k.c.border_muted
-                            },
-                        )
-                        .fill(if selected {
-                            k.c.layer_02
+        grid = grid
+            .child(ui::eyebrow(
+                t("Heroes attack the clock every 30 seconds"),
+                k,
+            ))
+            .child(pet_grid(
+                s,
+                k,
+                prefs.pet,
+                &notch_style::HEROES,
+                PETS.len(),
+                3,
+            ))
+            .child(ui::eyebrow(t("Animals"), k))
+            .child(pet_grid(s, k, prefs.pet, &PETS, 0, 4));
+    }
+    grid
+}
+
+fn pet_grid(
+    s: &App,
+    k: &Kit,
+    current: usize,
+    pets: &[(&'static str, &'static str)],
+    offset: usize,
+    columns: usize,
+) -> El {
+    let mut grid = col().w_full().gap(8.0);
+    for (group, pets) in pets.chunks(columns).enumerate() {
+        let mut cells = row().w_full().gap(8.0);
+        for (column, &(key, name)) in pets.iter().enumerate() {
+            let index = offset + group * columns + column;
+            let selected = current == index;
+            let frame = if selected { s.island.frame } else { 0 };
+            cells = cells.child(
+                row()
+                    .grow(1.0)
+                    .w(0.0)
+                    .h(44.0)
+                    .gap(6.0)
+                    .center()
+                    .radius(9.0)
+                    .border(
+                        1.0,
+                        if selected {
+                            k.c.text_muted
                         } else {
-                            Color::BLACK.alpha(0.0)
-                        })
-                        .hover_fill(k.c.hover)
-                        .role("button")
-                        .label(t(name))
-                        .focusable(true)
-                        .press_on_return()
-                        .child(notch_style::pet(index, frame))
-                        .child(text(t(name)).font(face(12.0, 550.0)).color(k.c.text_base))
-                        .key(format!("notch-pet-{key}"))
-                        .on_press(move |s: &mut App| save(s, "notch.pet", key)),
-                );
-            }
-            grid = grid.child(cells);
+                            k.c.border_muted
+                        },
+                    )
+                    .fill(if selected {
+                        k.c.layer_02
+                    } else {
+                        Color::BLACK.alpha(0.0)
+                    })
+                    .hover_fill(k.c.hover)
+                    .role("button")
+                    .label(t(name))
+                    .focusable(true)
+                    .press_on_return()
+                    .child(notch_style::pet(index, frame))
+                    .child(text(t(name)).font(face(12.0, 550.0)).color(k.c.text_base))
+                    .key(format!("notch-pet-{key}"))
+                    .on_press(move |s: &mut App| save(s, "notch.pet", key)),
+            );
         }
+        grid = grid.child(cells);
     }
     grid
 }
@@ -807,7 +834,7 @@ fn preview(s: &App, k: &Kit) -> El {
     let pill = row()
         .size(state.width(&prefs), super::island::PILL.1)
         .center()
-        .child(super::notch::idle_line(&prefs, &sky, s.island.frame));
+        .child(super::notch::idle_line(&prefs, &sky, &s.island));
     let pill = super::notch::surface(pill, &prefs, 18.0, false)
         .origin(0.5, 0.0)
         .scale(zoom);

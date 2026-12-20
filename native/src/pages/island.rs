@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 
 use rune::Tx;
 
-use super::notch_style::{FLOAT_FRAME_MS, FRAME_MS, FRAMES, Idle, PETS, THEMES, WeatherIcons};
+use super::notch_style::{
+    ATTACK_FRAME_MS, ATTACK_FRAMES, FLOAT_FRAME_MS, FRAME_MS, FRAMES, HEROES, Idle, PETS, THEMES,
+    WeatherIcons,
+};
 use crate::App;
 
 pub const PILL: (f32, f32) = (102.0, 36.0);
@@ -92,6 +95,14 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    pub(super) fn clock_hero(&self) -> Option<usize> {
+        if self.idle == Idle::Animal && self.idle_text {
+            self.pet.checked_sub(PETS.len())
+        } else {
+            None
+        }
+    }
+
     fn opening_tab(&self, timing: bool, media: Option<&crate::desk::Media>) -> usize {
         if timing {
             2 // Focus
@@ -110,7 +121,7 @@ impl Prefs {
                 .and_then(|key| THEMES.iter().position(|entry| entry.0 == key))
                 .unwrap_or(1),
             pet: setting("notch.pet")
-                .and_then(|key| PETS.iter().position(|entry| entry.0 == key))
+                .and_then(|key| PETS.iter().chain(&HEROES).position(|entry| entry.0 == key))
                 .unwrap_or(0),
             idle_text: on("notch.idle_text"),
             weather_icons: match setting("notch.weather_icons").as_deref() {
@@ -1160,7 +1171,12 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         };
         let classic =
             showing_weather && s.island.shell.prefs.weather_icons == WeatherIcons::Classic;
-        changed |= tick_art(s, tx, classic);
+        let hero = if s.island.shell.mode == Mode::Pill && pill == Pill::Idle {
+            s.island.shell.prefs.clock_hero()
+        } else {
+            None
+        };
+        changed |= tick_art(s, tx, classic, hero);
     }
     if let Some(wait) = s.island.shell.wake(pill.idle()) {
         tx.wake_after(wait);
@@ -1181,26 +1197,52 @@ pub fn tick_preview(s: &mut App, tx: &mut Tx) -> bool {
     match prefs.idle {
         Idle::Clock => false,
         Idle::Weather if !matches!(crate::desk::read().sky, crate::desk::Sky::Known(_)) => false,
-        Idle::Weather => tick_art(s, tx, prefs.weather_icons == WeatherIcons::Classic),
-        Idle::Animal => tick_art(s, tx, false),
+        Idle::Weather => tick_art(s, tx, prefs.weather_icons == WeatherIcons::Classic, None),
+        Idle::Animal => tick_art(s, tx, false, prefs.clock_hero()),
     }
 }
 
-fn tick_art(s: &mut App, tx: &mut Tx, classic_weather: bool) -> bool {
+fn attack_frame(elapsed_ms: u128) -> Option<usize> {
+    let frame = (elapsed_ms % 30_000 / ATTACK_FRAME_MS) as usize;
+    (frame < ATTACK_FRAMES).then_some(frame)
+}
+
+fn tick_art(s: &mut App, tx: &mut Tx, classic_weather: bool, hero: Option<usize>) -> bool {
+    let mut attack = None;
     let mut frame = 0;
     if !s.island.reduced_motion.get() {
-        let elapsed = s.island.shell.since.elapsed().as_millis();
+        let elapsed = if let Some(hero) = hero {
+            let (active, start) = s
+                .island
+                .hero_started
+                .get_or_insert_with(|| (hero, Instant::now()));
+            if *active != hero {
+                *active = hero;
+                *start = Instant::now();
+            }
+            let elapsed = start.elapsed().as_millis();
+            attack = attack_frame(elapsed);
+            elapsed
+        } else {
+            s.island.shell.since.elapsed().as_millis()
+        };
         let interval = if classic_weather {
             FLOAT_FRAME_MS
         } else {
             FRAME_MS
         };
         frame = (elapsed / interval) as usize % FRAMES;
-        tx.wake_after(Duration::from_millis(
-            (interval - elapsed % interval) as u64,
-        ));
+        let wake = if attack.is_some() {
+            ATTACK_FRAME_MS
+        } else {
+            interval
+        };
+        tx.wake_after(Duration::from_millis((wake - elapsed % wake) as u64));
     }
-    std::mem::replace(&mut s.island.frame, frame) != frame
+    let previous = (s.island.frame, s.island.attack_frame);
+    s.island.frame = frame;
+    s.island.attack_frame = attack;
+    previous != (frame, attack)
 }
 
 #[cfg(test)]

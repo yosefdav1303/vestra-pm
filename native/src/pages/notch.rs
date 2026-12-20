@@ -57,6 +57,8 @@ pub struct Island {
     pub tab: usize,
     pub detail: Option<Detail>,
     pub frame: usize,
+    pub(super) hero_started: Option<(usize, std::time::Instant)>,
+    pub(super) attack_frame: Option<usize>,
     pub reduced_motion: std::cell::Cell<bool>,
     /// What Capture saves: a task, a note or a reminder.
     pub kind: usize,
@@ -113,6 +115,8 @@ impl Default for Island {
             tab: 0,
             detail: None,
             frame: 0,
+            hero_started: None,
+            attack_frame: None,
             reduced_motion: Default::default(),
             kind: 0,
             filter: 0,
@@ -553,7 +557,18 @@ fn level_line(level: crate::desk::levels::Level, motion: bool) -> El {
         )
 }
 
-pub(super) fn idle_line(prefs: &island::Prefs, sky: &crate::desk::Sky, frame: usize) -> El {
+pub(super) fn idle_line(prefs: &island::Prefs, sky: &crate::desk::Sky, island: &Island) -> El {
+    let reduced = island.reduced_motion.get();
+    let frame = if reduced { 0 } else { island.frame };
+    if let Some(hero) = prefs.clock_hero() {
+        let attack = if reduced { None } else { island.attack_frame };
+        return notch_style::hero_clock(
+            hero,
+            frame,
+            attack,
+            &Local::now().format("%H:%M").to_string(),
+        );
+    }
     let mut line = row().gap(8.0).center();
     if prefs.idle_text {
         line = line.child(
@@ -677,12 +692,7 @@ fn pill(s: &App) -> El {
             line = lyric_line(words, s.island.lyric_cues);
         }
         Pill::Idle | Pill::Clock | Pill::Sky => {
-            let frame = if s.island.reduced_motion.get() {
-                0
-            } else {
-                s.island.frame
-            };
-            line = idle_line(&s.island.shell.prefs, &s.island.desk.sky, frame);
+            line = idle_line(&s.island.shell.prefs, &s.island.desk.sky, &s.island);
         }
     }
     row()

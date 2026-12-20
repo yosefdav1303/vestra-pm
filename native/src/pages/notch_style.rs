@@ -42,6 +42,19 @@ pub const PETS: [(&str, &str); 24] = [
     ("jellyfish", "Jellyfish"),
 ];
 
+pub const HEROES: [(&str, &str); 6] = [
+    ("kilat", "Kilat"),
+    ("bara", "Bara"),
+    ("duri", "Duri"),
+    ("salju", "Salju"),
+    ("lontar", "Lontar"),
+    ("ombak", "Ombak"),
+];
+
+const PET_ROWS: usize = PETS.len() + HEROES.len();
+pub const ATTACK_FRAMES: usize = 60;
+pub const ATTACK_FRAME_MS: u128 = 50;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Idle {
     Animal,
@@ -73,14 +86,14 @@ pub fn tint(shape: El, theme: usize, glass: bool) -> El {
 pub const FRAMES: usize = 40;
 pub const FRAME_MS: u128 = 150;
 
-fn frames(bytes: &[u8], rows: usize) -> Vec<Pixels> {
+fn frames(bytes: &[u8], rows: usize, columns: usize) -> Vec<Pixels> {
     let sheet = Pixmap::decode_png(bytes).expect("embedded Notch artwork");
-    let width = sheet.width() / FRAMES as u32;
+    let width = sheet.width() / columns as u32;
     let height = sheet.height() / rows as u32;
-    (0..rows * FRAMES)
+    (0..rows * columns)
         .map(|i| {
-            let x = (i % FRAMES) as u32 * width;
-            let y = (i / FRAMES) as u32 * height;
+            let x = (i % columns) as u32 * width;
+            let y = (i / columns) as u32 * height;
             let rect = IntRect::from_xywh(x as i32, y as i32, width, height).unwrap();
             let image = sheet.clone_rect(rect).unwrap();
             Pixels::from_rgba(width, height, image.take_demultiplied())
@@ -90,8 +103,84 @@ fn frames(bytes: &[u8], rows: usize) -> Vec<Pixels> {
 
 pub fn pet(index: usize, frame: usize) -> El {
     static ART: OnceLock<Vec<Pixels>> = OnceLock::new();
-    let art = ART.get_or_init(|| frames(include_bytes!("../../assets/notch-pets.png"), PETS.len()));
+    let art = ART.get_or_init(|| {
+        frames(
+            include_bytes!("../../assets/notch-pets.png"),
+            PET_ROWS,
+            FRAMES,
+        )
+    });
     el().size(30.0, 22.0).pixels(&art[index * FRAMES + frame])
+}
+
+fn digit_offset(hero: &str, frame: usize, column: usize) -> (f32, f32) {
+    let seconds = (frame as f32 * ATTACK_FRAME_MS as f32 - 1500.0) / 1000.0;
+    let delay = match hero {
+        "salju" => 0.10,
+        "ombak" => 0.13,
+        "bara" => 0.07,
+        "lontar" => 0.0,
+        _ => 0.05,
+    };
+    let t = seconds - delay * column as f32;
+    if t < 0.0 {
+        return (0.0, 0.0);
+    }
+    let bounce = (-4.5 * t).exp() * (17.0 * t).sin();
+    match hero {
+        "lontar" if column <= 2 => {
+            let pull = (t / 0.3).min(1.0);
+            let release = ((t - 0.3) / 0.15).clamp(0.0, 1.0);
+            (-5.0 * (pull - release), 0.0)
+        }
+        "lontar" => (0.0, 0.0),
+        "ombak" | "bara" => (0.0, -6.5 * bounce),
+        "salju" => (0.0, 5.0 * bounce),
+        "duri" => (2.0 * bounce, -4.5 * bounce),
+        _ => {
+            let lift = if column % 2 == 0 { -6.0 } else { 4.0 };
+            (bounce, lift * bounce)
+        }
+    }
+}
+
+pub(super) fn hero_clock(hero: usize, idle: usize, attack: Option<usize>, time: &str) -> El {
+    // The sheet contains transparent artwork only. Keep the live HH:MM text
+    // underneath it, aligned to the five digit positions in the 100 x 35 frames.
+    let mut line = el().size(86.0, 30.0);
+    let centers = [39.0, 48.5, 55.5, 62.5, 72.0];
+    for (i, (digit, center)) in time.chars().zip(centers).enumerate() {
+        let (dx, dy) = attack
+            .map(|frame| digit_offset(HEROES[hero].0, frame, i))
+            .unwrap_or_default();
+        line = line.child(
+            el().size(12.0, 20.0)
+                .absolute(center - 6.0 + dx, 5.0 + dy)
+                .center()
+                .child(
+                    rune::text(digit.to_string())
+                        .font(super::notch::face(14.0, 650.0))
+                        .color(rune::Color::WHITE),
+                ),
+        );
+    }
+    if let Some(frame) = attack {
+        static ART: OnceLock<Vec<Pixels>> = OnceLock::new();
+        let art = ART.get_or_init(|| {
+            frames(
+                include_bytes!("../../assets/notch-attacks.png"),
+                HEROES.len(),
+                ATTACK_FRAMES,
+            )
+        });
+        line.child(
+            el().size(86.0, 30.0)
+                .absolute(0.0, 0.0)
+                .pixels(&art[hero * ATTACK_FRAMES + frame]),
+        )
+    } else {
+        line.child(pet(PETS.len() + hero, idle).absolute(0.0, 4.0))
+    }
 }
 
 fn weather_art(code: i64, day: bool) -> (usize, &'static rune::Icon) {
@@ -126,7 +215,8 @@ fn float_offset(frame: usize) -> f32 {
 fn weather_frame(row: usize, frame: usize, style: WeatherIcons) -> &'static Pixels {
     static ART: OnceLock<Vec<Pixels>> = OnceLock::new();
     static GRAY: [OnceLock<Pixels>; 10 * FRAMES] = [const { OnceLock::new() }; 10 * FRAMES];
-    let art = ART.get_or_init(|| frames(include_bytes!("../../assets/notch-weather.png"), 10));
+    let art =
+        ART.get_or_init(|| frames(include_bytes!("../../assets/notch-weather.png"), 10, FRAMES));
     let index = row * FRAMES + frame;
     if style == WeatherIcons::Color {
         return &art[index];
@@ -217,12 +307,39 @@ fn classic_weather_floats_and_returns_to_rest() {
 fn every_pet_has_a_complete_animated_row() {
     let sheet = Pixmap::decode_png(include_bytes!("../../assets/notch-pets.png")).unwrap();
     assert_eq!(sheet.width() as usize, 30 * FRAMES);
-    assert_eq!(sheet.height() as usize, 22 * PETS.len());
-    let art = frames(include_bytes!("../../assets/notch-pets.png"), PETS.len());
-    for ((key, _), row) in PETS.iter().zip(art.chunks_exact(FRAMES)) {
+    assert_eq!(sheet.height() as usize, 22 * PET_ROWS);
+    let art = frames(
+        include_bytes!("../../assets/notch-pets.png"),
+        PET_ROWS,
+        FRAMES,
+    );
+    for ((key, _), row) in PETS.iter().chain(&HEROES).zip(art.chunks_exact(FRAMES)) {
         assert!(
             row.iter().any(|frame| frame.rgba() != row[0].rgba()),
             "{key} has no motion"
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn each_attack_reaches_the_clock_and_moves_the_digits() {
+    let sheet = Pixmap::decode_png(include_bytes!("../../assets/notch-attacks.png")).unwrap();
+    assert_eq!(sheet.width() as usize, 100 * ATTACK_FRAMES);
+    assert_eq!(sheet.height() as usize, 35 * HEROES.len());
+    for (row, &(key, _)) in HEROES.iter().enumerate() {
+        let reaches_clock = (0..ATTACK_FRAMES).any(|frame| {
+            let rect =
+                IntRect::from_xywh((frame * 100 + 44) as i32, (row * 35) as i32, 48, 35).unwrap();
+            sheet
+                .clone_rect(rect)
+                .unwrap()
+                .pixels()
+                .iter()
+                .any(|p| p.alpha() > 128)
+        });
+        assert!(reaches_clock, "{key} never reaches the clock");
+        assert_eq!(digit_offset(key, 0, 0), (0.0, 0.0));
+        assert_ne!(digit_offset(key, 32, 0), (0.0, 0.0));
     }
 }
