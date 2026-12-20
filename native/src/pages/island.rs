@@ -86,6 +86,7 @@ pub struct Prefs {
     pub focus: bool,
     pub agenda: bool,
     pub lyrics: bool,
+    pub lyrics_only: bool,
 }
 
 impl Default for Prefs {
@@ -156,6 +157,7 @@ impl Prefs {
             focus: on("notch.pill_focus"),
             agenda: reminders && on("notch.pill_agenda"),
             lyrics: on("notch.pill_lyrics"),
+            lyrics_only: setting("notch.media_lyrics_only").as_deref() == Some("true"),
         }
     }
 
