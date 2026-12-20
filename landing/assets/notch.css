@@ -942,8 +942,9 @@ footer .brand { margin-right: auto; color: white; }
   .editor blockquote { margin-bottom: .7em; }
   .schedule { min-height: 0; padding: .55em 0; }
   .completion { margin: .25em 0; height: 4px; }
-  .board { --gap: 4px; }
+  .board { --gap: 4px; font-size: clamp(9px, 3.2vw, 10.5px); line-height: 1.2; overflow-wrap: normal; }
   .board div { padding: .35em; }
+  .completed-task svg { display: none; }
   .chat, .sprint { padding: 8px; }
   .chat { font-size: 13px; gap: .5em; }
   .chat li { padding: .45em 0; }
