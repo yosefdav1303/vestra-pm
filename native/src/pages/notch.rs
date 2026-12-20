@@ -2012,6 +2012,16 @@ fn clock_and_weather(s: &App) -> El {
             .child(icon(&ui::CLOUD, 19.0).color(ink(0.75)))
             .child(hint(t("Weather")));
     }
+    let mut clock = row()
+        .gap(10.0)
+        .center_y()
+        .child(heading(&Local::now().format("%H:%M").to_string()).font(face(30.0, 680.0)));
+    // The empty agenda shows the pet large; beside the clock it keeps the busy days company.
+    let prefs = s.island.shell.prefs;
+    let busy = due_counts(s) != (0, 0) || !reminders(s).is_empty();
+    if prefs.idle == notch_style::Idle::Animal && busy {
+        clock = clock.child(notch_style::pet(prefs.pet, s.island.frame).size(38.0, 28.0));
+    }
     row()
         .w(258.0)
         .center_y()
@@ -2020,7 +2030,7 @@ fn clock_and_weather(s: &App) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(1.0)
-                .child(heading(&Local::now().format("%H:%M").to_string()).font(face(30.0, 680.0)))
+                .child(clock)
                 .child(hint(calendar::long_label(ui::today())).truncate()),
         )
         .child(
