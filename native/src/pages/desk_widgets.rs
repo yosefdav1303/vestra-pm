@@ -37,6 +37,7 @@ const WIDTH: f32 = 328.0;
 const SMALL: f32 = 156.0;
 const TALL: f32 = 328.0;
 const GAP: f32 = 16.0;
+const RADIUS: f32 = 22.0;
 const SETTLE: Duration = Duration::from_millis(600);
 
 impl Widget {
@@ -144,7 +145,7 @@ pub fn register(window: &rune::WindowHandle) {
         map.get_or_insert_with(HashMap::new)
             .insert(window.key().to_owned(), window.clone());
     }
-    crate::corners::round_widget(window);
+    crate::corners::key_widget(window);
 }
 
 pub fn release(window: &rune::WindowHandle) {
@@ -462,6 +463,7 @@ pub(super) fn frame(widget: Widget, note: Option<String>, body: El) -> El {
         .pt(14.0)
         .pb(16.0)
         .gap(10.0)
+        .radius(RADIUS)
         .border(
             1.0,
             if warm {
@@ -473,12 +475,19 @@ pub(super) fn frame(widget: Widget, note: Option<String>, body: El) -> El {
         .window_drag()
         .child(head)
         .child(body);
-    if warm {
+    let card = if warm {
         card.linear_gradient(
             std::f32::consts::PI * 0.9,
             [(0.0, ui::rgb("#2a2110")), (0.7, ui::rgb("#0d0b07"))],
         )
     } else {
         card.fill(ui::rgb("#09090b"))
+    };
+    // Behind the rounded corners: clear where the window has alpha, the keyed colour on Windows.
+    let back = el().w_full().h_full().child(card);
+    if crate::corners::keyed_notch() {
+        back.fill(crate::corners::key_color())
+    } else {
+        back
     }
 }

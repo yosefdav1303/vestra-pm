@@ -465,8 +465,9 @@ pub fn hang_notch(_: &str, _: i32, _: i32) {}
 #[cfg(not(windows))]
 pub fn pass_clicks(_: &str) {}
 
-/// Rounds a desktop widget's corners where the system can (Windows 11).
-pub fn round_widget(window: &rune::WindowHandle) {
+/// Lets the desktop show through a widget's rounded corners: Windows keys out the colour
+/// the widget paints behind its card.
+pub fn key_widget(window: &rune::WindowHandle) {
     #[cfg(windows)]
     {
         use rune::raw_window_handle::RawWindowHandle;
@@ -477,8 +478,8 @@ pub fn round_widget(window: &rune::WindowHandle) {
                 _ => 0,
             })
             .unwrap_or(0);
-        if hwnd != 0 {
-            round_main(hwnd as Hwnd);
+        if hwnd != 0 && keyed_notch() {
+            layered(hwnd as Hwnd, false);
         }
     }
     #[cfg(not(windows))]

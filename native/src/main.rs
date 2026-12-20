@@ -1214,7 +1214,10 @@ pub fn widget_window(
     let saved = pages::desk_widgets::saved_place(store, widget);
     let mut state = workspace(true);
     state.widget = Some(widget);
+    // As the Notch: native alpha where there is a GPU window, a keyed CPU window on Windows.
+    let transparent = !corners::keyed_notch() && std::env::var_os("VESTRA_NOTCH_OPAQUE").is_none();
     let options = rune::WindowOptions {
+        transparent,
         borderless: true,
         always_on_top: store.setting("widgets.on_top").as_deref() == Some("true"),
         resizable: false,
@@ -1223,7 +1226,13 @@ pub fn widget_window(
         ..rune::WindowOptions::default()
     }
     .windows(rune::WindowsWindowOptions::default().skip_taskbar(true));
-    WindowSpec::new(widget.key(), spec("Vestra widget", widget.size()))
+    let window = WindowSpec::new(widget.key(), spec("Vestra widget", widget.size()));
+    let window = if transparent {
+        window
+    } else {
+        window.cpu_first(rune::CpuFirst::Only)
+    };
+    window
         .state(state)
         .configured_options(options)
         .on_window(pages::desk_widgets::register)
