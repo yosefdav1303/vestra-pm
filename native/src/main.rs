@@ -1091,6 +1091,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         if moved {
             s.refreshed = Instant::now();
             s.timer.task = None;
+            if s.island.key == "notch" {
+                pages::desk_widgets::apply(s);
+            }
             s.query = TextEdit::new("");
             s.island.city = rune::TextEdit::new("");
             s.island.city_edit = false;
