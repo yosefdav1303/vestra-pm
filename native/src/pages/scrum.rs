@@ -15,6 +15,8 @@ const AMBER: &str = "#edbe5a";
 const RED: &str = "#f2716b";
 const REVIEW: &str = "#a78bfa";
 pub(crate) const OK: &str = "#4fcf8c";
+/// Every board column keeps this width; the board scrolls sideways past the window.
+const COLUMN: f32 = 300.0;
 
 #[derive(Default)]
 pub struct ScrumView {
@@ -28,7 +30,7 @@ pub struct ScrumView {
     pub form: bool,
     pub name: rune::TextEdit,
     pub goal: rune::TextEdit,
-    /// One "Add a task" line per column.
+    /// One "Add task" line per column.
     pub adds: [rune::TextEdit; 5],
     pub carry: super::scrum_drag::Carry,
     pub lanes: super::scrum_drag::Lanes,
@@ -48,6 +50,16 @@ fn ink_of(status: &str) -> Color {
         "review" => REVIEW,
         _ => OK,
     })
+}
+
+fn glyph_of(status: &str) -> &'static Icon {
+    match status {
+        "backlog" => &ui::STATUS_BACKLOG,
+        "todo" => &ui::STATUS_TODO,
+        "in_progress" => &ui::STATUS_PROGRESS,
+        "review" => &ui::STATUS_REVIEW,
+        _ => &ui::STATUS_DONE,
+    }
 }
 
 fn name_of(status: &str) -> &'static str {
@@ -123,34 +135,26 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
         "medium" => ui::rgb(BLUE),
         _ => c.text_muted,
     };
-    let next = next_status(&task.status);
-    let top = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(text(code).font(face(10.5, 600.0)).color(c.text_faint))
-        .child(el().grow(1.0))
-        .child(chip(task.priority.clone(), tone))
-        .child(
-            el().size(20.0, 20.0)
-                .center()
-                .radius(5.0)
-                .hover_fill(c.hover)
-                .role("button")
-                .label(format!("{} {}", t("Move to"), name_of(next)))
-                .focusable(true)
-                .press_on_return()
-                .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
-                .on_press(move |s: &mut App| {
-                    if done {
-                        s.scrum.reopen = Some((id, next));
-                        return;
-                    }
-                    s.store.write(|connection| {
-                        vestra_core::set_task_status(connection, id, next.into())
-                    });
-                }),
-        );
+    let level = match task.priority.as_str() {
+        "urgent" | "high" => 3,
+        "medium" => 2,
+        _ => 1,
+    };
+    let mut bars = row()
+        .h(11.0)
+        .gap(1.5)
+        .items_end()
+        .role("img")
+        .label(format!("{} {}", t("Priority"), task.priority));
+    for step in 1..=3 {
+        bars = bars.child(el().size(2.5, 3.0 + 2.5 * step as f32).radius(1.0).fill(
+            if step <= level {
+                tone
+            } else {
+                c.text_faint.alpha(0.35)
+            },
+        ));
+    }
     let today = ui::today();
     let due = task.due_date.and_then(day_of);
     let (when, ink) = match (done, task.completed_at.and_then(day_of), due) {
@@ -168,9 +172,11 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
     };
     let mut foot = row()
         .w_full()
-        .min_h(18.0)
+        .min_h(20.0)
         .gap(8.0)
         .center_y()
+        .child(text(code).font(face(10.5, 600.0)).color(c.text_faint))
+        .child(bars)
         .child(text(when).font(face(11.5, 400.0)).color(ink))
         .child(el().grow(1.0));
     if !super::estimate::summary(task).is_empty() {
@@ -178,6 +184,21 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
             text(super::estimate::summary(task))
                 .font(face(11.5, 400.0))
                 .color(c.text_muted),
+        );
+    }
+    if let Some(initial) = task.owner.trim().chars().next() {
+        foot = foot.child(
+            el().size(20.0, 20.0)
+                .center()
+                .radius(10.0)
+                .fill(c.text_base.alpha(0.1))
+                .role("img")
+                .label(task.owner.clone())
+                .child(
+                    text(initial.to_uppercase().to_string())
+                        .font(face(9.5, 700.0))
+                        .color(c.text_base),
+                ),
         );
     }
     let mut body = col()
@@ -198,8 +219,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
         .on_press(move |s: &mut App| s.edit_task(id))
         .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
             super::scrum_drag::drag_card(s, id, drag, tx)
-        })
-        .child(top);
+        });
     if mixed
         && let Some(project) = s
             .store
@@ -208,26 +228,60 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
             .find(|project| Some(project.id) == task.project_id)
     {
         body = body.child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(
-                    el().size(9.0, 9.0)
-                        .radius(3.0)
-                        .fill(ui::rgb(&project.color)),
-                )
-                .child(
-                    text(project.name.clone())
-                        .font(face(11.5, 400.0))
-                        .color(c.text_muted),
-                ),
+            row().child(
+                row()
+                    .h(20.0)
+                    .px(7.0)
+                    .gap(6.0)
+                    .center_y()
+                    .radius(6.0)
+                    .border(1.0, c.border_muted)
+                    .child(
+                        el().size(6.0, 6.0)
+                            .radius(2.0)
+                            .fill(ui::rgb(&project.color)),
+                    )
+                    .child(
+                        text(project.name.clone())
+                            .font(face(11.0, 500.0))
+                            .color(c.text_muted),
+                    ),
+            ),
         );
     }
+    let next = next_status(&task.status);
     body = body.child(
-        text(task.title.clone())
-            .font(face(12.5, 600.0).lh(17.5))
-            .color(c.text_base)
-            .wrap(),
+        row()
+            .w_full()
+            .gap(6.0)
+            .child(
+                text(task.title.clone())
+                    .font(face(13.0, 600.0).lh(18.0))
+                    .color(c.text_base)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(
+                el().size(20.0, 20.0)
+                    .center()
+                    .radius(5.0)
+                    .hover_fill(c.hover)
+                    .role("button")
+                    .label(format!("{} {}", t("Move to"), name_of(next)))
+                    .focusable(true)
+                    .press_on_return()
+                    .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
+                    .on_press(move |s: &mut App| {
+                        if done {
+                            s.scrum.reopen = Some((id, next));
+                            return;
+                        }
+                        s.store.write(|connection| {
+                            vestra_core::set_task_status(connection, id, next.into())
+                        });
+                    }),
+            ),
     );
     body.child(foot)
 }
@@ -282,7 +336,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         .pb(4.0)
         .gap(8.0)
         .center_y()
-        .child(el().size(7.0, 7.0).radius(3.5).fill(ink_of(status)))
+        .child(icon(glyph_of(status), 15.0).color(ink_of(status)))
         .child(
             text(name_of(status))
                 .font(face(13.0, 700.0))
@@ -293,26 +347,44 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
                 .font(face(13.0, 400.0))
                 .color(c.text_faint),
         );
+    head = head.child(el().grow(1.0));
     if status == "in_progress" {
         let ink = if list.len() > 3 {
             ui::rgb(RED)
         } else {
             c.text_muted
         };
-        head = head
-            .child(el().grow(1.0))
-            .child(chip(format!("{} {} / 3", t("Limit"), list.len()), ink));
+        head = head.child(chip(format!("{} {} / 3", t("Limit"), list.len()), ink));
     }
+    head = head.child(
+        el().size(22.0, 22.0)
+            .center()
+            .radius(6.0)
+            .hover_fill(c.hover)
+            .role("button")
+            .label(format!("{} {}", t("Add a task to"), name_of(status)))
+            .focusable(true)
+            .press_on_return()
+            .child(icon(&ui::PLUS, 14.0).color(c.text_muted))
+            .on_press_tx(move |_: &mut App, tx: &mut Tx| {
+                tx.scroll_into_view(format!("add-{status}"));
+                tx.focus(format!("add-{status}"), false)
+            }),
+    );
     let (lane_fill, lane_edge) = match super::scrum_drag::verdict(s, index) {
         super::scrum_drag::Verdict::Elsewhere => (c.layer_01, c.border_muted),
         super::scrum_drag::Verdict::Accepts => (c.hover, c.border_strong),
         super::scrum_drag::Verdict::Denies => (c.layer_01, ui::rgb(RED)),
     };
-    let mut body = col()
+    // Columns hug their cards and stop at the board's height, where the cards scroll.
+    let height = s.scrum.lanes.board[3];
+    let room = if height > 0.0 { height } else { f32::MAX };
+    let body = col()
         .key(format!("column-{status}"))
-        .grow(1.0)
-        .min_w(160.0)
-        .h_full()
+        .w(COLUMN)
+        .shrink_by(0.0)
+        .max_h(room)
+        .self_start()
         .px(10.0)
         .py(10.0)
         .gap(8.0)
@@ -351,19 +423,29 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         );
     }
     cards = cards.child(
-        el().key(format!("add-{status}")).w_full().h(32.0).child(
-            TextInput::new(&s.scrum.adds[index])
-                .placeholder(t("Add a task"))
-                .plain()
-                .width(None)
-                .on_edit(move |s: &mut App| &mut s.scrum.adds[index])
-                .on_submit(move |s: &mut App, _: &mut Tx| add_to(s, index))
-                .build(k),
-        ),
+        row()
+            .w_full()
+            .h(32.0)
+            .px(4.0)
+            .gap(6.0)
+            .center_y()
+            .child(icon(&ui::PLUS, 13.0).color(c.text_faint))
+            .child(
+                el().grow(1.0).min_w(0.0).child(
+                    TextInput::new(&s.scrum.adds[index])
+                        .placeholder(t("Add task"))
+                        .plain()
+                        .width(None)
+                        .on_edit(move |s: &mut App| &mut s.scrum.adds[index])
+                        .on_submit(move |s: &mut App, _: &mut Tx| add_to(s, index))
+                        .build(k)
+                        .key(format!("add-{status}")),
+                ),
+            ),
     );
     body.child(
         cards
-            .grow(1.0)
+            .shrink_by(1.0)
             .min_h(0.0)
             .scroll(rune::ScrollSpec::default()),
     )

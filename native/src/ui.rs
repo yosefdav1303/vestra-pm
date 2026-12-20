@@ -60,13 +60,21 @@ pub fn light_of(value: &str) -> &str {
 
 pub fn rgb(value: &str) -> Color {
     let Theme { light, pink } = theme();
-    let value = if pink { pink_color(value, light) } else { value };
+    let value = if pink {
+        pink_color(value, light)
+    } else {
+        value
+    };
     let value = if light { light_of(value) } else { value };
     rune::color::hex(value).unwrap_or(Color::WHITE)
 }
 
 pub fn active_ink(k: &Kit) -> Color {
-    if theme().pink { k.c.bg_contrast } else { k.c.text_base }
+    if theme().pink {
+        k.c.bg_contrast
+    } else {
+        k.c.text_base
+    }
 }
 
 pub const STATUSES: [&str; 5] = ["backlog", "todo", "in_progress", "review", "done"];
@@ -509,6 +517,31 @@ icon!(
     CIRCLE_DOT,
     "vestra-circle-dot",
     r#"<circle cx="12" cy="12" r="1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    STATUS_BACKLOG,
+    "vestra-status-backlog",
+    r#"<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="3.2 3.87"/>"#
+);
+icon!(
+    STATUS_TODO,
+    "vestra-status-todo",
+    r#"<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>"#
+);
+icon!(
+    STATUS_PROGRESS,
+    "vestra-status-progress",
+    r#"<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 6a6 6 0 0 1 0 12Z" fill="currentColor"/>"#
+);
+icon!(
+    STATUS_REVIEW,
+    "vestra-status-review",
+    r#"<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 6a6 6 0 1 1-6 6h6Z" fill="currentColor"/>"#
+);
+icon!(
+    STATUS_DONE,
+    "vestra-status-done",
+    r#"<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.5 12.2 3 3 6-6.2" fill="none" stroke="rgb(12,12,12)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
 icon!(
     FLAG,

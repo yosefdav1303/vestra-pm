@@ -326,7 +326,6 @@ export const ID: Record<string, string> = {
   "Save note": "Simpan note",
   "What needs to move forward?": "Apa yang perlu maju?",
   Priority: "Prioritas",
-  "Add a task": "Tambah task",
   "Move to": "Pindah ke",
   "Move out of Done?": "Pindahkan dari Selesai?",
   "Warning: this task is already marked done. Moving it will reopen the task and clear its completion date.":
@@ -872,6 +871,7 @@ export const ID: Record<string, string> = {
   Compact: "Ringkas",
   "+ {0} more done tasks": "+ {0} task selesai lainnya",
   "Add task": "Tambah task",
+  "Priority {0}": "Prioritas {0}",
   "All tasks": "Semua task",
   "Choose sprint": "Pilih sprint",
   "No sprint yet": "Belum ada sprint",
