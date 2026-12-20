@@ -73,7 +73,7 @@ pub fn tick_usage(s: &mut App) -> bool {
     for (index, usage) in read_now {
         s.set.ai.meters[index] = Meter::Read(usage);
     }
-    if s.page == crate::Page::Settings && s.set.section == 5 {
+    if s.page == crate::Page::Settings && s.set.section == 6 {
         for index in 0..MAKERS.len() {
             if matches!(s.set.ai.meters[index], Meter::Unread)
                 && super::settings_sub::signed(s, index)

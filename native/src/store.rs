@@ -24,7 +24,7 @@ pub struct WorkBlock {
 // The Notch opens details in the main window. Keep large task fields there.
 fn notch_tasks(db: &Connection) -> rusqlite::Result<Vec<Task>> {
     db.prepare(
-        "SELECT id, title, status, project_id, due_date, completed_at
+        "SELECT id, title, status, project_id, due_date, completed_at, sprint_id
          FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC",
     )?
     .query_map([], |row| {
@@ -35,6 +35,7 @@ fn notch_tasks(db: &Connection) -> rusqlite::Result<Vec<Task>> {
             project_id: row.get(3)?,
             due_date: row.get(4)?,
             completed_at: row.get(5)?,
+            sprint_id: row.get(6)?,
             ..Task::default()
         })
     })?
@@ -309,6 +310,7 @@ impl Store {
                 let tasks = notch_tasks(connection).map_err(|e| e.to_string())?;
                 self.hits =
                     matching_items(connection, &self.notch_query).map_err(|e| e.to_string())?;
+                self.sprints = vestra_core::list_sprints(connection)?;
                 (self.tasks, self.focus) = (tasks, focus);
                 return Ok(());
             }
