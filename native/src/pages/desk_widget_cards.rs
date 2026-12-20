@@ -596,7 +596,7 @@ fn sprint(s: &App) -> (Option<String>, El) {
         .store
         .tasks
         .iter()
-        .filter(|task| task.sprint_id == Some(sprint.id))
+        .filter(|task| task.sprint_id == Some(sprint.id) && task.status != "cancelled")
         .collect();
     let count = |statuses: &[&str]| {
         inside
