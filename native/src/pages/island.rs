@@ -87,6 +87,7 @@ pub struct Prefs {
     pub agenda: bool,
     pub lyrics: bool,
     pub lyrics_only: bool,
+    pub lyrics_lock: bool,
 }
 
 impl Default for Prefs {
@@ -158,6 +159,7 @@ impl Prefs {
             agenda: reminders && on("notch.pill_agenda"),
             lyrics: on("notch.pill_lyrics"),
             lyrics_only: setting("notch.media_lyrics_only").as_deref() == Some("true"),
+            lyrics_lock: setting("notch.media_lyrics_lock").as_deref() == Some("true"),
         }
     }
 
@@ -784,11 +786,22 @@ fn ask_chat_open(s: &App) -> bool {
         && !s.island.ask_translate
 }
 
+/// Lyrics-only view with its lock on: the panel stays open until the handle closes it.
+fn lyrics_locked(s: &App) -> bool {
+    let prefs = &s.island.shell.prefs;
+    s.island.shell.open()
+        && s.island.detail.is_none()
+        && s.island.tab == super::notch::MEDIA_TAB
+        && s.island.desk.media.is_some()
+        && prefs.lyrics_only
+        && prefs.lyrics_lock
+}
+
 fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     let pill = pill_of(s);
     let before = s.island.shell.mode;
     let from = s.island.shell.expansion();
-    s.island.shell.pinned = ask_chat_open(s);
+    s.island.shell.pinned = ask_chat_open(s) || lyrics_locked(s);
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         let shell = &mut s.island.shell;
@@ -893,7 +906,7 @@ fn next_panel_height(open: bool, ask: bool) -> f32 {
 /// Follows the active tab's height. A shrink remembers the taller height as a hover boundary,
 /// because the pointer that clicked the bottom rail is suddenly below the smaller panel.
 pub fn sync_panel_height(s: &mut App) -> bool {
-    s.island.shell.pinned = ask_chat_open(s);
+    s.island.shell.pinned = ask_chat_open(s) || lyrics_locked(s);
     let shell = &mut s.island.shell;
     let ask = shell.open() && s.island.detail.is_none() && s.island.tab == super::notch::TABS.len() - 1;
     let next = next_panel_height(shell.open(), ask);

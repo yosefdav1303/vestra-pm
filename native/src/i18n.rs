@@ -273,6 +273,8 @@ pub fn t(source: &str) -> &str {
         "Seal" => "Anjing laut",
         "Hedgehog" => "Landak",
         "Jellyfish" => "Ubur-ubur",
+        "Keep the Notch open on lyrics" => "Biarkan Notch tetap terbuka di lirik",
+        "Let the Notch close" => "Biarkan Notch menutup",
         "Heroes attack the clock every 30 seconds" => "Karakter menyerang jam tiap 30 detik",
         "Animals" => "Hewan",
         "Bolt" => "Bolt",
