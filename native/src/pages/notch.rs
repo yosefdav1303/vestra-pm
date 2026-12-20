@@ -19,6 +19,7 @@ pub use island::{PANEL as PANEL_SIZE, PILL as NOTCH_SIZE};
 /// How often the Notch rereads what the main window may have changed.
 pub const NOTCH_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 
+pub(super) const MEDIA_TAB: usize = 3;
 pub(super) const TABS: [(&str, &Icon); 6] = [
     ("Today", &ui::SUN),
     ("Capture", &ui::PLUS),
@@ -2093,7 +2094,7 @@ fn panel(s: &App, k: &Kit) -> El {
             0 => today_tab(s),
             1 => capture_tab(s, k),
             2 => focus_tab(s),
-            3 => notch_desk::media_tab(s),
+            MEDIA_TAB => notch_desk::media_tab(s),
             4 => calendar_tab(s),
             _ => notch_ask::ask_home(s, k, ui::rgb(AMBER)),
         },

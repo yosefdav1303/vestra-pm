@@ -234,6 +234,16 @@ icon!(
     r#"<path d="M3 3L21 21M9 4.8Q16 2.8 22 12L19 16M15 19Q8 21 2 12L5 8M10 10a3 3 0 0 0 4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
 icon!(
+    LOCK,
+    "vestra-lock",
+    r#"<rect width="16" height="10" x="4" y="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11V7a4 4 0 0 1 8 0v4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    LOCK_OPEN,
+    "vestra-lock-open",
+    r#"<rect width="16" height="10" x="4" y="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11V7a4 4 0 0 1 7.5-2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
     CLOCK,
     "vestra-clock",
     r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6V12L16 14"/></g>"#

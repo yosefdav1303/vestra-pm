@@ -273,6 +273,8 @@ pub fn t(source: &str) -> &str {
         "Seal" => "Anjing laut",
         "Hedgehog" => "Landak",
         "Jellyfish" => "Ubur-ubur",
+        "Keep the Notch open on lyrics" => "Biarkan Notch tetap terbuka di lirik",
+        "Let the Notch close" => "Biarkan Notch menutup",
         "Race car" => "Mobil balap",
         "Motorbike" => "Motor",
         "Dragon" => "Naga",

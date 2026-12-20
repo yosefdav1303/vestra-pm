@@ -403,6 +403,24 @@ pub(super) fn media_tab(s: &App) -> El {
         );
     }
     let mut body = row().w_full().center_y().gap(14.0);
+    let locked = s.island.shell.prefs.lyrics_lock;
+    let lock = tool(
+        if locked { &ui::LOCK } else { &ui::LOCK_OPEN },
+        t(if locked {
+            "Let the Notch close"
+        } else {
+            "Keep the Notch open on lyrics"
+        })
+        .to_owned(),
+    )
+    .on_press(move |s: &mut App| {
+        super::settings::save(
+            s,
+            "notch.media_lyrics_lock",
+            if locked { "false" } else { "true" },
+        );
+    })
+    .key("media-lyrics-lock");
     body = if s.island.shell.prefs.lyrics_only {
         body.child(
             tool(&ui::PANEL, t("Show player").to_owned())
@@ -411,6 +429,7 @@ pub(super) fn media_tab(s: &App) -> El {
                 })
                 .key("media-lyrics-only"),
         )
+        .child(lock)
         .child(lyrics)
     } else {
         body.child(playback)
