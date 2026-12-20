@@ -15,7 +15,7 @@ pub const THEMES: [(&str, &str, &str); 6] = [
     ("black", "Plain black", "#0a0a0c"),
 ];
 
-pub const PETS: [(&str, &str); 24] = [
+pub const PETS: [(&str, &str); 30] = [
     ("cat", "Orange cat"),
     ("corgi", "Corgi"),
     ("rabbit", "Rabbit"),
@@ -40,6 +40,12 @@ pub const PETS: [(&str, &str); 24] = [
     ("seal", "Seal"),
     ("hedgehog", "Hedgehog"),
     ("jellyfish", "Jellyfish"),
+    ("racecar", "Race car"),
+    ("motorbike", "Motorbike"),
+    ("robot", "Robot"),
+    ("dragon", "Dragon"),
+    ("rocket", "Rocket"),
+    ("football", "Football"),
 ];
 
 pub const HEROES: [(&str, &str); 6] = [
