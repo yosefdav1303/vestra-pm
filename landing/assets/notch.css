@@ -92,8 +92,6 @@ nav {
 .links a { min-width: 44px; }
 .links a:hover { color: var(--accent); }
 .actions { gap: 18px; }
-.github { width: 44px; }
-.github svg { width: 23px; height: 23px; }
 .download {
   background: #fafafa;
   color: #121214;
@@ -584,6 +582,7 @@ footer {
   border-top: 1px solid var(--line);
 }
 footer .brand { margin-right: auto; color: white; }
+footer .credit { color: #d8d5d2; }
 
 @media (max-width: 869px) {
   .notch-rail { padding: 6px; }
