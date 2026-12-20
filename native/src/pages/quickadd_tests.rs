@@ -3,6 +3,37 @@ use chrono::{Local, TimeZone};
 use super::quickadd::parse;
 
 #[test]
+fn picked_clock_controls_rollover_unless_a_day_was_named() {
+    let now = Local.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).unwrap();
+    for (words, hour, day) in [
+        ("Call 09:00", 14, 7),
+        ("Call 14:00", 9, 8),
+        ("Call tomorrow 09:00", 14, 8),
+        ("Call hari ini 14:00", 9, 7),
+    ] {
+        let expected = Local.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap();
+        let quick = super::quickadd::parse_with_clock(words, now, Some(expected.time()), false);
+        assert_eq!(quick.title, "Call");
+        assert_eq!(quick.due, Some(expected.timestamp()));
+    }
+}
+
+#[test]
+fn reminder_accepts_a_single_minute_digit_without_changing_task_titles() {
+    let now = Local.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).unwrap();
+    let expected = Local.with_ymd_and_hms(2026, 12, 8, 9, 5, 0).unwrap();
+    for words in ["Call Sam at 9:5", "Telepon besok 9:5"] {
+        let quick = super::quickadd::parse_with_clock(words, now, None, true);
+        assert_eq!(quick.due, Some(expected.timestamp()));
+    }
+    assert_eq!(parse("Score 2:1", now).title, "Score 2:1");
+    let words = "Review the 2:1 ratio tomorrow at 16:00";
+    let quick = super::quickadd::parse_with_clock(words, now, None, true);
+    let afternoon = Local.with_ymd_and_hms(2026, 12, 8, 16, 0, 0).unwrap();
+    assert_eq!(quick.due, Some(afternoon.timestamp()));
+}
+
+#[test]
 fn a_sentence_becomes_title_date_priority_and_repeat() {
     // A Monday morning.
     let now = Local.with_ymd_and_hms(2026, 12, 7, 9, 0, 0).unwrap();
