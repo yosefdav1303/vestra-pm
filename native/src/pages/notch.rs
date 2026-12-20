@@ -1195,7 +1195,7 @@ fn invalid_time(value: &str) -> bool {
 
 fn capture_input(s: &App) -> super::quickadd::Quick {
     let time = chrono::NaiveTime::parse_from_str(s.remind_time.text.trim(), "%H:%M").ok();
-    super::quickadd::parse_with_clock(&s.new_task.text, Local::now(), time)
+    super::quickadd::parse_with_clock(&s.new_task.text, Local::now(), time, s.island.kind == 2)
 }
 
 // Without a date or time, reminders stay unscheduled and tasks default to noon today.

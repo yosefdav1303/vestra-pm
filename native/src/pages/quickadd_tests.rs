@@ -12,10 +12,21 @@ fn picked_clock_controls_rollover_unless_a_day_was_named() {
         ("Call hari ini 14:00", 9, 7),
     ] {
         let expected = Local.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap();
-        let quick = super::quickadd::parse_with_clock(words, now, Some(expected.time()));
+        let quick = super::quickadd::parse_with_clock(words, now, Some(expected.time()), false);
         assert_eq!(quick.title, "Call");
         assert_eq!(quick.due, Some(expected.timestamp()));
     }
+}
+
+#[test]
+fn reminder_accepts_a_single_minute_digit_without_changing_task_titles() {
+    let now = Local.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).unwrap();
+    let expected = Local.with_ymd_and_hms(2026, 12, 8, 9, 5, 0).unwrap();
+    for words in ["Call Sam at 9:5", "Telepon besok 9:5"] {
+        let quick = super::quickadd::parse_with_clock(words, now, None, true);
+        assert_eq!(quick.due, Some(expected.timestamp()));
+    }
+    assert_eq!(parse("Score 2:1", now).title, "Score 2:1");
 }
 
 #[test]

@@ -129,7 +129,7 @@ fn take(title: &mut String, phrases: &[&str]) -> bool {
 }
 
 /// A clock time in the words (`14:30`, `3pm`, `at 9`, `jam 7 malam`), cut out of the title.
-fn clock(title: &mut String) -> Option<NaiveTime> {
+fn clock(title: &mut String, reminder: bool) -> Option<NaiveTime> {
     let words: Vec<String> = title.split_whitespace().map(str::to_lowercase).collect();
     for (index, word) in words.iter().enumerate() {
         let led = index > 0 && matches!(words[index - 1].as_str(), "at" | "jam");
@@ -139,7 +139,9 @@ fn clock(title: &mut String) -> Option<NaiveTime> {
         };
         let (hour, minute) = digits
             .split_once([':', '.'])
-            .filter(|(_, minute)| minute.len() == 2)
+            .filter(|(_, minute)| {
+                minute.len() == 2 || (reminder && digits.contains(':') && minute.len() == 1)
+            })
             .unwrap_or((digits, ""));
         let (Ok(mut hour), Ok(minute)) = (
             hour.parse::<u32>(),
@@ -186,18 +188,19 @@ fn clock(title: &mut String) -> Option<NaiveTime> {
 }
 
 pub fn parse(input: &str, now: DateTime<Local>) -> Quick {
-    parse_with_clock(input, now, None)
+    parse_with_clock(input, now, None, false)
 }
 
 pub(super) fn parse_with_clock(
     input: &str,
     now: DateTime<Local>,
     picked: Option<NaiveTime>,
+    reminder: bool,
 ) -> Quick {
     let mut title = input.trim().to_owned();
     // Strip the typed clock even when the picker overrides it. Infer the day
     // from the time that will actually be saved.
-    let time = picked.or(clock(&mut title));
+    let time = picked.or(clock(&mut title, reminder));
     let pick = |title: &mut String, table: &[(&[&str], &'static str)]| {
         table
             .iter()
