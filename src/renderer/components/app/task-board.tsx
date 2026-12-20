@@ -1,6 +1,6 @@
-import { GripVertical, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
-import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
+import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { type FormEvent, useId, useState } from "react";
+import { PRIORITY_CHIP } from "@/renderer/components/app/v2";
 import { Button } from "@/renderer/components/ui/button";
 import {
   Dialog,
@@ -88,6 +88,12 @@ function Card({
     task.dueDate !== null &&
     task.dueDate >= start &&
     task.dueDate < start + DAY_SECS;
+  const level =
+    task.priority === "urgent" || task.priority === "high"
+      ? 3
+      : task.priority === "medium"
+        ? 2
+        : 1;
   return (
     // biome-ignore lint/a11y/useSemanticElements: kartu draggable berisi teks multi-baris
     <div
@@ -124,10 +130,13 @@ function Card({
       }}
     >
       <div className="row">
-        <span className="id">{code(task)}</span>
-        <span className={cn("sp chip", PRIORITY_CHIP[task.priority])}>
-          {task.priority}
-        </span>
+        {project ? (
+          <span className="row kcard-proj">
+            <span className="pdot" style={{ background: project.color }} />
+            {project.name}
+          </span>
+        ) : null}
+        <span className="sp" />
         <button
           type="button"
           className="ib kcard-del"
@@ -144,14 +153,19 @@ function Card({
         </button>
         <GripVertical className="kcard-grip" aria-hidden />
       </div>
-      {project ? (
-        <div className="row mut kcard-proj">
-          <span className="pdot" style={{ background: project.color }} />
-          {project.name}
-        </div>
-      ) : null}
       <p>{task.title}</p>
       <div className="row" style={{ fontSize: 11.5 }}>
+        <span className="id">{code(task)}</span>
+        <span
+          className={cn("kbars", PRIORITY_CHIP[task.priority])}
+          role="img"
+          aria-label={t("Priority {0}", task.priority)}
+          title={task.priority}
+        >
+          {[1, 2, 3].map((step) => (
+            <i key={step} className={step <= level ? "on" : undefined} />
+          ))}
+        </span>
         <span
           className={cn("row", late ? "red" : today ? "amber" : "mut")}
           style={{ gap: 5 }}
@@ -181,10 +195,12 @@ function Card({
 }
 
 function ColumnInput({
+  id,
   status,
   onAdd,
   disabled,
 }: {
+  id: string;
   status: TaskStatus;
   onAdd: (status: TaskStatus, title: string) => void;
   disabled?: boolean;
@@ -199,12 +215,14 @@ function ColumnInput({
   };
   return (
     <form className="kadd" onSubmit={submit}>
+      <Plus aria-hidden />
       <input
+        id={id}
         className="inp"
         value={title}
         disabled={disabled}
         aria-label={t("Add task {0}", STATUS_LABEL[status])}
-        placeholder={t("Add a task")}
+        placeholder={t("Add task")}
         onChange={(event) => setTitle(event.target.value)}
       />
     </form>
@@ -220,6 +238,7 @@ export function TaskBoard({
   adding,
 }: BoardProps) {
   const setStatus = useSetTaskStatus();
+  const boardId = useId();
   const [over, setOver] = useState<TaskStatus | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
   const [reopen, setReopen] = useState<{
@@ -278,13 +297,28 @@ export function TaskBoard({
               }}
             >
               <div className="row" style={{ padding: "2px 2px 4px" }}>
-                <i className={cn("dot", STATUS_TONE[status])} />
+                <i className={cn("kstat", status)} />
                 <b>{STATUS_LABEL[status]}</b>
                 <span className="dim">{list.length}</span>
                 {status === "in_progress" ? (
                   <span className={cn("chip sp", list.length > 3 && "r")}>
                     {t("Limit {0} / 3", list.length)}
                   </span>
+                ) : null}
+                {onAdd ? (
+                  <button
+                    type="button"
+                    className={cn(
+                      "ib khead-add",
+                      status !== "in_progress" && "sp",
+                    )}
+                    aria-label={t("Add task {0}", STATUS_LABEL[status])}
+                    onClick={() =>
+                      document.getElementById(`${boardId}-${status}`)?.focus()
+                    }
+                  >
+                    <Plus />
+                  </button>
                 ) : null}
               </div>
               {(status === "done" && !showAllDone
@@ -313,7 +347,12 @@ export function TaskBoard({
                 </button>
               ) : null}
               {onAdd ? (
-                <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
+                <ColumnInput
+                  id={`${boardId}-${status}`}
+                  status={status}
+                  onAdd={onAdd}
+                  disabled={adding}
+                />
               ) : null}
             </div>
           );

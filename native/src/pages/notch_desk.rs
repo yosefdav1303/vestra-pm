@@ -324,7 +324,14 @@ pub(super) fn media_tab(s: &App) -> El {
                             .on_press(|_: &mut App| crate::desk::control("next"))
                             .key("media-next"),
                     )
-                    .child(visibility),
+                    .child(visibility)
+                    .child(
+                        tool(&ui::PANEL, t("Show lyrics only").to_owned())
+                            .on_press(|s: &mut App| {
+                                super::settings::save(s, "notch.media_lyrics_only", "true");
+                            })
+                            .key("media-lyrics-only"),
+                    ),
             ),
     );
     let now = desk.position();
@@ -395,13 +402,21 @@ pub(super) fn media_tab(s: &App) -> El {
                 .child(small(or(output, "Active device")).max_w(252.0).truncate()),
         );
     }
-    let mut body = row()
-        .w_full()
-        .center_y()
-        .gap(14.0)
-        .child(playback)
-        .child(super::notch::divider())
-        .child(lyrics);
+    let mut body = row().w_full().center_y().gap(14.0);
+    body = if s.island.shell.prefs.lyrics_only {
+        body.child(
+            tool(&ui::PANEL, t("Show player").to_owned())
+                .on_press(|s: &mut App| {
+                    super::settings::save(s, "notch.media_lyrics_only", "false");
+                })
+                .key("media-lyrics-only"),
+        )
+        .child(lyrics)
+    } else {
+        body.child(playback)
+            .child(super::notch::divider())
+            .child(lyrics)
+    };
     if media.playing && !s.island.reduced_motion.get() {
         body = body.child(bars());
     }

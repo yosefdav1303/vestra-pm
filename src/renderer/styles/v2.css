@@ -1622,13 +1622,20 @@ html .stage {
     flex-direction: column;
     gap: 14px;
   }
+  /* Fixed-width columns; .board-scroll scrolls sideways to reach the later ones. */
   .board {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 12px;
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
     flex: 1;
-    min-width: 848px;
+    width: max-content;
     min-height: 0;
+  }
+  .board > .kcol {
+    flex: none;
+    width: 300px;
+    max-height: 100%;
+    overflow-y: auto;
   }
   .kcol.over {
     border-color: var(--bd2);
@@ -4867,14 +4874,114 @@ html.win-frameless.win-max #root {
 }
 .kcard-proj {
   gap: 6px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--bd);
+  border-radius: 6px;
   font-size: 11px;
-  margin-top: -4px;
+  color: var(--mut);
+}
+.kcard-proj .pdot {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+/* Priority as three rising bars; the tone classes (.r, .a, .b) colour the lit ones. */
+.kbars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 11px;
+  color: var(--mut);
+}
+.kbars.r {
+  color: var(--red);
+}
+.kbars.a {
+  color: var(--amber);
+}
+.kbars.b {
+  color: var(--blue);
+}
+.kbars i {
+  width: 2.5px;
+  border-radius: 1px;
+  background: var(--dim);
+  opacity: 0.35;
+}
+.kbars i:nth-child(1) {
+  height: 5.5px;
+}
+.kbars i:nth-child(2) {
+  height: 8px;
+}
+.kbars i:nth-child(3) {
+  height: 10.5px;
+}
+.kbars i.on {
+  background: currentColor;
+  opacity: 1;
+}
+/* Column status mark: a ring that fills up as the status advances. */
+.kstat {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  color: var(--mut);
+}
+.kstat.backlog {
+  border-style: dashed;
+}
+.kstat.todo {
+  color: var(--blue);
+}
+.kstat.in_progress {
+  color: var(--amber);
+  background: linear-gradient(90deg, transparent 50%, currentColor 50%);
+  background-clip: content-box;
+  padding: 1.5px;
+}
+.kstat.review {
+  color: var(--violet);
+  background: conic-gradient(currentColor 75%, transparent 0);
+  background-clip: content-box;
+  padding: 1.5px;
+}
+.kstat.done {
+  color: var(--ok);
+  background: currentColor;
+}
+.khead-add {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--mut);
+  flex: none;
+}
+.khead-add svg {
+  width: 14px;
+  height: 14px;
 }
 /* Borderless quick-add under the cards of each board column. */
+.kadd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  color: var(--dim);
+}
+.kadd svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
 .kadd .inp {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 32px;
-  padding: 0 2px;
+  padding: 0;
   font-size: 12.5px;
   border: 0;
   background: transparent;
