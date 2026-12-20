@@ -755,11 +755,7 @@ icon!(
     "vestra-maximize",
     r#"<path d="M8 3H5a2 2 0 0 0-2 2v3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M21 8V5a2 2 0 0 0-2-2h-3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M3 16v3a2 2 0 0 0 2 2h3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M16 21h3a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
-icon!(
-    MARK,
-    "vestra-mark",
-    r#"<path d="M3.5 4.5H9.3L12.9 14.2L17.6 2.5H20.5L13.4 19.5H9.6Z" fill="currentColor"/>"#
-);
+pub static MARK: Icon = Icon::svg("vestra-mark", include_str!("../../public/icon.svg"));
 icon!(
     DISC,
     "vestra-disc-3",

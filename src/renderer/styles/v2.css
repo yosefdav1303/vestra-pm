@@ -311,14 +311,7 @@ html .stage {
   .ws-mark {
     width: 22px;
     height: 22px;
-    border-radius: 6px;
-    background: var(--primary);
-    color: var(--primary-fg);
-    display: grid;
-    place-items: center;
-    font:
-      800 12px "Manrope Variable",
-      sans-serif;
+    flex: none;
   }
   .ws b {
     font:
@@ -3696,11 +3689,6 @@ html.win-frameless.win-max #root {
   box-shadow: none;
 }
 @layer components {
-  .ws-mark svg {
-    width: 15px;
-    height: 15px;
-    display: block;
-  }
   .top-drag {
     align-self: stretch;
   }
