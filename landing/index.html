@@ -6,8 +6,8 @@
   <title>Vestra for Windows | Notch and workspace</title>
   <meta name="description" content="Control music and capture tasks in the Notch. Plan your sprint and organize notes in the same Windows app. Vestra keeps your workspace on your device.">
   <link rel="icon" href="assets/icon.svg">
-  <link rel="stylesheet" href="assets/notch.css?v=080-tour">
-  <script src="landing.js?v=080-tour" defer></script>
+  <link rel="stylesheet" href="assets/notch.css?v=0827">
+  <script src="landing.js?v=0827" defer></script>
 </head>
 <body>
   <header>
@@ -15,6 +15,7 @@
       <a class="brand" href="#notch"><img src="assets/icon.svg" alt="" width="34" height="34">Vestra</a>
       <div class="links" id="links">
         <a href="#notch">Notch</a>
+        <a href="#animations">Animations</a>
         <a href="#pm">Workspace</a>
         <a href="#faq">FAQ</a>
       </div>
@@ -164,6 +165,20 @@
         </div>
       </div>
     </section>
+    <section class="wrap" id="animations" aria-labelledby="animations-title">
+      <h2 id="animations-title">Animations</h2>
+      <div class="heroes">
+        <h3>Clock heroes</h3>
+        <p>Pick one of six heroes. Every 30 seconds it strikes the clock.</p>
+        <div class="strike" aria-hidden="true"><div class="line"><span class="attack"></span><span class="px" style="--row:25;--at:0"></span><b>1</b><b>1</b><b>:</b><b>2</b><b>2</b></div></div>
+        <div class="hero-list" role="group" aria-label="Clock heroes"><button aria-pressed="false" data-hero="0"><span class="px" style="--row:24;--at:0"></span>Kilat</button><button aria-pressed="true" data-hero="1"><span class="px" style="--row:25;--at:5"></span>Bara</button><button aria-pressed="false" data-hero="2"><span class="px" style="--row:26;--at:10"></span>Duri</button><button aria-pressed="false" data-hero="3"><span class="px" style="--row:27;--at:15"></span>Salju</button><button aria-pressed="false" data-hero="4"><span class="px" style="--row:28;--at:20"></span>Lontar</button><button aria-pressed="false" data-hero="5"><span class="px" style="--row:29;--at:25"></span>Ombak</button></div>
+      </div>
+      <div class="pets">
+        <h3>Pets</h3>
+        <p>Keep one of 24 pets in your Notch.</p>
+        <ul><li><span class="px" style="--row:0;--at:0"></span>Orange cat</li><li><span class="px" style="--row:1;--at:7"></span>Corgi</li><li><span class="px" style="--row:2;--at:14"></span>Rabbit</li><li><span class="px" style="--row:3;--at:21"></span>Panda</li><li><span class="px" style="--row:4;--at:28"></span>Owl</li><li><span class="px" style="--row:5;--at:35"></span>Penguin</li><li><span class="px" style="--row:6;--at:2"></span>Capybara</li><li><span class="px" style="--row:7;--at:9"></span>Whale</li><li><span class="px" style="--row:8;--at:16"></span>Fox</li><li><span class="px" style="--row:9;--at:23"></span>Frog</li><li><span class="px" style="--row:10;--at:30"></span>Duck</li><li><span class="px" style="--row:11;--at:37"></span>Axolotl</li><li><span class="px" style="--row:12;--at:4"></span>Otter</li><li><span class="px" style="--row:13;--at:11"></span>Bat</li><li><span class="px" style="--row:14;--at:18"></span>Turtle</li><li><span class="px" style="--row:15;--at:25"></span>Bee</li><li><span class="px" style="--row:16;--at:32"></span>Octopus</li><li><span class="px" style="--row:17;--at:39"></span>Hamster</li><li><span class="px" style="--row:18;--at:6"></span>Chick</li><li><span class="px" style="--row:19;--at:13"></span>Crab</li><li><span class="px" style="--row:20;--at:20"></span>Koala</li><li><span class="px" style="--row:21;--at:27"></span>Seal</li><li><span class="px" style="--row:22;--at:34"></span>Hedgehog</li><li><span class="px" style="--row:23;--at:1"></span>Jellyfish</li></ul>
+      </div>
+    </section>
     <section id="pm" aria-labelledby="pm-title">
       <div class="workspace">
         <h2 id="pm-title">Vestra</h2>
@@ -272,7 +287,7 @@
         </details>
         <details>
           <summary>Can I change the Notch animations?</summary>
-          <p>In Settings, choose an idle clock, animated weather, or one of eight pets. You can also change the Notch theme and reduce motion.</p>
+          <p>In Settings, choose an idle clock, animated weather, or one of 24 pets or six clock heroes. You can also change the Notch theme and reduce motion.</p>
         </details>
         <details>
           <summary>How does the Notch control music?</summary>

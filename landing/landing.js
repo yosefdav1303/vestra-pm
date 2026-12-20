@@ -557,3 +557,63 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("focusin", (event) => {
   if (!links.contains(event.target) && event.target !== menu) toggleMenu(false);
 });
+
+// Clock heroes: mirrors digit_offset() in native/src/pages/notch_style.rs.
+{
+  const names = ["kilat", "bara", "duri", "salju", "lontar", "ombak"];
+  const centers = [39, 48.5, 55.5, 62.5, 72];
+  const line = document.querySelector(".line");
+  const idle = line.querySelector(".px");
+  const digits = [...line.querySelectorAll("b")];
+  const choices = [...document.querySelectorAll(".hero-list button")];
+  let chosen = 1;
+  let started = performance.now();
+  let timer;
+
+  function offset(name, frame, column) {
+    const delay = { salju: 0.1, ombak: 0.13, bara: 0.07, lontar: 0 }[name] ?? 0.05;
+    const t = (frame * 50 - 1500) / 1000 - delay * column;
+    if (t < 0) return [0, 0];
+    const bounce = Math.exp(-4.5 * t) * Math.sin(17 * t);
+    if (name === "lontar") {
+      if (column > 2) return [0, 0];
+      const release = Math.min(1, Math.max(0, (t - 0.3) / 0.15));
+      return [-5 * (Math.min(1, t / 0.3) - release), 0];
+    }
+    if (name === "ombak" || name === "bara") return [0, -6.5 * bounce];
+    if (name === "salju") return [0, 5 * bounce];
+    if (name === "duri") return [2 * bounce, -4.5 * bounce];
+    return [bounce, (column % 2 ? 4 : -6) * bounce];
+  }
+
+  // The app strikes every 30 seconds; here a strike plays, then the hero rests for three.
+  function draw() {
+    const frame = Math.floor((performance.now() - started) / 50) % 120;
+    const striking = frame < 60 && !reducedMotion.matches;
+    line.classList.toggle("idle", !striking);
+    line.style.setProperty("--frame", frame);
+    line.style.setProperty("--hero", chosen);
+    idle.style.setProperty("--row", 24 + chosen);
+    digits.forEach((digit, i) => {
+      const [dx, dy] = striking ? offset(names[chosen], frame, i) : [0, 0];
+      digit.style.left = `${(centers[i] - 6 + dx) * 4}px`;
+      digit.style.translate = `0 ${dy * 4}px`;
+    });
+  }
+
+  for (const choice of choices) {
+    choice.addEventListener("click", () => {
+      chosen = Number(choice.dataset.hero);
+      started = performance.now();
+      for (const other of choices) {
+        other.setAttribute("aria-pressed", String(other === choice));
+      }
+      draw();
+    });
+  }
+  draw();
+  new IntersectionObserver(([entry]) => {
+    clearInterval(timer);
+    if (entry.isIntersecting) timer = setInterval(draw, 50);
+  }).observe(line);
+}
