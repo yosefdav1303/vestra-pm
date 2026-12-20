@@ -1,4 +1,4 @@
-import { CornerDownLeft, GripVertical, Trash2 } from "lucide-react";
+import { GripVertical, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { PRIORITY_CHIP, STATUS_TONE } from "@/renderer/components/app/v2";
 import { Button } from "@/renderer/components/ui/button";
@@ -204,17 +204,9 @@ function ColumnInput({
         value={title}
         disabled={disabled}
         aria-label={t("Add task {0}", STATUS_LABEL[status])}
-        placeholder={t("Add a task, press Enter…")}
+        placeholder={t("Add a task")}
         onChange={(event) => setTitle(event.target.value)}
       />
-      <button
-        type="submit"
-        className="btn sm"
-        aria-label={t("Add task")}
-        disabled={disabled || !title.trim()}
-      >
-        <CornerDownLeft />
-      </button>
     </form>
   );
 }
@@ -295,9 +287,6 @@ export function TaskBoard({
                   </span>
                 ) : null}
               </div>
-              {onAdd ? (
-                <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
-              ) : null}
               {(status === "done" && !showAllDone
                 ? list.slice(0, 3)
                 : list
@@ -311,11 +300,6 @@ export function TaskBoard({
                   onMove={move}
                 />
               ))}
-              {list.length === 0 ? (
-                <p className="mut" style={{ fontSize: 11.5, padding: "0 2px" }}>
-                  {t("Drop tasks here")}
-                </p>
-              ) : null}
               {status === "done" && list.length > 3 ? (
                 <button
                   type="button"
@@ -327,6 +311,9 @@ export function TaskBoard({
                     ? t("Compact")
                     : t("+ {0} more done tasks", list.length - 3)}
                 </button>
+              ) : null}
+              {onAdd ? (
+                <ColumnInput status={status} onAdd={onAdd} disabled={adding} />
               ) : null}
             </div>
           );

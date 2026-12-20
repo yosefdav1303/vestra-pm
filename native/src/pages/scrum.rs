@@ -331,15 +331,6 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
     for task in &list[..shown] {
         cards = cards.child(card(s, task, mixed, k));
     }
-    if list.is_empty() {
-        cards = cards.child(
-            el().px(2.0).child(
-                text(t("Drop tasks here"))
-                    .font(face(11.5, 400.0))
-                    .color(c.text_muted),
-            ),
-        );
-    }
     if status == "done" && list.len() > 3 {
         let more = if s.scrum.all_done {
             t("Compact").to_owned()
@@ -359,34 +350,16 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
                 .on_press(|s: &mut App| s.scrum.all_done = !s.scrum.all_done),
         );
     }
-    body = body.child(
-        row()
-            .w_full()
-            .gap(6.0)
-            .center_y()
-            .child(
-                el().grow(1.0).min_w(0.0).h(32.0).child(
-                    TextInput::new(&s.scrum.adds[index])
-                        .placeholder(t("Add a task, press Enter…"))
-                        .plain()
-                        .width(None)
-                        .on_edit(move |s: &mut App| &mut s.scrum.adds[index])
-                        .on_submit(move |s: &mut App, _: &mut Tx| add_to(s, index))
-                        .build(k),
-                ),
-            )
-            .child(
-                el().size(32.0, 24.0)
-                    .center()
-                    .radius(7.0)
-                    .border(1.0, c.text_base.alpha(0.16))
-                    .role("button")
-                    .label(t("Add task"))
-                    .focusable(true)
-                    .press_on_return()
-                    .child(icon(&ui::ENTER, 14.0).color(c.text_muted))
-                    .on_press(move |s: &mut App| add_to(s, index)),
-            ),
+    cards = cards.child(
+        el().w_full().h(32.0).child(
+            TextInput::new(&s.scrum.adds[index])
+                .placeholder(t("Add a task"))
+                .plain()
+                .width(None)
+                .on_edit(move |s: &mut App| &mut s.scrum.adds[index])
+                .on_submit(move |s: &mut App, _: &mut Tx| add_to(s, index))
+                .build(k),
+        ),
     );
     body.child(
         cards

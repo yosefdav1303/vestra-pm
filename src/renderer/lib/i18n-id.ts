@@ -326,8 +326,7 @@ export const ID: Record<string, string> = {
   "Save note": "Simpan note",
   "What needs to move forward?": "Apa yang perlu maju?",
   Priority: "Prioritas",
-  "Add a task, press Enter…": "Tulis task, lalu Enter…",
-  "Drop tasks here": "Seret task ke sini",
+  "Add a task": "Tambah task",
   "Move to": "Pindah ke",
   "Move out of Done?": "Pindahkan dari Selesai?",
   "Warning: this task is already marked done. Moving it will reopen the task and clear its completion date.":

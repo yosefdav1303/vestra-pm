@@ -4870,24 +4870,15 @@ html.win-frameless.win-max #root {
   font-size: 11px;
   margin-top: -4px;
 }
-/* Input quick-add tetap di bawah header tiap kolom board. */
-.kadd {
-  display: flex;
-  gap: 6px;
-}
+/* Borderless quick-add under the cards of each board column. */
 .kadd .inp {
-  flex: 1;
-  min-width: 0;
+  width: 100%;
   height: 32px;
+  padding: 0 2px;
   font-size: 12.5px;
-}
-.kadd .btn {
-  height: 32px;
-  padding: 0 8px;
-}
-.kadd .btn svg {
-  width: 14px;
-  height: 14px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 /* Strip warna project di atas panel detail task. */
 .sheet-strip {

@@ -306,6 +306,7 @@ pub fn t(source: &str) -> &str {
         "Add a short description" => "Tambahkan deskripsi singkat",
         "Add a task, press Enter…" => "Tambah task, tekan Enter…",
         "Add task" => "Tambah task",
+        "Add a task" => "Tambah task",
         "All notes" => "Semua note",
         "All tasks" => "Semua task",
         "1 selected" => "1 dipilih",
