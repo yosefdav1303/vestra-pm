@@ -118,6 +118,7 @@ function showPreview(id, fromScroll = false) {
 function setPaused(paused) {
   hero.classList.toggle("paused", paused);
   hero.classList.toggle("playing", !paused);
+  document.body.classList.toggle("motion-paused", paused);
   motion.textContent = paused ? "Play animations" : "Pause animations";
   syncClock();
 }
@@ -614,6 +615,9 @@ document.addEventListener("focusin", (event) => {
   draw();
   new IntersectionObserver(([entry]) => {
     clearInterval(timer);
-    if (entry.isIntersecting) timer = setInterval(draw, 50);
+    if (entry.isIntersecting)
+      timer = setInterval(() => {
+        if (!hero.classList.contains("paused")) draw();
+      }, 50);
   }).observe(line);
 }

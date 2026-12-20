@@ -990,6 +990,7 @@ footer .brand { margin-right: auto; color: white; }
 .line:not(.idle) .px, .line.idle .attack { display: none; }
 @keyframes pet-frames { from { background-position-x: 0; } to { background-position-x: -2400px; } }
 @keyframes idle-frames { from { background-position-x: 0; } to { background-position-x: -4800px; } }
+body.motion-paused .px { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .px { animation: none; } }
 .line b {
   position: absolute;
