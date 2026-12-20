@@ -85,7 +85,7 @@ fn first_places_stay_on_a_small_scaled_display() {
     for widget in ALL {
         let (x, y) = position(widget, None, std::slice::from_ref(&small)).unwrap();
         let (_, height) = widget.size();
-        assert!(x >= 0 && x < 1366);
+        assert!((0..1366).contains(&x));
         assert!(y >= 0 && y + (height * 2.0) as i32 <= 768);
     }
 }
