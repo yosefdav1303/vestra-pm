@@ -26,9 +26,15 @@ pub struct Lanes {
     pub columns: [[f32; 4]; 5],
 }
 
-/// The column whose horizontal span holds the pointer.
-pub fn over(columns: &[[f32; 4]; 5], at: [f32; 2]) -> Option<usize> {
-    columns
+/// The column whose horizontal span holds the pointer, among the part of the board that shows:
+/// a column scrolled out of the board takes no drop.
+pub fn over(lanes: &Lanes, at: [f32; 2]) -> Option<usize> {
+    let [left, _, width, _] = lanes.board;
+    if width > 0.0 && (at[0] < left || at[0] >= left + width) {
+        return None;
+    }
+    lanes
+        .columns
         .iter()
         .position(|lane| lane[2] > 0.0 && at[0] >= lane[0] && at[0] < lane[0] + lane[2])
 }
@@ -45,7 +51,7 @@ pub fn verdict(s: &App, index: usize) -> Verdict {
     let Carry::Held { id, at, .. } = s.scrum.carry else {
         return Verdict::Elsewhere;
     };
-    if over(&s.scrum.lanes.columns, at) != Some(index) {
+    if over(&s.scrum.lanes, at) != Some(index) {
         return Verdict::Elsewhere;
     }
     let from = s.store.tasks.iter().find(|task| task.id == id);
@@ -77,7 +83,7 @@ pub fn drag_card(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
             if drag.cancelled() {
                 return;
             }
-            let Some(index) = over(&s.scrum.lanes.columns, at) else {
+            let Some(index) = over(&s.scrum.lanes, at) else {
                 return;
             };
             let next = ui::STATUSES[index];
