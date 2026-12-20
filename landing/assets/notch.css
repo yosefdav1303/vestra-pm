@@ -511,13 +511,13 @@ mark { background: none; }
 }
 .board {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   --gap: clamp(6px, 1vw, 16px);
   gap: var(--gap);
   font-size: .86em;
 }
 .board strong { color: var(--muted); font-weight: 550; }
-.board strong:nth-child(2) { color: var(--accent); }
+.board strong:nth-child(3) { color: var(--accent); }
 .board strong:last-of-type { color: #65d8ae; }
 .board div {
   padding: 1em;
@@ -525,10 +525,9 @@ mark { background: none; }
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-.board div:last-child { grid-column: 3; grid-row: 2; }
 .board .completed-task {
-  grid-column: 3;
-  grid-row: 3;
+  grid-column: 5;
+  grid-row: 2;
   color: #91ebc7;
   background: #112920;
   border-color: #65d8ae66;
