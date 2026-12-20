@@ -91,6 +91,8 @@ Section "Install"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\Vestra.exe"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Vestra.exe"
+  ; Ask the shell to reload icons, so a pinned or existing shortcut picks up a changed app icon.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Vestra"
