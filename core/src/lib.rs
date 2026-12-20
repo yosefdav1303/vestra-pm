@@ -1111,6 +1111,17 @@ pub fn create_capture_task(
     due_date: Option<i64>,
     recurrence: String,
 ) -> Result<Task, String> {
+    create_capture_task_in_project(connection, title, priority, due_date, recurrence, None)
+}
+
+pub fn create_capture_task_in_project(
+    connection: &mut Connection,
+    title: String,
+    priority: String,
+    due_date: Option<i64>,
+    recurrence: String,
+    project_id: Option<i64>,
+) -> Result<Task, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
         return Err("A task needs a title".to_string());
@@ -1127,8 +1138,8 @@ pub fn create_capture_task(
             .map_err(|error| error.to_string())?;
         transaction
             .execute(
-                "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date) VALUES (?1, '', 'backlog', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4)",
-                params![title, priority, recurrence, due_date, updated_at],
+                "INSERT INTO tasks(title, description, status, priority, recurrence, recurrence_anchor, needs_triage, created_at, updated_at, due_date, project_id) VALUES (?1, '', 'backlog', ?2, ?3, CASE WHEN ?3 = '' THEN NULL ELSE COALESCE(?4, ?5) END, 1, ?5, ?5, ?4, ?6)",
+                params![title, priority, recurrence, due_date, updated_at, project_id],
             )
             .map_err(|error| error.to_string())?;
         let id = transaction.last_insert_rowid();

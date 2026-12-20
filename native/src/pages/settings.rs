@@ -453,6 +453,7 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
             for (column, &(key, name)) in pets.iter().enumerate() {
                 let index = group * 4 + column;
                 let selected = prefs.pet == index;
+                let frame = if selected { s.island.frame } else { 0 };
                 cells = cells.child(
                     row()
                         .grow(1.0)
@@ -479,7 +480,7 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
                         .label(t(name))
                         .focusable(true)
                         .press_on_return()
-                        .child(notch_style::pet(index, 0))
+                        .child(notch_style::pet(index, frame))
                         .child(text(t(name)).font(face(12.0, 550.0)).color(k.c.text_base))
                         .key(format!("notch-pet-{key}"))
                         .on_press(move |s: &mut App| save(s, "notch.pet", key)),

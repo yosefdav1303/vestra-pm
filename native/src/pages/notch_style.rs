@@ -15,7 +15,7 @@ pub const THEMES: [(&str, &str, &str); 6] = [
     ("black", "Plain black", "#0a0a0c"),
 ];
 
-pub const PETS: [(&str, &str); 8] = [
+pub const PETS: [(&str, &str); 24] = [
     ("cat", "Orange cat"),
     ("corgi", "Corgi"),
     ("rabbit", "Rabbit"),
@@ -24,6 +24,22 @@ pub const PETS: [(&str, &str); 8] = [
     ("penguin", "Penguin"),
     ("capybara", "Capybara"),
     ("whale", "Whale"),
+    ("fox", "Fox"),
+    ("frog", "Frog"),
+    ("duck", "Duck"),
+    ("axolotl", "Axolotl"),
+    ("otter", "Otter"),
+    ("bat", "Bat"),
+    ("turtle", "Turtle"),
+    ("bee", "Bee"),
+    ("octopus", "Octopus"),
+    ("hamster", "Hamster"),
+    ("chick", "Chick"),
+    ("crab", "Crab"),
+    ("koala", "Koala"),
+    ("seal", "Seal"),
+    ("hedgehog", "Hedgehog"),
+    ("jellyfish", "Jellyfish"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -194,4 +210,19 @@ fn classic_weather_floats_and_returns_to_rest() {
     assert_eq!(float_offset(0), 0.);
     assert_eq!(float_offset(10), -2.);
     assert_eq!(float_offset(20), 0.);
+}
+
+#[cfg(test)]
+#[test]
+fn every_pet_has_a_complete_animated_row() {
+    let sheet = Pixmap::decode_png(include_bytes!("../../assets/notch-pets.png")).unwrap();
+    assert_eq!(sheet.width() as usize, 30 * FRAMES);
+    assert_eq!(sheet.height() as usize, 22 * PETS.len());
+    let art = frames(include_bytes!("../../assets/notch-pets.png"), PETS.len());
+    for ((key, _), row) in PETS.iter().zip(art.chunks_exact(FRAMES)) {
+        assert!(
+            row.iter().any(|frame| frame.rgba() != row[0].rgba()),
+            "{key} has no motion"
+        );
+    }
 }

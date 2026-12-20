@@ -40,6 +40,8 @@ pub enum Detail {
     Weather,
     Tasks,
     CaptureDate,
+    CaptureProject,
+    CaptureTime,
     Tray,
 }
 
@@ -70,8 +72,8 @@ pub struct Island {
     pub day: Option<NaiveDate>,
     pub capture_day: Option<NaiveDate>,
     date_start: NaiveDate,
-    /// What Capture saved last, newest first: its kind and first line.
-    pub captured: Vec<(usize, String)>,
+    pub capture_project: Option<i64>,
+    pub captured: Vec<Captured>,
     /// The Ask tab's question box, latest answer, and the provider call in flight.
     pub ask_input: rune::TextEdit,
     pub ask_turns: Vec<(String, String)>,
@@ -121,6 +123,7 @@ impl Default for Island {
             day: None,
             capture_day: None,
             date_start: ui::today(),
+            capture_project: None,
             captured: Vec::new(),
             ask_input: rune::TextEdit::default(),
             ask_turns: Vec::new(),
@@ -248,94 +251,87 @@ pub fn next_task(tasks: &[Task]) -> Option<&Task> {
         })
 }
 
-fn capture(s: &mut App, tx: &mut Tx) {
-    let title = s.new_task.text.trim().to_owned();
-    if title.is_empty() {
-        return;
-    }
-    let kind = s.island.kind.min(2);
-    save_capture(s);
-    if s.new_task.text.is_empty() {
-        s.nv.source = None;
-        s.island.capture_day = None;
-        let first = title.lines().next().unwrap_or_default().to_owned();
-        s.island.captured.insert(0, (kind, first));
-        s.island.captured.truncate(3);
-        // The main window shows what was saved without waiting for its next look.
-        super::focus::wake_windows();
-        tx.request_poll();
-    }
+pub struct Captured {
+    title: String,
+    target: Option<crate::NotchJump>,
 }
 
-fn save_capture(s: &mut App) {
-    if s.island.kind == 2 {
-        return add_reminder(s);
-    }
-    if s.island.kind == 1 {
-        let (first, rest) = super::notes_source::split_capture(&s.new_task.text);
-        if s.store
-            .write(|connection| {
-                vestra_core::create_note(
-                    connection,
-                    first,
-                    String::new(),
-                    String::new(),
-                    rest,
-                    None,
-                    None,
-                )
-            })
-            .is_some()
-        {
-            s.new_task = rune::TextEdit::new("");
-        }
+fn capture(s: &mut App, tx: &mut Tx) {
+    if s.new_task.text.trim().is_empty() || s.store.location_changed() {
         return;
     }
-    // Capture reads the sentence like the quick sheet does, and lands in Today
-    // unless the text says another day: that is where everyone looks first.
-    let title = s.new_task.text.trim().to_owned();
-    let quick = super::quickadd::parse(&title, chrono::Local::now());
-    if quick.title.is_empty() {
+    if s.island.capture_project.is_some() && (s.store.stale() || s.store.external_changes()) {
+        s.store.reload();
+    }
+    let project = capture_project(s);
+    if s.island.capture_project != project {
+        s.island.capture_project = None;
+        s.store.error = Some(t("Project unavailable. Choose another project.").to_owned());
         return;
     }
-    let Some(at) = capture_due(s, quick.due) else {
-        s.store.error = Some(t("Enter a valid date and time (HH:MM).").to_owned());
+    let Some(item) = save_capture(s, project) else {
         return;
     };
-    let due = Some(at);
-    let made = s.store.write(|connection| {
-        let task = vestra_core::create_task(
-            connection,
-            quick.title,
-            String::new(),
-            quick.priority.into(),
-            None,
-            None,
-        )?;
-        vestra_core::update_task(
-            connection,
-            task.id,
-            task.title.clone(),
-            task.description.clone(),
-            task.priority.clone(),
-            task.owner.clone(),
-            task.estimate.clone(),
-            task.requirement.clone(),
-            task.project_id,
-            task.sprint_id,
-            due,
-            None,
-            None,
-        )?;
-        if !quick.repeat.is_empty() {
-            vestra_core::set_task_recurrence(connection, task.id, quick.repeat.into())?;
-        }
-        Ok(task.id)
-    });
-    if made.is_some() {
-        s.island.capture_day = None;
-        s.new_task = rune::TextEdit::new("");
+    s.island.captured.insert(0, item);
+    s.island.captured.truncate(3);
+    s.new_task = rune::TextEdit::new("");
+    s.remind_time = rune::TextEdit::new("");
+    s.nv.source = None;
+    s.island.capture_day = None;
+    super::focus::wake_windows();
+    tx.request_poll();
+}
+
+fn capture_project(s: &App) -> Option<i64> {
+    s.island.capture_project.filter(|id| {
+        s.store
+            .projects
+            .iter()
+            .any(|p| p.id == *id && p.status != "archived")
+    })
+}
+
+fn save_capture(s: &mut App, project: Option<i64>) -> Option<Captured> {
+    if s.island.kind == 1 {
+        let (first, rest) = super::notes_source::split_capture(&s.new_task.text);
+        let note = s.store.write(|db| {
+            vestra_core::create_note(db, first, String::new(), String::new(), rest, None, project)
+        })?;
+        return Some(Captured {
+            title: note.title,
+            target: Some(crate::NotchJump::Note(note.id)),
+        });
     }
+    let words = s.new_task.text.trim().to_owned();
+    let quick = super::quickadd::parse(&words, Local::now());
+    let Ok(due) = capture_due(s, quick.due) else {
+        s.store.error = Some(t("Enter a valid date and time (HH:MM).").to_owned());
+        return None;
+    };
+    if s.island.kind == 2 {
+        return insert_reminder(s, words.clone(), due, project).then_some(Captured {
+            title: words,
+            target: None,
+        });
+    }
+    if quick.title.is_empty() {
+        s.store.error = Some(t("A task needs a title").to_owned());
+        return None;
+    }
+    let task = s.store.write(|db| {
+        vestra_core::create_capture_task_in_project(
+            db,
+            quick.title,
+            quick.priority.into(),
+            due,
+            quick.repeat.into(),
+            project,
+        )
+    })?;
+    Some(Captured {
+        title: task.title,
+        target: Some(crate::NotchJump::Task(task.id)),
+    })
 }
 
 fn claim_alert(db: &rusqlite::Connection, id: i64, now: i64) -> Result<bool, String> {
@@ -368,9 +364,17 @@ pub fn tick_alerts(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
-/// A saved reminder, kept as JSON in the `notch.reminders` setting.
 pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
-    let mut items = saved_reminders(s);
+    let mut items: Vec<_> = saved_reminders(s)
+        .into_iter()
+        .map(|item| {
+            let text = match s.store.project_name(item.project_id) {
+                Some(name) => format!("{name} · {}", item.text),
+                None => item.text,
+            };
+            (item.id, text, item.at)
+        })
+        .collect();
     items.extend(
         s.store
             .planned
@@ -381,31 +385,39 @@ pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
     items
 }
 
-fn saved_reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Reminder {
+    id: i64,
+    text: String,
+    at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_id: Option<i64>,
+}
+
+fn saved_reminders(s: &App) -> Vec<Reminder> {
     let saved = s.store.setting(REMINDERS).unwrap_or_default();
-    let Ok(serde_json::Value::Array(items)) = serde_json::from_str(&saved) else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter_map(|item| {
-            Some((
-                item.get("id")?.as_i64()?,
-                item.get("text")?.as_str()?.to_owned(),
-                item.get("at").and_then(serde_json::Value::as_i64),
-            ))
-        })
+    serde_json::from_str::<Vec<serde_json::Value>>(&saved)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
         .collect()
 }
 
-fn save_reminders(s: &mut App, items: &[(i64, String, Option<i64>)]) -> bool {
-    let value: Vec<_> = items
-        .iter()
-        .map(|(id, words, at)| serde_json::json!({ "id": id, "text": words, "at": at }))
-        .collect();
-    let saved = serde_json::Value::Array(value).to_string();
+// Read under the write lock so simultaneous captures keep both reminders.
+// Edit only the affected records, preserving unknown fields from other versions.
+fn edit_reminders(s: &mut App, edit: impl FnOnce(&mut Vec<serde_json::Value>)) -> bool {
     s.store
-        .write(|connection| vestra_core::write_setting(connection, REMINDERS, &saved))
+        .write(|db| {
+            vestra_core::immediate_write(db, |tx| {
+                let mut items = match vestra_core::read_setting(tx, REMINDERS)? {
+                    Some(raw) => serde_json::from_str(&raw).map_err(|e| e.to_string())?,
+                    None => Vec::new(),
+                };
+                edit(&mut items);
+                let value = serde_json::to_string(&items).map_err(|e| e.to_string())?;
+                vestra_core::write_setting(tx, REMINDERS, &value)
+            })
+        })
         .is_some()
 }
 
@@ -426,28 +438,25 @@ pub fn time_in(words: &str) -> Option<i64> {
         .map(|moment| moment.timestamp())
 }
 
-fn add_reminder(s: &mut App) {
-    let words = s.new_task.text.trim().to_owned();
-    if words.is_empty() {
-        return;
-    }
-    // The little clock field wins over a time written in the sentence itself.
-    if invalid_time(&s.remind_time.text) {
-        return;
-    }
-    let typed = time_in(&s.remind_time.text);
-    let at = typed.or_else(|| time_in(&words));
-    if add_reminder_at(s, words, at) {
-        s.new_task = rune::TextEdit::new("");
-        s.remind_time = rune::TextEdit::new("");
-    }
+pub fn add_reminder_at(s: &mut App, words: String, at: Option<i64>) -> bool {
+    insert_reminder(s, words, at, None)
 }
 
-pub fn add_reminder_at(s: &mut App, words: String, at: Option<i64>) -> bool {
-    let mut items = saved_reminders(s);
-    let id = items.iter().map(|item| item.0).max().unwrap_or(0) + 1;
-    items.push((id, words, at));
-    save_reminders(s, &items)
+fn insert_reminder(s: &mut App, text: String, at: Option<i64>, project_id: Option<i64>) -> bool {
+    edit_reminders(s, |items| {
+        let id = items
+            .iter()
+            .filter_map(|item| item["id"].as_i64())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        items.push(serde_json::json!(Reminder {
+            id,
+            text,
+            at,
+            project_id
+        }));
+    })
 }
 
 pub fn remove_reminder(s: &mut App, id: i64) {
@@ -458,9 +467,9 @@ pub fn remove_reminder(s: &mut App, id: i64) {
         });
         return;
     }
-    let mut items = saved_reminders(s);
-    items.retain(|item| item.0 != id);
-    save_reminders(s, &items);
+    edit_reminders(s, |items| {
+        items.retain(|item| item["id"].as_i64() != Some(id))
+    });
 }
 
 /// The dark surface the pill and the panel share, by the style picked in Settings.
@@ -940,7 +949,12 @@ fn agenda(s: &App) -> El {
     } else if items.is_empty() {
         hint(progress)
     } else {
-        hint(format!("{progress}  ·  {} ({})", t("Reminders"), items.len())).truncate()
+        hint(format!(
+            "{progress}  ·  {} ({})",
+            t("Reminders"),
+            items.len()
+        ))
+        .truncate()
     };
     let header = row()
         .w_full()
@@ -1179,11 +1193,113 @@ fn invalid_time(value: &str) -> bool {
     !input.is_empty() && (input.split_whitespace().count() != 1 || time_in(input).is_none())
 }
 
-fn capture_due(s: &App, parsed: Option<i64>) -> Option<i64> {
-    match s.island.capture_day {
-        Some(day) => super::planning::on_date(day, parsed),
-        None => parsed.or_else(|| ui::noon(ui::today())),
+// An explicit clock wins over text. Without a date or time, reminders
+// stay unscheduled and tasks default to noon today.
+fn capture_due(s: &App, parsed: Option<i64>) -> Result<Option<i64>, ()> {
+    resolve_due(
+        s.island.capture_day,
+        s.remind_time.text.trim(),
+        parsed,
+        s.island.kind == 2,
+    )
+}
+
+fn resolve_due(
+    day: Option<NaiveDate>,
+    time: &str,
+    parsed: Option<i64>,
+    reminder: bool,
+) -> Result<Option<i64>, ()> {
+    if invalid_time(time) {
+        return Err(());
     }
+    let day = day.or_else(|| parsed.and_then(day_of));
+    let due = match (day, time.is_empty()) {
+        (Some(date), false) => super::planning::at(date, time),
+        (None, false) => time_in(time),
+        (Some(date), true) => super::planning::on_date(date, parsed),
+        (None, true) if reminder => return Ok(None),
+        (None, true) => ui::noon(ui::today()),
+    };
+    due.map(Some).ok_or(())
+}
+
+fn capture_projects(s: &App) -> El {
+    let selected = capture_project(s);
+    let mut list = col().w_full().gap(3.0);
+    let projects = s
+        .store
+        .projects
+        .iter()
+        .filter(|p| p.status != "archived")
+        .map(|p| (Some(p.id), p.name.as_str()));
+    for (id, name) in std::iter::once((None, t("No project"))).chain(projects) {
+        list = list.child(
+            row()
+                .w_full()
+                .h(28.0)
+                .px(8.0)
+                .center_y()
+                .gap(8.0)
+                .radius(7.0)
+                .fill(ink(if selected == id { 0.16 } else { 0.035 }))
+                .hover_fill(ink(0.2))
+                .child(icon(&ui::FOLDER, 14.0).color(ink(0.8)))
+                .child(hint(name).truncate())
+                .role("button")
+                .label(name.to_owned())
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |s: &mut App| {
+                    s.island.capture_project = id;
+                    back(s);
+                })
+                .key(format!("notch-project-{id:?}")),
+        );
+    }
+    scroll(list)
+}
+
+fn capture_times(s: &App, k: &Kit) -> El {
+    let mut choices = row().w_full().gap(6.0);
+    for time in ["", "08:00", "09:00", "12:00", "14:00", "17:00", "20:00"] {
+        let label = if time.is_empty() { t("Auto") } else { time };
+        choices = choices.child(
+            segment(label, time == s.remind_time.text.trim())
+                .on_press(move |s: &mut App| {
+                    s.remind_time = rune::TextEdit::new(time);
+                    back(s);
+                })
+                .key(format!("notch-clock-{time}")),
+        );
+    }
+    let valid = !invalid_time(&s.remind_time.text);
+    let apply = |s: &mut App, _: &mut Tx| {
+        if !invalid_time(&s.remind_time.text) {
+            back(s);
+        }
+    };
+    col().w_full().gap(6.0).child(choices).child(
+        row()
+            .center_y()
+            .gap(10.0)
+            .child(hint(t("Use HH:MM")).color(if valid { ink(0.8) } else { ui::rgb(RED) }))
+            .child(
+                TextInput::new(&s.remind_time)
+                    .placeholder("14:30")
+                    .width(Some(100.0))
+                    .on_edit(|s: &mut App| &mut s.remind_time)
+                    .on_submit(apply)
+                    .build(k)
+                    .key("notch-remind-time"),
+            )
+            .child(
+                action(t("Done"))
+                    .on_press_tx(apply)
+                    .opacity(if valid { 1.0 } else { 0.45 })
+                    .key("notch-time-apply"),
+            ),
+    )
 }
 
 fn capture_dates(s: &App) -> El {
@@ -1207,7 +1323,7 @@ fn capture_dates(s: &App) -> El {
         calendar::DAYS_EN
     };
     let parsed = super::quickadd::parse(&s.new_task.text, Local::now());
-    let selected = capture_due(s, parsed.due).and_then(day_of);
+    let selected = capture_due(s, parsed.due).ok().flatten().and_then(day_of);
     for i in 0..7 {
         let date = first + Duration::days(i);
         let on = selected == Some(date);
@@ -1237,8 +1353,43 @@ fn capture_dates(s: &App) -> El {
     col()
         .w_full()
         .gap(4.0)
-        .child(heading(&super::date_picker::display(first)))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(12.0)
+                .child(heading(&super::date_picker::display(first)))
+                .child(
+                    hint(t("Auto"))
+                        .role("button")
+                        .label(t("Auto"))
+                        .focusable(true)
+                        .press_on_return()
+                        .on_press(|s: &mut App| {
+                            s.island.capture_day = None;
+                            back(s);
+                        })
+                        .key("notch-auto-date"),
+                ),
+        )
         .child(week.child(jump(7, &ui::CHEVRON_RIGHT, "Next week")))
+}
+
+fn capture_button(glyph: &'static Icon, label: &str) -> El {
+    row()
+        .center_y()
+        .gap(6.0)
+        .h(30.0)
+        .px(7.0)
+        .radius(7.0)
+        .fill(ink(0.055))
+        .hover_fill(ink(0.14))
+        .child(icon(glyph, 14.0).color(ink(0.75)))
+        .child(hint(label).truncate())
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .press_on_return()
 }
 
 fn capture_tab(s: &App, k: &Kit) -> El {
@@ -1286,82 +1437,46 @@ fn capture_tab(s: &App, k: &Kit) -> El {
             .on_submit(capture)
             .build(k)
     };
-    let mut options = row().center_y().gap(8.0);
-    match s.island.kind {
-        2 => {
-            let invalid = invalid_time(&s.remind_time.text);
-            options = options.child(
-                el().w(70.0)
-                    .h(30.0)
-                    .center_y()
-                    .px(5.0)
-                    .radius(7.0)
-                    .border(1.0, if invalid { ui::rgb(RED) } else { ink(0.22) })
-                    .child(
-                        TextInput::new(&s.remind_time)
-                            .placeholder("14:30")
-                            .plain()
-                            .width(None)
-                            .on_edit(|s: &mut App| &mut s.remind_time)
-                            .on_submit(capture)
-                            .build(k),
-                    )
-                    .key("notch-remind-time"),
-            );
-            if invalid {
-                options = options.child(hint(t("Use HH:MM")).color(ui::rgb(RED)));
-            } else if let Some(at) =
-                time_in(&s.remind_time.text).or_else(|| time_in(&s.new_task.text))
-            {
-                options = options.child(hint(format!(
-                    "{} {}",
-                    t(if day_of(at) == Some(ui::today()) {
-                        "Today"
-                    } else {
-                        "Tomorrow"
-                    }),
-                    calendar::clock(at)
-                )));
-            } else {
-                options = options.child(hint(t("Optional time")));
-            }
-        }
-        1 => {
-            options = super::notes_source::capture_tools();
-        }
-        _ => {
-            let quick = super::quickadd::parse(s.new_task.text.trim(), Local::now());
-            let due = capture_due(s, quick.due);
-            let day = due.and_then(day_of).unwrap_or_else(ui::today);
-            let mut label = if day == ui::today() {
-                t("Today").to_owned()
-            } else {
-                super::date_picker::short_day(day)
-            };
-            if let Some(at) = due.filter(|_| quick.due.is_some()) {
-                label.push_str(&format!(" · {}", calendar::clock(at)));
-            }
-            options = options
-                .child(icon(&ui::CALENDAR, 15.0).color(ink(0.75)))
-                .child(hint(label.clone()))
-                .child(icon(&ui::CHEVRON_DOWN, 13.0).color(ink(0.7)))
-                .h(30.0)
-                .px(7.0)
-                .radius(7.0)
-                .hover_fill(ink(0.10))
-                .role("button")
-                .label(label)
-                .focusable(true)
-                .press_on_return()
-                .on_press(move |s: &mut App| {
-                    s.island.date_start = day;
-                    s.island.detail = Some(Detail::CaptureDate);
-                })
-                .key("notch-capture-date");
-        }
-    }
-    let ready = !s.new_task.text.trim().is_empty()
-        && !(s.island.kind == 2 && invalid_time(&s.remind_time.text));
+    let mut ready = !s.new_task.text.trim().is_empty();
+    let options = if s.island.kind == 1 {
+        super::notes_source::capture_tools()
+    } else {
+        let quick = super::quickadd::parse(s.new_task.text.trim(), Local::now());
+        let due = capture_due(s, quick.due);
+        ready &= due.is_ok();
+        let at = due.ok().flatten();
+        let day = at.and_then(day_of).or(s.island.capture_day);
+        let label = match day {
+            Some(day) if day == ui::today() => t("Today").to_owned(),
+            Some(day) if day == ui::today() + Duration::days(1) => t("Tomorrow").to_owned(),
+            Some(day) => super::date_picker::short_day(day),
+            None => t("Pick a date").to_owned(),
+        };
+        let time = if due.is_err() {
+            t("Use HH:MM").to_owned()
+        } else if let Some(at) = at.filter(|_| {
+            quick.due.is_some() || !s.remind_time.text.trim().is_empty() || s.island.kind == 2
+        }) {
+            calendar::clock(at)
+        } else {
+            t("Time").to_owned()
+        };
+        row()
+            .gap(4.0)
+            .child(
+                capture_button(&ui::CALENDAR, &label)
+                    .on_press(move |s: &mut App| {
+                        s.island.date_start = day.unwrap_or_else(ui::today);
+                        s.island.detail = Some(Detail::CaptureDate);
+                    })
+                    .key("notch-capture-date"),
+            )
+            .child(
+                capture_button(&ui::CLOCK, &time)
+                    .on_press(|s: &mut App| s.island.detail = Some(Detail::CaptureTime))
+                    .key("notch-capture-time"),
+            )
+    };
     let top = if let Some(search) = s.nv.source.as_ref().filter(|_| s.island.kind == 1) {
         row()
             .w_full()
@@ -1397,7 +1512,8 @@ fn capture_tab(s: &App, k: &Kit) -> El {
             )
             .child(options)
     };
-    let save = action(t("Save"))
+    let save_label = ["Save task", "Save note", "Save reminder"][s.island.kind.min(2)];
+    let save = action(t(save_label))
         .opacity(if ready { 1.0 } else { 0.45 })
         .key("notch-save");
     let save = if ready {
@@ -1415,11 +1531,20 @@ fn capture_tab(s: &App, k: &Kit) -> El {
         .fill(ink(0.035))
         .border(1.0, ink(0.22))
         .child(input.key("notch-capture"));
-    col()
-        .w_full()
-        .gap(6.0)
-        .child(top)
-        .child(row().w_full().gap(12.0).center_y().child(field).child(save))
+    let mut entry = row().w_full().gap(8.0).center_y().child(field);
+    if s.store.projects.iter().any(|p| p.status != "archived") {
+        let label = s
+            .store
+            .project_name(capture_project(s))
+            .unwrap_or(t("No project"));
+        entry = entry.child(
+            capture_button(&ui::FOLDER, label)
+                .max_w(140.0)
+                .on_press(|s: &mut App| s.island.detail = Some(Detail::CaptureProject))
+                .key("notch-capture-project"),
+        );
+    }
+    col().w_full().gap(6.0).child(top).child(entry.child(save))
 }
 
 fn search(s: &App, k: &Kit) -> El {
@@ -1554,9 +1679,13 @@ fn search_hits(s: &App) -> Vec<El> {
 fn just_captured(s: &App) -> Vec<El> {
     let mut rows = Vec::new();
 
-    for (index, (kind, words)) in s.island.captured.iter().take(2).enumerate() {
-        let kind = *kind;
-        let glyph = [&ui::SQUARE_CHECK, &ui::NOTES, &ui::BELL][kind.min(2)];
+    for (index, item) in s.island.captured.iter().enumerate() {
+        let target = item.target;
+        let (glyph, label) = match target {
+            Some(crate::NotchJump::Task(_)) => (&ui::SQUARE_CHECK, t("Open task")),
+            Some(crate::NotchJump::Note(_)) => (&ui::NOTES, t("Open note")),
+            _ => (&ui::BELL, t("Reminder")),
+        };
         rows.push(
             row()
                 .w_full()
@@ -1569,7 +1698,7 @@ fn just_captured(s: &App) -> Vec<El> {
                 .child(icon(glyph, 13.0).color(ink(0.6)))
                 .child(
                     el().grow(1.0).min_w(0.0).child(
-                        text(words.clone())
+                        text(format!("{label} · {}", item.title))
                             .font(face(11.5, 650.0))
                             .color(ink(1.0))
                             .truncate(),
@@ -1577,11 +1706,12 @@ fn just_captured(s: &App) -> Vec<El> {
                 )
                 .child(icon(&ui::ARROW_UP_RIGHT, 12.0).color(ink(0.4)))
                 .role("button")
-                .label(words.clone())
-                .on_press_tx(move |s: &mut App, tx| match kind {
-                    0 => crate::open_in_main(crate::NotchJump::Page(crate::Page::Tasks), tx),
-                    1 => crate::open_in_main(crate::NotchJump::Page(crate::Page::Notes), tx),
-                    _ => s.island.tab = 0,
+                .label(format!("{label} · {}", item.title))
+                .focusable(true)
+                .press_on_return()
+                .on_press_tx(move |s: &mut App, tx| match target {
+                    Some(jump) => crate::open_in_main(jump, tx),
+                    None => s.island.tab = 0,
                 })
                 .key(format!("notch-captured-{index}")),
         );
@@ -1894,6 +2024,8 @@ fn panel(s: &App, k: &Kit) -> El {
             .child(divider())
             .child(col().h_full().grow(1.0).min_w(0.0).child(task_picker(s))),
         Some(Detail::CaptureDate) => capture_dates(s),
+        Some(Detail::CaptureProject) => capture_projects(s),
+        Some(Detail::CaptureTime) => capture_times(s, k),
         None => match tab {
             0 => today_tab(s),
             1 => capture_tab(s, k),
@@ -2072,6 +2204,56 @@ mod tests {
             due_date: due,
             ..Task::default()
         }
+    }
+
+    #[test]
+    fn capture_schedule_respects_picked_values_and_undated_reminders() {
+        let day = ui::today() + Duration::days(2);
+        let parsed = super::super::planning::at(ui::today(), "14:30");
+        assert_eq!(resolve_due(None, "", None, true), Ok(None));
+        assert_eq!(
+            resolve_due(None, "", None, false),
+            Ok(ui::noon(ui::today()))
+        );
+        assert_eq!(
+            resolve_due(Some(day), "", parsed, false),
+            Ok(super::super::planning::at(day, "14:30"))
+        );
+        assert_eq!(
+            resolve_due(Some(day), "09:15", parsed, true),
+            Ok(super::super::planning::at(day, "09:15"))
+        );
+        assert!(resolve_due(Some(day), "24:00", parsed, true).is_err());
+    }
+
+    #[test]
+    fn reminders_without_projects_still_load_alongside_new_captures() {
+        let saved =
+            r#"[{"id":1,"text":"Call","at":null},{"id":2,"text":"QA","at":100,"project_id":7}]"#;
+        let items: Vec<Reminder> = serde_json::from_str(saved).unwrap();
+        assert_eq!(items[0].project_id, None);
+        assert_eq!(items[1].project_id, Some(7));
+        assert_eq!(serde_json::to_string(&items).unwrap(), saved);
+    }
+
+    #[test]
+    fn project_capture_keeps_the_schedule_and_repeat_anchor() {
+        let mut db = vestra_core::open_database(std::path::Path::new(":memory:")).unwrap();
+        let project = vestra_core::create_project(&db, "Shop".into(), String::new(), None).unwrap();
+        let task = vestra_core::create_capture_task_in_project(
+            &mut db,
+            "QA".into(),
+            "high".into(),
+            Some(12345),
+            "daily".into(),
+            Some(project.id),
+        )
+        .unwrap();
+        assert_eq!(task.project_id, Some(project.id));
+        assert_eq!(task.due_date, Some(12345));
+        assert_eq!(task.recurrence_anchor, task.due_date);
+        assert_eq!(task.recurrence, "daily");
+        assert_eq!(task.priority, "high");
     }
 
     #[test]
