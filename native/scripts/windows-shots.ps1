@@ -204,4 +204,19 @@ foreach ($case in @(@("glass", "0.85", "always"), @("island", "1.2", "hide"), @(
   Stop-Process -Id $process.Id
   Start-Sleep -Seconds 2
 }
+# The desktop widgets, so their rounded corners are seen on Windows itself.
+$code = @"
+import json, sqlite3, sys, time
+c = sqlite3.connect(sys.argv[1])
+shown = json.dumps(['note', 'today', 'capture', 'focus', 'calendar', 'sprint'])
+c.execute('INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', ('widgets.shown', shown, int(time.time())))
+c.commit()
+"@
+python -c $code (Join-Path $workspace ".vestra\workspace.db")
+if ($LASTEXITCODE -ne 0) { throw "could not switch the widgets on" }
+$process = Start-Process $Exe -ArgumentList "--autostart" -PassThru -RedirectStandardError (Join-Path $Out "widgets.log")
+Start-Sleep -Seconds 12
+if ($process.HasExited) { throw "vestra-native exited with code $($process.ExitCode)" }
+Point 200 600; Shot "32-widgets"
+Stop-Process -Id $process.Id
 "Screen: $($screen.Width)x$($screen.Height)" | Out-File (Join-Path $Out "info.txt")
