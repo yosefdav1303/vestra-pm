@@ -43,12 +43,12 @@ pub const PETS: [(&str, &str); 24] = [
 ];
 
 pub const HEROES: [(&str, &str); 6] = [
-    ("kilat", "Kilat"),
-    ("bara", "Bara"),
-    ("duri", "Duri"),
-    ("salju", "Salju"),
-    ("lontar", "Lontar"),
-    ("ombak", "Ombak"),
+    ("kilat", "Bolt"),
+    ("bara", "Ember"),
+    ("duri", "Spike"),
+    ("salju", "Frost"),
+    ("lontar", "Flick"),
+    ("ombak", "Wave"),
 ];
 
 const PET_ROWS: usize = PETS.len() + HEROES.len();
