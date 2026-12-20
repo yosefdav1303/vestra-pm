@@ -145,9 +145,22 @@ fn digit_offset(hero: &str, frame: usize, column: usize) -> (f32, f32) {
 }
 
 pub(super) fn hero_clock(hero: usize, idle: usize, attack: Option<usize>, time: &str) -> El {
-    // The sheet contains transparent artwork only. Keep the live HH:MM text
-    // underneath it, aligned to the five digit positions in the 100 x 35 frames.
-    let mut line = el().size(86.0, 30.0);
+    let sprite = if let Some(frame) = attack {
+        static ART: OnceLock<Vec<Pixels>> = OnceLock::new();
+        let art = ART.get_or_init(|| {
+            frames(
+                include_bytes!("../../assets/notch-attacks.png"),
+                HEROES.len(),
+                ATTACK_FRAMES,
+            )
+        });
+        el().size(86.0, 30.0)
+            .absolute(0.0, 0.0)
+            .pixels(&art[hero * ATTACK_FRAMES + frame])
+    } else {
+        pet(PETS.len() + hero, idle).absolute(0.0, 4.0)
+    };
+    let mut line = el().size(86.0, 30.0).child(sprite);
     let centers = [39.0, 48.5, 55.5, 62.5, 72.0];
     for (i, (digit, center)) in time.chars().zip(centers).enumerate() {
         let (dx, dy) = attack
@@ -160,27 +173,12 @@ pub(super) fn hero_clock(hero: usize, idle: usize, attack: Option<usize>, time: 
                 .child(
                     rune::text(digit.to_string())
                         .font(super::notch::face(14.0, 650.0))
-                        .color(rune::Color::WHITE),
+                        .color(rune::Color::WHITE)
+                        .text_shadow(0.0, 0.0, 2.0, rune::Color::BLACK),
                 ),
         );
     }
-    if let Some(frame) = attack {
-        static ART: OnceLock<Vec<Pixels>> = OnceLock::new();
-        let art = ART.get_or_init(|| {
-            frames(
-                include_bytes!("../../assets/notch-attacks.png"),
-                HEROES.len(),
-                ATTACK_FRAMES,
-            )
-        });
-        line.child(
-            el().size(86.0, 30.0)
-                .absolute(0.0, 0.0)
-                .pixels(&art[hero * ATTACK_FRAMES + frame]),
-        )
-    } else {
-        line.child(pet(PETS.len() + hero, idle).absolute(0.0, 4.0))
-    }
+    line
 }
 
 fn weather_art(code: i64, day: bool) -> (usize, &'static rune::Icon) {
