@@ -2310,12 +2310,16 @@ pub fn notch(s: &App, k: &Kit) -> El {
                 round,
                 s.island.anchor.is_some() && crate::corners::keyed_notch(),
             );
-            row()
-                .w(w)
-                .h(h + gap)
-                .pt(gap)
-                .justify_center()
-                .child(body.child(contents))
+            let ear = shell.prefs.ear();
+            let mut hung = row().w(w + 2.0 * ear).h(h + gap).pt(gap).justify_center();
+            if ear > 0.0 {
+                hung = hung.child(notch_style::ear(shell.prefs.theme, (w, h), ear, false));
+            }
+            hung = hung.child(body.child(contents));
+            if ear > 0.0 {
+                hung = hung.child(notch_style::ear(shell.prefs.theme, (w, h), ear, true));
+            }
+            hung
         }
     };
     #[cfg(not(windows))]
