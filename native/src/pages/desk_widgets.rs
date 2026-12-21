@@ -334,8 +334,8 @@ pub fn poll(s: &mut App, widget: Widget, tx: &mut Tx) -> bool {
         changed = true;
     }
     if moved {
-        // A note being rewritten belongs to the workspace that was left.
-        s.wv.adding = false;
+        // A note being rewritten belongs to the workspace that was left: its words stay
+        // and are saved as a new note here.
         s.wv.editing = None;
     }
     if s.refreshed.elapsed() >= super::NOTCH_REFRESH {
