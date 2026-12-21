@@ -1,7 +1,7 @@
 //! The Scrum board, drawn after the React client's sprint board.
 
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Dialog, Kit, TextInput};
+use rune_kit::{Dialog, Kit, ScrollBar, ScrollBarStyle, TextInput};
 use vestra_core::{Sprint, Task};
 
 use super::parts::{Look, btn};
@@ -470,6 +470,12 @@ pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
     for index in 0..ui::STATUSES.len() {
         lanes = lanes.child(column(s, index, items, k));
     }
+    let lanes = lanes.scroll_bar_styled(
+        ScrollBarStyle::native(k.c.border_muted, k.c.border_strong)
+            .inside()
+            .always_visible()
+            .horizontal(),
+    );
     col()
         .w_full()
         .grow(1.0)
