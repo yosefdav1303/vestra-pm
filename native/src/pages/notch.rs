@@ -547,7 +547,7 @@ pub(super) fn claim_reminder_alerts(s: &mut App, now: i64) -> Vec<String> {
 pub fn time_in(words: &str) -> Option<i64> {
     let at = words.split_whitespace().find_map(|word| {
         // "14:30." at the end of a sentence is still 14:30.
-        let word = word.trim_matches(|c: char| c.is_ascii_punctuation());
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
         let (hour, minute) = word.split_once(':')?;
         chrono::NaiveTime::from_hms_opt(hour.parse().ok()?, minute.parse().ok()?, 0)
     })?;
