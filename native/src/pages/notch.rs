@@ -2292,7 +2292,12 @@ pub fn notch(s: &App, k: &Kit) -> El {
         Mode::Open | Mode::Pill => {
             let gap = shell.prefs.gap();
             let (w, h) = shell.visible_size(live);
-            let round = (h / 2.0).min(23.0);
+            // The bar hangs like a phone notch: its bottom corners turn tighter than a capsule's.
+            let round = if shell.prefs.style == Style::Bar {
+                (h * 0.3).min(16.0)
+            } else {
+                (h / 2.0).min(23.0)
+            };
             let corners = if shell.prefs.style == Style::Bar {
                 [0.0, 0.0, round, round]
             } else {
