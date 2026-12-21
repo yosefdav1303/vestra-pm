@@ -1146,21 +1146,25 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         match screen_point {
             Some((x, y)) => {
                 let zoom = shell.zoom();
-                let pill = pill_of(s).width(&shell.prefs) * zoom / 2.0 + MARGIN;
+                let ear = shell.prefs.ear() * zoom;
+                // The pill's curved corners are painted, so they count as the pill.
+                let pill = pill_of(s).width(&shell.prefs) * zoom / 2.0 + ear + MARGIN;
                 let panel = shell.window(Pill::Idle);
+                // Below the top edge the curved corners are empty, so the panel is its body.
+                let half = panel.0 / 2.0 - ear;
                 let open_bottom = shell.open_bottom(panel.1);
                 // A pointer above the top edge is on a display stacked over this one.
                 let below = y >= 0.0;
                 let panel_top = shell.prefs.gap() * zoom;
                 outside_panel = !(below
-                    && x.abs() <= panel.0 / 2.0
+                    && x.abs() <= half
                     && y >= panel_top
                     && y <= panel.1);
                 Event::Pointer {
                     near_pill: below
                         && x.abs() <= pill
                         && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
-                    on_panel: below && x.abs() <= panel.0 / 2.0 + MARGIN && y <= open_bottom + MARGIN,
+                    on_panel: below && x.abs() <= half + MARGIN && y <= open_bottom + MARGIN,
                     at_edge: below && x.abs() <= pill && y <= TOP_EDGE,
                     pill_depth: (below
                         && x.abs() <= pill - MARGIN
