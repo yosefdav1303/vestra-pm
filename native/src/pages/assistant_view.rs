@@ -1,7 +1,7 @@
 //! The Assistant page: chat history on the left, the thread, and the composer.
 
 use rune::{El, TextEdit, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, Markdown, SelectOption, TextArea, TextInput};
+use rune_kit::{Kit, Markdown, SelectAppearance, SelectOption, TextArea, TextInput};
 
 use super::ai::MAKERS;
 use super::assistant::{ask, save_chats};
@@ -26,7 +26,7 @@ pub fn chat_name(s: &App) -> String {
 }
 
 fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
-    el().size(26.0, 26.0)
+    el().size(28.0, 28.0)
         .center()
         .radius(7.0)
         .hover_fill(k.c.layer_02)
@@ -485,10 +485,10 @@ fn context_badge(s: &App, k: &Kit) -> Option<El> {
     };
     Some(
         row()
-            .h(24.0)
-            .px(8.0)
+            .h(28.0)
+            .px(9.0)
             .center_y()
-            .radius(7.0)
+            .radius(8.0)
             .fill(k.c.layer_02)
             .label(format!("{} {percent}%", t("Context")))
             .child(
@@ -502,17 +502,15 @@ fn context_badge(s: &App, k: &Kit) -> Option<El> {
 fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let (model_options, model_choice) = model_picks(s);
-    let tools = row()
-        .w_full()
-        .flex_wrap()
-        .gap(8.0)
+    let controls = row()
+        .gap(6.0)
         .center_y()
         .child(
             btn(
                 Some(&ui::CANVAS),
                 t("Design on Canvas"),
                 Look::Outline,
-                true,
+                false,
                 k,
             )
             .key("design")
@@ -523,10 +521,10 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 s,
                 "chat-reasoning",
                 vec![
-                    SelectOption::new("off", t("Reasoning off")),
-                    SelectOption::new("low", t("Reasoning low")),
-                    SelectOption::new("medium", t("Reasoning medium")),
-                    SelectOption::new("high", t("Reasoning high")),
+                    SelectOption::new("off", t("Off")),
+                    SelectOption::new("low", t("Low")),
+                    SelectOption::new("medium", t("Medium")),
+                    SelectOption::new("high", t("High")),
                 ],
                 Some(&s.chat.reasoning),
                 |s, value| {
@@ -537,6 +535,8 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 },
             )
             .label(t("Reasoning mode"))
+            .appearance(SelectAppearance::Field)
+            .width(82.0)
             .build(k, layer),
         )
         .child(
@@ -548,15 +548,18 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 pick_model,
             )
             .label(t("AI model"))
-            // Model IDs share long vendor prefixes, so the default content-sized menu collapses
-            // before their distinguishing suffixes. Give the popup the same width it would use
-            // for full labels instead of sizing it from truncated text.
+            .appearance(SelectAppearance::Field)
+            .width(178.0)
+            // Keep the trigger compact, but let the popup show long vendor prefixes and
+            // distinguishing model suffixes in full.
             .menu_width(360.0)
             .build(k, layer),
-        )
+        );
+    let actions = row()
+        .gap(6.0)
+        .center_y()
         .children(context_badge(s, k))
         .child(super::assistant_attach::button(k))
-        .child(spacer())
         .child(
             tool(&ui::SETTINGS, t("Set up provider"), k)
                 .key("chat-provider")
@@ -566,8 +569,8 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 }),
         )
         .child(
-            el().size(28.0, 24.0)
-                .radius(7.0)
+            el().size(28.0, 28.0)
+                .radius(8.0)
                 .center()
                 .fill(if s.chat.busy() {
                     c.text_base.alpha(0.4)
@@ -581,6 +584,12 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(icon(&ui::ARROW_UP, 14.0).color(ui::rgb("#171717")))
                 .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, false)),
         );
+    let tools = row()
+        .w_full()
+        .center_y()
+        .child(controls)
+        .child(spacer())
+        .child(actions);
     let card = col()
         .w_full()
         .px(15.0)
@@ -599,7 +608,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             TextArea::new(&s.chat.prompt)
                 .plain()
                 .width(None)
-                .auto_grow(2, 160)
+                .auto_grow(1, 160)
                 .placeholder(t("Ask, or type / for skills…"))
                 .on_edit(|s: &mut App| &mut s.chat.prompt)
                 .on_input_paste(|s: &mut App, content, _| {
