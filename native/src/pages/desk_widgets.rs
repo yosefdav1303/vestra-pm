@@ -328,9 +328,15 @@ fn remember_place(s: &mut App, widget: Widget, tx: &mut Tx) {
 /// A widget window's turn: fresh data, the shared timer, its pet and its place.
 pub fn poll(s: &mut App, widget: Widget, tx: &mut Tx) -> bool {
     let mut changed = false;
-    if s.store.stale() || s.store.location_changed() {
+    let moved = s.store.location_changed();
+    if s.store.stale() || moved {
         s.store.reload();
         changed = true;
+    }
+    if moved {
+        // A note being rewritten belongs to the workspace that was left.
+        s.wv.adding = false;
+        s.wv.editing = None;
     }
     if s.refreshed.elapsed() >= super::NOTCH_REFRESH {
         s.refreshed = Instant::now();
