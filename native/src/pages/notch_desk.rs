@@ -360,6 +360,20 @@ pub(super) fn media_tab(s: &App) -> El {
                 .child(el().grow((1.0 - share).max(0.0001))),
         )
         .child(small(minutes(media.duration)));
+    let alone = s.island.shell.prefs.lyrics_only;
+    // Lyrics on their own have the width of the panel; the lock is for reading across a room.
+    let (sung_size, near_size) = match (alone, s.island.shell.prefs.lyrics_lock) {
+        (true, true) => (22.0, 14.0),
+        (true, false) => (18.0, 13.0),
+        _ => (15.0, 11.0),
+    };
+    let near = |words: &str, alpha: f32| {
+        text(words.to_owned())
+            .font(face(near_size, 400.0))
+            .color(ink(alpha))
+            .truncate()
+            .align(rune::Align::Center)
+    };
     let mut lyrics = col().grow(1.0).min_w(0.0).center();
     match (&desk.lyrics, desk.lyric()) {
         (Lyrics::Loading, _) => lyrics = lyrics.child(small(t("Looking for lyrics…").to_owned())),
@@ -369,19 +383,15 @@ pub(super) fn media_tab(s: &App) -> El {
                 .w_full()
                 .gap(5.0)
                 .center()
-                .child(
-                    small(before.unwrap_or(" ").to_owned())
-                        .color(ink(0.42))
-                        .truncate(),
-                )
+                .child(near(before.unwrap_or(" "), 0.42))
                 .child(
                     text(line.to_owned())
-                        .font(face(15.0, 700.0))
+                        .font(face(sung_size, 700.0))
                         .color(ui::rgb(INK))
                         .truncate()
                         .align(rune::Align::Center),
                 )
-                .child(small(after.unwrap_or(" ").to_owned()).truncate());
+                .child(near(after.unwrap_or(" "), 0.65));
             if media.playing {
                 lines_view = roll(lines_view, s.island.lyric_cues);
             }
@@ -421,22 +431,37 @@ pub(super) fn media_tab(s: &App) -> El {
         );
     })
     .key("media-lyrics-lock");
-    body = if s.island.shell.prefs.lyrics_only {
-        body.child(
-            tool(&ui::PANEL, t("Show player").to_owned())
-                .on_press(|s: &mut App| {
-                    super::settings::save(s, "notch.media_lyrics_only", "false");
-                })
-                .key("media-lyrics-only"),
-        )
-        .child(lock)
-        .child(lyrics)
-    } else {
-        body.child(playback)
-            .child(super::notch::divider())
+    let moving = media.playing && !s.island.reduced_motion.get();
+    if alone {
+        // Both sides take the same width, so the lines sit in the middle of the panel.
+        const SIDE: f32 = 62.0;
+        let mut right = row().w(SIDE).center_y().child(el().grow(1.0));
+        if moving {
+            right = right.child(bars());
+        }
+        return body
+            .child(
+                row()
+                    .w(SIDE)
+                    .gap(6.0)
+                    .center_y()
+                    .child(
+                        tool(&ui::PANEL, t("Show player").to_owned())
+                            .on_press(|s: &mut App| {
+                                super::settings::save(s, "notch.media_lyrics_only", "false");
+                            })
+                            .key("media-lyrics-only"),
+                    )
+                    .child(lock),
+            )
             .child(lyrics)
-    };
-    if media.playing && !s.island.reduced_motion.get() {
+            .child(right);
+    }
+    body = body
+        .child(playback)
+        .child(super::notch::divider())
+        .child(lyrics);
+    if moving {
         body = body.child(bars());
     }
     body
