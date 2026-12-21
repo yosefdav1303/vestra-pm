@@ -2,9 +2,9 @@
 
 use chrono::Local;
 use rune::{Color, El, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, TextInput};
+use rune_kit::{Kit, TextArea, TextInput};
 
-use super::desk_widgets::{Widget, frame};
+use super::desk_widgets::{Tint, Widget, frame, tinted};
 use super::parts::face;
 use crate::i18n::t;
 use crate::ui::{self, day_of};
@@ -124,14 +124,74 @@ fn save_task(s: &mut App, tx: &mut Tx) {
     }
 }
 
+/// Note colours, amber first: what a note without a saved colour wears.
+const TINTS: [Tint; 5] = [
+    ("amber", "#e9c98a", "#f5b041", "#2a2110", "#0d0b07"),
+    ("green", "#a7e3bb", "#4ade80", "#10261a", "#070c09"),
+    ("blue", "#a9c9f5", "#60a5fa", "#101f33", "#07090d"),
+    ("pink", "#f3b3cb", "#f472b6", "#2b1222", "#0d070a"),
+    ("gray", "#d4d4d8", "#a1a1aa", "#202023", "#09090b"),
+];
+
+fn tint_at(name: Option<&str>) -> usize {
+    name.and_then(|name| TINTS.iter().position(|tint| tint.0 == name))
+        .unwrap_or(0)
+}
+
+fn tint_name(at: usize) -> &'static str {
+    match TINTS[at.min(TINTS.len() - 1)].0 {
+        "green" => "Green",
+        "blue" => "Blue",
+        "pink" => "Pink",
+        "gray" => "Gray",
+        _ => "Amber",
+    }
+}
+
 fn save_note(s: &mut App, tx: &mut Tx) {
     let Some(words) = typed(s) else { return };
-    let at = super::notch::time_in(&words);
-    if super::notch::add_reminder_at(s, words, at) {
+    // Amber is the note without a colour, so older versions and the Notch read it unchanged.
+    let color = (s.wv.color != 0).then(|| TINTS[s.wv.color.min(TINTS.len() - 1)].0);
+    let saved = match s.wv.editing {
+        Some(id) => super::notch::update_note(s, id, words, color),
+        None => {
+            let at = super::notch::time_in(&words);
+            let made = super::notch::add_note(s, words, at, color);
+            if made {
+                s.wv.note = 0;
+            }
+            made
+        }
+    };
+    if saved {
         s.wv.adding = false;
-        s.wv.note = 0;
+        s.wv.editing = None;
         clear(s, tx);
     }
+}
+
+fn swatches(s: &App) -> El {
+    let mut dots = row().gap(8.0).center_y();
+    for (at, tint) in TINTS.iter().enumerate() {
+        let picked = s.wv.color == at;
+        dots = dots.child(
+            el().size(22.0, 22.0)
+                .center()
+                .radius(11.0)
+                .border(1.5, if picked { ink(0.9) } else { ink(0.0) })
+                .role("button")
+                .label(t(tint_name(at)).to_owned())
+                .focusable(true)
+                .press_on_return()
+                .child(el().size(14.0, 14.0).radius(7.0).fill(ui::rgb(tint.2)))
+                .key(format!("widget-note-color-{}", tint.0))
+                .on_press(move |s: &mut App| {
+                    s.wv.color = at;
+                    super::wake_windows();
+                }),
+        );
+    }
+    dots
 }
 
 fn when(at: i64) -> String {
@@ -146,14 +206,21 @@ fn when(at: i64) -> String {
     }
 }
 
-/// Fast notes, newest first: the words and when they remind.
-pub(super) fn notes(s: &App) -> Vec<(i64, String, Option<i64>)> {
-    let mut items: Vec<_> = super::notch::reminders(s)
-        .into_iter()
-        .filter(|(id, _, _)| *id > 0)
-        .collect();
+/// Fast notes, newest first.
+pub(super) fn notes(s: &App) -> Vec<super::notch::FastNote> {
+    let mut items = super::notch::fast_notes(s);
     items.reverse();
     items
+}
+
+/// The colour the Fast note card wears: the one being picked, or the shown note's own.
+fn note_tint(s: &App) -> Tint {
+    if s.wv.adding {
+        return TINTS[s.wv.color.min(TINTS.len() - 1)];
+    }
+    let items = notes(s);
+    let at = s.wv.note.min(items.len().saturating_sub(1));
+    TINTS[tint_at(items.get(at).and_then(|note| note.color.as_deref()))]
 }
 
 fn note(s: &App, k: &Kit) -> El {
@@ -163,17 +230,41 @@ fn note(s: &App, k: &Kit) -> El {
             .w_full()
             .grow(1.0)
             .gap(10.0)
-            .child(input(
-                s,
-                t("Write a note"),
-                "widget-note-input",
-                save_note,
-                k,
-            ))
-            .child(dim(
-                t("Add a time like 14:30 to be reminded then.").to_owned()
-            ))
-            .child(spacer())
+            .child(
+                el().w_full()
+                    .grow(1.0)
+                    .h(0.0)
+                    .px(12.0)
+                    .py(9.0)
+                    .radius(11.0)
+                    .fill(ink(0.06))
+                    .border(1.0, ink(0.09))
+                    .scroll(rune::ScrollSpec::default())
+                    .child(
+                        TextArea::new(&s.new_task)
+                            .plain()
+                            .placeholder(t("Write a note"))
+                            .width(None)
+                            .auto_grow(6, 200)
+                            .return_inserts_newline(true)
+                            .on_edit(|s: &mut App| &mut s.new_task)
+                            .on_submit(save_note)
+                            .build(k)
+                            .key("widget-note-input"),
+                    ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(swatches(s))
+                    .child(
+                        dim(t("A time like 14:30 sets a reminder.").to_owned())
+                            .grow(1.0)
+                            .w(0.0),
+                    ),
+            )
             .child(
                 row()
                     .w_full()
@@ -186,25 +277,33 @@ fn note(s: &App, k: &Kit) -> El {
                     .child(
                         button(t("Cancel"), None, false)
                             .key("widget-note-cancel")
-                            .on_press(|s: &mut App| s.wv.adding = false),
+                            .on_press(|s: &mut App| {
+                                s.wv.adding = false;
+                                s.wv.editing = None;
+                                super::wake_windows();
+                            }),
                     ),
             );
     }
     let at = s.wv.note.min(items.len().saturating_sub(1));
     let mut body = col().w_full().grow(1.0).gap(10.0);
     match items.get(at) {
-        Some((_, words, remind)) => {
+        Some(note) => {
             body = body.child(
-                el().w_full().grow(1.0).h(0.0).clip_rounded(0.0).child(
-                    text(words.clone())
-                        .font(ui::display(18.0, 600.0).lh(25.0))
-                        .color(ink(0.96))
-                        .wrap(),
-                ),
+                el().w_full()
+                    .grow(1.0)
+                    .h(0.0)
+                    .scroll(rune::ScrollSpec::default())
+                    .child(
+                        text(note.shown.clone())
+                            .font(ui::display(18.0, 600.0).lh(25.0))
+                            .color(ink(0.96))
+                            .wrap(),
+                    ),
             );
             let mut foot = row().w_full().gap(8.0).center_y();
-            if let Some(remind) = remind {
-                let late = *remind <= Local::now().timestamp();
+            if let Some(remind) = note.at {
+                let late = remind <= Local::now().timestamp();
                 let tone = ui::rgb(if late { RED } else { AMBER });
                 foot = foot.child(
                     row()
@@ -215,7 +314,7 @@ fn note(s: &App, k: &Kit) -> El {
                         .radius(13.0)
                         .fill(tone.alpha(0.12))
                         .child(icon(&ui::BELL, 12.0).color(tone))
-                        .child(text(when(*remind)).font(face(12.0, 600.0)).color(tone)),
+                        .child(text(when(remind)).font(face(12.0, 600.0)).color(tone)),
                 );
             }
             foot = foot.child(spacer());
@@ -240,7 +339,10 @@ fn note(s: &App, k: &Kit) -> El {
                         )
                         .child(icon(&ui::CHEVRON_RIGHT, 12.0).color(ink(0.62)))
                         .key("widget-note-next")
-                        .on_press(move |s: &mut App| s.wv.note = next),
+                        .on_press(move |s: &mut App| {
+                            s.wv.note = next;
+                            super::wake_windows();
+                        }),
                 );
             }
             body = body.child(foot);
@@ -259,21 +361,39 @@ fn note(s: &App, k: &Kit) -> El {
             .key("widget-note-new")
             .on_press(|s: &mut App| {
                 s.wv.adding = true;
+                s.wv.editing = None;
+                s.wv.color = 0;
                 s.new_task = rune::TextEdit::new("");
                 s.new_task.focused = true;
+                super::wake_windows();
             }),
     );
-    if let Some((id, _, _)) = items.get(at) {
-        let id = *id;
-        buttons = buttons.child(
-            button(t("Done"), None, false)
-                .key("widget-note-done")
-                .on_press(move |s: &mut App| {
-                    super::notch::remove_reminder(s, id);
-                    s.wv.note = 0;
-                    super::wake_windows();
-                }),
-        );
+    if let Some(note) = items.get(at) {
+        let id = note.id;
+        let words = note.text.clone();
+        let color = tint_at(note.color.as_deref());
+        buttons = buttons
+            .child(
+                button(t("Edit"), Some(&ui::PENCIL), false)
+                    .key("widget-note-edit")
+                    .on_press(move |s: &mut App| {
+                        s.wv.adding = true;
+                        s.wv.editing = Some(id);
+                        s.wv.color = color;
+                        s.new_task = rune::TextEdit::new(&words);
+                        s.new_task.focused = true;
+                        super::wake_windows();
+                    }),
+            )
+            .child(
+                button(t("Done"), None, false)
+                    .key("widget-note-done")
+                    .on_press(move |s: &mut App| {
+                        super::notch::remove_reminder(s, id);
+                        s.wv.note = 0;
+                        super::wake_windows();
+                    }),
+            );
     }
     body.child(buttons)
 }
@@ -673,7 +793,7 @@ fn sprint(s: &App) -> (Option<String>, El) {
 
 pub fn view(s: &App, widget: Widget, k: &Kit) -> El {
     let (note_text, body) = match widget {
-        Widget::Note => (None, note(s, k)),
+        Widget::Note => return tinted(widget, None, note(s, k), Some(note_tint(s))),
         Widget::Today => (
             Some(super::date_picker::short_day(ui::today())),
             today(s, k),
