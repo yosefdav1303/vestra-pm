@@ -143,6 +143,8 @@ if ($env:GITHUB_ACTIONS) {
     Stop-Process -Id $process.Id
     $process.WaitForExit()
   }
+  $env:VESTRA_NOTCH_GPU = $null
+  $env:VESTRA_NOTCH_CPU = $null
 }
 $process = Start-Process $Exe -PassThru -RedirectStandardError (Join-Path $Out "notch.log")
 Start-Sleep -Seconds 15
