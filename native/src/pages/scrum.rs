@@ -454,6 +454,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
 /// The five status columns, with the card being dragged drawn on top.
 pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
     let mut lanes = row()
+        .key("board-lanes")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -512,23 +513,23 @@ pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
         .children(super::scrum_drag::ghost(s, k))
 }
 
-/// Brings the nearest column cut off on that side of the board into view.
+/// Scrolls the board until the nearest column cut off on that side shows whole, or as far
+/// toward it as the board is wide.
 fn step(s: &App, tx: &mut Tx, right: bool) {
     let [left, _, width, _] = s.scrum.lanes.board;
-    let lanes = s.scrum.lanes.columns.iter().enumerate();
-    let next = if right {
+    let lanes = s.scrum.lanes.columns.iter().filter(|lane| lane[2] > 0.0);
+    let by = if right {
         lanes
-            .filter(|(_, lane)| lane[2] > 0.0 && lane[0] + lane[2] > left + width + 1.0)
-            .map(|(index, _)| index)
-            .next()
+            .map(|lane| lane[0] + lane[2] - (left + width))
+            .find(|past| *past > 1.0)
     } else {
         lanes
-            .filter(|(_, lane)| lane[2] > 0.0 && lane[0] < left - 1.0)
-            .map(|(index, _)| index)
-            .last()
+            .map(|lane| lane[0] - left)
+            .rfind(|past| *past < -1.0)
     };
-    if let Some(index) = next {
-        tx.scroll_into_view(format!("column-{}", ui::STATUSES[index]));
+    if let Some(by) = by {
+        let at = left - s.scrum.lanes.columns[0][0];
+        tx.scroll_to_x("board-lanes", at + by.clamp(-width, width));
     }
 }
 
