@@ -2142,9 +2142,11 @@ fn panel(s: &App, k: &Kit) -> El {
         .child(el().w(1.0).h(20.0).fill(ink(0.15)))
         .child(tools(s));
     let panel_height = s.island.shell.panel_height();
+    // Locked lyrics give the tab bar's height back, so the panel is that much shorter.
+    let bare = panel_height < PANEL_SIZE.1;
     let mut inner = row()
         .w_full()
-        .h(panel_height - 48.0)
+        .h(panel_height - if bare { 0.0 } else { island::RAIL })
         .px(23.0)
         .py(8.0)
         .center_y()
@@ -2171,7 +2173,7 @@ fn panel(s: &App, k: &Kit) -> El {
     col()
         .size(PANEL_SIZE.0, panel_height)
         .child(inner.child(content.child(body).key(format!("notch-body-{tab}"))))
-        .child(rail)
+        .children((!bare).then_some(rail))
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx| {
             if !matches!(key.key, rune::Key::Escape) {
                 return false;

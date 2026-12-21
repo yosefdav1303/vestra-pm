@@ -87,7 +87,6 @@ pub struct Prefs {
     pub focus: bool,
     pub agenda: bool,
     pub lyrics: bool,
-    pub lyrics_only: bool,
     pub lyrics_lock: bool,
 }
 
@@ -159,7 +158,6 @@ impl Prefs {
             focus: on("notch.pill_focus"),
             agenda: reminders && on("notch.pill_agenda"),
             lyrics: on("notch.pill_lyrics"),
-            lyrics_only: setting("notch.media_lyrics_only").as_deref() == Some("true"),
             lyrics_lock: setting("notch.media_lyrics_lock").as_deref() == Some("true"),
         }
     }
@@ -797,14 +795,13 @@ fn ask_chat_open(s: &App) -> bool {
         && !s.island.ask_translate
 }
 
-/// Lyrics-only view with its lock on: the panel stays open until the handle closes it.
+/// The Media tab with its lock on: lyrics alone, no tab bar, open until it is unlocked.
 fn lyrics_locked(s: &App) -> bool {
     let prefs = &s.island.shell.prefs;
     s.island.shell.open()
         && s.island.detail.is_none()
         && s.island.tab == super::notch::MEDIA_TAB
         && s.island.desk.media.is_some()
-        && prefs.lyrics_only
         && prefs.lyrics_lock
 }
 
@@ -910,17 +907,27 @@ pub fn toggle_panel(s: &mut App, tx: &mut Tx) {
     }
 }
 
-fn next_panel_height(open: bool, ask: bool) -> f32 {
-    if open && ask { ASK_PANEL.1 } else { PANEL.1 }
+/// The row of tabs under the panel, which locked lyrics do without.
+pub const RAIL: f32 = 48.0;
+
+fn next_panel_height(open: bool, ask: bool, lyrics: bool) -> f32 {
+    if open && ask {
+        ASK_PANEL.1
+    } else if lyrics {
+        PANEL.1 - RAIL
+    } else {
+        PANEL.1
+    }
 }
 
 /// Follows the active tab's height. A shrink remembers the taller height as a hover boundary,
 /// because the pointer that clicked the bottom rail is suddenly below the smaller panel.
 pub fn sync_panel_height(s: &mut App) -> bool {
-    s.island.shell.pinned = ask_chat_open(s) || lyrics_locked(s);
+    let lyrics = lyrics_locked(s);
+    s.island.shell.pinned = ask_chat_open(s) || lyrics;
     let shell = &mut s.island.shell;
     let ask = shell.open() && s.island.detail.is_none() && s.island.tab == super::notch::TABS.len() - 1;
-    let next = next_panel_height(shell.open(), ask);
+    let next = next_panel_height(shell.open(), ask, lyrics);
     let previous = shell.panel_height;
     if next < previous && shell.open() {
         shell.shrunk_from = Some(previous);

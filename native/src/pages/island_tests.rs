@@ -557,9 +557,10 @@ fn panel_fits_each_display_without_changing_preferred_zoom() {
 
 #[test]
 fn ask_panel_grows_and_other_tabs_return_to_the_base_height() {
-    assert_eq!(next_panel_height(true, false), PANEL.1);
-    assert_eq!(next_panel_height(true, true), ASK_PANEL.1);
-    assert_eq!(next_panel_height(false, false), PANEL.1);
+    assert_eq!(next_panel_height(true, false, false), PANEL.1);
+    assert_eq!(next_panel_height(true, true, false), ASK_PANEL.1);
+    assert_eq!(next_panel_height(false, false, false), PANEL.1);
+    assert_eq!(next_panel_height(true, false, true), PANEL.1 - RAIL);
 }
 
 #[test]
