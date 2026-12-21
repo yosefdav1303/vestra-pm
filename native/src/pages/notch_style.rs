@@ -88,6 +88,38 @@ pub fn tint(shape: El, theme: usize, glass: bool) -> El {
     )
 }
 
+/// One of the bar's top corners curving out along the screen edge: a square of `size` that
+/// is solid against the bar and falls away in a quarter circle. It wears the colour `tint`
+/// gives that corner of a bar `bar` points in size.
+pub fn ear(theme: usize, bar: (f32, f32), size: f32, right: bool) -> El {
+    let base = ui::rgb("#0a0a0c");
+    let top = ui::rgb(THEMES[theme].2);
+    // Where the bar's top corner falls along the gradient `tint` paints: 0 at the top left.
+    let (across, down) = (2.68_f32.sin() * bar.0, -2.68_f32.cos() * bar.1);
+    let at = if right {
+        across / (across + down).max(1.0)
+    } else {
+        0.0
+    };
+    let mix = (at / 0.69).clamp(0.0, 1.0);
+    let blend = |from: f32, to: f32| from + (to - from) * mix;
+    let color = rune::Color {
+        r: blend(top.r, base.r),
+        g: blend(top.g, base.g),
+        b: blend(top.b, base.b),
+        a: 1.0,
+    };
+    let bend = size * 0.5523;
+    let x = |x: f32| if right { size - x } else { x };
+    let path = rune::shape::Path::new()
+        .move_to([x(0.0), 0.0])
+        .line_to([x(size), 0.0])
+        .line_to([x(size), size])
+        .cubic_to([x(size), size - bend], [x(bend), 0.0], [x(0.0), 0.0])
+        .close();
+    rune::canvas(rune::shape::Shape::new().fill_path(&path, color)).size(size, size)
+}
+
 // Each row is a six-second loop. Decode once and reuse the pixel handles across monitors.
 pub const FRAMES: usize = 40;
 pub const FRAME_MS: u128 = 150;
