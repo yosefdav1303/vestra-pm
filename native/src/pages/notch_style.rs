@@ -120,6 +120,45 @@ pub fn ear(theme: usize, bar: (f32, f32), size: f32, right: bool) -> El {
     rune::canvas(rune::shape::Shape::new().fill_path(&path, color)).size(size, size)
 }
 
+/// A faint light line along the bar's outline, from one curved top corner round the bottom to
+/// the other, so the dark side of the bar still shows its shape on a dark screen. `bar` is
+/// the bar without its corners, `ear` a corner's size and `round` the bottom radius.
+pub fn rim(bar: (f32, f32), ear: f32, round: f32) -> El {
+    let (w, h) = (bar.0 + 2.0 * ear, bar.1);
+    let (bend, turn) = (ear * 0.5523, round * 0.5523);
+    let (left, right, bottom) = (ear + 0.5, w - ear - 0.5, h - 0.5);
+    let path = rune::shape::Path::new()
+        .move_to([0.0, 0.5])
+        .cubic_to([bend, 0.5], [left, ear - bend], [left, ear])
+        .line_to([left, bottom - round])
+        .cubic_to(
+            [left, bottom - round + turn],
+            [left + round - turn, bottom],
+            [left + round, bottom],
+        )
+        .line_to([right - round, bottom])
+        .cubic_to(
+            [right - round + turn, bottom],
+            [right, bottom - round + turn],
+            [right, bottom - round],
+        )
+        .line_to([right, ear])
+        .cubic_to([right, ear - bend], [w - bend, 0.5], [w, 0.5]);
+    let line = rune::Color {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 0.16,
+    };
+    rune::canvas(rune::shape::Shape::new().stroke_path(
+        &path,
+        1.0,
+        rune::shape::LineCap::Butt,
+        line,
+    ))
+    .size(w, h)
+}
+
 // Each row is a six-second loop. Decode once and reuse the pixel handles across monitors.
 pub const FRAMES: usize = 40;
 pub const FRAME_MS: u128 = 150;

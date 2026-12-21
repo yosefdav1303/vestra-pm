@@ -2318,6 +2318,7 @@ pub fn notch(s: &App, k: &Kit) -> El {
             hung = hung.child(body.child(contents));
             if ear > 0.0 {
                 hung = hung.child(notch_style::ear(shell.prefs.theme, (w, h), ear, true));
+                hung = hung.child(notch_style::rim((w, h), ear, round).absolute(0.0, gap));
             }
             hung
         }
