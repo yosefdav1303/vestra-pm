@@ -465,7 +465,6 @@ pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
         .min_h(0.0)
         .gap(14.0)
         .scroll_x()
-        .scroll_edge_fade(24.0)
         .scroll_drag_auto_scroll(rune::DragAutoScroll::default().on_pointer_drag(true));
     for index in 0..ui::STATUSES.len() {
         lanes = lanes.child(column(s, index, items, k));
