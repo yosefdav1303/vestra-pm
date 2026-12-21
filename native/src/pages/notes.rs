@@ -53,8 +53,54 @@ pub fn flush_note(s: &mut App) {
     }
 }
 
+fn untitled(title: &str) -> bool {
+    matches!(title.trim(), "" | "Untitled")
+}
+
+fn untouched(saved_title: &str, saved_body: &str, title: &str, body: &str) -> bool {
+    untitled(saved_title)
+        && untitled(title)
+        && saved_body.trim().is_empty()
+        && body.trim().is_empty()
+}
+
+/// Removes a newly created page that still has no title or body when the user leaves it.
+/// The row is purged rather than sent to Trash: there is no content worth recovering.
+pub fn discard_untouched_note(s: &mut App) -> bool {
+    let Some(id) = s.note else { return false };
+    let Some(note) = s.store.note(id) else { return false };
+    let untouched = untouched(
+        &note.title,
+        &note.body,
+        &s.note_title.text,
+        &s.note_body.text,
+    );
+    let has_subpage = s
+        .store
+        .notes
+        .iter()
+        .any(|page| page.parent_id == Some(id) && page.deleted_at.is_none());
+    if !untouched || has_subpage {
+        return false;
+    }
+    let removed = s
+        .store
+        .write(|connection| {
+            vestra_core::delete_note(connection, id)?;
+            vestra_core::purge_note_row(connection, id)
+        })
+        .is_some();
+    if removed {
+        close_note(s);
+    }
+    removed
+}
+
 pub fn open_note(s: &mut App, id: i64) {
     flush_note(s);
+    if s.note != Some(id) {
+        discard_untouched_note(s);
+    }
     let Some(note) = s.store.note(id) else { return };
     s.note_title = TextEdit::new(note.title.clone());
     s.note_body = TextEdit::new(note.body.clone());
@@ -81,4 +127,19 @@ pub(super) fn close_note(s: &mut App) {
 
 pub(super) fn edited(s: &mut App) {
     s.note_dirty = Some(Instant::now());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::untouched;
+
+    #[test]
+    fn only_an_untitled_note_without_text_is_untouched() {
+        assert!(untouched("Untitled", "", "Untitled", ""));
+        assert!(untouched("Untitled", " \n", " ", "\t"));
+        assert!(!untouched("Untitled", "", "Untitled", "first thought"));
+        assert!(!untouched("Untitled", "saved", "Untitled", ""));
+        assert!(!untouched("Untitled", "", "Named placeholder", ""));
+        assert!(!untouched("Named placeholder", "", "Named placeholder", ""));
+    }
 }

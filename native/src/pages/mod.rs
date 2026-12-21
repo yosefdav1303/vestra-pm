@@ -150,7 +150,7 @@ pub use focus::{Timer, focus, share_wakes, tick_focus, wake_windows};
 pub use home::home;
 pub use library::new_note;
 pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, tick_alerts, wanted_size as notch_size};
-pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, flush_note, open_note};
+pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, discard_untouched_note, flush_note, open_note};
 pub use notes_page::{NotesView, notes, notes_actions, paste_note};
 pub use onboarding::{due as welcome_due, onboarding};
 pub use palette::{PaletteView, open_palette, palette};
