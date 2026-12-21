@@ -1106,6 +1106,8 @@ pub fn t(source: &str) -> &str {
         "Paused" => "Dijeda",
         "Archived" => "Diarsipkan",
         "Previous" => "Sebelumnya",
+        "Scroll left" => "Geser ke kiri",
+        "Scroll right" => "Geser ke kanan",
         "Next" => "Berikutnya",
         "more" => "lagi",
         "Start" => "Mulai",

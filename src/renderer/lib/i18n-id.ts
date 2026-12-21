@@ -483,6 +483,8 @@ export const ID: Record<string, string> = {
   Untitled: "Tanpa judul",
   "Unknown artist": "Artis tidak diketahui",
   Previous: "Sebelumnya",
+  "Scroll left": "Geser ke kiri",
+  "Scroll right": "Geser ke kanan",
   Play: "Putar",
   "Song lyrics": "Lirik lagu",
   "Looking for lyrics…": "Mencari lirik…",
