@@ -12,10 +12,11 @@ static WINDOWS: Mutex<Option<HashMap<String, isize>>> = Mutex::new(None);
 #[cfg(windows)]
 static SHOWN: Mutex<Option<HashMap<String, ([i32; 4], bool)>>> = Mutex::new(None);
 
-// Rune needs a GPU device for native alpha windows. Windows can instead
-// composite a CPU-painted window using a color key and a layer opacity.
+// Native alpha is the default: keying one colour out of a CPU-painted window leaves
+// a dark fringe in every anti-aliased edge. CPU mode stays as a low-memory fallback.
 pub fn keyed_notch() -> bool {
     cfg!(windows)
+        && std::env::var_os("VESTRA_NOTCH_CPU").is_some()
         && std::env::var_os("VESTRA_NOTCH_GPU").is_none()
         && std::env::var_os("VESTRA_NOTCH_OPAQUE").is_none()
 }

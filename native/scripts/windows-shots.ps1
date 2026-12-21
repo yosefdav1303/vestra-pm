@@ -130,8 +130,12 @@ function Memory($process, $mode) {
 if ($env:GITHUB_ACTIONS) {
   Point 200 600
   "Displays: $([System.Windows.Forms.Screen]::AllScreens.Count)" | Set-Content (Join-Path $Out "memory.txt")
-  foreach ($renderer in @("GPU", "default")) {
-    if ($renderer -eq "GPU") { $env:VESTRA_NOTCH_GPU = "1" } else { $env:VESTRA_NOTCH_GPU = $null }
+  foreach ($renderer in @("GPU", "CPU")) {
+    if ($renderer -eq "GPU") {
+      $env:VESTRA_NOTCH_GPU = "1"; $env:VESTRA_NOTCH_CPU = $null
+    } else {
+      $env:VESTRA_NOTCH_GPU = $null; $env:VESTRA_NOTCH_CPU = "1"
+    }
     $process = Start-Process $Exe -ArgumentList "--autostart" -PassThru -RedirectStandardError (Join-Path $Out "startup-$renderer.log")
     Start-Sleep -Seconds 15
     Memory $process "Notch only ($renderer)"
