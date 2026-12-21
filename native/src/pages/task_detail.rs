@@ -738,18 +738,24 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .child(pair(
             field(
                 t("Priority"),
-                select(
-                    s,
-                    "detail-priority",
-                    priorities,
-                    Some(&detail.priority),
-                    |s, value| {
-                        if let Some(detail) = &mut s.detail {
-                            detail.priority = value.to_owned();
-                        }
-                    },
-                )
-                .build(k, &mut menus),
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .child(super::scrum::priority_bars(&detail.priority, k))
+                    .child(
+                        select(
+                            s,
+                            "detail-priority",
+                            priorities,
+                            Some(&detail.priority),
+                            |s, value| {
+                                if let Some(detail) = &mut s.detail {
+                                    detail.priority = value.to_owned();
+                                }
+                            },
+                        )
+                        .build(k, &mut menus),
+                    ),
                 k,
             ),
             field(
