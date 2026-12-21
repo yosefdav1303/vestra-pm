@@ -499,6 +499,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             s.palette.open = false;
             pages::flush_note(s);
             if page == Page::Notes {
+                pages::discard_untouched_note(s);
                 (s.note, s.nv.block) = (None, None);
             }
             if s.projects.open.is_some() {
@@ -1104,6 +1105,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if !s.notch {
+        if s.page != Page::Notes {
+            changed |= pages::discard_untouched_note(s);
+        }
         changed |= apply_notch_jump(s);
         changed |= pages::pdf_tools::tick(s, tx);
         if s.page == Page::Settings && s.set.section == 1 {
@@ -1150,6 +1154,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {
     pages::flush_note(s);
+    pages::discard_untouched_note(s);
     tray::stop();
 }
 

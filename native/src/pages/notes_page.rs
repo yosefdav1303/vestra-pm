@@ -5,7 +5,9 @@ use rune::{Color, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{CodeEditor, Dialog, Kit, SelectOption, TextArea, TextInput};
 use vestra_core::Note;
 
-use super::notes::{ARCHIVE_FOLDER, close_note, edited, flush_note, open_note};
+use super::notes::{
+    ARCHIVE_FOLDER, close_note, discard_untouched_note, edited, flush_note, open_note,
+};
 use super::notes_code::{blocks, looks_like_sql, query, sql_block};
 use super::notes_tools as tools;
 use crate::i18n::t;
@@ -1738,6 +1740,7 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
                 .on_press(|s: &mut App| {
                     flush_note(s);
                     if s.note_dirty.is_none() {
+                        discard_untouched_note(s);
                         close_note(s);
                     }
                 }),
