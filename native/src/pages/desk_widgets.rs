@@ -124,6 +124,10 @@ pub struct WidgetView {
     pub note: usize,
     /// The Today or Fast note widget is taking a new line.
     pub adding: bool,
+    /// The saved Fast note being rewritten.
+    pub editing: Option<i64>,
+    /// The colour picked for the note in the editor, as its place in the palette.
+    pub color: usize,
     /// Where the window was last seen, and since when it has rested there.
     seen: Option<((i32, i32), Instant)>,
     saved: Option<(i32, i32)>,
@@ -324,9 +328,15 @@ fn remember_place(s: &mut App, widget: Widget, tx: &mut Tx) {
 /// A widget window's turn: fresh data, the shared timer, its pet and its place.
 pub fn poll(s: &mut App, widget: Widget, tx: &mut Tx) -> bool {
     let mut changed = false;
-    if s.store.stale() || s.store.location_changed() {
+    let moved = s.store.location_changed();
+    if s.store.stale() || moved {
         s.store.reload();
         changed = true;
+    }
+    if moved {
+        // A note being rewritten belongs to the workspace that was left: its words stay
+        // and are saved as a new note here.
+        s.wv.editing = None;
     }
     if s.refreshed.elapsed() >= super::NOTCH_REFRESH {
         s.refreshed = Instant::now();
@@ -421,23 +431,35 @@ pub fn settings(s: &App, k: &Kit) -> El {
 
 /// The frame every widget shares: the card, its header and the close button.
 pub(super) fn frame(widget: Widget, note: Option<String>, body: El) -> El {
+    tinted(widget, note, body, None)
+}
+
+/// A card colour: its name, the header ink, the border, and the gradient from top to bottom.
+pub(super) type Tint = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+
+pub(super) fn tinted(widget: Widget, note: Option<String>, body: El, tint: Option<Tint>) -> El {
     let ink = |alpha: f32| rune::Color {
         r: 1.0,
         g: 1.0,
         b: 1.0,
         a: alpha,
     };
-    let warm = widget == Widget::Note;
     let mut head = row()
         .w_full()
         .h(20.0)
         .gap(8.0)
         .center_y()
-        .child(icon(widget.glyph(), 14.0).color(if warm { ui::rgb("#e9c98a") } else { ink(0.62) }))
+        .child(icon(widget.glyph(), 14.0).color(tint.map_or(ink(0.62), |tint| ui::rgb(tint.1))))
         .child(
             text(t(widget.name()).to_owned())
                 .font(face(12.0, 600.0))
-                .color(if warm { ui::rgb("#e9c98a") } else { ink(0.62) }),
+                .color(tint.map_or(ink(0.62), |tint| ui::rgb(tint.1))),
         )
         .child(spacer());
     if let Some(note) = note {
@@ -466,22 +488,17 @@ pub(super) fn frame(widget: Widget, note: Option<String>, body: El) -> El {
         .radius(RADIUS)
         .border(
             1.0,
-            if warm {
-                ui::rgb("#f5b041").alpha(0.22)
-            } else {
-                ink(0.09)
-            },
+            tint.map_or(ink(0.09), |tint| ui::rgb(tint.2).alpha(0.22)),
         )
         .window_drag()
         .child(head)
         .child(body);
-    let card = if warm {
-        card.linear_gradient(
+    let card = match tint {
+        Some(tint) => card.linear_gradient(
             std::f32::consts::PI * 0.9,
-            [(0.0, ui::rgb("#2a2110")), (0.7, ui::rgb("#0d0b07"))],
-        )
-    } else {
-        card.fill(ui::rgb("#09090b"))
+            [(0.0, ui::rgb(tint.3)), (0.7, ui::rgb(tint.4))],
+        ),
+        None => card.fill(ui::rgb("#09090b")),
     };
     // Behind the rounded corners: clear where the window has alpha, the keyed colour on Windows.
     let back = el().w_full().h_full().child(card);

@@ -397,6 +397,84 @@ struct Reminder {
     at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     project_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+}
+
+/// A saved note as the Fast note widget edits it: the words as typed, without the project name.
+pub struct FastNote {
+    pub id: i64,
+    pub text: String,
+    pub shown: String,
+    pub at: Option<i64>,
+    pub color: Option<String>,
+}
+
+pub fn fast_notes(s: &App) -> Vec<FastNote> {
+    saved_reminders(s)
+        .into_iter()
+        .map(|item| FastNote {
+            id: item.id,
+            shown: match s.store.project_name(item.project_id) {
+                Some(name) => format!("{name} · {}", item.text),
+                None => item.text.clone(),
+            },
+            text: item.text,
+            at: item.at,
+            color: item.color,
+        })
+        .collect()
+}
+
+pub fn add_note(s: &mut App, text: String, at: Option<i64>, color: Option<&str>) -> bool {
+    edit_reminders(s, |items| {
+        let id = items
+            .iter()
+            .filter_map(|item| item["id"].as_i64())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        items.push(serde_json::json!(Reminder {
+            id,
+            text,
+            at,
+            project_id: None,
+            color: color.map(str::to_owned),
+        }));
+    })
+}
+
+/// Rewrite a note. A time changed in the words moves the reminder, which may then be announced again.
+pub fn update_note(s: &mut App, id: i64, text: String, color: Option<&str>) -> bool {
+    edit_reminders(s, |items| {
+        let Some(item) = items
+            .iter_mut()
+            .find(|item| item["id"].as_i64() == Some(id))
+        else {
+            return;
+        };
+        if item["text"].as_str() != Some(&text) {
+            let at = time_in(&text);
+            // The same clock time in the old words means the reminder was not moved.
+            if at != item["text"].as_str().and_then(time_in) {
+                item["at"] = serde_json::json!(at);
+                if let Some(fields) = item.as_object_mut() {
+                    fields.remove("alerted");
+                }
+            }
+            item["text"] = serde_json::json!(text);
+        }
+        if let Some(fields) = item.as_object_mut() {
+            match color {
+                Some(color) => {
+                    fields.insert("color".to_owned(), serde_json::json!(color));
+                }
+                None => {
+                    fields.remove("color");
+                }
+            }
+        }
+    })
 }
 
 fn saved_reminders(s: &App) -> Vec<Reminder> {
@@ -468,6 +546,8 @@ pub(super) fn claim_reminder_alerts(s: &mut App, now: i64) -> Vec<String> {
 /// A time written as `14:30` in the words, as today's timestamp (tomorrow's once it has passed).
 pub fn time_in(words: &str) -> Option<i64> {
     let at = words.split_whitespace().find_map(|word| {
+        // "14:30." at the end of a sentence is still 14:30; a signed "-05:00" is an offset.
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric() && !"+-−".contains(c));
         let (hour, minute) = word.split_once(':')?;
         chrono::NaiveTime::from_hms_opt(hour.parse().ok()?, minute.parse().ok()?, 0)
     })?;
@@ -498,7 +578,8 @@ fn insert_reminder(s: &mut App, text: String, at: Option<i64>, project_id: Optio
             id,
             text,
             at,
-            project_id
+            project_id,
+            color: None,
         }));
     })
 }
