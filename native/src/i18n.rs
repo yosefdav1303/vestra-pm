@@ -1481,9 +1481,12 @@ pub fn t(source: &str) -> &str {
         "Select all" => "Tandai semua",
         "1 day left" => "Sisa 1 hari",
         "1 task left" => "Sisa 1 tugas",
-        "Add a time like 14:30 to be reminded then." => {
-            "Tulis jam seperti 14:30 supaya diingatkan saat itu."
-        }
+        "A time like 14:30 sets a reminder." => "Jam seperti 14:30 jadi pengingat.",
+        "Amber" => "Kuning",
+        "Green" => "Hijau",
+        "Blue" => "Biru",
+        "Pink" => "Merah muda",
+        "Gray" => "Abu-abu",
         "Behavior" => "Perilaku",
         "Ended" => "Sudah berakhir",
         "Ends today" => "Berakhir hari ini",
