@@ -1,7 +1,7 @@
 //! The Scrum board, drawn after the React client's sprint board.
 
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Dialog, Kit, TextInput};
+use rune_kit::{Dialog, Kit, ScrollBar, ScrollBarStyle, TextInput};
 use vestra_core::{Sprint, Task};
 
 use super::parts::{Look, btn};
@@ -469,16 +469,16 @@ pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
     for index in 0..ui::STATUSES.len() {
         lanes = lanes.child(column(s, index, items, k));
     }
-    let [left, _, width, _] = s.scrum.lanes.board;
-    let overflows = width > 0.0
-        && s.scrum.lanes.columns.iter().any(|lane| {
-            lane[2] > 0.0 && (lane[0] < left - 1.0 || lane[0] + lane[2] > left + width + 1.0)
-        });
+    let lanes = lanes.scroll_bar_styled(
+        ScrollBarStyle::native(k.c.border_muted, k.c.border_strong)
+            .inside()
+            .always_visible()
+            .horizontal(),
+    );
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(8.0)
         .child(
             col()
                 .w_full()
@@ -487,55 +487,7 @@ pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
                 .on_layout(|s: &mut App, rect| s.scrum.lanes.board = rect)
                 .child(lanes),
         )
-        .children(overflows.then(|| {
-            row()
-                .w_full()
-                .gap(8.0)
-                .justify_center()
-                .child(
-                    btn(
-                        Some(&ui::CHEVRON_LEFT),
-                        t("Scroll left"),
-                        Look::Outline,
-                        true,
-                        k,
-                    )
-                    .key("board-left")
-                    .on_press_tx(|s: &mut App, tx: &mut Tx| step(s, tx, false)),
-                )
-                .child(
-                    btn(
-                        Some(&ui::CHEVRON_RIGHT),
-                        t("Scroll right"),
-                        Look::Outline,
-                        true,
-                        k,
-                    )
-                    .key("board-right")
-                    .on_press_tx(|s: &mut App, tx: &mut Tx| step(s, tx, true)),
-                )
-        }))
         .children(super::scrum_drag::ghost(s, k))
-}
-
-/// Scrolls the board until the nearest column cut off on that side shows whole, or as far
-/// toward it as the board is wide.
-fn step(s: &App, tx: &mut Tx, right: bool) {
-    let [left, _, width, _] = s.scrum.lanes.board;
-    let lanes = s.scrum.lanes.columns.iter().filter(|lane| lane[2] > 0.0);
-    let by = if right {
-        lanes
-            .map(|lane| lane[0] + lane[2] - (left + width))
-            .find(|past| *past > 1.0)
-    } else {
-        lanes
-            .map(|lane| lane[0] - left)
-            .rfind(|past| *past < -1.0)
-    };
-    if let Some(by) = by {
-        let at = left - s.scrum.lanes.columns[0][0];
-        tx.scroll_to_x("board-lanes", at + by.clamp(-width, width));
-    }
 }
 
 /// The confirmation shown before a completed task leaves Done through a board drag.
