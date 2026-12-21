@@ -152,7 +152,12 @@ fn save_note(s: &mut App, tx: &mut Tx) {
     let Some(words) = typed(s) else { return };
     // Amber is the note without a colour, so older versions and the Notch read it unchanged.
     let color = (s.wv.color != 0).then(|| TINTS[s.wv.color.min(TINTS.len() - 1)].0);
-    let saved = match s.wv.editing {
+    // A note removed elsewhere while it was being rewritten is saved as a new one.
+    let editing = s
+        .wv
+        .editing
+        .filter(|id| notes(s).iter().any(|note| note.id == *id));
+    let saved = match editing {
         Some(id) => super::notch::update_note(s, id, words, color),
         None => {
             let at = super::notch::time_in(&words);
