@@ -121,6 +121,11 @@ pub(super) fn close_note(s: &mut App) {
     s.nv.meeting = None;
     s.nv.source = None;
     s.nv.extract = None;
+    s.nv.tools.history = None;
+    s.nv.tools.pictures.clear();
+    s.nv.zoom = None;
+    s.note_body = TextEdit::new("");
+    s.note_title = TextEdit::new("");
     s.note = None;
     s.note_dirty = None;
 }

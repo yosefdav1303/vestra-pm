@@ -35,48 +35,57 @@ struct Entry {
 }
 
 fn entries(s: &App, trash: bool) -> Vec<Entry> {
-    let note = |note: &vestra_core::Note| Entry {
-        note: true,
-        id: note.id,
-        name: note.title.clone(),
-        origin: "Pages".to_owned(),
-        at: note.deleted_at.unwrap_or(note.updated_at),
+    let entry = |note, id, name, project_id, at| Entry {
+        note,
+        id,
+        name,
+        origin: if note {
+            "Pages".to_owned()
+        } else {
+            s.store
+                .project_name(project_id)
+                .unwrap_or("Tasks")
+                .to_owned()
+        },
+        at,
     };
-    let task = |task: &vestra_core::Task| Entry {
-        note: false,
-        id: task.id,
-        name: task.title.clone(),
-        origin: s
+    if trash {
+        return s
             .store
-            .project_name(task.project_id)
-            .unwrap_or("Tasks")
-            .to_owned(),
-        at: task.deleted_at.unwrap_or(task.updated_at),
-    };
-    let mut rows: Vec<Entry> = if trash {
-        s.store
-            .trashed_notes
+            .trash
             .iter()
-            .map(note)
-            .chain(s.store.trashed_tasks.iter().map(task))
-            .collect()
-    } else {
-        let notes = s
-            .store
-            .notes
-            .iter()
-            .filter(|note| note.folder == ARCHIVE_FOLDER)
-            .map(note);
-        notes
-            .chain(
-                s.store
-                    .tasks
-                    .iter()
-                    .filter(|task| task.status == "cancelled")
-                    .map(task),
+            .map(|item| {
+                entry(
+                    item.note,
+                    item.id,
+                    item.title.clone(),
+                    item.project_id,
+                    item.deleted_at,
+                )
+            })
+            .collect();
+    }
+    let notes = s
+        .store
+        .notes
+        .iter()
+        .filter(|note| note.folder == ARCHIVE_FOLDER)
+        .map(|note| entry(true, note.id, note.title.clone(), None, note.updated_at));
+    let tasks = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| task.status == "cancelled")
+        .map(|task| {
+            entry(
+                false,
+                task.id,
+                task.title.clone(),
+                task.project_id,
+                task.updated_at,
             )
-            .collect()
-    };
+        });
+    let mut rows: Vec<Entry> = notes.chain(tasks).collect();
     rows.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     rows
 }
