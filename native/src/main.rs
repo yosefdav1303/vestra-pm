@@ -1108,7 +1108,10 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         if s.page != Page::Notes {
             changed |= pages::discard_untouched_note(s);
         }
-        changed |= apply_notch_jump(s);
+        if let Some(jump) = take_notch_jump() {
+            refresh_main(s, Some(jump));
+            changed = true;
+        }
         changed |= pages::pdf_tools::tick(s, tx);
         if s.page == Page::Settings && s.set.section == 1 {
             changed |= pages::tick_preview(s, tx);
@@ -1379,12 +1382,10 @@ fn take_notch_jump() -> Option<NotchJump> {
     PENDING_JUMP.lock().ok().and_then(|mut slot| slot.take())
 }
 
-fn apply_notch_jump(s: &mut App) -> bool {
-    let Some(jump) = take_notch_jump() else {
-        return false;
-    };
-    s.store.reload();
+fn refresh_main(s: &mut App, jump: Option<NotchJump>) {
     pages::flush_note(s);
+    s.store.refresh_on_focus();
+    let Some(jump) = jump else { return };
     match jump {
         NotchJump::Page(page) => {
             s.page = page;
@@ -1406,15 +1407,12 @@ fn apply_notch_jump(s: &mut App) -> bool {
             pages::select_settings(s, section);
         }
     }
-    true
 }
 
 /// Picks up what the Notch saved while the main window was in the background.
 fn reread(s: &mut App, focused: bool, _: &mut Tx) {
     if focused {
-        pages::flush_note(s);
-        s.store.reload();
-        apply_notch_jump(s);
+        refresh_main(s, take_notch_jump());
     }
 }
 

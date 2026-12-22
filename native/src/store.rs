@@ -21,6 +21,35 @@ pub struct WorkBlock {
     pub remind: bool,
 }
 
+pub struct TrashItem {
+    pub note: bool,
+    pub id: i64,
+    pub title: String,
+    pub project_id: Option<i64>,
+    pub deleted_at: i64,
+}
+
+fn trash_items(db: &Connection) -> rusqlite::Result<Vec<TrashItem>> {
+    db.prepare(
+        "SELECT 1 AS note, id, title, NULL, deleted_at, updated_at
+         FROM notes WHERE deleted_at IS NOT NULL
+         UNION ALL
+         SELECT 0, id, title, project_id, deleted_at, NULL
+         FROM tasks WHERE deleted_at IS NOT NULL
+         ORDER BY deleted_at DESC, note DESC, updated_at DESC, id DESC",
+    )?
+    .query_map([], |row| {
+        Ok(TrashItem {
+            note: row.get(0)?,
+            id: row.get(1)?,
+            title: row.get(2)?,
+            project_id: row.get(3)?,
+            deleted_at: row.get(4)?,
+        })
+    })?
+    .collect()
+}
+
 // The Notch opens details in the main window. Keep large task fields there.
 fn notch_tasks(db: &Connection) -> rusqlite::Result<Vec<Task>> {
     db.prepare(
@@ -120,8 +149,7 @@ pub struct Store {
     pub planned: Vec<WorkBlock>,
     pub focus: Vec<FocusSession>,
     pub notes: Vec<Note>,
-    pub trashed_notes: Vec<Note>,
-    pub trashed_tasks: Vec<Task>,
+    pub trash: Vec<TrashItem>,
     pub files: Vec<FileAsset>,
     pub attachments: Vec<(i64, i64)>,
     /// Workspace folders on disk, for the Files page.
@@ -290,6 +318,27 @@ impl Store {
         }
     }
 
+    pub fn refresh_on_focus(&mut self) {
+        if self.location_changed()
+            || self.stale()
+            || self.error.is_some()
+            || self.external_changes()
+        {
+            self.reload();
+            return;
+        }
+        let (Some(connection), Some(root)) = (&self.connection, &self.root) else {
+            return;
+        };
+        self.folders = vestra_core::list_file_folders(root);
+        if !self.files.is_empty() {
+            match vestra_core::list_file_assets(root, connection) {
+                Ok(files) => self.files = files,
+                Err(error) => self.error = Some(error),
+            }
+        }
+    }
+
     pub fn reload(&mut self) {
         self.read_at = WRITES.load(Ordering::Relaxed);
         if self.location_changed() {
@@ -319,8 +368,7 @@ impl Store {
             self.attachments = vestra_core::task_file_links(connection)?;
             let sprints = vestra_core::list_sprints(connection)?;
             let notes = vestra_core::list_notes(connection, false)?;
-            let trashed_notes = vestra_core::list_notes(connection, true)?;
-            let trashed_tasks = vestra_core::list_trashed_tasks(connection)?;
+            let trash = trash_items(connection).map_err(|e| e.to_string())?;
             self.folders = vestra_core::list_file_folders(root);
             let canvases = vestra_core::list_canvases(connection)?;
             let canvas = if canvases.iter().any(|canvas| canvas.id == self.canvas) {
@@ -331,12 +379,7 @@ impl Store {
             let canvas_items = vestra_core::list_canvas_items(connection, canvas)?;
             (self.canvases, self.canvas, self.canvas_items) = (canvases, canvas, canvas_items);
             (self.tasks, self.sprints, self.focus) = (tasks, sprints, focus);
-            (
-                self.notes,
-                self.trashed_notes,
-                self.trashed_tasks,
-                self.files,
-            ) = (notes, trashed_notes, trashed_tasks, files);
+            (self.notes, self.trash, self.files) = (notes, trash, files);
             Ok(())
         })();
         self.data_version = if loaded.is_ok() { version } else { None };
@@ -485,10 +528,29 @@ mod tests {
             .write(|connection| vestra_core::delete_note(connection, note.id))
             .unwrap();
         assert!(store.notes.is_empty());
-        assert_eq!(store.trashed_notes.len(), 1);
+        assert_eq!(store.trash.len(), 1);
+        assert!(store.trash[0].note);
+        assert_eq!(store.trash[0].id, note.id);
+        assert_eq!(store.trash[0].title, note.title);
+        store
+            .write(|connection| vestra_core::delete_task(connection, task.id))
+            .unwrap();
+        assert_eq!(store.trash.len(), 2);
+        assert!(store.trash[0].deleted_at >= store.trash[1].deleted_at);
+        if store.trash[0].deleted_at == store.trash[1].deleted_at {
+            assert!(store.trash[0].note);
+        }
+        let deleted = store.trash.iter().find(|item| !item.note).unwrap();
+        assert_eq!(deleted.id, task.id);
+        assert_eq!(deleted.title, task.title);
+        assert_eq!(store.project_name(deleted.project_id), Some("Launch"));
+        store
+            .write(|connection| vestra_core::restore_task(connection, task.id))
+            .unwrap();
         store
             .write(|connection| vestra_core::restore_note(connection, note.id))
             .unwrap();
+        assert!(store.trash.is_empty());
         assert_eq!(store.note(note.id).unwrap().body, "- [ ] one");
 
         let file = store
@@ -503,17 +565,35 @@ mod tests {
                 )
             })
             .unwrap();
+        let body = store.note(note.id).unwrap().body.as_ptr();
+        let disk_path = file.disk_path(&root).unwrap();
+        std::fs::remove_file(&disk_path).unwrap();
+        std::fs::create_dir_all(root.join("Files/New")).unwrap();
+        store.refresh_on_focus();
+        assert_eq!(store.note(note.id).unwrap().body.as_ptr(), body);
+        assert_eq!(store.files[0].availability, "missing");
+        assert!(store.folders.iter().any(|folder| folder == "Files/New"));
+        std::fs::write(disk_path, b"content").unwrap();
+        store.refresh_on_focus();
+        assert_eq!(store.files[0].availability, "available");
+
         let mut notch = Store::at(Some(root.clone()), true);
+        let db = notch.reader().unwrap();
+        db.execute(
+            "UPDATE notes SET body = 'changed one' WHERE id = ?1",
+            [note.id],
+        )
+        .unwrap();
+        assert!(store.external_changes());
+        store.refresh_on_focus();
+        assert_eq!(store.note(note.id).unwrap().body, "changed one");
+        assert!(!store.external_changes());
         let summary = notch.task(task.id).unwrap();
         assert!(summary.description.is_empty());
         assert_eq!(summary.status, "done");
         assert_eq!(summary.project_id, Some(project.id));
         assert_eq!(store.task(task.id).unwrap().description, "Full draft");
-        assert!(
-            notch.notes.is_empty()
-                && notch.canvas_items.is_empty()
-                && notch.trashed_notes.is_empty()
-        );
+        assert!(notch.notes.is_empty() && notch.canvas_items.is_empty() && notch.trash.is_empty());
         assert!(notch.files.is_empty() && notch.hits.files.is_empty());
         assert!(!notch.external_changes());
         notch.search_notch("ONE");

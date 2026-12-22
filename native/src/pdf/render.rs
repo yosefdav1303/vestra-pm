@@ -8,7 +8,11 @@ pub fn preview(path: &Path, number: u32, limit: u32) -> Result<image::DynamicIma
         return Ok(images::read(&bytes)?.thumbnail(limit, limit));
     }
     let png = platform::raster(path, number, limit).map_err(|_| Error::Preview)?;
-    images::read(&png)
+    let image = images::read(&png)?;
+    if image.width().max(image.height()) > limit {
+        return Ok(image.thumbnail(limit, limit));
+    }
+    Ok(image)
 }
 
 pub fn recognize(path: &Path, number: u32) -> Result<String> {

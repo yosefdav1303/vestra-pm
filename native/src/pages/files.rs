@@ -15,7 +15,7 @@ const TYPES: [(&str, &Icon); 3] = [
     ("Images", &ui::IMAGE),
     ("Spreadsheet", &ui::SHEET),
 ];
-const PREVIEW_BYTES: usize = 1200;
+const PREVIEW_CHARS: usize = 1200;
 
 #[derive(Default)]
 pub struct FilesView {
@@ -432,8 +432,38 @@ fn preview(s: &App, file: &FileAsset) -> Result<String, String> {
         std::fs::metadata(&path).map_err(|error| error.to_string())?;
         return Err(t("Preview not available.").to_owned());
     }
-    let words = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-    Ok(words.chars().take(PREVIEW_BYTES).collect())
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    preview_text(file).map_err(|error| error.to_string())
+}
+
+fn preview_text(reader: impl std::io::Read) -> std::io::Result<String> {
+    use std::io::Read;
+
+    let mut bytes = Vec::new();
+    reader
+        .take((PREVIEW_CHARS * 4) as u64)
+        .read_to_end(&mut bytes)?;
+    let words = match std::str::from_utf8(&bytes) {
+        Ok(words) => words,
+        Err(error) if error.error_len().is_none() && bytes.len() == PREVIEW_CHARS * 4 => {
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap()
+        }
+        Err(error) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error)),
+    };
+    Ok(words.chars().take(PREVIEW_CHARS).collect())
+}
+
+#[test]
+fn text_preview_bounds_reads_and_keeps_whole_characters() {
+    let text = format!("a{}", "📁".repeat(PREVIEW_CHARS * 2));
+    let mut reader = std::io::Cursor::new(text.as_bytes());
+    let preview = preview_text(&mut reader).unwrap();
+    assert_eq!(
+        preview,
+        text.chars().take(PREVIEW_CHARS).collect::<String>()
+    );
+    assert_eq!(reader.position(), (PREVIEW_CHARS * 4) as u64);
+    assert!(preview_text(&b"\xff"[..]).is_err());
 }
 
 fn property(name: &str, value: String, k: &Kit) -> El {
@@ -449,6 +479,46 @@ fn property(name: &str, value: String, k: &Kit) -> El {
             ),
         )
         .child(text(value).font(face(12.5, 550.0)).color(k.c.text_base))
+}
+
+fn animated_preview(ext: &str, bytes: &[u8]) -> bool {
+    match ext {
+        "gif" => true,
+        "webp" => {
+            bytes.get(12..16) == Some(b"VP8X") && bytes.get(20).is_some_and(|flags| flags & 2 != 0)
+        }
+        "png" => {
+            let Some(mut chunks) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") else {
+                return false;
+            };
+            while let Some(header) = chunks.first_chunk::<8>() {
+                match &header[4..] {
+                    b"acTL" => return true,
+                    b"IDAT" | b"IEND" => break,
+                    _ => {}
+                }
+                let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+                let Some(rest) = chunks.get(len.saturating_add(12)..) else {
+                    break;
+                };
+                chunks = rest;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn animated_previews_keep_their_frames() {
+    assert!(animated_preview("gif", b"GIF89a"));
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\x04tEXtacTL....";
+    assert!(!animated_preview("png", png));
+    let animated = [png.as_slice(), b"\0\0\0\x08acTL............"].concat();
+    assert!(animated_preview("png", &animated));
+    assert!(animated_preview("webp", b"RIFF....WEBPVP8X....\x02"));
+    assert!(!animated_preview("webp", b"RIFF....WEBPVP8X....\x10"));
+    assert!(!animated_preview("webp", b"RIFF"));
 }
 
 fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
@@ -470,8 +540,9 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
         .fill(ui::rgb("#eeeeee"));
     // Pictures never read as text: their preview is the image itself, decoded once by the
     // shared cache.
+    let ext = extension(&file.name);
     let picture = if matches!(
-        extension(&file.name).as_str(),
+        ext.as_str(),
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"
     ) {
         s.store.root.as_ref().and_then(|root| {
@@ -482,7 +553,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
     } else {
         None
     };
-    let paper = if !missing && extension(&file.name) == "pdf" {
+    let paper = if !missing && ext == "pdf" {
         let relative = file.relative_path.clone();
         let external = file.external_path.clone();
         el().w_full()
@@ -513,7 +584,12 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
                 }),
             )
     } else if let Some(bytes) = picture {
-        let image = super::notes_images::cache().load(bytes);
+        let cache = super::notes_images::cache();
+        let image = if animated_preview(&ext, &bytes) {
+            cache.load(bytes)
+        } else {
+            cache.load_scaled(bytes, 280., 2.)
+        };
         // The pixels element sizes from its width; without a width driver it collapses to
         // nothing, so it fills the paper up to a cap and keeps the picture's aspect.
         paper.clip_rounded(10.0).center().child(
@@ -539,7 +615,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
             ),
         }
     };
-    let ext = extension(&file.name).to_uppercase();
+    let ext = ext.to_uppercase();
     let mut side = col()
         .w(320.0)
         .h_full()
