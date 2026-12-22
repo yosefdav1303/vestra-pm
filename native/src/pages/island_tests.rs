@@ -376,6 +376,14 @@ fn the_size_slider_saves_any_percentage_within_its_range() {
 }
 
 #[test]
+fn a_new_notch_defaults_to_plain_black() {
+    assert_eq!(THEMES[DEFAULT_THEME].0, "black");
+    assert_eq!(Prefs::default().theme, DEFAULT_THEME);
+    let unknown = Prefs::read(|key| (key == "notch.theme").then(|| "unknown".to_owned()));
+    assert_eq!(unknown.theme, DEFAULT_THEME);
+}
+
+#[test]
 fn weather_icon_settings_distinguish_classic_lines_from_grayscale_art() {
     assert_eq!(Prefs::default().weather_icons, WeatherIcons::Color);
     for (value, expected) in [

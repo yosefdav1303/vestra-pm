@@ -15,6 +15,8 @@ pub const THEMES: [(&str, &str, &str); 6] = [
     ("black", "Plain black", "#0a0a0c"),
 ];
 
+pub const DEFAULT_THEME: usize = 5;
+
 pub const PETS: [(&str, &str); 30] = [
     ("cat", "Orange cat"),
     ("corgi", "Corgi"),
