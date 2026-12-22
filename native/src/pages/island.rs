@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use rune::Tx;
 
 use super::notch_style::{
-    ATTACK_FRAME_MS, ATTACK_FRAMES, FLOAT_FRAME_MS, FRAME_MS, FRAMES, HEROES, Idle, PETS, THEMES,
-    WeatherIcons,
+    ATTACK_FRAME_MS, ATTACK_FRAMES, DEFAULT_THEME, FLOAT_FRAME_MS, FRAME_MS, FRAMES, HEROES, Idle,
+    PETS, THEMES, WeatherIcons,
 };
 use crate::App;
 
@@ -121,7 +121,7 @@ impl Prefs {
         Self {
             theme: setting("notch.theme")
                 .and_then(|key| THEMES.iter().position(|entry| entry.0 == key))
-                .unwrap_or(1),
+                .unwrap_or(DEFAULT_THEME),
             pet: setting("notch.pet")
                 .and_then(|key| PETS.iter().chain(&HEROES).position(|entry| entry.0 == key))
                 .unwrap_or(0),
