@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [notch-idle, notch-idle-cpu, main-idle, notch-hover, main-focus]
+        scenario: [notch-media, widgets, main-images, main-pages]
     steps:
       - uses: actions/checkout@v4
       - name: Download the released build
@@ -22,6 +22,26 @@ jobs:
           gh release download v0.8.36 --pattern "*.exe" --dir dl
           7z x (Get-ChildItem dl\*.exe).FullName -oapp | Out-Null
           Get-ChildItem app -Recurse | Select-Object FullName, Length
+      - run: pip install pillow
       - name: Soak
         shell: pwsh
         run: native\scripts\memory-soak.ps1 -Exe (Get-ChildItem app -Recurse -Filter vestra*.exe | Select-Object -First 1).FullName -Scenario ${{ matrix.scenario }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shot-${{ matrix.scenario }}
+          path: shot.png
+  agents:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Drop agents
+        shell: pwsh
+        run: |
+          npm install --prefix agents/chatgpt --no-audit --no-fund "@agentclientprotocol/codex-acp@2.12.1" | Out-Null
+          npm install --prefix agents/claude --no-audit --no-fund "@agentclientprotocol/claude-agent-acp@0.113.0" | Out-Null
+          $root = (Get-Location).Path
+          "== codex-acp"; node native/scripts/agent-drop.mjs "$root\agents\chatgpt\node_modules\.bin\codex-acp.cmd"
+          "== codex app-server"; node native/scripts/agent-drop.mjs "$root\agents\chatgpt\node_modules\.bin\codex.cmd" app-server
+          "== claude"; node native/scripts/agent-drop.mjs "$root\agents\claude\node_modules\.bin\claude-agent-acp.cmd"
