@@ -164,6 +164,7 @@ pub use settings_backup::tick_backup;
 pub use settings_models::tick_models;
 pub use settings_sub::tick_ai;
 pub use settings_system::tick_update;
+pub use notes_images::tick_zoom;
 pub use settings_usage::tick_usage;
 pub use skills::{auto_install, load_skills, tick_skills};
 pub use task_detail::{Edits as TaskEdits, detail_dialog, edits as task_edits};

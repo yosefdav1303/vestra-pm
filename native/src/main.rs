@@ -1113,6 +1113,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
         changed |= pages::pdf_tools::tick(s, tx);
+        changed |= pages::tick_zoom(s);
         if s.page == Page::Settings && s.set.section == 1 {
             changed |= pages::tick_preview(s, tx);
         }

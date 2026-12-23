@@ -41,11 +41,70 @@ pub fn reference(line: &str) -> Option<(&str, i64)> {
 
 pub use vestra_core::image_line;
 
+/// Widest a picture is drawn on the page, in points.
+const PAGE_WIDTH: f32 = 560.0;
+
+/// The picture at the size the page draws it on a display at 200%. A note can hold any number
+/// of screenshots, and each one takes about 20 MiB at full size. Animations keep their frames.
+pub(super) fn page_picture(name: &str, bytes: Vec<u8>) -> Image {
+    if super::files::animated_preview(&super::files::extension(name), &bytes) {
+        return cache().load(bytes);
+    }
+    // Scaling limits the longest side, so a tall picture needs more to keep the page's width.
+    let tall = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok())
+        .map_or(1.0, |(w, h)| (h as f32 / w.max(1) as f32).max(1.0));
+    cache().load_scaled(bytes, PAGE_WIDTH * tall, 2.0)
+}
+
+fn stored(s: &App, id: i64) -> Option<(String, Vec<u8>)> {
+    let file = s.store.files.iter().find(|file| file.id == id)?;
+    let path = file.disk_path(s.store.root.as_ref()?).ok()?;
+    Some((file.name.clone(), std::fs::read(path).ok()?))
+}
+
+/// The picture previewed large. Its full size is held only while the preview is open.
+pub struct Zoom {
+    pub id: i64,
+    full: Option<Image>,
+    ready: bool,
+}
+
+impl Zoom {
+    pub fn open(s: &App, id: i64) -> Self {
+        Self::new(id, stored(s, id).map(|(_, bytes)| cache().load(bytes)))
+    }
+
+    pub(super) fn new(id: i64, full: Option<Image>) -> Self {
+        Self {
+            id,
+            full,
+            ready: false,
+        }
+    }
+
+    /// The full picture once it has decoded and the window has been told to redraw.
+    pub fn full(&self) -> Option<&Image> {
+        self.full.as_ref().filter(|_| self.ready)
+    }
+
+    /// True once, when the full picture has decoded.
+    pub fn tick(&mut self) -> bool {
+        let landed = !self.ready && self.full.as_ref().is_some_and(Image::is_ready);
+        self.ready |= landed;
+        landed
+    }
+}
+
+/// Lands the full picture of an open preview.
+pub fn tick_zoom(s: &mut App) -> bool {
+    s.nv.zoom.as_mut().is_some_and(Zoom::tick)
+}
+
 /// Starts decoding every picture the open note points at and has not loaded yet.
 pub fn load(s: &mut App) {
-    let Some(root) = s.store.root.clone() else {
-        return;
-    };
     for line in lines(s) {
         let Some((_, id)) = reference(&line) else {
             continue;
@@ -53,14 +112,9 @@ pub fn load(s: &mut App) {
         if s.nv.tools.pictures.0.contains_key(&id) {
             continue;
         }
-        let Some(file) = s.store.files.iter().find(|file| file.id == id) else {
-            continue;
-        };
-        let Ok(path) = file.disk_path(&root) else {
-            continue;
-        };
-        if let Ok(bytes) = std::fs::read(path) {
-            s.nv.tools.pictures.0.insert(id, cache().load(bytes));
+        if let Some((name, bytes)) = stored(s, id) {
+            let image = page_picture(&name, bytes);
+            s.nv.tools.pictures.0.insert(id, image);
         }
     }
 }
@@ -134,7 +188,7 @@ pub fn picture(s: &App, line: &str, k: &Kit) -> El {
     match s.nv.tools.pictures.0.get(&id) {
         Some(image) => col().w_full().py(4.0).child(
             el().w_full()
-                .max_w(560.0)
+                .max_w(PAGE_WIDTH)
                 .radius(8.0)
                 .label(name.to_owned())
                 .pixels(image.pixels()),
