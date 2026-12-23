@@ -65,9 +65,42 @@ fn stored(s: &App, id: i64) -> Option<(String, Vec<u8>)> {
     Some((file.name.clone(), std::fs::read(path).ok()?))
 }
 
-/// The picture at full size, for the zoom view and for copying.
-pub fn full(s: &App, id: i64) -> Option<Image> {
-    stored(s, id).map(|(_, bytes)| cache().load(bytes))
+/// The picture previewed large. Its full size is held only while the preview is open.
+pub struct Zoom {
+    pub id: i64,
+    full: Option<Image>,
+    ready: bool,
+}
+
+impl Zoom {
+    pub fn open(s: &App, id: i64) -> Self {
+        Self::new(id, stored(s, id).map(|(_, bytes)| cache().load(bytes)))
+    }
+
+    pub(super) fn new(id: i64, full: Option<Image>) -> Self {
+        Self {
+            id,
+            full,
+            ready: false,
+        }
+    }
+
+    /// The full picture once it has decoded and the window has been told to redraw.
+    pub fn full(&self) -> Option<&Image> {
+        self.full.as_ref().filter(|_| self.ready)
+    }
+
+    /// True once, when the full picture has decoded.
+    pub fn tick(&mut self) -> bool {
+        let landed = !self.ready && self.full.as_ref().is_some_and(Image::is_ready);
+        self.ready |= landed;
+        landed
+    }
+}
+
+/// Lands the full picture of an open preview.
+pub fn tick_zoom(s: &mut App) -> bool {
+    s.nv.zoom.as_mut().is_some_and(Zoom::tick)
 }
 
 /// Starts decoding every picture the open note points at and has not loaded yet.
