@@ -3,6 +3,8 @@
 mod ai;
 mod archive;
 mod assistant;
+#[cfg(test)]
+mod migration_gate_tests;
 mod bot_actions;
 mod bot_calendar;
 mod bot_prices;
