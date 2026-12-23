@@ -1,0 +1,23 @@
+name: Publish hotfix
+
+on:
+  push:
+    branches: ["diag/memory-soak"]
+    paths: ["release/notes.md"]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gh run download 51328408271 --name vestra-rune-windows-x64 --dir dl
+          file=$(find dl -name 'Vestra_0.8.37_x64-setup.exe')
+          echo "50850cf8a5d354ceb565915ee98e9322821fbd9348412a439a80740ae42b0165  $file" | sha256sum --check
+          gh release create v0.8.37 "$file" --draft --title v0.8.37 --notes-file release/notes.md --target fe0df3b5ba532da37bb6cbf280d1610b0febadaf
