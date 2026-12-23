@@ -1,7 +1,8 @@
 // Starts an agent through npm's .cmd as Vestra does, kills only that shell, and lists what stays.
-import { spawn, execSync } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 const [, , bin, ...args] = process.argv
-const list = () => JSON.parse(execSync('powershell -NoProfile -Command "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match \'agents\\\\\\\\\' -and $_.CommandLine -notmatch \'agent-drop\' -and $_.Name -ne \'powershell.exe\' } | Select-Object ProcessId,ParentProcessId,Name,WorkingSetSize)"', { maxBuffer: 1e8 }).toString() || '[]')
+const query = "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'node_modules' -and $_.CommandLine -notmatch 'agent-drop' } | Select-Object ProcessId,ParentProcessId,Name,WorkingSetSize)"
+const list = () => JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', query]).toString() || '[]')
 const show = (label) => { const rows = list(); console.log(label, rows.length, 'proc', Math.round(rows.reduce((sum, row) => sum + Number(row.WorkingSetSize), 0) / 1048576), 'MiB', rows.map((row) => row.Name).join(' ')) }
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 const child = spawn('cmd.exe', ['/d', '/c', bin, ...args], { stdio: ['pipe', 'pipe', 'pipe'] })

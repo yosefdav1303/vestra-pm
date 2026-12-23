@@ -3,6 +3,7 @@ name: Memory soak
 on:
   push:
     branches: ["diag/memory-soak"]
+    paths: ["native/scripts/memory-soak.ps1"]
 
 jobs:
   soak:
@@ -31,17 +32,3 @@ jobs:
         with:
           name: shot-${{ matrix.scenario }}
           path: shot.png
-  agents:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Drop agents
-        shell: pwsh
-        run: |
-          npm install --prefix agents/chatgpt --no-audit --no-fund "@agentclientprotocol/codex-acp@2.12.1" | Out-Null
-          npm install --prefix agents/claude --no-audit --no-fund "@agentclientprotocol/claude-agent-acp@0.113.0" | Out-Null
-          $root = (Get-Location).Path
-          "== codex-acp"; node native/scripts/agent-drop.mjs "$root\agents\chatgpt\node_modules\.bin\codex-acp.cmd"
-          "== codex app-server"; node native/scripts/agent-drop.mjs "$root\agents\chatgpt\node_modules\.bin\codex.cmd" app-server
-          "== claude"; node native/scripts/agent-drop.mjs "$root\agents\claude\node_modules\.bin\claude-agent-acp.cmd"
