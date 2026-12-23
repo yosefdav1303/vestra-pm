@@ -1,5 +1,5 @@
 # Samples the app's memory and handles while one scenario repeats, so steady growth shows.
-param([string]$Exe, [string]$Scenario, [int]$Minutes = 5)
+param([string]$Exe, [string]$Scenario, [int]$Minutes = 3)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -10,10 +10,22 @@ public static class U {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out R r);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint p);
+  delegate bool P(IntPtr w, IntPtr l);
+  public static IntPtr Main(uint pid) { IntPtr best = IntPtr.Zero; long most = 0; EnumWindows((w, l) => { uint o; R r; GetWindowThreadProcessId(w, out o); if (o == pid && IsWindowVisible(w) && GetWindowRect(w, out r)) { long a = (long)(r.Right - r.L) * (r.B - r.T); if (a > most) { most = a; best = w; } } return true; }, IntPtr.Zero); return best; }
   public struct R { public int L, T, Right, B; }
   public static void Click(IntPtr w, int x, int y) { R r; GetWindowRect(w, out r); SetCursorPos(r.L + x, r.T + y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
 }
 "@
+Add-Type -AssemblyName System.Drawing
+function Shot {
+  $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $full = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+  [System.Drawing.Graphics]::FromImage($full).CopyFromScreen(0, 0, 0, 0, $full.Size)
+  $small = New-Object System.Drawing.Bitmap $full, 960, 540; $data = New-Object System.IO.MemoryStream
+  $small.Save($data, [System.Drawing.Imaging.ImageFormat]::Jpeg); "SHOT " + [Convert]::ToBase64String($data.ToArray())
+}
 $env:VESTRA_WORKSPACE_ROOT = Join-Path $env:RUNNER_TEMP "soak-workspace"
 $env:RUNE_GPU_LOG = "1"
 if ($Scenario -like "*cpu*") { $env:VESTRA_NOTCH_CPU = "1" }
@@ -31,22 +43,27 @@ $middle = [int]([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width / 2)
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 $next = 10
 $round = 0
+Start-Sleep 6
+$window = [U]::Main($process.Id); $r = New-Object U+R; [U]::GetWindowRect($window, [ref]$r) | Out-Null
+"window $($r.L),$($r.T) $($r.Right - $r.L)x$($r.B - $r.T)"
 while ($clock.Elapsed.TotalMinutes -lt $Minutes) {
   if ($Scenario -eq "notch-hover" -and $clock.Elapsed.TotalSeconds -gt 15) {
     [U]::SetCursorPos($middle, 12) | Out-Null; Start-Sleep -Milliseconds 1100
     [U]::SetCursorPos(200, 700) | Out-Null; Start-Sleep -Milliseconds 1100
     $round++
   } elseif ($Scenario -eq "main-focus" -and $clock.Elapsed.TotalSeconds -gt 15) {
-    $main = [U]::FindWindow($null, "Vestra")
+    $main = $window
     [U]::ShowWindow($main, 6) | Out-Null; Start-Sleep -Milliseconds 700
     [U]::ShowWindow($main, 9) | Out-Null; Start-Sleep -Milliseconds 700
     $round++
   } elseif ($Scenario -like "main-images" -and $clock.Elapsed.TotalSeconds -gt 12) {
-    $main = [U]::FindWindow($null, "Vestra")
+    $main = $window
     if ($round -eq 0) { [U]::Click($main, 63, 117); Start-Sleep 1 }
-    [U]::Click($main, 63, 228); Start-Sleep 5; [U]::Click($main, 63, 255); Start-Sleep 2; $round++
+    [U]::Click($main, 63, 228); Start-Sleep 9; $process.Refresh(); "images open {0:N0} MiB" -f ($process.PrivateMemorySize64 / 1MB)
+    if ($round -eq 0) { Shot }
+    [U]::Click($main, 63, 255); Start-Sleep 6; $process.Refresh(); "images closed {0:N0} MiB" -f ($process.PrivateMemorySize64 / 1MB); $round++
   } elseif ($Scenario -like "main-pages" -and $clock.Elapsed.TotalSeconds -gt 12) {
-    $main = [U]::FindWindow($null, "Vestra")
+    $main = $window
     foreach ($y in 90, 117, 144, 171) { [U]::Click($main, 63, $y); Start-Sleep -Milliseconds 300 }; $round++
   } else { Start-Sleep -Milliseconds 500 }
   if ($clock.Elapsed.TotalSeconds -ge $next) {
@@ -56,8 +73,6 @@ while ($clock.Elapsed.TotalMinutes -lt $Minutes) {
     $next += 20
   }
 }
-Add-Type -AssemblyName System.Drawing
-$area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $shot = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-[System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size); $shot.Save("shot.png")
+Shot
 Stop-Process -Id $process.Id
 Get-Content err.log | Select-Object -First 40

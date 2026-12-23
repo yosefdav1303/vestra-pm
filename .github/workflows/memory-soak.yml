@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [notch-media, widgets, main-images, main-pages]
+        scenario: [notch-media, main-focus, main-images, main-pages]
     steps:
       - uses: actions/checkout@v4
       - name: Download the released build
@@ -27,8 +27,3 @@ jobs:
       - name: Soak
         shell: pwsh
         run: native\scripts\memory-soak.ps1 -Exe (Get-ChildItem app -Recurse -Filter vestra*.exe | Select-Object -First 1).FullName -Scenario ${{ matrix.scenario }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shot-${{ matrix.scenario }}
-          path: shot.png
