@@ -1,4 +1,4 @@
-# Samples the app's memory and handles while one scenario repeats, so steady growth shows.
+# Samples the memory and handles of the app while one scenario repeats, so steady growth shows.
 param([string]$Exe, [string]$Scenario, [int]$Minutes = 3)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
