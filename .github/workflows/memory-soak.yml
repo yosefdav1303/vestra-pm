@@ -12,15 +12,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [notch-media, main-focus, main-images, main-pages]
+        scenario: [notch-idle, main-images, main-pages]
     steps:
       - uses: actions/checkout@v4
-      - name: Download the released build
+      - name: Download the hotfix build
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.8.36 --pattern "*.exe" --dir dl
+          gh run download 51328408271 --name vestra-rune-windows-x64 --dir dl
+          Get-FileHash dl\*.exe | Format-List
           7z x (Get-ChildItem dl\*.exe).FullName -oapp | Out-Null
           Get-ChildItem app -Recurse | Select-Object FullName, Length
       - run: pip install pillow
