@@ -966,8 +966,8 @@ export const ID: Record<string, string> = {
     "Hanya dipakai Assistant. API key hidup di memori sesi ini dan tidak pernah ditulis ke SQLite atau localStorage.",
   "Saved securely": "Tersimpan aman",
   "Save provider": "Simpan provider",
-  "Vestra PM, a local workspace for notes and work.":
-    "Vestra PM, workspace lokal untuk catatan dan pekerjaan.",
+  "Vestra keeps your notes and projects on this device.":
+    "Vestra menyimpan catatan dan proyekmu di perangkat ini.",
   Interface: "Antarmuka",
   Storage: "Penyimpanan",
   "Local on this device": "Lokal di perangkat ini",
