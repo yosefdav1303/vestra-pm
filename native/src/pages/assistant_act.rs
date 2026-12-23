@@ -76,7 +76,7 @@ fn create_words(words: &str) -> Option<&str> {
     if !VERBS.contains(&verb.to_lowercase().as_str()) {
         return None;
     }
-    after(rest.trim_start(), &["task ", "tugas "])
+    after(rest.trim_start(), &["a task ", "task ", "tugas "])
 }
 
 fn split_words(words: &str) -> Option<(&str, Vec<String>)> {
@@ -120,12 +120,18 @@ fn wants_tidy(words: &str) -> bool {
 }
 
 /// The one open task the words name: `#12`, an exact title, or the only title containing them.
-fn find<'a>(tasks: &'a [Task], words: &str, children: bool) -> Option<&'a Task> {
+fn find<'a>(
+    tasks: &'a [Task],
+    words: &str,
+    children: bool,
+    project: Option<i64>,
+) -> Option<&'a Task> {
     let needle = words.trim().to_lowercase();
     let open: Vec<&Task> = tasks
         .iter()
         .filter(|task| {
-            !matches!(task.status.as_str(), "cancelled" | "done")
+            project.is_none_or(|id| task.project_id == Some(id))
+                && !matches!(task.status.as_str(), "cancelled" | "done")
                 && (children || task.parent_id.is_none())
         })
         .collect();
@@ -155,7 +161,8 @@ pub fn plan(s: &App, words: &str) -> Option<(String, Option<(String, Kind)>)> {
     let ready = |say: &str, title: &str, kind: Kind| {
         Some((t(say).to_owned(), Some((title.to_owned(), kind))))
     };
-    if wants_tidy(words) {
+    let project = super::bot_view::scope(s);
+    if wants_tidy(words) && project.is_none() {
         return ready(
             "I can tidy the active Canvas layout after your approval. Existing positions are checkpointed first, and nothing has been written yet.",
             t("Tidy active Canvas layout"),
@@ -165,7 +172,7 @@ pub fn plan(s: &App, words: &str) -> Option<(String, Option<(String, Kind)>)> {
         );
     }
     if let Some((parent, parts)) = split_words(words) {
-        let Some(task) = find(&s.store.tasks, parent, false) else {
+        let Some(task) = find(&s.store.tasks, parent, false, project) else {
             let say = t("I could not find an active task matching {0}.").replace("{0}", parent);
             return Some((say, None));
         };
@@ -185,7 +192,7 @@ pub fn plan(s: &App, words: &str) -> Option<(String, Option<(String, Kind)>)> {
         } else {
             &quick.title
         };
-        let (Some(task), Some(due)) = (find(&s.store.tasks, name, true), quick.due) else {
+        let (Some(task), Some(due)) = (find(&s.store.tasks, name, true, project), quick.due) else {
             let say = t("I need an active task name and a clear date or time to schedule it.");
             return Some((say.to_owned(), None));
         };
@@ -261,6 +268,21 @@ fn accept(s: &mut App, at: usize) {
     if act.state != State::Pending {
         return;
     }
+    let project = super::bot_view::scope(s);
+    if let Some(id) = project {
+        let permitted = match &act.kind {
+            Kind::Split { parent: task, .. } | Kind::Schedule { task, .. } => s
+                .store
+                .task(*task)
+                .is_some_and(|task| task.project_id == Some(id)),
+            Kind::Tidy { .. } => false,
+            Kind::Create { .. } => s.store.projects.iter().any(|p| p.id == id),
+        };
+        if !permitted {
+            s.chat.error = Some(t("This project is unavailable.").into());
+            return;
+        }
+    }
     let done: Result<State, String> = match &act.kind {
         Kind::Create {
             priority,
@@ -276,7 +298,7 @@ fn accept(s: &mut App, at: usize) {
                         title,
                         t("Created by Assistant after approval.").to_owned(),
                         priority,
-                        None,
+                        project,
                         None,
                     )?;
                     if due.is_some() {

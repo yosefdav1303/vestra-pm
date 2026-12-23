@@ -6,16 +6,9 @@ use rune_kit::{Kit, Markdown, SelectAppearance, SelectOption, TextArea, TextInpu
 use super::ai::MAKERS;
 use super::assistant::{ask, save_chats};
 use super::assistant_more::{answer_tools, archived, chat_row};
-use super::parts::{Look, btn, face, square_chip};
+use super::parts::{Look, btn, face};
 use crate::i18n::t;
 use crate::{App, Page, select, ui};
-
-const PROMPTS: [&str; 4] = [
-    "What was the last architecture decision?",
-    "Which tasks are in review?",
-    "Summarize the latest research note",
-    "Which files relate to this sprint?",
-];
 
 /// The breadcrumb's last part: the open chat's title.
 pub fn chat_name(s: &App) -> String {
@@ -36,13 +29,22 @@ fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
         .child(icon(glyph, 15.0).color(k.c.text_faint))
 }
 
-fn new_chat(s: &mut App) {
+pub(super) fn new_chat(s: &mut App) {
     // An answer on its way belongs to the open conversation, so it stays open until then.
     if s.chat.busy() {
         return;
     }
+    s.chat.switch_draft(None);
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
     s.chat.acts.clear();
+    s.chat.slots.clear();
+    s.chat.drafts.clear();
+    s.chat.outcomes.clear();
+    s.chat.prompt.focused = true;
+    s.chat.used.clear();
+    s.chat.said = None;
+    s.chat.plan = Default::default();
+    super::bot_view::show_chat(s);
     s.chat.attachments.clear();
     s.chat.context_used = None;
     s.chat.context_size = None;
@@ -58,66 +60,46 @@ fn add_folder(s: &mut App, _: &mut Tx) {
     save_chats(s);
 }
 
-fn nav(s: &App, k: &Kit) -> El {
+pub(super) fn history(s: &App, k: &Kit, mut list: El) -> El {
     let c = &k.c;
-    let mut list = col()
-        .w(220.0)
-        .h_full()
-        .px(10.0)
-        .py(14.0)
-        .border_sides([0.0, 1.0, 0.0, 0.0], c.border_muted)
-        .scroll(rune::ScrollSpec::default())
-        .child(
-            btn(Some(&ui::PLUS), t("New chat"), Look::Outline, false, k)
-                .w_full()
-                .center()
-                .key("chat-new")
-                .on_press(new_chat),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(5.0)
-                .pt(8.0)
-                .pb(12.0)
-                .center_y()
-                .child(
-                    row()
-                        .grow(1.0)
-                        .w(0.0)
-                        .h(27.0)
-                        .px(8.0)
-                        .center_y()
-                        .radius(8.0)
-                        .fill(c.page)
-                        .border(1.0, c.border_muted)
-                        .child(
-                            TextInput::new(&s.chat.folder)
-                                .plain()
-                                .text_style(face(12.0, 400.0))
-                                .placeholder(t("New folder…"))
-                                .width(None)
-                                .on_edit(|s: &mut App| &mut s.chat.folder)
-                                .on_submit(add_folder)
-                                .build(k)
-                                .key("chat-folder"),
-                        ),
-                )
-                .child(
-                    tool(&ui::PLUS, t("Create folder"), k)
-                        .key("chat-folder-add")
-                        .on_press_tx(add_folder),
-                ),
-        );
     if s.chat.chats.is_empty() && s.chat.folders.is_empty() && s.chat.archived.is_empty() {
-        return list.child(
-            el().px(8.0).child(
-                text(t("Your chat history shows up here."))
-                    .font(face(11.5, 400.0))
-                    .color(c.text_faint),
-            ),
-        );
+        return list;
     }
+    list = list.child(
+        row()
+            .w_full()
+            .gap(5.0)
+            .pt(8.0)
+            .pb(12.0)
+            .center_y()
+            .child(
+                row()
+                    .grow(1.0)
+                    .w(0.0)
+                    .h(27.0)
+                    .px(8.0)
+                    .center_y()
+                    .radius(8.0)
+                    .fill(c.page)
+                    .border(1.0, c.border_muted)
+                    .child(
+                        TextInput::new(&s.chat.folder)
+                            .plain()
+                            .text_style(face(12.0, 400.0))
+                            .placeholder(t("New folder…"))
+                            .width(None)
+                            .on_edit(|s: &mut App| &mut s.chat.folder)
+                            .on_submit(add_folder)
+                            .build(k)
+                            .key("chat-folder"),
+                    ),
+            )
+            .child(
+                tool(&ui::PLUS, t("Create folder"), k)
+                    .key("chat-folder-add")
+                    .on_press_tx(add_folder),
+            ),
+    );
     for folder in &s.chat.folders {
         list = list.child(
             row()
@@ -189,62 +171,23 @@ fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
     tx.scroll_to_bottom("chat-thread-scroll");
 }
 
+pub(super) fn article(words: &str, k: &Kit) -> El {
+    Markdown::new(words.to_owned())
+        .on_link_tx(|_: &mut App, destination, tx: &mut Tx| {
+            if let Ok(url) = url::Url::parse(destination)
+                && matches!(url.scheme(), "https" | "http")
+                && url.username().is_empty()
+                && url.password().is_none()
+            {
+                tx.open_url(url.as_str()).ok();
+            }
+        })
+        .build(k)
+}
+
 fn thread(s: &App, k: &Kit) -> El {
     let c = &k.c;
     let mut list = col().w_full().max_w(680.0).py(26.0).gap(18.0);
-    if s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none() {
-        let chips = |prompts: &[&'static str]| {
-            prompts
-                .iter()
-                .fold(row().w_full().gap(6.0), |line, prompt| {
-                    let prompt = *prompt;
-                    line.child(
-                        square_chip(t(prompt).to_owned(), k)
-                            .role("button")
-                            .label(t(prompt).to_owned())
-                            .focusable(true)
-                            .key(format!("chat-prompt-{prompt}"))
-                            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                                s.chat.prompt = TextEdit::new(t(prompt));
-                                ask_latest(s, tx, false);
-                            }),
-                    )
-                })
-        };
-        return list.child(
-            col()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(
-                    el().size(44.0, 44.0)
-                        .radius(12.0)
-                        .center()
-                        .fill(c.layer_02)
-                        .child(icon(&ui::ASSISTANT, 22.0).color(ui::rgb("#60a5fa"))),
-                )
-                .child(
-                    text(t("Ask your workspace"))
-                        .font(ui::display(15.0, 750.0).lh(20.0))
-                        .color(c.text_base),
-                )
-                .child(
-                    text(t(
-                        "Answers are built from local notes, tasks, projects, and files.",
-                    ))
-                    .font(face(13.0, 400.0))
-                    .color(c.text_muted),
-                )
-                .child(
-                    col()
-                        .w_full()
-                        .gap(6.0)
-                        .pt(2.0)
-                        .child(chips(&PROMPTS[..3]))
-                        .child(chips(&PROMPTS[3..])),
-                ),
-        );
-    }
     for (index, (mine, words)) in s.chat.thread.iter().enumerate() {
         if *mine {
             list = list.child(
@@ -276,19 +219,43 @@ fn thread(s: &App, k: &Kit) -> El {
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
-                        .child(Markdown::new(words.clone()).build(k))
+                        .child(article(words, k))
                         .children(super::assistant_act::card(s, index, k))
-                        .child(answer_tools(index, &said, k)),
+                        .children(super::bot_calendar::card(s, index, k))
+                        .children(super::bot_actions::card(s, index, k))
+                        .children(super::bot_requests::card(s, index, k))
+                        .children(
+                            (!s.chat.drafts.iter().any(|d| d.turn == index)
+                                && !s.chat.slots.iter().any(|p| p.turn == index)
+                                && !s.chat.acts.iter().any(|a| a.turn == index)
+                                && !super::bot_requests::is_prompt(s, index))
+                            .then(|| answer_tools(index, &said, k)),
+                        ),
                 ),
         );
     }
     if s.chat.busy() {
         list = list.child(
-            row().w_full().gap(12.0).child(bot_icon(k)).child(
-                text(t("Preparing request…"))
+            row()
+                .w_full()
+                .gap(12.0)
+                .child(bot_icon(k))
+                .child(
+                    text(t(if s.chat.local_search.is_some() {
+                        "Searching Files…"
+                    } else if s.chat.web_cancel.is_some() {
+                        "Checking web sources…"
+                    } else {
+                        "Preparing request…"
+                    }))
                     .font(face(13.5, 400.0).lh(22.0))
                     .color(c.text_muted),
-            ),
+                )
+                .child(
+                    btn(None, t("Stop"), Look::Outline, true, k)
+                        .key("bot-stop")
+                        .on_press(super::assistant::stop),
+                ),
         );
     }
     if let Some(said) = &s.chat.said {
@@ -587,7 +554,24 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let tools = row()
         .w_full()
         .center_y()
-        .child(controls)
+        .flex_wrap()
+        .gap(5.)
+        .child(
+            btn(
+                None,
+                t(if s.bot_ui.tools {
+                    "Hide tools"
+                } else {
+                    "Tools"
+                }),
+                Look::Ghost,
+                true,
+                k,
+            )
+            .key("bot-tools")
+            .on_press(|s: &mut App| s.bot_ui.tools = !s.bot_ui.tools),
+        )
+        .children(s.bot_ui.tools.then(|| controls.flex_wrap()))
         .child(spacer())
         .child(actions);
     let card = col()
@@ -597,11 +581,8 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .pb(12.0)
         .gap(8.0)
         .radius(19.0)
-        .linear_gradient(
-            std::f32::consts::PI,
-            [(0.0, ui::rgb("#171d2a")), (1.0, ui::rgb("#10141d"))],
-        )
-        .border(1.0, ui::rgb("#3d4b68"))
+        .fill(c.layer_01)
+        .border(1., c.border_base)
         .children(super::assistant_attach::chips(s, k))
         .children(skill_hints(s, k))
         .child(
@@ -609,7 +590,11 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .plain()
                 .width(None)
                 .auto_grow(1, 160)
-                .placeholder(t("Ask, or type / for skills…"))
+                .placeholder(t(if s.chat.thread.is_empty() {
+                    "Type a request or paste your notes…"
+                } else {
+                    "Ask a follow-up…"
+                }))
                 .on_edit(|s: &mut App| &mut s.chat.prompt)
                 .on_input_paste(|s: &mut App, content, _| {
                     super::assistant_attach::paste(s, content)
@@ -626,23 +611,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("chat-input"),
         )
         .child(tools);
-    col()
-        .w_full()
-        .max_w(720.0)
-        .px(20.0)
-        .pb(20.0)
-        .child(card)
-        .child(
-            col().w_full().pt(8.0).items_center().child(
-                text(if s.set.ai.using.is_some() {
-                    t("Answers cite the local notes and tasks they used.")
-                } else {
-                    t("Without a provider, answers come from local search.")
-                })
-                .font(face(11.5, 400.0))
-                .color(c.text_faint),
-            ),
-        )
+    col().w_full().max_w(720.0).px(20.0).pb(20.0).child(card)
 }
 
 /// Slash-command autocomplete over the composer: typing `/ta` lists the commands and
@@ -720,36 +689,43 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
     if rows.is_empty() {
         return rows;
     }
-    vec![col()
-        .w_full()
-        .gap(1.0)
-        .py(4.0)
-        .radius(10.0)
-        .fill(k.c.layer_01.alpha(0.6))
-        .children(rows)
-        .key("skill-hints")]
+    vec![
+        col()
+            .w_full()
+            .gap(1.0)
+            .py(4.0)
+            .radius(10.0)
+            .fill(k.c.layer_01.alpha(0.6))
+            .children(rows)
+            .key("skill-hints"),
+    ]
 }
 
-pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, width: f32) -> El {
     let c = &k.c;
     let tools = row()
+        .key("assistant-toolbar")
         .w_full()
         .h(38.0)
         .px(12.0)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
-        .child(
+        .children((width < 820. || s.chat.wide).then(|| super::bot_view::menu_button(k)))
+        .children((width >= 820.).then(|| {
             tool(&ui::PANEL, t("Expand chat"), k)
                 .key("chat-wide")
-                .on_press(|s: &mut App| s.chat.wide = !s.chat.wide),
+                .on_press(|s: &mut App| s.chat.wide = !s.chat.wide)
+        }))
+        .children(
+            (width >= 1040. && !s.chat.wide && !s.chat.thread.is_empty()).then(|| {
+                tool(&ui::PANEL_RIGHT, t("Side panel"), k)
+                    .key("chat-side-toggle")
+                    .on_press(|s: &mut App| super::assistant_side::toggle(s))
+            }),
         )
-        .child(
-            tool(&ui::PANEL_RIGHT, t("Side panel"), k)
-                .key("chat-side-toggle")
-                .on_press(|s: &mut App| super::assistant_side::toggle(s)),
-        )
+        .child(super::bot_view::chat_link(s, k))
         .child(spacer())
-        .child(
+        .children((width >= 820.).then(|| {
             btn(
                 Some(&ui::SPARKLES),
                 t("Skills and guides"),
@@ -761,40 +737,53 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .on_press_tx(|s: &mut App, tx: &mut Tx| {
                 super::open_palette(s, tx);
                 s.query = TextEdit::new("/");
-            }),
-        );
+            })
+        }));
     let empty = s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none();
     let main = col().grow(1.0).w(0.0).h_full().child(tools);
     let main = if empty {
         main.child(
             col()
+                .key("bot-welcome")
                 .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .px(20.0)
-                .center()
-                .child(thread(s, k)),
+                .grow(1.)
+                .min_h(0.)
+                .scroll(rune::ScrollSpec::default())
+                .items_center()
+                .child(spacer())
+                .child(super::bot_view::welcome(s, k))
+                .child(composer(s, k, layer))
+                .child(super::bot_view::suggestions(s, k))
+                .child(spacer()),
         )
     } else {
         main.child(
             col()
                 .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .px(20.0)
+                .grow(1.)
+                .min_h(0.)
+                .px(20.)
                 .items_center()
                 .scroll(rune::ScrollSpec::stick_bottom())
                 .key("chat-thread-scroll")
                 .child(thread(s, k)),
         )
+        .child(
+            col()
+                .key("assistant-composer")
+                .w_full()
+                .items_center()
+                .child(composer(s, k, layer)),
+        )
     };
-    let main = main.child(col().w_full().items_center().child(composer(s, k, layer)));
-    let mut page = row().key("assistant").w_full().h_full();
-    if !s.chat.wide {
-        page = page.child(nav(s, k));
-    }
-    let page = page.child(main);
-    if s.chat.wide || s.chat.thread.is_empty() || super::assistant_side::hidden(s) {
+    let page = row()
+        .key("assistant")
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .child(main);
+    if width < 1040. || s.chat.wide || s.chat.thread.is_empty() || super::assistant_side::hidden(s)
+    {
         return page;
     }
     page.child(super::assistant_side::side(s, k, layer))

@@ -33,7 +33,21 @@ fn open(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
     }
+    if s.chat.chats.iter().any(|chat| chat.id == id) {
+        s.chat.switch_draft(Some(id));
+    }
     if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
+        s.chat.slots = chat.slots.clone();
+        s.chat.drafts = chat.drafts.clone();
+        s.chat.outcomes = chat.outcomes.clone();
+        s.chat.web_terms = TextEdit::new(
+            s.chat
+                .outcomes
+                .last()
+                .and_then(|o| o.query.as_deref())
+                .unwrap_or_default(),
+        );
+
         (
             s.chat.thread,
             s.chat.acts,
@@ -48,6 +62,7 @@ fn open(s: &mut App, id: i64) {
             chat.context_size,
         );
         s.chat.current = Some(id);
+        super::bot_view::show_chat(s);
         s.chat.used.clear();
         s.chat.plan = Default::default();
         (s.chat.error, s.chat.said) = (None, None);
@@ -74,13 +89,14 @@ fn archive(s: &mut App, id: i64) {
     }
     if let Some(at) = s.chat.chats.iter().position(|chat| chat.id == id) {
         let chat = s.chat.chats.remove(at);
-        s.chat.archived.insert(
-            0,
-            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts, "attachments": chat.attachments, "context_used": chat.context_used, "context_size": chat.context_size }),
-        );
+        s.chat.archived.insert(0, chat.json());
     }
+    s.chat.switch_draft(None);
     (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
     s.chat.acts.clear();
+    s.chat.slots.clear();
+    s.chat.drafts.clear();
+    s.chat.outcomes.clear();
     s.chat.attachments.clear();
     s.chat.context_used = None;
     s.chat.context_size = None;
@@ -295,34 +311,16 @@ fn regenerate(s: &mut App, answer: usize) {
         return;
     };
     let question = s.chat.thread[at].1.clone();
-    let before = s.chat.thread.clone();
-    s.chat.thread.truncate(at);
     s.chat.prompt = TextEdit::new(&question);
     s.chat.said = None;
     ask(s, false);
-    if s.chat.busy() {
-        s.chat.before = Some(before);
-    } else if s.chat.error.is_some() {
-        (s.chat.thread, s.chat.prompt) = (before, TextEdit::new(""));
-    }
 }
 
 fn follow_up(s: &mut App, said: &str) {
     let title = first_line(said, 80);
-    let made = s.store.write(|connection| {
-        vestra_core::create_task(
-            connection,
-            title,
-            String::new(),
-            "medium".into(),
-            None,
-            None,
-        )
-    });
-    s.chat.said = Some(match made {
-        Some(_) => t("Follow-up task created").to_owned(),
-        None => s.store.error.clone().unwrap_or_default(),
-    });
+    super::open_sheet(s, super::SheetTab::Task, &title);
+    s.sheet.project = super::bot_view::scope(s);
+    s.sheet.about = TextEdit::new(said);
 }
 
 /// A document answer opens with its title as a heading: the title and the body under it.

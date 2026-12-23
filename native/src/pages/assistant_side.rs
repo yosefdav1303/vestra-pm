@@ -58,8 +58,9 @@ fn save(s: &mut App) {
         })
         .collect();
     let raw = serde_json::Value::Array(rows).to_string();
+    let key = super::assistant::bot_key(MEMORY, s.bot_ui.active);
     s.store
-        .write(|connection| vestra_core::write_setting(connection, MEMORY, &raw));
+        .write(|connection| vestra_core::write_setting(connection, &key, &raw));
 }
 
 fn remember(s: &mut App, _: &mut Tx) {
@@ -111,17 +112,26 @@ pub fn context(facts: &[Fact], project: Option<i64>) -> String {
     )
 }
 
-/// The numbered links an answer lists under its sources line.
+/// Inline citations include a text fragment so the browser can highlight the evidence.
 pub fn sources(answer: &str) -> Vec<(String, String)> {
-    let Some((_, list)) = answer.rsplit_once(&format!("\n\n{}:\n", t("Answer sources"))) else {
-        return Vec::new();
-    };
-    list.lines()
-        .filter_map(|line| {
-            let (title, url) = line.split_once(". [")?.1.rsplit_once("](")?;
-            Some((title.to_owned(), url.strip_suffix(')')?.to_owned()))
-        })
-        .collect()
+    let mut found = Vec::new();
+    for line in answer.lines() {
+        let Some((title, rest)) = line.split_once('[').and_then(|(_, s)| s.split_once("](")) else {
+            continue;
+        };
+        let Some((destination, _)) = rest.split_once(')') else {
+            continue;
+        };
+        if let Ok(url) = url::Url::parse(destination)
+            && matches!(url.scheme(), "https" | "http")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && !found.iter().any(|(_, u)| u == destination)
+        {
+            found.push((title.to_owned(), destination.to_owned()));
+        }
+    }
+    found
 }
 
 fn small(glyph: &'static rune::Icon, label: String, k: &Kit) -> El {
@@ -157,6 +167,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .wrap()
     };
     let last = s.chat.thread.iter().rev().find(|turn| !turn.0);
+    let local = super::bot_requests::active_sources(s);
     let found = last.map(|turn| sources(&turn.1)).unwrap_or_default();
     let mut body = col()
         .key("chat-side")
@@ -189,14 +200,34 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         &format!(
             "{} {}",
             t("Answer sources ·"),
-            found.len() + s.chat.used.len()
+            found.len() + s.chat.used.len() + local.len()
         ),
         k,
     ));
-    if found.is_empty() && s.chat.used.is_empty() {
+    if found.is_empty() && s.chat.used.is_empty() && local.is_empty() {
         body = body.child(
             el().pt(10.0)
                 .child(note(t("Sources show up after an answer."))),
+        );
+    }
+    for (i, (title, id)) in local.into_iter().enumerate() {
+        body = body.child(
+            el().w_full().pt(8.).child(
+                col()
+                    .key(format!("bot-source-{i}"))
+                    .w_full()
+                    .px(12.)
+                    .py(10.)
+                    .radius(10.)
+                    .fill(c.layer_01)
+                    .border(1., c.border_muted)
+                    .role("button")
+                    .label(title.clone())
+                    .focusable(true)
+                    .press_on_return()
+                    .on_press(move |s: &mut App| super::bot_requests::open_source(s, id))
+                    .child(text(title).font(face(12.5, 550.)).color(c.text_base).wrap()),
+            ),
         );
     }
     let web = found.len();
@@ -314,6 +345,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         s.store
             .projects
             .iter()
+            .filter(|project| super::bot_view::scope(s).is_none_or(|id| project.id == id))
             .map(|project| SelectOption::new(project.id.to_string(), project.name.clone())),
     );
     let picked = memory.project.map(|id| id.to_string()).unwrap_or_default();

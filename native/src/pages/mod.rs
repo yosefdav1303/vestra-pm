@@ -3,6 +3,11 @@
 mod ai;
 mod archive;
 mod assistant;
+mod bot_actions;
+mod bot_calendar;
+mod bot_prices;
+mod bot_requests;
+pub mod bot_view;
 mod assistant_act;
 #[cfg(test)]
 mod assistant_act_tests;
@@ -32,7 +37,7 @@ mod assistant_side;
 #[cfg(test)]
 mod assistant_side_tests;
 mod assistant_view;
-mod assistant_web;
+pub(crate) mod assistant_web;
 #[cfg(test)]
 mod assistant_web_tests;
 mod calendar;
@@ -140,7 +145,7 @@ mod today;
 
 pub use archive::{LibraryView, archive};
 pub use assistant::{Chat, load_chats, poll_chat};
-pub use assistant_view::{assistant, chat_name};
+pub use bot_view::assistant;
 pub use calendar::{CalendarView, calendar};
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use desk_widget_cards::view as widget_view;

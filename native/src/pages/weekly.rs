@@ -48,10 +48,18 @@ fn read(
     })
 }
 
-struct Event {
-    at: i64,
-    id: i64,
-    kind: String,
+pub(super) struct Event {
+    pub at: i64,
+    pub id: i64,
+    pub kind: String,
+}
+
+pub(super) fn this_week(
+    db: &Connection,
+    project: i64,
+) -> rusqlite::Result<(NaiveDate, Vec<Event>)> {
+    let (first, end) = bounds(ui::today(), false);
+    Ok((first, events(db, project, start(first), start(end))?))
 }
 
 fn bounds(today: NaiveDate, previous: bool) -> (NaiveDate, NaiveDate) {

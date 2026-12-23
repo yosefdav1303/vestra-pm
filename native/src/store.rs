@@ -7,7 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rusqlite::Connection;
 use vestra_core::{Canvas, CanvasItem, FileAsset, FocusSession, Note, Project, Sprint, Task};
 
-const APP_ID: &str = "com.vestra.productivity";
+const APP_ID: &str = if cfg!(feature = "dev-install") {
+    "com.vestra.productivity.dev"
+} else {
+    "com.vestra.productivity"
+};
 static WORKSPACE_GEN: AtomicU64 = AtomicU64::new(0);
 /// Counts saves by any window, so the other window knows to read again.
 static WRITES: AtomicU64 = AtomicU64::new(0);
@@ -422,6 +426,13 @@ impl Store {
 
     pub fn note(&self, id: i64) -> Option<&Note> {
         self.notes.iter().find(|note| note.id == id)
+    }
+
+    pub fn tick_bots(&mut self, fleet: &mut crate::bots::Fleet) -> Result<bool, String> {
+        let Some(db) = self.connection.as_mut() else {
+            return Ok(false);
+        };
+        fleet.tick(db)
     }
 
     pub fn reader(&self) -> Option<&Connection> {

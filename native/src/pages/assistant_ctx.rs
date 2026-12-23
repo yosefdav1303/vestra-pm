@@ -74,17 +74,15 @@ fn cut(text: &str, most: usize) -> String {
 
 /// The notes and tasks that match the question best, best first.
 pub fn find(s: &App, question: &str) -> Vec<Source> {
+    let project = super::bot_view::scope(s);
     let words = words(question);
     if words.is_empty() {
         return Vec::new();
     }
     let mut ranked: Vec<(usize, i64, Source)> = Vec::new();
-    for note in s
-        .store
-        .notes
-        .iter()
-        .filter(|note| note.deleted_at.is_none())
-    {
+    for note in s.store.notes.iter().filter(|note| {
+        note.deleted_at.is_none() && project.is_none_or(|id| note.project_id == Some(id))
+    }) {
         let hit = score(&words, &note.title, &note.body);
         if hit > 0 {
             ranked.push((
@@ -99,12 +97,9 @@ pub fn find(s: &App, question: &str) -> Vec<Source> {
             ));
         }
     }
-    for task in s
-        .store
-        .tasks
-        .iter()
-        .filter(|task| task.deleted_at.is_none())
-    {
+    for task in s.store.tasks.iter().filter(|task| {
+        task.deleted_at.is_none() && project.is_none_or(|id| task.project_id == Some(id))
+    }) {
         let hit = score(&words, &task.title, &task.description);
         if hit > 0 {
             let mut facts = format!("status: {}, priority: {}", task.status, task.priority);

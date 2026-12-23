@@ -969,7 +969,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     .key(format!("home-prompt-{name}"))
                     .on_press(move |s: &mut App| {
                         s.chat.prompt = rune::TextEdit::new(t(name));
-                        s.page = Page::Assistant;
+                        super::bot_view::enter(s, true);
                         super::assistant::ask(s, false);
                     }),
             )
@@ -1015,7 +1015,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                             .width(None)
                             .on_edit(|s: &mut App| &mut s.chat.prompt)
                             .on_submit(|s: &mut App, _: &mut Tx| {
-                                s.page = Page::Assistant;
+                                super::bot_view::enter(s, true);
                                 if !s.chat.prompt.text.trim().is_empty() {
                                     super::assistant::ask(s, false);
                                 }
@@ -1036,7 +1036,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                         .child(icon(&ui::ARROW_UP, 15.0).color(c.text_muted))
                         .key("home-ask-send")
                         .on_press(|s: &mut App| {
-                            s.page = Page::Assistant;
+                            super::bot_view::enter(s, true);
                             if !s.chat.prompt.text.trim().is_empty() {
                                 super::assistant::ask(s, false);
                             }

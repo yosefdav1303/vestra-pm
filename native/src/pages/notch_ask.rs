@@ -16,7 +16,7 @@ use crate::desk::Sky;
 use crate::i18n::{is_indonesian, t};
 use crate::ui;
 
-const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown. When web search results are supplied, use them as the current evidence and do not claim live access beyond them. If a current-events question has no supplied results, say current data is unavailable instead of inventing it.";
+const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown. You have no live data. For current events say you cannot verify them and suggest an explicit web search.";
 const TR_LIMIT: usize = 800;
 const ASK_TURNS: usize = 8;
 const GOOGLE_TRANSLATE: &str = "https://translate.googleapis.com/translate_a/single";
@@ -336,6 +336,9 @@ fn finish_answer(s: &mut App, question: String, answer: String) {
 fn ask_prompt(turns: &[(String, String)], question: &str) -> String {
     let mut prompt = String::new();
     for (asked, answered) in turns.iter().rev().take(4).rev() {
+        if super::assistant_web::local_only(asked) || super::assistant_web::wants(asked) {
+            continue;
+        }
         prompt.push_str("User: ");
         prompt.push_str(asked);
         prompt.push_str("\nAssistant: ");
@@ -506,15 +509,13 @@ fn route_for(s: &mut App) -> Result<super::ai::Route, String> {
     }
 }
 
-fn search_hits(
-    result: Option<Result<Vec<super::assistant_web::Hit>, String>>,
-    explicit: bool,
-) -> Result<Vec<super::assistant_web::Hit>, String> {
-    match result {
-        Some(Ok(hits)) => Ok(hits),
-        Some(Err(error)) if explicit => Err(error),
-        _ => Ok(Vec::new()),
+fn search_advice(question: &str) -> Option<String> {
+    if super::assistant_web::local_only(question) {
+        return Some(t("Try searching in Vestra. This question stayed on your device.").to_owned());
     }
+    super::assistant_web::wants_current(question).then(|| {
+        format!("{} {}", t("To check public sources, ask me to search the web for"), super::assistant_web::query(question))
+    })
 }
 
 pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
@@ -522,44 +523,39 @@ pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
     if question.is_empty() || s.island.ask_busy {
         return;
     }
-    if let Some(answer) = local_answer(s, &question) {
-        finish_answer(s, question, answer);
-        return;
-    }
     s.island.ask_error = None;
-    let route = match route_for(s) {
-        Ok(route) => route,
-        Err(error) => {
-            s.island.ask_error = Some(error);
+    let model = if super::assistant_web::wants(&question) {
+        None
+    } else {
+        if let Some(answer) = local_answer(s, &question).or_else(|| search_advice(&question)) {
+            finish_answer(s, question, answer);
             return;
         }
+        let route = match route_for(s) {
+            Ok(route) => route,
+            Err(error) => {
+                s.island.ask_error = Some(error);
+                return;
+            }
+        };
+        // The Notch has its own App state and may predate a skill download in the main window.
+        super::skills::load_skills(s);
+        let system = super::assistant::with_style_skills(
+            ASK_PROMPT.to_owned(),
+            &s.set.pack.skills,
+            None,
+        );
+        Some((route, system, ask_prompt(&s.island.ask_turns, &question)))
     };
-    let prompt = ask_prompt(&s.island.ask_turns, &question);
-    // The main window owns installation progress; reread the saved pack here because the
-    // Notch is a separate App state and may have started before the download landed.
-    super::skills::load_skills(s);
-    let system = super::assistant::with_style_skills(
-        ASK_PROMPT.to_owned(),
-        &s.set.pack.skills,
-        None,
-    );
-    let explicit_web = super::assistant_web::wants(&question);
-    let web_query = (explicit_web || super::assistant_web::wants_current(&question))
-        .then(|| question.clone());
-    s.island.ask_pending = Some(question);
+    s.island.ask_pending = Some(question.clone());
     keep_focused_empty(&mut s.island.ask_input);
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {
-        let result = (|| {
-            let mut prompt = prompt;
-            let hits = search_hits(
-                web_query.as_deref().map(super::assistant_web::search),
-                explicit_web,
-            )?;
-            prompt = super::assistant_web::context(&hits, &prompt);
-            super::ai::send(&route, &system, &prompt, &[])
-                .map(|(answer, _)| super::assistant_web::cited_plain(answer, &hits))
-        })();
+        let result = match model {
+            Some((route, system, prompt)) => super::ai::send(&route, &system, &prompt, &[])
+                .map(|(answer, _)| answer),
+            None => super::assistant_web::verified_plain(&question),
+        };
         reply.send(result).ok();
         super::focus::wake_windows();
     };

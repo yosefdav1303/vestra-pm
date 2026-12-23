@@ -3,7 +3,7 @@
 use crate::App;
 
 /// The keyring service the Tauri app stores provider keys under.
-const SERVICE: &str = "Vestra AI";
+const SERVICE: &str = if cfg!(feature = "dev-install") { "Vestra Dev AI" } else { "Vestra AI" };
 /// The keyring account of Settings → Other provider.
 pub const CUSTOM_KEY: &str = "custom-provider";
 /// The keyring account binding `CUSTOM_KEY` to the URL the user saved it for.

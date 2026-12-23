@@ -15,8 +15,11 @@ use crate::{App, Page};
 
 const CHAT_PROMPT: &str = "You are the assistant inside Vestra, a local-first notes and tasks app. Answer briefly, in Markdown, in the user's language. Never use emojis unless the user asks for them.";
 
-/// The web search of the request in flight is done, so its plan can move to the answer step.
-static WEB_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+use super::bot_requests::Outcome;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// One provider answer, with the context use it reported when known.
 pub struct Answer {
@@ -27,9 +30,16 @@ pub struct Answer {
 }
 
 pub struct Chat {
+    pub(super) slots: Vec<super::bot_calendar::Plan>,
+    pub(super) drafts: Vec<super::bot_actions::Draft>,
+    pub outcomes: Vec<Outcome>,
+    pub(super) web_terms: TextEdit,
+    pub(super) local_search: Option<super::bot_requests::Search>,
+    pub web_cancel: Option<Arc<AtomicBool>>,
     /// The provider card the Assistant uses; empty leaves it to Other provider.
     pub provider: String,
     pub prompt: TextEdit,
+    unsent: std::collections::HashMap<Option<i64>, (TextEdit, Vec<super::assistant_attach::Doc>)>,
     pub error: Option<String>,
     /// The open conversation: who spoke (true for the user) and what was said.
     pub thread: Vec<(bool, String)>,
@@ -72,8 +82,15 @@ pub struct Chat {
 impl Default for Chat {
     fn default() -> Self {
         Chat {
+            slots: Vec::new(),
+            local_search: None,
+            drafts: Vec::new(),
+            outcomes: Vec::new(),
+            web_terms: TextEdit::new(""),
+            web_cancel: None,
             provider: String::new(),
             prompt: TextEdit::new(""),
+            unsent: Default::default(),
             error: None,
             thread: Vec::new(),
             chats: Vec::new(),
@@ -101,6 +118,9 @@ impl Default for Chat {
 }
 
 pub struct SavedChat {
+    pub(super) slots: Vec<super::bot_calendar::Plan>,
+    pub(super) drafts: Vec<super::bot_actions::Draft>,
+    pub outcomes: Vec<Outcome>,
     pub id: i64,
     pub title: String,
     pub folder: String,
@@ -117,16 +137,65 @@ const CHATS: &str = "native.chats";
 
 pub const REASONING: &str = "assistant.reasoning";
 
+pub(super) fn bot_key(key: &str, id: i64) -> String {
+    match id {
+        0 => key.to_owned(),
+        _ => format!("{key}.bot.{id}"),
+    }
+}
+
+fn history(
+    id: i64,
+    raw: Option<String>,
+    legacy: impl FnOnce() -> Option<serde_json::Value>,
+) -> serde_json::Value {
+    raw.and_then(|raw| serde_json::from_str(&raw).ok())
+        .or_else(|| if id == 0 { legacy() } else { None })
+        .unwrap_or_default()
+}
+
+fn bot_prompt(bots: &[crate::bots::Bot], id: i64) -> Option<String> {
+    let bot = bots.iter().find(|bot| bot.id == id)?;
+    if id == 0 && bot.instructions.trim().is_empty() {
+        return None;
+    }
+    Some(format!(
+        "\n\nYour name is {}. Keep the required output format. Bot instructions:\n{}",
+        bot.name, bot.instructions
+    ))
+}
+
+pub fn switch_bot(s: &mut App, id: i64) {
+    if id == s.bot_ui.active {
+        return;
+    }
+    if id != 0 && !s.bot_ui.fleet.bots.iter().any(|bot| bot.id == id) {
+        return;
+    }
+    let old = s.bot_ui.active;
+    let mut next = s.bot_ui.parked.remove(&id);
+    let current = std::mem::take(&mut s.chat);
+    s.chat.provider = current.provider.clone();
+    s.chat.wide = current.wide;
+    s.bot_ui.parked.insert(old, current);
+    s.bot_ui.active = id;
+    if let Some(mut chat) = next.take() {
+        chat.provider = std::mem::take(&mut s.chat.provider);
+        chat.wide = s.chat.wide;
+        s.chat = chat;
+    } else {
+        load_chats(s);
+    }
+}
+
 pub fn load_chats(s: &mut App) {
-    s.chat.waiting = None;
-    s.chat.counted = None;
-    s.chat.thread.clear();
-    s.chat.current = None;
-    s.chat.acts.clear();
-    s.chat.attachments.clear();
-    s.chat.context_used = None;
-    s.chat.context_size = None;
-    s.chat.before = None;
+    let id = s.bot_ui.active;
+    s.chat = Chat {
+        provider: std::mem::take(&mut s.chat.provider),
+        wide: s.chat.wide,
+        ..Chat::default()
+    };
+    s.chat.prompt.focused = s.page == Page::Assistant;
     s.chat.reasoning = s
         .store
         .setting(REASONING)
@@ -134,15 +203,19 @@ pub fn load_chats(s: &mut App) {
         .unwrap_or_else(|| "off".to_owned());
     s.chat.memory.facts = s
         .store
-        .setting(super::assistant_side::MEMORY)
+        .setting(&bot_key(super::assistant_side::MEMORY, id))
         .map(|raw| super::assistant_side::parse(&raw))
         .unwrap_or_default();
-    let saved: serde_json::Value = s
-        .store
-        .setting(CHATS)
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .or_else(|| super::assistant_old::read(s.store.root.as_deref()?))
-        .unwrap_or_default();
+    if let Some(project) = super::bot_view::scope(s) {
+        s.chat.memory.project = Some(project);
+        s.chat
+            .memory
+            .facts
+            .retain(|fact| fact.project.is_none() || fact.project == Some(project));
+    }
+    let saved = history(id, s.store.setting(&bot_key(CHATS, id)), || {
+        super::assistant_old::read(s.store.root.as_deref()?)
+    });
     s.chat.folders = saved["folders"]
         .as_array()
         .map(|names| {
@@ -163,6 +236,9 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
             chats
                 .iter()
                 .map(|chat| SavedChat {
+                    slots: serde_json::from_value(chat["slots"].clone()).unwrap_or_default(),
+                    drafts: serde_json::from_value(chat["drafts"].clone()).unwrap_or_default(),
+                    outcomes: serde_json::from_value(chat["outcomes"].clone()).unwrap_or_default(),
                     id: chat["id"].as_i64().unwrap_or_default(),
                     title: chat["title"].as_str().unwrap_or_default().to_owned(),
                     folder: chat["folder"].as_str().unwrap_or_default().to_owned(),
@@ -194,14 +270,23 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
 /// Writes the open conversation back into the saved list and stores the list.
 pub(super) fn save_chats(s: &mut App) {
     if !s.chat.thread.is_empty() {
-        let id = s
-            .chat
-            .current
-            .unwrap_or_else(|| s.chat.chats.iter().map(|chat| chat.id).max().unwrap_or(0) + 1);
+        let id = s.chat.current.unwrap_or_else(|| {
+            s.chat
+                .chats
+                .iter()
+                .map(|chat| chat.id)
+                .chain(s.chat.archived.iter().filter_map(|c| c["id"].as_i64()))
+                .max()
+                .unwrap_or(0)
+                + 1
+        });
         s.chat.current = Some(id);
         let turns = s.chat.thread.clone();
         match s.chat.chats.iter_mut().find(|chat| chat.id == id) {
             Some(chat) => {
+                chat.slots = s.chat.slots.clone();
+                chat.drafts = s.chat.drafts.clone();
+                chat.outcomes = s.chat.outcomes.clone();
                 (
                     chat.turns,
                     chat.acts,
@@ -228,6 +313,9 @@ pub(super) fn save_chats(s: &mut App) {
                 s.chat.chats.insert(
                     0,
                     SavedChat {
+                        slots: s.chat.slots.clone(),
+                        drafts: s.chat.drafts.clone(),
+                        outcomes: s.chat.outcomes.clone(),
                         id,
                         title,
                         folder: String::new(),
@@ -241,90 +329,33 @@ pub(super) fn save_chats(s: &mut App) {
             }
         }
     }
-    let chats: Vec<serde_json::Value> = s
-        .chat
-        .chats
-        .iter()
-        .map(|chat| {
-            serde_json::json!({ "id": chat.id, "title": chat.title, "folder": chat.folder, "turns": chat.turns, "acts": chat.acts, "attachments": chat.attachments, "context_used": chat.context_used, "context_size": chat.context_size })
-        })
-        .collect();
+    let chats: Vec<serde_json::Value> = s.chat.chats.iter().map(|chat| chat.json()).collect();
     let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived })
         .to_string();
+    let key = bot_key(CHATS, s.bot_ui.active);
     s.store
-        .write(|connection| vestra_core::write_setting(connection, CHATS, &raw));
-}
-
-/// What the workspace itself can say without a provider: matching notes, tasks, projects, and files.
-fn local_answer(s: &App, prompt: &str) -> String {
-    let lower = prompt.to_lowercase();
-    let mut words: Vec<String> = lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| word.len() > 3)
-        .map(str::to_owned)
-        .collect();
-    if words.is_empty() {
-        words = lower
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| word.len() >= 2)
-            .map(str::to_owned)
-            .collect();
-    }
-    let hit = |text: &str| {
-        let text = text.to_lowercase();
-        words.iter().any(|word| text.contains(word))
-    };
-    let mut lines = Vec::new();
-    for note in s
-        .store
-        .notes
-        .iter()
-        .filter(|note| note.deleted_at.is_none() && (hit(&note.title) || hit(&note.body)))
-        .take(5)
-    {
-        lines.push(format!("- **{}** ({})", note.title, t("Pages")));
-    }
-    for task in s
-        .store
-        .tasks
-        .iter()
-        .filter(|task| task.deleted_at.is_none() && (hit(&task.title) || hit(&task.description)))
-        .take(5)
-    {
-        lines.push(format!(
-            "- **{}** ({})",
-            task.title,
-            t(crate::ui::status_label(&task.status))
-        ));
-    }
-    for project in s
-        .store
-        .projects
-        .iter()
-        .filter(|project| hit(&project.name) || hit(&project.description))
-        .take(5)
-    {
-        lines.push(format!("- **{}** ({})", project.name, t("Projects")));
-    }
-    for file in s
-        .store
-        .files
-        .iter()
-        .filter(|file| hit(&file.name) || hit(&file.folder))
-        .take(5)
-    {
-        lines.push(format!("- **{}** ({})", file.name, t("Files")));
-    }
-    if lines.is_empty() {
-        t("Nothing in local notes, tasks, projects, or files matches that. Set up a provider in Settings for full answers.").to_owned()
-    } else {
-        format!("{}\n\n{}", t("From your workspace:"), lines.join("\n"))
-    }
+        .write(|connection| vestra_core::write_setting(connection, &key, &raw));
 }
 
 impl Chat {
+    pub(super) fn switch_draft(&mut self, next: Option<i64>) {
+        if self.current == next {
+            return;
+        }
+        if !self.prompt.text.trim().is_empty() || !self.docs.is_empty() {
+            self.unsent.insert(
+                self.current,
+                (
+                    std::mem::take(&mut self.prompt),
+                    std::mem::take(&mut self.docs),
+                ),
+            );
+        }
+        (self.prompt, self.docs) = self.unsent.remove(&next).unwrap_or_default();
+        self.prompt.focused = true;
+    }
     pub fn busy(&self) -> bool {
-        self.waiting.is_some()
+        self.waiting.is_some() || self.local_search.is_some()
     }
 }
 
@@ -366,7 +397,16 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
-    if !design && s.chat.docs.is_empty() && super::palette::local(s, &prompt) {
+    s.chat.said = None;
+    s.chat.error = None;
+    if !design && super::bot_requests::handle(s, &prompt) {
+        return;
+    }
+    if !design
+        && s.chat.docs.is_empty()
+        && super::bot_view::scope(s).is_none()
+        && super::palette::local(s, &prompt)
+    {
         return;
     }
     s.chat.said = None;
@@ -410,22 +450,25 @@ pub(super) fn ask(s: &mut App, design: bool) {
             return s.chat.error = Some(t("No API key saved for this provider yet").into());
         }
         Ok(None) => {
-            let answer = local_answer(s, &prompt);
-            s.chat.plan = Default::default();
-            let docs = std::mem::take(&mut s.chat.docs);
-            super::assistant_attach::remember(s, &docs);
-            s.chat
-                .thread
-                .push((true, super::assistant_attach::shown(&prompt, &docs)));
-            s.chat.thread.push((false, answer));
-            (s.chat.prompt, s.chat.error) = (cleared_prompt(), None);
-            return save_chats(s);
+            return super::bot_requests::search(s, &prompt);
         }
         Err(error) => return s.chat.error = Some(t(&error).to_owned()),
     };
     let docs = std::mem::take(&mut s.chat.docs);
     super::assistant_attach::remember(s, &docs);
-    let earlier = s.chat.thread.clone();
+    let earlier: Vec<_> = s
+        .chat
+        .thread
+        .iter()
+        .enumerate()
+        .filter(|(i, (user, _))| {
+            let response = *i + usize::from(*user);
+            !s.chat.outcomes.iter().any(|o| o.turn == response)
+                && !s.chat.slots.iter().any(|p| p.turn == response)
+                && !s.chat.drafts.iter().any(|d| d.turn == response)
+        })
+        .map(|(_, v)| v.clone())
+        .collect();
     s.chat
         .thread
         .push((true, super::assistant_attach::shown(&prompt, &docs)));
@@ -448,7 +491,10 @@ pub(super) fn ask(s: &mut App, design: bool) {
         .filter(|target| target.path.is_file());
     let excel_target = match design {
         true => None,
-        false => remembered.or_else(|| super::assistant_excel::workspace_target(s)),
+        false if super::bot_view::scope(s).is_none() => {
+            remembered.or_else(|| super::assistant_excel::workspace_target(s))
+        }
+        false => remembered,
     }
     .filter(|_| super::assistant_excel::wants_edit(&prompt, true));
     let (mut want, task) = match design {
@@ -485,16 +531,10 @@ pub(super) fn ask(s: &mut App, design: bool) {
     // Style skills — antislop, naskah-id, and anything named after them — apply to
     // every answer, whether or not the prompt spells them out.
     system = with_style_skills(system, &s.set.pack.skills, called_skill.as_deref());
-    let web = (!design && super::assistant_web::wants(&prompt)).then(|| prompt.clone());
     // The plan panel is for work with real steps — designs, documents, diagrams, web or
     // spreadsheet work. A plain question just gets its answer, no ceremony.
-    s.chat.plan = if want != Want::Chat || web.is_some() || excel_target.is_some() {
-        let mut plan = super::assistant_plan::answering(want, web.is_some());
-        if web.is_some() {
-            // Understanding and evidence are already gathered above; the web search is in hand.
-            plan.at = 2;
-        }
-        plan
+    s.chat.plan = if want != Want::Chat || excel_target.is_some() {
+        super::assistant_plan::answering(want, false)
     } else {
         Default::default()
     };
@@ -521,21 +561,9 @@ pub(super) fn ask(s: &mut App, design: bool) {
                 .map(|maker| maker.id)
         });
     let reasoning = s.chat.reasoning.clone();
+    let instructions = bot_prompt(&s.bot_ui.fleet.bots, s.bot_ui.active);
     let (reply, inbox) = channel();
-    WEB_DONE.store(false, std::sync::atomic::Ordering::Relaxed);
     let work = move || {
-        let hits = match web.as_deref().map(super::assistant_web::search) {
-            Some(Ok(hits)) => {
-                WEB_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
-                hits
-            }
-            Some(Err(error)) => {
-                reply.send(Err(error)).ok();
-                return super::focus::wake_windows();
-            }
-            None => Vec::new(),
-        };
-        let mut prompt = super::assistant_web::context(&hits, &prompt);
         let mut system = system;
         if let Some(target) = excel_target.as_ref() {
             match super::assistant_excel::planner_input(target, &prompt) {
@@ -548,6 +576,9 @@ pub(super) fn ask(s: &mut App, design: bool) {
                     return super::focus::wake_windows();
                 }
             }
+        }
+        if let Some(instructions) = instructions {
+            system.push_str(&instructions);
         }
         let answer = match (route, account) {
             (Some(route), _) => {
@@ -578,7 +609,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         let answer = answer.and_then(|mut answer| {
             answer.text = match excel_target.as_ref() {
                 Some(target) => super::assistant_excel::finish(target, &answer.text)?,
-                None => super::assistant_web::cited(answer.text, &hits),
+                None => answer.text,
             };
             Ok(answer)
         });
@@ -627,8 +658,84 @@ fn draw(s: &mut App, answer: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes the answer once it has arrived. True when something on screen changed.
+pub(super) fn start_search(s: &mut App, query: String, offer: Option<super::bot_prices::Offer>) {
+    if s.chat.busy() {
+        return;
+    }
+    let (reply, inbox) = channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    s.chat.web_cancel = Some(cancel.clone());
+    s.chat.plan = super::assistant_plan::Plan {
+        steps: vec!["Search the web", "Check sources"],
+        at: 0,
+    };
+    s.chat.used.clear();
+    s.chat.counted = None;
+    s.chat.waiting = Some((inbox, Want::Chat));
+    std::thread::spawn(move || {
+        let result = super::assistant_web::verified_with(&query, || cancel.load(Ordering::Relaxed));
+        let text = match result {
+            Ok(markdown) => match offer {
+                Some(o) => o.compare(&markdown),
+                None => markdown,
+            },
+            Err(e) => format!("{}\n\n{}", t("Could not verify"), e),
+        };
+        let _ = reply.send(Ok(Answer {
+            text,
+            tokens: None,
+            context_used: None,
+            context_size: None,
+        }));
+        super::focus::wake_windows();
+    });
+}
+
+pub(super) fn stop(s: &mut App) {
+    s.chat.local_search = None;
+    if let Some(cancel) = s.chat.web_cancel.take() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    s.chat.waiting = None;
+    s.chat.plan = Default::default();
+    s.chat
+        .thread
+        .push((false, t("Stopped. No more results will be added.").into()));
+    save_chats(s);
+}
+
+impl SavedChat {
+    pub(super) fn json(&self) -> serde_json::Value {
+        serde_json::json!({ "id": self.id, "title": self.title, "folder": self.folder,
+            "turns": self.turns, "acts": self.acts, "attachments": self.attachments,
+            "context_used": self.context_used, "context_size": self.context_size,
+            "slots":self.slots,"outcomes": self.outcomes, "drafts": self.drafts })
+    }
+}
+
 pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
+    let background: Vec<_> = s
+        .bot_ui
+        .parked
+        .iter()
+        .filter(|(_, chat)| chat.busy())
+        .map(|(id, _)| *id)
+        .collect();
+    let mut changed = false;
+    for id in background {
+        let old = std::mem::replace(&mut s.bot_ui.active, id);
+        std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
+        changed |= poll_reply(s, tx);
+        std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
+        s.bot_ui.active = old;
+    }
+    poll_reply(s, tx) || changed
+}
+
+fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
+    if s.chat.local_search.is_some() {
+        return super::bot_requests::poll_search(s, tx);
+    }
     let Some((inbox, want)) = &s.chat.waiting else {
         return false;
     };
@@ -636,21 +743,13 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     let reply = match inbox.try_recv() {
         Ok(reply) => reply,
         Err(TryRecvError::Empty) => {
-            // The web search is done and the model is writing: move the plan's pulse along.
-            if WEB_DONE.load(std::sync::atomic::Ordering::Relaxed)
-                && s.chat.plan.at == 2
-                && s.chat.plan.steps.len() > 3
-            {
-                s.chat.plan.at = s.chat.plan.steps.len() - 1;
-                tx.wake_after(std::time::Duration::from_millis(150));
-                return true;
-            }
             tx.wake_after(std::time::Duration::from_millis(150));
             return false;
         }
         Err(TryRecvError::Disconnected) => Err("The request stopped before it answered".to_owned()),
     };
     s.chat.waiting = None;
+    s.chat.web_cancel = None;
     if reply.is_ok() {
         s.chat.plan.finish();
     }
@@ -685,4 +784,50 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     s.chat.before = None;
     save_chats(s);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_selected_bot_adds_instructions() {
+        let bot = |id, instructions: &str| crate::bots::Bot {
+            id,
+            project: None,
+            name: format!("Bot {id}"),
+            instructions: instructions.to_owned(),
+            daily: false,
+            hour: 9,
+            watch: false,
+        };
+        let bots = [bot(0, ""), bot(1, "Use lists"), bot(2, "Use prose")];
+        assert!(bot_prompt(&bots, 0).is_none());
+        let prompt = bot_prompt(&bots, 2).unwrap();
+        assert!(prompt.contains("Bot 2") && prompt.contains("Use prose"));
+        assert!(!prompt.contains("Use lists"));
+    }
+
+    #[test]
+    fn legacy_history_is_only_imported_for_vestra() {
+        let legacy = || Some(serde_json::json!({"chats": [{"id": 8, "title": "Old chat"}]}));
+        assert_eq!(read_chats(&history(0, None, legacy))[0].title, "Old chat");
+        for raw in [None, Some("invalid".to_owned())] {
+            assert!(read_chats(&history(2, raw, legacy)).is_empty());
+        }
+    }
+
+    #[test]
+    fn bots_keep_separate_settings_and_prefer_native_history() {
+        for key in [CHATS, super::super::assistant_side::MEMORY] {
+            assert_eq!(bot_key(key, 0), key);
+            assert_ne!(bot_key(key, 1), key);
+            assert_ne!(bot_key(key, 1), bot_key(key, 2));
+        }
+        let raw = r#"{"chats":[{"id":1,"turns":[[true,"Hello"]]}]}"#;
+        for id in [0, 1] {
+            let saved = history(id, Some(raw.to_owned()), || panic!("unexpected import"));
+            assert_eq!(read_chats(&saved)[0].turns, [(true, "Hello".to_owned())]);
+        }
+    }
 }
