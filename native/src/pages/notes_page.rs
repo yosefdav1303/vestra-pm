@@ -87,7 +87,7 @@ pub struct NotesView {
     /// Every block is selected: the next Backspace clears the note, Ctrl+C copies it whole.
     pub selecting_all: bool,
     /// The picture file being previewed large, when one is.
-    pub zoom: Option<i64>,
+    pub zoom: Option<(i64, Option<rune::Image>)>,
     /// A mouse-drag block selection: the two ends, unordered, inclusive.
     pub drag_sel: Option<[usize; 2]>,
 }
@@ -1111,7 +1111,7 @@ fn block(
                         return;
                     }
                     if let Some(id) = picture {
-                        s.nv.zoom = Some(id);
+                        s.nv.zoom = Some((id, super::notes_images::full(s, id)));
                         return;
                     }
                     if is_document {
@@ -1581,20 +1581,23 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) -> El {
     } else if !s.nv.rail_hidden {
         page = page.child(rail(s, note, k).key("note-details"));
     }
-    if let Some(id) = s.nv.zoom {
-        zoom(s, id, k, layer);
+    if let Some((id, full)) = &s.nv.zoom {
+        zoom(s, *id, full.as_ref(), k, layer);
     }
     page
 }
 
-fn zoom(s: &App, id: i64, k: &Kit, layer: &mut Vec<El>) {
+fn zoom(s: &App, id: i64, full: Option<&rune::Image>, k: &Kit, layer: &mut Vec<El>) {
     let mut body = col().w_full().center().child(
         text(t("This picture is no longer in Files.").to_owned())
             .font(face(13.0, 400.0))
             .color(k.c.text_muted),
     );
-    let has_image = s.nv.tools.pictures.get(id).is_some();
-    if let Some(image) = s.nv.tools.pictures.get(id) {
+    // The page's smaller picture stands in while the full one decodes.
+    let shown = full
+        .filter(|image| image.is_ready())
+        .or_else(|| s.nv.tools.pictures.get(id));
+    if let Some(image) = shown {
         body = col().w_full().center().child(
             el().key(format!("zoom-picture-{id}"))
                 .w_full()
@@ -1622,10 +1625,11 @@ fn zoom(s: &App, id: i64, k: &Kit, layer: &mut Vec<El>) {
             )
     };
     let mut actions = row().w_full().pt(10.0).gap(8.0).center_y();
-    if has_image {
+    // Copying a picture that is still decoding would leave the clipboard as it was.
+    if full.is_some_and(|image| image.is_ready()) {
         actions = actions.child(
             action(&ui::COPY, t("Copy image"), k).on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                if let Some(image) = s.nv.tools.pictures.get(id) {
+                if let Some((_, Some(image))) = &s.nv.zoom {
                     tx.copy_image(image);
                 }
             }),

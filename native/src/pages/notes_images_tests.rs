@@ -1,4 +1,4 @@
-use super::notes_images::{image_line, reference};
+use super::notes_images::{image_line, page_picture, reference};
 
 #[test]
 fn image_line_round_trips_through_reference() {
@@ -11,4 +11,25 @@ fn image_line_round_trips_through_reference() {
 fn reference_ignores_other_lines() {
     assert_eq!(reference("![x](https://example.com/x.png)"), None);
     assert_eq!(reference("plain text"), None);
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(width, height)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+/// A note full of screenshots once held each at full size, about 20 MiB apiece.
+#[test]
+fn page_pictures_hold_only_the_pixels_the_page_shows() {
+    let wide = page_picture("shot.png", png(2560, 1440));
+    assert_eq!(wide.wait(), Ok([1120, 630]));
+    assert!(wide.decoded_bytes() < 4 * 1024 * 1024);
+    // The page fits the width, so a tall picture keeps a sharp width instead of a short side.
+    let tall = page_picture("phone.png", png(1440, 3200));
+    assert_eq!(tall.wait(), Ok([1120, 2489]));
+    let small = page_picture("icon.png", png(300, 900));
+    assert_eq!(small.wait(), Ok([300, 900]));
 }

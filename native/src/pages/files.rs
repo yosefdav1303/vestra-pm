@@ -40,7 +40,7 @@ fn size(bytes: i64) -> String {
     }
 }
 
-fn extension(name: &str) -> String {
+pub(super) fn extension(name: &str) -> String {
     name.rsplit_once('.')
         .map(|(_, ext)| ext.to_lowercase())
         .unwrap_or_default()
@@ -481,7 +481,7 @@ fn property(name: &str, value: String, k: &Kit) -> El {
         .child(text(value).font(face(12.5, 550.0)).color(k.c.text_base))
 }
 
-fn animated_preview(ext: &str, bytes: &[u8]) -> bool {
+pub(super) fn animated_preview(ext: &str, bytes: &[u8]) -> bool {
     match ext {
         "gif" => true,
         "webp" => {
