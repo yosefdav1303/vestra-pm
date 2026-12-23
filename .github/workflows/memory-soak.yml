@@ -1,0 +1,27 @@
+name: Memory soak
+
+on:
+  push:
+    branches: ["diag/memory-soak"]
+
+jobs:
+  soak:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [notch-idle, notch-idle-cpu, main-idle, notch-hover, main-focus]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the released build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.8.36 --pattern "*.exe" --dir dl
+          7z x (Get-ChildItem dl\*.exe).FullName -oapp | Out-Null
+          Get-ChildItem app -Recurse | Select-Object FullName, Length
+      - name: Soak
+        shell: pwsh
+        run: native\scripts\memory-soak.ps1 -Exe (Get-ChildItem app -Recurse -Filter vestra*.exe | Select-Object -First 1).FullName -Scenario ${{ matrix.scenario }}
