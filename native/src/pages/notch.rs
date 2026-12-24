@@ -1440,7 +1440,7 @@ fn calendar_tab(s: &App) -> El {
                 continue;
             }
             empty = false;
-            let when = if selected.is_some() {
+            let when = if today || selected.is_some() {
                 calendar::clock(*at)
             } else {
                 format!(
