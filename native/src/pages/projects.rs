@@ -618,7 +618,7 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         while let Some(first) = cells.next() {
             let mut line = row().w_full().gap(16.0).child(first);
             for _ in 0..2 {
-                line = line.child(cells.next().unwrap_or_else(|| el().grow(1.0).w(0.0)));
+                line = line.child(cells.next().unwrap_or_else(|| el().grow(1.0).w(0.0).padding(4.0)));
             }
             content = content.child(line);
         }

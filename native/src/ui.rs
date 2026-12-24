@@ -198,6 +198,12 @@ pub fn today() -> NaiveDate {
 
 /// The heading face: Manrope, as `--display` in the desktop app.
 pub fn display(size: f32, weight: f32) -> TextStyle {
+    // Manrope runs light: the window's headings need the next weight up to hold their line.
+    let weight = if theme().classic {
+        weight
+    } else {
+        weight.max(600.0)
+    };
     TextStyle {
         family: Family::Named("Manrope"),
         tracking: -0.01 * size,

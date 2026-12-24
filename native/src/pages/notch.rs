@@ -616,7 +616,7 @@ fn hold_alerts(items: &mut [serde_json::Value], now: i64) -> bool {
 }
 
 /// How many reminders wait for the break.
-fn held_count(s: &App) -> usize {
+pub(super) fn held_count(s: &App) -> usize {
     let saved = s.store.setting(REMINDERS).unwrap_or_default();
     let items = serde_json::from_str::<Vec<serde_json::Value>>(&saved).unwrap_or_default();
     items
