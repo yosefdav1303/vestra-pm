@@ -6,7 +6,8 @@ use rune_kit::{Kit, TextInput};
 use super::assistant::{ask, save_chats};
 use super::parts::{Look, btn, face};
 use crate::i18n::t;
-use crate::{App, ui};
+use crate::ui::{self, Finish};
+use crate::App;
 
 #[derive(Default)]
 pub enum Edit {
@@ -163,9 +164,46 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
         return item;
     }
     let name = title.to_owned();
-    item = item
+    let open = matches!(s.chat.edit, Edit::Move(open) if open == id);
+    item = item.child(
+        tool(&ui::DOTS, t("Chat options"), k)
+            .size(22.0, 22.0)
+            .key(format!("chat-options-{id}"))
+            .on_press(move |s: &mut App| {
+                s.chat.edit = if open { Edit::Idle } else { Edit::Move(id) };
+            }),
+    );
+    if !open {
+        return item;
+    }
+    let act = |glyph: &'static rune::Icon, label: &'static str| {
+        row()
+            .w_full()
+            .h(26.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(6.0)
+            .hover_fill(c.hover)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .child(icon(glyph, 13.0).color(c.text_muted))
+            .child(
+                text(label)
+                    .font(face(12.0, 500.0))
+                    .color(c.text_base),
+            )
+    };
+    let mut choices = col()
+        .w_full()
+        .my(4.0)
+        .padding(4.0)
+        .radius(9.0)
+        .surface(k)
         .child(
-            tool(&ui::PENCIL, t("Rename chat"), k)
+            act(&ui::PENCIL, t("Rename chat"))
                 .key(format!("chat-rename-{id}"))
                 .on_press_tx(move |s: &mut App, tx: &mut Tx| {
                     let mut edit = TextEdit::new(&name);
@@ -175,24 +213,16 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
                 }),
         )
         .child(
-            tool(&ui::FOLDER, t("Move chat to folder"), k)
-                .key(format!("chat-move-{id}"))
-                .on_press(move |s: &mut App| {
-                    s.chat.edit = match s.chat.edit {
-                        Edit::Move(open) if open == id => Edit::Idle,
-                        _ => Edit::Move(id),
-                    };
-                }),
-        )
-        .child(
-            tool(&ui::ARCHIVE, t("Archive chat"), k)
+            act(&ui::ARCHIVE, t("Archive chat"))
                 .key(format!("chat-archive-{id}"))
                 .on_press(move |s: &mut App| archive(s, id)),
+        )
+        .child(
+            el().px(8.0)
+                .pt(6.0)
+                .pb(2.0)
+                .child(ui::eyebrow(t("Move chat to folder"), k)),
         );
-    if !matches!(s.chat.edit, Edit::Move(open) if open == id) {
-        return item;
-    }
-    let mut choices = col().w_full().pl(14.0).pb(4.0);
     let none = std::iter::once((String::new(), t("No folder").to_owned()));
     let named = s
         .chat
@@ -376,7 +406,7 @@ pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
         .child(
             btn(
                 Some(&ui::SQUARE_CHECK),
-                t("Create follow-up task"),
+                t("Follow-up task"),
                 Look::Outline,
                 true,
                 k,

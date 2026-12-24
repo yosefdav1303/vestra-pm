@@ -417,15 +417,30 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         .gap(8.0)
         .px(12.0)
         .py(12.0)
-        .radius(10.0)
+        .radius(12.0)
         .border(1.0, c.border_muted)
-        .fill(c.layer_01)
+        .fill(crate::ui::sunk(k))
         .child(
             row()
+                .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(square_chip(t(state).to_owned(), k))
-                .child(text(t(name)).font(face(13.0, 500.0)).color(c.text_base)),
+                .child(
+                    text(t(name))
+                        .font(face(13.0, 500.0))
+                        .color(c.text_muted)
+                        .grow(1.0)
+                        .w(0.0),
+                )
+                .child(crate::ui::pill(
+                    t(state),
+                    match act.state {
+                        State::Pending => Some(crate::ui::rgb("#edbe5a")),
+                        State::Dismissed | State::Undone => None,
+                        _ => Some(crate::ui::rgb("#4fcf8c")),
+                    },
+                    k,
+                )),
         )
         .child(
             text(act.title.clone())

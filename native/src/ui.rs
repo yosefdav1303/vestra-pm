@@ -211,23 +211,6 @@ pub fn display(size: f32, weight: f32) -> TextStyle {
     }
 }
 
-/// A card's title with its count beside it.
-pub fn heading(title: &str, count: usize, k: &Kit) -> El {
-    row()
-        .gap(8.0)
-        .center_y()
-        .child(
-            text(title.to_owned())
-                .font(display(15.0, 500.0))
-                .color(k.c.text_base),
-        )
-        .child(
-            text(count.to_string())
-                .font(TextStyle::new(13.0, 400.0))
-                .color(k.c.text_faint),
-        )
-}
-
 /// A group label: small and quiet, in sentence case.
 pub fn eyebrow(words: &str, k: &Kit) -> El {
     if theme().classic {
@@ -1340,6 +1323,11 @@ icon!(
     TRAY_DROP,
     "vestra-notch-drop",
     r#"<path d="M3 14v5h18v-5M12 3v11M7 9l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    DOTS,
+    "vestra-dots",
+    r#"<g fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>"#
 );
 icon!(
     MARK_CARD,
