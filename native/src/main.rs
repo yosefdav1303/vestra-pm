@@ -186,8 +186,8 @@ fn named_widget() -> Option<pages::Widget> {
     args.nth(1).and_then(|id| pages::Widget::named(&id))
 }
 
-fn workspace(notch: bool) -> App {
-    let store = Store::open(notch);
+/// The app over an open workspace, before anything is fetched or started.
+fn app_on(store: Store, notch: bool) -> App {
     i18n::set_indonesian(match store.setting("native.language").as_deref() {
         Some("id") => true,
         Some(_) => false,
@@ -222,7 +222,7 @@ fn workspace(notch: bool) -> App {
         vestra_core::design_preset(&store.setting(pages::PRESET_SETTING).unwrap_or_default())
             .id
             .to_owned();
-    let mut app = App {
+    App {
         page,
         store,
         ctx_menu: None,
@@ -279,7 +279,12 @@ fn workspace(notch: bool) -> App {
         widget: None,
         wv: pages::WidgetView::default(),
         refreshed: Instant::now(),
-    };
+    }
+}
+
+fn workspace(notch: bool) -> App {
+    let mut app = app_on(Store::open(notch), notch);
+    let wanted = rune::extra_args();
     if notch {
         if wanted.iter().any(|arg| arg == "traydemo") {
             pages::notch_tray::seed_demo();
@@ -1763,4 +1768,12 @@ mod tests {
         assert!(take_notch_jump() == Some(NotchJump::Page(Page::Calendar)));
         assert!(take_notch_jump().is_none());
     }
+}
+
+/// A workspace of its own in `root`, with nothing started around it.
+#[cfg(test)]
+pub(crate) fn test_app(root: &std::path::Path) -> App {
+    vestra_core::ensure_layout(root).unwrap();
+    drop(vestra_core::open_database(&vestra_core::database_path(root)).unwrap());
+    app_on(Store::at(Some(root.to_owned()), false), false)
 }

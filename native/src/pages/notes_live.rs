@@ -1023,3 +1023,7 @@ pub fn bar(s: &App, picked: &[[f32; 4]], window: (f32, f32), k: &Kit, layer: &mu
         tools::turn_menu(s, [x, y, 120.0, 36.0], window, k, layer);
     }
 }
+
+#[cfg(test)]
+#[path = "notes_live_tests.rs"]
+mod tests;
