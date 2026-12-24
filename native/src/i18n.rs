@@ -1305,6 +1305,7 @@ pub fn t(source: &str) -> &str {
         "Bold" => "Tebal",
         "Italic" => "Miring",
         "Callout" => "Sorotan",
+        "Numbered list" => "Daftar nomor",
         "Click anywhere and type. Press / for blocks and fonts." => "Klik di mana saja lalu ketik. Tekan / untuk blok dan font.",
         "Move up" => "Naikkan",
         "Move down" => "Turunkan",

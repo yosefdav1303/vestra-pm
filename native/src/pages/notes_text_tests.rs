@@ -61,29 +61,76 @@ const EVERYTHING: &str = "Intro **tebal** dan [[Plan]]\n# Satu\n## Dua\n### Tiga
 
 #[test]
 fn a_note_is_read_block_by_block() {
-    let kinds: Vec<What> = parts(EVERYTHING).into_iter().map(|part| part.what).collect();
+    let kinds: Vec<What> = parts(EVERYTHING)
+        .into_iter()
+        .map(|part| part.what)
+        .collect();
     use What::*;
     assert_eq!(
         kinds,
         [
-            Text, Head(1), Head(2), Head(3), Todo(false), Todo(true), Bullet, Text, Number(1),
-            Number(2), Callout, Quote, Code, Code, Fence, Divider, Table, Picture(3), File(4),
-            Page(5), Query, Code, Code, Code, Text, Text, Text
+            Text,
+            Head(1),
+            Head(2),
+            Head(3),
+            Todo(false),
+            Todo(true),
+            Bullet,
+            Text,
+            Number(1),
+            Number(2),
+            Callout,
+            Quote,
+            Code,
+            Code,
+            Fence,
+            Divider,
+            Table,
+            Picture(3),
+            File(4),
+            Page(5),
+            Query,
+            Code,
+            Code,
+            Code,
+            Text,
+            Text,
+            Text
         ]
     );
 }
 
 #[test]
 fn the_blocks_joined_are_the_text_byte_for_byte() {
-    for body in [EVERYTHING, "", "\n", "\n\n\n", "```", "```\n```", "```sql\n```", "|", "| a", "a\r\nb\r\n",
-        "```\nx", "> ", ">", "-", "- ", "[](vestra-note:1)", "![](vestra-file:9)", "```a b\n```"]
-    {
+    for body in [
+        EVERYTHING,
+        "",
+        "\n",
+        "\n\n\n",
+        "```",
+        "```\n```",
+        "```sql\n```",
+        "|",
+        "| a",
+        "a\r\nb\r\n",
+        "```\nx",
+        "> ",
+        ">",
+        "-",
+        "- ",
+        "[](vestra-note:1)",
+        "![](vestra-file:9)",
+        "```a b\n```",
+    ] {
         let all = parts(body);
         let joined: Vec<&str> = all.iter().map(|part| &body[part.range.clone()]).collect();
         assert_eq!(joined.join("\n"), body);
         for part in all {
             let words = part.words();
-            assert!(words.start <= words.end && words.end <= part.range.end, "{body:?}");
+            assert!(
+                words.start <= words.end && words.end <= part.range.end,
+                "{body:?}"
+            );
             assert!(body.is_char_boundary(words.start) && body.is_char_boundary(words.end));
         }
     }
@@ -147,15 +194,27 @@ fn enter_inside_bold_words_keeps_both_halves_bold() {
 #[test]
 fn enter_works_around_what_has_no_words() {
     assert_eq!(after("---¦", enter), "---\n¦");
-    assert_eq!(after("![a](vestra-file:1)¦\nb", enter), "![a](vestra-file:1)\n¦\nb");
-    assert_eq!(after("[Hal¦aman](vestra-note:1)", enter), "[Halaman](vestra-note:1)\n¦");
+    assert_eq!(
+        after("![a](vestra-file:1)¦\nb", enter),
+        "![a](vestra-file:1)\n¦\nb"
+    );
+    assert_eq!(
+        after("[Hal¦aman](vestra-note:1)", enter),
+        "[Halaman](vestra-note:1)\n¦"
+    );
 }
 
 #[test]
 fn a_code_block_opens_and_is_left_with_enter() {
     assert_eq!(after("```sql¦", enter), "```sql\n¦\n```");
-    assert_eq!(after("```sql\nSELECT 1¦\n```", enter), "```sql\nSELECT 1\n¦\n```");
-    assert_eq!(after("```sql\nSELECT 1\n¦\n```", enter), "```sql\nSELECT 1\n```\n¦");
+    assert_eq!(
+        after("```sql\nSELECT 1¦\n```", enter),
+        "```sql\nSELECT 1\n¦\n```"
+    );
+    assert_eq!(
+        after("```sql\nSELECT 1\n¦\n```", enter),
+        "```sql\nSELECT 1\n```\n¦"
+    );
     assert_eq!(after("```\na\n¦\nb\n```", enter), "```\na\n\n¦\nb\n```");
 }
 
@@ -166,14 +225,20 @@ fn backspace_at_a_line_start_makes_it_text_then_joins_it() {
     assert_eq!(after("- [x] ¦b", press_backspace), "¦b");
     assert_eq!(after("> 💡 ¦b", press_backspace), "¦b");
     assert_eq!(after("¦b", press_backspace), "¦b");
-    assert_eq!(after("[Hal](vestra-note:1)\n¦", press_backspace), "[Hal¦](vestra-note:1)");
+    assert_eq!(
+        after("[Hal](vestra-note:1)\n¦", press_backspace),
+        "[Hal¦](vestra-note:1)"
+    );
 }
 
 #[test]
 fn backspace_takes_an_object_whole_and_only_when_it_is_chosen() {
     assert_eq!(after("---\n¦", press_backspace), "---¦");
     assert_eq!(after("---\n¦kata", press_backspace), "---¦\nkata");
-    assert_eq!(after("a\n![x](vestra-file:1)¦\nb", press_backspace), "a\n¦\nb");
+    assert_eq!(
+        after("a\n![x](vestra-file:1)¦\nb", press_backspace),
+        "a\n¦\nb"
+    );
     assert_eq!(after("| a |\n| --- |¦\nb", press_backspace), "¦\nb");
     assert_eq!(after("```\n¦\n```", press_backspace), "¦");
     assert_eq!(after("```\n¦x\n```", press_backspace), "```\n¦x\n```");
@@ -205,8 +270,14 @@ fn a_selection_across_lines_is_deleted_cleanly() {
     assert_eq!(after("## sa¦tu\n- du¦a", press_backspace), "## sa¦a");
     assert_eq!(after("**sa¦tu** x\ny *du¦a*", press_backspace), "**sa¦**a");
     assert_eq!(after("a¦a\n---\nb¦b", press_backspace), "a¦b");
-    assert_eq!(after("a¦a\n```sql\nSEL¦ECT\n```", press_backspace), "a¦\n```sql\nECT\n```");
-    assert_eq!(after("```sql\nSEL¦ECT\n```\nb¦b", press_backspace), "```sql\nSEL¦\n```\nb");
+    assert_eq!(
+        after("a¦a\n```sql\nSEL¦ECT\n```", press_backspace),
+        "a¦\n```sql\nECT\n```"
+    );
+    assert_eq!(
+        after("```sql\nSEL¦ECT\n```\nb¦b", press_backspace),
+        "```sql\nSEL¦\n```\nb"
+    );
     assert_eq!(after("¦a\n```sql\nx\n```¦", press_backspace), "¦");
 }
 
@@ -232,12 +303,18 @@ fn typing_turns_markers_into_blocks() {
     assert_eq!(typed("- satu"), (What::Bullet, "- satu¦".into()));
     assert_eq!(typed("* satu"), (What::Bullet, "- satu¦".into()));
     assert_eq!(typed("[] satu"), (What::Todo(false), "- [ ] satu¦".into()));
-    assert_eq!(typed("- [ ] satu"), (What::Todo(false), "- [ ] satu¦".into()));
+    assert_eq!(
+        typed("- [ ] satu"),
+        (What::Todo(false), "- [ ] satu¦".into())
+    );
     assert_eq!(typed("1. satu"), (What::Number(1), "1. satu¦".into()));
     assert_eq!(typed("> satu"), (What::Quote, "> satu¦".into()));
     assert_eq!(typed("``` satu"), (What::Code, "``` satu¦".into()));
     assert_eq!(typed("---satu"), (What::Divider, "---\nsatu¦".into()));
-    assert_eq!(typed("SQL / data | 2 * 3"), (What::Text, "SQL / data | 2 * 3¦".into()));
+    assert_eq!(
+        typed("SQL / data | 2 * 3"),
+        (What::Text, "SQL / data | 2 * 3¦".into())
+    );
 }
 
 #[test]
@@ -253,9 +330,13 @@ fn typing_on_an_object_goes_under_it() {
 
 #[test]
 fn the_caret_never_rests_inside_a_marker() {
-    for (from, to) in [("¦## a", "## ¦a"), ("-¦ a", "- ¦a"), ("| a |\n|¦ --- |", "| a |\n| --- |¦"),
-        ("``¦`\nx\n```", "```\n¦x\n```"), ("[a](vestra-¦note:1)", "[a¦](vestra-note:1)")]
-    {
+    for (from, to) in [
+        ("¦## a", "## ¦a"),
+        ("-¦ a", "- ¦a"),
+        ("| a |\n|¦ --- |", "| a |\n| --- |¦"),
+        ("``¦`\nx\n```", "```\n¦x\n```"),
+        ("[a](vestra-¦note:1)", "[a¦](vestra-note:1)"),
+    ] {
         let mut edit = note(from);
         settle(&mut edit);
         assert_eq!(seen(&edit), to);
@@ -273,7 +354,10 @@ fn a_block_changes_kind_and_keeps_its_words() {
     assert_eq!(turned("sa¦tu", "## "), "## sa¦tu");
     assert_eq!(turned("- [x] sa¦tu", "> 💡 "), "> 💡 sa¦tu");
     assert_eq!(turned("## sa¦tu", ""), "sa¦tu");
-    assert_eq!(turned("a\n- s¦atu\n---\n## du¦a\nb", "- [ ] "), "a\n- [ ] s¦atu\n---\n- [ ] du¦a\nb");
+    assert_eq!(
+        turned("a\n- s¦atu\n---\n## du¦a\nb", "- [ ] "),
+        "a\n- [ ] s¦atu\n---\n- [ ] du¦a\nb"
+    );
 }
 
 #[test]
@@ -282,14 +366,20 @@ fn whole_lines_take_an_empty_line_or_go_under_the_block() {
     assert_eq!(after("a\n¦", put_line), "a\n---\n¦");
     assert_eq!(after("a¦b\nc", put_line), "ab\n---\n¦c");
     assert_eq!(after("- ¦", put_line), "- \n---\n¦");
-    assert_eq!(after("¦\n![x](vestra-file:1)", put_line), "---\n¦\n![x](vestra-file:1)");
+    assert_eq!(
+        after("¦\n![x](vestra-file:1)", put_line),
+        "---\n¦\n![x](vestra-file:1)"
+    );
 }
 
 #[test]
 fn blocks_move_copy_and_go() {
     assert_eq!(after("a¦\nb\nc", |e| shift(e, 0, 3)), "b\nc\na¦");
     assert_eq!(after("a\nb\nc¦", |e| shift(e, 2, 0)), "c¦\na\nb");
-    assert_eq!(after("a¦\n| x |\n| --- |\nc", |e| shift(e, 1, 0)), "| x |\n| --- |\na¦\nc");
+    assert_eq!(
+        after("a¦\n| x |\n| --- |\nc", |e| shift(e, 1, 0)),
+        "| x |\n| --- |\na¦\nc"
+    );
     assert_eq!(after("- a¦\nb", |e| duplicate(e, 0)), "- a\n- a¦\nb");
     assert_eq!(after("a¦\nb\nc", |e| remove(e, 1)), "a\n¦c");
     assert_eq!(after("a\nb¦", |e| remove(e, 1)), "a¦");
@@ -343,7 +433,10 @@ fn pasted_lines_read_as_markdown_where_they_land() {
     assert_eq!(pasted("sa¦tu", "x\ny"), "sax\ny¦tu");
     assert_eq!(pasted("``` ¦", "a\nb"), "``` a\n``` b¦");
     assert_eq!(pasted("```\n¦\n```", "# a\n- b"), "```\n# a\n- b¦\n```");
-    assert_eq!(pasted("sa¦tu", "```sql\nSELECT 1\n```"), "sa\n```sql\nSELECT 1\n```\n¦tu");
+    assert_eq!(
+        pasted("sa¦tu", "```sql\nSELECT 1\n```"),
+        "sa\n```sql\nSELECT 1\n```\n¦tu"
+    );
     assert_eq!(pasted("satu¦", "| a |\n| --- |"), "satu\n| a |\n| --- |\n¦");
 }
 
@@ -376,7 +469,10 @@ fn random_editing_never_breaks_a_note() {
     for _ in 0..60 {
         let mut edit = TextEdit::new(EVERYTHING);
         let whole = |edit: &TextEdit| {
-            let objects = parts(&edit.text).iter().filter(|p| p.what.is_object()).count();
+            let objects = parts(&edit.text)
+                .iter()
+                .filter(|p| p.what.is_object())
+                .count();
             objects
         };
         for _ in 0..40 {

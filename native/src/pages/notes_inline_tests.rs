@@ -8,7 +8,10 @@ fn looks(line: &str) -> Vec<(&str, u8)> {
 }
 
 fn shown(line: &str) -> String {
-    letters(line, 0..line.len()).into_iter().map(|l| l.0).collect()
+    letters(line, 0..line.len())
+        .into_iter()
+        .map(|l| l.0)
+        .collect()
 }
 
 #[test]
@@ -16,14 +19,28 @@ fn bold_code_italic_and_page_links_hide_their_markers() {
     let line = "**1. Wrapper** uses `SWIFT` and *this* in [[Plan]]";
     assert_eq!(
         looks(line),
-        [("1. Wrapper", BOLD), ("SWIFT", CODE), ("this", ITALIC), ("Plan", LINK)]
+        [
+            ("1. Wrapper", BOLD),
+            ("SWIFT", CODE),
+            ("this", ITALIC),
+            ("Plan", LINK)
+        ]
     );
     assert_eq!(shown(line), "1. Wrapper uses SWIFT and this in Plan");
 }
 
 #[test]
 fn unclosed_or_spaced_markers_stay_text() {
-    for line in ["2 * 3 * 4", "a ** b", "`open", "**half", "a **", "****", "[[]]", "[[open"] {
+    for line in [
+        "2 * 3 * 4",
+        "a ** b",
+        "`open",
+        "**half",
+        "a **",
+        "****",
+        "[[]]",
+        "[[open",
+    ] {
         assert!(runs(line).is_empty(), "{line}");
         assert_eq!(shown(line), line);
     }
@@ -37,14 +54,8 @@ fn markers_inside_code_stay() {
 #[test]
 fn looks_nest() {
     assert_eq!(looks("***x***"), [("x", BOLD | ITALIC)]);
-    assert_eq!(
-        looks("**a *b***"),
-        [("a ", BOLD), ("b", BOLD | ITALIC)]
-    );
-    assert_eq!(
-        looks("*a **b***"),
-        [("a ", ITALIC), ("b", BOLD | ITALIC)]
-    );
+    assert_eq!(looks("**a *b***"), [("a ", BOLD), ("b", BOLD | ITALIC)]);
+    assert_eq!(looks("*a **b***"), [("a ", ITALIC), ("b", BOLD | ITALIC)]);
 }
 
 #[test]

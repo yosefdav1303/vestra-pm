@@ -60,7 +60,8 @@ fn walk(line: &str, range: Range<usize>, found: &mut Vec<Mark>) {
         let pair = |open: usize, close: Option<usize>, shut: usize, look: u8| {
             let close = close?;
             let words = &rest[open..open + close];
-            (tight(words) && (look == CODE || whole_code(words))).then_some((open, close, shut, look))
+            (tight(words) && (look == CODE || whole_code(words)))
+                .then_some((open, close, shut, look))
         };
         let hit = if rest.starts_with('`') {
             pair(1, rest[1..].find('`'), 1, CODE)
@@ -100,7 +101,12 @@ fn walk(line: &str, range: Range<usize>, found: &mut Vec<Mark>) {
 pub fn hidden(marks: &[Mark]) -> Vec<Range<usize>> {
     let mut gone: Vec<_> = marks
         .iter()
-        .flat_map(|mark| [mark.outer.start..mark.inner.start, mark.inner.end..mark.outer.end])
+        .flat_map(|mark| {
+            [
+                mark.outer.start..mark.inner.start,
+                mark.inner.end..mark.outer.end,
+            ]
+        })
         .collect();
     gone.sort_by_key(|range| range.start);
     gone
@@ -119,7 +125,11 @@ pub fn runs(line: &str) -> Vec<(Range<usize>, u8)> {
     cuts.dedup();
     cuts.windows(2)
         .map(|pair| pair[0]..pair[1])
-        .filter(|run| !gone.iter().any(|gone| gone.start <= run.start && run.end <= gone.end))
+        .filter(|run| {
+            !gone
+                .iter()
+                .any(|gone| gone.start <= run.start && run.end <= gone.end)
+        })
         .map(|run| {
             let look = marks
                 .iter()
@@ -151,7 +161,10 @@ fn letters(line: &str, part: Range<usize>) -> Letters {
 
 /// The words of a line without its markers.
 pub fn plain(line: &str) -> String {
-    letters(line, 0..line.len()).into_iter().map(|(letter, _)| letter).collect()
+    letters(line, 0..line.len())
+        .into_iter()
+        .map(|(letter, _)| letter)
+        .collect()
 }
 
 /// Markers hug words, so a space only carries what the letters on both its sides carry, or
@@ -169,7 +182,11 @@ fn trimmed(letters: &mut Letters, bare: bool) {
         }
         let left = start.checked_sub(1).map_or(0, |before| letters[before].1);
         let right = letters.get(at).map_or(0, |after| after.1);
-        let look = if bare && left != right { 0 } else { left & right };
+        let look = if bare && left != right {
+            0
+        } else {
+            left & right
+        };
         for letter in &mut letters[start..at] {
             letter.1 = look;
         }
@@ -222,7 +239,12 @@ fn marked(letters: &Letters) -> Option<String> {
 
 /// `line` with `look` put on bytes `part`, or taken off when all of it has it, and where the
 /// part's words are now.
-pub fn toggle(line: &str, part: Range<usize>, look: u8, on: bool) -> Option<(String, Range<usize>)> {
+pub fn toggle(
+    line: &str,
+    part: Range<usize>,
+    look: u8,
+    on: bool,
+) -> Option<(String, Range<usize>)> {
     let mut all = letters(line, 0..line.len());
     let from = letters(line, 0..part.start).len();
     let to = from + letters(line, part).len();
@@ -260,9 +282,12 @@ fn byte_of(line: &str, count: usize, after: bool) -> usize {
     if after {
         shown.get(count).copied().unwrap_or(line.len())
     } else {
-        count.checked_sub(1).and_then(|last| shown.get(last)).map_or(0, |at| {
-            at + line[*at..].chars().next().map_or(0, char::len_utf8)
-        })
+        count
+            .checked_sub(1)
+            .and_then(|last| shown.get(last))
+            .map_or(0, |at| {
+                at + line[*at..].chars().next().map_or(0, char::len_utf8)
+            })
     }
 }
 
@@ -281,7 +306,11 @@ pub fn joined(before: &str, a: usize, after: &str, b: usize) -> Option<(String, 
     let meet = left.len();
     let right = letters(after, b..after.len());
     // Looks that can't stand side by side give way, the ones after the cut first.
-    let plain = |all: &Letters| all.iter().map(|(letter, _)| (*letter, 0)).collect::<Letters>();
+    let plain = |all: &Letters| {
+        all.iter()
+            .map(|(letter, _)| (*letter, 0))
+            .collect::<Letters>()
+    };
     let made = [
         [left.clone(), right.clone()].concat(),
         [left.clone(), plain(&right)].concat(),

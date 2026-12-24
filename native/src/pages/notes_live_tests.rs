@@ -23,7 +23,15 @@ impl Window {
             let (title, body) = (title.to_owned(), body.to_owned());
             app.store
                 .write(|db| {
-                    vestra_core::create_note(db, title, String::new(), String::new(), body, None, None)
+                    vestra_core::create_note(
+                        db,
+                        title,
+                        String::new(),
+                        String::new(),
+                        body,
+                        None,
+                        None,
+                    )
                 })
                 .unwrap()
                 .id
@@ -34,7 +42,11 @@ impl Window {
         crate::pages::open_note(&mut app, id);
         let env = Env::new(true, 1.0);
         let rt = Runtime::new(app, crate::view, (1440.0, 2400.0), env);
-        let mut window = Self { rt, _root: root, id };
+        let mut window = Self {
+            rt,
+            _root: root,
+            id,
+        };
         window.settle();
         window
     }
@@ -78,7 +90,10 @@ impl Window {
     }
 
     fn ctrl(&mut self, letter: char) {
-        let mods = Mods { cmd: true, ..Mods::default() };
+        let mods = Mods {
+            cmd: true,
+            ..Mods::default()
+        };
         self.press(Key::Command(letter), mods);
     }
 
@@ -97,7 +112,10 @@ impl Window {
 #[test]
 fn reading_and_walking_through_a_note_never_changes_it() {
     let mut window = Window::open(EVERYTHING);
-    let spots: Vec<usize> = parts(EVERYTHING).iter().map(|part| part.range.start).collect();
+    let spots: Vec<usize> = parts(EVERYTHING)
+        .iter()
+        .map(|part| part.range.start)
+        .collect();
     for byte in spots {
         window.click_line(byte, 200.0);
         window.rt.state.nv.zoom = None;
@@ -107,7 +125,14 @@ fn reading_and_walking_through_a_note_never_changes_it() {
             crate::pages::open_note(&mut window.rt.state, id);
             window.settle();
         }
-        window.keys(&[Key::Right, Key::Down, Key::Left, Key::End, Key::Home, Key::Up]);
+        window.keys(&[
+            Key::Right,
+            Key::Down,
+            Key::Left,
+            Key::End,
+            Key::Home,
+            Key::Up,
+        ]);
     }
     assert_eq!(window.body(), EVERYTHING);
     assert!(window.rt.state.note_dirty.is_none(), "nothing to save");
@@ -156,7 +181,11 @@ fn the_slash_menu_makes_blocks_and_keeps_the_words() {
     window.keys(&[Key::Enter]);
     // The new table is typed in straight away.
     window.type_in("Nama");
-    assert!(window.body().starts_with("> 💡 satu \n| Column 1Nama | Column 2 |\n| --- | --- |\n"));
+    assert!(
+        window
+            .body()
+            .starts_with("> 💡 satu \n| Column 1Nama | Column 2 |\n| --- | --- |\n")
+    );
 }
 
 #[test]
@@ -189,7 +218,13 @@ fn typing_over_bold_words_leaves_no_stars() {
     window.click_line(0, 600.0);
     window.keys(&[Key::Home]);
     for _ in 0..4 {
-        window.press(Key::Right, Mods { shift: true, ..Mods::default() });
+        window.press(
+            Key::Right,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
     }
     window.type_in("tiga");
     assert_eq!(window.body(), "tiga dua");
@@ -203,7 +238,10 @@ fn a_cell_is_typed_in_and_the_text_goes_on_after() {
     window.type_in("!");
     window.click_line(EVERYTHING.len().min(35), 600.0);
     window.type_in("?");
-    assert_eq!(window.saved(), "| a | b |\n| --- | --- |\n| c | d! |\nbawah?");
+    assert_eq!(
+        window.saved(),
+        "| a | b |\n| --- | --- |\n| c | d! |\nbawah?"
+    );
 }
 
 #[test]
@@ -236,7 +274,10 @@ fn a_block_is_dragged_by_its_grip() {
     let to = window.rt.text_line(FIELD, 12).unwrap().rect;
     window.rt.pointer_move(from[0] + 100.0, from[1] + 12.0);
     window.settle();
-    let grip = window.rt.find("block-grip").expect("the grip shows beside the line");
+    let grip = window
+        .rt
+        .find("block-grip")
+        .expect("the grip shows beside the line");
     window.rt.pointer_move(grip.0, grip.1);
     window.rt.pointer_down(grip.0, grip.1);
     for step in 1..=8 {

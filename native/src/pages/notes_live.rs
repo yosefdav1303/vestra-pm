@@ -158,14 +158,25 @@ fn sides(body: &str, part: &Part, spans: &[Span], style: TextStyle, k: &Kit) -> 
         })
         .collect();
     let gone = doc::inner_hidden(body, part);
-    let line = if rimmed(part.what) { edge(k) } else { ui::sunk(k) };
-    let shown = if words.is_empty() { " " } else { &body[words.clone()] };
+    let line = if rimmed(part.what) {
+        edge(k)
+    } else {
+        ui::sunk(k)
+    };
+    let shown = if words.is_empty() {
+        " "
+    } else {
+        &body[words.clone()]
+    };
     el().pin(Some(0.0), Some(0.0), Some(-PAD), None)
         .pl(inset(part.what))
         .pr(PAD)
         .child(
             rune::rich(shown.to_owned(), spans)
-                .conceal(gone.into_iter().map(|gone| shift(gone.start)..shift(gone.end)))
+                .conceal(
+                    gone.into_iter()
+                        .map(|gone| shift(gone.start)..shift(gone.end)),
+                )
                 .font(style)
                 .color(Color::TRANSPARENT)
                 .inert()
@@ -283,7 +294,10 @@ impl Dress {
             }
             What::Quote => base.italic = true,
             What::Page(id) => {
-                let found = s.store.note(id).is_some_and(|note| note.deleted_at.is_none());
+                let found = s
+                    .store
+                    .note(id)
+                    .is_some_and(|note| note.deleted_at.is_none());
                 base.color = Some(if found { c.text_base } else { c.text_faint });
                 base.underline = found.then_some(c.text_faint);
             }
@@ -395,11 +409,17 @@ fn link_at(s: &App, byte: usize) -> Option<i64> {
         return None;
     }
     match part.what {
-        What::Page(id) => s.store.note(id).filter(|note| note.deleted_at.is_none()).map(|note| note.id),
+        What::Page(id) => s
+            .store
+            .note(id)
+            .filter(|note| note.deleted_at.is_none())
+            .map(|note| note.id),
         what if what.is_prose() => runs(&body[words.clone()])
             .into_iter()
             .find(|(run, look)| look & LINK != 0 && run.contains(&(byte - words.start)))
-            .and_then(|(run, _)| page_named(s, &body[run.start + words.start..run.end + words.start])),
+            .and_then(|(run, _)| {
+                page_named(s, &body[run.start + words.start..run.end + words.start])
+            }),
         _ => None,
     }
 }
@@ -509,7 +529,9 @@ fn grip(index: usize, k: &Kit) -> El {
                     tx.instant();
                 }
                 Phase::Up => {
-                    let Some([from, to]) = s.nv.tools.grab.take() else { return };
+                    let Some([from, to]) = s.nv.tools.grab.take() else {
+                        return;
+                    };
                     if drag.cancelled() || from == to {
                         return;
                     }
@@ -554,7 +576,11 @@ pub fn body(s: &App, k: &Kit) -> El {
         .return_inserts_newline(true)
         .line_home_end(true)
         .caret(
-            if on_object { Color::TRANSPARENT } else { c.text_base },
+            if on_object {
+                Color::TRANSPARENT
+            } else {
+                c.text_base
+            },
             ui::rgb("#3d7eff").alpha(0.28),
         )
         .spans(dress.spans.clone())
@@ -570,7 +596,10 @@ pub fn body(s: &App, k: &Kit) -> El {
         .on_input_key(key)
         .on_input_press(press)
         .on_input_paste(|s: &mut App, content, _| super::notes_page::paste_content(s, content))
-        .field_menu(super::notes_files::extend_menu, super::notes_files::menu_pick);
+        .field_menu(
+            super::notes_files::extend_menu,
+            super::notes_files::menu_pick,
+        );
 
     let (mut line, mut tables) = (0, 0);
     for (index, part) in all.iter().enumerate() {
@@ -594,17 +623,23 @@ pub fn body(s: &App, k: &Kit) -> El {
             (hung, any) = (hung.child(sign), true);
         }
         let hint = match what {
-            What::Text if words.is_empty() && (edit.text.is_empty() || (edit.focused && here == index)) => {
+            What::Text
+                if words.is_empty()
+                    && (edit.text.is_empty() || (edit.focused && here == index)) =>
+            {
                 Some((t("Type / for blocks"), face(SIZE, 400.0).lh(high)))
             }
-            What::Head(level) if words.is_empty() => Some((
-                t("Heading"),
-                ui::display(size_of(level), 500.0).lh(high),
-            )),
+            What::Head(level) if words.is_empty() => {
+                Some((t("Heading"), ui::display(size_of(level), 500.0).lh(high)))
+            }
             _ => None,
         };
         if let Some((hint, font)) = hint {
-            let hint = text(hint).font(font).color(c.text_faint).inert().absolute(0.0, 0.0);
+            let hint = text(hint)
+                .font(font)
+                .color(c.text_faint)
+                .inert()
+                .absolute(0.0, 0.0);
             (hung, any) = (hung.child(hint), true);
         }
         if live.hover == Some(index) || s.nv.tools.menu == Some(index) {
@@ -615,12 +650,21 @@ pub fn body(s: &App, k: &Kit) -> El {
             && from != to
         {
             let y = if to > from { high + 1.0 } else { -3.0 };
-            let line = el().absolute(0.0, y).w_full().h(2.0).radius(1.0).fill(ui::rgb("#3d7eff"));
+            let line = el()
+                .absolute(0.0, y)
+                .w_full()
+                .h(2.0)
+                .radius(1.0)
+                .fill(ui::rgb("#3d7eff"));
             (hung, any) = (hung.child(line), true);
         }
         let named = matches!(what, What::Head(_)) || s.nv.tools.menu == Some(index);
         if any || named {
-            let hung = hung.absolute(0.0, -high).w_full().h(high).key(format!("block-{index}"));
+            let hung = hung
+                .absolute(0.0, -high)
+                .w_full()
+                .h(high)
+                .key(format!("block-{index}"));
             field = field.line_widget(part.range.start, SLIVER, el().child(hung));
         }
 
@@ -642,8 +686,19 @@ pub fn body(s: &App, k: &Kit) -> El {
             let ring = el()
                 .pin(Some(-4.0), Some(-3.0), Some(-4.0), Some(-3.0))
                 .radius(9.0)
-                .fill(if chosen { ui::rgb("#3d7eff").alpha(0.14) } else { Color::TRANSPARENT })
-                .border(1.5, if chosen { ui::rgb("#3d7eff").alpha(0.6) } else { Color::TRANSPARENT });
+                .fill(if chosen {
+                    ui::rgb("#3d7eff").alpha(0.14)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .border(
+                    1.5,
+                    if chosen {
+                        ui::rgb("#3d7eff").alpha(0.6)
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                );
             let shown = col()
                 .pin(Some(0.0), Some(-LINE), Some(-PAD), None)
                 .key(format!("object-{index}"))
@@ -680,10 +735,15 @@ pub fn body(s: &App, k: &Kit) -> El {
             if at.pressing || s.nv.tools.menu.is_some() {
                 return;
             }
-            tx.text_offset_at(FIELD, at.window_x.max(at.window_x - at.x + 60.0), at.window_y, |s: &mut App, byte, _| {
-                let over = byte.map(|byte| doc::at(&parts(&s.note_body.text), byte));
-                s.nv.live.hover = over;
-            });
+            tx.text_offset_at(
+                FIELD,
+                at.window_x.max(at.window_x - at.x + 60.0),
+                at.window_y,
+                |s: &mut App, byte, _| {
+                    let over = byte.map(|byte| doc::at(&parts(&s.note_body.text), byte));
+                    s.nv.live.hover = over;
+                },
+            );
         })
         .on_hover_change(|s: &mut App, on: bool, _: &mut Tx| {
             if !on && s.nv.tools.menu.is_none() && s.nv.tools.grab.is_none() {
@@ -718,7 +778,8 @@ fn found(s: &App, dress: &Dress) -> Vec<rune::TextHighlight> {
                 .map(move |(from, to)| (at, from as usize..to as usize))
         })
         .map(|(at, range)| {
-            rune::TextHighlight::new(range, ui::rgb("#edbe5a").alpha(0.35)).key(format!("find-{at}"))
+            rune::TextHighlight::new(range, ui::rgb("#edbe5a").alpha(0.35))
+                .key(format!("find-{at}"))
         })
         .collect()
 }
@@ -738,7 +799,11 @@ fn settled(s: &mut App, _: &mut Tx) {
     s.nv.tools.menu = None;
     let asked = doc::command(&s.note_body).or_else(|| doc::linking(&s.note_body));
     let asked = asked.filter(|range| live.shut != Some(range.start));
-    if asked.is_none() && live.shut.is_some_and(|at| !s.note_body.text[at.min(s.note_body.text.len())..].starts_with('/')) {
+    if asked.is_none()
+        && live
+            .shut
+            .is_some_and(|at| !s.note_body.text[at.min(s.note_body.text.len())..].starts_with('/'))
+    {
         live.shut = None;
     }
     if live.menu.as_ref().map(|range| range.end) != asked.as_ref().map(|range| range.end) {
@@ -834,7 +899,11 @@ fn key(s: &mut App, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Up | Key::Down if alt => {
             let at = here(s);
-            let to = if key.key == Key::Up { at.checked_sub(1) } else { Some(at + 2) };
+            let to = if key.key == Key::Up {
+                at.checked_sub(1)
+            } else {
+                Some(at + 2)
+            };
             let count = parts(&s.note_body.text).len();
             if let Some(to) = to.filter(|to| *to <= count) {
                 act(s, tx, |edit| doc::shift(edit, at, to));
@@ -906,7 +975,11 @@ fn key(s: &mut App, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
 
 /// What tells whether an edit changed anything: the text's length and what is selected.
 fn state(s: &App) -> (usize, usize, usize) {
-    (s.note_body.text.len(), s.note_body.anchor, s.note_body.focus)
+    (
+        s.note_body.text.len(),
+        s.note_body.anchor,
+        s.note_body.focus,
+    )
 }
 
 /// Bold, italic or code for the selection, or for the letters typed next.
@@ -950,12 +1023,19 @@ pub fn bar(s: &App, picked: &[[f32; 4]], window: (f32, f32), k: &Kit, layer: &mu
         return;
     }
     let top = picked.iter().map(|rect| rect[1]).fold(f32::MAX, f32::min);
-    let end = picked.iter().map(|rect| rect[1] + rect[3]).fold(0.0, f32::max);
+    let end = picked
+        .iter()
+        .map(|rect| rect[1] + rect[3])
+        .fold(0.0, f32::max);
     if end < 60.0 || top > window.1 - 20.0 {
         return;
     }
     // Over the selection, or under it when that would cover the top bar.
-    let y = if top - 44.0 > 52.0 { top - 44.0 } else { (end + 8.0).min(window.1 - 48.0) };
+    let y = if top - 44.0 > 52.0 {
+        top - 44.0
+    } else {
+        (end + 8.0).min(window.1 - 48.0)
+    };
     let x = first[0].min(window.0 - 320.0).max(8.0);
     let kinds = tools::kind_name(&all[which.start]);
     let button = |key: &'static str, label: &'static str, on: bool| {
@@ -973,7 +1053,9 @@ pub fn bar(s: &App, picked: &[[f32; 4]], window: (f32, f32), k: &Kit, layer: &mu
             .label(t(label))
     };
     let letter = |sign: &str, weight: f32| {
-        text(sign.to_owned()).font(face(13.0, weight)).color(k.c.text_base)
+        text(sign.to_owned())
+            .font(face(13.0, weight))
+            .color(k.c.text_base)
     };
     let mark = |key, label, sign: El, look: u8| {
         button(key, label, doc::is(&s.note_body, look))
@@ -1008,9 +1090,14 @@ pub fn bar(s: &App, picked: &[[f32; 4]], window: (f32, f32), k: &Kit, layer: &mu
         bar = bar
             .child(el().w(1.0).h(18.0).mx(4.0).fill(k.c.border_muted))
             .child(mark("format-bold", "Bold", letter("B", 700.0), BOLD))
-            .child(mark("format-italic", "Italic", rune::rich("I", vec![Span::new(0, 1).italic()])
-                .font(face(13.0, 500.0))
-                .color(k.c.text_base), ITALIC))
+            .child(mark(
+                "format-italic",
+                "Italic",
+                rune::rich("I", vec![Span::new(0, 1).italic()])
+                    .font(face(13.0, 500.0))
+                    .color(k.c.text_base),
+                ITALIC,
+            ))
             .child(mark(
                 "format-code",
                 "Code",

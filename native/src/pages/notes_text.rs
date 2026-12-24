@@ -111,16 +111,29 @@ fn block(lines: &[&str], at: usize) -> (What, usize, usize, usize) {
         && let Some(more) = lines[next..].iter().position(|row| *row == ticks)
         && more > 0
     {
-        return (What::Fence, line.len() + 1, ticks.len() + 1, next + more + 1);
+        return (
+            What::Fence,
+            line.len() + 1,
+            ticks.len() + 1,
+            next + more + 1,
+        );
     }
     if let Some(end) = bare_query(lines, at) {
         return (What::Query, 0, 0, end);
     }
     if line.starts_with('|') {
-        let end = next + lines[next..].iter().take_while(|row| row.starts_with('|')).count();
+        let end = next
+            + lines[next..]
+                .iter()
+                .take_while(|row| row.starts_with('|'))
+                .count();
         // A lone line that starts with a bar is still being typed.
         if end - at > 1 {
-            let len = lines[at..end].iter().map(|row| row.len() + 1).sum::<usize>() - 1;
+            let len = lines[at..end]
+                .iter()
+                .map(|row| row.len() + 1)
+                .sum::<usize>()
+                - 1;
             return (What::Table, len, 0, end);
         }
         return (What::Text, 0, 0, next);
@@ -191,7 +204,11 @@ pub fn settle(edit: &mut TextEdit) {
     let clamp = |byte: usize, low: Option<bool>| {
         let part = &all[at(&all, byte)];
         if part.what.is_object() {
-            return if low == Some(true) { part.range.start } else { part.range.end };
+            return if low == Some(true) {
+                part.range.start
+            } else {
+                part.range.end
+            };
         }
         let words = part.words();
         byte.clamp(words.start, words.end)
@@ -229,7 +246,11 @@ pub fn rewrite(edit: &mut TextEdit, next: &str) {
         return;
     }
     let old = edit.text.clone();
-    let mut lead = old.bytes().zip(next.bytes()).take_while(|(a, b)| a == b).count();
+    let mut lead = old
+        .bytes()
+        .zip(next.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
     while !old.is_char_boundary(lead) || !next.is_char_boundary(lead) {
         lead -= 1;
     }
@@ -253,7 +274,12 @@ pub fn rewrite(edit: &mut TextEdit, next: &str) {
         next.len() - trail
     };
     edit.undo_group(|edit| {
-        put_at(edit, lead..old.len() - trail, &next[lead..next.len() - trail], keep);
+        put_at(
+            edit,
+            lead..old.len() - trail,
+            &next[lead..next.len() - trail],
+            keep,
+        );
     });
 }
 
@@ -280,13 +306,25 @@ pub fn cut(edit: &mut TextEdit) -> bool {
         let close = &edit.text[first.words().end..first.range.end];
         let open = &edit.text[last.range.start..last.words().start];
         let rest = to < last.words().end;
-        let gap = if from > first.range.start && rest { "\n" } else { "" };
+        let gap = if from > first.range.start && rest {
+            "\n"
+        } else {
+            ""
+        };
         let made = format!(
             "{}{gap}{}",
             if first.what.is_lines() { close } else { "" },
-            if last.what.is_lines() && rest { open } else { "" }
+            if last.what.is_lines() && rest {
+                open
+            } else {
+                ""
+            }
         );
-        let to = if rest { to.max(last.words().start) } else { last.range.end };
+        let to = if rest {
+            to.max(last.words().start)
+        } else {
+            last.range.end
+        };
         edit.undo_group(|edit| put_at(edit, from..to, &made, from));
         return true;
     }
@@ -419,7 +457,8 @@ pub fn backspace(edit: &mut TextEdit) -> bool {
     let Some(before) = index.checked_sub(1).map(|index| &all[index]) else {
         return true;
     };
-    let closed = before.what.is_object() || before.what.is_lines() || matches!(before.what, What::Page(_));
+    let closed =
+        before.what.is_object() || before.what.is_lines() || matches!(before.what, What::Page(_));
     if !closed {
         return false;
     }
@@ -440,7 +479,10 @@ fn backspace_letter(edit: &mut TextEdit, part: &Part) -> bool {
     let mut caret = edit.focus - words.start;
     let found = marks(line);
     let gone = hidden(&found);
-    while let Some(marker) = gone.iter().find(|gone| gone.start < caret && caret <= gone.end) {
+    while let Some(marker) = gone
+        .iter()
+        .find(|gone| gone.start < caret && caret <= gone.end)
+    {
         caret = marker.start;
     }
     if caret == 0 {
@@ -478,9 +520,16 @@ pub fn delete(edit: &mut TextEdit) -> bool {
     }
     let line = &edit.text[words.clone()];
     let mut caret = to - words.start;
-    let found = if part.what.is_prose() { marks(line) } else { Vec::new() };
+    let found = if part.what.is_prose() {
+        marks(line)
+    } else {
+        Vec::new()
+    };
     let gone = hidden(&found);
-    while let Some(marker) = gone.iter().find(|gone| gone.start <= caret && caret < gone.end) {
+    while let Some(marker) = gone
+        .iter()
+        .find(|gone| gone.start <= caret && caret < gone.end)
+    {
         caret = marker.end;
     }
     if caret < line.len() {
@@ -677,8 +726,14 @@ pub fn shift(edit: &mut TextEdit, from: usize, to: usize) {
     if from >= all.len() || to == from || to == from + 1 {
         return;
     }
-    let mut texts: Vec<&str> = all.iter().map(|part| &edit.text[part.range.clone()]).collect();
-    let inside = edit.focus.checked_sub(all[from].range.start).filter(|at| *at <= all[from].range.len());
+    let mut texts: Vec<&str> = all
+        .iter()
+        .map(|part| &edit.text[part.range.clone()])
+        .collect();
+    let inside = edit
+        .focus
+        .checked_sub(all[from].range.start)
+        .filter(|at| *at <= all[from].range.len());
     let held = texts.remove(from);
     let land = if to > from { to - 1 } else { to }.min(texts.len());
     texts.insert(land, held);
@@ -693,7 +748,10 @@ pub fn shift(edit: &mut TextEdit, from: usize, to: usize) {
 pub fn duplicate(edit: &mut TextEdit, index: usize) {
     let all = parts(&edit.text);
     let Some(part) = all.get(index) else { return };
-    let inside = edit.focus.saturating_sub(part.range.start).min(part.range.len());
+    let inside = edit
+        .focus
+        .saturating_sub(part.range.start)
+        .min(part.range.len());
     let copy = format!("\n{}", &edit.text[part.range.clone()]);
     let end = part.range.end;
     edit.undo_group(|edit| put_at(edit, end..end, &copy, end + 1 + inside));
@@ -813,16 +871,24 @@ pub fn type_styled(edit: &mut TextEdit, letters: &str, look: u8) {
         clear(edit);
         let caret = edit.focus + marker.len() + letters.len();
         let here = edit.focus;
-        put_at(edit, here..here, &format!("{marker}{letters}{close}"), caret);
+        put_at(
+            edit,
+            here..here,
+            &format!("{marker}{letters}{close}"),
+            caret,
+        );
     });
 }
 
 /// Where an open `/` command starts, when the caret is still in it: at the start of a line or
 /// after a space, with no space in it yet.
 pub fn command(edit: &TextEdit) -> Option<Range<usize>> {
-    asked(edit, "/", |before| before.is_empty() || before.ends_with(' '), |words| {
-        words.contains(' ')
-    })
+    asked(
+        edit,
+        "/",
+        |before| before.is_empty() || before.ends_with(' '),
+        |words| words.contains(' '),
+    )
 }
 
 /// Where an unfinished `[[` page link starts, up to the caret.
@@ -882,7 +948,12 @@ pub fn paste(edit: &mut TextEdit, pasted: &str) {
                 split(edit, part, "\n");
                 edit.set_caret(edit.focus - 1);
             } else if edit.focus == words.start {
-                put_at(edit, part.range.start..part.range.start, "\n", part.range.start);
+                put_at(
+                    edit,
+                    part.range.start..part.range.start,
+                    "\n",
+                    part.range.start,
+                );
             }
             insert_lines(edit, &lines);
             return;
