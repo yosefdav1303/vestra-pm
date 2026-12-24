@@ -12,7 +12,7 @@ pub const THEMES: [(&str, &str, &str); 6] = [
     ("sage", "Sage", "#334d46"),
     ("mocha", "Mocha", "#534236"),
     ("plum", "Plum", "#514053"),
-    ("black", "Plain black", "#0a0a0c"),
+    ("black", "Plain black", "#000000"),
 ];
 
 pub const DEFAULT_THEME: usize = 5;
@@ -81,8 +81,8 @@ pub fn tint(shape: El, theme: usize, glass: bool) -> El {
     let alpha = if glass { 0.85 } else { 1.0 };
     let base = ui::rgb("#0a0a0c").alpha(alpha);
     let top = THEMES[theme].2;
-    if top == "#0a0a0c" {
-        return shape.fill(base);
+    if theme == DEFAULT_THEME {
+        return shape.fill(ui::rgb(top).alpha(alpha));
     }
     shape.linear_gradient(
         2.68,
@@ -90,10 +90,55 @@ pub fn tint(shape: El, theme: usize, glass: bool) -> El {
     )
 }
 
-/// One of the bar's top corners curving out along the screen edge: a square of `size` that
-/// is solid against the bar and falls away in a quarter circle. It wears the colour `tint`
-/// gives that corner of a bar `bar` points in size.
-pub fn ear(theme: usize, bar: (f32, f32), size: f32, right: bool) -> El {
+/// How the bar's top corner leaves the screen edge: `size` is the corner's width and height,
+/// and the returned controls and end sit on its left side, measured from the outer tip.
+fn flare(size: f32) -> [[f32; 2]; 3] {
+    [[size * 0.6, 0.0], [size, size * 0.4], [size, size]]
+}
+
+/// The bar as one closed outline: it flares out of the screen edge at the top, runs down both
+/// sides and rounds off at the bottom. `bar` is its size without the flares, `ear` a flare's
+/// width and `round` the bottom radius.
+fn outline(bar: (f32, f32), ear: f32, round: f32) -> rune::shape::Path {
+    let (w, h) = (bar.0 + 2.0 * ear, bar.1);
+    let (left, right, bend) = (ear, w - ear, round * 0.42);
+    let [first, second, end] = flare(ear);
+    rune::shape::Path::new()
+        .move_to([0.0, 0.0])
+        .cubic_to(first, second, end)
+        .line_to([left, h - round])
+        .cubic_to([left, h - bend], [left + bend, h], [left + round, h])
+        .line_to([right - round, h])
+        .cubic_to([right - bend, h], [right, h - bend], [right, h - round])
+        .line_to([right, end[1]])
+        .cubic_to([w - second[0], second[1]], [w - first[0], 0.0], [w, 0.0])
+        .close()
+}
+
+/// The hanging bar behind the Notch. Plain black is a single shape, so no seam shows where the
+/// corners meet the bar; a tinted theme keeps its gradient on the bar between two corners.
+pub fn bar(theme: usize, bar: (f32, f32), ear: f32, round: f32, body: El) -> El {
+    if theme == DEFAULT_THEME {
+        let path = outline(bar, ear, round);
+        let black = ui::rgb(THEMES[theme].2);
+        return el()
+            .size(bar.0 + 2.0 * ear, bar.1)
+            .child(
+                rune::canvas(rune::shape::Shape::new().fill_path(&path, black))
+                    .size(bar.0 + 2.0 * ear, bar.1)
+                    .absolute(0.0, 0.0),
+            )
+            .child(body.absolute(ear, 0.0));
+    }
+    rune::row()
+        .size(bar.0 + 2.0 * ear, bar.1)
+        .child(corner(theme, bar, ear, false))
+        .child(tint(body, theme, false).corners([0.0, 0.0, round, round]))
+        .child(corner(theme, bar, ear, true))
+}
+
+/// One of a tinted bar's top corners, in the colour `tint` gives that corner of the bar.
+fn corner(theme: usize, bar: (f32, f32), size: f32, right: bool) -> El {
     let base = ui::rgb("#0a0a0c");
     let top = ui::rgb(THEMES[theme].2);
     // Where the bar's top corner falls along the gradient `tint` paints: 0 at the top left.
@@ -111,54 +156,14 @@ pub fn ear(theme: usize, bar: (f32, f32), size: f32, right: bool) -> El {
         b: blend(top.b, base.b),
         a: 1.0,
     };
-    let bend = size * 0.5523;
-    let x = |x: f32| if right { size - x } else { x };
+    let at = |[x, y]: [f32; 2]| [if right { size - x } else { x }, y];
+    let [first, second, end] = flare(size);
     let path = rune::shape::Path::new()
-        .move_to([x(0.0), 0.0])
-        .line_to([x(size), 0.0])
-        .line_to([x(size), size])
-        .cubic_to([x(size), size - bend], [x(bend), 0.0], [x(0.0), 0.0])
+        .move_to(at([0.0, 0.0]))
+        .cubic_to(at(first), at(second), at(end))
+        .line_to(at([size, 0.0]))
         .close();
     rune::canvas(rune::shape::Shape::new().fill_path(&path, color)).size(size, size)
-}
-
-/// A faint light line along the bar's outline, from one curved top corner round the bottom to
-/// the other, so the dark side of the bar still shows its shape on a dark screen. `bar` is
-/// the bar without its corners, `ear` a corner's size and `round` the bottom radius.
-pub fn rim(bar: (f32, f32), ear: f32, round: f32) -> El {
-    let (w, h) = (bar.0 + 2.0 * ear, bar.1);
-    let (bend, turn) = (ear * 0.5523, round * 0.5523);
-    let (left, right, bottom) = (ear + 0.5, w - ear - 0.5, h - 0.5);
-    let path = rune::shape::Path::new()
-        .move_to([0.0, 0.5])
-        .cubic_to([bend, 0.5], [left, ear - bend], [left, ear])
-        .line_to([left, bottom - round])
-        .cubic_to(
-            [left, bottom - round + turn],
-            [left + round - turn, bottom],
-            [left + round, bottom],
-        )
-        .line_to([right - round, bottom])
-        .cubic_to(
-            [right - round + turn, bottom],
-            [right, bottom - round + turn],
-            [right, bottom - round],
-        )
-        .line_to([right, ear])
-        .cubic_to([right, ear - bend], [w - bend, 0.5], [w, 0.5]);
-    let line = rune::Color {
-        r: 1.0,
-        g: 1.0,
-        b: 1.0,
-        a: 0.16,
-    };
-    rune::canvas(rune::shape::Shape::new().stroke_path(
-        &path,
-        1.0,
-        rune::shape::LineCap::Butt,
-        line,
-    ))
-    .size(w, h)
 }
 
 // Each row is a six-second loop. Decode once and reuse the pixel handles across monitors.
@@ -277,6 +282,8 @@ fn weather_art(code: i64, day: bool) -> (usize, &'static rune::Icon) {
 
 pub enum WeatherSlot {
     Compact,
+    /// Beside the date on the Today tab.
+    Inline,
     Current,
     Hourly,
 }
@@ -313,8 +320,9 @@ pub fn weather(code: i64, day: bool, frame: usize, style: WeatherIcons, slot: We
     let (row, symbol) = weather_art(code, day);
     let (width, height, size) = match slot {
         WeatherSlot::Compact => (24., 22., 18.),
-        WeatherSlot::Current => (38., 35., 24.),
-        WeatherSlot::Hourly => (20., 18., 13.),
+        WeatherSlot::Inline => (20., 18., 15.),
+        WeatherSlot::Current => (58., 53., 40.),
+        WeatherSlot::Hourly => (24., 22., 17.),
     };
     let area = el().size(width, height);
     if style == WeatherIcons::Classic {
@@ -418,5 +426,15 @@ fn each_attack_reaches_the_clock_and_moves_the_digits() {
         assert!(reaches_clock, "{key} never reaches the clock");
         assert_eq!(digit_offset(key, 0, 0), (0.0, 0.0));
         assert_ne!(digit_offset(key, 32, 0), (0.0, 0.0));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_plain_bar_is_one_simple_shape() {
+    for (size, ear, round) in [((102.0, 36.0), 9.0, 15.0), ((736.0, 204.0), 16.0, 26.0)] {
+        let path = outline(size, ear, round);
+        let shape = rune::shape::Shape::new().fill_path(&path, rune::Color::BLACK);
+        assert!(!shape.is_empty() && !shape.overlaps());
     }
 }

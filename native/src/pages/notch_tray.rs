@@ -14,7 +14,8 @@ use vestra_core::Destination;
 use super::{
     island,
     notch::{
-        AMBER, Detail, action, boxed, face, heading, hint, ink, scroll, title_of, tool,
+        AMBER, Detail, RED, action, boxed, button as button_with, face, heading, hint, ink,
+        scroll, title_of, tool,
     },
 };
 use crate::{App, i18n::t, ui};
@@ -90,6 +91,8 @@ pub(super) struct Tray {
     notice: Option<(String, Instant)>,
     pub(super) hovering: bool,
     missing: Vec<PathBuf>,
+    /// Bytes of each file, read with `missing`.
+    sizes: Vec<(PathBuf, u64)>,
     checked: Option<Instant>,
     pending: Option<mpsc::Receiver<Result<usize, String>>>,
 }
@@ -140,6 +143,11 @@ fn open(s: &mut App) {
     }
     s.island.tray.show(Page::Files);
     s.island.tray.sync();
+}
+
+/// Whether the tray shows a step past its files, with a way back to them.
+pub(super) fn nested(s: &App) -> bool {
+    s.island.tray.page != Page::Files
 }
 
 pub(super) fn leave(s: &mut App) {
@@ -285,6 +293,14 @@ pub(crate) fn tick(s: &mut App, tx: &mut Tx) -> bool {
                 .collect();
             changed |= missing != tray.missing;
             tray.missing = missing;
+            let sizes: Vec<_> = tray
+                .snapshot
+                .paths
+                .iter()
+                .filter_map(|path| Some((path.clone(), std::fs::metadata(path).ok()?.len())))
+                .collect();
+            changed |= sizes != tray.sizes;
+            tray.sizes = sizes;
             tray.checked = Some(Instant::now());
         }
         tx.wake_after(interval);

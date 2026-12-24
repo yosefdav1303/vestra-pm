@@ -3,7 +3,7 @@ use super::*;
 pub(in crate::pages) fn button(s: &App) -> El {
     tool(&ui::TRAY, t("Temporary archive").into())
         .fill(ink(if s.island.detail == Some(Detail::Tray) {
-            0.15
+            0.13
         } else {
             0.0
         }))
@@ -21,7 +21,7 @@ pub(in crate::pages) fn view(s: &App, k: &Kit) -> El {
     let content = if tray.hovering {
         row()
             .w_full()
-            .h(90.0)
+            .grow(1.0)
             .gap(12.0)
             .center()
             .radius(12.0)
@@ -53,6 +53,7 @@ fn field(tray: &Tray, placeholder: &str, k: &Kit) -> El {
             .on_edit(|s: &mut App| &mut s.island.tray.field),
         k,
         34.0,
+        "notch-field",
     )
 }
 
@@ -65,66 +66,40 @@ fn drag(s: &App, index: usize) -> Option<rune::DragItem> {
     vestra_core::local_file(path).then(|| rune::DragItem::new().within_app().file(path))
 }
 
-/// The file-type tile glyph, accent and extension label a card shows, by extension.
-fn kind_of(path: &std::path::Path) -> (&'static rune::Icon, rune::Color, String) {
-    let ext = path
-        .extension()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_lowercase();
-    let (glyph, hex) = match ext.as_str() {
-        "pdf" => (&ui::NOTES, "#f87171"),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" => {
-            (&ui::IMAGE, "#c084fc")
-        }
-        "doc" | "docx" | "txt" | "md" | "rtf" | "odt" => (&ui::NOTES, "#60a5fa"),
-        "xls" | "xlsx" | "csv" | "ods" | "numbers" => (&ui::SHEET, "#4ade80"),
-        "zip" | "rar" | "7z" | "tar" | "gz" => (&ui::ARCHIVE, "#edbe5a"),
-        "mp4" | "mov" | "mkv" | "avi" | "webm" => (&ui::PLAY, "#f472b6"),
-        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => (&ui::MUSIC, "#2dd4bf"),
-        _ => (&ui::FILES, "#94a3b8"),
-    };
-    (glyph, ui::rgb(hex), ext)
+/// The glyph a file's card shows, by extension.
+fn kind_of(ext: &str) -> &'static rune::Icon {
+    match ext {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" => &ui::IMAGE,
+        "pdf" | "doc" | "docx" | "txt" | "md" | "rtf" | "odt" => &ui::NOTES,
+        "xls" | "xlsx" | "csv" | "ods" | "numbers" => &ui::SHEET,
+        "zip" | "rar" | "7z" | "tar" | "gz" => &ui::ARCHIVE,
+        "mp4" | "mov" | "mkv" | "avi" | "webm" => &ui::PLAY,
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => &ui::MUSIC,
+        _ => &ui::FILES,
+    }
 }
 
-/// The close button on a card, hidden until the card is hovered.
-fn card_button(
-    glyph: &'static rune::Icon,
-    label: &str,
-    key: String,
-    press: impl Fn(&mut App) + Send + 'static,
-) -> El {
-    el().size(20.0, 20.0)
-        .center()
-        .radius(10.0)
-        .fill(ink(0.12))
-        .border(1.0, ink(0.16))
-        .hover_fill(ui::rgb(AMBER).alpha(0.28))
-        .group_opacity(0.0, 1.0)
-        .role("button")
-        .focusable(true)
-        .press_on_return()
-        .label(label.to_owned())
-        .child(icon(glyph, 10.0).color(ink(0.94)))
-        .on_press(press)
-        .key(key)
-}
-
-/// One file in the tray queue: an 86x90 card with the type tile, name and extension. Cards
-/// key on their path so removing one leaves the others mounted, and the queue's exit collapses
-/// the slot so siblings slide closed.
+/// One file in the tray: what it is, its name and its size. Cards key on their path so removing
+/// one leaves the others mounted, and the queue's exit collapses the slot so siblings slide closed.
 fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
     let name = path
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
-    let (glyph, tone, ext) = kind_of(path);
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
     let missing = tray.missing.iter().any(|p| p.as_path() == path);
-    let upper = if ext.is_empty() {
-        "file".to_owned()
+    let about = if missing {
+        t("File missing").to_owned()
     } else {
-        ext.to_uppercase()
+        tray.sizes
+            .iter()
+            .find(|(known, _)| known.as_path() == path)
+            .map_or_else(|| ext.to_uppercase(), |(_, size)| crate::pages::files::size(*size as i64))
     };
     let entrance = rune::Transition::offset(-30.0, 0.0)
         .combined(rune::Transition::scale(0.72).allow_small_scale())
@@ -133,14 +108,13 @@ fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
             rune::Spring::new(0.2, 0.0),
         ));
     col()
-        .w(86.0)
-        .h(90.0)
-        .radius(11.0)
-        .fill(ink(0.045))
-        .border(1.0, ink(0.09))
-        .hover_group()
-        .hover_fill(ink(0.065))
-        .hover_border(ui::rgb(AMBER).alpha(0.45))
+        .w(146.0)
+        .h_full()
+        .px(11.0)
+        .py(9.0)
+        .radius(12.0)
+        .fill(ink(0.07))
+        .hover_fill(ink(0.1))
         .key(format!("tray-file-{}", path.display()))
         .transition(entrance)
         .enter_delay((i.min(4) as f32) * 0.05)
@@ -149,78 +123,75 @@ fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
             col()
                 .grow(1.0)
                 .w_full()
-                .center()
-                .gap(3.0)
                 .drag_out(move |s: &App| drag(s, i))
-                .child(
-                    el().size(28.0, 28.0)
-                        .center()
-                        .radius(9.0)
-                        .fill(tone.alpha(0.13))
-                        .child(icon(glyph, 15.0).color(tone)),
-                )
+                .child(icon(kind_of(&ext), 19.0).color(ink(0.8)))
+                .child(el().grow(1.0))
                 .child(
                     text(name)
-                        .font(face(9.8, 620.0))
-                        .color(ink(0.96))
-                        .w(76.0)
-                        .max_lines(2)
-                        .elide_middle()
-                        .align(rune::Align::Center),
+                        .font(face(12.0, 600.0))
+                        .color(rune::Color::WHITE)
+                        .w(124.0)
+                        .truncate()
+                        .elide_middle(),
                 )
-                .child(if missing {
-                    text(t("File missing").to_owned())
-                        .font(face(8.0, 650.0))
-                        .color(ui::rgb(AMBER))
-                } else {
-                    text(upper).font(face(8.0, 700.0)).color(tone)
-                }),
+                .child(
+                    hint(about)
+                        .font(face(11.0, 500.0))
+                        .color(if missing { ui::rgb(RED) } else { ink(0.62) }),
+                ),
         )
         .child(
-            card_button(
-                &ui::CLOSE,
-                t("Remove from archive"),
-                format!("tray-remove-{i}"),
-                move |s: &mut App| {
+            el().size(22.0, 22.0)
+                .center()
+                .radius(7.0)
+                .hover_fill(ink(0.14))
+                .role("button")
+                .focusable(true)
+                .press_on_return()
+                .label(t("Remove from archive"))
+                .child(icon(&ui::CLOSE, 12.0).color(ink(0.66)))
+                .on_press(move |s: &mut App| {
                     s.island.tray.change(|shelf| {
                         if i < shelf.paths.len() {
                             shelf.paths.remove(i);
                         }
                     })
-                },
-            )
-            .absolute(62.0, 4.0),
+                })
+                .key(format!("tray-remove-{i}"))
+                .absolute(118.0, 7.0),
         )
+}
+
+/// Where files land, with what to do with the ones already there.
+fn landing(tray: &Tray) -> El {
+    let zone = col()
+        .h_full()
+        .gap(8.0)
+        .center()
+        .radius(12.0)
+        .border(1.0, ink(0.24))
+        .border_dash(5.0, 4.0)
+        .child(icon(&ui::TRAY_DROP, 20.0).color(ink(0.7)))
+        .child(hint(t("Drop files here")));
+    if tray.snapshot.paths.is_empty() {
+        zone.w_full()
+            .child(hint(t("Clears when you quit or switch workspaces.")).font(face(11.0, 500.0)))
+    } else {
+        zone.w(190.0).child(
+            button_with(Some(&ui::PAPERCLIP), t("Attach to task"), false)
+                .on_press(navigate(Page::Tasks))
+                .key("tray-attach"),
+        )
+    }
 }
 
 fn files(tray: &Tray) -> El {
     if tray.snapshot.paths.is_empty() {
-        return row()
-            .w_full()
-            .h(90.0)
-            .gap(14.0)
-            .center()
-            .radius(13.0)
-            .border(1.5, ink(0.18))
-            .border_dash(5.0, 4.0)
-            .child(
-                el().size(34.0, 34.0)
-                    .center()
-                    .radius(9.0)
-                    .fill(ui::rgb(AMBER).alpha(0.14))
-                    .child(icon(&ui::TRAY_DROP, 17.0).color(ui::rgb(AMBER))),
-            )
-            .child(
-                col().gap(2.0).child(heading(t("Drop files here"))).child(
-                    hint(t("Clears when you quit or switch workspaces."))
-                        .max_w(348.0)
-                        .truncate(),
-                ),
-            );
+        return landing(tray);
     }
     let mut queue = row()
-        .gap(8.0)
-        .center_y()
+        .h_full()
+        .gap(10.0)
         .scroll_x()
         .scroll_edge_fade(20.0)
         .child_exit(
@@ -235,14 +206,9 @@ fn files(tray: &Tray) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(12.0)
-        .center_y()
-        .child(col().grow(1.0).min_w(0.0).h_full().justify_center().child(queue))
-        .child(
-            action(t("Attach to task"))
-                .on_press(navigate(Page::Tasks))
-                .key("tray-attach"),
-        )
+        .gap(10.0)
+        .child(col().grow(1.0).min_w(0.0).h_full().child(queue))
+        .child(landing(tray))
 }
 
 fn save(s: &mut App, dest: Destination, tx: &mut Tx) {
@@ -281,7 +247,9 @@ fn tasks(s: &App, k: &Kit) -> El {
         results = results.child(
             row()
                 .w_full()
-                .h(36.0)
+                .h(30.0)
+                .px(8.0)
+                .radius(8.0)
                 .center_y()
                 .gap(10.0)
                 .hover_fill(ink(0.09))

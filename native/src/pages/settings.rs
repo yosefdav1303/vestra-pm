@@ -833,11 +833,12 @@ fn preview(s: &App, k: &Kit) -> El {
         },
     );
     let zoom = s.set.zoom.unwrap_or(prefs.zoom);
+    let size = (state.width(&prefs), super::island::PILL.1);
     let pill = row()
-        .size(state.width(&prefs), super::island::PILL.1)
+        .size(size.0, size.1)
         .center()
         .child(super::notch::idle_line(&prefs, &sky, &s.island));
-    let pill = super::notch::surface(pill, &prefs, 18.0, false)
+    let pill = super::notch::shell_shape(pill, &prefs, size, 0.0, false)
         .origin(0.5, 0.0)
         .scale(zoom);
     let (glyph, label) = if prefs.idle_text {

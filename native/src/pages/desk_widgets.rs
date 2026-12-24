@@ -376,6 +376,11 @@ pub fn tick_note_alerts(s: &mut App, tx: &mut Tx) -> bool {
     if !due {
         return false;
     }
+    if super::notch::holding(s) {
+        // The break lets them go: look again soon rather than only at the next reminder.
+        tx.wake_after(second);
+        return super::notch::hold_reminder_alerts(s, now);
+    }
     // The tray shows one notification at a time, so notes due together share it.
     let words = super::notch::claim_reminder_alerts(s, now);
     if !words.is_empty() {

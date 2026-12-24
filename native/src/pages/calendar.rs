@@ -106,13 +106,22 @@ pub(super) fn month_name(day: NaiveDate) -> String {
     }
 }
 
-pub(super) fn long_label(day: NaiveDate) -> String {
-    let name = if i18n::is_indonesian() {
+/// The weekday's whole name.
+pub(super) fn weekday(day: NaiveDate) -> String {
+    if i18n::is_indonesian() {
         LONG_DAYS_ID[day.weekday().num_days_from_monday() as usize].to_owned()
     } else {
         day.format("%A").to_string()
-    };
-    format!("{name}, {} {}", day.day(), month_name(day))
+    }
+}
+
+pub(super) fn long_label(day: NaiveDate) -> String {
+    format!("{}, {} {}", weekday(day), day.day(), month_name(day))
+}
+
+/// "Friday, 11 Dec", where the whole month name has no room.
+pub(super) fn short_label(day: NaiveDate) -> String {
+    format!("{}, {}", weekday(day), super::date_picker::short_day(day))
 }
 
 pub(super) fn clock(at: i64) -> String {

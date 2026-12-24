@@ -345,10 +345,11 @@ pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
         if was_break {
             crate::tray::notify("Vestra Focus", t("Break finished — ready to focus."));
         } else {
-            crate::tray::notify(
-                "Vestra Focus",
-                t("Focus session finished — time for a break."),
-            );
+            // The tray shows one notification at a time, so what the session held back joins it.
+            let held = super::notch::claim_held_alerts(s, Local::now().timestamp());
+            let mut words = vec![t("Focus session finished — time for a break.").to_owned()];
+            words.extend(held);
+            crate::tray::notify("Vestra Focus", &words.join("\n"));
         }
         sync_timer(s);
         s.store.reload();
@@ -377,7 +378,7 @@ pub(super) fn clock(seconds: i64) -> String {
     }
 }
 
-fn duration(seconds: i64) -> String {
+pub(super) fn duration(seconds: i64) -> String {
     let minutes = seconds / 60;
     match (minutes / 60, minutes % 60) {
         (0, minutes) => format!("{minutes}m"),
