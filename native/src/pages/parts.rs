@@ -1,7 +1,7 @@
 //! Small pieces the library pages share: buttons, tabs, table cells, relative time.
 
 use chrono::Local;
-use rune::{El, Icon, TextStyle, el, icon, row, text};
+use rune::{El, Icon, TextStyle, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use crate::i18n::t;
@@ -120,6 +120,39 @@ pub fn tabs(k: &Kit) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
 }
 
+/// The track a set of `segment`s sits in.
+pub fn segments(k: &Kit) -> El {
+    row()
+        .padding(3.0)
+        .gap(2.0)
+        .radius(10.0)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_muted)
+}
+
+/// One choice of a few that swap what the page shows.
+pub fn segment(words: &str, on: bool, k: &Kit) -> El {
+    let item = row()
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(7.0)
+        .role("tab")
+        .label(words.to_owned())
+        .focusable(true)
+        .press_on_return()
+        .child(text(words.to_owned()).font(face(13.0, 500.0)).color(if on {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        }));
+    if on {
+        item.fill(k.c.layer_02)
+    } else {
+        item.hover_fill(k.c.hover)
+    }
+}
+
 pub fn square_chip(words: String, k: &Kit) -> El {
     ui::pill(words, None, k)
 }
@@ -185,9 +218,8 @@ pub fn strong(words: String, k: &Kit) -> El {
 }
 
 pub fn title(words: &str, about: &str, k: &Kit) -> El {
-    row()
-        .gap(8.0)
-        .center_y()
+    col()
+        .gap(2.0)
         .child(
             text(words.to_owned())
                 .font(ui::display(26.0, 500.0))
@@ -195,7 +227,7 @@ pub fn title(words: &str, about: &str, k: &Kit) -> El {
         )
         .child(
             text(about.to_owned())
-                .font(face(14.0, 400.0))
+                .font(face(14.0, 400.0).lh(20.0))
                 .color(k.c.text_muted),
         )
 }

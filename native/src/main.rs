@@ -892,7 +892,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let room = cx.window_size().0 - if s.slim { 52.0 } else { 236.0 };
     body = match s.page {
         Page::Search => pages::home(s, &k, body, room),
-        Page::Templates => pages::templates(s, &k, body, &mut layer),
+        Page::Templates => pages::templates(s, &k, room, &mut layer),
         Page::Home => pages::home(s, &k, body, room),
         Page::Today => body,
         Page::Tasks => body,
@@ -921,13 +921,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     let mut crumbs = row().gap(6.0).center_y();
     if !group.is_empty() && group != "System" {
-        let group = if s.page == Page::Templates {
-            "Notes"
-        } else {
-            t(group)
-        };
         crumbs = crumbs
-            .child(crumb(group, k.c.text_muted))
+            .child(crumb(t(group), k.c.text_muted))
             .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
     }
     let title = match s.page {
@@ -949,7 +944,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 pages::scrum_crumbs(s).1
             }
         }
-        Page::Archive => "Archive".to_owned(),
+        Page::Archive => "Archive & Trash".to_owned(),
         Page::Assistant => {
             crumbs = crumbs
                 .child(crumb("AI Assistant", k.c.text_muted))
@@ -1101,7 +1096,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         pages::projects(s, &k, &mut layer)
     } else if matches!(
         s.page,
-        Page::Focus | Page::Calendar | Page::Notes | Page::Files | Page::Settings
+        Page::Focus
+            | Page::Calendar
+            | Page::Notes
+            | Page::Files
+            | Page::Settings
+            | Page::Templates
     ) {
         body
     } else {

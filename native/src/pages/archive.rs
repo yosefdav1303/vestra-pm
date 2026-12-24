@@ -2,16 +2,16 @@
 
 use std::collections::HashSet;
 
-use rune::{El, col, el, icon, row, spacer, text};
+use rune::{El, col, row, spacer, text};
 use rune_kit::{Kit, TextInput};
 
 use super::notes::ARCHIVE_FOLDER;
 use super::parts::{
-    Look, ago, btn, cell, dim, face, page_icon, search, square_chip, strong, tab, tabs, th, title,
+    Look, ago, btn, cell, dim, face, search, segment, segments, strong, th, title,
 };
 use crate::App;
 use crate::i18n::t;
-use crate::ui;
+use crate::ui::{self, Finish};
 
 #[derive(Default)]
 pub struct LibraryView {
@@ -174,35 +174,26 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             })
         }
     };
-    let head = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(title(
-            "Archive",
-            t("Items in Trash are deleted permanently after 3 days"),
-            k,
-        ))
-        .child(spacer())
-        .child(search(
-            k,
-            230.0,
-            TextInput::new(&s.lib.term)
-                .plain()
-                .placeholder(t("Search the archive"))
-                .width(None)
-                .on_edit(|s: &mut App| &mut s.lib.term)
-                .build(k)
-                .key("archive-search"),
-        ))
-        .child(empty);
-    let mut strip = tabs(k);
-    for (index, (name, count)) in [(t("Archived"), archived.len()), (t("Trash"), trashed.len())]
-        .into_iter()
-        .enumerate()
-    {
+    let count = if trash {
+        trashed.len()
+    } else {
+        archived.len()
+    };
+    let items = if count == 1 { t("item") } else { t("items") };
+    let about = if trash {
+        format!("{count} {items}, {}", t("deleted for good after 3 days"))
+    } else {
+        format!("{count} {items}, {}", t("kept until you delete them"))
+    };
+    let trash_name = if trashed.is_empty() {
+        t("Trash").to_owned()
+    } else {
+        format!("{} {}", t("Trash"), trashed.len())
+    };
+    let mut strip = segments(k);
+    for (index, name) in ["Archive", &trash_name].into_iter().enumerate() {
         strip = strip.child(
-            tab(name, count, usize::from(trash) == index, k)
+            segment(name, usize::from(trash) == index, k)
                 .key(format!("archive-tab-{index}"))
                 .on_press(move |s: &mut App| {
                     s.trash_tab = index == 1;
@@ -211,21 +202,43 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
                 }),
         );
     }
-    strip = strip.child(spacer());
-    let mut kinds = row().gap(8.0).pb(5.0).center_y();
-    for (index, name) in [t("All types"), t("Pages"), "Task"].into_iter().enumerate() {
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .items_end()
+        .child(title(if trash { t("Trash") } else { "Archive" }, &about, k))
+        .child(spacer())
+        .child(strip);
+    let mut tools = row().w_full().gap(8.0).center_y().child(search(
+        k,
+        320.0,
+        TextInput::new(&s.lib.term)
+            .plain()
+            .placeholder(t("Search the archive"))
+            .width(None)
+            .on_edit(|s: &mut App| &mut s.lib.term)
+            .build(k)
+            .key("archive-search"),
+    ));
+    for (index, name) in [t("All types"), t("Pages"), t("Tasks")]
+        .into_iter()
+        .enumerate()
+    {
         let look = if s.lib.kind == index {
             Look::Outline
         } else {
             Look::Ghost
         };
-        kinds = kinds.child(
+        tools = tools.child(
             btn(None, name, look, true, k)
                 .key(format!("archive-kind-{index}"))
                 .on_press(move |s: &mut App| s.lib.kind = index),
         );
     }
-    strip = strip.child(kinds);
+    tools = tools.child(spacer());
+    if trash {
+        tools = tools.child(empty);
+    }
     let needle = s.lib.term.text.trim().to_lowercase();
     let rows: Vec<Entry> = if trash { trashed } else { archived }
         .into_iter()
@@ -236,22 +249,40 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
         })
         .filter(|entry| needle.is_empty() || entry.name.to_lowercase().contains(&needle))
         .collect();
-    let body = body.gap(12.0).child(head).child(strip);
+    let body = body.gap(14.0).child(head).child(tools);
     if rows.is_empty() {
+        let (shape, words) = if trash {
+            (crate::illus::Shape::Cube, t("Trash is empty."))
+        } else {
+            (crate::illus::Shape::Drawer, t("Nothing archived."))
+        };
         return body.child(
-            el().px(4.0).py(6.0).child(
-                text(if trash {
-                    t("Trash is empty.")
-                } else {
-                    t("Nothing archived.")
-                })
-                .font(face(13.0, 400.0))
-                .color(c.text_muted),
-            ),
+            col()
+                .w_full()
+                .py(28.0)
+                .items_center()
+                .radius(14.0)
+                .surface(k)
+                .child(crate::illus::iso(shape, ui::tone(1), 116.0))
+                .child(
+                    text(words)
+                        .font(ui::display(15.0, 500.0))
+                        .color(c.text_base),
+                )
+                .child(
+                    text(if trash {
+                        t("Deleted pages and tasks wait here for 3 days.")
+                    } else {
+                        t("Archived pages and cancelled tasks are kept here.")
+                    })
+                    .font(face(13.0, 400.0))
+                    .color(c.text_muted)
+                    .pt(2.0),
+                ),
         );
     }
-    let mut table = col().w_full().child(
-        row()
+    let mut table = ui::bezel(k).w_full().child(
+        ui::table_head(k)
             .w_full()
             .child(th("", 34.0, false, k))
             .child(th(t("Name"), 0.0, false, k))
@@ -265,36 +296,19 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             ))
             .child(th("", 210.0, true, k)),
     );
-    for entry in &rows {
+    for (index, entry) in rows.iter().enumerate() {
         let (note, id) = (entry.note, entry.id);
         let key = format!("{}-{id}", if note { "note" } else { "task" });
         let on = s.lib.picked.contains(&key);
         let pick = key.clone();
-        let mut check = el()
-            .size(15.0, 15.0)
-            .radius(4.0)
-            .center()
-            .border(
-                1.5,
-                if on {
-                    c.text_base
-                } else {
-                    c.text_base.alpha(0.28)
-                },
-            )
+        let check = ui::tick(on, k)
             .key(format!("pick-{key}"))
-            .role("checkbox")
             .label(entry.name.clone())
             .on_press(move |s: &mut App| {
                 if !s.lib.picked.remove(&pick) {
                     s.lib.picked.insert(pick.clone());
                 }
             });
-        if on {
-            check = check
-                .fill(c.text_base)
-                .child(icon(&ui::CHECK, 10.0).color(c.page));
-        }
         let delete = if !trash {
             let (look, words) = (Look::Ghost, t("Delete"));
             btn(None, words, look, true, k).on_press(move |s: &mut App| remove(s, note, id))
@@ -313,28 +327,32 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
         let mut line = row()
             .key(format!("entry-{key}"))
             .w_full()
-            .hover_fill(c.text_base.alpha(0.025));
+            .hover_fill(c.hover);
+        if index > 0 {
+            line = line.border_sides([1.0, 0.0, 0.0, 0.0], c.border_muted);
+        }
         if on {
-            line = line.fill(c.text_base.alpha(0.04));
+            line = line.fill(ui::sunk(k));
         }
         table = table.child(
-            line.child(cell(34.0, 35.0, false, k).child(check))
+            line.child(cell(34.0, 47.0, false, k).child(check))
                 .child(
-                    cell(0.0, 35.0, false, k)
-                        .child(page_icon(
-                            if note { &ui::NOTES } else { &ui::SQUARE_CHECK },
-                            k,
-                        ))
+                    cell(0.0, 47.0, false, k)
+                        .child(if note {
+                            ui::tile(&ui::NOTES, ui::tone(5), 24.0)
+                        } else {
+                            ui::tile(&ui::SQUARE_CHECK, ui::tone(0), 24.0)
+                        })
                         .child(strong(entry.name.clone(), k)),
                 )
-                .child(cell(119.0, 35.0, false, k).child(square_chip(
-                    if note { t("Pages") } else { "Task" }.to_owned(),
+                .child(cell(119.0, 47.0, false, k).child(dim(
+                    if note { t("Page") } else { t("Task") }.to_owned(),
                     k,
                 )))
-                .child(cell(204.0, 35.0, false, k).child(dim(entry.origin.clone(), k)))
-                .child(cell(128.0, 35.0, false, k).child(dim(ago(entry.at), k)))
+                .child(cell(204.0, 47.0, false, k).child(dim(entry.origin.clone(), k)))
+                .child(cell(128.0, 47.0, false, k).child(dim(ago(entry.at), k)))
                 .child(
-                    cell(210.0, 35.0, true, k)
+                    cell(210.0, 47.0, true, k)
                         .child(
                             btn(None, t("Restore"), Look::Outline, true, k)
                                 .key("restore")
@@ -362,12 +380,17 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
     if !chosen.is_empty() {
         let again = chosen.clone();
         let mut bulk = row()
+            .h(46.0)
+            .px(14.0)
             .gap(8.0)
             .center_y()
+            .radius(12.0)
+            .floating(k)
             .child(
                 text(format!("{} {}", chosen.len(), t("selected")))
-                    .font(face(12.0, 400.0))
-                    .color(c.text_muted),
+                    .font(face(13.0, 500.0))
+                    .color(c.text_base)
+                    .pr(4.0),
             )
             .child(
                 btn(Some(&ui::UNDO), t("Restore"), Look::Outline, true, k)
@@ -381,7 +404,7 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             );
         if !trash {
             bulk = bulk.child(
-                btn(Some(&ui::TRASH), t("Move to trash"), Look::Danger, true, k)
+                btn(Some(&ui::TRASH), t("Move to trash"), Look::Outline, true, k)
                     .key("bulk-trash")
                     .on_press(move |s: &mut App| {
                         for (note, id) in &again {
@@ -391,7 +414,12 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
                     }),
             );
         }
-        body = body.child(bulk);
+        bulk = bulk.child(
+            super::parts::tool(&ui::CLOSE, t("Clear selection"), false, k)
+                .key("bulk-clear")
+                .on_press(|s: &mut App| s.lib.picked.clear()),
+        );
+        body = body.child(row().w_full().justify_center().child(bulk));
     }
     body
 }
