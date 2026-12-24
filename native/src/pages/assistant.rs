@@ -182,6 +182,9 @@ const FIXED: &str = "Your saved skill was not used because this request has a fi
 
 pub(super) const NO_AI: &str = "No AI is connected yet, so only your workspace was searched. Connect Claude, ChatGPT or an API in Settings for other questions.";
 
+/// The same, for a request about files the user attached.
+pub(super) const NO_AI_FILES: &str = "No AI is connected yet, so I can only look for words in these files. Connect Claude, ChatGPT or an API in Settings to compare or summarize them.";
+
 const QUOTES: &str =
     "These are sentences from the pages. Connect an AI to get one short answer instead.";
 /// Stands above an answer from the web when a later request carries it along.
@@ -539,6 +542,7 @@ pub(super) fn send(s: &mut App, design: bool, typed: bool) {
             if !design && super::bot_view::allows(s, crate::bots::Builtin::Workspace) =>
         {
             let (turns, results) = (s.chat.thread.len(), s.chat.outcomes.len());
+            let hint = if s.chat.docs.is_empty() { NO_AI } else { NO_AI_FILES };
             super::bot_requests::search(s, &prompt);
             // Nothing here answers it, so a public question may go to the web instead.
             if super::bot_requests::found_nothing(s) {
@@ -555,7 +559,7 @@ pub(super) fn send(s: &mut App, design: bool, typed: bool) {
                 s.chat.thread.extend(kept.0);
                 s.chat.outcomes.extend(kept.1);
             }
-            s.chat.said = Some(t(NO_AI).into());
+            s.chat.said = Some(t(hint).into());
             s.chat.connect = true;
             return;
         }

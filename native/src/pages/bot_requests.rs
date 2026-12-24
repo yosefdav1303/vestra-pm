@@ -2,12 +2,14 @@ use super::{
     assistant::{self, save_chats},
     assistant_web as web, bot_actions,
     bot_view::{self, change, scope},
+    date_picker,
     parts::{Look, btn, face},
 };
 use crate::{
     App, Page,
     bots::{self, Builtin, Job},
     i18n::t,
+    ui,
 };
 use rune::{El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
@@ -764,6 +766,10 @@ pub(super) fn full_text(s: &App, turn: usize, said: &str) -> String {
     let mut text = said.to_owned();
     if let Some(out) = s.chat.outcomes.iter().find(|o| o.turn == turn) {
         out.rows.iter().for_each(|row| text.push_str(&format!("\n- {row}")));
+        for found in (0..out.sources.len()).filter_map(|i| local::found(s, out, i)) {
+            text.push_str(&format!("\n- {} ({})", found.title, found.under.unwrap_or_default()));
+            found.lines.iter().for_each(|line| text.push_str(&format!("\n  {line}")));
+        }
     }
     text
 }
@@ -846,10 +852,58 @@ fn preview(s: &mut App, turn: usize) {
     }
 }
 
-/// Most letters of a task with its project and due date on one button.
-/// A button for a task or note. Its text wraps, so the date at the end stays in view.
-/// One line of a list: the task with its project under it, and its date at the right.
-fn item(s: &App, source: Source, words: &str, k: &Kit) -> El {
+/// One row of an answer: a title with what stands under it, and a date at the right.
+#[derive(Default)]
+struct Entry {
+    title: String,
+    under: Option<String>,
+    /// What was found in this source.
+    lines: Vec<String>,
+    date: String,
+    late: bool,
+}
+
+impl Entry {
+    fn draw(self, label: String, k: &Kit) -> El {
+        let faint = |words: String| text(words).font(face(12., 400.).lh(17.)).color(k.c.text_muted);
+        let date = (!self.date.is_empty())
+            .then(|| faint(self.date).color(if self.late { k.c.danger.fg } else { k.c.text_muted }));
+        let head = row()
+            .w_full()
+            .gap(16.)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.)
+                    .w(0.)
+                    .gap(1.)
+                    .child(
+                        text(self.title)
+                            .font(face(13., 600.).lh(18.))
+                            .color(k.c.text_base)
+                            .wrap()
+                            .w_full(),
+                    )
+                    .children(self.under.map(|under| faint(under).truncate())),
+            )
+            .children(date);
+        let body = if self.lines.is_empty() {
+            head.min_h(40.).py(8.)
+        } else {
+            let line = |words| text(words).font(face(13., 400.).lh(19.)).color(k.c.text_base).wrap().w_full();
+            col().w_full().py(8.).gap(4.).child(head).children(self.lines.into_iter().map(line))
+        };
+        body.border_sides([0., 0., 1., 0.], k.c.border_muted)
+            .hover_fill(k.c.hover)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+    }
+}
+
+/// A task of a list, read from the words the list holds for it.
+fn item(s: &App, source: Source, words: &str) -> Entry {
     let (mut title, mut under, mut date) = (words, None, "");
     if let Source::Task(id) = source
         && let Some(task) = s.store.task(id)
@@ -870,36 +924,7 @@ fn item(s: &App, source: Source, words: &str, k: &Kit) -> El {
         }
     }
     let late = t("overdue since {0}").split("{0}").next().is_some_and(|start| date.starts_with(start));
-    let faint = |words: String| text(words).font(face(12., 400.).lh(17.)).color(k.c.text_muted);
-    row()
-        .w_full()
-        .min_h(40.)
-        .py(8.)
-        .gap(16.)
-        .center_y()
-        .border_sides([0., 0., 1., 0.], k.c.border_muted)
-        .hover_fill(k.c.hover)
-        .role("button")
-        .label(words.to_owned())
-        .focusable(true)
-        .press_on_return()
-        .child(
-            col()
-                .grow(1.)
-                .w(0.)
-                .gap(1.)
-                .child(
-                    text(title.to_owned())
-                        .font(face(13., 600.).lh(18.))
-                        .color(k.c.text_base)
-                        .wrap()
-                        .w_full(),
-                )
-                .children(under.map(|place| faint(place).truncate())),
-        )
-        .children((!date.is_empty()).then(|| {
-            faint(date.to_owned()).color(if late { k.c.danger.fg } else { k.c.text_muted })
-        }))
+    Entry { title: title.to_owned(), under, date: date.to_owned(), late, ..Default::default() }
 }
 
 /// Two more questions about the same work, under the latest list.
@@ -1093,6 +1118,7 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             || !out.rows.is_empty()
             || (out.query.is_some()
                 && !super::assistant_side::sources(&s.chat.thread[turn].1).is_empty())
+            || (0..out.sources.len()).any(|i| local::found(s, out, i).is_some())
             || out.job.as_ref().is_some_and(|j| j.immediate()))
     {
         actions = actions.child(
@@ -1178,16 +1204,22 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
     let shown = if out.options.is_empty() { out.sources.as_slice() } else { &[] };
     for (i, source) in shown.iter().copied().enumerate() {
         if let Some((label, _)) = source.describe(s) {
-            if let Some(excerpt) = local::evidence(s, out, i) {
-                body = body.child(
-                    text(excerpt)
-                        .font(face(13., 400.))
-                        .color(k.c.text_base)
-                        .wrap(),
-                );
-            }
+            let (entry, label) = match local::found(s, out, i) {
+                Some(found) => {
+                    let label = [&[label], found.lines.as_slice()].concat().join(". ");
+                    (found, label)
+                }
+                None => {
+                    body = body.children(local::opened(out, i).map(|lines| {
+                        text(lines.to_owned()).font(face(13., 400.)).color(k.c.text_base).wrap()
+                    }));
+                    let words = out.rows.get(i).unwrap_or(&label);
+                    (item(s, source, words), words.clone())
+                }
+            };
             body = body.child(
-                item(s, source, out.rows.get(i).unwrap_or(&label), k)
+                entry
+                    .draw(label, k)
                     .key(format!("result-{turn}-{i}"))
                     .on_press(move |s: &mut App| source.open(s)),
             );

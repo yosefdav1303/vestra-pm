@@ -313,11 +313,14 @@ pub(super) fn selected(
         }
         .to_owned(),
     ];
+    let mut unread = Vec::new();
     for doc in docs {
         body.push(literal(&doc.name));
         let text = &doc.text[..doc.text.floor_char_boundary(MAX_TEXT.min(doc.text.len()))];
         if doc.image.is_some() || text.trim().is_empty() {
-            body.push(t("I couldn’t read this file. Attach a copy with selectable text.").into());
+            let failed = t("I couldn’t read this file. Attach a copy with selectable text.");
+            unread.extend([literal(&doc.name), failed.to_owned()]);
+            body.push(failed.into());
             continue;
         }
         let (report, excerpt) = fields(text, compare, &terms);
@@ -336,6 +339,12 @@ pub(super) fn selected(
         }
     }
     out.comparison = compare && !out.sources.is_empty();
+    // "Not found" under a file name reads as if the file were missing.
+    if !compare && out.sources.is_empty() && unread.len() < docs.len() * 2 {
+        let none = t("No line in the attached files matches “{0}”.");
+        body = vec![none.replace("{0}", &literal(&terms.join(" ")))];
+        body.append(&mut unread);
+    }
     (body.join("\n\n"), out)
 }
 

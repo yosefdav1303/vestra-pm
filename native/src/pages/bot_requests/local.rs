@@ -28,6 +28,12 @@ pub(super) struct Evidence {
     updated: i64,
     line: usize,
     excerpt: String,
+    /// The further decisions of the same source, in reading order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    more: Vec<String>,
+    /// How many decisions of this source are not shown.
+    #[serde(default)]
+    rest: usize,
     kind: Kind,
     attachment: Option<String>,
     #[serde(skip)]
@@ -118,28 +124,31 @@ fn visible(store: &Store, project: Option<i64>, source: Source) -> Option<Record
 }
 
 impl Source {
-    pub(super) fn describe(self, s: &App) -> Option<(String, String)> {
-        let kind = match self {
+    fn page(self) -> &'static str {
+        t(match self {
             Self::Note(_) | Self::NoteAt(..) => "Notes",
             Self::Task(_) => "Tasks",
             Self::Project(_) => "Projects",
-            Self::File(_) => "Files",
-            Self::Attachment(turn, index) => {
-                let out = s.chat.outcomes.iter().find(|o| o.turn == turn)?;
-                let ev = out.evidence.get(index)?;
-                let label = if ev.expanded {
-                    t("Hide source lines")
-                } else {
-                    t("Show source lines")
-                };
-                return Some((
-                    format!("{label} · {}", ev.attachment.as_ref()?),
-                    ev.excerpt.clone(),
-                ));
-            }
-        };
+            Self::File(_) | Self::Attachment(..) => "Files",
+        })
+    }
+
+    pub(super) fn describe(self, s: &App) -> Option<(String, String)> {
+        if let Self::Attachment(turn, index) = self {
+            let out = s.chat.outcomes.iter().find(|o| o.turn == turn)?;
+            let ev = out.evidence.get(index)?;
+            let label = if ev.expanded {
+                t("Hide source lines")
+            } else {
+                t("Show source lines")
+            };
+            return Some((
+                format!("{label} · {}", ev.attachment.as_ref()?),
+                ev.excerpt.clone(),
+            ));
+        }
         let item = visible(&s.store, scope(s), self)?;
-        let mut label = format!("{} · {}", t(kind), item.title);
+        let mut label = format!("{} · {}", self.page(), item.title);
         if let Some(id) = item.project {
             let p = s.store.projects.iter().find(|p| p.id == id)?;
             if !matches!(self, Self::Project(_)) {
@@ -194,42 +203,49 @@ impl Source {
     }
 }
 
-pub(super) fn evidence(s: &App, out: &Outcome, i: usize) -> Option<String> {
+/// The lines of an attached file, once the user opened them.
+pub(super) fn opened(out: &Outcome, i: usize) -> Option<&str> {
     let ev = out.evidence.get(i)?;
-    let source = *out.sources.get(i)?;
-    if let Source::Attachment(..) = source {
-        return ev.expanded.then(|| ev.excerpt.clone());
-    }
+    (ev.expanded && matches!(out.sources.get(i)?, Source::Attachment(..))).then_some(ev.excerpt.as_str())
+}
+
+/// What a search found in one source, as a row of the answer.
+pub(super) fn found(s: &App, out: &Outcome, i: usize) -> Option<Entry> {
+    let (ev, source) = (out.evidence.get(i)?, *out.sources.get(i)?);
     let item = visible(&s.store, scope(s), source)?;
+    let title = item.title.to_owned();
     if item.updated != ev.updated || item.project != ev.project {
-        return Some(t("This source changed. Search again.").into());
+        let under = Some(t("This source changed. Search again.").to_owned());
+        return Some(Entry { title, under, ..Default::default() });
     }
-    let mut parts = Vec::new();
-    if ev.updated > 0
-        && let Some(at) = chrono::DateTime::from_timestamp(ev.updated, 0)
-    {
-        parts.push(
-            t("Updated {0}").replace(
-                "{0}",
-                &at.with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d %H:%M")
-                    .to_string(),
-            ),
-        );
+    let mut under = vec![source.page().to_owned()];
+    if !matches!(source, Source::Project(_)) {
+        under.extend(s.store.project_name(item.project).map(str::to_owned));
     }
-    match ev.kind {
-        Kind::Title if matches!(source, Source::File(_)) => {
-            parts.push(t("File name only").to_owned())
+    under.extend(
+        match ev.kind {
+            Kind::Title if matches!(source, Source::File(_)) => Some("File name only"),
+            Kind::Title => Some("Title only"),
+            Kind::Decision => Some("Recorded decision"),
+            Kind::Proposal => Some("Proposal"),
+            Kind::Text => None,
         }
-        Kind::Title => parts.push(t("Title only").to_owned()),
-        Kind::Decision => parts.push(t("Recorded decision").to_owned()),
-        Kind::Proposal => parts.push(t("Proposal").to_owned()),
-        Kind::Text => {}
+        .map(|kind| t(kind).to_owned()),
+    );
+    // A note opens at its line. A file does not, so its row says where to look.
+    if ev.line > 0 && matches!(source, Source::File(_)) {
+        under.push(format!("{} {}", t("Line"), ev.line));
     }
+    let mut lines = Vec::new();
     if ev.line > 0 {
-        parts.push(format!("{} {} · “{}”", t("Line"), ev.line, ev.excerpt));
+        lines.extend([&ev.excerpt].into_iter().chain(&ev.more).map(|quote| format!("“{quote}”")));
     }
-    Some(parts.join(" · "))
+    if ev.rest > 0 {
+        lines.push(t("And {0} more in this source").replace("{0}", &ev.rest.to_string()));
+    }
+    let day = ui::day_of(ev.updated).filter(|_| ev.updated > 0);
+    let date = day.map(|day| t("Updated {0}").replace("{0}", &date_picker::near_day(day))).unwrap_or_default();
+    Some(Entry { title, under: Some(under.join(" · ")), lines, date, late: false })
 }
 
 pub(super) fn explicit(lower: &str) -> bool {
@@ -330,11 +346,21 @@ impl Results {
                 .replace("{2}", &shown.to_string())
         } else if out.sources.is_empty() {
             t("No matching sources in Vestra. Try a different name or phrase.").to_owned()
-        } else if self.decision && !out.evidence.iter().any(|ev| ev.kind == Kind::Decision) {
-            t("I couldn’t confirm a decision in these sources.").to_owned()
+        } else if self.decision {
+            let recorded = out.evidence.iter().filter(|ev| ev.kind == Kind::Decision);
+            match recorded.map(|ev| 1 + ev.more.len() + ev.rest).sum::<usize>() {
+                0 => t("I couldn’t confirm a decision in these sources.").to_owned(),
+                1 => t("1 recorded decision").to_owned(),
+                n => t("{0} recorded decisions").replace("{0}", &n.to_string()),
+            }
         } else {
             t("Workspace results").to_owned()
         };
+        if self.about.is_none() && self.total > shown {
+            let more = t("{0} sources match. These are the closest {1}.");
+            let more = more.replace("{0}", &self.total.to_string()).replace("{1}", &shown.to_string());
+            msg.push_str(&format!("\n\n{more}"));
+        }
         if !self.left.is_empty() {
             let left = t("“{0}” is not in any note or file name, so I left it out.");
             msg.push_str(&format!("\n\n{}", left.replace("{0}", &self.left.join(" "))));

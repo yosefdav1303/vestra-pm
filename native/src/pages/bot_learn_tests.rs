@@ -495,6 +495,24 @@ fn without_a_connection_the_chat_leads_to_settings() {
 }
 
 #[test]
+fn files_without_an_ai_say_what_a_connection_adds() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = open();
+    app.chat.docs = vec![Doc {
+        name: "bank.csv".into(),
+        text: "id,ref\nA1,R11".into(),
+        image: None,
+        source: None,
+    }];
+    submit(&mut app, "Rekonsiliasi berkas ini");
+    assert_eq!(app.chat.said.as_deref(), Some(t(assistant::NO_AI_FILES)));
+    assert!(app.chat.connect);
+    let (_, said) = app.chat.thread.last().unwrap();
+    assert!(said.contains("rekonsiliasi") && !said.contains(t("Not found")), "{said}");
+}
+
+#[test]
 fn a_model_that_cannot_answer_is_named_and_nothing_else_is_asked() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = fixture_workspace();

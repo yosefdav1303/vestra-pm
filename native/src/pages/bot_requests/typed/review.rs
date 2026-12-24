@@ -155,3 +155,33 @@ fn what_needs_review_lists_the_tasks_in_review() {
         assert!(wrong.is_empty(), "{wrong:#?}");
     });
 }
+
+/// The note is named once with every decision under it, and copying gives the same words.
+#[test]
+fn review_found_decisions_are_shown_and_copied_together() {
+    alone("review_found_decisions_are_shown_and_copied_together", |app| {
+        let body = "Keputusan: ongkir ditanggung toko\nKeputusan: vendor datang jam 4 sore";
+        let write = |app: &mut App, query: &str| {
+            app.store.write(|db| db.execute(query, []).map_err(|error| error.to_string())).unwrap();
+            app.store.reload();
+        };
+        write(app, &format!(
+            "INSERT INTO notes(title,body,project_id,folder,updated_at) VALUES('Serah terima gudang','{body}',2,'Inbox',5)"
+        ));
+        let seen = send(app, "cari keputusan serah terima gudang");
+        assert!(seen.counts(2), "{seen:?}");
+        let turn = app.chat.thread.len() - 1;
+        let said = app.chat.thread[turn].1.clone();
+        let copied = full_text(app, turn, &said);
+        assert_eq!(copied.matches("Serah terima gudang").count(), 1, "{copied}");
+        for part in ["Toko Online", "ongkir ditanggung toko", "vendor datang jam 4 sore"] {
+            assert!(copied.contains(part), "{copied}");
+        }
+
+        // Once the note changed, its old lines are no longer shown.
+        write(app, "UPDATE notes SET updated_at=9 WHERE title='Serah terima gudang'");
+        let copied = full_text(app, turn, &said);
+        assert!(copied.contains(t("This source changed. Search again.")), "{copied}");
+        assert!(!copied.contains("ongkir"), "{copied}");
+    });
+}
