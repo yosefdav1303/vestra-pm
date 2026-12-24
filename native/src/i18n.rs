@@ -25,6 +25,8 @@ pub fn t(source: &str) -> &str {
         return source;
     }
     match source {
+        "Could not find {host}. Check your internet connection or the provider address in Settings, then try again." => "{host} tidak ditemukan. Periksa koneksi internet atau alamat provider di Settings, lalu coba lagi.",
+        "No work here yet. Ask for recurring work in chat to add some." => "Belum ada pekerjaan di sini. Minta pekerjaan rutin lewat chat untuk menambahkannya.",
         "This is already in My work." => "Pekerjaan ini sudah ada di Pekerjaan saya.",
         "Public search terms" => "Kata kunci untuk pencarian publik",
         "Edit search" => "Ubah pencarian",
@@ -125,10 +127,115 @@ pub fn t(source: &str) -> &str {
         "Tools" => "Alat",
         "Hide tools" => "Sembunyikan alat",
         "Preparing request…" => "Menyiapkan permintaan…",
-        "Set up provider" => "Atur provider",
         "Send" => "Kirim",
         "My work" => "Pekerjaan saya",
         "Saved in My work." => "Tersimpan di Pekerjaan saya.",
+        "The model did not finish this. Try again, or choose another model." => "Model tidak menyelesaikan ini. Coba lagi, atau pilih model lain.",
+        "The model could not be reached. Check the internet connection, then try again." => "Model tidak bisa dihubungi. Periksa koneksi internet, lalu coba lagi.",
+        "The account or key for this model was not accepted. Check it in Settings, then try again." => "Akun atau kunci untuk model ini tidak diterima. Periksa di Pengaturan, lalu coba lagi.",
+        "This bot has no model yet, so the routine did not run. Choose a model, then try again." => "Bot ini belum punya model, jadi rutinitas tidak berjalan. Pilih model, lalu coba lagi.",
+        "The model of this bot is signed out or not connected, so the routine did not run. Connect it in Settings, then try again." => "Model bot ini keluar dari akun atau tidak tersambung, jadi rutinitas tidak berjalan. Sambungkan di Pengaturan, lalu coba lagi.",
+        "The model of this bot could not be opened, so the routine did not run. Check it in Settings, then try again." => "Model bot ini tidak bisa dibuka, jadi rutinitas tidak berjalan. Periksa di Pengaturan, lalu coba lagi.",
+        "The search words now match a name in your workspace, so nothing was sent. Edit the routine and use other words." => "Kata pencarian sekarang sama dengan nama di ruang kerja, jadi tidak ada yang dikirim. Edit rutinitas dan pakai kata lain.",
+        "Your workspace could not be read, so the routine did not run. Try again." => "Ruang kerja tidak bisa dibaca, jadi rutinitas tidak berjalan. Coba lagi.",
+        "The web could not be reached. Check the internet connection, then try again." => "Web tidak bisa dihubungi. Periksa koneksi internet, lalu coba lagi.",
+        "Sources" => "Sumber",
+        "Another routine is running. Try again when it is done." => "Rutinitas lain sedang berjalan. Coba lagi setelah selesai.",
+        "When" => "Waktu",
+        "Next run" => "Berikutnya",
+        "Model" => "Model",
+        "Web search" => "Pencarian web",
+        "Not used" => "Tidak dipakai",
+        "Yes, for “{0}”" => "Ya, untuk “{0}”",
+        "None yet. Choose one in the bot profile before the first run." => "Belum ada. Pilih di profil bot sebelum jadwal pertama.",
+        "Not connected. Check it in Settings before the first run." => "Tidak tersambung. Periksa di Pengaturan sebelum jadwal pertama.",
+        "Nothing from your workspace" => "Tidak ada data dari ruang kerja",
+        "Tasks and notes that belong to no project" => "Tugas dan catatan yang tidak masuk proyek",
+        "Tasks and notes in {0}" => "Tugas dan catatan di {0}",
+        "Tasks and notes in {0}, and those that belong to no project" => "Tugas dan catatan di {0}, dan yang tidak masuk proyek",
+        "Reads" => "Dibaca",
+        "1 AI run a week" => "AI dipakai 1 kali per minggu",
+        "{0} AI runs a week" => "AI dipakai {0} kali per minggu",
+        "No routine matches this. Open My work to see them all." => "Tidak ada rutinitas yang cocok. Buka Pekerjaan saya untuk melihat semuanya.",
+        "Which routine do you mean?" => "Rutinitas yang mana?",
+        "Delete “{0}”? Its earlier reports stay." => "Hapus “{0}”? Laporan sebelumnya tetap ada.",
+        "“{0}” is running. The result appears in My work." => "“{0}” sedang berjalan. Hasilnya muncul di Pekerjaan saya.",
+        "“{0}” is done. The result is in My work." => "“{0}” selesai. Hasilnya ada di Pekerjaan saya.",
+        "“{0}” is active again." => "“{0}” aktif lagi.",
+        "“{0}” is paused." => "“{0}” dijeda.",
+        "Open Settings" => "Buka Pengaturan",
+        "Use only public search words without names from your workspace. Press Edit to change them." => "Pakai kata pencarian umum tanpa nama dari ruang kerja. Tekan Edit untuk mengubahnya.",
+        "Use only public search words without names from your workspace." => "Pakai kata pencarian umum tanpa nama dari ruang kerja.",
+        "Morning summary" => "Ringkasan pagi",
+        "Overdue tasks and tasks due today, every weekday" => "Tugas telat dan jatuh tempo hari ini, tiap hari kerja",
+        "Show my tasks for today" => "Tampilkan tugas hari ini",
+        "Weekly project summary" => "Ringkasan proyek mingguan",
+        "What changed in one project, every Friday" => "Perubahan di satu proyek, tiap Jumat",
+        "Weekly report for this project" => "Laporan mingguan proyek ini",
+        "News about a topic" => "Berita tentang satu topik",
+        "Found on the web and summarized, every Monday" => "Dicari di web dan diringkas, tiap Senin",
+        "Find the latest news about " => "Cari berita terbaru tentang ",
+        "Add a routine" => "Tambah rutinitas",
+        "New routine" => "Rutinitas baru",
+        "Edit routine" => "Edit rutinitas",
+        "Choose a project for this summary." => "Pilih proyek untuk ringkasan ini.",
+        "Wait for the current reply, then press Continue again." => "Tunggu jawaban yang sedang berjalan, lalu tekan Lanjut lagi.",
+        "What should happen?" => "Apa yang harus dikerjakan?",
+        "For example: summarize what I finished this week" => "Misalnya: ringkas yang sudah selesai minggu ini",
+        "Now every {0} minutes. Choose days to run at a set time instead." => "Sekarang tiap {0} menit. Pilih hari untuk memakai jam tetap.",
+        "Only these words are sent to the search. Leave this empty to take them from the instruction." => "Hanya kata ini yang dikirim ke pencarian. Kosongkan untuk mengambilnya dari instruksi.",
+        "You check everything on a card before it starts." => "Semuanya bisa diperiksa di kartu sebelum mulai.",
+        "Continue" => "Lanjut",
+        "Running now" => "Sedang berjalan",
+        "Tries again at {0}." => "Dicoba lagi jam {0}.",
+        "Routine deleted." => "Rutinitas dihapus.",
+        "Write what this routine should do." => "Tulis apa yang harus dikerjakan rutinitas ini.",
+        "Use up to 1,000 characters for the instruction." => "Instruksi paling panjang 1.000 karakter.",
+        "An AI routine needs at least 30 minutes between runs." => "Rutinitas AI butuh jeda minimal 30 menit.",
+        "The project of this routine is gone, so it was paused. Edit it to choose another one." => "Proyek rutinitas ini sudah tidak ada, jadi rutinitasnya dijeda. Edit untuk memilih proyek lain.",
+        "Vestra closed before this routine finished. Try again when you are ready." => "Vestra tertutup sebelum rutinitas ini selesai. Coba lagi kalau sudah siap.",
+        "Schedules or web search are turned off in this bot’s profile." => "Jadwal atau pencarian web dimatikan di profil bot ini.",
+        "This routine is already running." => "Rutinitas ini sedang berjalan.",
+        "This routine ran a moment ago. Run it again in {0} minutes." => "Rutinitas ini baru saja berjalan. Jalankan lagi dalam {0} menit.",
+        "Today’s limit of {0} AI runs is reached. Routines continue tomorrow." => "Batas {0} kali AI hari ini tercapai. Rutinitas lanjut besok.",
+        "Only the bot’s model can answer this routine." => "Hanya model bot yang bisa mengerjakan rutinitas ini.",
+        "1 day overdue" => "Telat 1 hari",
+        "{0} days overdue" => "Telat {0} hari",
+        "Not touched for 1 day" => "Belum disentuh 1 hari",
+        "Not touched for {0} days" => "Belum disentuh {0} hari",
+        "Tasks in progress without a change for {0} days, overdue tasks and tasks due today that have not started." => "Tugas yang sedang dikerjakan tapi {0} hari tidak berubah, tugas telat, dan tugas jatuh tempo hari ini yang belum dimulai.",
+        "Choose at least one day." => "Pilih minimal satu hari.",
+        "Choose between 1 and 30 days without change." => "Pilih antara 1 dan 30 hari tanpa perubahan.",
+        "1 task needs your attention." => "1 tugas perlu perhatian.",
+        "{0} tasks need your attention." => "{0} tugas perlu perhatian.",
+        "Task reminder" => "Pengingat tugas",
+        "1 other task is waiting. See the rest in Tasks." => "1 tugas lain menunggu. Lihat sisanya di Tasks.",
+        "{0} other tasks are waiting. See the rest in Tasks." => "{0} tugas lain menunggu. Lihat sisanya di Tasks.",
+        "{0} new reports in Vestra Bot" => "{0} laporan baru di Vestra Bot",
+        "Enter a time such as 08:30." => "Isi waktu, misalnya 08:30.",
+        "Mon" => "Sen",
+        "Tue" => "Sel",
+        "Wed" => "Rab",
+        "Thu" => "Kam",
+        "Fri" => "Jum",
+        "Sat" => "Sab",
+        "Sun" => "Min",
+        "The task reminder is on." => "Pengingat tugas menyala.",
+        "The task reminder is off. Nothing will be reminded until you turn it on." => "Pengingat tugas mati. Tidak ada pengingat sampai dinyalakan lagi.",
+        "Turn off" => "Matikan",
+        "Turn on" => "Nyalakan",
+        "Change" => "Ubah",
+        "On" => "Aktif",
+        "Get a short list of tasks that stopped moving. Nothing is sent anywhere." => "Dapatkan daftar singkat tugas yang berhenti bergerak. Tidak ada yang dikirim ke mana pun.",
+        "Days" => "Hari",
+        "Days without change" => "Berapa hari tanpa perubahan",
+        "This task is no longer available." => "Tugas ini sudah tidak tersedia.",
+        "Reminder set for tomorrow" => "Diingatkan lagi besok",
+        "Remind me tomorrow" => "Ingatkan besok",
+        "Change reminder" => "Ubah pengingat",
+        "Unread" => "Belum dibaca",
+        "New reports" => "Laporan baru",
+        "Open in chat" => "Buka di chat",
         "Working…" => "Sedang mengerjakan…",
         "Bot settings" => "Pengaturan bot",
         "What should this bot help with?" => "Pekerjaan apa yang ingin kamu serahkan ke bot ini?",
@@ -204,6 +311,11 @@ pub fn t(source: &str) -> &str {
         "Which job should I pause?" => "Pekerjaan mana yang ingin kamu jeda?",
         "Monitoring restarted with the current due dates." => "Pemantauan dimulai lagi dengan tenggat terbaru.",
         "This check expired. Try now to see current results." => "Pemeriksaan sudah kedaluwarsa. Pilih Coba sekarang untuk melihat hasil terbaru.",
+        "Switch between Vestra and Vestra Bot" => "Pindah antara Vestra dan Vestra Bot",
+        "Notes, tasks and projects" => "Catatan, tugas, dan proyek",
+        "Ask, search and automate" => "Tanya, cari, dan otomatiskan",
+        "Ask Vestra about" => "Tanya Vestra tentang",
+        "Attach the files first with Sources and actions, then send this again." => "Lampirkan berkasnya dulu lewat Sumber dan tindakan, lalu kirim lagi.",
         "No matching tasks." => "Tidak ada tugas yang cocok.",
         "Current due dates" => "Tenggat saat ini",
         "Completed" => "Selesai",
@@ -257,7 +369,7 @@ pub fn t(source: &str) -> &str {
         "The pages did not confirm this. Try a more specific question or a public link." => "Halaman yang diperiksa belum menjawab pertanyaan ini. Coba perjelas pertanyaan atau berikan tautan publik.",
         "Use only public terms or a public link. Nothing was sent." => "Gunakan kata kunci atau tautan publik saja. Belum ada data yang dikirim.",
         "Search stopped." => "Pencarian dihentikan.",
-        "Stopped. No more results will be added." => "Pencarian dihentikan. Tidak akan ada hasil tambahan.",
+        "Stopped. No more results will be added." => "Dihentikan. Tidak akan ada hasil tambahan.",
         "Change unavailable" => "Data perubahan tidak tersedia",
         "I could not confirm a current value." => "Aku belum bisa memastikan data terkini.",
         "Checked" => "Diperiksa",
@@ -272,6 +384,233 @@ pub fn t(source: &str) -> &str {
         "Enter a bot name." => "Masukkan nama bot.",
         "This report was already reviewed." => "Laporan ini sudah ditinjau.",
         "Bot name already in use." => "Nama bot sudah digunakan.",
+        "Choose a model" => "Pilih model",
+        "Not available" => "Tidak tersedia",
+        "Use a saved skill for this request?" => "Pakai keahlian tersimpan untuk permintaan ini?",
+        "Continue without it" => "Lanjut tanpa keahlian",
+        "This answer lists no sources." => "Jawaban ini tidak mencantumkan sumber.",
+        "The provider may still finish this request and count its usage." => "Provider mungkin tetap menyelesaikan permintaan ini dan menghitung pemakaiannya.",
+        "Built-in" => "Bawaan",
+        "Turning one off keeps its data. It applies after you save." => "Datanya tetap ada kalau dimatikan. Berlaku setelah disimpan.",
+        "Follow-ups and reports" => "Tindak lanjut dan laporan",
+        "Turns notes into tasks and reports on projects." => "Mengubah catatan jadi tugas dan melaporkan proyek.",
+        "Schedules and reminders" => "Jadwal dan pengingat",
+        "Checks tasks and dates at the times you approve." => "Memeriksa tugas dan tanggal pada waktu yang kamu setujui.",
+        "Calendar times" => "Waktu di kalender",
+        "Finds free time and plans tasks." => "Mencari waktu kosong dan menjadwalkan tugas.",
+        "Workspace search" => "Pencarian ruang kerja",
+        "Reads your notes, tasks and files to answer." => "Membaca catatan, tugas, dan file untuk menjawab.",
+        "Public web" => "Web publik",
+        "Searches public pages with the words you approve." => "Mencari halaman publik dengan kata yang kamu setujui.",
+        "“{0}” is turned off for this bot. Nothing was sent or changed." => "“{0}” dimatikan untuk bot ini. Tidak ada yang dikirim atau diubah.",
+        "Open profile" => "Buka profil",
+        "Schedules are turned off for this bot, so saved jobs do not run." => "Jadwal dimatikan untuk bot ini, jadi pekerjaan tersimpan tidak berjalan.",
+        "You chose it for this request" => "Kamu memilihnya untuk permintaan ini",
+        "The last answer used it" => "Dipakai di jawaban terakhir",
+        "Fits “{0}”" => "Cocok dengan “{0}”",
+        "Turn the way this answer was made into a skill I can reuse." => "Jadikan cara menyusun jawaban ini sebagai keahlian yang bisa kupakai lagi.",
+        "The model found no reusable way of working in this answer." => "Model tidak menemukan cara kerja yang bisa dipakai lagi di jawaban ini.",
+        "The model’s skill draft could not be read, so it was left out." => "Draf keahlian dari model tidak terbaca, jadi tidak disertakan.",
+        "The model’s skill draft repeated data from your files or workspace, so it was left out." => "Draf keahlian dari model memuat data dari file atau ruang kerjamu, jadi tidak disertakan.",
+        "The model’s skill draft had a step that acts on its own, so it was left out." => "Draf keahlian dari model berisi langkah yang bertindak sendiri, jadi tidak disertakan.",
+        "This bot already works this way." => "Bot ini sudah bekerja dengan cara itu.",
+        "You rejected this skill before, so it was not proposed again." => "Keahlian ini pernah kamu tolak, jadi tidak diusulkan lagi.",
+        "The skill draft could not be saved." => "Draf keahlian tidak bisa disimpan.",
+        "Draft a skill" => "Buat draf keahlian",
+        "Write a skill" => "Tulis keahlian",
+        "Connect AI" => "Hubungkan AI",
+        "Connect another AI" => "Hubungkan AI lain",
+        "Show all" => "Tampilkan semua",
+        "Show less" => "Tampilkan lebih sedikit",
+        "Finish signing in in your browser, then come back here." => {
+            "Selesaikan login di browser, lalu kembali ke sini."
+        }
+        "Downloading about {0}. This can take a few minutes, and you can keep working." => {
+            "Mengunduh sekitar {0}. Butuh beberapa menit, dan kamu tetap bisa bekerja."
+        }
+        "Connecting…" => "Menghubungkan…",
+        "The last download did not finish. Press Connect to repair it." => {
+            "Unduhan terakhir belum selesai. Tekan Hubungkan untuk memperbaikinya."
+        }
+        "This needs Node.js. Install it, then press Connect." => {
+            "Ini butuh Node.js. Pasang dulu, lalu tekan Hubungkan."
+        }
+        "{0} is already on this computer. Press Connect to use it here." => {
+            "{0} sudah ada di komputer ini. Tekan Hubungkan untuk memakainya di sini."
+        }
+        "Use the {0} account you already have. The first time downloads about {1}." => {
+            "Pakai akun {0} yang sudah kamu punya. Pertama kali mengunduh sekitar {1}."
+        }
+        "Connected with your {0} account." => "Terhubung dengan akun {0} kamu.",
+        "Signed out. Press Connect to sign in." => "Belum login. Tekan Hubungkan untuk login.",
+        "The connection could not be checked. Press Connect to try again." => {
+            "Koneksinya tidak bisa diperiksa. Tekan Hubungkan untuk mencoba lagi."
+        }
+        "Connected" => "Terhubung",
+        "Needs attention" => "Perlu dicek",
+        "Default" => "Bawaan",
+        "Copy sign-in link" => "Salin tautan login",
+        "Sign-in link copied" => "Tautan login tersalin",
+        "Paste the address here" => "Tempel alamatnya di sini",
+        "Finish" => "Selesaikan",
+        "If the browser ends on a page that does not load, copy its address and paste it here." => {
+            "Kalau browser berhenti di halaman yang tidak terbuka, salin alamatnya dan tempel di sini."
+        }
+        "That address did not work. Copy the whole address and try again." => {
+            "Alamat itu tidak berhasil. Salin seluruh alamatnya dan coba lagi."
+        }
+        "Make default" => "Jadikan bawaan",
+        "Turn off the default AI" => "Matikan AI bawaan",
+        "The model you chose is no longer offered. Choose another one." => {
+            "Model yang kamu pilih sudah tidak tersedia. Pilih yang lain."
+        }
+        "Bots use this one until you give them their own." => {
+            "Bot memakai yang ini sampai kamu memberi mereka model sendiri."
+        }
+        "Show details" => "Lihat detail",
+        "Hide details" => "Sembunyikan detail",
+        "Use an API key instead" => "Pakai API key saja",
+        "A newer version is ready. It can bring new models." => {
+            "Ada versi yang lebih baru. Bisa membawa model baru."
+        }
+        "Downloading a newer version. The current one keeps answering." => {
+            "Mengunduh versi yang lebih baru. Versi sekarang tetap menjawab."
+        }
+        "Looking for new models…" => "Mencari model baru…",
+        "New models: {0}" => "Model baru: {0}",
+        "New models" => "Model baru",
+        "Every bot can use it now." => "Semua bot sudah bisa memakainya.",
+        "Press Make default if every bot should use it." => {
+            "Tekan Jadikan bawaan kalau semua bot harus memakainya."
+        }
+        "Updated to the newest version." => "Sudah di-update ke versi terbaru.",
+        "You have the newest models." => "Modelnya sudah yang terbaru.",
+        "Checking the key…" => "Memeriksa key…",
+        "The provider did not accept this key. Check it and save it again." => {
+            "Penyedia menolak key ini. Periksa, lalu simpan lagi."
+        }
+        "Key saved. Every bot can use it now." => "Key tersimpan. Semua bot sudah bisa memakainya.",
+        "Key saved. Press Make default if every bot should use it." => {
+            "Key tersimpan. Tekan Jadikan bawaan kalau semua bot harus memakainya."
+        }
+        "Vestra looks once a day." => "Vestra mengecek sekali sehari.",
+        "Vestra looks once a day. Last time: {0}." => {
+            "Vestra mengecek sekali sehari. Terakhir: {0}."
+        }
+        "Check now" => "Cek sekarang",
+        "Update automatically" => "Update otomatis",
+        "At most once a week, about 170 MB for each provider. The version you have keeps answering until the new one works." => {
+            "Paling sering seminggu sekali, sekitar 170 MB per penyedia. Versi sekarang tetap menjawab sampai yang baru terbukti jalan."
+        }
+        "Connect once here and every bot can use it. In the chat you can still give a bot its own model." => {
+            "Hubungkan sekali di sini dan semua bot bisa memakainya. Di percakapan, kamu tetap bisa memberi bot model sendiri."
+        }
+        "This needs Node.js. Install it, then press Connect again." => {
+            "Ini butuh Node.js. Pasang dulu, lalu tekan Hubungkan lagi."
+        }
+        "There is no internet connection. Check it, then press Connect to continue." => {
+            "Tidak ada koneksi internet. Periksa, lalu tekan Hubungkan untuk melanjutkan."
+        }
+        "The download did not finish. Press Connect to try again." => {
+            "Unduhannya belum selesai. Tekan Hubungkan untuk mencoba lagi."
+        }
+        "This computer is out of space. Free up about 1 GB, then press Connect." => {
+            "Ruang penyimpanan komputer ini habis. Kosongkan sekitar 1 GB, lalu tekan Hubungkan."
+        }
+        "Sign-in was cancelled. Press Connect to try again." => {
+            "Login dibatalkan. Tekan Hubungkan untuk mencoba lagi."
+        }
+        "Sign-in took too long. Press Connect to try again." => {
+            "Login terlalu lama. Tekan Hubungkan untuk mencoba lagi."
+        }
+        "Sign-in did not finish. Press Connect to try again." => {
+            "Login belum selesai. Tekan Hubungkan untuk mencoba lagi."
+        }
+        "Could not check for new models. Check the internet connection, then try again." => {
+            "Tidak bisa mengecek model baru. Periksa koneksi internet, lalu coba lagi."
+        }
+        "The newer version did not work, so the current one stays in use." => {
+            "Versi barunya tidak jalan, jadi versi sekarang tetap dipakai."
+        }
+        "Another download is still running. Try again in a moment." => {
+            "Unduhan lain masih berjalan. Coba lagi sebentar lagi."
+        }
+        "The provider took too long to respond. Try again in a moment." => {
+            "Penyedia terlalu lama merespons. Coba lagi sebentar lagi."
+        }
+        "Something went wrong. Press Connect to try again." => {
+            "Ada yang tidak beres. Tekan Hubungkan untuk mencoba lagi."
+        }
+        "The AI connection needs attention. Open Settings, AI provider and press Connect." => {
+            "Koneksi AI perlu dicek. Buka Settings, Penyedia AI, lalu tekan Hubungkan."
+        }
+        "This account is signed out. Open Settings, AI provider and press Connect." => {
+            "Akun ini belum login. Buka Settings, Penyedia AI, lalu tekan Hubungkan."
+        }
+        "There is no internet connection. Check it, then send again." => {
+            "Tidak ada koneksi internet. Periksa, lalu kirim lagi."
+        }
+        "The provider could not answer. Send again in a moment." => {
+            "Penyedia tidak bisa menjawab. Kirim lagi sebentar lagi."
+        }
+        "The model {0} is no longer offered. Choose another model." => {
+            "Model {0} sudah tidak tersedia. Pilih model lain."
+        }
+        "AI settings" => "Pengaturan AI",
+        "No AI connected" => "Belum ada AI terhubung",
+        "Default from Settings" => "Bawaan dari Settings",
+        "Connect an AI in Settings first." => "Hubungkan AI di Settings dulu.",
+        "No AI is connected yet, so only your workspace was searched. Connect Claude, ChatGPT or an API in Settings for other questions." => "Belum ada AI yang terhubung, jadi jawabannya hanya dari ruang kerjamu. Hubungkan Claude, ChatGPT, atau API di Settings untuk pertanyaan lain.",
+        "{0} can’t answer right now. Connect it again in Settings or choose another model." => "{0} sedang tidak bisa menjawab. Hubungkan lagi di Settings atau pilih model lain.",
+        "Skills guide the AI. Connect one in Settings to use them." => "Keahlian memandu AI. Hubungkan AI di Settings supaya keahliannya dipakai.",
+        "No model is available for this bot, so it can’t draft a skill from your words. You can write it yourself." => "Belum ada model untuk bot ini, jadi bot tidak bisa menyusun keahlian dari kata-katamu. Kamu bisa menulisnya sendiri.",
+        "This result was made on this device, so no model can draft a skill from it. You can write it yourself." => "Hasil ini dibuat di perangkat ini, jadi tidak ada model yang bisa menyusun keahlian darinya. Kamu bisa menulisnya sendiri.",
+        "A saved skill fits this request, but skills only guide a model. This answer did not use it." => "Ada keahlian tersimpan yang cocok, tetapi keahlian hanya memandu model. Jawaban ini tidak memakainya.",
+        "Written by you" => "Ditulis olehmu",
+        "Discard draft" => "Buang draf",
+        "Draft discarded." => "Draf dibuang.",
+        "Save draft" => "Simpan draf",
+        "This skill draft is no longer waiting." => "Draf keahlian ini sudah tidak menunggu.",
+        "Replaces version {0}" => "Menggantikan versi {0}",
+        "Only the name, wording or order changed." => "Hanya nama, kata-kata, atau urutannya yang berubah.",
+        "The saved version changed after this draft was written. Edit the draft to use it." => "Versi tersimpan berubah setelah draf ini ditulis. Ubah drafnya untuk memakainya.",
+        "Other drafts of this skill are waiting. Saving this one discards them." => "Ada draf lain untuk keahlian ini. Kalau yang ini disimpan, draf lain dibuang.",
+        "Where they conflict, this bot’s instructions come before the skill." => "Kalau bertentangan, instruksi bot ini didahulukan daripada keahlian.",
+        "Approved" => "Disetujui",
+        "When to use it" => "Kapan dipakai",
+        "Steps" => "Langkah",
+        "Limits" => "Batasan",
+        "Stop and ask when" => "Berhenti dan tanya saat",
+        "The model sent no answer with this correction." => "Model tidak mengirim jawaban untuk koreksi ini.",
+        "Steps can read, compare, write the answer or ask. Remove other actions and private data." => "Langkah hanya boleh membaca, membandingkan, menulis jawaban, atau bertanya. Hapus tindakan lain dan data pribadi.",
+        "Rejected. This skill will not be proposed again." => "Ditolak. Keahlian ini tidak akan diusulkan lagi.",
+        "Used for this answer only." => "Hanya dipakai untuk jawaban ini.",
+        "Skill used:" => "Keahlian dipakai:",
+        "Skill saved:" => "Keahlian disimpan:",
+        "version" => "versi",
+        "All of this bot's work" => "Semua pekerjaan bot ini",
+        "Save this way of working?" => "Simpan cara kerja ini?",
+        "Save skill" => "Simpan keahlian",
+        "Only this time" => "Kali ini saja",
+        "Reject" => "Tolak",
+        "Would run for:" => "Akan dipakai untuk:",
+        "No request in this chat would start it. Check when to use it." => "Tidak ada permintaan di chat ini yang akan memakainya. Periksa kapan keahlian ini dipakai.",
+        "One per line" => "Satu per baris",
+        "Update draft" => "Perbarui draf",
+        "Which part should I correct? Tell me what to change and when it applies." => "Bagian mana yang perlu kuperbaiki? Sebutkan apa yang diubah dan kapan berlaku.",
+        "Your saved skill was not used because this request has a fixed format." => "Keahlian tersimpan tidak dipakai karena permintaan ini punya format tetap.",
+        "Do you mean Sunday or another day of the week?" => "Maksudmu hari Minggu atau hari lain dalam seminggu?",
+        "Which day of the week should I use?" => "Hari apa yang harus dipakai?",
+        "I can’t repeat every few days, weeks or months yet. Choose days of the week, or an interval in minutes or hours." => "Pengulangan setiap beberapa hari, minggu, atau bulan belum didukung. Pilih hari dalam seminggu, atau jeda dalam menit atau jam.",
+        "I can’t filter by that due date range yet. This covers overdue tasks and tasks due today." => "Rentang tenggat itu belum bisa disaring. Hasil ini mencakup tugas terlambat dan tugas yang jatuh tempo hari ini.",
+        "Due date changes are watched while Vestra is running, not at a set time." => "Perubahan tenggat dipantau selama Vestra berjalan, bukan pada jam tertentu.",
+        "{0} can’t be scheduled yet. You can schedule this check instead:" => "{0} belum bisa dijadwalkan. Kamu bisa menjadwalkan pemeriksaan ini:",
+        "{0} can’t be scheduled yet. Ask for it in chat when you need it." => "{0} belum bisa dijadwalkan. Minta lewat chat saat kamu membutuhkannya.",
+        "Vestra keeps its name." => "Nama Vestra tidak bisa diubah.",
+        "Skill not found" => "Keahlian tidak ditemukan",
+        "This skill needs a name, a trigger, steps and a stop condition." => "Keahlian ini perlu nama, pemicu, langkah, dan kondisi berhenti.",
+        "This proposal changed. Review the latest version." => "Usulan ini sudah berubah. Tinjau versi terbarunya.",
+        "This bot works in one project only." => "Bot ini hanya bekerja di satu proyek.",
         "Automations" => "Otomatisasi",
         "Add bot" => "Tambah bot",
         "Use up to 40 characters for the name and 2,000 for instructions." => "Gunakan maksimal 40 karakter untuk nama dan 2.000 untuk instruksi.",
@@ -707,6 +1046,9 @@ pub fn t(source: &str) -> &str {
         "Quarter" => "Kuartal",
         "Use" => "Pakai",
         "Reading usage…" => "Membaca pemakaian…",
+        "Could not read the usage. Try Refresh in a moment." => {
+            "Pemakaian belum bisa dibaca. Coba Muat ulang sebentar lagi."
+        }
         "Sign in to see usage." => "Login untuk melihat pemakaian.",
         "This provider did not report usage." => "Penyedia ini tidak melaporkan pemakaian.",
         "Used in Vestra" => "Dipakai di Vestra",
@@ -725,7 +1067,7 @@ pub fn t(source: &str) -> &str {
         "Weekly limit" => "Batas mingguan",
         "Usage" => "Pemakaian",
         "Refresh" => "Muat ulang",
-        "Assistant skills" => "Skill AI Assistant",
+        "Vestra Bot skills" => "Skill Vestra Bot",
         "Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository." => {
             "Pasang paket SKILL.md dari GitHub. Vestra hanya membacanya sebagai instruksi dan tidak pernah menjalankan script dari repository."
         }
@@ -740,60 +1082,61 @@ pub fn t(source: &str) -> &str {
         "No SKILL.md files were found in that repository" => {
             "Tidak ada file SKILL.md di repository itu"
         }
+        "The search pages turned the request away. Wait a minute, then try again." => {
+            "Halaman pencarian menolak permintaan ini. Tunggu sebentar, lalu coba lagi."
+        }
+        "I read these pages and did not find the answer: {0}. Try other words." => {
+            "Halaman ini sudah dibaca, tapi jawabannya tidak ada: {0}. Coba kata lain."
+        }
+        "The AI did not write an answer: {0}" => "AI belum bisa menulis jawaban: {0}",
+        "This is what the pages say:" => "Ini yang tertulis di halamannya:",
+        "Check this first: {0} is not on the pages Vestra read." => {
+            "Cek dulu: {0} tidak ada di halaman yang dibaca Vestra."
+        }
+        "The AI did not say which page this comes from. These are the pages Vestra read." => {
+            "AI tidak menyebut sumbernya. Ini halaman yang dibaca Vestra."
+        }
+        "no date" => "tanpa tanggal",
+        "Searching the web" => "Mencari di web",
+        "Reading pages" => "Membaca halaman",
+        "Some words look private, so nothing was sent. Change the words, then search." => {
+            "Ada kata yang tampaknya pribadi, jadi belum ada yang dikirim. Ubah katanya, lalu cari."
+        }
+        "“{0}” is also in your workspace. Only these words will be sent." => {
+            "“{0}” juga ada di workspace kamu. Hanya kata ini yang akan dikirim."
+        }
+        "This needs the public web. Only these words will be sent." => {
+            "Ini perlu dicari di web. Hanya kata ini yang akan dikirim."
+        }
+        "These are sentences from the pages. Connect an AI to get one short answer instead." => {
+            "Ini kalimat dari halamannya. Hubungkan AI untuk mendapat satu jawaban singkat."
+        }
+        "What should I look for on the web?" => "Apa yang mau dicari di web?",
         "The skill files could not be read" => "File skill tidak bisa dibaca",
+        "GitHub has no public repository with that name" => {
+            "Tidak ada repository publik dengan nama itu di GitHub"
+        }
         "Checking sign-in…" => "Memeriksa login…",
-        "Complete sign-in" => "Selesaikan sign-in",
         "Connect" => "Hubungkan",
-        "Copy sign-in URL" => "Salin URL sign-in",
         "Downloading… {0}% of {1}" => "Mengunduh… {0}% dari {1}",
-        "Finish signing in in your browser." => "Selesaikan login di browser.",
-        "Finish signing in in your browser…" => "Selesaikan login di browser…",
         "Get Node.js" => "Ambil Node.js",
-        "Google account" => "Akun Google",
-        "If the browser cannot load localhost, copy the full address bar URL here." => {
-            "Kalau browser tidak bisa membuka localhost, salin seluruh URL di address bar ke sini."
-        }
-        "Install" => "Pasang",
-        "Installed. Sign in to use your subscription." => {
-            "Terpasang. Login untuk memakai langganan."
-        }
-        "Installing… this can take several minutes." => "Memasang… bisa beberapa menit.",
-        "Installs the official {0} agent (about {1})." => "Memasang agen resmi {0} (sekitar {1}).",
-        "Needs Node.js on this computer first." => "Butuh Node.js di komputer ini dulu.",
         "Not available for this computer." => "Tidak tersedia untuk komputer ini.",
         "Not available for this computer. Use an API key." => {
             "Tidak tersedia untuk komputer ini. Pakai API key."
         }
         "Open sign-in page" => "Buka halaman sign-in",
-        "Paste the failed localhost redirect" => "Tempel redirect localhost yang gagal",
-        "Redirect delivered. Finishing sign-in." => "Redirect terkirim: menyelesaikan sign-in.",
-        "Sign in" => "Login",
-        "Sign-in URL copied" => "URL sign-in tersalin",
-        "Signed in with your {0} account." => "Sudah login dengan akun {0}.",
-        "Subscription" => "Langganan",
-        "The sign-in listener rejected that redirect." => "Listener sign-in menolak redirect itu.",
-        "Waiting for the sign-in page…" => "Menunggu halaman sign-in…",
-        "{0} is already on this computer. Connect it to use it here (about {1})." => {
-            "{0} sudah ada di komputer ini. Sambungkan untuk memakainya di sini (sekitar {1})."
-        }
         " (optional)" => " (tidak wajib)",
         "AI provider" => "Penyedia AI",
         "API key" => "API key",
         "API key is empty" => "API key kosong",
         "API key removed" => "API key dihapus",
-        "API key saved" => "API key tersimpan",
         "API keys require HTTPS or a loopback provider URL" => {
             "API key butuh HTTPS atau URL provider di komputer ini"
         }
-        "Assistant no longer uses these providers" => "Assistant tidak lagi memakai provider ini",
-        "Assistant now uses this provider" => "Assistant sekarang memakai provider ini",
         "For Ollama or a custom URL. This API key is stored in this computer's credential store." => {
             "Untuk Ollama atau URL sendiri. API key ini disimpan di penyimpanan kredensial komputer ini."
         }
         "Get a key" => "Ambil key",
-        "Only used by Assistant. Each API key is stored in this computer's credential store." => {
-            "Hanya dipakai Assistant. Tiap API key disimpan di penyimpanan kredensial komputer ini."
-        }
         "Other provider" => "Penyedia lain",
         "Paste the key here" => "Tempel key di sini",
         "Pay per use. Stored in this computer's credential store." => {
@@ -808,8 +1151,6 @@ pub fn t(source: &str) -> &str {
             "Tersimpan di penyimpanan kredensial komputer ini."
         }
         "Saved securely" => "Tersimpan aman",
-        "Stop using these in Assistant" => "Berhenti memakai ini di Assistant",
-        "Used by Assistant" => "Dipakai Assistant",
         "Automatic restore points run in the background. Portable exports include the database and workspace files." => {
             "Titik pemulihan otomatis berjalan di latar belakang. Ekspor portabel berisi database dan file workspace."
         }
@@ -1038,6 +1379,10 @@ pub fn t(source: &str) -> &str {
         "Archived chats" => "Chat diarsipkan",
         "Chat title" => "Judul chat",
         "Copy answer" => "Salin jawaban",
+        "Continue with" => "Lanjutkan dengan",
+        "Sources: {0}" => "Sumber: {0}",
+        "Which tasks are due this week?" => "Tugas apa yang jatuh tempo minggu ini?",
+        "Which tasks are urgent?" => "Tugas mana yang mendesak?",
         "Create follow-up task" => "Buat task lanjutan",
         "Follow-up task created" => "Task lanjutan dibuat",
         "Move chat to folder" => "Pindahkan chat ke folder",
@@ -1085,13 +1430,13 @@ pub fn t(source: &str) -> &str {
         "I can create this task after your approval. Nothing has been written yet." => {
             "Saya bisa membuat task ini setelah Anda setuju. Belum ada yang ditulis."
         }
-        "Created by Assistant after approval." => "Dibuat oleh Assistant setelah disetujui.",
+        "Created by Vestra Bot after approval." => "Dibuat oleh Vestra Bot setelah disetujui.",
         "The schedule request is incomplete." => "Permintaan jadwal belum lengkap.",
         "No loose Canvas items need alignment." => {
             "Tidak ada item Canvas lepas yang perlu dirapikan."
         }
         "Workspace change applied" => "Perubahan workspace diterapkan",
-        "Assistant action undone" => "Aksi Assistant dibatalkan",
+        "Change undone" => "Perubahan dibatalkan",
         "Approval required" => "Perlu persetujuan",
         "Dismissed" => "Diabaikan",
         "Undone" => "Dibatalkan",
@@ -1189,21 +1534,21 @@ pub fn t(source: &str) -> &str {
         "Parsed" => "Terparse",
         "Saved to" => "Tersimpan di",
         "Understand the request and recent chat" => "Memahami permintaan dan chat terakhir",
-        "Gather workspace evidence" => "Mengumpulkan bukti workspace",
+        "Gather workspace evidence" => "Membaca data workspace",
         "Search the web" => "Mencari di web",
         "Design the diagram" => "Merancang diagram",
         "Design the UI/UX mockup" => "Desain mockup UI/UX",
         "Draft the document" => "Menyusun dokumen",
         "Write the answer" => "Menulis jawaban",
-        "Understand the Canvas tool request" => "Pahami permintaan tool Canvas",
-        "Prepare guarded layout changes" => "Siapkan perubahan layout terproteksi",
-        "Wait for approval before writing data" => "Menunggu approval sebelum menulis data",
-        "Understand the workspace change request" => "Memahami permintaan perubahan workspace",
+        "Understand the Canvas tool request" => "Memahami permintaan",
+        "Prepare guarded layout changes" => "Menyiapkan tata letak baru",
+        "Wait for approval before writing data" => "Menunggu persetujuanmu",
+        "Understand the workspace change request" => "Memahami permintaan",
         "Find the parent task" => "Temukan task induk",
         "Parse the schedule" => "Baca jadwal",
-        "Parse task details" => "Mem-parse detail task",
-        "Approval received" => "Approval diterima",
-        "Create undo checkpoint" => "Membuat checkpoint undo",
+        "Parse task details" => "Membaca detail tugas",
+        "Approval received" => "Disetujui",
+        "Create undo checkpoint" => "Menyiapkan pembatalan",
         "Create subtasks in workspace" => "Buat subtask di workspace",
         "Update the task schedule" => "Perbarui jadwal task",
         "Update Canvas layout" => "Perbarui layout Canvas",
@@ -1590,9 +1935,9 @@ pub fn t(source: &str) -> &str {
         "Thinking…" => "Sedang berpikir…",
         "Translating…" => "Sedang menerjemahkan…",
         "The answer never arrived" => "Jawaban tidak pernah tiba",
-        "Set a model in Assistant first." => "Atur model di Assistant dulu.",
+        "Choose a model in Vestra Bot first." => "Pilih model di Vestra Bot dulu.",
         "Ask anything… 25*18 works offline" => "Tanya apa saja… 25*18 bisa offline",
-        "Answers flow in here. Math is answered locally; anything else uses your Assistant model." => "Jawaban mengalir di sini. Matematika dijawab lokal; lainnya memakai model Assistant-mu.",
+        "Answers appear here. Math is answered on this device. Anything else uses your Vestra Bot model." => "Jawaban muncul di sini. Hitungan dijawab di perangkat ini. Lainnya memakai model Vestra Bot.",
         "Type or paste text, Enter translates" => "Ketik atau tempel teks, Enter menerjemahkan",
         "Indonesian ↔ English, detected for you" => "Indonesia ↔ Inggris, terdeteksi otomatis",
         "The translation appears here." => "Terjemahan muncul di sini.",
@@ -1801,6 +2146,198 @@ pub fn t(source: &str) -> &str {
         "The running focus session" => "Sesi fokus yang sedang berjalan",
         "What is planned for today" => "Rencana hari ini",
         "Progress of the active sprint" => "Progres sprint aktif",
+        "No conversation matches this search." => "Tidak ada percakapan yang cocok.",
+        "Sources and actions" => "Sumber dan tindakan",
+        "Write work for {0}" => "Tulis pekerjaan untuk {0}",
+        "Reports to review: {0}" => "Laporan perlu ditinjau: {0}",
+        "Search bots" => "Cari bot",
+        "No bot matches this search." => "Tidak ada bot yang cocok.",
+        "Bot profile" => "Profil bot",
+        "Conversations" => "Percakapan",
+        "Search conversations" => "Cari percakapan",
+        "Uses the tasks, notes and calendar in your workspace." => "Memakai tugas, catatan, dan kalender di ruang kerjamu.",
+        "From your open tasks" => "Dari tugas yang belum selesai",
+        "Paste the notes, then send" => "Tempel catatannya, lalu kirim",
+        "Add its title, then send" => "Tambahkan judulnya, lalu kirim",
+        "Add what to look for, then send" => "Tulis yang dicari, lalu kirim",
+        "Bear" => "Beruang",
+        "Cat" => "Kucing",
+        "Deer" => "Rusa",
+        "Dog" => "Anjing",
+        "Blink" => "Berkedip",
+        "Ears" => "Telinga",
+        "Tilt" => "Miring",
+        "Still" => "Diam",
+        "Motion" => "Gerakan",
+        "Instructions" => "Instruksi",
+        "Learned skills" => "Keahlian yang dipelajari",
+        "Vestra keeps its name and its place at the top." => "Nama Vestra dan tempatnya di urutan teratas tetap.",
+        "Correct an answer in chat and explain how it should be done. The bot then drafts a skill for you to approve." => "Koreksi sebuah jawaban di chat dan jelaskan cara yang benar. Bot lalu menyusun keahlian untuk kamu setujui.",
+        "Waiting for your approval" => "Menunggu persetujuanmu",
+        "New version waiting for your approval" => "Versi baru menunggu persetujuanmu",
+        "Delete this skill" => "Hapus keahlian ini",
+        "Attached files added" => "Lampiran ditambahkan",
+        "Read from your workspace" => "Dibaca dari ruang kerjamu",
+        "Using skill:" => "Memakai keahlian:",
+        "Starting the AI agent" => "Menjalankan agen AI",
+        "Opening a session" => "Membuka sesi",
+        "Waiting for the model" => "Menunggu model",
+        "Waiting for {0}" => "Menunggu {0}",
+        "The model is thinking" => "Model sedang berpikir",
+        "Version {0}" => "Versi {0}",
+        "Answer received" => "Jawaban diterima",
+        "Writing the answer" => "Menulis jawaban",
+        "Stopped" => "Dihentikan",
+        "View process" => "Lihat proses",
+        "Hide process" => "Tutup proses",
+        "Finished in {0}" => "Selesai dalam {0}",
+        "Stopped after {0}" => "Dihentikan setelah {0}",
+        "Showing the latest {0} changes." => "Menampilkan {0} perubahan terbaru.",
+        "No overdue tasks or recorded changes in the last seven days." => "Tidak ada tugas terlambat atau perubahan yang tercatat dalam tujuh hari terakhir.",
+        "I’ll prepare a weekly digest of {0} in Vestra Bot: overdue tasks and what changed in the last seven days." => "Aku akan menyiapkan ringkasan mingguan {0} di Vestra Bot: tugas terlambat dan perubahan selama tujuh hari terakhir.",
+        "Name" => "Nama",
+        "From your message" => "Dari pesanmu",
+        "From your message in “{0}”" => "Dari pesanmu di “{0}”",
+        "No facts saved here yet." => "Belum ada fakta yang disimpan di sini.",
+        "Memory is full. Remove a fact before adding another." => "Memori penuh. Hapus satu fakta sebelum menambahkan yang lain.",
+        "This fact is no longer available." => "Fakta ini sudah tidak tersedia.",
+        "Saved memory could not be read. Nothing was changed." => "Memori yang tersimpan tidak bisa dibaca. Tidak ada yang diubah.",
+        "Remembered facts" => "Fakta yang diingat",
+        "Facts to review: {0}" => "Fakta perlu ditinjau: {0}",
+        "Showing {0} of {1} tasks. See the rest in Tasks." => "Menampilkan {0} dari {1} tugas. Lihat sisanya di Tasks.",
+        "finished {0}" => "selesai {0}",
+        "overdue since {0}" => "telat sejak {0}",
+        "What should I work on first?" => "Apa yang harus dikerjakan dulu?",
+        "What is on my calendar today?" => "Apa jadwal hari ini?",
+        "Hi. What would you like to check or do?" => "Hai. Mau cek atau kerjakan apa?",
+        "You’re welcome." => "Sama-sama.",
+        "I can answer questions about your tasks, notes, files, calendar and focus time, create and change tasks and notes, and run scheduled checks. Every change waits for your approval.\n\nTry one of these, or write it in your own words." => "Aku bisa menjawab soal tugas, catatan, file, jadwal, dan waktu fokus, membuat dan mengubah tugas atau catatan, serta menjalankan pengecekan terjadwal. Setiap perubahan menunggu persetujuanmu.\n\nCoba salah satu ini, atau tulis dengan kata-katamu sendiri.",
+        "{0} hour" => "{0} jam",
+        "{0} hours" => "{0} jam",
+        "{0} minute" => "{0} menit",
+        "{0} minutes" => "{0} menit",
+        "No focus time recorded: {0}." => "Belum ada waktu fokus yang tercatat: {0}.",
+        "{0} of focus time: {1}." => "{0} waktu fokus: {1}.",
+        "cancelled" => "dibatalkan",
+        "no end date" => "tanpa tanggal selesai",
+        "ends {0}" => "selesai {0}",
+        "{0} of {1} tasks finished." => "{0} dari {1} tugas selesai.",
+        "{0} has no tasks yet." => "{0} belum punya tugas.",
+        "{0}: {1} of {2} tasks finished" => "{0}: {1} dari {2} tugas selesai",
+        "{0} overdue" => "{0} telat",
+        "{0} in progress" => "{0} sedang dikerjakan",
+        "Next by due date:" => "Berikutnya menurut tenggat:",
+        "How is project {0} going?" => "Gimana progres proyek {0}?",
+        "{0} open task" => "{0} tugas belum selesai",
+        "{0} open tasks" => "{0} tugas belum selesai",
+        "There are no projects yet." => "Belum ada proyek.",
+        "{0} active project" => "{0} proyek aktif",
+        "{0} active projects" => "{0} proyek aktif",
+        "{0} project" => "{0} proyek",
+        "{0} projects" => "{0} proyek",
+        "{0} is due" => "Tenggat {0}",
+        "Reminder: {0}" => "Pengingat: {0}",
+        "No meetings on your calendar: {0}." => "Tidak ada rapat di jadwal: {0}.",
+        "Nothing on your calendar: {0}." => "Jadwal kosong: {0}.",
+        "{0} meeting on your calendar" => "{0} rapat di jadwal",
+        "{0} meetings on your calendar" => "{0} rapat di jadwal",
+        "{0} item on your calendar" => "{0} hal di jadwal",
+        "{0} items on your calendar" => "{0} hal di jadwal",
+        "All day" => "Seharian",
+        "no free time" => "tidak ada waktu kosong",
+        "Free between 09:00 and 17:00, apart from the times planned in Calendar:" => "Waktu kosong antara 09:00 dan 17:00, di luar jadwal di Calendar:",
+        "You have no upcoming reminders." => "Tidak ada pengingat yang akan datang.",
+        "{0} upcoming reminder" => "{0} pengingat yang akan datang",
+        "{0} upcoming reminders" => "{0} pengingat yang akan datang",
+        "{0} note or file" => "{0} catatan atau file",
+        "{0} notes and files" => "{0} catatan dan file",
+        "{0} note" => "{0} catatan",
+        "{0} notes" => "{0} catatan",
+        "{0} file" => "{0} file",
+        "{0} files" => "{0} file",
+        "due {0}" => "tenggat {0}",
+        "no due date" => "tanpa tenggat",
+        "{0} priority" => "prioritas {0}",
+        "{0} tasks have this title." => "Ada {0} tugas dengan judul ini.",
+        "Planned in Calendar: {0}." => "Terjadwal di Calendar: {0}.",
+        "You have no open tasks." => "Tidak ada tugas yang belum selesai.",
+        "Start with “{0}”." => "Mulai dari “{0}”.",
+        "The first {0} of {1} open tasks, by due date and then priority:" => "{0} teratas dari {1} tugas, diurutkan menurut tenggat lalu prioritas:",
+        "I found no project called “{0}”. Which project should I use?" => "Tidak ada proyek bernama “{0}”. Pakai proyek yang mana?",
+        "{0} finished task" => "{0} tugas selesai",
+        "{0} finished tasks" => "{0} tugas selesai",
+        "{0} task in progress" => "{0} tugas sedang dikerjakan",
+        "{0} tasks in progress" => "{0} tugas sedang dikerjakan",
+        "{0} task in review" => "{0} tugas sedang ditinjau",
+        "{0} tasks in review" => "{0} tugas sedang ditinjau",
+        "{0} task in the backlog" => "{0} tugas di backlog",
+        "{0} tasks in the backlog" => "{0} tugas di backlog",
+        "{0} cancelled task" => "{0} tugas dibatalkan",
+        "{0} cancelled tasks" => "{0} tugas dibatalkan",
+        "{0} task not started" => "{0} tugas belum dimulai",
+        "{0} tasks not started" => "{0} tugas belum dimulai",
+        "{0} overdue task" => "{0} tugas telat",
+        "{0} overdue tasks" => "{0} tugas telat",
+        "No task title has “{0}”, so this answer leaves it out." => "Kata “{0}” tidak ada di judul tugas, jadi tidak dipakai.",
+        "None of the matching titles has “{0}”. These are the results without it." => "Tidak ada yang judulnya memuat “{0}”. Ini hasil tanpa kata itu.",
+        "“{0}” is not in any note or file name, so I left it out." => "Kata “{0}” tidak ada di catatan atau nama file, jadi tidak dipakai.",
+        "No tasks match: {0}." => "Tidak ada tugas yang cocok: {0}.",
+        "not started" => "belum dimulai",
+        "not finished" => "belum selesai",
+        "Show my open tasks" => "Tampilkan tugas yang belum selesai",
+        "What should I remind you about?" => "Mau diingatkan soal apa?",
+        "What should the task be called?" => "Apa nama tugasnya?",
+        "Today" => "Hari ini",
+        "Next Monday" => "Senin depan",
+        "When should I remind you about “{0}”?" => "Kapan perlu diingatkan soal “{0}”?",
+        "I can create this task and remind you on time. Nothing is saved until you accept." => "Aku bisa membuat tugas ini dan mengingatkan tepat waktu. Belum ada yang disimpan sebelum disetujui.",
+        "I can create this task. Nothing is saved until you accept." => "Aku bisa membuat tugas ini. Belum ada yang disimpan sebelum disetujui.",
+        "What should the note say?" => "Apa isi catatannya?",
+        "I can create this note. Nothing is saved until you accept." => "Aku bisa membuat catatan ini. Belum ada yang disimpan sebelum disetujui.",
+        "I can move this task to Trash. Nothing changes until you accept." => "Aku bisa memindahkan tugas ini ke Sampah. Belum ada yang berubah sebelum disetujui.",
+        "I can change the due date. Nothing changes until you accept." => "Aku bisa mengubah tenggatnya. Belum ada yang berubah sebelum disetujui.",
+        "Which day should “{0}” move to?" => "“{0}” mau dipindah ke hari apa?",
+        "“{0}” is already like that. Nothing needs to change." => "“{0}” sudah seperti itu. Tidak ada yang perlu diubah.",
+        "I can change this task. Nothing changes until you accept." => "Aku bisa mengubah tugas ini. Belum ada yang berubah sebelum disetujui.",
+        "I change one task at a time. Which one first?" => "Perubahan dilakukan satu per satu. Tugas mana dulu?",
+        "{0} tasks fit. Which one do you mean?" => "Ada {0} tugas yang cocok. Maksudnya yang mana?",
+        "I found no task that matches “{0}”. Nothing was changed." => "Tidak ada tugas yang cocok dengan “{0}”. Tidak ada yang diubah.",
+        "Create task “{0}”" => "Buat tugas “{0}”",
+        "Which task should I change?" => "Tugas mana yang mau diubah?",
+        "Which task, and what should change?" => "Tugas mana, dan apa yang mau diubah?",
+        "What should change in “{0}”?" => "Apa yang mau diubah dari “{0}”?",
+        "Mark as done" => "Tandai selesai",
+        "Mark {0} as done" => "Tandai {0} selesai",
+        "Move {0} to tomorrow" => "Pindahkan {0} ke besok",
+        "Make it urgent" => "Jadikan urgent",
+        "Set the priority of {0} to urgent" => "Ubah prioritas {0} jadi urgent",
+        "to" => "ke",
+        "tomorrow" => "besok",
+        "until {0}" => "sampai {0}",
+        "from {0}" => "mulai {0}",
+        "project {0}" => "proyek {0}",
+        "without project {0}" => "selain proyek {0}",
+        "no project" => "tanpa proyek",
+        "part of {0}" => "bagian dari {0}",
+        "in the backlog" => "di backlog",
+        "in progress" => "sedang dikerjakan",
+        "in review" => "sedang ditinjau",
+        "finished" => "selesai",
+        "1 result for “{0}”" => "1 hasil untuk “{0}”",
+        "Nothing matches “{0}”. Try another word." => "Tidak ada yang cocok dengan “{0}”. Coba kata lain.",
+        "{1} results for “{0}”. These are the closest {2}." => "{1} hasil untuk “{0}”. Ini {2} yang paling dekat.",
+        "{1} results for “{0}”" => "{1} hasil untuk “{0}”",
+        "Create note" => "Buat catatan",
+        "Move to Trash" => "Pindahkan ke Sampah",
+        "Change task" => "Ubah tugas",
+        "With a reminder" => "Dengan pengingat",
+        "Becomes: {0}" => "Menjadi: {0}",
+        "Prepare the change" => "Menyiapkan perubahan",
+        "Create note in workspace" => "Membuat catatan di ruang kerja",
+        "Change the task" => "Mengubah tugas",
+        "create note" => "buat catatan",
+        "change task" => "ubah tugas",
+        "Show {0} older reports" => "Tampilkan {0} laporan lama",
         other => other,
     }
 }

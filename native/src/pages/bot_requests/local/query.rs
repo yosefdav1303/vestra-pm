@@ -173,6 +173,19 @@ pub(super) fn secret(lower: &str) -> bool {
 }
 
 impl Query {
+    pub fn of(wanted: Wanted) -> Self {
+        Self {
+            project: wanted.project,
+            terms: wanted.terms,
+            notes: wanted.notes,
+            files: wanted.files,
+            decision: false,
+            tasks: false,
+            projects: false,
+            latest: false,
+        }
+    }
+
     pub fn parse(prompt: &str, projects: &[Project], allowed: Option<i64>) -> Result<Self, String> {
         let mut tokens = words(prompt);
         let project = project(&mut tokens, projects, allowed)?;

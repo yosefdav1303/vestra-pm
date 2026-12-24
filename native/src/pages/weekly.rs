@@ -62,6 +62,18 @@ pub(super) fn this_week(
     Ok((first, events(db, project, start(first), start(end))?))
 }
 
+/// The seven days before `today` and today so far. A digest that runs on Monday morning
+/// would find the calendar week still empty.
+pub(super) fn last_days(
+    db: &Connection,
+    project: i64,
+    today: NaiveDate,
+) -> rusqlite::Result<(NaiveDate, Vec<Event>)> {
+    let first = today - Duration::days(7);
+    let end = today + Duration::days(1);
+    Ok((first, events(db, project, start(first), start(end))?))
+}
+
 fn bounds(today: NaiveDate, previous: bool) -> (NaiveDate, NaiveDate) {
     let offset = today.weekday().num_days_from_monday() as i64 + if previous { 7 } else { 0 };
     let monday = today - Duration::days(offset);

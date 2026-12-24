@@ -29,6 +29,10 @@ fn apply(s: &mut App, at: usize, action: Action) {
     if s.chat.busy() {
         return;
     }
+    if matches!(action, Action::Schedule) && !bot_view::allows(s, Builtin::Calendar) {
+        s.chat.error = Some(bot_requests::off_words(Builtin::Calendar));
+        return;
+    }
     let Some(mut plan) = s.chat.slots.get(at).cloned() else {
         return;
     };

@@ -31,6 +31,9 @@ pub(super) fn session_chunk(update: &Value) -> Option<(StreamChunkKind, &str)> {
 pub(crate) struct Client {
     provider: String,
     child: Child,
+    tree: Tree,
+    /// A sign-in may have started the user's browser, which must outlive the connector.
+    signing_in: bool,
     stdin: ChildStdin,
     incoming: Receiver<Value>,
     next: u64,
@@ -53,9 +56,57 @@ pub(crate) struct Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
+        if !self.signing_in {
+            self.tree.kill();
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Codex answers from the text it is sent. Its read-only mode still runs commands that read
+/// files, so the tools themselves are switched off.
+fn codex_limits() -> String {
+    let home = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| super::user_home().map(|home| home.join(".codex")));
+    let config = home.and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok());
+    let servers: serde_json::Map<String, Value> = tool_servers(&config.unwrap_or_default())
+        .into_iter()
+        .map(|name| (name, json!({ "enabled": false })))
+        .collect();
+    let off: serde_json::Map<String, Value> = [
+        "shell_tool", "unified_exec", "apps", "plugins", "multi_agent", "goals", "hooks",
+        "image_generation", "browser_use", "computer_use",
+    ]
+    .into_iter()
+    .map(|name| (name.to_owned(), json!(false)))
+    .collect();
+    let mut limits = json!({ "features": off, "web_search": "disabled" });
+    if !servers.is_empty() {
+        limits["mcp_servers"] = Value::Object(servers);
+    }
+    limits.to_string()
+}
+
+/// The names of the tool servers in a Codex config: `[mcp_servers.mail]`, `[mcp_servers."a.b".env]`.
+pub(super) fn tool_servers(config: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for line in config.lines() {
+        let line = line.trim().trim_start_matches('[').trim_start();
+        let Some(rest) = line.strip_prefix("mcp_servers").and_then(|rest| rest.trim_start().strip_prefix('.')) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let name = match rest.chars().next() {
+            Some(mark @ ('"' | '\'')) => rest[1..].split(mark).next(),
+            _ => rest.split(['.', ']', '=', ' ', '\t']).next(),
+        };
+        if let Some(name) = name.filter(|name| !name.is_empty() && !names.iter().any(|held| held == name)) {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }
 
 impl Client {
@@ -75,6 +126,9 @@ impl Client {
         for name in API_KEY_ENV {
             command.env_remove(name);
         }
+        if provider == "chatgpt" {
+            command.env("CODEX_CONFIG", codex_limits());
+        }
         if persistent {
             quiet_persistent(&mut command);
         } else {
@@ -82,6 +136,7 @@ impl Client {
         }
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         adopt(&child);
+        let tree = Tree::hold(&child);
         let stdin = child.stdin.take().ok_or("Agent has no input")?;
         let stdout = child.stdout.take().ok_or("Agent has no output")?;
         let stderr = child.stderr.take().ok_or("Agent has no error output")?;
@@ -112,6 +167,8 @@ impl Client {
         Ok(Self {
             provider: provider.to_string(),
             child,
+            tree,
+            signing_in: false,
             stdin,
             incoming,
             next: 0,
@@ -239,11 +296,11 @@ impl Client {
         let deadline = Instant::now() + wait;
         loop {
             if cancelled() {
-                return Err("Cancelled".to_string());
+                return Err(errors::CANCELLED.to_string());
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err("The AI agent took too long to answer".to_string());
+                return Err(errors::LATE.to_string());
             }
             let message = match self
                 .incoming
@@ -252,7 +309,7 @@ impl Client {
                 Ok(message) => message,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("The AI agent stopped unexpectedly".to_string());
+                    return Err(errors::STOPPED.to_string());
                 }
             };
             let asks = message.get("method").and_then(Value::as_str);
@@ -309,8 +366,10 @@ impl Client {
             json!({
                 "cwd": cwd,
                 "mcpServers": [],
-                // Agen Claude: matikan alat file, shell, dan web.
-                "_meta": { "claudeCode": { "options": { "disallowedTools": [
+                // Claude answers from the text it is sent: no tools, no settings, hooks or
+                // tool servers of the user. The list is for connectors that ignore `tools`.
+                "_meta": { "claudeCode": { "options": { "tools": [], "settingSources": [],
+                    "strictMcpConfig": true, "disallowedTools": [
                     "Bash", "Read", "Edit", "Write", "Glob", "Grep",
                     "WebFetch", "WebSearch", "Task", "NotebookEdit",
                 ] } } },
@@ -376,7 +435,7 @@ pub(super) fn open_lifetime(
     provider: &str,
     persistent: bool,
 ) -> Result<(Client, PathBuf), String> {
-    let agent = agent(root, provider).ok_or("Install this provider first")?;
+    let agent = agent(root, provider).ok_or(errors::MISSING)?;
     let cwd = scratch(root)?;
     let mut client = if persistent {
         Client::start_persistent(&agent, &cwd, provider)?
@@ -397,6 +456,8 @@ pub(super) fn open_persistent(root: &Path, provider: &str) -> Result<(Client, Pa
 }
 
 pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
+    let gate = gate(root, provider);
+    let _open = gate.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (mut client, cwd) = open(root, provider)?;
     if client.no_subscription() {
         return Ok(AiStatus::default());
@@ -416,7 +477,13 @@ pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
 }
 
 /// Membuka halaman login penyedia di browser dan menunggu sampai selesai.
-pub fn login(root: &Path, provider: &str) -> Result<(), String> {
+pub(super) fn login(
+    root: &Path,
+    provider: &str,
+    stop: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let gate = gate(root, provider);
+    let _open = gate.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     drop_ask_clients(provider);
     // Klik Sign in lagi mengganti login yang masih menunggu.
     sign_in_update(provider, |state| {
@@ -431,13 +498,14 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
             break slot;
         }
         if started.elapsed() > Duration::from_secs(5) {
-            return Err("A sign-in is still running. Try again in a moment.".to_string());
+            return Err(errors::BUSY.to_string());
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    let cancelled = || slot.cancelled() || stop();
     let wait = Duration::from_secs(300);
     if provider == "claude" {
-        let program = bundled_claude(root).ok_or("Install this provider first")?;
+        let program = platform_program(&root.join(provider), provider).ok_or(errors::MISSING)?;
         let mut command = Command::new(program);
         command
             .args(["auth", "login"])
@@ -454,14 +522,14 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
         loop {
             match child.try_wait().map_err(|error| error.to_string())? {
                 Some(code) if code.success() => return Ok(()),
-                Some(_) => return Err("Sign-in did not finish".to_string()),
-                None if slot.cancelled() || Instant::now() > deadline => {
+                Some(_) => return Err(errors::LOGIN_UNFINISHED.to_string()),
+                None if cancelled() || Instant::now() > deadline => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(if slot.cancelled() {
-                        "Cancelled"
+                    return Err(if cancelled() {
+                        errors::CANCELLED
                     } else {
-                        "Sign-in timed out"
+                        errors::LOGIN_LATE
                     }
                     .to_string());
                 }
@@ -470,9 +538,10 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
         }
     }
     let (mut client, _) = open(root, provider)?;
+    client.signing_in = true;
     // Dibatalkan selagi agen baru menyala: jangan sampai browser terbuka.
-    if slot.cancelled() {
-        return Err("Cancelled".to_string());
+    if cancelled() {
+        return Err(errors::CANCELLED.to_string());
     }
     let method = if provider == "chatgpt" {
         "chat-gpt"
@@ -480,16 +549,32 @@ pub fn login(root: &Path, provider: &str) -> Result<(), String> {
         "oauth-personal"
     };
     let result = client
-        .request_until("authenticate", json!({ "methodId": method }), wait, &|| {
-            slot.cancelled()
-        })
-        .map(|_| ());
+        .request_until("authenticate", json!({ "methodId": method }), wait, &cancelled)
+        .map(|_| ())
+        .map_err(login_error);
     sign_in_update(provider, |state| {
         state.waiting = false;
         state.done = false;
         state.url = None;
     });
     result
+}
+
+/// Agents only say "Internal error" when the browser side was closed or refused.
+fn login_error(raw: String) -> String {
+    if raw == errors::LATE {
+        return errors::LOGIN_LATE.to_string();
+    }
+    let low = raw.to_lowercase();
+    if ["cancel", "denied", "declined", "aborted"].iter().any(|word| low.contains(word))
+        && raw != errors::CANCELLED
+    {
+        return errors::LOGIN_CANCELLED.to_string();
+    }
+    if errors::detail(&raw).is_none() {
+        return errors::LOGIN_UNFINISHED.to_string();
+    }
+    raw
 }
 
 /// Jawaban agen beserta token yang dilaporkannya, bila ada.
@@ -664,6 +749,11 @@ pub(super) fn prepare_session(
         .ok_or("The AI agent did not open a session")?
         .to_string();
     let (models, current, switch) = session_models(&session);
+    // Another model must never answer in place of the chosen one.
+    if !model.is_empty() && model != current && !models.iter().any(|item| item.id == model) {
+        close_session(client, &id);
+        return Err(errors::gone(model));
+    }
     if let Some(mode) = strict_mode(&session) {
         client.request(
             "session/set_mode",
@@ -671,7 +761,7 @@ pub(super) fn prepare_session(
             Duration::from_secs(30),
         )?;
     }
-    if !model.is_empty() && model != current && models.iter().any(|item| item.id == model) {
+    if !model.is_empty() && model != current {
         let wait = Duration::from_secs(30);
         match switch {
             ModelSwitch::SetModel => {
@@ -711,6 +801,8 @@ pub(super) fn stream_phase(stream: &Option<Box<StreamHandler>>, phase: &str) {
 /// Dipanggil fire-and-forget dari renderer; kegagalan cukup dikembalikan agar
 /// prompt nyata tetap bisa menyiapkan sesi sendiri.
 pub fn prewarm(root: &Path, provider: &str, model: &str, reasoning: &str) -> Result<(), String> {
+    let gate = gate(root, provider);
+    let _open = gate.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (key, pooled) = pooled_ask_client(root, provider)?;
     let mut pooled = pooled
         .lock()
@@ -751,6 +843,21 @@ pub fn ask(root: &Path, provider: &str, model: &str, prompt: &str) -> Result<AiA
 }
 
 pub fn ask_stream(
+    root: &Path,
+    provider: &str,
+    model: &str,
+    reasoning: &str,
+    prompt: &str,
+    images: &[AiImageInput],
+    on_chunk: Option<Box<StreamHandler>>,
+) -> Result<AiAnswer, String> {
+    let gate = gate(root, provider);
+    let _open = gate.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    answer(root, provider, model, reasoning, prompt, images, on_chunk)
+        .map_err(|error| errors::in_chat(&error))
+}
+
+fn answer(
     root: &Path,
     provider: &str,
     model: &str,

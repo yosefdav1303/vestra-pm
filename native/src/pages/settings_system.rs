@@ -50,6 +50,7 @@ fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
             }
             super::bot_view::load(s);
             super::load_chats(s);
+            super::settings_ai::read_choice(s);
             s.set.said = Some(format!(
                 "{} {}",
                 t(if adopted {

@@ -3,7 +3,7 @@
 use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
-use super::assistant::{ask, save_chats};
+use super::assistant::save_chats;
 use super::parts::{Look, btn, face};
 use crate::i18n::t;
 use crate::{App, ui};
@@ -29,7 +29,7 @@ fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
         .child(icon(glyph, 13.0).color(k.c.text_faint))
 }
 
-fn open(s: &mut App, id: i64) {
+pub(super) fn open(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
     }
@@ -40,6 +40,8 @@ fn open(s: &mut App, id: i64) {
         s.chat.slots = chat.slots.clone();
         s.chat.drafts = chat.drafts.clone();
         s.chat.outcomes = chat.outcomes.clone();
+        s.chat.learn.open(chat.marks.clone());
+        s.chat.work = None;
         s.chat.web_terms = TextEdit::new(
             s.chat
                 .outcomes
@@ -97,6 +99,8 @@ fn archive(s: &mut App, id: i64) {
     s.chat.slots.clear();
     s.chat.drafts.clear();
     s.chat.outcomes.clear();
+    s.chat.learn = Default::default();
+    s.chat.work = None;
     s.chat.attachments.clear();
     s.chat.context_used = None;
     s.chat.context_size = None;
@@ -313,7 +317,7 @@ fn regenerate(s: &mut App, answer: usize) {
     let question = s.chat.thread[at].1.clone();
     s.chat.prompt = TextEdit::new(&question);
     s.chat.said = None;
-    ask(s, false);
+    super::assistant::send(s, false, false);
 }
 
 fn follow_up(s: &mut App, said: &str) {
@@ -348,8 +352,8 @@ fn export_docx(s: &mut App, said: &str) {
     });
 }
 
-/// The buttons under one answer.
-pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
+/// The buttons under one answer. A report has its own save button and no question to repeat.
+pub fn answer_tools(index: usize, said: &str, report: bool, k: &Kit) -> El {
     let (page, task, copy) = (said.to_owned(), said.to_owned(), said.to_owned());
     let docx = document(said).map(|_| said.to_owned());
     row()
@@ -357,15 +361,15 @@ pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
         .w_full()
         .center_y()
         .flex_wrap()
-        .child(
+        .children((!report).then(|| {
             btn(Some(&ui::NOTES), t("Save as page"), Look::Outline, true, k)
                 .key(format!("chat-save-{index}"))
                 .on_press(move |s: &mut App| {
                     // A document opens with its title as a heading; the page already shows it.
                     let body = document(&page).map_or(page.as_str(), |(_, body)| body);
                     super::new_note(s, &first_line(&page, 60), "Inbox", "", body.trim_start());
-                }),
-        )
+                })
+        }))
         .children(docx.map(|said| {
             btn(Some(&ui::DOWNLOAD), "DOCX", Look::Outline, true, k)
                 .key(format!("chat-docx-{index}"))
@@ -391,10 +395,10 @@ pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
                     s.chat.said = Some(t("Answer copied").to_owned());
                 }),
         )
-        .child(
+        .children((!report).then(|| {
             tool(&ui::REFRESH, t("Regenerate"), k)
                 .size(26.0, 26.0)
                 .key(format!("chat-again-{index}"))
-                .on_press(move |s: &mut App| regenerate(s, index)),
-        )
+                .on_press(move |s: &mut App| regenerate(s, index))
+        }))
 }

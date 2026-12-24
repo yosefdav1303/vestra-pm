@@ -162,3 +162,99 @@ fn a_short_window_prompts_for_a_duration_and_never_overruns_the_boundary() {
     assert!(plan.create(&db, None, now).is_err());
     assert_eq!(blocks(&db), 0);
 }
+
+/// Books time in the project a bot limited to project 1 may not read.
+fn book_private(db: &Connection, start: i64, end: i64) {
+    db.execute_batch(
+        "INSERT OR IGNORE INTO tasks(id,title,project_id,created_at,updated_at,estimate)
+         VALUES(876543,'Merger talks',2,0,0,'');",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO work_blocks(task_id,starts_at,ends_at,remind) VALUES(876543,?1,?2,1)",
+        [start, end],
+    )
+    .unwrap();
+}
+
+fn assert_private(plan: &Plan, error: &str) {
+    let saved = serde_json::to_string(plan).unwrap();
+    for text in [saved.as_str(), &plan.message(), error] {
+        for secret in ["Merger talks", "876543", "Kantor"] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+    }
+    assert_eq!(plan.scope, Some(1));
+    assert!(plan.items.iter().all(|i| i.task.project == Some(1)));
+}
+
+#[test]
+fn a_slot_taken_in_another_project_is_not_offered() {
+    let db = fixture();
+    let now = at(23, 8, 0);
+    book_private(&db, at(23, 9, 0), at(23, 10, 0));
+    let mut plan = Plan::new(&db, &[1], Some(1), now, Some(at(25, 0, 0)), None).unwrap();
+    assert_private(&plan, "");
+    let offered = plan.items[0].slot.unwrap().start;
+    let saved = plan.create(&db, Some(1), now);
+    assert_eq!((offered, saved), (at(23, 10, 0), Ok(())));
+    assert_private(&plan, "");
+    plan.undo(&db, Some(1), now).unwrap();
+    assert_eq!(blocks(&db), 1);
+}
+
+#[test]
+fn a_session_without_a_project_blocks_a_project_bot() {
+    let db = fixture();
+    let now = at(23, 8, 0);
+    db.execute("UPDATE tasks SET project_id=NULL WHERE id=5", [])
+        .unwrap();
+    db.execute(
+        "INSERT INTO work_blocks(task_id,starts_at,ends_at,remind) VALUES(5,?1,?2,0)",
+        [at(23, 9, 0), at(23, 10, 0)],
+    )
+    .unwrap();
+    let mut plan = Plan::new(&db, &[1], Some(1), now, Some(at(25, 0, 0)), None).unwrap();
+    assert_eq!(plan.items[0].slot.unwrap().start, at(23, 10, 0));
+    plan.create(&db, Some(1), now).unwrap();
+}
+
+#[test]
+fn a_slot_may_touch_sessions_in_another_project_on_both_sides() {
+    let db = fixture();
+    let now = at(23, 8, 0);
+    book_private(&db, at(23, 9, 0), at(23, 10, 0));
+    book_private(&db, at(23, 10, 45), at(23, 17, 0));
+    let mut plan = Plan::new(&db, &[1], Some(1), now, Some(at(25, 0, 0)), None).unwrap();
+    let slot = plan.items[0].slot.unwrap();
+    assert_eq!((slot.start, slot.end), (at(23, 10, 0), at(23, 10, 45)));
+    plan.create(&db, Some(1), now).unwrap();
+    assert_eq!(blocks(&db), 3);
+}
+
+#[test]
+fn a_replacement_saves_after_another_project_takes_the_previewed_slot() {
+    let db = fixture();
+    let now = at(23, 8, 0);
+    let mut plan = Plan::new(&db, &[1, 2], Some(1), now, Some(at(25, 0, 0)), None).unwrap();
+    assert_eq!(plan.items[1].slot.unwrap().start, at(23, 9, 45));
+    book_private(&db, at(23, 10, 0), at(23, 11, 0));
+    let error = plan.create(&db, Some(1), now).unwrap_err();
+    assert_eq!(error, changed());
+    assert_private(&plan, &error);
+    assert_eq!(blocks(&db), 1);
+
+    plan.refresh(&db, Some(1), now).unwrap();
+    assert_private(&plan, "");
+    let mut cancelled = plan.clone();
+    cancelled.state = State::Cancelled;
+    assert!(cancelled.create(&db, Some(1), now).is_err());
+    assert_eq!(blocks(&db), 1);
+
+    assert_eq!(plan.items[0].slot.unwrap().start, at(23, 9, 0));
+    assert_eq!(plan.items[1].slot.unwrap().start, at(23, 11, 0));
+    plan.create(&db, Some(1), now).unwrap();
+    assert_eq!(blocks(&db), 3);
+    plan.undo(&db, Some(1), now).unwrap();
+    assert_eq!(blocks(&db), 1);
+}

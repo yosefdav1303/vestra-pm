@@ -1,19 +1,20 @@
 use super::{
     Fleet, Job,
-    jobs::{DAILY, DAYS, Output, Trigger, WEEKDAYS},
+    jobs::{DAILY, DAYS, Output, Trigger, WEEKDAYS, WEEKEND},
     t,
 };
-use chrono::{DateTime, Duration, Local};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike};
 use vestra_core::{Project, Task};
 
 const ID_DAYS: [&str; 7] = [
     "senin", "selasa", "rabu", "kamis", "jumat", "sabtu", "minggu",
 ];
 
-fn normalize(words: &str) -> String {
+pub(super) fn normalize(words: &str) -> String {
     words
         .to_lowercase()
         .replace([',', '?', '!', ';', '"', '“', '”'], " ")
+        .replace(['’', '‘'], "'")
         .replace("jum'at", "jumat")
         .split_whitespace()
         .map(|w| w.trim_end_matches('.'))
@@ -21,7 +22,7 @@ fn normalize(words: &str) -> String {
         .join(" ")
 }
 
-fn contains(words: &str, phrases: &[&str]) -> bool {
+pub(super) fn contains(words: &str, phrases: &[&str]) -> bool {
     phrases.iter().any(|p| {
         words.match_indices(p).any(|(at, s)| {
             (at == 0 || words[..at].ends_with(' '))
@@ -30,10 +31,618 @@ fn contains(words: &str, phrases: &[&str]) -> bool {
     })
 }
 
-fn weekday(words: &str) -> Option<u8> {
+pub(super) const EVERY: [&str; 4] = ["every", "each", "tiap", "setiap"];
+
+const DUE_TOMORROW: &[&str] = &[
+    "due tomorrow",
+    "for tomorrow",
+    "jatuh tempo besok",
+    "tenggat besok",
+    "untuk besok",
+];
+
+const NUMBERS: [[&str; 2]; 12] = [
+    ["one", "satu"],
+    ["two", "dua"],
+    ["three", "tiga"],
+    ["four", "empat"],
+    ["five", "lima"],
+    ["six", "enam"],
+    ["seven", "tujuh"],
+    ["eight", "delapan"],
+    ["nine", "sembilan"],
+    ["ten", "sepuluh"],
+    ["eleven", "sebelas"],
+    ["twelve", "duabelas"],
+];
+
+pub(super) fn number(word: &str) -> Option<u32> {
+    word.parse().ok().or_else(|| {
+        let at = NUMBERS.iter().position(|names| names.contains(&word))?;
+        Some(at as u32 + 1)
+    })
+}
+
+pub(super) fn day(word: &str) -> Option<u8> {
+    let word = if word == "ahad" { "minggu" } else { word };
+    (0..7).find(|i| {
+        let english = DAYS[usize::from(*i)].to_lowercase();
+        word == ID_DAYS[usize::from(*i)] || word.strip_suffix('s').unwrap_or(word) == english
+    })
+}
+
+/// Splits "senin-jumat" and "senin/kamis" so each day is its own token.
+pub(super) fn day_tokens(text: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    for word in text.split_whitespace() {
+        let pair = [("-", "-"), ("–", "-"), ("/", "dan")]
+            .iter()
+            .find_map(|(mark, link)| {
+                let (a, b) = word.split_once(mark)?;
+                (day(a).is_some() && day(b).is_some()).then_some([a, link, b])
+            });
+        match pair {
+            Some(parts) => tokens.extend(parts),
+            None => tokens.push(word),
+        }
+    }
+    tokens
+}
+
+#[derive(Default)]
+pub(super) struct Days {
+    /// Days for the schedule or a one-time check.
+    pub mask: u8,
+    /// A bare "minggu", which can be Sunday or a week.
+    pub unsure: bool,
+    /// A named day limits due dates, as in "due Friday".
+    due: bool,
+    /// The limit is a range, as in "due by Friday".
+    until: bool,
+}
+
+pub(super) fn days(text: &str) -> Days {
+    let tokens = day_tokens(text);
+    let word = |i: usize| tokens.get(i).copied().unwrap_or("");
+    let filler = |w: &str| ["hari", "on", "pada", "di", "the"].contains(&w);
+    // "Minggu ini" and "minggu depan" are weeks, not Sundays.
+    let week = |i: usize| {
+        word(i) == "minggu"
+            && [
+                "ini",
+                "lalu",
+                "depan",
+                "kemarin",
+                "sebelumnya",
+                "berikutnya",
+                "sekali",
+            ]
+            .contains(&word(i + 1))
+    };
+    let (mut anchored, mut plain, mut due) = (0u8, 0u8, 0u8);
+    let mut result = Days::default();
+    let mut i = 0;
+    while i < tokens.len() {
+        let Some(first) = day(tokens[i]) else {
+            i += 1;
+            continue;
+        };
+        let mut lead = i;
+        while lead > 0 && filler(word(lead - 1)) {
+            lead -= 1;
+        }
+        let before = if lead > 0 { word(lead - 1) } else { "" };
+        let named = i > 0 && word(i - 1) == "hari" || word(i) != "minggu";
+        let mut mask = 1u8 << first;
+        let (mut last, mut linked, mut end) = (first, false, i + 1);
+        loop {
+            let link = word(end);
+            let range = [
+                "-", "to", "through", "until", "sampai", "hingga", "s/d", "sd",
+            ]
+            .contains(&link);
+            let joined = range || ["dan", "and", "&", "atau", "or", "serta"].contains(&link);
+            let mut next = end + usize::from(joined);
+            while filler(word(next)) || (joined && EVERY.contains(&word(next))) {
+                next += 1;
+            }
+            let Some(found) = day(word(next)).filter(|_| !week(next)) else {
+                break;
+            };
+            // "Tiap minggu, Senin" can mean a week or a list. Three days in a row are a list.
+            if !named && !linked && !joined {
+                let more = next + 1 + usize::from(["dan", "and", "&"].contains(&word(next + 1)));
+                if next != end || day(word(more)).is_none() {
+                    break;
+                }
+            }
+            if range {
+                let mut step = last;
+                while step != found {
+                    step = (step + 1) % 7;
+                    mask |= 1 << step;
+                }
+            }
+            mask |= 1 << found;
+            (last, linked, end) = (found, true, next + 1);
+        }
+        if !named && !linked {
+            let sunday = !week(i)
+                && !matches!(before, "akhir" | "awal" | "per" | "dalam")
+                && number(before).is_none();
+            result.unsure |= sunday;
+            if sunday && day(word(end)).is_some() {
+                end += 1;
+            }
+        } else {
+            let limit = [
+                "by", "before", "until", "sebelum", "lambat", "sampai", "hingga",
+            ]
+            .contains(&before);
+            result.until |= limit;
+            result.due |= limit || matches!(before, "due" | "tempo" | "tenggat" | "deadline");
+            if limit || matches!(before, "due" | "tempo" | "tenggat" | "deadline") {
+                due |= mask;
+            } else if EVERY.contains(&before)
+                || matches!(before, "dan" | "and") && anchored != 0
+                || tokens[i] != "minggu" && tokens[i].ends_with("days")
+            {
+                anchored |= mask;
+            } else {
+                plain |= mask;
+            }
+        }
+        i = end;
+    }
+    result.mask = [anchored, plain].into_iter().find(|m| *m != 0).unwrap_or(0);
+    if result.mask == 0 && !recurs(text) && !result.until {
+        result.mask = due;
+    }
+    result.unsure &= result.mask == 0;
+    result
+}
+
+/// In "move from Monday to Tuesday" only the part after "to" is the new schedule.
+fn moved(text: &str) -> &str {
+    [" to ", " ke ", " jadi ", " menjadi "]
+        .iter()
+        .filter_map(|word| text.split_once(word).map(|(_, rest)| rest))
+        .filter(|rest| days(rest).mask != 0)
+        .max_by_key(|rest| rest.len())
+        .unwrap_or(text)
+}
+
+fn has_clock(text: &str) -> bool {
+    matches!(clock(text, false), Err(_) | Ok(Some(_)))
+}
+
+/// True when the words ask for repetition. "Every overdue task" and "weekly report" do not.
+pub(super) fn recurs(text: &str) -> bool {
+    let tokens = day_tokens(text);
+    let after = |i: usize| tokens.get(i).copied().unwrap_or("");
+    let unit = |w: &str| {
+        [
+            "hari", "day", "week", "minggu", "pekan", "month", "bulan", "year", "tahun", "hour",
+            "jam", "minute", "menit", "quarter", "kuartal",
+        ]
+        .contains(&w.strip_suffix('s').unwrap_or(w))
+    };
+    let repeated = tokens.iter().enumerate().any(|(i, word)| {
+        if word.ends_with("days") && day(word).is_some() {
+            return true;
+        }
+        let next = after(i + 1);
+        EVERY.contains(word)
+            && (unit(next)
+                || day(next).is_some()
+                || [
+                    "pagi",
+                    "siang",
+                    "sore",
+                    "malam",
+                    "morning",
+                    "afternoon",
+                    "evening",
+                    "night",
+                    "noon",
+                    "midnight",
+                    "weekday",
+                    "workday",
+                    "weekend",
+                    "kali",
+                    "time",
+                ]
+                .contains(&next)
+                || next == "tanggal" && number(after(i + 2)).is_some()
+                || (["other", "single", "akhir", "awal", "tengah"].contains(&next)
+                    || number(next).is_some())
+                    && (unit(after(i + 2))
+                        || day(after(i + 2)).is_some()
+                        || after(i + 2) == "malam")
+                || next.starts_with(|c: char| c.is_ascii_digit())
+                    && next.ends_with(['t', 'd', 'h']))
+    });
+    let has = |p: &[&str]| contains(text, p);
+    let once_per = tokens.windows(2).any(|pair| {
+        pair[1] == "sekali"
+            && (unit(pair[0]) || matches!(pair[0], "sehari" | "seminggu" | "sebulan"))
+    });
+    let kind = ["daily", "harian"].iter().any(|word| {
+        has(&[word])
+            && !["review", "report", "summary", "digest"]
+                .iter()
+                .any(|name| has(&[&format!("{word} {name}")]))
+            && !["laporan", "ringkasan", "tinjauan"]
+                .iter()
+                .any(|name| has(&[&format!("{name} {word}")]))
+    });
+    repeated
+        || once_per
+        || kind
+        || (has(&["daily", "harian"]) && has_clock(text))
+        || has(&[
+            "seterusnya",
+            "everyday",
+            "hourly",
+            "weekdays",
+            "rutin",
+            "ulangi",
+            "repeat",
+            "weekly on",
+            "weekly at",
+            "once a day",
+            "once a week",
+            "once a month",
+        ])
+        || (has(&["jadwalkan", "jadwalin", "schedule"])
+            && has(&[
+                "weekly", "mingguan", "daily", "harian", "monthly", "bulanan",
+            ]))
+}
+
+/// Repeats that a saved job cannot express.
+pub(super) fn unsupported(text: &str) -> bool {
+    let tokens = day_tokens(text);
+    let after = |i: usize| tokens.get(i).copied().unwrap_or("");
+    let long = |w: &str| {
+        [
+            "hari", "day", "week", "minggu", "pekan", "month", "bulan", "year", "tahun", "quarter",
+            "kuartal",
+        ]
+        .contains(&w.strip_suffix('s').unwrap_or(w))
+    };
+    tokens.iter().enumerate().any(|(i, word)| {
+        let next = after(i + 1);
+        EVERY.contains(word)
+            && ([
+                "other", "month", "bulan", "year", "tahun", "quarter", "kuartal",
+            ]
+            .contains(&next.strip_suffix('s').unwrap_or(next))
+                || next == "tanggal" && number(after(i + 2)).is_some()
+                || number(next).is_some_and(|n| n > 1) && long(after(i + 2))
+                || next.starts_with(|c: char| c.is_ascii_digit())
+                    && ["st", "nd", "rd", "th"]
+                        .iter()
+                        .any(|end| next.ends_with(end)))
+            || number(word).is_some_and(|n| n > 1) && long(next) && after(i + 2) == "sekali"
+    }) || contains(
+        text,
+        &[
+            "sebulan sekali",
+            "once a month",
+            "of the month",
+            "selang sehari",
+            "biweekly",
+        ],
+    ) || (contains(text, &["jadwalkan", "jadwalin", "schedule"])
+        && contains(text, &["monthly", "bulanan"]))
+}
+
+/// Converts an hour with a day part such as "siang" or "at night" to 24 hours.
+fn day_part(hour: u32, part: &str) -> u32 {
+    if hour == 0 || hour > 12 {
+        return hour;
+    }
+    let morning = match part {
+        "am" | "a.m" | "pagi" | "subuh" | "dini" | "morning" => true,
+        "siang" | "noon" => matches!(hour, 10 | 11),
+        "malam" | "night" | "midnight" | "tonight" => hour == 12 || hour <= 4,
+        _ => false,
+    };
+    hour % 12 + if morning { 0 } else { 12 }
+}
+
+/// Reads the last clock time. With `ask`, times that limit due dates are skipped
+/// and an hour without a day part is an error that asks which one is meant.
+fn clock(text: &str, ask: bool) -> Result<Option<u32>, String> {
+    let tokens: Vec<_> = text.split_whitespace().collect();
+    let word = |i: usize| tokens.get(i).copied().unwrap_or("");
+    let part = |w: &&str| {
+        [
+            "pagi",
+            "siang",
+            "sore",
+            "malam",
+            "subuh",
+            "dini",
+            "morning",
+            "afternoon",
+            "evening",
+            "night",
+            "tonight",
+            "noon",
+            "midnight",
+        ]
+        .contains(w)
+    };
+    for index in (0..tokens.len()).rev() {
+        let raw = tokens[index];
+        let token = raw
+            .strip_suffix("am")
+            .or_else(|| raw.strip_suffix("pm"))
+            .filter(|rest| rest.ends_with(|c: char| c.is_ascii_digit()))
+            .unwrap_or(raw);
+        let explicit = raw != token;
+        let (h, m) = token
+            .split_once(['.', ':'])
+            .map_or((token, None), |(h, m)| (h, Some(m)));
+        let Some(mut hour) = number(h) else {
+            continue;
+        };
+        let meridiem = matches!(word(index + 1), "am" | "pm" | "a.m" | "p.m");
+        let previous = if index > 0 { word(index - 1) } else { "" };
+        let half = previous == "setengah" || previous == "past" && word(index.max(2) - 2) == "half";
+        let digits = h.starts_with(|c: char| c.is_ascii_digit());
+        let named = matches!(previous, "at" | "jam" | "pukul")
+            || digits && matches!(previous, "ke" | "to") && word(index.max(2) - 2) != "up";
+        if m.is_none() && !explicit && !meridiem && !half && !named {
+            continue;
+        }
+        let mut minute = m.unwrap_or("0").parse::<u32>().unwrap_or(99);
+        if hour > 23 || minute > 59 || m.is_some_and(|m| m.len() != 2) {
+            return Err(t("Invalid local time").into());
+        }
+        if ask {
+            let mut lead = index;
+            while lead > 0
+                && [
+                    "jam", "pukul", "at", "hari", "ini", "today", "on", "tomorrow", "besok",
+                ]
+                .contains(&word(lead - 1))
+                || lead > 0 && day(word(lead - 1)).is_some()
+            {
+                lead -= 1;
+            }
+            let due = [
+                "due", "tempo", "tenggat", "deadline", "before", "by", "sebelum",
+            ];
+            if lead > 0 && due.contains(&word(lead - 1)) {
+                continue;
+            }
+        }
+        if half {
+            minute = 30;
+        }
+        // Indonesian "setengah 9" is half an hour before nine.
+        if previous == "setengah" {
+            hour = if hour == 1 {
+                12
+            } else {
+                hour.saturating_sub(1)
+            };
+        } else if m.is_none()
+            && let Some(extra) = number(word(index + 2)).filter(|n| (1..60).contains(n))
+        {
+            match word(index + 1) {
+                "lewat" | "lebih" => minute = extra,
+                "kurang" => {
+                    hour = if hour == 1 {
+                        12
+                    } else {
+                        hour.saturating_sub(1)
+                    };
+                    minute = 60 - extra;
+                }
+                _ => {}
+            }
+        }
+        let rest = &tokens[index + 1..];
+        let near = rest
+            .iter()
+            .find(|w| {
+                !(EVERY.contains(w)
+                    || number(w).is_some()
+                    || day(w).is_some()
+                    || [
+                        "wib", "wita", "wit", "utc", "in", "the", "at", "o'clock", "hari",
+                        "tengah", "lewat", "lebih", "kurang", "besok", "tomorrow",
+                    ]
+                    .contains(*w))
+            })
+            .filter(|w| part(w));
+        let earlier = tokens[..index].iter().rev().find(|w| part(w));
+        let later = rest.iter().find(|w| m.is_none() && part(w));
+        let period = if explicit {
+            Some(&raw[token.len()..])
+        } else if meridiem {
+            Some(word(index + 1))
+        } else {
+            near.or(earlier).or(later).copied()
+        };
+        if let Some(part) = period {
+            hour = day_part(hour, part);
+        } else if ask && m.is_none() && !h.starts_with('0') && (1..=12).contains(&hour) {
+            return Err(t("Which time do you mean, {0} or {1}?")
+                .replace("{0}", &format!("{:02}:{minute:02}", hour % 12))
+                .replace("{1}", &format!("{:02}:{minute:02}", hour % 12 + 12)));
+        }
+        return Ok(Some(hour * 60 + minute));
+    }
+    if ask && contains(text, &["midnight", "tengah malam"]) {
+        return Ok(Some(0));
+    }
+    if ask && contains(text, &["noon", "tengah hari"]) {
+        return Ok(Some(12 * 60));
+    }
+    Ok(None)
+}
+
+/// A clock without a day part, read the way people plan work: 1 to 5 is the afternoon.
+pub(super) fn assumed_clock(text: &str) -> Result<Option<u32>, String> {
+    clock(text, true).or_else(|_| {
+        let read = clock(text, false)?;
+        Ok(read.map(|minute| match minute {
+            60..360 => minute + 12 * 60,
+            _ => minute,
+        }))
+    })
+}
+
+pub(super) fn interval(text: &str) -> Result<Option<u32>, String> {
+    let words = text.split_whitespace().collect::<Vec<_>>();
+    for (i, word) in words.iter().enumerate() {
+        let next = words.get(i + 1).copied().unwrap_or("");
+        let after = words.get(i + 2).copied().unwrap_or("");
+        // "Setiap jam 8" is a daily time, not an hourly check.
+        let timed = after == "setengah"
+            || after.starts_with(|c: char| c.is_ascii_digit())
+            || number(after).is_some();
+        if *word == "hourly" || EVERY.contains(word) && (next == "hour" || next == "jam" && !timed)
+        {
+            return Ok(Some(60));
+        }
+        if !EVERY.contains(word) {
+            continue;
+        }
+        let Some(n) = number(next) else {
+            continue;
+        };
+        let unit = match after {
+            "menit" | "minute" | "minutes" => 1,
+            "jam" | "hour" | "hours" => 60,
+            _ => continue,
+        };
+        return n
+            .checked_mul(unit)
+            .filter(|m| (1..=10080).contains(m))
+            .map(Some)
+            .ok_or_else(|| t("Invalid local time").into());
+    }
+    Ok(None)
+}
+
+fn next_date(from: NaiveDate, mask: u8) -> NaiveDate {
     (0..7)
-        .find(|i| contains(words, &[ID_DAYS[*i], &DAYS[*i].to_lowercase()]))
-        .map(|i| 1 << i)
+        .map(|n| from + Duration::days(n))
+        .find(|date| mask & (1 << date.weekday().num_days_from_monday()) != 0)
+        .unwrap_or(from)
+}
+
+impl Job {
+    /// True when the words ask for a repeating job, not a single answer.
+    pub fn repeats(words: &str) -> bool {
+        recurs(&normalize(words))
+    }
+
+    /// Joins a short time or day reply to the request that asked for it.
+    pub fn answer(request: &str, reply: &str) -> Option<String> {
+        let text = normalize(reply);
+        let tokens = day_tokens(&text);
+        let digit = text.starts_with(|c: char| c.is_ascii_digit());
+        let timing = |w: &&str| {
+            day(w).is_some()
+                || number(w).is_some()
+                || EVERY.contains(w)
+                || w.starts_with(|c: char| c.is_ascii_digit())
+                || [
+                    "hari",
+                    "day",
+                    "on",
+                    "at",
+                    "pada",
+                    "jam",
+                    "pukul",
+                    "dan",
+                    "and",
+                    "sampai",
+                    "to",
+                    "pagi",
+                    "siang",
+                    "sore",
+                    "malam",
+                    "am",
+                    "pm",
+                    "in",
+                    "the",
+                    "morning",
+                    "afternoon",
+                    "evening",
+                    "night",
+                    "wib",
+                    "wita",
+                    "wit",
+                    "utc",
+                ]
+                .contains(w)
+        };
+        if tokens.is_empty() || !(digit || text.starts_with("jam ") || tokens.iter().all(timing)) {
+            return None;
+        }
+        // The mark keeps the reply apart from words such as "deadline" before it.
+        let rest = text
+            .trim_start_matches("setiap ")
+            .trim_start_matches("tiap ")
+            .trim_start_matches("every ")
+            .trim_start_matches("on ")
+            .trim_start_matches("pada ")
+            .trim_start_matches("hari ");
+        let lead = rest.split_whitespace().next().unwrap_or("");
+        Some(
+            if day_tokens(lead).first().is_some_and(|w| day(w).is_some()) {
+                let every = if Self::repeats(request) {
+                    "setiap "
+                } else {
+                    ""
+                };
+                format!("{request} · {every}hari {rest}")
+            } else if digit {
+                format!("{request} · jam {text}")
+            } else {
+                format!("{request} · {text}")
+            },
+        )
+    }
+
+    /// Explains the part of the request that this job does not cover.
+    pub fn gap(&self) -> Option<&'static str> {
+        let text = normalize(&self.request);
+        let named = days(&text);
+        if matches!(self.trigger, Trigger::Watch(_)) {
+            return (recurs(&text) && (named.mask != 0 || has_clock(&text))).then(|| {
+                t("Due date changes are watched while Vestra is running, not at a set time.")
+            });
+        }
+        let window = named.until
+            || contains(
+                &text,
+                &[
+                    "this week",
+                    "next week",
+                    "this month",
+                    "next month",
+                    "minggu ini",
+                    "minggu depan",
+                    "pekan ini",
+                    "pekan depan",
+                    "bulan ini",
+                    "bulan depan",
+                ],
+            )
+            || !self.immediate() && (named.due || contains(&text, DUE_TOMORROW));
+        (self.output == Output::Brief && window).then(|| {
+            t("I can’t filter by that due date range yet. This covers overdue tasks and tasks due today.")
+        })
+    }
 }
 
 fn project<'a>(text: &str, projects: &'a [Project]) -> Result<Option<&'a Project>, String> {
@@ -62,79 +671,6 @@ fn project<'a>(text: &str, projects: &'a [Project]) -> Result<Option<&'a Project
     }
 }
 
-fn clock(text: &str, ask: bool) -> Result<Option<u32>, String> {
-    let tokens: Vec<_> = text.split_whitespace().collect();
-    let pm = contains(text, &["pm", "malam", "sore", "siang"]);
-    let am = contains(text, &["am", "pagi", "morning"]);
-    for (index, word) in tokens.iter().copied().enumerate().rev() {
-        let token = word
-            .strip_suffix("am")
-            .or_else(|| word.strip_suffix("pm"))
-            .unwrap_or(word);
-        let explicit = word != token;
-        let (h, m) = token
-            .split_once(['.', ':'])
-            .map_or((token, None), |(h, m)| (h, Some(m)));
-        let Ok(mut hour) = h.parse::<u32>() else {
-            continue;
-        };
-        if m.is_none()
-            && !explicit
-            && !tokens
-                .get(index + 1)
-                .is_some_and(|v| matches!(*v, "am" | "pm"))
-            && (index == 0 || !matches!(tokens[index - 1], "at" | "jam" | "pukul" | "ke" | "to"))
-        {
-            continue;
-        }
-        let minute = m.unwrap_or("0").parse::<u32>().unwrap_or(99);
-        if hour > 23 || minute > 59 || m.is_some_and(|m| m.len() != 2) {
-            return Err(t("Invalid local time").into());
-        }
-        if word.ends_with("pm") || pm {
-            if hour < 12 {
-                hour += 12;
-            }
-        } else if word.ends_with("am") || am {
-            if hour == 12 {
-                hour = 0;
-            }
-        } else if ask && m.is_none() && !h.starts_with('0') && (1..=12).contains(&hour) {
-            return Err(t("Which time do you mean, {0} or {1}?")
-                .replace("{0}", &format!("{:02}:00", hour % 12))
-                .replace("{1}", &format!("{:02}:00", hour % 12 + 12)));
-        }
-        return Ok(Some(hour * 60 + minute));
-    }
-    Ok(None)
-}
-
-fn interval(text: &str) -> Result<Option<u32>, String> {
-    if contains(text, &["every hour", "hourly", "tiap jam", "setiap jam"]) {
-        return Ok(Some(60));
-    }
-    let words = text.split_whitespace().collect::<Vec<_>>();
-    for triple in words.windows(3) {
-        if !matches!(triple[0], "every" | "tiap" | "setiap") {
-            continue;
-        }
-        let Ok(n) = triple[1].parse::<u32>() else {
-            continue;
-        };
-        let unit = match triple[2] {
-            "menit" | "minute" | "minutes" => 1,
-            "jam" | "hour" | "hours" => 60,
-            _ => continue,
-        };
-        return n
-            .checked_mul(unit)
-            .filter(|m| (1..=10080).contains(m))
-            .map(Some)
-            .ok_or_else(|| t("Invalid local time").into());
-    }
-    Ok(None)
-}
-
 fn watch_target(job: &mut Job, text: &str, tasks: &[Task]) -> Result<(), String> {
     if contains(
         text,
@@ -159,7 +695,7 @@ fn watch_target(job: &mut Job, text: &str, tasks: &[Task]) -> Result<(), String>
                 && job.project.is_none_or(|p| v.project_id == Some(p))
         })
         .collect();
-    let named: Vec<_> = candidates
+    let mut named: Vec<_> = candidates
         .iter()
         .filter(|v| {
             let title = normalize(&v.title);
@@ -192,6 +728,14 @@ fn watch_target(job: &mut Job, text: &str, tasks: &[Task]) -> Result<(), String>
             })
         })
         .collect();
+    // "Rapat vendor" in full wins over "Rapat tim", which only shares a word with it.
+    let whole = |v: &Task| {
+        let title = normalize(&v.title);
+        (title.contains(' ') && contains(text, &[&title])).then_some(title.len())
+    };
+    if let Some(longest) = named.iter().filter_map(|v| whole(v)).max() {
+        named.retain(|v| whole(v) == Some(longest));
+    }
     let selected = match named.as_slice() {
         [v] => Some(**v),
         [] if job.project.is_some() && contains(text, &["proyek", "project", "projek"]) => {
@@ -211,6 +755,7 @@ fn watch_target(job: &mut Job, text: &str, tasks: &[Task]) -> Result<(), String>
     Ok(())
 }
 
+#[cfg(test)]
 pub fn parse(
     words: &str,
     bot: i64,
@@ -221,7 +766,7 @@ pub fn parse(
     parse_at(words, bot, projects, tasks, previous, Local::now())
 }
 
-pub(super) fn parse_at(
+pub fn parse_at(
     words: &str,
     bot: i64,
     projects: &[Project],
@@ -229,7 +774,7 @@ pub(super) fn parse_at(
     previous: Option<&Job>,
     now: DateTime<Local>,
 ) -> Option<Result<Job, String>> {
-    let previous = previous.filter(|j| j.bot == bot && j.web_url().is_none());
+    let previous = previous.filter(|j| j.bot == bot && j.web_url().is_none() && j.ask().is_none());
     let text = normalize(words);
     let has = |p: &[&str]| contains(&text, p);
     if [
@@ -252,7 +797,13 @@ pub(super) fn parse_at(
     {
         return None;
     }
-    if has(&[
+    // A task called "Rapat vendor" can be watched like any other.
+    let topic = tasks
+        .iter()
+        .map(|task| normalize(&task.title))
+        .filter(|title| title.contains(' '))
+        .fold(text.clone(), |text, title| text.replace(&title, " "));
+    if contains(&topic, &[
         "web",
         "situs",
         "website",
@@ -287,21 +838,7 @@ pub(super) fn parse_at(
         "membuka vestra",
         "start work",
     ]);
-    let recurring = has(&[
-        "tiap",
-        "setiap",
-        "seterusnya",
-        "every",
-        "each",
-        "daily",
-        "hourly",
-        "weekdays",
-        "rutin",
-        "ulangi",
-        "repeat",
-        "harian",
-        "tiap kali",
-    ]);
+    let recurring = recurs(&text);
     let deadline = has(&[
         "tenggat",
         "deadline",
@@ -424,14 +961,33 @@ pub(super) fn parse_at(
             "like last time",
             "same as before",
         ]);
+    let workdays = has(&["hari kerja", "weekday", "weekdays", "workdays", "workday"]);
     let routine = !once_like_before
         && (recurring
             || first
             || (adjusting
-                && (previous.is_some_and(|job| !job.immediate())
-                    || has(&["hari kerja", "weekday", "jam", "pukul", "at"])
-                    || weekday(&text).is_some())));
-    let later = tomorrow
+                && (workdays
+                    || previous.is_some_and(|job| {
+                        matches!(job.trigger, Trigger::Regular(..) | Trigger::Interval(_))
+                    }))));
+    let rescheduled = adjusting
+        && !routine
+        && !once_like_before
+        && previous.is_some_and(|job| matches!(job.trigger, Trigger::Once(..)));
+    let moving = adjusting
+        && has(&[
+            "geser",
+            "ganti",
+            "ubah",
+            "pindah",
+            "reschedule",
+            "move",
+            "change",
+            "shift",
+        ]);
+    let named = days(if moving { moved(&text) } else { &text });
+    let later = !routine
+        && (tomorrow || named.mask != 0)
         && has(&[
             "tolong cek",
             "tolong periksa",
@@ -448,7 +1004,8 @@ pub(super) fn parse_at(
         || priority
         || overdue
         || (tasks_asked && (routine || report || tomorrow))
-        || (routine && (report || has(&["tiga poin", "three points", "briefing"]))))
+        || (routine
+            && (report || has(&["tiga poin", "three points", "briefing", "digest", "rangkum"]))))
     {
         return None;
     }
@@ -510,13 +1067,25 @@ pub(super) fn parse_at(
             ]) || job.draft;
             return Ok(job);
         }
-        let minute = clock(&text, routine || later)?;
+        let minute = clock(&text, routine || later || rescheduled)?;
         for (zone, offset) in [("wib", 420), ("wita", 480), ("wit", 540), ("utc", 0)] {
             if has(&[zone]) {
                 job.zone = Some(offset);
             }
         }
-        let day = job.local(now).date() + Duration::days(i64::from(tomorrow));
+        if !routine && named.unsure {
+            return Err(t("Do you mean Sunday or another day of the week?").into());
+        }
+        if !routine && named.mask.count_ones() > 1 {
+            return Err(t("Which day of the week should I use?").into());
+        }
+        let local = job.local(now);
+        let mut day = local.date() + Duration::days(i64::from(tomorrow));
+        if !routine && !tomorrow && named.mask != 0 {
+            let passed = (later || rescheduled)
+                && minute.is_some_and(|m| m <= local.hour() * 60 + local.minute());
+            day = next_date(day + Duration::days(i64::from(passed)), named.mask);
+        }
         if has(&["invoice", "invoices"]) {
             job.filter = "invoice".into();
         }
@@ -525,18 +1094,44 @@ pub(super) fn parse_at(
         } else if priority || has(&["tiga poin", "three points"]) {
             job.output = Output::Priorities;
         } else if !routine
-            && (tomorrow || minute.is_some() || has(&["due today", "jatuh tempo hari ini"]))
+            && !later
+            && !rescheduled
+            && (tomorrow
+                || minute.is_some()
+                || named.mask != 0
+                || has(&["due today", "jatuh tempo hari ini"]))
         {
             job.output = Output::Due(day.to_string(), minute);
         } else if !adjusting && (tasks_asked || report) {
             job.output = Output::Brief;
         }
-        if later && !recurring {
+        if later {
             job.trigger = Trigger::Once(
                 day.to_string(),
                 minute.ok_or_else(|| t("What time should I check?").to_owned())?,
             );
+        } else if rescheduled && let Trigger::Once(date, time) = &mut job.trigger {
+            if tomorrow || named.mask != 0 {
+                *date = day.to_string();
+            }
+            *time = minute.unwrap_or(*time);
         } else if routine {
+            if unsupported(&text) {
+                return Err(t("I can’t repeat every few days, weeks or months yet. Choose days of the week, or an interval in minutes or hours.").into());
+            }
+            let every_day = has(&["setiap hari", "tiap hari", "every day", "everyday"]);
+            let weekend = has(&["weekend", "weekends", "akhir pekan", "akhir minggu"]);
+            let retimed = recurring
+                || first
+                || tomorrow
+                || workdays
+                || weekend
+                || named.unsure
+                || named.mask != 0
+                || minute.is_some();
+            if !retimed {
+                return Ok(job);
+            }
             if let Some(minutes) = interval(&text)? {
                 job.trigger = Trigger::Interval(minutes);
             } else {
@@ -544,17 +1139,40 @@ pub(super) fn parse_at(
                     Trigger::Regular(days, minute) => (days, minute),
                     _ => (DAILY, None),
                 };
-                let days = if has(&["hari kerja", "weekday", "weekdays", "workdays", "workday"]) {
+                let days = if named.mask != 0 {
+                    named.mask
+                } else if workdays {
                     WEEKDAYS
-                } else if has(&["setiap hari", "tiap hari", "every day", "daily"]) {
+                } else if weekend {
+                    WEEKEND
+                } else if every_day {
+                    DAILY
+                } else if named.unsure {
+                    return Err(t("Do you mean Sunday or another day of the week?").into());
+                } else if recurring
+                    && has(&[
+                        "every week",
+                        "each week",
+                        "once a week",
+                        "weekly",
+                        "mingguan",
+                        "seminggu sekali",
+                        "minggu sekali",
+                        "setiap pekan",
+                        "tiap pekan",
+                        "awal minggu",
+                    ])
+                {
+                    return Err(t("Which day of the week should I use?").into());
+                } else if has(&["daily", "harian"]) {
                     DAILY
                 } else {
-                    weekday(&text).unwrap_or(old_days)
+                    old_days
                 };
                 let time = if first { None } else { minute.or(old_time) };
                 job.trigger = Trigger::Regular(days, time);
             }
-            job.plan_start(now, tomorrow);
+            job.plan_start(now, tomorrow && !has(DUE_TOMORROW));
         }
         Ok(job)
     })())
@@ -581,7 +1199,12 @@ impl Fleet {
             &text,
             &["laporan", "ringkasan", "report", "summary", "prioritas"],
         );
-        let day = weekday(&text);
+        let named = days(&text);
+        let day = match named.mask {
+            0 if named.unsure => Some(1 << 6),
+            0 => None,
+            mask => Some(mask),
+        };
         if !monitor && !report && day.is_none() {
             return None;
         }

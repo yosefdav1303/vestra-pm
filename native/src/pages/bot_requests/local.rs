@@ -6,7 +6,9 @@ mod documents;
 mod query;
 #[cfg(test)]
 mod tests;
-pub(super) use documents::attachments;
+pub(super) use documents::{attachments, comparing};
+#[cfg(test)]
+pub(super) use documents::finish_search;
 pub(in crate::pages) use documents::{Search, poll_search};
 use query::{Query, Rank};
 
@@ -237,6 +239,7 @@ pub(super) fn explicit(lower: &str) -> bool {
     [
         "cari ",
         "carikan ",
+        "cariin ",
         "temukan ",
         "search ",
         "find ",
@@ -260,8 +263,36 @@ struct Hit {
     evidence: Evidence,
 }
 
+/// A search whose words are already read: what to look for, and where.
+pub(super) struct Wanted {
+    pub terms: Vec<String>,
+    /// Words that stand nowhere, which the answer mentions.
+    pub left: Vec<String>,
+    pub notes: bool,
+    pub files: bool,
+    pub project: Option<i64>,
+}
+
+/// The words a search can find without opening files, to recognise a typing mistake.
+pub(super) fn known_words(store: &Store, project: Option<i64>) -> std::collections::BTreeSet<String> {
+    let files = store.files.iter().filter(|f| project.is_none() || f.project_id == project).map(|f| f.name.as_str());
+    records(store, project)
+        .flat_map(|item| [item.title, item.body])
+        .chain(files)
+        .flat_map(|text| text.split(|c: char| !c.is_alphanumeric()))
+        .filter(|word| word.len() > 3)
+        .map(str::to_lowercase)
+        .collect()
+}
+
 #[derive(Default)]
 struct Results {
+    /// Every match, also the ones past the first six.
+    total: usize,
+    /// The words searched for, when the answer should repeat them.
+    about: Option<String>,
+    /// Words of the message that stand nowhere, so they were not searched for.
+    left: Vec<String>,
     matches: Vec<Hit>,
     partial: bool,
     decision: bool,
@@ -270,6 +301,7 @@ struct Results {
 impl Results {
     fn collect(&mut self, query: &Query, item: Record<'_>) {
         if let Some(hit) = query.find(item) {
+            self.total += 1;
             self.matches.push(hit);
             self.matches.sort_by_key(|hit| std::cmp::Reverse(hit.rank));
             self.matches.truncate(6);
@@ -284,14 +316,29 @@ impl Results {
             .unzip();
         out.sources = sources;
         out.evidence = evidence;
-        let mut msg = if out.sources.is_empty() {
-            t("No matching sources in Vestra. Try a different name or phrase.")
+        let shown = out.sources.len();
+        let mut msg = if let Some(about) = &self.about {
+            let found = match self.total {
+                0 => t("Nothing matches “{0}”. Try another word."),
+                1 => t("1 result for “{0}”"),
+                n if n > shown => t("{1} results for “{0}”. These are the closest {2}."),
+                _ => t("{1} results for “{0}”"),
+            };
+            found
+                .replace("{0}", about)
+                .replace("{1}", &self.total.to_string())
+                .replace("{2}", &shown.to_string())
+        } else if out.sources.is_empty() {
+            t("No matching sources in Vestra. Try a different name or phrase.").to_owned()
         } else if self.decision && !out.evidence.iter().any(|ev| ev.kind == Kind::Decision) {
-            t("I couldn’t confirm a decision in these sources.")
+            t("I couldn’t confirm a decision in these sources.").to_owned()
         } else {
-            t("Workspace results")
+            t("Workspace results").to_owned()
+        };
+        if !self.left.is_empty() {
+            let left = t("“{0}” is not in any note or file name, so I left it out.");
+            msg.push_str(&format!("\n\n{}", left.replace("{0}", &self.left.join(" "))));
         }
-        .to_owned();
         if self.partial {
             msg.push_str("\n\n");
             msg.push_str(t(
@@ -306,14 +353,31 @@ pub(in crate::pages) fn search(s: &mut App, prompt: &str) {
     if !s.chat.docs.is_empty() {
         return documents::read_selected(s, prompt, false);
     }
+    if super::turned_off(s, prompt, crate::bots::Builtin::Workspace) {
+        return;
+    }
     let query = match Query::parse(prompt, &s.store.projects, scope(s)) {
         Ok(query) => query,
         Err(msg) => return answer(s, prompt, msg, Outcome::default()),
     };
-    let mut results = Results {
+    let results = Results {
         decision: query.decision,
         ..Default::default()
     };
+    run(s, prompt, query, results);
+}
+
+/// Searches notes and files for words that are already read from the message.
+pub(super) fn search_for(s: &mut App, prompt: &str, wanted: Wanted) {
+    let results = Results {
+        about: Some(wanted.terms.join(" ")),
+        left: wanted.left.clone(),
+        ..Default::default()
+    };
+    run(s, prompt, Query::of(wanted), results);
+}
+
+fn run(s: &mut App, prompt: &str, query: Query, mut results: Results) {
     for item in records(&s.store, query.project) {
         results.collect(&query, item);
     }

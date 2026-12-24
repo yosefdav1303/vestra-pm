@@ -158,6 +158,10 @@ enum Action {
 }
 
 fn apply(s: &mut App, at: usize, action: Action) {
+    if matches!(action, Action::Create) && !bot_view::allows(s, Builtin::Reports) {
+        s.chat.error = Some(crate::pages::bot_requests::off_words(Builtin::Reports));
+        return;
+    }
     let scope = bot_view::scope(s);
     let Some(draft) = s.chat.drafts.get_mut(at) else {
         return;
@@ -562,10 +566,7 @@ fn result(s: &App, at: usize, k: &Kit) -> Option<El> {
         }
         Source::Week | Source::Paste | Source::Project | Source::NoRisk => {}
     }
-    let when = Local
-        .timestamp_opt(draft.checked, 0)
-        .single()?
-        .format("%d %b %Y %H:%M");
+    let when = crate::pages::date_picker::stamp(Local.timestamp_opt(draft.checked, 0).single()?);
     let name = s
         .store
         .project_name(project)

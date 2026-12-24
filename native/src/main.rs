@@ -57,7 +57,7 @@ const PAGES: [(Page, &str, &Icon, &str); 16] = [
     (Page::Home, "Home", &ui::HOME, ""),
     (Page::Notes, "Notes", &ui::NOTES, ""),
     (Page::Today, "Today", &ui::TODAY, ""),
-    (Page::Assistant, "AI Assistant", &ui::ASSISTANT, ""),
+    (Page::Assistant, "Vestra Bot", &ui::ASSISTANT, ""),
     (Page::Projects, "Projects", &ui::PROJECTS, "Work"),
     (Page::Tasks, "Tasks", &ui::TASKS, "Work"),
     (Page::Scrum, "Scrum", &ui::SCRUM, "Work"),
@@ -210,6 +210,10 @@ fn workspace(notch: bool) -> App {
             wanted
                 .iter()
                 .any(|arg| arg.eq_ignore_ascii_case(&named(name)))
+        })
+        .or_else(|| {
+            let bot = wanted.iter().any(|arg| arg.eq_ignore_ascii_case("assistant"));
+            PAGES.iter().find(|entry| bot && entry.0 == Page::Assistant)
         })
         .map_or(Page::Home, |(page, _, _, _)| *page);
     // Search is the palette over Home, not a page of its own.
@@ -468,7 +472,8 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
 }
 
 /// `lights` leaves room above the workspace name for macOS's window buttons.
-fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
+fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
+    let slim = s.slim || narrow;
     let row_for = |page: Page, name: &'static str, glyph: &'static Icon| {
         // Scrum is a view of Tasks, so the Tasks row stays lit on it.
         let on = s.page == page
@@ -488,7 +493,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .label(t(name))
             .focusable(true)
             .child(icon(glyph, 15.0).color(ink));
-        item = if s.slim {
+        item = if slim {
             item.px(0.0).center()
         } else {
             item.child(
@@ -509,14 +514,10 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 pages::discard_untouched_note(s);
                 (s.note, s.nv.block) = (None, None);
             }
-            if s.projects.open.is_some() && page != Page::Assistant {
+            if s.projects.open.is_some() {
                 pages::close_project(s);
             }
-            if page == Page::Assistant {
-                pages::bot_view::enter(s, false);
-            } else {
-                s.page = page;
-            }
+            s.page = page;
             s.open = None;
             s.confirm = None;
         });
@@ -525,9 +526,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         }
         item
     };
-    let mark = icon(&ui::MARK, 22.0);
-    let mark_again = mark.clone();
-    let name = if s.slim {
+    let name = if slim {
         t("Expand sidebar")
     } else {
         t("Collapse sidebar")
@@ -557,7 +556,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 .color(k.c.text_muted),
         );
     // The brand sits above the scrollable nav so it stays put while the menu scrolls.
-    let brand = if s.slim {
+    let brand = if slim {
         col()
             .w_full()
             .py(5.0)
@@ -565,24 +564,18 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .gap(8.0)
             .items_center()
             .window_drag()
-            .child(mark_again)
-            .child(fold)
+            .child(pages::switcher::button(s, true, k))
+            .children((!narrow).then_some(fold))
     } else {
         row()
             .w_full()
-            .px(6.0)
-            .py(5.0)
+            .pr(6.0)
+            .py(1.0)
             .mb(6.0)
             .gap(8.0)
             .center_y()
             .window_drag()
-            .child(mark)
-            .child(
-                text(APP_TITLE)
-                    .font(ui::display(13.0, 700.0))
-                    .color(k.c.text_base),
-            )
-            .child(icon(&ui::CHEVRONS, 15.0).color(k.c.text_base))
+            .child(pages::switcher::button(s, false, k))
             .child(spacer())
             .child(fold)
     };
@@ -592,7 +585,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default());
-    if s.slim {
+    if slim {
         nav = col()
             .key("nav")
             .w_full()
@@ -619,9 +612,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
     let mut group = "";
     for (page, name, glyph, heading) in PAGES
         .iter()
-        .filter(|entry| entry.3 != "System" && !matches!(entry.0, Page::Scrum | Page::Timeline))
+        .filter(|entry| entry.3 != "System" && !matches!(entry.0, Page::Scrum | Page::Timeline | Page::Assistant))
     {
-        if *heading != group && !s.slim {
+        if *heading != group && !slim {
             group = heading;
             nav = nav.child(
                 row()
@@ -632,34 +625,18 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             );
         }
         let mut item = row_for(*page, name, glyph);
-        if *page == Page::Search && !s.slim {
+        if *page == Page::Search && !slim {
             item = item.child(spacer()).child(kbd.clone());
         }
-        if *page == Page::Today && due > 0 && !s.slim {
+        if *page == Page::Today && due > 0 && !slim {
             item = item.child(spacer()).child(
                 text(due.to_string())
                     .font(TextStyle::new(10.5, 600.0))
                     .color(k.c.text_faint),
             );
         }
-        if *page == Page::Assistant && !s.slim {
-            let pending = s
-                .bot_ui
-                .fleet
-                .runs
-                .iter()
-                .filter(|r| r.status == "pending")
-                .count();
-            if pending > 0 {
-                item = item.child(spacer()).child(
-                    text(pending.to_string())
-                        .font(k.ty.ui)
-                        .color(k.c.text_muted),
-                );
-            }
-        }
         nav = nav.child(item);
-        if *page == Page::Assistant && !s.slim {
+        if *page == Page::Today && !slim {
             nav = pages_tree(s, k, nav);
         }
     }
@@ -689,7 +666,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .pt(8.0)
         .gap(2.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted);
-    if !s.slim
+    if !slim
         && let Some(info) = s.set.update.info().filter(|info| info.available)
     {
         let label = format!(
@@ -733,7 +710,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         );
     }
     foot = foot.child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
-    let foot = if s.slim {
+    let foot = if slim {
         foot
     } else {
         foot.child(
@@ -751,7 +728,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         )
     };
     col()
-        .w(if s.slim { 52.0 } else { 236.0 })
+        .w(if slim { 52.0 } else { 236.0 })
         .h_full()
         .px(8.0)
         .pb(10.0)
@@ -852,16 +829,26 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Focus => pages::focus(s, &k, &mut layer),
         Page::Notes => pages::notes(s, &k, &mut layer, cx.window_size()),
         Page::Canvas => pages::canvas(s, &k),
-        Page::Assistant => pages::assistant(s, &k, &mut layer, cx.window_size().0),
+        Page::Assistant => {
+            let mut controls = row()
+                .h_full()
+                .child(el().w((cx.chrome_insets().trailing - 12.0).max(0.0)));
+            if OWN_CONTROLS {
+                controls = controls.child(window_controls(&k, cx.is_maximized()).mr(-12.0));
+            }
+            let lead = cx.chrome_insets().leading;
+            pages::assistant(s, &k, &mut layer, cx.window_size().0, (lead, controls))
+        }
         Page::Files => pages::files(s, &k),
         Page::Archive => pages::archive(s, &k, body),
-        Page::Settings => pages::settings(s, &k),
+        Page::Settings => pages::settings(s, &k, cx.window_size().0 < 700.0),
     };
     pages::detail_dialog(s, &k, &mut layer, cx.window_size());
     pages::scrum_reopen_dialog(s, &k, &mut layer);
     pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
     pages::ctx_menu(s, &k, &mut layer, cx.window_size().1);
+    pages::switcher::menu(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
         text(words.to_owned())
@@ -899,13 +886,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
         }
         Page::Archive => "Archive".to_owned(),
-        Page::Assistant => {
-            crumbs = crumbs
-                .child(pages::bot_view::back(&k))
-                .child(crumb("Vestra Bot", k.c.text_muted))
-                .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
-            pages::bot_view::title(s)
-        }
         Page::Settings => {
             crumbs = crumbs
                 .child(crumb("Settings", k.c.text_muted))
@@ -915,9 +895,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         _ => t(title).to_owned(),
     };
     let notch_hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
-    let available = cx.window_size().0 - if s.slim { 52.0 } else { 236.0 };
+    // Two menus and a page do not fit beside each other in a small window.
+    let narrow = cx.window_size().0 < 900.0;
+    let available = cx.window_size().0 - if s.slim || narrow { 52.0 } else { 236.0 };
     let compact_notes = s.page == Page::Notes && available < 1110.;
-    let compact_search = compact_notes || (s.page == Page::Assistant && cx.window_size().0 < 990.);
     let top = row()
         .w_full()
         .h(44.0)
@@ -928,15 +909,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
         .child(if compact_notes {
             el()
-        } else if s.page == Page::Assistant {
-            let title_width = (cx.window_size().0 - if compact_search { 495. } else { 700. }).max(0.);
-            crumbs.child(crumb(&title, k.c.text_base).max_w(title_width).truncate())
         } else {
             crumbs.child(crumb(&title, k.c.text_base))
         })
         .child(spacer())
         .child(pages::notes_actions(s, &k, &mut layer, available))
-        .child(if compact_search {
+        .child(if compact_notes || narrow {
             el().key("top-search")
                 .size(28., 28.)
                 .center()
@@ -1055,7 +1033,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(top)
+        // The bot page has a header of its own.
+        .children((s.page != Page::Assistant).then_some(top))
         .child(body.grow(1.0).min_h(0.0));
     // Pages and sections change in place: nothing the window gains or loses fades.
     let shell = row()
@@ -1065,6 +1044,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .instant_changes()
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
             s.bot_ui.fleet.interacted();
+            if matches!(key.key, rune::Key::Escape) && pages::switcher::escape(s) {
+                return true;
+            }
             if matches!(key.key, rune::Key::Escape) && s.page==Page::Assistant && s.ctx_menu.is_none() && !s.palette.open && s.open.is_none() && !s.sheet.open && s.detail.is_none() && pages::bot_view::escape(s) {return true;}
             if matches!(key.key, rune::Key::Escape) && s.ctx_menu.is_some() {
                 s.ctx_menu = None;
@@ -1093,7 +1075,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
             true
         })
-        .children((s.page != Page::Assistant).then(|| sidebar(s, &k, cfg!(target_os = "macos"))))
+        .children((s.page != Page::Assistant).then(|| sidebar(s, &k, cfg!(target_os = "macos"), narrow)))
         .child(main);
     let root = rune_kit::root(shell, layer);
     if s.page == Page::Notes && s.detail.is_none() {
@@ -1149,6 +1131,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
         changed |= pages::pdf_tools::tick(s, tx);
+        changed |= pages::tick_zoom(s);
         if s.page == Page::Settings && s.set.section == 1 {
             changed |= pages::tick_preview(s, tx);
         }
@@ -1161,6 +1144,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     changed |= pages::tick_focus(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
+        if s.island.key == "notch" {
+            changed |= tick_bots_in_tray(s, tx);
+        }
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
             if s.store.external_changes() {
@@ -1183,12 +1169,29 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         match action {
             tray::Action::Open => show_main(tx),
             tray::Action::Quit => quit_on_close(s, tx),
+            tray::Action::Reports => open_in_main(NotchJump::Reports, tx),
         }
         changed = true;
     }
     changed |= pages::tick_alerts(s, tx);
     changed |= pages::desk_widgets::tick_note_alerts(s, tx);
     changed
+}
+
+/// Checks the bots' schedules from the primary Notch while no main window is there to do it.
+fn tick_bots_in_tray(s: &mut App, tx: &mut Tx) -> bool {
+    let loaded = !s.bot_ui.fleet.bots.is_empty();
+    if MAIN_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+        if loaded {
+            s.bot_ui = Default::default();
+        }
+        return false;
+    }
+    if !loaded {
+        pages::bot_view::load(s);
+        s.bot_ui.fleet.in_background();
+    }
+    pages::bot_view::poll(s, tx)
 }
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {
@@ -1410,6 +1413,8 @@ pub enum NotchJump {
     Note(i64),
     File(i64),
     Settings(usize),
+    /// The newest bot report nobody opened yet.
+    Reports,
 }
 
 static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
@@ -1442,11 +1447,13 @@ fn refresh_main(s: &mut App, jump: Option<NotchJump>) {
             s.page = Page::Settings;
             pages::select_settings(s, section);
         }
+        NotchJump::Reports => pages::bot_remind::open_newest(s),
     }
 }
 
 /// Picks up what the Notch saved while the main window was in the background.
 fn reread(s: &mut App, focused: bool, _: &mut Tx) {
+    s.bot_ui.away = !focused;
     if focused {
         refresh_main(s, take_notch_jump());
     }

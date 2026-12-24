@@ -51,7 +51,7 @@ screen("scoped-bot", ["bot-add", "bot-name", { paste: "Rani" }, "bot-scope", "bo
 assert.equal(one("SELECT project FROM bots WHERE id=1").project, 1);
 screen("risk", [...send(risk), "bot-steps-0"]);
 const chat = history();
-const reopen = ["bot-1", "chat-open-" + chat.id];
+const reopen = ["bot-1", "chat-history", "chat-open-" + chat.id];
 assert.equal(chat.drafts.length, 1);
 assert.equal(chat.drafts[0].project, 1);
 assert.match(chat.drafts[0].brief.body, /Quote missing/);
@@ -81,7 +81,7 @@ assert.equal(meeting.drafts[0].brief.event, 3);
 assert.match(meeting.drafts[0].brief.body, /Request two bids/);
 assert.doesNotMatch(JSON.stringify(meeting), /Private invoice|private records/);
 assert.equal(count("notes"), 2);
-screen("save", ["bot-1", "chat-open-" + meeting.id, "bot-save-1"]);
+screen("save", ["bot-1", "chat-history", "chat-open-" + meeting.id, "bot-save-1"]);
 const saved = one("SELECT body,project_id,parent_id FROM notes WHERE id=3");
 assert.equal(saved.project_id, 1);
 assert.equal(saved.parent_id, 1);

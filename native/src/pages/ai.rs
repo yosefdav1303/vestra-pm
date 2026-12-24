@@ -1,6 +1,8 @@
 //! Where an Assistant question goes: the provider, its address, its model and its key.
 
+use crate::i18n::t;
 use crate::App;
+use crate::bots::ModelRef;
 
 /// The keyring service the Tauri app stores provider keys under.
 const SERVICE: &str = if cfg!(feature = "dev-install") { "Vestra Dev AI" } else { "Vestra AI" };
@@ -103,6 +105,10 @@ fn entry(account: &str) -> Result<keyring::Entry, String> {
 }
 
 pub fn key(account: &str) -> Result<Option<String>, String> {
+    // Tests must not read the keys of whoever runs them.
+    if cfg!(test) {
+        return Ok(None);
+    }
     match entry(account)?.get_password() {
         Ok(key) => Ok(Some(key)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -209,29 +215,92 @@ pub fn known_context_size(kind: &str, model: &str) -> Option<u64> {
     None
 }
 
-/// The provider the Assistant uses now: the chosen card, else Other provider; `None` is local mode.
-pub fn route(s: &App) -> Result<Option<Route>, String> {
-    let choice = s.chat.provider.as_str();
+/// The model chosen in Settings, which Notch uses too: the chosen card, else Other provider.
+pub fn shared(s: &App) -> Option<ModelRef> {
+    let choice = s.set.ai.choice.as_str();
+    let saved = |key: &str| s.store.setting(key).unwrap_or_default();
+    if let Some(index) = super::settings_sub::chosen(choice) {
+        let provider = MAKERS[index].id;
+        return Some(ModelRef {
+            provider: provider.to_owned(),
+            via: "subscription".to_owned(),
+            model: saved(&subscription_model_setting(provider)),
+            base: None,
+        });
+    }
     if let Some(maker) = MAKERS.iter().find(|maker| maker.id == choice) {
+        return Some(ModelRef {
+            provider: maker.id.to_owned(),
+            via: "key".to_owned(),
+            model: Some(saved(&model_setting(maker.id)))
+                .filter(|model| !model.trim().is_empty())
+                .unwrap_or_else(|| maker.model.to_owned()),
+            base: None,
+        });
+    }
+    if !choice.is_empty() {
+        return None;
+    }
+    s.store.setting("provider.kind").map(|_| ModelRef {
+        provider: "custom".to_owned(),
+        via: "custom".to_owned(),
+        model: saved("provider.model"),
+        base: Some(saved("provider.url")),
+    })
+}
+
+/// The model bots answer with until they get one of their own: the choice from Settings, once
+/// it is set up far enough to answer. A signed-out account still counts, so the user hears
+/// that it must be connected again.
+pub fn default_model(s: &App) -> Option<ModelRef> {
+    let to = shared(s)?;
+    let form = &s.set.ai;
+    let ready = match to.via.as_str() {
+        "subscription" => true,
+        "key" => {
+            let index = MAKERS.iter().position(|maker| maker.id == to.provider);
+            form.unread || index.is_some_and(|index| form.holds_key(index))
+        }
+        _ => {
+            !to.model.trim().is_empty() && (form.unread || super::settings_ai::custom_ready(s))
+        }
+    };
+    ready.then_some(to)
+}
+
+/// Whether a custom reference still names the address saved in Settings.
+pub fn same_base(s: &App, to: &ModelRef) -> bool {
+    let saved = s.store.setting("provider.url").unwrap_or_default();
+    to.base
+        .as_deref()
+        .is_some_and(|base| normalize_url(base) == normalize_url(&saved))
+}
+
+/// The route of the choice in Settings; `None` is local mode.
+pub fn route(s: &App) -> Result<Option<Route>, String> {
+    shared(s).map_or(Ok(None), |to| route_to(s, &to))
+}
+
+/// Where a chosen model answers. `None` when its key or address is gone, or when it answers
+/// through a subscription. It never falls back to another provider.
+pub fn route_to(s: &App, to: &ModelRef) -> Result<Option<Route>, String> {
+    if to.via == "key" {
+        let Some(maker) = MAKERS.iter().find(|maker| maker.id == to.provider) else {
+            return Ok(None);
+        };
         let Some(key) = key(maker.id)? else {
             return Ok(None);
         };
-        let model = s
-            .store
-            .setting(&model_setting(maker.id))
-            .filter(|model| !model.trim().is_empty())
-            .unwrap_or_else(|| maker.model.to_owned());
-        let context_size = known_context_size(maker.kind, &model);
         return Ok(Some(Route {
             name: maker.name.to_owned(),
             kind: maker.kind.to_owned(),
             base: kind_base(maker.kind).to_owned(),
-            model,
+            context_size: known_context_size(maker.kind, &to.model),
+            model: to.model.clone(),
             key: Some(key),
-            context_size,
         }));
     }
-    if !choice.is_empty() {
+    if to.via != "custom" || !same_base(s, to) {
         return Ok(None);
     }
     let Some(kind) = s.store.setting("provider.kind") else {
@@ -243,18 +312,23 @@ pub fn route(s: &App) -> Result<Option<Route>, String> {
         return Ok(None);
     }
     safe(&base, true)?;
-    let model = s.store.setting("provider.model").unwrap_or_default();
-    let context_size = s
-        .store
-        .setting("provider.context")
-        .and_then(|size| size.parse::<u64>().ok())
-        .filter(|size| *size > 0)
-        .or_else(|| known_context_size(&kind, &model));
+    let context_size = if s.store.setting("provider.model").as_ref() == Some(&to.model) {
+        s.store
+            .setting("provider.context")
+            .and_then(|size| size.parse::<u64>().ok())
+    } else {
+        super::settings_models::saved_models(s)
+            .iter()
+            .find(|held| held.id == to.model)
+            .and_then(|held| held.context)
+    }
+    .filter(|size| *size > 0)
+    .or_else(|| known_context_size(&kind, &to.model));
     Ok(Some(Route {
         name: s.store.setting("provider.name").unwrap_or_default(),
         kind,
         base,
-        model,
+        model: to.model.clone(),
         key,
         context_size,
     }))
@@ -346,6 +420,19 @@ pub fn picture(kind: &str, body: &mut serde_json::Value, images: &[crate::acp::A
     }
 }
 
+/// A failed connection in words; a host that has no address gets its own message.
+fn unreachable(error: &ureq::Transport) -> String {
+    let host = error
+        .url()
+        .filter(|_| error.kind() == ureq::ErrorKind::Dns)
+        .and_then(|url| url.host_str());
+    match host {
+        Some(host) => t("Could not find {host}. Check your internet connection or the provider address in Settings, then try again.")
+            .replace("{host}", host),
+        None => error.to_string(),
+    }
+}
+
 pub fn send(
     route: &Route,
     system: &str,
@@ -373,7 +460,7 @@ pub fn send(
                 message.map_or_else(|| format!("Provider returned HTTP {code}"), str::to_owned)
             );
         }
-        Err(error) => return Err(error.to_string()),
+        Err(ureq::Error::Transport(error)) => return Err(unreachable(&error)),
     };
     let tokens = tokens_used(&route.kind, &data);
     Some(answer_text(&route.kind, &data))

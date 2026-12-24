@@ -1,0 +1,858 @@
+//! Decides what may be searched. Three questions, answered from the words alone: does this
+//! need the web, is it about the user's own work, and does it hold anything private.
+
+use super::network;
+use crate::bots::Job;
+use url::Url;
+
+const ASKS: &[&str] = &[
+    "web search",
+    "search the web",
+    "search on the web",
+    "search online",
+    "search the internet",
+    "internet search",
+    "search google",
+    "check the web",
+    "check online",
+    "check the internet",
+    "look it up online",
+    "look up online",
+    "look online",
+    "google it",
+    "googling",
+    "browsing",
+    "cari di web",
+    "cari di google",
+    "cari di internet",
+    "cari online",
+    "cariin di web",
+    "cariin di internet",
+    "cariin di google",
+    "carikan di web",
+    "carikan di internet",
+    "carikan di google",
+    "cek web",
+    "cek di web",
+    "cek internet",
+    "cek di internet",
+    "cek google",
+    "cek di google",
+    "cek online",
+    "periksa di web",
+    "periksa di internet",
+    "tanya google",
+    "pencarian web",
+    "pencarian internet",
+];
+
+/// "Cari info beasiswa di internet": the subject stands between the verb and the place.
+const VERBS: &[&str] = &[
+    "cari", "cariin", "carikan", "nyari", "cek", "cekin", "periksa", "lihat", "temukan",
+    "search for", "search", "look for", "look up", "find me", "find", "check",
+];
+const WHERE: &[&str] = &[
+    "di web", "di internet", "di google", "dari web", "dari internet", "dari google",
+    "lewat web", "lewat internet", "lewat google", "via web", "via internet", "via google",
+    "on the web", "on the internet", "on google", "from the web", "from the internet",
+    "online",
+];
+
+/// After "di web" these name a site or a job, not the public web.
+const SITES: &[&str] = &[
+    "project", "proyek", "app", "aplikasi", "design", "desain", "developer", "development",
+    "team", "tim", "form", "portal", "klien", "client", "kita", "kami", "saya",
+];
+
+pub(super) const CURRENT_WORDS: &[&str] = &[
+    "sekarang",
+    "saat ini",
+    "hari ini",
+    "besok",
+    "terkini",
+    "terbaru",
+    "current",
+    "currently",
+    "today",
+    "tomorrow",
+    "now",
+    "latest",
+    "live",
+    "real-time",
+];
+
+/// Prices, rates, weather, scores, news and opening times: they change, and only the outside
+/// world knows them.
+const LIVE: &[&str] = &[
+    "ihsg", "idx composite", "jakarta composite", "stock price", "share price", "harga saham",
+    "harga emas", "gold price", "bitcoin", "ethereum", "crypto", "kripto", "exchange rate",
+    "kurs", "market cap", "pasar saham", "stock market", "inflasi", "inflation", "suku bunga",
+    "interest rate", "umr", "ump", "umk", "harga bbm", "harga bensin", "harga pertalite",
+    "harga pertamax", "harga beras", "harga tiket", "harga iphone", "tarif listrik", "tarif tol",
+    "tarif ppn", "cuaca", "weather", "gempa", "earthquake", "berita", "latest news",
+    "breaking news", "news about", "news today", "today's news", "skor", "klasemen", "standings",
+    "piala dunia", "world cup", "liga", "premier league", "timnas", "jadwal pertandingan",
+    "jadwal bioskop", "jadwal kereta", "jadwal sholat", "jadwal salat", "jadwal imsakiyah",
+    "cuti bersama", "libur nasional", "tanggal merah", "public holiday", "public holidays",
+    "jam buka", "jam operasional", "opening hours", "stable version", "kode pos", "zip code",
+    "postal code", "call center", "arti kata", "recipe for", "population of",
+    "time is it in", "zona waktu", "time zone", "sedang tayang", "lagi tayang",
+];
+
+/// Subjects that a question turns into a question about the outside world.
+const FACTS: &[&str] = &[
+    "gunung", "mountain", "mount", "sungai", "river", "planet", "mars", "moons", "olimpiade",
+    "olympics", "presiden", "president", "gubernur", "governor", "menteri", "minister",
+    "wali kota", "walikota", "bupati", "ceo", "raja", "king", "queen", "penulis", "author",
+    "wrote", "penemu", "invented", "inventor", "penyanyi", "founder", "founded", "pendiri",
+    "discovered", "lebaran", "idul fitri", "idul adha", "eid", "ramadan", "ramadhan", "natal",
+    "nyepi", "waisak", "imlek", "pemilu", "pilkada", "election", "museum", "candi", "monas",
+    "ibu kota", "ibukota", "capital of", "populasi", "population", "jumlah penduduk",
+    "kemerdekaan", "titanic", "tertinggi di dunia", "terpanjang di dunia", "terbesar di dunia",
+    "tallest", "longest river", "largest country", "kepanjangan dari", "http", "jarak", "resep",
+    "distance", "penerbangan", "flight", "flights", "bandara", "airport", "paspor", "passport",
+    "visa", "pph", "pemenang", "juara", "won the", "gejala", "symptoms", "kalori", "calories",
+];
+
+/// Words that mean the outside world as often as the user's own work.
+const CHANGING: &[&str] = &[
+    "harga", "price", "saham", "stock", "market", "version", "versi", "release", "rilis", "news",
+    "berita", "tarif", "rate", "inflasi", "inflation",
+];
+const RELEASES: &[&str] = &[
+    "latest version", "versi terbaru", "release date", "tanggal rilis", "kapan rilis",
+];
+
+const QUESTIONS: &[&str] = &[
+    "siapa", "berapa", "brp", "kapan", "apa", "apakah", "di mana", "dimana", "mana", "gimana",
+    "gmn", "bagaimana", "kenapa", "mengapa", "jam berapa", "cara", "how to", "who", "who's", "whos", "when's",
+    "what's", "whats", "how many", "how much", "how tall", "how old", "how long", "how far",
+];
+/// These ask only at the start: "the museum visit is done" is no question.
+const OPENERS: &[&str] = &[
+    "is", "are", "was", "were", "did", "does", "do", "how", "what", "which", "where", "when",
+    "who", "why",
+];
+
+/// "Paspor udah jadi belum" asks how far something of the user is.
+const DONE: &[&str] = &["udah", "sudah", "belum", "already", "booked"];
+
+/// A message that starts with one of these wants something done, not something looked up.
+const ORDERS: &[&str] = &[
+    "buat", "buatkan", "buatin", "bikin", "bikinin", "tambah", "tambahkan", "catat", "ingat",
+    "ingatkan", "ingetin", "jadwalkan", "pantau", "ubah", "ganti", "hapus", "tulis", "tuliskan",
+    "terjemahkan", "ringkas", "rangkum", "kirim", "kirimkan", "tandai", "selesaikan", "pindahkan",
+    "susun", "jelaskan", "create", "add", "make", "remind", "remember", "schedule", "monitor",
+    "watch", "write", "translate", "summarize", "delete", "change", "draft", "note", "send",
+    "mark", "move", "plan", "explain",
+];
+
+/// Words that name the user's own work. A public subject next to one is not searched unasked.
+const OWN: &[&str] = &[
+    "tugas", "tugasku", "task", "tasks", "workspace", "proyek", "proyekku", "project",
+    "projects", "meeting", "meetings", "rapat", "notulen", "catatan", "catatanku", "note",
+    "notes", "dokumen", "document", "documents", "file", "files", "pdf", "lampiran",
+    "attachment", "klien", "client", "invoice", "berkas", "proposal", "presentasi", "slide",
+    "slides", "draf", "draft", "deadline", "tenggat", "kontrak", "anggaran", "budget", "omzet",
+    "tim", "team", "laporan", "reminder", "pengingat", "kalender", "calendar", "agenda",
+    "rencana", "sprint", "backlog", "milestone", "todo", "berita acara", "vestra",
+];
+
+pub(super) fn word(text: &str, needle: &str) -> bool {
+    text.split(|letter: char| !letter.is_alphanumeric())
+        .any(|part| part == needle)
+}
+
+/// Whether any term stands in `text` as whole words. `text` must be lowercase.
+pub(super) fn mentions(text: &str, terms: &[&str]) -> bool {
+    terms.iter().any(|term| holds(text, term))
+}
+
+fn spot(text: &str, term: &str) -> Option<usize> {
+    if term.is_empty() {
+        return None;
+    }
+    let edge = |letter: Option<char>| letter.is_none_or(|c| !c.is_alphanumeric());
+    text.match_indices(term).map(|(at, _)| at).find(|at| {
+        edge(text[..*at].chars().next_back()) && edge(text[at + term.len()..].chars().next())
+    })
+}
+
+pub(in crate::pages) fn holds(text: &str, term: &str) -> bool {
+    spot(text, term).is_some()
+}
+
+fn plain(question: &str) -> String {
+    let lower = question.to_lowercase().replace(['’', '‘'], "'");
+    lower.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn parts(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// The user wants an answer from this device. "No" counts only when it is about the web, so
+/// "cari di web, jangan blog" and "why is my internet not working" are not mistaken for it.
+pub(in crate::pages) fn local_only(question: &str) -> bool {
+    const NET: &[&str] = &["internet", "web", "online", "browser", "cloud", "google", "googling"];
+    let text = plain(question);
+    if mentions(
+        &text,
+        &[
+            "lokal saja", "lokal aja", "hanya lokal", "local only", "only locally", "offline saja",
+            "offline aja", "offline only", "secara offline", "stay offline", "work offline",
+            "keep it offline", "workspace only", "my notes only", "catatanku saja",
+            "catatanku aja", "catatan saja", "hanya di catatan", "hanya di workspace",
+        ],
+    ) || matches!(text.trim_end_matches(['.', '!']), "offline")
+        || text.ends_with(", offline")
+        || text.starts_with("offline,")
+    {
+        return true;
+    }
+    let words = parts(&text);
+    words.iter().enumerate().any(|(at, found)| {
+        if !NET.contains(found) {
+            return false;
+        }
+        let before = &words[at.saturating_sub(5)..at];
+        let refused = before.iter().enumerate().any(|(n, said)| {
+            let next = before.get(n + 1).copied().unwrap_or(found);
+            let gap = before.len() - n;
+            match *said {
+                "jangan" | "tanpa" | "don't" | "dont" | "never" | "without" => true,
+                "tidak" | "nggak" | "gak" | "ga" | "tak" => matches!(next, "usah" | "perlu"),
+                "do" => next == "not",
+                "no" | "not" => gap <= 2,
+                _ => false,
+            }
+        });
+        refused || words.get(at + 1).is_some_and(|next| ["jangan", "off"].contains(next))
+    })
+}
+
+/// The message gives a public page to read, such as "ringkas https://...".
+pub(in crate::pages) fn reads(question: &str) -> bool {
+    const READS: &[&str] = &[
+        "ringkas", "rangkum", "jelaskan", "terjemahkan", "summarize", "explain", "translate",
+    ];
+    let text = plain(question);
+    let first = text.split(' ').next().unwrap_or_default();
+    text.contains("https://")
+        && !local_only(question)
+        && (!ORDERS.contains(&first) || READS.contains(&first))
+}
+
+/// How sure Vestra is that a message asks for something only the outside world knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::pages) enum Need {
+    No,
+    /// It can also be about the user's own work, so Vestra asks before it searches.
+    Unsure,
+    Web,
+}
+
+/// The user asks for the web in so many words.
+pub(in crate::pages) fn wants(question: &str) -> bool {
+    // "Cari tugas di web project" looks through the user's own work.
+    let apart = || between(lead(question)).is_some_and(|subject| !own(&subject));
+    let text = plain(question);
+    // "Cek di web klien" is about the client's site.
+    let named = ASKS.iter().any(|ask| {
+        spot(&text, ask).is_some_and(|at| {
+            let next = parts(&text[at + ask.len()..]).first().copied().unwrap_or_default();
+            !SITES.contains(&next)
+        })
+    });
+    !local_only(question) && (named || apart())
+}
+
+/// A question that a search page understands without anything said before, and that holds
+/// nothing of the user's own. Its words may be searched when the model asks for a search.
+pub(in crate::pages) fn alone(question: &str) -> bool {
+    let text = plain(question);
+    let words = parts(&text);
+    let asks = question.trim_end().ends_with('?')
+        || mentions(&text, QUESTIONS)
+        || words.iter().take(3).any(|said| OPENERS.contains(said));
+    asks && words.len() >= 3
+        && !words.first().is_some_and(|first| ORDERS.contains(first))
+        && !local_only(question)
+        && !own(question)
+        && !sensitive(question)
+        && !pointing(&words)
+}
+
+/// Reads the words only. Private words may still stand next to the public ones, and
+/// `sensitive` finds those.
+pub(in crate::pages) fn need(question: &str) -> Need {
+    if local_only(question) {
+        return Need::No;
+    }
+    if wants(question) {
+        return Need::Web;
+    }
+    let text = plain(question);
+    let words = parts(&text);
+    // "Harga emas setiap pagi" is a routine, not one answer.
+    if words.first().is_some_and(|first| ORDERS.contains(first))
+        || own(question)
+        || pointing(&words)
+        || Job::repeats(question)
+    {
+        return Need::No;
+    }
+    let asks = question.trim_end().ends_with('?')
+        || mentions(&text, QUESTIONS)
+        || words.iter().take(3).any(|said| OPENERS.contains(said));
+    let now = mentions(&text, CURRENT_WORDS);
+    let meaning = text.starts_with("what does ") && holds(&text, "mean");
+    if mentions(&text, LIVE) && (asks || now || words.len() <= 5)
+        || mentions(&text, FACTS) && asks && !mentions(&text, DONE)
+        || meaning
+    {
+        Need::Web
+    } else if now && mentions(&text, CHANGING) || mentions(&text, RELEASES) {
+        Need::Unsure
+    } else {
+        Need::No
+    }
+}
+
+/// "Gunung itu" and "this release" point at something said before, which a search page
+/// cannot know.
+fn pointing(words: &[&str]) -> bool {
+    const SPANS: &[&str] = &[
+        "hari", "saat", "tahun", "bulan", "minggu", "pekan", "malam", "pagi", "siang", "sore",
+        "musim", "kali", "sekarang", "dekat", "terakhir",
+    ];
+    const TERMS: &[&str] = &[
+        "year", "week", "weekend", "month", "morning", "afternoon", "evening", "season", "time",
+        "summer", "winter",
+    ];
+    words.iter().enumerate().any(|(at, said)| {
+        let before = at.checked_sub(1).map(|i| words[i]).unwrap_or_default();
+        let after = words.get(at + 1).copied().unwrap_or_default();
+        match *said {
+            // "Apa itu inflasi" asks for a meaning.
+            "ini" | "itu" | "tersebut" => {
+                !SPANS.contains(&before) && !["apa", "apakah", "siapa"].contains(&before)
+            }
+            "tadi" => !SPANS.contains(&after),
+            "this" | "these" | "those" => !TERMS.contains(&after),
+            "that" | "it" => after.is_empty(),
+            _ => false,
+        }
+    })
+}
+
+/// Older, narrower test for a current public fact. The Notch uses it to point to the web.
+pub(in crate::pages) fn wants_current(question: &str) -> bool {
+    if local_only(question) || sensitive(question) {
+        return false;
+    }
+    let text = plain(question);
+    mentions(
+        &text,
+        &[
+            "ihsg", "idx composite", "jakarta composite", "stock price", "share price",
+            "harga saham", "harga emas", "gold price", "bitcoin", "crypto", "exchange rate",
+            "kurs", "berita terkini", "latest news", "breaking news", "market cap",
+            "pasar saham", "stock market", "berita terbaru",
+        ],
+    ) || mentions(&text, CURRENT_WORDS) && mentions(&text, CHANGING)
+}
+
+/// A word that marks the user's own work.
+pub(in crate::pages) fn own(question: &str) -> bool {
+    mentions(&unofficial(&plain(question)), OWN)
+}
+
+/// `text` without public phrases that hold a word otherwise used for the user's own work.
+fn unofficial(text: &str) -> String {
+    const OFFICIAL: &[&str] = &[
+        "tugas presiden", "tugas dpr", "tugas menteri", "tugas gubernur", "task manager",
+        "zoom meeting", "google meeting", "proyek strategis nasional", "proyek ikn",
+        "proyek kereta cepat", "catatan sejarah", "catatan waktu", "rapat paripurna", "rapat dpr",
+        "template invoice", "invoice template", "google calendar", "kalender jawa",
+        "kalender hijriah", "tim nasional", "federal budget", "laporan cuaca", "release notes",
+        "patch notes", "sticky notes",
+    ];
+    let mut text = text.to_owned();
+    for phrase in OFFICIAL {
+        while holds(&text, phrase) {
+            text = drop_phrase(&text, phrase);
+        }
+    }
+    // "Kalender 2027" is the printed one.
+    let words = parts(&text);
+    let printed = words.windows(2).find(|pair| {
+        ["kalender", "calendar"].contains(&pair[0]) && year(pair[1]).is_some()
+    });
+    match printed.map(|pair| pair.join(" ")) {
+        Some(phrase) => drop_phrase(&text, &phrase),
+        None => text,
+    }
+}
+
+fn year(word: &str) -> Option<i32> {
+    word.parse().ok().filter(|n| word.len() == 4 && (1900..=2100).contains(n))
+}
+
+/// "Kita" and "our" are often everyone: "presiden kita", "kenapa kita harus tidur".
+fn shared(words: &[&str], at: usize) -> bool {
+    const ALL: &[&str] = &[
+        "negara", "negeri", "presiden", "pemerintah", "timnas", "bangsa", "bahasa", "bumi",
+        "galaksi", "planet", "tubuh", "otak", "menteri", "country", "government", "president",
+        "solar", "galaxy", "sun", "moon", "earth", "body", "bodies", "brain", "ocean", "oceans",
+    ];
+    const DOES: &[&str] = &[
+        "harus", "bisa", "perlu", "butuh", "dapat", "boleh", "tidur", "makan", "bermimpi",
+        "menguap", "hidup", "tahu", "tau",
+    ];
+    let near = |index: Option<usize>, list: &[&str]| {
+        index.and_then(|i| words.get(i)).is_some_and(|w| list.contains(w))
+    };
+    near(at.checked_sub(1), ALL)
+        || near(Some(at + 1), if words[at] == "kita" { DOES } else { ALL })
+}
+
+/// "Saya mau tahu" and "kasih saya" are about asking, not about something owned.
+fn asker(words: &[&str], at: usize) -> bool {
+    words.get(at + 1).is_some_and(|next| {
+        [
+            "mau", "ingin", "pengen", "pengin", "pingin", "butuh", "perlu", "cari", "lagi",
+            "penasaran", "bingung", "lupa",
+        ]
+        .contains(next)
+    }) || at > 0
+        && ["kasih", "beri", "bantu", "tolong", "kasihtau", "tunjukkan"].contains(&words[at - 1])
+}
+
+/// Private words, or the shape of private data. Words such as "file" and "email" are also
+/// ordinary public words, so they count only when they point at something the user has.
+pub(in crate::pages) fn sensitive(question: &str) -> bool {
+    if secret(question) {
+        return true;
+    }
+    let text = unofficial(&plain(question));
+    let words = parts(&text);
+    let mine = words.iter().enumerate().any(|(at, said)| match *said {
+        "kita" | "our" | "ours" => !shared(&words, at),
+        "saya" | "aku" | "gue" | "gua" | "gw" => !asker(&words, at),
+        "my" | "mine" | "kami" => true,
+        _ => ["ku", "mu"].iter().any(|end| {
+            said.strip_suffix(end).is_some_and(|thing| {
+                [
+                    "tugas", "proyek", "project", "catatan", "file", "email", "dokumen", "berkas",
+                    "klien", "bos", "tim", "kantor", "gaji", "rekening", "perusahaan", "toko",
+                    "rumah", "alamat", "invoice",
+                ]
+                .contains(&thing)
+            })
+        }),
+    });
+    mine || belongs(&words) || points(&words)
+}
+
+/// Words that only ever name someone's own work or a secret.
+fn belongs(words: &[&str]) -> bool {
+    mentions(
+        &words.join(" "),
+        &[
+            "klien", "tugas", "proyek", "catatan", "rapat", "workspace", "lampiran", "attachment",
+            "invoice", "rahasia", "confidential", "api key", "api_key", "kata sandi", "credential",
+            "credentials", "gaji karyawan", "internal report", "internal memo", "laporan internal",
+            "dokumen internal", "client's", "tasks", "projects", "notes",
+        ],
+    )
+}
+
+/// "Di PDF ini", "from the document", "file terakhir": one specific thing the user holds.
+fn points(words: &[&str]) -> bool {
+    const THINGS: &[&str] = &[
+        "file", "files", "pdf", "email", "emails", "document", "documents", "dokumen", "berkas",
+        "project", "note", "task", "meeting", "client", "proposal", "kontrak", "contract",
+        "spreadsheet", "password", "token",
+    ];
+    words.iter().enumerate().any(|(at, thing)| {
+        let thing = thing.strip_suffix("nya").filter(|s| THINGS.contains(s)).map_or(*thing, |s| s);
+        if !THINGS.contains(&thing) {
+            return false;
+        }
+        let owned = words[at].ends_with("nya");
+        let before = at.checked_sub(1).map(|i| words[i]).unwrap_or_default();
+        let earlier = at.checked_sub(2).map(|i| words[i]).unwrap_or_default();
+        let after = words.get(at + 1).copied().unwrap_or_default();
+        let into = ["di", "dari", "pada", "dalam", "in", "from", "on", "for", "untuk"];
+        owned
+            || ["this", "that", "these", "those", "attached"].contains(&before)
+            || before == "the" && into.contains(&earlier)
+            || ["ini", "itu", "tersebut", "tadi", "terlampir", "terakhir", "kemarin", "attached"]
+                .contains(&after)
+            || ["di", "dari", "pada", "dalam"].contains(&before) && after.is_empty()
+            || ["for", "untuk", "buat"].contains(&before)
+                && ["client", "project", "meeting"].contains(&thing)
+    })
+}
+
+/// A link may leave the device when it holds no key or session.
+fn open_link(raw: &str) -> bool {
+    const KEYS: &[&str] = &[
+        "token", "key", "auth", "sig", "signature", "session", "sid", "code", "pass", "password",
+        "pwd", "secret", "jwt", "invite", "email", "user", "access", "credential",
+    ];
+    network::public_url(raw).is_some_and(|url| {
+        url.query_pairs().count() <= 4
+            && url.query_pairs().all(|(key, value)| {
+                let key = key.to_lowercase();
+                let guarded = KEYS.iter().any(|held| key.ends_with(held) || word(&key, held));
+                value.len() <= 32 && !guarded
+            })
+    })
+}
+
+/// Addresses, keys, passwords, account numbers and names of files. They never leave the
+/// device, not even when the user presses the button.
+pub(in crate::pages) fn secret(question: &str) -> bool {
+    const ENDS: &[&str] = &[
+        ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".ppt", ".pptx", ".txt", ".md", ".zip",
+        ".png", ".jpg", ".jpeg",
+    ];
+    let text = plain(question);
+    if question.contains(['@', '\\', '\n', '\r'])
+        || text.split_whitespace().any(|s| s.contains("://") && !open_link(s))
+    {
+        return true;
+    }
+    // "2023 2024 2025" are years, "24-12-2026" is a date and "1.500.000.000" is an amount.
+    let dated = |s: &str| s.matches(['-', '.']).count() == 2 && s.len() <= 10;
+    let grouped = |s: &str| {
+        let mut groups = s.split(['.', ',']);
+        groups.next().is_some_and(|first| (1..=3).contains(&first.len()))
+            && s.contains(['.', ','])
+            && groups.all(|group| group.len() == 3)
+    };
+    let mut run = 0;
+    let long_number = text.split_whitespace().any(|s| {
+        let s = s.trim_end_matches(['?', '!', ',', '.']);
+        let digits = s.chars().filter(char::is_ascii_digit).count();
+        let numeric = s.chars().all(|c| c.is_ascii_digit() || "+-.,()".contains(c));
+        let known = year(s).is_some() || grouped(s) || dated(s);
+        run = if numeric && digits > 0 && !known { run + digits } else { 0 };
+        run >= 10
+    });
+    // "Password wifi kantor: melati88" holds the password itself.
+    let locked = mentions(&text, &["password", "kata sandi", "sandi", "pin", "otp"]);
+    let keyed = mentions(&text, &["token", "api key", "api_key", "key"]);
+    long_number
+        || text.split_whitespace().filter(|s| !s.contains("://")).any(|s| {
+            let bare = s.trim_end_matches(['?', '!', ',', '.', ')']);
+            let digits = s.chars().filter(char::is_ascii_digit).count();
+            let least = if digits == bare.len() { 4 } else { 6 };
+            s.starts_with("sk-")
+                || s.contains('=')
+                || digits > 8 && !grouped(bare)
+                || s.len() >= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                || ENDS.iter().any(|end| bare.len() > end.len() && bare.ends_with(end))
+                || locked && digits > 0 && bare.len() >= least && year(bare).is_none()
+                || keyed && digits > 0 && bare.len() >= 16
+        })
+}
+
+/// Words that every search page knows, so a note called "Harga emas" does not make them private.
+pub(in crate::pages) fn common(name: &str) -> bool {
+    [LIVE, FACTS, CHANGING, QUESTIONS, CURRENT_WORDS]
+        .iter()
+        .any(|list| list.iter().any(|term| holds(term, name)))
+}
+
+/// Leaves the words that are safe to offer for editing on the card.
+pub(in crate::pages) fn without_private(question: &str, names: &[String]) -> String {
+    let mut kept = question.to_owned();
+    for name in names {
+        while holds(&kept.to_lowercase(), name) {
+            let shorter = drop_phrase(&kept, name);
+            if shorter.len() >= kept.len() {
+                return String::new();
+            }
+            kept = shorter;
+        }
+    }
+    let kept: Vec<_> = kept
+        .split_whitespace()
+        .filter(|part| {
+            let bare = plain(part);
+            let bare = bare.trim_matches(|c: char| !c.is_alphanumeric());
+            !sensitive(part)
+                && !mentions(bare, OWN)
+                && ![
+                    "internal", "untuk", "utk", "buat", "punya", "for", "email", "private", "di",
+                    "in", "from", "dari", "ini",
+                ]
+                .contains(&bare)
+        })
+        .collect();
+    let words = kept.join(" ");
+    if sensitive(&words) { String::new() } else { words }
+}
+
+/// The public first half of "kurs dolar buat invoice klien". Only that half is offered.
+pub(in crate::pages) fn public_half(question: &str) -> Option<String> {
+    let words = query(question);
+    let lower = words.to_lowercase();
+    let at = [" untuk ", " utk ", " buat ", " for ", ", "]
+        .iter()
+        .filter_map(|join| lower.find(join))
+        .min()?;
+    let half = words.get(..at)?.trim();
+    (need(half) == Need::Web && !sensitive(half)).then(|| half.to_owned())
+}
+
+/// Skips "tolong", "bro" and the like in front of a request.
+fn lead(question: &str) -> &str {
+    strip(question.trim(), &[
+        "tolong", "coba", "please", "bro", "masbro", "mas", "min", "halo", "hai", "hi", "hey",
+        "bisa", "bantu", "can you", "could you",
+    ])
+}
+
+fn strip<'a>(mut rest: &'a str, words: &[&str]) -> &'a str {
+    for _ in 0..4 {
+        let lower = rest.to_ascii_lowercase();
+        let Some(prefix) = words
+            .iter()
+            .filter(|p| {
+                lower
+                    .strip_prefix(**p)
+                    .is_some_and(|s| !s.starts_with(char::is_alphanumeric))
+            })
+            .max_by_key(|p| p.len())
+        else {
+            break;
+        };
+        rest = rest[prefix.len()..]
+            .trim_start_matches(|c: char| c.is_whitespace() || ",:;-".contains(c));
+    }
+    rest
+}
+
+/// The subject of "cari info beasiswa di internet".
+fn between(request: &str) -> Option<String> {
+    let lower = request.to_ascii_lowercase();
+    let from = VERBS
+        .iter()
+        .filter(|verb| lower.strip_prefix(**verb).is_some_and(|s| s.starts_with(' ')))
+        .map(|verb| verb.len())
+        .max()?;
+    let (at, to) = WHERE
+        .iter()
+        .filter_map(|place| {
+            let at = spot(&lower, place).filter(|at| *at > from)?;
+            let to = at + place.len();
+            let next = parts(&lower[to..]);
+            let next = next.first().copied().unwrap_or_default();
+            // "Find an online course" names a kind of course, and "di web klien" a thing.
+            let stands = match *place {
+                "online" => ["", "dong", "ya", "please", "now", "sekarang"].contains(&next),
+                _ => !SITES.contains(&next),
+            };
+            stands.then_some((at, to))
+        })
+        .min()?;
+    let subject = format!("{} {}", request[from..at].trim(), request[to..].trim_start_matches([' ', ',', ':']));
+    let subject = subject.trim();
+    subject.chars().any(char::is_alphanumeric).then(|| subject.to_owned())
+}
+
+/// Strip the control phrase while keeping product names, version numbers and URL path case.
+pub(in crate::pages) fn query(question: &str) -> String {
+    let start = lead(question);
+    let subject = between(start);
+    let mut rest = match &subject {
+        Some(subject) => subject.as_str(),
+        None => strip(strip(start, ASKS), &[
+            "for", "tentang", "soal", "about", "cari", "cariin", "carikan", "cek", "cekin",
+            "search for", "look up",
+        ]),
+    };
+    if !rest.contains(char::is_alphanumeric) {
+        return String::new();
+    }
+    // "Harga kopi, cek internet dong" ends with the request.
+    let lower = rest.to_ascii_lowercase();
+    let bare = lower.trim_end_matches(['?', '!', '.', ' ']);
+    let bare = [" dong", " ya", " please"]
+        .iter()
+        .fold(bare, |s, end| s.strip_suffix(end).unwrap_or(s));
+    if let Some(start) = ASKS
+        .iter()
+        .filter_map(|ask| bare.strip_suffix(ask).filter(|s| s.ends_with([' ', ','])).map(str::len))
+        .min()
+        .filter(|start| *start > 1)
+    {
+        rest = rest[..start].trim_end_matches([' ', ',', ';']);
+    }
+    let lower = rest.to_ascii_lowercase();
+    let bare = lower.trim_end_matches(['?', '!', '.', ' ']);
+    if let Some(start) = [" please", " ya"].iter().find_map(|end| bare.strip_suffix(end)) {
+        rest = &rest[..start.len()];
+    }
+    rest.split_whitespace()
+        .filter_map(|part| {
+            if part.contains("://") {
+                return Some(link(part));
+            }
+            match part
+                .trim_end_matches(['?', '!', ','])
+                .to_lowercase()
+                .as_str()
+            {
+                "dong" | "dongh" | "kok" | "kog" | "sih" => None,
+                "brp" => Some("berapa".to_owned()),
+                _ => Some(part.trim_end_matches(['?', '!']).to_owned()),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A pasted link without the marks around it and without the campaign tags behind it.
+fn link(raw: &str) -> String {
+    let bare = raw.trim_end_matches(['?', '!', ',', '.', ')', ';', ':']);
+    let Ok(mut url) = Url::parse(bare) else {
+        return raw.to_owned();
+    };
+    let tag = |key: &str| {
+        key.starts_with("utm_") || ["fbclid", "gclid", "igshid", "si", "ref", "source"].contains(&key)
+    };
+    if url.query_pairs().any(|(key, _)| tag(&key)) {
+        let kept: Vec<(String, String)> = url
+            .query_pairs()
+            .filter(|(key, _)| !tag(key))
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
+        url.set_query(None);
+        if !kept.is_empty() {
+            url.query_pairs_mut().extend_pairs(kept);
+        }
+    } else if url.fragment().is_none() {
+        return bare.to_owned();
+    }
+    url.set_fragment(None);
+    url.into()
+}
+
+const PLACES: &[&str] = &[
+    "jakarta", "bandung", "surabaya", "medan", "semarang", "yogyakarta", "jogja", "solo",
+    "surakarta", "malang", "denpasar", "bali", "makassar", "palembang", "bogor", "depok",
+    "bekasi", "tangerang", "padang", "pekanbaru", "batam", "banjarmasin", "balikpapan",
+    "samarinda", "pontianak", "manado", "ambon", "jayapura", "mataram", "kupang", "lampung",
+    "indonesia", "malaysia", "kuala lumpur", "singapore", "singapura", "thailand", "bangkok",
+    "japan", "jepang", "tokyo", "osaka", "seoul", "korea", "china", "beijing", "india", "delhi",
+    "australia", "sydney", "melbourne", "london", "paris", "berlin", "amsterdam", "new york",
+    "los angeles", "dubai", "mecca", "mekah",
+];
+const TIMES: &[&str] = &[
+    "hari ini", "saat ini", "tahun ini", "bulan ini", "minggu ini", "sekarang", "terbaru",
+    "terkini", "besok", "lusa", "kemarin", "this year", "today", "tomorrow", "yesterday", "now",
+    "latest", "current",
+];
+
+/// `text` without the first place where `phrase` stands as whole words.
+fn drop_phrase(text: &str, phrase: &str) -> String {
+    let lower = text.to_lowercase();
+    // Lowercasing can move byte positions in a few scripts. Then the text stays as it is.
+    let Some(at) = spot(&lower, phrase).filter(|_| lower.len() == text.len()) else {
+        return text.to_owned();
+    };
+    match (text.get(..at), text.get(at + phrase.len()..)) {
+        (Some(before), Some(after)) => {
+            let joined = format!("{before} {after}");
+            joined.split_whitespace().collect::<Vec<_>>().join(" ")
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// Completes a short follow-up such as "kalau tahun lalu?" with the previous search.
+pub(in crate::pages) fn followup(last: &str, prompt: &str, this_year: i32) -> Option<String> {
+    let text = plain(prompt);
+    let text = text.trim_end_matches(['?', '!', '.', ' ']);
+    if parts(text).len() > 8 || last.trim().is_empty() || last.contains("://") {
+        return None;
+    }
+    let mut rest = text;
+    // A time or a place alone is a follow-up of its own.
+    let mut led = TIMES.contains(&text) || PLACES.contains(&text);
+    for _ in 0..4 {
+        let Some(tail) = [
+            "bagaimana dengan", "gimana dengan", "how about", "what about", "bandingkan dengan",
+            "compare with", "compare to", "kalau yang", "kalau", "kalo", "terus", "trus",
+            "gimana", "bagaimana", "and", "dan", "yang", "untuk", "for", "di", "in", "dengan",
+        ]
+        .iter()
+        .find_map(|lead| rest.strip_prefix(lead).filter(|s| s.is_empty() || s.starts_with(' ')))
+        else {
+            break;
+        };
+        // "Di Bandung" alone is a follow-up only as the start of a very short message.
+        led |= !matches!(rest.split(' ').next(), Some("for" | "untuk" | "dan" | "and"))
+            || parts(text).len() <= 4;
+        rest = tail.trim_start();
+    }
+    // "Terus gimana dong?" names nothing to search for.
+    let fillers = ["dong", "ya", "sih", "nih", "deh", "bro", "please"];
+    while let Some(last) = rest.split(' ').next_back().filter(|last| fillers.contains(last)) {
+        rest = rest[..rest.len() - last.len()].trim_end();
+    }
+    if !led || rest.is_empty() || parts(rest).len() > 4 {
+        return None;
+    }
+    let past = mentions(rest, &["tahun lalu", "tahun sebelumnya", "last year", "previous year"]);
+    let compares = mentions(text, &["bandingkan", "compare"]);
+    let named = parts(rest).iter().find_map(|w| year(w));
+    let time = past || named.is_some() || TIMES.contains(&rest);
+    let place = PLACES.iter().find(|place| holds(rest, place));
+    // Anything else must be a bare name, so "kalau gagal, ulangi" is not taken for a search.
+    if !time
+        && place.is_none()
+        && (own(rest) || parts(rest).len() > 3 || text.contains(',') || !prompt.trim().ends_with('?'))
+    {
+        return None;
+    }
+    let mut base = last.trim_end_matches(['?', '!', '.']).to_owned();
+    if time {
+        let held = parts(&base.to_lowercase()).iter().find_map(|w| year(w));
+        for phrase in TIMES {
+            base = drop_phrase(&base, phrase);
+        }
+        if let Some(held) = held {
+            base = drop_phrase(&base, &held.to_string());
+        }
+        if base.is_empty() {
+            return None;
+        }
+        let from = held.unwrap_or(this_year);
+        return Some(match (past, compares, named) {
+            (true, true, _) => format!("{base} {} {from}", from - 1),
+            (true, false, _) => format!("{base} {}", from - 1),
+            (_, _, Some(named)) => format!("{base} {named}"),
+            _ => format!("{base} {rest}"),
+        });
+    }
+    if place.is_some() {
+        for old in PLACES {
+            base = drop_phrase(&base, &format!("di {old}"));
+            base = drop_phrase(&base, &format!("in {old}"));
+            base = drop_phrase(&base, old);
+        }
+    }
+    Some(format!("{base} {rest}"))
+}
+
+#[cfg(test)]
+#[path = "intent_tests.rs"]
+mod tests;

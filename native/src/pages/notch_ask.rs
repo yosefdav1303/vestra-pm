@@ -485,16 +485,16 @@ fn translate_prompt(source_lang: Option<&str>, target: &str) -> String {
 /// A notch window never visits Settings, so its copy of the provider choice can be empty;
 /// read the saved choice — or any maker holding a key — before routing.
 fn ensure_provider(s: &mut App) {
-    if !s.chat.provider.is_empty() {
+    if !s.set.ai.choice.is_empty() {
         return;
     }
     if let Some(choice) = s.store.setting(super::ai::CHOICE) {
-        s.chat.provider = choice;
+        s.set.ai.choice = choice;
         return;
     }
     for maker in super::ai::MAKERS.iter() {
         if matches!(super::ai::key(maker.id), Ok(Some(_))) {
-            s.chat.provider = maker.id.to_owned();
+            s.set.ai.choice = maker.id.to_owned();
             return;
         }
     }
@@ -504,7 +504,7 @@ fn route_for(s: &mut App) -> Result<super::ai::Route, String> {
     ensure_provider(s);
     match super::ai::route(s) {
         Ok(Some(route)) => Ok(route),
-        Ok(None) => Err(t("Set a model in Assistant first.").to_owned()),
+        Ok(None) => Err(t("Choose a model in Vestra Bot first.").to_owned()),
         Err(error) => Err(error),
     }
 }
@@ -582,7 +582,7 @@ pub fn translate_submit(s: &mut App, _tx: &mut rune::Tx) {
     let source_lang = source_choice(s.island.tr_source);
     let (target, _) = target_choice(s.island.tr_target);
     // The free route needs no provider at all; only touch keys/settings when one was configured.
-    let configured = !s.chat.provider.is_empty() || s.store.setting(super::ai::CHOICE).is_some();
+    let configured = !s.set.ai.choice.is_empty() || s.store.setting(super::ai::CHOICE).is_some();
     let route = configured.then(|| route_for(s).ok()).flatten();
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {

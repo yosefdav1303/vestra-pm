@@ -4,15 +4,28 @@ use chrono::TimeZone;
 use chrono::{DateTime, Local, NaiveDate};
 use rusqlite::{Connection, TransactionBehavior, params};
 
+mod gather;
 mod jobs;
 mod language;
+pub mod learn;
+pub mod left_behind;
+mod news;
+mod profile;
 mod reports;
+pub mod routine;
+mod routine_words;
+mod skills;
 mod web;
-pub use jobs::Job;
-pub use language::parse;
+pub use jobs::{DAYS, Job};
+pub use language::parse_at;
 #[cfg(test)]
-use language::parse_at;
+pub use language::parse;
+pub use left_behind::{Reason, Reminder, Wish, wish};
+pub use news::{Extra, Fix};
+pub use profile::{Animal, Builtin, ModelRef, Motion};
 pub use reports::Report;
+pub use routine_words::{needs, points_back, retimed, terms, wanted};
+pub use skills::{Origin, Procedure, Proposed, Skill, Version};
 pub use web::web_watch;
 #[cfg(test)]
 #[path = "bots/tests.rs"]
@@ -20,6 +33,12 @@ mod v2_tests;
 
 #[derive(Clone)]
 pub struct Bot {
+    /// `None` until the user picks one; local work needs no model.
+    pub model: Option<ModelRef>,
+    pub animal: Animal,
+    pub motion: Motion,
+    /// Built-in abilities the user turned off.
+    pub off: Vec<Builtin>,
     pub id: i64,
     pub project: Option<i64>,
     pub name: String,
@@ -41,7 +60,9 @@ pub struct Run {
     pub note: Option<i64>,
     pub follow_up: Option<i64>,
     pub tasks: Vec<i64>,
-    project: Option<i64>,
+    pub extra: Extra,
+    mark: i64,
+    pub project: Option<i64>,
 }
 
 #[derive(Default)]
@@ -49,8 +70,18 @@ pub struct Fleet {
     pub bots: Vec<Bot>,
     pub runs: Vec<Run>,
     pub jobs: Vec<Job>,
+    pub reminders: Vec<Reminder>,
+    snoozes: Vec<(i64, i64, NaiveDate)>,
+    states: Vec<routine::State>,
     opened: NaiveDate,
     web: Option<web::Running>,
+}
+
+/// The job's bot still runs schedules, and checks the web if the job needs that.
+fn scheduled(bots: &[Bot], job: &Job) -> bool {
+    let off = |what| bots.iter().any(|b| b.id == job.bot && b.off.contains(&what));
+    let web = job.web_url().is_some() || job.searches();
+    !off(Builtin::Schedules) && !(web && off(Builtin::Web))
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -102,6 +133,8 @@ impl Fleet {
         {
             db.execute_batch("ALTER TABLE bots ADD COLUMN project INTEGER; ALTER TABLE bots ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;").map_err(err)?;
         }
+        profile::migrate(db)?;
+        skills::migrate(db)?;
         let migrated: bool = db
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bot_runs') WHERE name='sources')",
@@ -151,6 +184,9 @@ impl Fleet {
                 }
             }
         }
+        news::migrate(db)?;
+        left_behind::migrate(db)?;
+        routine::migrate(db)?;
         let mut fleet = Self::default();
         fleet.interacted();
         fleet.refresh(db)?;
@@ -162,11 +198,22 @@ impl Fleet {
         self.opened = Local::now().date_naive();
     }
 
+    /// Jobs set for "when you first open Vestra" wait for the main window, not the tray.
+    pub fn in_background(&mut self) {
+        self.opened = NaiveDate::default();
+    }
+
     fn bots(db: &Connection) -> Result<Vec<Bot>, String> {
-        db.prepare("SELECT id,name,instructions,daily,hour,watch,project FROM bots WHERE archived=0 ORDER BY id").map_err(err)?
+        db.prepare("SELECT id,name,instructions,daily,hour,watch,project,model,animal,motion,builtins_off FROM bots WHERE archived=0 ORDER BY id").map_err(err)?
             .query_map([], |r| {
+                let id = r.get(0)?;
+                let (animal, motion) = profile::look(id, r.get(8)?, r.get(9)?);
                 Ok(Bot {
-                    id: r.get(0)?,
+                    id,
+                    model: profile::model(r.get(7)?),
+                    animal,
+                    motion,
+                    off: profile::off(r.get(10)?),
                     name: r.get(1)?,
                     instructions: r.get(2)?,
                     daily: r.get(3)?,
@@ -181,15 +228,19 @@ impl Fleet {
     fn refresh(&mut self, db: &Connection) -> Result<(), String> {
         let bots = Self::bots(db)?;
         let jobs = Job::read(db)?;
-        let runs=db.prepare("SELECT id,bot,title,body,at,status,job,note,follow_up,sources,project FROM bot_runs WHERE bot IN (SELECT id FROM bots WHERE archived=0) ORDER BY id DESC").map_err(err)?
+        let runs=db.prepare("SELECT id,bot,title,body,at,status,job,note,follow_up,sources,project,mark,extra FROM bot_runs WHERE bot IN (SELECT id FROM bots WHERE archived=0) ORDER BY id DESC").map_err(err)?
         .query_map([],|r| {
             let sources:String=r.get(9)?;
             Ok(Run {
                 id:r.get(0)?,bot:r.get(1)?,title:r.get(2)?,body:r.get(3)?,at:r.get(4)?,status:r.get(5)?,
                 job:r.get(6)?,note:r.get(7)?,follow_up:r.get(8)?,
                 tasks:serde_json::from_str(&sources).unwrap_or_default(),project:r.get(10)?,
+                mark:r.get(11)?,extra:news::extra(r.get(12)?),
             })
         }).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
+        self.reminders = left_behind::read(db)?;
+        self.snoozes = Self::read_snoozes(db)?;
+        self.states = routine::read(db)?;
         (self.bots, self.jobs, self.runs) = (bots, jobs, runs);
         Ok(())
     }
@@ -248,7 +299,10 @@ impl Fleet {
         if name.trim().is_empty() {
             return Err(t("Enter a bot name.").into());
         }
-        if db.execute("UPDATE OR IGNORE bots SET name=?,instructions=? WHERE id=? AND id<>0 AND archived=0",params![name.trim(),instructions.trim(),id]).map_err(err)?==0 {
+        if id == 0 && self.bots.iter().any(|b| b.id == 0 && b.name != name.trim()) {
+            return Err(t("Vestra keeps its name.").into());
+        }
+        if db.execute("UPDATE OR IGNORE bots SET name=?,instructions=? WHERE id=? AND archived=0",params![name.trim(),instructions.trim(),id]).map_err(err)?==0 {
             return Err(t("Bot name already in use.").into());
         }
         self.refresh(db)
@@ -351,6 +405,7 @@ impl Fleet {
             .map_err(err)?;
         job.validate(&tx)?;
         let id = job.persist(&tx)?;
+        routine::restart(&tx, job, id)?;
         tx.commit().map_err(err)?;
         self.refresh(db)?;
         Ok(id)
@@ -372,6 +427,10 @@ impl Fleet {
         if job.enabled != enabled {
             if enabled {
                 job.validate(&tx)?;
+                if job.ask().is_some() {
+                    job.approve(Local::now());
+                }
+                routine::restart(&tx, &job, id)?;
             }
             job.enabled = enabled;
             job.persist(&tx)?;
@@ -389,6 +448,8 @@ impl Fleet {
     pub fn delete_job(&mut self, db: &mut Connection, id: i64) -> Result<(), String> {
         let tx = db.transaction().map_err(err)?;
         tx.execute("DELETE FROM bot_job_deadlines WHERE job=?", [id])
+            .map_err(err)?;
+        tx.execute("DELETE FROM bot_asks WHERE job=?", [id])
             .map_err(err)?;
         tx.execute("DELETE FROM bot_jobs WHERE id=?", [id])
             .map_err(err)?;
@@ -487,27 +548,38 @@ impl Fleet {
         Ok(id)
     }
 
+    /// Whether anything of a bot can still happen by itself.
+    pub fn active(&self) -> bool {
+        self.jobs.iter().any(|job| job.enabled) || self.reminders.iter().any(|held| held.enabled)
+    }
+
     pub fn tick(&mut self, db: &mut Connection) -> Result<bool, String> {
         let local = self.tick_at(db, Local::now())?;
         Ok(self.poll_web(db)? || local)
     }
 
     fn tick_at(&mut self, db: &mut Connection, now: DateTime<Local>) -> Result<bool, String> {
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(err)?;
         let mut changed = false;
-        for job in Job::read(&tx)?
-            .into_iter()
-            .filter(|j| j.enabled && j.web_url().is_none())
-        {
-            changed |= job.check(&tx, now, self.opened)?;
+        // The reminder alone must not take the write lock on every check.
+        if self.jobs.iter().any(|j| j.enabled) {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(err)?;
+            let bots = Self::bots(&tx)?;
+            for job in Job::read(&tx)?
+                .into_iter()
+                .filter(|j| {
+                    j.enabled && j.web_url().is_none() && j.ask().is_none() && scheduled(&bots, j)
+                })
+            {
+                changed |= job.check(&tx, now, self.opened)?;
+            }
+            tx.commit().map_err(err)?;
         }
-        tx.commit().map_err(err)?;
         if changed {
             self.refresh(db)?;
         }
-        Ok(changed)
+        Ok(self.remind_at(db, now)? || changed)
     }
 }
 

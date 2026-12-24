@@ -1,5 +1,5 @@
 use super::{assistant, bot_requests, bot_view, calendar, estimate, notch, planning, quickadd};
-use crate::{App, i18n::t, ui};
+use crate::{App, bots::Builtin, i18n::t, ui};
 use chrono::{DateTime, Local};
 use rune::TextEdit;
 use rusqlite::{Connection, params};
@@ -121,9 +121,10 @@ impl Calendar {
         }
         let mut blocks = db
             .prepare(
-                "SELECT b.task_id,b.id,b.starts_at,b.ends_at,b.remind
+                "SELECT b.task_id,b.id,b.starts_at,b.ends_at,b.remind,
+                 ?1 IS NULL OR t.project_id IS ?1
                  FROM work_blocks b JOIN tasks t ON b.task_id=t.id
-                 WHERE (?1 IS NULL OR t.project_id=?1) AND t.deleted_at IS NULL
+                 WHERE t.deleted_at IS NULL
                  AND t.status NOT IN ('done','cancelled') AND b.ends_at>?2 AND b.starts_at<?3
                  ORDER BY b.starts_at",
             )
@@ -134,9 +135,15 @@ impl Calendar {
         let mut busy = Vec::new();
         let mut sessions = Vec::new();
         while let Some(row) = rows.next().map_err(err)? {
+            let (start, end) = (row.get(2).map_err(err)?, row.get(3).map_err(err)?);
+            // Outside the bot's scope, only the busy time range may be used.
+            if !row.get::<_, bool>(5).map_err(err)? {
+                busy.push((start, end));
+                continue;
+            }
             let slot = Session {
-                start: row.get(2).map_err(err)?,
-                end: row.get(3).map_err(err)?,
+                start,
+                end,
                 id: Some(row.get(1).map_err(err)?),
             };
             if row.get::<_, bool>(4).map_err(err)? {
@@ -153,12 +160,19 @@ impl Calendar {
                 .filter(|&v| (now..before).contains(&v))
                 .map(|v| (v, v + 1)),
         );
-        busy.sort_unstable();
         Ok(Self { busy, sessions })
     }
 
     fn existing(&self, task: i64) -> Option<Session> {
         self.sessions.iter().find(|s| s.0 == task).map(|s| s.1)
+    }
+
+    /// The end of a busy time that overlaps the range. Touching ranges do not overlap.
+    fn conflict(&self, start: i64, end: i64) -> Option<i64> {
+        self.busy
+            .iter()
+            .find(|&&(a, b)| a < end && b > start)
+            .map(|v| v.1)
     }
 
     fn find(&mut self, now: i64, before: i64, item: &Item) -> Option<Session> {
@@ -173,18 +187,13 @@ impl Calendar {
             let mut start = planning::at(day, "09:00")?.max(from);
             let limit = planning::at(day, "17:00")?.min(before);
             start = (start + 59).div_euclid(60) * 60;
-            for &(a, b) in &self.busy {
-                if a >= start + seconds {
-                    break;
+            while start + seconds <= limit {
+                let end = start + seconds;
+                if let Some(busy_until) = self.conflict(start, end) {
+                    start = (busy_until + 59).div_euclid(60) * 60;
+                    continue;
                 }
-                if b > start {
-                    start = (b + 59).div_euclid(60) * 60;
-                }
-            }
-            let end = start + seconds;
-            if end <= limit {
-                let insert = self.busy.partition_point(|v| v.0 < start);
-                self.busy.insert(insert, (start, end));
+                self.busy.push((start, end));
                 return Some(Session {
                     start,
                     end,
@@ -271,7 +280,7 @@ impl Plan {
         }
         let before = self.before.ok_or_else(changed)?;
         let created = vestra_core::immediate_write(db, |tx| {
-            let current = Calendar::read(tx, scope, now, before)?;
+            let mut current = Calendar::read(tx, scope, now, before)?;
             let mut created = Vec::new();
             for (index, item) in self.items.iter().enumerate().filter(|(_, i)| i.selected) {
                 let task = item.task.id;
@@ -283,26 +292,16 @@ impl Plan {
                     || slot.end <= slot.start
                     || item.minutes.and_then(|v| v.checked_mul(60)) != Some(slot.end - slot.start)
                     || current.existing(task).is_some()
-                    || current
-                        .busy
-                        .iter()
-                        .any(|&(a, b)| a < slot.end && b > slot.start)
+                    || current.conflict(slot.start, slot.end).is_some()
                 {
                     return Err(changed());
                 }
-                let count = tx
-                    .execute(
-                        "INSERT INTO work_blocks(task_id,starts_at,ends_at,remind)
-                     SELECT ?1,?2,?3,0 WHERE NOT EXISTS (
-                         SELECT 1 FROM work_blocks b JOIN tasks t ON t.id=b.task_id
-                         WHERE t.deleted_at IS NULL AND t.status NOT IN ('done','cancelled')
-                         AND b.starts_at<?3 AND b.ends_at>?2)",
-                        params![task, slot.start, slot.end],
-                    )
-                    .map_err(|e| e.to_string())?;
-                if count != 1 {
-                    return Err(changed());
-                }
+                tx.execute(
+                    "INSERT INTO work_blocks(task_id,starts_at,ends_at,remind) VALUES(?1,?2,?3,0)",
+                    params![task, slot.start, slot.end],
+                )
+                .map_err(|e| e.to_string())?;
+                current.busy.push((slot.start, slot.end));
                 created.push((index, tx.last_insert_rowid()));
             }
             if created.is_empty() {
@@ -396,7 +395,7 @@ impl Plan {
     }
 }
 
-fn request(words: &str) -> bool {
+pub(super) fn request(words: &str) -> bool {
     let has = |phrases: &[&str]| phrases.iter().any(|p| words.contains(p));
     has(&[
         "susun waktu",
@@ -469,6 +468,9 @@ fn duration(words: &str) -> Option<i64> {
 
 pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
     let words = prompt.trim().to_lowercase();
+    if !bot_view::allows(s, Builtin::Calendar) {
+        return request(&words) && bot_requests::turned_off(s, prompt, Builtin::Calendar);
+    }
     let now = Local::now();
     let scope = bot_view::scope(s);
     let prior = s.chat.slots.last().filter(|p| {

@@ -1,0 +1,488 @@
+//! The reminder about tasks left behind: its card, its settings in My work, and opening
+//! a report from a notification or a list.
+
+use super::bot_requests::{self, Outcome};
+use super::bot_view::{self, change, hint, label};
+use super::parts::{Look, btn, face};
+use super::task_bulk::{self, Snapshot};
+use crate::bots::{Builtin, Extra, Reminder, Run, Wish, wish};
+use crate::i18n::t;
+use crate::{App, Page, ui};
+use rune::{El, TextEdit, col, el, row, spacer, text};
+use rune_kit::{Kit, TextInput};
+
+#[derive(Default)]
+pub struct State {
+    form: Option<Form>,
+    /// Tasks marked done from a reminder, kept so each can be taken back.
+    done: Vec<Snapshot>,
+}
+
+struct Form {
+    days: u8,
+    time: TextEdit,
+    stale: TextEdit,
+}
+
+/// "8", "8.30" and "08:30" as minutes after midnight.
+pub(super) fn minute_of(words: &str) -> Result<u32, String> {
+    let words = words.trim().replace('.', ":");
+    let (hour, minute) = words.split_once(':').unwrap_or((&words, "0"));
+    match (hour.trim().parse::<u32>(), minute.trim().parse::<u32>()) {
+        (Ok(hour), Ok(minute)) if hour < 24 && minute < 60 => Ok(hour * 60 + minute),
+        _ => Err(t("Enter a time such as 08:30.").into()),
+    }
+}
+
+pub(super) fn time_words(minute: u32) -> String {
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+const SHORT: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// One button per weekday. `at` finds the chosen days in the open form.
+pub(super) fn day_buttons(
+    key: &'static str,
+    days: u8,
+    at: fn(&mut App) -> Option<&mut u8>,
+    k: &Kit,
+) -> El {
+    row()
+        .gap(6.)
+        .flex_wrap()
+        .children(SHORT.iter().enumerate().map(|(i, name)| {
+            let on = days & (1 << i) != 0;
+            let look = if on { Look::Primary } else { Look::Outline };
+            btn(None, t(name), look, false, k)
+                .key(format!("{key}-{i}"))
+                .checked(on)
+                .on_press(move |s: &mut App| {
+                    if let Some(days) = at(s) {
+                        *days ^= 1 << i;
+                    }
+                })
+        }))
+}
+
+/// Handles "ingatkan kalau ada task yang nggak dilanjut" and what changes or stops it.
+pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
+    let Some(asked) = wish(prompt) else {
+        return false;
+    };
+    match asked {
+        Err(message) => bot_requests::answer(s, prompt, message, Outcome::default()),
+        Ok(asked) => {
+            let on = matches!(asked, Wish::On { .. });
+            if on && bot_requests::turned_off(s, prompt, Builtin::Schedules) {
+                return true;
+            }
+            let bot = s.bot_ui.active;
+            let next = asked.apply(s.bot_ui.fleet.reminder(bot), bot);
+            let words = if save(s, &next) {
+                said(&next)
+            } else {
+                let error = s.bot_ui.error.take();
+                error.unwrap_or_else(|| t("Not saved").into())
+            };
+            bot_requests::answer(s, prompt, words, Outcome::about_reminder());
+        }
+    }
+    true
+}
+
+fn said(held: &Reminder) -> String {
+    if held.enabled {
+        format!("{}\n\n{}", t("The task reminder is on."), held.summary())
+    } else {
+        t("The task reminder is off. Nothing will be reminded until you turn it on.").into()
+    }
+}
+
+fn save(s: &mut App, next: &Reminder) -> bool {
+    change(s, |f, db| f.set_reminder(db, next, chrono::Local::now())).is_some()
+}
+
+fn toggle(s: &mut App) {
+    let bot = s.bot_ui.active;
+    let mut next = s.bot_ui.fleet.reminder(bot).cloned();
+    match &mut next {
+        Some(held) => held.enabled = !held.enabled,
+        None => next = Some(Reminder::new(bot)),
+    }
+    save(s, &next.unwrap());
+}
+
+fn edit(s: &mut App) {
+    let bot = s.bot_ui.active;
+    let held = s.bot_ui.fleet.reminder(bot).cloned();
+    let held = held.unwrap_or_else(|| Reminder::new(bot));
+    bot_view::show_work(s, None);
+    s.bot_ui.remind.form = Some(Form {
+        days: held.days,
+        time: TextEdit::new(time_words(held.minute)),
+        stale: TextEdit::new(held.stale.to_string()),
+    });
+}
+
+fn submit(s: &mut App) {
+    let bot = s.bot_ui.active;
+    let Some(form) = &s.bot_ui.remind.form else {
+        return;
+    };
+    let mut next = s.bot_ui.fleet.reminder(bot).cloned();
+    let next = next.get_or_insert_with(|| Reminder::new(bot));
+    next.enabled = true;
+    next.days = form.days;
+    match minute_of(&form.time.text) {
+        Ok(minute) => next.minute = minute,
+        Err(error) => return s.bot_ui.error = Some(error),
+    }
+    // Zero is refused with the sentence that names the allowed range.
+    next.stale = form.stale.text.trim().parse().unwrap_or(0);
+    if save(s, next) {
+        s.bot_ui.remind.form = None;
+    }
+}
+
+impl State {
+    pub(super) fn close(&mut self) {
+        self.form = None;
+    }
+    pub(super) fn editing(&self) -> bool {
+        self.form.is_some()
+    }
+}
+
+fn buttons(s: &App, k: &Kit) -> [El; 2] {
+    let on = s.bot_ui.fleet.reminder(s.bot_ui.active).is_some_and(|held| held.enabled);
+    let (words, look) = if on { ("Turn off", Look::Ghost) } else { ("Turn on", Look::Primary) };
+    let change = btn(None, t("Change"), Look::Outline, true, k)
+        .key("remind-edit")
+        .on_press(edit);
+    let switch = btn(None, t(words), look, true, k)
+        .key("remind-toggle")
+        .on_press(toggle);
+    if on { [change, switch] } else { [switch, change] }
+}
+
+/// The reminder's place in My work.
+pub(super) fn settings(s: &App, k: &Kit) -> El {
+    let held = s.bot_ui.fleet.reminder(s.bot_ui.active).filter(|held| held.enabled);
+    let mut body = col()
+        .key("remind-settings")
+        .w_full()
+        .py(10.)
+        .gap(8.)
+        .border_sides([0., 0., 1., 0.], k.c.border_muted)
+        .child(
+            row()
+                .gap(8.)
+                .center_y()
+                .child(label(t("Task reminder"), k))
+                .child(hint(t(if held.is_some() { "On" } else { "Off" }), k)),
+        );
+    let Some(form) = &s.bot_ui.remind.form else {
+        let about = held.map_or_else(
+            || t("Get a short list of tasks that stopped moving. Nothing is sent anywhere.").into(),
+            Reminder::summary,
+        );
+        return body
+            .child(text(about).font(face(13., 500.)).color(k.c.text_base).wrap())
+            .child(row().gap(6.).flex_wrap().children(buttons(s, k)));
+    };
+    body = body
+        .child(hint(t("Days"), k))
+        .child(day_buttons("remind-day", form.days, form_days, k))
+        .child(
+            row()
+                .gap(16.)
+                .flex_wrap()
+                .child(field(t("Time"), "remind-time", &form.time, |form| &mut form.time, k))
+                .child(field(
+                    t("Days without change"),
+                    "remind-stale",
+                    &form.stale,
+                    |form| &mut form.stale,
+                    k,
+                )),
+        );
+    body.child(
+        row()
+            .gap(6.)
+            .child(
+                btn(None, t("Save"), Look::Primary, false, k)
+                    .key("remind-save")
+                    .on_press(submit),
+            )
+            .child(
+                btn(None, t("Cancel"), Look::Ghost, false, k)
+                    .key("remind-cancel")
+                    .on_press(|s: &mut App| {
+                        s.bot_ui.remind.form = None;
+                        s.bot_ui.error = None;
+                    }),
+            ),
+    )
+}
+
+fn form_days(s: &mut App) -> Option<&mut u8> {
+    s.bot_ui.remind.form.as_mut().map(|form| &mut form.days)
+}
+
+fn field(
+    name: &str,
+    key: &'static str,
+    edit: &TextEdit,
+    at: fn(&mut Form) -> &mut TextEdit,
+    k: &Kit,
+) -> El {
+    col().gap(6.).child(hint(name, k)).child(
+        TextInput::new(edit)
+            .width(Some(140.))
+            .on_edit(move |s: &mut App| {
+                at(s.bot_ui.remind.form.get_or_insert_with(|| Form {
+                    days: 0,
+                    time: TextEdit::new(""),
+                    stale: TextEdit::new(""),
+                }))
+            })
+            .on_submit(|s: &mut App, _| submit(s))
+            .build(k)
+            .key(key),
+    )
+}
+
+/// Buttons under the answer to a typed request about the reminder.
+pub(super) fn answer_buttons(s: &App, k: &Kit) -> [El; 2] {
+    buttons(s, k)
+}
+
+fn finish(s: &mut App, id: i64) {
+    match task_bulk::finish(s, id) {
+        Some(before) => {
+            s.bot_ui.remind.done.retain(|held| held.id != id);
+            s.bot_ui.remind.done.push(before);
+            s.bot_ui.error = None;
+        }
+        None => s.bot_ui.error = Some(s.store.error.clone().unwrap_or_else(|| t("Not saved").into())),
+    }
+}
+
+fn undo(s: &mut App, id: i64) {
+    let held = &mut s.bot_ui.remind.done;
+    if let Some(at) = held.iter().position(|held| held.id == id) {
+        let before = held.remove(at);
+        task_bulk::restore(s, before);
+    }
+}
+
+/// The tasks of a reminder as they are now, each with what can be done about it.
+fn tasks(s: &App, run: &Run, reasons: &[crate::bots::Reason], more: usize, k: &Kit) -> El {
+    let mut body = col().w_full().gap(4.);
+    let now = chrono::Local::now();
+    let active = s.bot_ui.fleet.reminder(run.bot).is_some_and(|held| held.enabled);
+    for (at, id) in run.tasks.iter().copied().enumerate() {
+        let mut line = row()
+            .key(format!("remind-task-{id}"))
+            .w_full()
+            .py(8.)
+            .gap(8.)
+            .flex_wrap()
+            .center_y()
+            .border_sides([0., 0., 1., 0.], k.c.border_muted);
+        let Some(task) = s.store.task(id) else {
+            body = body.child(line.child(hint(t("This task is no longer available."), k)));
+            continue;
+        };
+        let closed = matches!(task.status.as_str(), "done" | "cancelled");
+        let snoozed = s.bot_ui.fleet.snoozed(run.bot, id, now);
+        let state = if task.status == "done" {
+            t("Done").to_owned()
+        } else if closed {
+            t("Cancelled").to_owned()
+        } else if snoozed {
+            t("Reminder set for tomorrow").to_owned()
+        } else {
+            reasons.get(at).map(|reason| reason.words()).unwrap_or_default()
+        };
+        line = line.child(
+            col()
+                .min_w(180.)
+                .grow(1.)
+                .gap(2.)
+                .child(label(&task.title, k))
+                .child(hint(&state, k)),
+        );
+        let mut actions = row().gap(6.).child(
+            btn(None, t("Open"), Look::Outline, true, k)
+                .key(format!("remind-open-{id}"))
+                .on_press(move |s: &mut App| {
+                    s.page = Page::Tasks;
+                    s.edit_task(id);
+                }),
+        );
+        if !closed {
+            let bot = run.bot;
+            actions = actions
+                .children((active && !snoozed).then(|| {
+                    btn(None, t("Remind me tomorrow"), Look::Ghost, true, k)
+                        .key(format!("remind-later-{id}"))
+                        .on_press(move |s: &mut App| {
+                            change(s, |f, db| f.snooze(db, bot, id, chrono::Local::now()));
+                        })
+                }))
+                .child(
+                    btn(Some(&ui::CHECK), t("Done"), Look::Outline, true, k)
+                        .key(format!("remind-done-{id}"))
+                        .on_press(move |s: &mut App| finish(s, id)),
+                );
+        } else if s
+            .bot_ui
+            .remind
+            .done
+            .iter()
+            .any(|held| held.id == id && task_bulk::untouched(task, held))
+        {
+            actions = actions.child(
+                btn(None, t("Undo"), Look::Outline, true, k)
+                    .key(format!("remind-undo-{id}"))
+                    .on_press(move |s: &mut App| undo(s, id)),
+            );
+        }
+        body = body.child(line.child(actions));
+    }
+    if more > 0 {
+        body = body.child(hint(&crate::bots::left_behind::others(more), k));
+    }
+    body.child(
+        row().pt(4.).child(
+            btn(Some(&ui::BELL), t("Change reminder"), Look::Ghost, true, k)
+                .key("remind-change")
+                .on_press(move |s: &mut App| edit(s)),
+        ),
+    )
+}
+
+/// What a report shows in place of, or under, its text.
+pub(super) fn live(s: &App, run: &Run, k: &Kit) -> Option<El> {
+    match &run.extra {
+        Extra::Reminder { reasons, more } => Some(tasks(s, run, reasons, *more, k)),
+        Extra::Failed(fix) => super::bot_routine::fix(run, *fix, k),
+        _ => None,
+    }
+}
+
+pub(super) fn is_reminder(run: &Run) -> bool {
+    matches!(run.extra, Extra::Reminder { .. })
+}
+
+/// The dot that marks something the user has not looked at.
+pub(super) fn dot(k: &Kit) -> El {
+    el().size(7., 7.)
+        .radius(4.)
+        .fill(k.c.text_base)
+        .role("img")
+        .label(t("Unread").to_owned())
+}
+
+/// Opens a report as a conversation, so its questions and answers stay together.
+pub(super) fn open(s: &mut App, id: i64) {
+    let Some(run) = s.bot_ui.fleet.runs.iter().find(|run| run.id == id).cloned() else {
+        return;
+    };
+    super::assistant::switch_bot(s, run.bot);
+    if run.unread() {
+        change(s, |f, db| f.seen(db, id));
+    }
+    // An answer on its way keeps its conversation open.
+    if s.chat.busy() {
+        return bot_view::show_work(s, Some(id));
+    }
+    let held = s
+        .chat
+        .chats
+        .iter()
+        .find(|chat| chat.outcomes.iter().any(|out| out.run == Some(id)))
+        .map(|chat| chat.id);
+    if let Some(chat) = held {
+        return super::assistant_more::open(s, chat);
+    }
+    super::assistant_view::new_chat(s);
+    // The card under a reminder lists its tasks as they are now.
+    let words = if is_reminder(&run) {
+        run.body.lines().next().unwrap_or_default().to_owned()
+    } else {
+        run.body.clone()
+    };
+    s.chat.outcomes.push(Outcome::report(id, run.extra == Extra::Answer));
+    s.chat.thread.push((false, words));
+    super::assistant::save_chats(s);
+    let made = s.chat.current;
+    if let Some(chat) = s.chat.chats.iter_mut().find(|chat| Some(chat.id) == made) {
+        chat.title = run.title.chars().take(80).collect();
+    }
+    super::assistant::save_chats(s);
+}
+
+/// Where the notification about new reports leads.
+pub fn open_newest(s: &mut App) {
+    bot_view::enter(s, true);
+    let newest = s.bot_ui.fleet.runs.iter().find(|run| run.unread()).map(|run| run.id);
+    match newest {
+        Some(id) => open(s, id),
+        None => bot_view::show_work(s, None),
+    }
+}
+
+/// Unread reports of the open bot, listed above its conversations.
+pub(super) fn unread(s: &App, k: &Kit) -> Option<El> {
+    let mut list = col().w_full().pb(12.).gap(2.).child(ui::eyebrow(t("New reports"), k));
+    let mut any = false;
+    for run in s
+        .bot_ui
+        .fleet
+        .runs
+        .iter()
+        .filter(|run| run.bot == s.bot_ui.active && run.unread())
+        .take(5)
+    {
+        any = true;
+        list = list.child(report_row(run, "chat-report", k));
+    }
+    any.then_some(list)
+}
+
+pub(super) fn report_row(run: &Run, key: &str, k: &Kit) -> El {
+    let id = run.id;
+    row()
+        .key(format!("{key}-{id}"))
+        .w_full()
+        .h(36.)
+        .px(8.)
+        .gap(10.)
+        .center_y()
+        .radius(8.)
+        .hover_fill(k.c.hover)
+        .role("button")
+        .label(run.title.clone())
+        .focusable(true)
+        .press_on_return()
+        .children(run.unread().then(|| dot(k)))
+        .child(label(&run.title, k).min_w(0.))
+        .child(spacer())
+        .on_press(move |s: &mut App| open(s, id))
+}
+
+/// Shows one notification for reports nobody was told about yet.
+pub(super) fn announce(s: &mut App) {
+    let watching = s.page == Page::Assistant && !s.bot_ui.away;
+    let ui = &mut s.bot_ui;
+    if !ui.fleet.has_news() {
+        return;
+    }
+    match s.store.with_bots(|db| ui.fleet.news(db, watching)) {
+        Some(Ok(Some((title, body)))) => crate::tray::notify_reports(&title, &body),
+        Some(Err(error)) => ui.error = Some(error),
+        _ => {}
+    }
+}

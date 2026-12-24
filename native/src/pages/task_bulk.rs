@@ -64,23 +64,45 @@ fn apply(s: &mut App) {
     }
 }
 
+/// Marks one task done and keeps what is needed to take that back.
+pub fn finish(s: &mut App, id: i64) -> Option<Snapshot> {
+    let (status, completed_at) = s
+        .store
+        .task(id)
+        .map(|task| (task.status.clone(), task.completed_at))?;
+    let task = s
+        .store
+        .write(|connection| vestra_core::set_task_status(connection, id, "done".to_owned()))?;
+    Some(Snapshot {
+        id,
+        status,
+        completed_at,
+        target: "done",
+        target_completed_at: task.completed_at,
+    })
+}
+
+pub fn restore(s: &mut App, snapshot: Snapshot) {
+    if !s
+        .store
+        .task(snapshot.id)
+        .is_some_and(|task| untouched(task, &snapshot))
+    {
+        return;
+    }
+    s.store.write(|connection| {
+        vestra_core::restore_task_state(
+            connection,
+            snapshot.id,
+            snapshot.status,
+            snapshot.completed_at,
+        )
+    });
+}
+
 fn undo(s: &mut App) {
     for snapshot in std::mem::take(&mut s.tasks.undo) {
-        if !s
-            .store
-            .task(snapshot.id)
-            .is_some_and(|task| untouched(task, &snapshot))
-        {
-            continue;
-        }
-        s.store.write(|connection| {
-            vestra_core::restore_task_state(
-                connection,
-                snapshot.id,
-                snapshot.status,
-                snapshot.completed_at,
-            )
-        });
+        restore(s, snapshot);
     }
 }
 

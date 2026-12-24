@@ -85,14 +85,18 @@ pub fn is_open(task: &Task) -> bool {
 }
 
 pub fn status_label(status: &str) -> &'static str {
+    t(status_name(status))
+}
+
+/// The English name, for text that is not always in the app's language.
+pub fn status_name(status: &str) -> &'static str {
     match status {
-        "backlog" => t("Backlog"),
-        "todo" => t("To do"),
-        "in_progress" => t("In progress"),
-        "review" => t("Review"),
-        "done" => t("Done"),
-        "cancelled" => t("Archived"),
-        _ => t("To do"),
+        "backlog" => "Backlog",
+        "in_progress" => "In progress",
+        "review" => "Review",
+        "done" => "Done",
+        "cancelled" => "Archived",
+        _ => "To do",
     }
 }
 

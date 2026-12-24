@@ -31,7 +31,8 @@ pub(crate) const API_KEY_ENV: [&str; 6] = [
     "GOOGLE_API_KEY",
 ];
 
-const SIGN_IN_FIRST: &str = "Sign in first: Settings → AI provider → Sign in";
+const SIGN_IN_FIRST: &str =
+    "This account is signed out. Open Settings, AI provider and press Connect.";
 
 pub(crate) fn find_program(name: &str, path: &str) -> Option<PathBuf> {
     let extensions: &[&str] = if cfg!(windows) {
@@ -196,6 +197,60 @@ pub(crate) fn adopt(child: &Child) {
 #[cfg(not(windows))]
 pub(crate) fn adopt(_child: &Child) {}
 
+/// One program with everything it started. The connectors run behind npm's own launcher, so
+/// stopping only the launcher would leave them running and their folder locked.
+#[cfg(windows)]
+pub(crate) struct Tree(Option<isize>);
+
+#[cfg(windows)]
+impl Tree {
+    pub(crate) fn hold(child: &Child) -> Self {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        Self(unsafe {
+            CreateJobObjectW(None, None).ok().map(|job| {
+                let _ = AssignProcessToJobObject(job, HANDLE(child.as_raw_handle().cast()));
+                job.0 as isize
+            })
+        })
+    }
+
+    pub(crate) fn kill(&self) {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::TerminateJobObject;
+        if let Some(job) = self.0 {
+            unsafe {
+                let _ = TerminateJobObject(HANDLE(job as *mut _), 1);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Tree {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        if let Some(job) = self.0 {
+            unsafe {
+                let _ = CloseHandle(HANDLE(job as *mut _));
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) struct Tree;
+
+#[cfg(not(windows))]
+impl Tree {
+    pub(crate) fn hold(_child: &Child) -> Self {
+        Self
+    }
+
+    pub(crate) fn kill(&self) {}
+}
+
 /// Login yang sedang berjalan per penyedia, dengan tanda batalnya.
 static LOGINS: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
 
@@ -284,31 +339,6 @@ fn agent(root: &Path, provider: &str) -> Option<Agent> {
     program.is_file().then_some(Agent { program, args })
 }
 
-pub fn installed(root: &Path, provider: &str) -> bool {
-    agent(root, provider).is_some()
-}
-
-/// Program `claude` yang ikut di dalam paket agen Claude; dipakai untuk login.
-fn bundled_claude(root: &Path) -> Option<PathBuf> {
-    let scope = root.join("claude/node_modules/@anthropic-ai");
-    let file = if cfg!(windows) {
-        "claude.exe"
-    } else {
-        "claude"
-    };
-    std::fs::read_dir(scope)
-        .ok()?
-        .flatten()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("claude-agent-sdk-")
-        })
-        .map(|entry| entry.path().join(file))
-        .find(|path| path.is_file())
-}
-
 fn agy_archive() -> Option<(&'static str, &'static str)> {
     if cfg!(all(windows, target_arch = "x86_64")) {
         Some((
@@ -334,45 +364,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn install_npm(home: &Path, package: &str) -> Result<(), String> {
-    let npm = on_path("npm").ok_or("Node.js is not installed")?;
-    std::fs::create_dir_all(home).map_err(|error| error.to_string())?;
-    let mut command = Command::new(npm);
-    command
-        .args(["install", "--no-audit", "--no-fund", "--prefix"])
-        .arg(home)
-        // Cache npm ikut di folder ini dan dibuang setelah selesai, supaya
-        // tidak ada sisa unduhan di luar data Vestra.
-        .arg("--cache")
-        .arg(home.join(".npm-cache"))
-        .arg(package)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    quiet(&mut command);
-    let output = command.spawn().and_then(|child| {
-        adopt(&child);
-        child.wait_with_output()
-    });
-    let _ = std::fs::remove_dir_all(home.join(".npm-cache"));
-    let output = output.map_err(|error| error.to_string())?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let detail = String::from_utf8_lossy(&output.stderr);
-    let tail: String = detail
-        .trim()
-        .lines()
-        .rev()
-        .take(4)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join("\n");
-    Err(format!("Install failed.\n{tail}"))
-}
-
 /// Persen unduhan arsip Antigravity yang sedang berjalan.
 static AGY_PERCENT: AtomicU8 = AtomicU8::new(0);
 
@@ -381,12 +372,14 @@ pub fn install_percent(provider: &str) -> Option<u8> {
     (provider == "antigravity" && installing(provider)).then(|| AGY_PERCENT.load(Ordering::Relaxed))
 }
 
-fn install_agy(home: &Path) -> Result<(), String> {
+fn install_agy(home: &Path, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     let (path, sha256) = agy_archive().ok_or("Antigravity is not available for this computer")?;
     std::fs::create_dir_all(home).map_err(|error| error.to_string())?;
     let archive = home.join("download.zip");
     let url = format!("https://dl.google.com/agy-extensions/releases/{path}");
-    let response = ureq::get(&url).call().map_err(|error| error.to_string())?;
+    // A connection that goes silent must end, or Cancel would never be looked at.
+    let agent = ureq::AgentBuilder::new().timeout_read(Duration::from_secs(30)).build();
+    let response = agent.get(&url).call().map_err(|error| error.to_string())?;
     let total = response
         .header("content-length")
         .and_then(|length| length.parse::<u64>().ok())
@@ -404,6 +397,9 @@ fn install_agy(home: &Path) -> Result<(), String> {
             if read == 0 {
                 break;
             }
+            if cancelled() {
+                return Err(errors::CANCELLED.to_string());
+            }
             hasher.update(&chunk[..read]);
             file.write_all(&chunk[..read])
                 .map_err(|error| error.to_string())?;
@@ -415,7 +411,7 @@ fn install_agy(home: &Path) -> Result<(), String> {
     }
     if hex(&hasher.finalize()) != sha256 {
         let _ = std::fs::remove_file(&archive);
-        return Err("The download did not match the published checksum".to_string());
+        return Err(errors::INCOMPLETE.to_string());
     }
     let result = std::fs::File::open(&archive)
         .map_err(|error| error.to_string())
@@ -453,79 +449,23 @@ impl Drop for Installing {
     }
 }
 
-struct InstallFileLock(PathBuf);
+/// Dilepas oleh sistem saat Vestra berakhir dengan cara apa pun, jadi unduhan yang
+/// terputus tidak pernah mengunci percobaan berikutnya.
+struct InstallFileLock(#[allow(dead_code)] std::fs::File);
 
-impl Drop for InstallFileLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// Lock file lintas proses. Single-instance menutup kasus umum, tetapi lock
-/// ini tetap menjaga folder agen bila Vestra/instalasi luar kebetulan berjalan
-/// bersamaan. Lock yang lebih tua dua jam dianggap sisa crash dan dibuang.
+/// Lock file lintas proses untuk folder agen.
 fn acquire_install_file_lock(root: &Path, provider: &str) -> Result<InstallFileLock, String> {
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
-    let path = root.join(format!(".{provider}.install-lock"));
-    for attempt in 0..2 {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                writeln!(file, "{}", std::process::id()).map_err(|error| error.to_string())?;
-                return Ok(InstallFileLock(path));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt == 0 => {
-                let stale = std::fs::metadata(&path)
-                    .and_then(|metadata| metadata.modified())
-                    .ok()
-                    .and_then(|modified| modified.elapsed().ok())
-                    .map(|age| age > Duration::from_secs(2 * 60 * 60))
-                    .unwrap_or(false);
-                if stale {
-                    let _ = std::fs::remove_file(&path);
-                    continue;
-                }
-                return Err("Already installing".to_string());
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                return Err("Already installing".to_string());
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    Err("Already installing".to_string())
+    let file = std::fs::File::create(root.join(format!(".{provider}.install-lock")))
+        .map_err(|error| error.to_string())?;
+    file.try_lock().map_err(|_| errors::BUSY.to_string())?;
+    Ok(InstallFileLock(file))
 }
 
 pub fn installing(provider: &str) -> bool {
     INSTALLING
         .lock()
         .is_ok_and(|running| running.iter().any(|name| name == provider))
-}
-
-pub fn install(root: PathBuf, provider: String) -> Result<(), String> {
-    drop_ask_clients(&provider);
-    let _guard = Installing::begin(&provider).ok_or("Already installing")?;
-    let _file_lock = acquire_install_file_lock(&root, &provider)?;
-    let home = root.join(&provider);
-    match provider.as_str() {
-        "antigravity" => install_agy(&home)?,
-        name => {
-            let package = if name == "chatgpt" {
-                CODEX_PACKAGE
-            } else {
-                CLAUDE_PACKAGE
-            };
-            install_npm(&home, package)?;
-        }
-    }
-    if installed(&root, &provider) {
-        Ok(())
-    } else {
-        Err("Install finished but the agent was not found".to_string())
-    }
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -695,9 +635,48 @@ pub fn sign_in_prompt(provider: &str) -> SignInPrompt {
         })
 }
 
-/// Seperti Troupe: tampilkan URL OAuth kepada pengguna. Saat pengguna menekan
-/// Open, Vestra mengirim accept; agent sendiri yang tetap menunggu callback
-/// loopback sampai login browser selesai.
+/// Opens the provider's sign-in page. A test run writes the address down instead.
+pub fn open_page(url: &str) -> Result<(), String> {
+    if cfg!(test) {
+        return Ok(());
+    }
+    if cfg!(feature = "dev-install")
+        && let Some(log) = std::env::var_os("VESTRA_OPEN_LOG")
+    {
+        return std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .and_then(|mut file| writeln!(file, "{url}"))
+            .map_err(|error| error.to_string());
+    }
+    vestra_core::open_in_os(Path::new(url))
+}
+
+/// The port on this computer that a sign-in page returns to.
+fn return_port(url: &str) -> Option<u16> {
+    let url = url::Url::parse(url).ok()?;
+    let (_, back) = url.query_pairs().find(|(name, _)| name == "redirect_uri")?;
+    let back = url::Url::parse(&back).ok()?;
+    back.host_str().filter(|host| loopback_host(host))?;
+    back.port()
+}
+
+fn wait_for_listener(url: &str, cancelled: &dyn Fn() -> bool) {
+    let Some(port) = return_port(url) else { return };
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !cancelled() && Instant::now() < deadline {
+        if std::net::TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Buka URL OAuth untuk pengguna, lalu kirim accept; agent sendiri yang tetap
+/// menunggu callback loopback sampai login browser selesai. Bila browser gagal
+/// dibuka, tombol di Settings menggantikannya.
 fn sign_in_elicitation_reply(
     provider: &str,
     params: &Value,
@@ -706,14 +685,16 @@ fn sign_in_elicitation_reply(
     let Some(url) = elicitation_url(params) else {
         return elicitation_reply("cancel");
     };
-    // Seperti Troupe: jangan buka URL otomatis begitu elicitation datang.
-    // Agent bisa belum selesai menyalakan listener callback loopback; pengguna
-    // membukanya lewat tombol setelah prompt sign-in muncul.
     let deadline = Instant::now() + Duration::from_secs(270);
     sign_in_update(provider, |state| {
         state.waiting = true;
         state.url = Some(url.to_string());
     });
+    // Agent bisa belum selesai menyalakan listener callback loopback.
+    wait_for_listener(url, cancelled);
+    if !cancelled() && open_page(url).is_ok() {
+        finish_sign_in(provider);
+    }
     while !sign_in_done(provider) && !cancelled() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -797,5 +778,11 @@ pub fn deliver_auth_redirect(url: &str) -> Result<u16, String> {
 }
 
 mod client;
+pub mod errors;
+mod install;
 pub mod usage;
 pub use client::*;
+pub use install::*;
+#[cfg(test)]
+#[path = "install_tests.rs"]
+mod install_tests;

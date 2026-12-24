@@ -72,16 +72,54 @@ fn cut(text: &str, most: usize) -> String {
     format!("{kept}…")
 }
 
+/// Whether items of this project may leave the device. A limited bot reads its own project
+/// only. Otherwise general items are read too, and those of a project only once it is picked.
+fn readable(s: &App, of: Option<i64>) -> bool {
+    of == super::assistant_side::project(s) || super::bot_view::scope(s).is_none() && of.is_none()
+}
+
+/// The question with what the model can not know: the date, and the true number of tasks.
+pub fn facts(s: &App, question: &str, now: chrono::DateTime<chrono::Local>) -> String {
+    let mut said = format!("Now: {} (UTC{}).", now.format("%A, %Y-%m-%d %H:%M"), now.format("%:z"));
+    let asked = super::bot_requests::tasks_asked(s, question, now);
+    if asked.is_none() || !super::bot_view::allows(s, crate::bots::Builtin::Workspace) {
+        return said;
+    }
+    let open: Vec<_> = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| {
+            task.deleted_at.is_none()
+                && !matches!(task.status.as_str(), "done" | "cancelled")
+                && readable(s, task.project_id)
+        })
+        .collect();
+    let today = now.date_naive();
+    let due = |late: bool| {
+        let day = |task: &&&vestra_core::Task| task.due_date.and_then(crate::ui::day_of);
+        open.iter().filter(|task| day(task).is_some_and(|day| if late { day < today } else { day == today })).count()
+    };
+    said += &format!(" Open tasks: {}, overdue: {}, due today: {}.", open.len(), due(true), due(false));
+    let picked = super::assistant_side::project(s).and_then(|id| s.store.project_name(Some(id)));
+    said += &match picked {
+        Some(name) => format!(" These numbers cover the project {name} and tasks without a project."),
+        None => " These numbers cover only tasks without a project, because no project is selected.".to_owned(),
+    };
+    said
+}
+
 /// The notes and tasks that match the question best, best first.
 pub fn find(s: &App, question: &str) -> Vec<Source> {
-    let project = super::bot_view::scope(s);
+    let readable = |of: Option<i64>| readable(s, of);
+    let asked = super::bot_requests::tasks_asked(s, question, chrono::Local::now()).unwrap_or_default();
     let words = words(question);
-    if words.is_empty() {
+    if words.is_empty() && asked.is_empty() || !super::bot_view::allows(s, crate::bots::Builtin::Workspace) {
         return Vec::new();
     }
     let mut ranked: Vec<(usize, i64, Source)> = Vec::new();
     for note in s.store.notes.iter().filter(|note| {
-        note.deleted_at.is_none() && project.is_none_or(|id| note.project_id == Some(id))
+        note.deleted_at.is_none() && readable(note.project_id)
     }) {
         let hit = score(&words, &note.title, &note.body);
         if hit > 0 {
@@ -98,11 +136,17 @@ pub fn find(s: &App, question: &str) -> Vec<Source> {
         }
     }
     for task in s.store.tasks.iter().filter(|task| {
-        task.deleted_at.is_none() && project.is_none_or(|id| task.project_id == Some(id))
+        task.deleted_at.is_none() && readable(task.project_id)
     }) {
-        let hit = score(&words, &task.title, &task.description);
+        // A task the question describes, such as an overdue one, comes before a shared word.
+        let place = asked.iter().position(|id| *id == task.id);
+        let hit = score(&words, &task.title, &task.description)
+            + place.map_or(0, |place| 1 + MOST.saturating_sub(place));
         if hit > 0 {
             let mut facts = format!("status: {}, priority: {}", task.status, task.priority);
+            if let Some(name) = s.store.project_name(task.project_id) {
+                facts += &format!(", project: {name}");
+            }
             if let Some(due) = task.due_date {
                 facts += &format!(
                     ", due: {}",

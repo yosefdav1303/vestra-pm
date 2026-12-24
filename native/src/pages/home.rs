@@ -982,7 +982,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
             row()
                 .w_full()
                 .center_y()
-                .child(title("Assistant", k))
+                .child(title("Vestra Bot", k))
                 .child(spacer())
                 .child(icon(&ui::WAND, 15.0).color(c.text_muted)),
         )
@@ -1030,7 +1030,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                         .radius(12.0)
                         .hover_fill(c.hover)
                         .role("button")
-                        .label(t("Ask Assistant"))
+                        .label(t("Ask Vestra"))
                         .focusable(true)
                         .press_on_return()
                         .child(icon(&ui::ARROW_UP, 15.0).color(c.text_muted))

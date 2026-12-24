@@ -1,6 +1,9 @@
 use super::Issue;
+use super::evidence::subjects;
+use super::intent::mentions;
+use super::reading::{Hit, site};
 use base64::Engine;
-use scraper::{Html, Selector};
+use scraper::{ElementRef, Html, Selector};
 use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -79,6 +82,15 @@ pub(super) fn fetch(
     deadline: Instant,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(Url, String), Issue> {
+    // Tests press the same buttons as users do, and none of them may reach a real site.
+    #[cfg(test)]
+    if std::env::var_os("VESTRA_PUBLIC_NETWORK").is_none() {
+        return Err(Issue::Offline);
+    }
+    #[cfg(feature = "dev-install")]
+    if let Some(folder) = std::env::var_os("VESTRA_WEB_PAGES") {
+        return saved(std::path::Path::new(&folder), url, cancelled);
+    }
     for _ in 0..4 {
         if cancelled() {
             return Err(Issue::Cancelled);
@@ -86,8 +98,12 @@ pub(super) fn fetch(
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .ok_or(Issue::Offline)?;
-        let response = agent
-            .get(url.as_str())
+        let mut request = agent.get(url.as_str());
+        // Wikimedia turns away programs that call themselves a browser.
+        if url.domain().is_some_and(|host| host.ends_with(".wikipedia.org")) {
+            request = request.set("User-Agent", "desktop-search-client/1.0");
+        }
+        let response = request
             .set("Accept", "text/html,application/xhtml+xml,application/json")
             .set("Cache-Control", "no-cache")
             .timeout(remaining.min(Duration::from_secs(7)))
@@ -111,13 +127,18 @@ pub(super) fn fetch(
         ) {
             return Err(Issue::Unreadable);
         }
-        let mut body = String::new();
+        let mut body = Vec::new();
         response
             .into_reader()
             .take(LIMIT + 1)
-            .read_to_string(&mut body)
+            .read_to_end(&mut body)
             .map_err(|_| Issue::Unreadable)?;
-        if body.len() as u64 > LIMIT || body.trim().is_empty() {
+        if body.len() as u64 > LIMIT {
+            return Err(Issue::Unreadable);
+        }
+        // An older page in another encoding loses a few letters, not all of its text.
+        let body = String::from_utf8_lossy(&body).into_owned();
+        if body.trim().is_empty() {
             return Err(Issue::Unreadable);
         }
         return Ok((url, body));
@@ -140,48 +161,50 @@ fn target(url: Url) -> Option<Url> {
     public_url(url.as_str())
 }
 
-pub(super) fn candidates(page: &Url, html: &str) -> Vec<Url> {
-    let doc = Html::parse_document(html);
-    let selector =
-        Selector::parse("[data-type='web'] a[href], li.b_algo h2 a[href], a.result__a[href]")
-            .unwrap();
-    let mut links = Vec::new();
-    for anchor in doc.select(&selector).take(32) {
-        let Some(mut link) = anchor
-            .attr("href")
-            .and_then(|v| page.join(v).ok())
-            .and_then(target)
-        else {
-            continue;
-        };
-        if link.domain() == page.domain() {
-            continue;
-        }
-        link.set_fragment(None);
-        if !links.contains(&link) {
-            links.push(link);
-        }
-        if links.len() == 5 {
-            break;
-        }
+/// Plays back pages from a folder, so the window scripts of a Dev build never use the network.
+/// Its `pages.json` maps an address without its query to a body, a delay or a problem, and
+/// `asked.log` receives every address that would have left this computer.
+#[cfg(feature = "dev-install")]
+fn saved(
+    folder: &std::path::Path,
+    url: Url,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(Url, String), Issue> {
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("asked.log"));
+    if let Ok(mut log) = log {
+        io::Write::write_all(&mut log, format!("{url}\n").as_bytes()).ok();
     }
-    links
+    let file = std::fs::read_to_string(folder.join("pages.json")).map_err(|_| Issue::Offline)?;
+    let pages: serde_json::Value = serde_json::from_str(&file).map_err(|_| Issue::Offline)?;
+    let address = format!("{}{}", url.domain().unwrap_or_default(), url.path());
+    let page = &pages[address.trim_end_matches('/')];
+    let until = Instant::now() + Duration::from_millis(page["wait"].as_u64().unwrap_or(0));
+    while Instant::now() < until {
+        if cancelled() {
+            return Err(Issue::Cancelled);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    match (page["body"].as_str(), page["problem"].as_str()) {
+        (Some(body), _) => Ok((url, body.to_owned())),
+        (None, Some("locked")) => Err(Issue::Locked),
+        _ => Err(Issue::Offline),
+    }
 }
 
-pub(super) fn search(
-    terms: &str,
-    read: &impl Fn(Url) -> Result<(Url, String), Issue>,
-) -> Result<Vec<Url>, Issue> {
-    let mut issue = Issue::Empty;
-    for (env, base) in [
+/// The search pages in the order they are asked. The next one is only used when the one
+/// before refuses, fails or stays silent, so the words reach as few places as possible.
+pub(super) fn search_pages(terms: &str) -> Vec<Url> {
+    [
         ("VESTRA_DDG_SEARCH_URL", "https://html.duckduckgo.com/html/"),
         ("VESTRA_SEARCH_URL", "https://search.brave.com/search"),
+        // Bing often answers a program with pages about one stray word, so it comes late.
         ("VESTRA_BING_SEARCH_URL", "https://www.bing.com/search"),
-    ] {
-        let endpoint = std::env::var(env).unwrap_or_else(|_| base.to_owned());
-        let Some(mut url) = public_url(&endpoint) else {
-            continue;
-        };
+    ]
+    .iter()
+    .filter_map(|(env, base)| {
+        let endpoint = std::env::var(env).unwrap_or_else(|_| (*base).to_owned());
+        let mut url = public_url(&endpoint)?;
         url.query_pairs_mut().append_pair("q", terms);
         if url.domain() == Some("www.bing.com") {
             let (language, country) = if crate::i18n::is_indonesian() {
@@ -193,21 +216,105 @@ pub(super) fn search(
                 .append_pair("setlang", language)
                 .append_pair("cc", country);
         }
-        match read(url) {
-            Ok((page, body)) => {
-                let found = candidates(&page, &body);
-                if !found.is_empty() {
-                    return Ok(found);
-                }
-                if body.contains("captcha") || body.contains("challenge-form") {
-                    issue = Issue::Locked;
-                }
-            }
-            Err(Issue::Cancelled) => return Err(Issue::Cancelled),
-            Err(error) => issue = error,
+        Some(url)
+    })
+    .chain(encyclopedia(terms))
+    .collect()
+}
+
+/// Wikipedia's own search, for facts when every search page refuses. It matches words, so it
+/// gets the subject without the question around it.
+fn encyclopedia(terms: &str) -> Option<Url> {
+    let lower = terms.to_lowercase();
+    let subject = subjects(&lower).join(" ");
+    let english = ["the", "of", "is", "what", "who", "how", "when", "what's", "who's"];
+    let language = if mentions(&lower, &english) { "en" } else { "id" };
+    let mut url = Url::parse(&format!("https://{language}.wikipedia.org/w/api.php")).ok()?;
+    url.query_pairs_mut()
+        .append_pair("action", "query")
+        .append_pair("list", "search")
+        .append_pair("format", "json")
+        .append_pair("srlimit", "5")
+        .append_pair("srsearch", &subject);
+    (!subject.is_empty()).then_some(url)
+}
+
+fn articles(page: &Url, json: &str) -> Result<Vec<Hit>, Issue> {
+    let found: serde_json::Value = serde_json::from_str(json).map_err(|_| Issue::Unreadable)?;
+    let host = page.domain().unwrap_or_default();
+    let hits: Vec<_> = found["query"]["search"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|article| {
+            let title = article["title"].as_str()?;
+            let mut url = Url::parse(&format!("https://{host}/wiki/")).ok()?;
+            url.path_segments_mut().ok()?.pop_if_empty().push(&title.replace(' ', "_"));
+            let snippet = Html::parse_fragment(article["snippet"].as_str().unwrap_or_default());
+            Some(Hit {
+                site: host.to_owned(),
+                title: title.to_owned(),
+                snippet: said(snippet.root_element()),
+                url,
+            })
+        })
+        .collect();
+    if hits.is_empty() { Err(Issue::Empty) } else { Ok(hits) }
+}
+
+fn said(element: ElementRef<'_>) -> String {
+    let text: String = element.text().collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The results on a search page. A page that shows a puzzle, or results without their
+/// addresses, has refused the request and is told apart from one that found nothing.
+pub(super) fn results(page: &Url, html: &str) -> Result<Vec<Hit>, Issue> {
+    const FOUND: usize = 12;
+    if page.path() == "/w/api.php" {
+        return articles(page, html);
+    }
+    let doc = Html::parse_document(html);
+    let select = |selector: &str| Selector::parse(selector).unwrap();
+    let blocks = select("[data-type='web'], li.b_algo, .result");
+    let snippet = select(".generic-snippet, .snippet-description, .b_caption p, .result__snippet, p");
+    let anchors = select("[data-type='web'] a[href], li.b_algo h2 a[href], a.result__a[href]");
+    let mut hits: Vec<Hit> = Vec::new();
+    for anchor in doc.select(&anchors).take(60) {
+        let Some(mut url) = anchor
+            .attr("href")
+            .and_then(|v| page.join(v).ok())
+            .and_then(target)
+        else {
+            continue;
+        };
+        // Advertisements and hidden addresses lead back to the search page itself.
+        let host = url.domain().unwrap_or_default().to_owned();
+        if page.domain().is_some_and(|own| site(own) == site(&host)) {
+            continue;
+        }
+        url.set_fragment(None);
+        if hits.iter().any(|held| held.url == url) {
+            continue;
+        }
+        let block = anchor.ancestors().filter_map(ElementRef::wrap).find(|e| blocks.matches(e));
+        let text = block.and_then(|block| block.select(&snippet).next()).map(said);
+        hits.push(Hit {
+            site: host.trim_start_matches("www.").to_owned(),
+            title: said(anchor),
+            snippet: text.unwrap_or_default(),
+            url,
+        });
+        if hits.len() == FOUND {
+            break;
         }
     }
-    Err(issue)
+    if !hits.is_empty() {
+        return Ok(hits);
+    }
+    let puzzle = ["captcha", "challenge-form", "anomaly-modal", "unusual traffic"];
+    let refused = doc.select(&blocks).next().is_some() || puzzle.iter().any(|mark| html.contains(mark));
+    Err(if refused { Issue::Locked } else { Issue::Empty })
 }
 
 #[cfg(test)]
@@ -248,17 +355,28 @@ mod tests {
     }
 
     #[test]
+    fn wikipedia_answers_as_data() {
+        let page = Url::parse("https://id.wikipedia.org/w/api.php").unwrap();
+        let json = r#"{"query":{"search":[{"title":"Gubernur Bank Indonesia","snippet":"<span class=\"searchmatch\">Gubernur</span> Bank"}]}}"#;
+        let hits = results(&page, json).unwrap();
+        assert_eq!(hits[0].url.as_str(), "https://id.wikipedia.org/wiki/Gubernur_Bank_Indonesia");
+        assert_eq!(hits[0].snippet, "Gubernur Bank");
+        assert_eq!(results(&page, r#"{"query":{"search":[]}}"#).err(), Some(Issue::Empty));
+        let asked = encyclopedia("siapa gubernur bank indonesia sekarang").unwrap();
+        assert!(asked.as_str().ends_with("srsearch=gubernur+bank+indonesia"), "{asked}");
+        assert!(encyclopedia("who invented the web").unwrap().as_str().starts_with("https://en."));
+    }
+
+    #[test]
     fn provider_markup_is_used_only_for_safe_destination_urls() {
         let html = r#"<div data-type="web"><a href="https://example.com/a?x=1&amp;y=2">A</a></div>
             <div data-type="web"><a href="javascript:x">Bad</a></div>
             <li class="b_algo"><h2><a href="https://www.bing.com/ck/a?p=x&amp;u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS9h&amp;ntb=1">B</a></h2></li>
             <a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa">C</a>"#;
-        let links = candidates(
-            &Url::parse("https://search.brave.com/search").unwrap(),
-            html,
-        );
+        let brave = Url::parse("https://search.brave.com/search").unwrap();
+        let links = results(&brave, html).unwrap();
         assert_eq!(
-            links.iter().map(Url::as_str).collect::<Vec<_>>(),
+            links.iter().map(|hit| hit.url.as_str()).collect::<Vec<_>>(),
             ["https://example.com/a?x=1&y=2", "https://example.com/a"]
         );
     }

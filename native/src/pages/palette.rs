@@ -327,9 +327,9 @@ fn entries(s: &App) -> Vec<Entry> {
         group: "Commands",
         glyph: &ui::WAND,
         label: if needle.is_empty() {
-            t("Ask Assistant").to_owned()
+            t("Ask Vestra").to_owned()
         } else {
-            format!("{} \"{needle}\"", t("Ask Assistant about"))
+            format!("{} \"{needle}\"", t("Ask Vestra about"))
         },
         hint: String::new(),
         kbd: "Tab",

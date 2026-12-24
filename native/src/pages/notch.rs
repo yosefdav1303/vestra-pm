@@ -601,6 +601,12 @@ fn insert_reminder(s: &mut App, text: String, at: Option<i64>, project_id: Optio
     })
 }
 
+/// Adds a reminder and returns its number, so it can be taken back.
+pub(super) fn remind_about(s: &mut App, text: String, at: i64, project: Option<i64>) -> Option<i64> {
+    let added = insert_reminder(s, text, Some(at), project);
+    added.then(|| saved_reminders(s).iter().map(|item| item.id).max()).flatten()
+}
+
 pub fn remove_reminder(s: &mut App, id: i64) {
     if id < 0 {
         s.store.write(|db| {

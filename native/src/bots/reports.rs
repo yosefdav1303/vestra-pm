@@ -11,6 +11,9 @@ pub struct Report {
     pub tasks: Vec<i64>,
 }
 
+/// Most tasks a report lists under one heading.
+const SECTION: usize = 30;
+
 const OPEN: &str = "SELECT id,substr(title,1,160) title,due_date,priority FROM tasks
       WHERE deleted_at IS NULL AND status NOT IN ('done','cancelled')
       AND (?1 IS NULL OR project_id=?1) AND (?2 IS NULL OR id=?2)
@@ -25,15 +28,31 @@ impl Job {
     }
 
     pub fn preview(&self, db: &Connection) -> Result<Report, String> {
+        self.preview_at(db, Local::now())
+    }
+
+    pub fn preview_at(&self, db: &Connection, now: DateTime<Local>) -> Result<Report, String> {
         self.validate(db)?;
-        self.report(db, Local::now())
+        self.report(db, now)
     }
 
     pub(super) fn report(&self, db: &Connection, now: DateTime<Local>) -> Result<Report, String> {
         if self.web_url().is_some() {
             return Err(self.label("Start monitoring").into());
         }
+        if self.ask().is_some() {
+            return Err(self.label("Only the bot’s model can answer this routine.").into());
+        }
         let day = self.local(now).date();
+        if self.output == Output::Weekly && !self.monitoring() {
+            let project = self
+                .project
+                .ok_or_else(|| self.label("This source is no longer available.").to_owned())?;
+            let say = |source: &'static str| self.label(source);
+            let (body, tasks) =
+                crate::pages::bot_actions::scheduled_digest(db, project, day, &say)?;
+            return Ok(Report { body, tasks });
+        }
         let mut q=db.prepare(&format!("{OPEN} ORDER BY due_date IS NULL, due_date,
              CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,id")).map_err(err)?;
         let mut rows = q
@@ -42,6 +61,8 @@ impl Job {
         let mut tasks = Vec::new();
         let mut lines = Vec::new();
         let mut total = 0;
+        let mut sections = [0; 3];
+        let top = self.output == Output::Priorities && !self.monitoring();
         while let Some(r) = rows.next().map_err(err)? {
             let stamp: Option<i64> = r.get(2).map_err(err)?;
             let due = stamp
@@ -55,7 +76,7 @@ impl Job {
                 due.is_some()
             } else {
                 match &self.output {
-                    Output::Priorities => true,
+                    Output::Priorities | Output::Weekly | Output::Ask(_) => true,
                     Output::Brief => due.is_some_and(|d| d.date() <= day),
                     Output::Overdue => due.is_some_and(|d| d.date() < day),
                     Output::Due(date, minute) => due.is_some_and(|d| {
@@ -68,15 +89,21 @@ impl Job {
                 continue;
             }
             total += 1;
-            if self.output == Output::Priorities && !self.monitoring() && tasks.len() >= 3 {
+            let section = match due {
+                Some(d) if d.date() < day => 0,
+                Some(d) if d.date() == day => 1,
+                _ => 2,
+            };
+            sections[section] += 1;
+            if (top && total > 3) || (!top && sections[section] > SECTION) {
                 continue;
             }
             let id: i64 = r.get(0).map_err(err)?;
             let priority: String = r.get(3).map_err(err)?;
             tasks.push(id);
-            let label = match due {
-                Some(d) if d.date() < day => self.label("Overdue"),
-                Some(d) if d.date() == day => self.label("Due today"),
+            let label = match section {
+                0 => self.label("Overdue"),
+                1 => self.label("Due today"),
                 _ => self.label(&priority),
             };
             lines.push(format!(
@@ -93,7 +120,22 @@ impl Job {
             } else {
                 self.label("Tasks")
             };
-            format!("{label} · {total}\n{}", lines.join("\n"))
+            let cut = |shown: usize, all: usize| {
+                self.label("Showing {0} of {1} tasks. See the rest in Tasks.")
+                    .replace("{0}", &shown.to_string())
+                    .replace("{1}", &all.to_string())
+            };
+            let mut head = vec![format!("{label} · {total}")];
+            if top && total > tasks.len() {
+                head.push(cut(tasks.len(), total));
+            } else if !top {
+                for (name, all) in ["Overdue", "Due today", "Upcoming"].iter().zip(sections) {
+                    if all > SECTION {
+                        head.push(format!("{} · {}", self.label(name), cut(SECTION, all)));
+                    }
+                }
+            }
+            format!("{}\n{}", head.join("\n"), lines.join("\n"))
         };
         Ok(Report { body, tasks })
     }
@@ -114,6 +156,7 @@ impl Job {
             match self.output {
                 Output::Priorities => self.label("Top three tasks"),
                 Output::Overdue => self.label("Overdue"),
+                Output::Weekly => self.label("Weekly digest"),
                 _ => self.label("Tasks"),
             }
             .to_owned()
@@ -175,6 +218,7 @@ impl Job {
     }
 
     // A suppressed change still advances the baseline for the next comparison.
+    // A cut change could never be reported again, so this list has no limit.
     pub(super) fn changes(&self, db: &Connection) -> Result<Option<Option<Report>>, String> {
         let mut stmt=db.prepare(&format!(
             "WITH active AS ({OPEN} AND due_date IS NOT NULL)

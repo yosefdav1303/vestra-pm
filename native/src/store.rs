@@ -410,6 +410,14 @@ impl Store {
         }
     }
 
+    /// Runs one read on the workspace connection.
+    pub fn read<T>(
+        &self,
+        action: impl FnOnce(&Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        action(self.connection.as_ref().ok_or("No workspace is open")?)
+    }
+
     pub fn setting(&self, key: &str) -> Option<String> {
         vestra_core::read_setting(self.connection.as_ref()?, key)
             .ok()
@@ -433,6 +441,11 @@ impl Store {
             return Ok(false);
         };
         fleet.tick(db)
+    }
+
+    /// Background work of the bots, which never becomes the store's own error.
+    pub fn with_bots<T>(&mut self, work: impl FnOnce(&mut Connection) -> T) -> Option<T> {
+        self.connection.as_mut().map(work)
     }
 
     pub fn reader(&self) -> Option<&Connection> {
@@ -576,12 +589,23 @@ mod tests {
                 )
             })
             .unwrap();
-        let body = store.note(note.id).unwrap().body.as_ptr();
         let disk_path = file.disk_path(&root).unwrap();
-        std::fs::remove_file(&disk_path).unwrap();
-        std::fs::create_dir_all(root.join("Files/New")).unwrap();
-        store.refresh_on_focus();
-        assert_eq!(store.note(note.id).unwrap().body.as_ptr(), body);
+        // Tests share the count of saves, and a save anywhere makes this store read all of it
+        // again. Such a round proves nothing about a focus without news, so it is repeated.
+        loop {
+            store.reload();
+            let read_at = store.read_at;
+            let body = store.note(note.id).unwrap().body.as_ptr();
+            std::fs::remove_file(&disk_path).unwrap();
+            std::fs::create_dir_all(root.join("Files/New")).unwrap();
+            store.refresh_on_focus();
+            if store.read_at == read_at {
+                assert_eq!(store.note(note.id).unwrap().body.as_ptr(), body);
+                break;
+            }
+            std::fs::write(&disk_path, b"content").unwrap();
+            std::fs::remove_dir(root.join("Files/New")).unwrap();
+        }
         assert_eq!(store.files[0].availability, "missing");
         assert!(store.folders.iter().any(|folder| folder == "Files/New"));
         std::fs::write(disk_path, b"content").unwrap();

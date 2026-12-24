@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+const exe = resolve(process.argv[2]);
+const temp = mkdtempSync(resolve("native/target/cal-cross-"));
+const root = join(temp, "com.vestra.productivity.dev", "workspace");
+const env = { ...process.env, APPDATA: temp, VESTRA_WORKSPACE_ROOT: root, VESTRA_LANG: "en" };
+console.log(temp);
+function screen(name, actions, page = "assistant") {
+  const json = join(temp, name + ".json");
+  writeFileSync(json, JSON.stringify(actions.map((a, i) => ({ t: (i + 1) * 0.25, ...(typeof a === "string" ? { key: a } : a) }))));
+  execFileSync(exe, ["--script", json, "--snap", join(temp, name + ".png"), "--scale", "1", page], { env, windowsHide: true, timeout: 60000, stdio: "pipe" });
+}
+screen("home", ["welcome-name", { paste: "QA" }, "welcome-go"], "home");
+const db = new DatabaseSync(join(root, ".vestra", "workspace.db"));
+const raw = () => db.prepare("SELECT value FROM settings WHERE key='native.chats.bot.5'").get().value;
+const chat = () => JSON.parse(raw()).chats[0];
+const plan = () => chat().slots.at(-1);
+const blocks = () => db.prepare("SELECT * FROM work_blocks ORDER BY id").all();
+const send = paste => ["chat-input", { paste }, "ask"];
+const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0);
+const start = d / 1000;
+db.exec("INSERT INTO projects(id,name,created_at,updated_at) VALUES(101,'Amber',1,1),(654321,'Bluebird',1,1)");
+db.exec("INSERT INTO bots(id,name,instructions,project) VALUES(5,'Rani','',101)");
+const add = db.prepare("INSERT INTO tasks(id,title,project_id,start_date,due_date,duration_minutes,created_at,updated_at) VALUES(?,?,?,?,?,60,0,0)");
+add.run(11, "Invoice", 101, start, start + 172800);
+add.run(876543, "Merger talks", 654321, start, start + 172800);
+const book = db.prepare("INSERT INTO work_blocks(task_id,starts_at,ends_at,remind) VALUES(876543,?,?,1)");
+book.run(start, start + 3600);
+const priv = () => { for (const x of ["Merger", "876543", "Bluebird", "654321"]) assert.ok(!raw().includes(x), x); };
+screen("priorities", ["bot-5", ...send("What should I work on today?")]);
+const open = ["bot-5", "chat-history", "chat-open-" + chat().id];
+screen("offer", [...open, ...send("Find time for these tasks before day after tomorrow.")]);
+priv();
+console.log("offered +min", (plan().items[0].slot.start - start) / 60);
+const turn = plan().turn;
+if (process.argv[3] === "before") {
+  screen("save", [...open, "bot-schedule-" + turn]);
+  console.log("state", plan().state, "blocks", blocks().length);
+  process.exit();
+}
+assert.equal(plan().items[0].slot.start, start + 3600);
+book.run(start + 3600, start + 7200);
+screen("stale", [...open, "bot-schedule-" + turn]);
+assert.equal(plan().state, "Review"); assert.equal(blocks().length, 2); priv();
+screen("again", [...open, "bot-calendar-refresh-" + turn]);
+assert.equal(plan().items[0].slot.start, start + 7200); priv();
+screen("saved", [...open, "bot-schedule-" + turn]);
+assert.equal(plan().state, "Created"); assert.equal(blocks().length, 3); priv();
+screen("undo", [...open, "bot-unschedule-" + turn]);
+assert.equal(plan().state, "Undone"); assert.equal(blocks().length, 2);
+screen("offer2", [...open, ...send("Find time for these tasks before day after tomorrow.")]);
+screen("cancel", [...open, "bot-calendar-cancel-" + plan().turn]);
+assert.equal(plan().state, "Cancelled"); assert.equal(blocks().length, 2); priv();
+console.log("cross-project UI passed");

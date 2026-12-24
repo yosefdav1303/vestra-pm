@@ -128,7 +128,7 @@ pub(in crate::pages) fn poll_search(s: &mut App, tx: &mut Tx) -> bool {
     let Some(search) = &s.chat.local_search else {
         return false;
     };
-    let mut results = match search.inbox.try_recv() {
+    let results = match search.inbox.try_recv() {
         Err(mpsc::TryRecvError::Empty) => {
             tx.wake_after(Duration::from_millis(100));
             return false;
@@ -136,10 +136,24 @@ pub(in crate::pages) fn poll_search(s: &mut App, tx: &mut Tx) -> bool {
         Err(mpsc::TryRecvError::Disconnected) => None,
         Ok(v) => Some(v),
     };
-    let search = s.chat.local_search.take().unwrap();
+    settle(s, results);
+    true
+}
+
+/// Waits for the file search of the last request, without a window.
+#[cfg(test)]
+pub(in crate::pages::bot_requests) fn finish_search(s: &mut App) {
+    let found = s.chat.local_search.as_ref().unwrap().inbox.recv().ok();
+    settle(s, found);
+}
+
+fn settle(s: &mut App, mut results: Option<Results>) {
+    let Some(search) = s.chat.local_search.take() else {
+        return;
+    };
     s.chat.plan.finish();
     if search.turn != s.chat.thread.len() || s.store.root.as_ref() != Some(&search.root) {
-        return true;
+        return;
     }
     let allowed = scope(s);
     let Some(out) = s
@@ -148,7 +162,7 @@ pub(in crate::pages) fn poll_search(s: &mut App, tx: &mut Tx) -> bool {
         .last_mut()
         .filter(|out| out.turn == search.turn)
     else {
-        return true;
+        return;
     };
     let msg = if let Some(ref mut found) = results {
         found.matches.retain(|hit| {
@@ -164,10 +178,9 @@ pub(in crate::pages) fn poll_search(s: &mut App, tx: &mut Tx) -> bool {
     };
     s.chat.thread.push((false, msg));
     save_chats(s);
-    true
 }
 
-pub(super) fn comparing(lower: &str, count: usize) -> bool {
+pub(in crate::pages::bot_requests) fn comparing(lower: &str, count: usize) -> bool {
     let has = |terms: &[&str]| terms.iter().any(|word| lower.contains(word));
     has(&[
         "compare",
@@ -287,7 +300,10 @@ pub(super) fn selected(
     compare: bool,
     turn: usize,
 ) -> (String, Outcome) {
-    let mut out = Outcome::default();
+    let mut out = Outcome {
+        files: true,
+        ..Default::default()
+    };
     let terms = query::keywords(&query::words(prompt));
     let mut body = vec![
         if compare {
