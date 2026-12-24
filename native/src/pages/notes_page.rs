@@ -12,8 +12,8 @@ use super::notes_code::{looks_like_sql, sql_block};
 use super::notes_live as live;
 use super::notes_text as doc;
 use super::notes_tools as tools;
-use crate::i18n::t;
 use super::parts::{Look, btn};
+use crate::i18n::t;
 use crate::ui;
 use crate::{App, Page, select};
 
@@ -233,7 +233,8 @@ fn paste_rich(s: &mut App, content: &rune::ClipboardContent) -> bool {
         return true;
     }
     if !text.is_empty() && content.image().is_none() && content.files().is_empty() {
-        let blank = part.words().is_empty() || body.range() == (part.words().start, part.words().end);
+        let blank =
+            part.words().is_empty() || body.range() == (part.words().start, part.words().end);
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if (blank || text.contains('\n')) && looks_like_sql(&text) {
             doc::paste(body, &sql_block(&text));
@@ -468,7 +469,10 @@ fn peek(s: &App, note: &Note, k: &Kit) -> El {
     } else {
         crate::illus::Shape::Sheets
     };
-    let mut about = row().gap(8.0).center_y().child(ui::pill(folder_name(note), None, k));
+    let mut about = row()
+        .gap(8.0)
+        .center_y()
+        .child(ui::pill(folder_name(note), None, k));
     if let Some(project) = project {
         about = about.child(ui::project_tile(project, 18.0)).child(
             text(project.name.clone())
@@ -510,11 +514,13 @@ fn peek(s: &App, note: &Note, k: &Kit) -> El {
                 .w_full()
                 .wrap(),
         )
-        .child(about.child(
-            text(format!("{} {}", t("Edited"), ago(note.updated_at)))
-                .font(face(12.0, 400.0))
-                .color(c.text_faint),
-        ));
+        .child(
+            about.child(
+                text(format!("{} {}", t("Edited"), ago(note.updated_at)))
+                    .font(face(12.0, 400.0))
+                    .color(c.text_faint),
+            ),
+        );
     let words = excerpt(note, 420);
     side = side.child(
         text(if words.is_empty() {
@@ -541,13 +547,9 @@ fn peek(s: &App, note: &Note, k: &Kit) -> El {
                 .padding(12.0)
                 .gap(8.0)
                 .child(
-                    text(format!(
-                        "{done} {} {todos} {}",
-                        t("of"),
-                        t("to-dos done")
-                    ))
-                    .font(face(13.0, 500.0))
-                    .color(c.text_base),
+                    text(format!("{done} {} {todos} {}", t("of"), t("to-dos done")))
+                        .font(face(13.0, 500.0))
+                        .color(c.text_base),
                 )
                 .child(ui::bar(done, todos, k)),
         );
@@ -669,7 +671,11 @@ fn list(s: &App, k: &Kit, width: f32) -> El {
         let count = format!(
             "{} {}",
             notes.len(),
-            if notes.len() == 1 { t("page") } else { t("pages") }
+            if notes.len() == 1 {
+                t("page")
+            } else {
+                t("pages")
+            }
         );
         let mut group = ui::group(name, &count, c.text_base, k).pb(4.0);
         for (index, note) in notes.into_iter().enumerate() {
@@ -694,11 +700,10 @@ fn list(s: &App, k: &Kit, width: f32) -> El {
                 .scroll(rune::ScrollSpec::default()),
         );
     let mut page = row().key("page").w_full().h_full().child(main);
-    let looked = s
-        .nv
-        .peek
-        .and_then(|id| notes.iter().find(|note| note.id == id))
-        .or(notes.first());
+    let looked =
+        s.nv.peek
+            .and_then(|id| notes.iter().find(|note| note.id == id))
+            .or(notes.first());
     if wide && let Some(note) = looked {
         page = page.child(peek(s, note, k));
     }
@@ -723,6 +728,12 @@ fn property(glyph: &'static Icon, name: &str, value: El, k: &Kit) -> El {
                 ),
         )
         .child(value)
+}
+
+/// A property's menu behind the mark of what is picked, its words in line with the other values.
+fn picked(mark: Option<El>, menu: El) -> El {
+    let reach = if mark.is_some() { -2.0 } else { -8.0 };
+    row().center_y().children(mark).child(menu.ml(reach))
 }
 
 /// Writes the note's folder, tags or project on top of what the database holds now.
@@ -829,50 +840,65 @@ fn document(
     );
     let parent = note.parent_id.map(|parent| parent.to_string());
     let project = note.project_id.map(|project| project.to_string());
+    let (glyph, tone) = ui::folder_mark(&note.folder);
+    let project_mark = note
+        .project_id
+        .and_then(|id| s.store.projects.iter().find(|project| project.id == id))
+        .map(|project| ui::project_tile(project, 18.0));
     let props = col()
         .w_full()
         .pt(10.0)
         .child(property(
             &ui::FILES,
             t("Folder"),
-            select(s, "note-folder", folders, Some(&folder), move |s, value| {
-                let next = value.to_owned();
-                update(s, id, |note| note.folder = next);
-            })
-            .label(t("Folder"))
-            .build(k, layer),
+            picked(
+                Some(ui::tile(glyph, tone, 18.0)),
+                select(s, "note-folder", folders, Some(&folder), move |s, value| {
+                    let next = value.to_owned();
+                    update(s, id, |note| note.folder = next);
+                })
+                .label(t("Folder"))
+                .build(k, layer),
+            ),
             k,
         ))
         .child(property(
             &ui::ENTER,
             t("Inside"),
-            select(
-                s,
-                "note-parent",
-                parents,
-                Some(parent.as_deref().unwrap_or("")),
-                move |s, value| tools::set_parent(s, id, value.parse().ok()),
-            )
-            .label(t("Inside"))
-            .build(k, layer),
+            picked(
+                None,
+                select(
+                    s,
+                    "note-parent",
+                    parents,
+                    Some(parent.as_deref().unwrap_or("")),
+                    move |s, value| tools::set_parent(s, id, value.parse().ok()),
+                )
+                .label(t("Inside"))
+                .build(k, layer),
+            ),
             k,
         ))
         .child(property(
             &ui::PROJECTS,
             "Project",
-            select(
-                s,
-                "note-project",
-                projects,
-                Some(project.as_deref().unwrap_or("")),
-                move |s, value| {
-                    let next = value.parse().ok();
-                    s.store
-                        .write(|connection| vestra_core::set_note_project(connection, id, next));
-                },
-            )
-            .label(t("Project"))
-            .build(k, layer),
+            picked(
+                project_mark,
+                select(
+                    s,
+                    "note-project",
+                    projects,
+                    Some(project.as_deref().unwrap_or("")),
+                    move |s, value| {
+                        let next = value.parse().ok();
+                        s.store.write(|connection| {
+                            vestra_core::set_note_project(connection, id, next)
+                        });
+                    },
+                )
+                .label(t("Project"))
+                .build(k, layer),
+            ),
             k,
         ))
         .child(property(&ui::HASH, "Tag", tools::tags(s, note, k), k))
@@ -897,7 +923,6 @@ fn document(
     } else {
         68.0
     };
-    let (_, tone) = ui::folder_mark(&note.folder);
     let band = row()
         .w_full()
         .h(96.0)
@@ -1106,9 +1131,10 @@ fn compact_document(s: &App, width: f32) -> bool {
 pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, width: f32) {
     if s.page != Page::Notes
         || s.nv.extract.is_some()
-        || s.nv.meeting.as_ref().is_some_and(|draft| {
-            draft.editing.is_some() || compact_document(s, width)
-        })
+        || s.nv
+            .meeting
+            .as_ref()
+            .is_some_and(|draft| draft.editing.is_some() || compact_document(s, width))
         || s.note.and_then(|id| s.store.note(id)).is_none()
         || s.sheet.open
         || s.palette.open
@@ -1130,7 +1156,11 @@ impl Spots {
         let on = s.page == Page::Notes && s.note.is_some();
         Self {
             caret: on.then(|| cx.caret(live::FIELD)).flatten(),
-            picked: if on { cx.field_selection_rects(live::FIELD) } else { Vec::new() },
+            picked: if on {
+                cx.field_selection_rects(live::FIELD)
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -1197,20 +1227,23 @@ fn zoom(s: &App, open: &super::notes_images::Zoom, k: &Kit, layer: &mut Vec<El>)
     let mut actions = row().w_full().pt(10.0).gap(8.0).center_y();
     // Copying a picture that is still decoding would leave the clipboard as it was.
     if open.full().is_some() {
-        actions = actions.child(
-            action(&ui::COPY, t("Copy image"), k).on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        actions = actions.child(action(&ui::COPY, t("Copy image"), k).on_press_tx(
+            move |s: &mut App, tx: &mut Tx| {
                 if let Some(image) = s.nv.zoom.as_ref().and_then(|zoom| zoom.full()) {
                     tx.copy_image(image);
                 }
-            }),
-        );
+            },
+        ));
     }
-    actions = actions.child(el().grow(1.0)).child(
-        action(&ui::TRASH, t("Delete image"), k).on_press(move |s: &mut App| {
-            super::notes_images::remove(s, id);
-            s.nv.zoom = None;
-        }),
-    );
+    actions =
+        actions
+            .child(el().grow(1.0))
+            .child(
+                action(&ui::TRASH, t("Delete image"), k).on_press(move |s: &mut App| {
+                    super::notes_images::remove(s, id);
+                    s.nv.zoom = None;
+                }),
+            );
     Dialog::new("note-zoom", t("Picture"))
         .open(true)
         .width(900.0)
@@ -1221,7 +1254,11 @@ fn zoom(s: &App, open: &super::notes_images::Zoom, k: &Kit, layer: &mut Vec<El>)
 }
 
 fn top_button(glyph: &'static Icon, label: &str, primary: bool, k: &Kit) -> El {
-    let look = if primary { Look::Primary } else { Look::Outline };
+    let look = if primary {
+        Look::Primary
+    } else {
+        Look::Outline
+    };
     btn(Some(glyph), label, look, true, k)
 }
 
@@ -1330,16 +1367,20 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
         },
     );
     actions
-        .child(if s.nv.extract.is_some()
-            || s.note_body.text.lines().any(|line| matches!(kind(line.trim_start()).0, Kind::Todo(false)))
-        {
-            btn(
-                Some(&ui::LIST_CHECKS),
-                t("Checklist tasks"),
-                Look::Outline,
-                true,
-                k,
-            )
+        .child(
+            if s.nv.extract.is_some()
+                || s.note_body
+                    .text
+                    .lines()
+                    .any(|line| matches!(kind(line.trim_start()).0, Kind::Todo(false)))
+            {
+                btn(
+                    Some(&ui::LIST_CHECKS),
+                    t("Checklist tasks"),
+                    Look::Outline,
+                    true,
+                    k,
+                )
                 .key("note-extract")
                 .on_press(move |s: &mut App| {
                     if s.nv.extract.is_some() {
@@ -1348,11 +1389,12 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
                         super::checklist::open(s, id)
                     }
                 })
-        } else {
-            tool(&ui::LIST_CHECKS, t("Turn into task"), k)
-                .key("note-to-task")
-                .on_press(move |s: &mut App| tools::to_task(s, id))
-        })
+            } else {
+                tool(&ui::LIST_CHECKS, t("Turn into task"), k)
+                    .key("note-to-task")
+                    .on_press(move |s: &mut App| tools::to_task(s, id))
+            },
+        )
         .child(font_menu)
         .child(
             tool(&ui::PANEL, t("Toggle page details"), k)

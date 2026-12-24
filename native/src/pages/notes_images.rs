@@ -182,7 +182,10 @@ pub fn paste(s: &mut App, png: &[u8]) -> bool {
 /// Drops the note line that points at file `id`; false when the note does not hold it.
 pub fn remove(s: &mut App, id: i64) -> bool {
     let all = doc::parts(&s.note_body.text);
-    let Some(at) = all.iter().position(|part| part.what == doc::What::Picture(id)) else {
+    let Some(at) = all
+        .iter()
+        .position(|part| part.what == doc::What::Picture(id))
+    else {
         return false;
     };
     doc::remove(&mut s.note_body, at);

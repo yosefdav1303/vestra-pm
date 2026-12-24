@@ -222,7 +222,11 @@ pub(super) fn find_bar(s: &App, search: &Search, k: &Kit) -> El {
         .radius(12.0)
         .floating(k)
         .key("note-find-bar")
-        .child(el().grow(1.0).w(0.0).child(search_bar(&s.note_body, search, k)))
+        .child(
+            el().grow(1.0)
+                .w(0.0)
+                .child(search_bar(&s.note_body, search, k)),
+        )
         .child(
             tool(&ui::CLOSE, t("Close"), false, k)
                 .key("note-find-close")

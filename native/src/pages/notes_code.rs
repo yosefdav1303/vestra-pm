@@ -95,7 +95,9 @@ pub fn bare_query(lines: &[&str], start: usize) -> Option<usize> {
     }
     let mut end = start + 1;
     while let Some(&row) = lines.get(end) {
-        if row.trim().is_empty() || row.trim_start().starts_with("SELECT ") || row.starts_with("```")
+        if row.trim().is_empty()
+            || row.trim_start().starts_with("SELECT ")
+            || row.starts_with("```")
         {
             return None;
         }

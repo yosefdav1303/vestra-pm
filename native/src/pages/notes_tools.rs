@@ -229,7 +229,11 @@ pub fn step(s: &mut App, down: bool, tx: &mut Tx) -> bool {
         return false;
     }
     let at = s.nv.tools.pick.min(count - 1);
-    s.nv.tools.pick = if down { (at + 1) % count } else { (at + count - 1) % count };
+    s.nv.tools.pick = if down {
+        (at + 1) % count
+    } else {
+        (at + count - 1) % count
+    };
     tx.scroll_into_view(format!("menu-item-{}", s.nv.tools.pick));
     true
 }
@@ -381,7 +385,11 @@ fn entry(s: &App, item: Item) -> (&'static Icon, String, String) {
         Item::Page(id) => {
             let note = s.store.note(id);
             let title = note.map_or(String::new(), |note| note.title.clone());
-            (&ui::NOTES, title, note.map_or(String::new(), |note| note.folder.clone()))
+            (
+                &ui::NOTES,
+                title,
+                note.map_or(String::new(), |note| note.folder.clone()),
+            )
         }
         Item::Kinds => named(&ui::REFRESH, "Turn into", ""),
         Item::Up => named(&ui::ARROW_UP, "Move up", "Alt ↑"),
@@ -403,7 +411,11 @@ fn item_row(s: &App, at: usize, item: Item, k: &Kit) -> El {
         .gap(10.0)
         .center_y()
         .radius(7.0)
-        .fill(if on { k.c.hover } else { rune::Color::TRANSPARENT })
+        .fill(if on {
+            k.c.hover
+        } else {
+            rune::Color::TRANSPARENT
+        })
         .hover_fill(k.c.hover)
         .role("menuitem")
         .label(label.clone())
@@ -421,21 +433,32 @@ fn item_row(s: &App, at: usize, item: Item, k: &Kit) -> El {
 }
 
 fn title(words: &str, k: &Kit) -> El {
-    el().w_full()
-        .h(26.0)
-        .px(8.0)
-        .pt(6.0)
-        .child(text(t(words)).font(face(12.0, 500.0).lh(16.0)).color(k.c.text_faint))
+    el().w_full().h(26.0).px(8.0).pt(6.0).child(
+        text(t(words))
+            .font(face(12.0, 500.0).lh(16.0))
+            .color(k.c.text_faint),
+    )
 }
 
 /// A menu under `spot` (`[x, y, w, h]` in the window), or over it when there is more room there.
-fn float(spot: [f32; 4], size: [f32; 2], window: (f32, f32), list: El, rest: Option<El>, k: &Kit) -> El {
+fn float(
+    spot: [f32; 4],
+    size: [f32; 2],
+    window: (f32, f32),
+    list: El,
+    rest: Option<El>,
+    k: &Kit,
+) -> El {
     use crate::ui::Finish;
     let under = window.1 - (spot[1] + spot[3]) - 14.0;
     let over = spot[1] - 14.0;
     let down = under >= size[1] || under >= over;
     let high = size[1].min(if down { under } else { over }).max(120.0);
-    let y = if down { spot[1] + spot[3] + 6.0 } else { spot[1] - 6.0 - high };
+    let y = if down {
+        spot[1] + spot[3] + 6.0
+    } else {
+        spot[1] - 6.0 - high
+    };
     let x = spot[0].min(window.0 - size[0] - 8.0).max(8.0);
     col()
         .absolute(x, y)
@@ -492,9 +515,10 @@ pub fn menus(s: &App, caret: Option<[f32; 4]>, window: (f32, f32), k: &Kit, laye
         let rest = any_font.then(|| {
             col()
                 .w_full()
-                .children(last.is_some().then(|| {
-                    el().w_full().h(1.0).mt(4.0).fill(k.c.border_muted)
-                }))
+                .children(
+                    last.is_some()
+                        .then(|| el().w_full().h(1.0).mt(4.0).fill(k.c.border_muted)),
+                )
                 .child(title("Font", k))
                 .child(fonts)
         });
@@ -505,7 +529,14 @@ pub fn menus(s: &App, caret: Option<[f32; 4]>, window: (f32, f32), k: &Kit, laye
         let typed = s.note_body.text[range.clone()].chars().count() as f32;
         let x = caret[0] - typed * 6.5;
         let width = if page { 280.0 } else { 320.0 };
-        let menu = float([x, caret[1], 0.0, caret[3]], [width, high], window, list, rest, k);
+        let menu = float(
+            [x, caret[1], 0.0, caret[3]],
+            [width, high],
+            window,
+            list,
+            rest,
+            k,
+        );
         layer.push(menu);
         return;
     }
@@ -513,7 +544,12 @@ pub fn menus(s: &App, caret: Option<[f32; 4]>, window: (f32, f32), k: &Kit, laye
         // The kinds under the format bar, which draws them itself.
         return;
     }
-    let spot = [s.nv.tools.spot[0] - 10.0, s.nv.tools.spot[1] - 8.0, 20.0, 18.0];
+    let spot = [
+        s.nv.tools.spot[0] - 10.0,
+        s.nv.tools.spot[1] - 8.0,
+        20.0,
+        18.0,
+    ];
     list_menu(s, found, spot, window, k, layer);
 }
 
@@ -558,8 +594,19 @@ fn font_pill(s: &App, at: usize, font: Font, k: &Kit) -> El {
         .gap(6.0)
         .center()
         .radius(7.0)
-        .border(1.0, if on || here { k.c.border_base } else { k.c.border_muted })
-        .fill(if on || here { k.c.hover } else { rune::Color::TRANSPARENT })
+        .border(
+            1.0,
+            if on || here {
+                k.c.border_base
+            } else {
+                k.c.border_muted
+            },
+        )
+        .fill(if on || here {
+            k.c.hover
+        } else {
+            rune::Color::TRANSPARENT
+        })
         .hover_fill(k.c.hover)
         .role("menuitemradio")
         .label(t(font.name()))
@@ -570,11 +617,11 @@ fn font_pill(s: &App, at: usize, font: Font, k: &Kit) -> El {
                 .font(font.on(face(14.0, 500.0), false))
                 .color(k.c.text_base),
         )
-        .child(
-            text(t(font.short()))
-                .font(face(12.0, 500.0))
-                .color(if on { k.c.text_base } else { k.c.text_muted }),
-        )
+        .child(text(t(font.short())).font(face(12.0, 500.0)).color(if on {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        }))
 }
 
 fn small(glyph: &'static Icon, label: &str, k: &Kit) -> El {
@@ -967,8 +1014,7 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
     let c = &k.c;
     // Overlay entries only escape the root's normal flow when absolute, as Dialog's layer is.
     layer.push(
-        el()
-            .absolute(0.0, 0.0)
+        el().absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .key("ctx-menu-dismiss")
@@ -1020,39 +1066,68 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
         .shadow(12.0, 32.0, rune::Color::BLACK.alpha(0.45))
         .absolute(x.min(760.0), top)
         .key("ctx-menu")
-        .child(item(&ui::NOTES, t("Open").to_owned(), false, |s, id| {
-            s.page = crate::Page::Notes;
-            super::notes::open_note(s, id);
-        }, "ctx-open"))
-        .child(item(&ui::PLUS, t("New subpage").to_owned(), false, subpage, "ctx-subpage"))
+        .child(item(
+            &ui::NOTES,
+            t("Open").to_owned(),
+            false,
+            |s, id| {
+                s.page = crate::Page::Notes;
+                super::notes::open_note(s, id);
+            },
+            "ctx-open",
+        ))
+        .child(item(
+            &ui::PLUS,
+            t("New subpage").to_owned(),
+            false,
+            subpage,
+            "ctx-subpage",
+        ))
         .child(item(
             &ui::STAR,
-            t(if favorite { "Remove from favorites" } else { "Add to favorites" }).to_owned(),
+            t(if favorite {
+                "Remove from favorites"
+            } else {
+                "Add to favorites"
+            })
+            .to_owned(),
             false,
             toggle_favorite,
             "ctx-favorite",
         ))
         .child(el().h(1.0).mx(4.0).my(3.0).fill(c.border_muted))
-        .child(item(&ui::ARCHIVE, t("Archive").to_owned(), false, |s, id| {
-            flush_note(s);
-            if s.store
-                .write(|connection| vestra_core::archive_note(connection, id))
-                .is_some()
-                && s.note == Some(id)
-            {
-                super::notes::close_note(s);
-            }
-        }, "ctx-archive"))
-        .child(item(&ui::TRASH, t("Move to trash").to_owned(), true, |s, id| {
-            flush_note(s);
-            if s.store
-                .write(|connection| vestra_core::delete_note(connection, id))
-                .is_some()
-                && s.note == Some(id)
-            {
-                super::notes::close_note(s);
-            }
-        }, "ctx-trash"));
+        .child(item(
+            &ui::ARCHIVE,
+            t("Archive").to_owned(),
+            false,
+            |s, id| {
+                flush_note(s);
+                if s.store
+                    .write(|connection| vestra_core::archive_note(connection, id))
+                    .is_some()
+                    && s.note == Some(id)
+                {
+                    super::notes::close_note(s);
+                }
+            },
+            "ctx-archive",
+        ))
+        .child(item(
+            &ui::TRASH,
+            t("Move to trash").to_owned(),
+            true,
+            |s, id| {
+                flush_note(s);
+                if s.store
+                    .write(|connection| vestra_core::delete_note(connection, id))
+                    .is_some()
+                    && s.note == Some(id)
+                {
+                    super::notes::close_note(s);
+                }
+            },
+            "ctx-trash",
+        ));
     layer.push(
         el().absolute(0.0, 0.0)
             .w_full()
