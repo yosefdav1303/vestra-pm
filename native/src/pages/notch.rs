@@ -725,7 +725,12 @@ fn insert_reminder(
 }
 
 /// Adds a reminder and returns its number, so it can be taken back.
-pub(super) fn remind_about(s: &mut App, text: String, at: i64, project: Option<i64>) -> Option<i64> {
+pub(super) fn remind_about(
+    s: &mut App,
+    text: String,
+    at: i64,
+    project: Option<i64>,
+) -> Option<i64> {
     insert_reminder(s, text, Some(at), project)
 }
 

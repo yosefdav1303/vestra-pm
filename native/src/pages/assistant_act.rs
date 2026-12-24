@@ -298,7 +298,8 @@ fn move_to(db: &mut rusqlite::Connection, id: i64, to: &str) -> Result<(), Strin
 fn edit(connection: &mut rusqlite::Connection, id: i64, set: &Set) -> Result<State, String> {
     let task = vestra_core::get_task(connection, id)?;
     let newest = |db: &rusqlite::Connection| -> Result<i64, String> {
-        db.query_row("SELECT coalesce(max(id),0) FROM tasks", [], |r| r.get(0)).map_err(|e| e.to_string())
+        db.query_row("SELECT coalesce(max(id),0) FROM tasks", [], |r| r.get(0))
+            .map_err(|e| e.to_string())
     };
     let last = newest(connection)?;
     match set {
@@ -398,9 +399,7 @@ fn accept(s: &mut App, at: usize) {
                 .task(*task)
                 .is_some_and(|task| task.project_id == Some(id)),
             Kind::Tidy { .. } => false,
-            Kind::Create { .. } | Kind::Note { .. } => {
-                s.store.projects.iter().any(|p| p.id == id)
-            }
+            Kind::Create { .. } | Kind::Note { .. } => s.store.projects.iter().any(|p| p.id == id),
         } && !matches!(act.kind, Kind::Edit { set: Set::Project(to), .. } if to != id);
         if !permitted {
             s.chat.error = Some(t("This project is unavailable.").into());
@@ -450,7 +449,10 @@ fn accept(s: &mut App, at: usize) {
                     (state, _) => state,
                 })
         }
-        Kind::Note { project: home, body } => {
+        Kind::Note {
+            project: home,
+            body,
+        } => {
             let (title, body, project) = (act.title.clone(), body.clone(), project.or(*home));
             s.store
                 .write(|db| {
@@ -612,7 +614,9 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         match act.kind {
             Kind::Create { .. } => "Create a task",
             Kind::Note { .. } => "Create note",
-            Kind::Edit { set: Set::Trash, .. } => "Move to Trash",
+            Kind::Edit {
+                set: Set::Trash, ..
+            } => "Move to Trash",
             Kind::Edit { .. } => "Change task",
             Kind::Split { .. } => "Split task",
             Kind::Schedule { .. } => "Schedule task",
@@ -692,10 +696,10 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             project,
             remind,
         } => {
-            let mut chips = row()
-                .gap(5.0)
-                .flex_wrap()
-                .child(square_chip(crate::ui::priority_label(priority).to_owned(), k));
+            let mut chips = row().gap(5.0).flex_wrap().child(square_chip(
+                crate::ui::priority_label(priority).to_owned(),
+                k,
+            ));
             if let Some(name) = s.store.project_name(*project) {
                 chips = chips.child(square_chip(name.to_owned(), k));
             }
@@ -711,7 +715,10 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             body = body.child(chips);
         }
         Kind::Schedule { due, .. } => body = body.child(row().child(square_chip(when(*due), k))),
-        Kind::Note { project, body: words } => {
+        Kind::Note {
+            project,
+            body: words,
+        } => {
             if let Some(name) = s.store.project_name(*project) {
                 body = body.child(row().child(square_chip(name.to_owned(), k)));
             }
@@ -722,8 +729,11 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         Kind::Edit { set, .. } => {
             let to = match set {
                 Set::Status(to) => super::bot_requests::status_words(to).to_owned(),
-                Set::Priority(to) => t("{0} priority").replace("{0}", &crate::ui::priority_label(to).to_lowercase()),
-                Set::Project(to) => t("project {0}").replace("{0}", s.store.project_name(Some(*to)).unwrap_or_default()),
+                Set::Priority(to) => {
+                    t("{0} priority").replace("{0}", &crate::ui::priority_label(to).to_lowercase())
+                }
+                Set::Project(to) => t("project {0}")
+                    .replace("{0}", s.store.project_name(Some(*to)).unwrap_or_default()),
                 Set::Trash => t("Trash").to_owned(),
             };
             body = body.child(row().child(square_chip(t("Becomes: {0}").replace("{0}", &to), k)));

@@ -80,7 +80,11 @@ fn readable(s: &App, of: Option<i64>) -> bool {
 
 /// The question with what the model can not know: the date, and the true number of tasks.
 pub fn facts(s: &App, question: &str, now: chrono::DateTime<chrono::Local>) -> String {
-    let mut said = format!("Now: {} (UTC{}).", now.format("%A, %Y-%m-%d %H:%M"), now.format("%:z"));
+    let mut said = format!(
+        "Now: {} (UTC{}).",
+        now.format("%A, %Y-%m-%d %H:%M"),
+        now.format("%:z")
+    );
     let asked = super::bot_requests::tasks_asked(s, question, now);
     if asked.is_none() || !super::bot_view::allows(s, crate::bots::Builtin::Workspace) {
         return said;
@@ -98,13 +102,27 @@ pub fn facts(s: &App, question: &str, now: chrono::DateTime<chrono::Local>) -> S
     let today = now.date_naive();
     let due = |late: bool| {
         let day = |task: &&&vestra_core::Task| task.due_date.and_then(crate::ui::day_of);
-        open.iter().filter(|task| day(task).is_some_and(|day| if late { day < today } else { day == today })).count()
+        open.iter()
+            .filter(|task| {
+                day(task).is_some_and(|day| if late { day < today } else { day == today })
+            })
+            .count()
     };
-    said += &format!(" Open tasks: {}, overdue: {}, due today: {}.", open.len(), due(true), due(false));
+    said += &format!(
+        " Open tasks: {}, overdue: {}, due today: {}.",
+        open.len(),
+        due(true),
+        due(false)
+    );
     let picked = super::assistant_side::project(s).and_then(|id| s.store.project_name(Some(id)));
     said += &match picked {
-        Some(name) => format!(" These numbers cover the project {name} and tasks without a project."),
-        None => " These numbers cover only tasks without a project, because no project is selected.".to_owned(),
+        Some(name) => {
+            format!(" These numbers cover the project {name} and tasks without a project.")
+        }
+        None => {
+            " These numbers cover only tasks without a project, because no project is selected."
+                .to_owned()
+        }
     };
     said
 }
@@ -112,15 +130,21 @@ pub fn facts(s: &App, question: &str, now: chrono::DateTime<chrono::Local>) -> S
 /// The notes and tasks that match the question best, best first.
 pub fn find(s: &App, question: &str) -> Vec<Source> {
     let readable = |of: Option<i64>| readable(s, of);
-    let asked = super::bot_requests::tasks_asked(s, question, chrono::Local::now()).unwrap_or_default();
+    let asked =
+        super::bot_requests::tasks_asked(s, question, chrono::Local::now()).unwrap_or_default();
     let words = words(question);
-    if words.is_empty() && asked.is_empty() || !super::bot_view::allows(s, crate::bots::Builtin::Workspace) {
+    if words.is_empty() && asked.is_empty()
+        || !super::bot_view::allows(s, crate::bots::Builtin::Workspace)
+    {
         return Vec::new();
     }
     let mut ranked: Vec<(usize, i64, Source)> = Vec::new();
-    for note in s.store.notes.iter().filter(|note| {
-        note.deleted_at.is_none() && readable(note.project_id)
-    }) {
+    for note in s
+        .store
+        .notes
+        .iter()
+        .filter(|note| note.deleted_at.is_none() && readable(note.project_id))
+    {
         let hit = score(&words, &note.title, &note.body);
         if hit > 0 {
             ranked.push((
@@ -135,9 +159,12 @@ pub fn find(s: &App, question: &str) -> Vec<Source> {
             ));
         }
     }
-    for task in s.store.tasks.iter().filter(|task| {
-        task.deleted_at.is_none() && readable(task.project_id)
-    }) {
+    for task in s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| task.deleted_at.is_none() && readable(task.project_id))
+    {
         // A task the question describes, such as an overdue one, comes before a shared word.
         let place = asked.iter().position(|id| *id == task.id);
         let hit = score(&words, &task.title, &task.description)

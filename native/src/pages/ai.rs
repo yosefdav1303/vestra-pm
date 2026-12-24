@@ -1,11 +1,15 @@
 //! Where an Assistant question goes: the provider, its address, its model and its key.
 
-use crate::i18n::t;
 use crate::App;
 use crate::bots::ModelRef;
+use crate::i18n::t;
 
 /// The keyring service the Tauri app stores provider keys under.
-const SERVICE: &str = if cfg!(feature = "dev-install") { "Vestra Dev AI" } else { "Vestra AI" };
+const SERVICE: &str = if cfg!(feature = "dev-install") {
+    "Vestra Dev AI"
+} else {
+    "Vestra AI"
+};
 /// The keyring account of Settings → Other provider.
 pub const CUSTOM_KEY: &str = "custom-provider";
 /// The keyring account binding `CUSTOM_KEY` to the URL the user saved it for.
@@ -261,9 +265,7 @@ pub fn default_model(s: &App) -> Option<ModelRef> {
             let index = MAKERS.iter().position(|maker| maker.id == to.provider);
             form.unread || index.is_some_and(|index| form.holds_key(index))
         }
-        _ => {
-            !to.model.trim().is_empty() && (form.unread || super::settings_ai::custom_ready(s))
-        }
+        _ => !to.model.trim().is_empty() && (form.unread || super::settings_ai::custom_ready(s)),
     };
     ready.then_some(to)
 }

@@ -260,7 +260,10 @@ pub(super) fn offered(s: &mut App, index: usize, found: Result<Vec<ModelInfo>, N
     }
     if let Ok(list) = found {
         let setting = ai::model_setting(maker.id);
-        let unset = s.store.setting(&setting).is_none_or(|model| model.trim().is_empty());
+        let unset = s
+            .store
+            .setting(&setting)
+            .is_none_or(|model| model.trim().is_empty());
         if unset && let Some(model) = super::settings_models::starting(maker.kind, &list) {
             write(s, &setting, &model);
         }
@@ -407,7 +410,9 @@ fn news(s: &App, k: &Kit) -> Option<El> {
         .filter_map(|at| at.parse::<i64>().ok())
         .max();
     let about = match last {
-        Some(at) => t("Vestra looks once a day. Last time: {0}.").replace("{0}", &super::parts::ago(at)),
+        Some(at) => {
+            t("Vestra looks once a day. Last time: {0}.").replace("{0}", &super::parts::ago(at))
+        }
         None => t("Vestra looks once a day.").to_owned(),
     };
     let button = btn(None, t("Check now"), Look::Outline, true, k).key("ai-look");

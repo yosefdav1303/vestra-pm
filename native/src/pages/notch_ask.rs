@@ -539,7 +539,11 @@ fn search_advice(question: &str) -> Option<String> {
         return Some(t("Try searching in Vestra. This question stayed on your device.").to_owned());
     }
     super::assistant_web::wants_current(question).then(|| {
-        format!("{} {}", t("To check public sources, ask me to search the web for"), super::assistant_web::query(question))
+        format!(
+            "{} {}",
+            t("To check public sources, ask me to search the web for"),
+            super::assistant_web::query(question)
+        )
     })
 }
 
@@ -571,11 +575,8 @@ fn send_question(s: &mut App) {
         };
         // The Notch has its own App state and may predate a skill download in the main window.
         super::skills::load_skills(s);
-        let system = super::assistant::with_style_skills(
-            ASK_PROMPT.to_owned(),
-            &s.set.pack.skills,
-            None,
-        );
+        let system =
+            super::assistant::with_style_skills(ASK_PROMPT.to_owned(), &s.set.pack.skills, None);
         Some((route, system, ask_prompt(&s.island.ask_turns, &question)))
     };
     s.island.ask_pending = Some(question.clone());
@@ -583,8 +584,9 @@ fn send_question(s: &mut App) {
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {
         let result = match model {
-            Some((route, system, prompt)) => super::ai::send(&route, &system, &prompt, &[])
-                .map(|(answer, _)| answer),
+            Some((route, system, prompt)) => {
+                super::ai::send(&route, &system, &prompt, &[]).map(|(answer, _)| answer)
+            }
             None => super::assistant_web::verified_plain(&question),
         };
         reply.send(result).ok();

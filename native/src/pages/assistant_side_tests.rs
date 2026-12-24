@@ -1,7 +1,7 @@
 use super::assistant::bot_key;
 use super::assistant_side::{
-    MEMORY, PROPOSALS, approve, context, listed, parse, propose, reject, remember, remove, save_edit,
-    sources, start_edit,
+    MEMORY, PROPOSALS, approve, context, listed, parse, propose, reject, remember, remove,
+    save_edit, sources, start_edit,
 };
 use super::migration_gate_tests::{ENV, add_bot, fixture_workspace, start, switch};
 use crate::App;
@@ -335,13 +335,27 @@ fn full_or_unreadable_memory_refuses_and_keeps_what_is_stored() {
 fn only_a_list_of_pages_at_the_end_becomes_buttons() {
     let list = "1. [Monas \\(tugu\\) · example.org](https://example.org/monas) · 2026-12-01\n2. [B · b.example](https://b.example/)";
     for head in ["Sources", "Sumber", "**Sources**", "**Sumber**"] {
-        let answer = format!("Tingginya 132 meter [\\[1\\]](https://example.org/monas).\n\n{head}\n\n{list}");
+        let answer = format!(
+            "Tingginya 132 meter [\\[1\\]](https://example.org/monas).\n\n{head}\n\n{list}"
+        );
         let (shown, pages) = listed(&answer);
-        assert_eq!(shown, "Tingginya 132 meter [\\[1\\]](https://example.org/monas).");
+        assert_eq!(
+            shown,
+            "Tingginya 132 meter [\\[1\\]](https://example.org/monas)."
+        );
         let dated = format!("{answer}\n\nDiperiksa · 25 Des 2026 01:11");
-        assert_eq!(listed(&dated), (format!("{shown}\n\nDiperiksa · 25 Des 2026 01:11"), pages.clone()));
+        assert_eq!(
+            listed(&dated),
+            (
+                format!("{shown}\n\nDiperiksa · 25 Des 2026 01:11"),
+                pages.clone()
+            )
+        );
         assert_eq!(pages[0].0, "1. Monas (tugu) · example.org · 2026-12-01");
-        assert_eq!(pages[1], ("2. B · b.example".into(), "https://b.example/".into()));
+        assert_eq!(
+            pages[1],
+            ("2. B · b.example".into(), "https://b.example/".into())
+        );
     }
     for whole in [
         "Halo",

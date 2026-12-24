@@ -282,8 +282,8 @@ fn due(now: i64, last: i64, every: i64) -> bool {
 pub(super) fn look_for_newer(s: &mut App, index: usize, asked: bool) {
     let now = chrono::Local::now().timestamp();
     super::settings_ai::write(s, &setting("looked", index), &now.to_string());
-    let automatic = super::settings::on(s, UPDATES, true)
-        && due(now, time_of(s, "renewed", index), WEEK);
+    let automatic =
+        super::settings::on(s, UPDATES, true) && due(now, time_of(s, "renewed", index), WEEK);
     let refused = s.store.setting(&setting("refused", index));
     let held = account(s, index);
     held.news = asked.then(|| t("Looking for new models…").to_owned());
@@ -427,8 +427,7 @@ fn land_look(s: &mut App, index: usize, asked: bool, found: Result<Found, String
 
 /// Whether the reader is looking at models: the AI page of Settings, or the chat.
 pub(super) fn shown(s: &App) -> bool {
-    s.page == Page::Assistant
-        || s.page == Page::Settings && s.set.section == super::settings::AI
+    s.page == Page::Assistant || s.page == Page::Settings && s.set.section == super::settings::AI
 }
 
 /// Once a day, each connected provider is asked for a newer connector.
@@ -488,7 +487,10 @@ pub fn tick_ai(s: &mut App, tx: &mut Tx) -> bool {
     // An update begins inside its thread, so the cards alone do not know about it yet.
     let busy = acp::working() || accounts.iter().any(|held| held.seen.busy());
     let old = |held: &Account| held.read.is_none_or(|at| at.elapsed() > FRESH);
-    let stale = shown && accounts.iter().any(|held| held.sign == Sign::In && old(held));
+    let stale = shown
+        && accounts
+            .iter()
+            .any(|held| held.sign == Sign::In && old(held));
     if !(changed || busy || opened || stale) {
         return false;
     }

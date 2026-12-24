@@ -378,7 +378,9 @@ fn install_agy(home: &Path, cancelled: &dyn Fn() -> bool) -> Result<(), String> 
     let archive = home.join("download.zip");
     let url = format!("https://dl.google.com/agy-extensions/releases/{path}");
     // A connection that goes silent must end, or Cancel would never be looked at.
-    let agent = ureq::AgentBuilder::new().timeout_read(Duration::from_secs(30)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_read(Duration::from_secs(30))
+        .build();
     let response = agent.get(&url).call().map_err(|error| error.to_string())?;
     let total = response
         .header("content-length")

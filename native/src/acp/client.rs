@@ -76,8 +76,16 @@ fn codex_limits() -> String {
         .map(|name| (name, json!({ "enabled": false })))
         .collect();
     let off: serde_json::Map<String, Value> = [
-        "shell_tool", "unified_exec", "apps", "plugins", "multi_agent", "goals", "hooks",
-        "image_generation", "browser_use", "computer_use",
+        "shell_tool",
+        "unified_exec",
+        "apps",
+        "plugins",
+        "multi_agent",
+        "goals",
+        "hooks",
+        "image_generation",
+        "browser_use",
+        "computer_use",
     ]
     .into_iter()
     .map(|name| (name.to_owned(), json!(false)))
@@ -94,7 +102,10 @@ pub(super) fn tool_servers(config: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for line in config.lines() {
         let line = line.trim().trim_start_matches('[').trim_start();
-        let Some(rest) = line.strip_prefix("mcp_servers").and_then(|rest| rest.trim_start().strip_prefix('.')) else {
+        let Some(rest) = line
+            .strip_prefix("mcp_servers")
+            .and_then(|rest| rest.trim_start().strip_prefix('.'))
+        else {
             continue;
         };
         let rest = rest.trim_start();
@@ -102,7 +113,9 @@ pub(super) fn tool_servers(config: &str) -> Vec<String> {
             Some(mark @ ('"' | '\'')) => rest[1..].split(mark).next(),
             _ => rest.split(['.', ']', '=', ' ', '\t']).next(),
         };
-        if let Some(name) = name.filter(|name| !name.is_empty() && !names.iter().any(|held| held == name)) {
+        if let Some(name) =
+            name.filter(|name| !name.is_empty() && !names.iter().any(|held| held == name))
+        {
             names.push(name.to_owned());
         }
     }
@@ -477,11 +490,7 @@ pub fn status(root: &Path, provider: &str) -> Result<AiStatus, String> {
 }
 
 /// Membuka halaman login penyedia di browser dan menunggu sampai selesai.
-pub(super) fn login(
-    root: &Path,
-    provider: &str,
-    stop: &dyn Fn() -> bool,
-) -> Result<(), String> {
+pub(super) fn login(root: &Path, provider: &str, stop: &dyn Fn() -> bool) -> Result<(), String> {
     let gate = gate(root, provider);
     let _open = gate.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     drop_ask_clients(provider);
@@ -549,7 +558,12 @@ pub(super) fn login(
         "oauth-personal"
     };
     let result = client
-        .request_until("authenticate", json!({ "methodId": method }), wait, &cancelled)
+        .request_until(
+            "authenticate",
+            json!({ "methodId": method }),
+            wait,
+            &cancelled,
+        )
         .map(|_| ())
         .map_err(login_error);
     sign_in_update(provider, |state| {
@@ -566,7 +580,9 @@ fn login_error(raw: String) -> String {
         return errors::LOGIN_LATE.to_string();
     }
     let low = raw.to_lowercase();
-    if ["cancel", "denied", "declined", "aborted"].iter().any(|word| low.contains(word))
+    if ["cancel", "denied", "declined", "aborted"]
+        .iter()
+        .any(|word| low.contains(word))
         && raw != errors::CANCELLED
     {
         return errors::LOGIN_CANCELLED.to_string();

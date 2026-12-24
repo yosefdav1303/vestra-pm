@@ -222,7 +222,11 @@ fn version(id: &str) -> Vec<u32> {
             digits.push(c);
             continue;
         }
-        if let Some(number) = digits.parse().ok().filter(|number| *number < 100 && c != 'k') {
+        if let Some(number) = digits
+            .parse()
+            .ok()
+            .filter(|number| *number < 100 && c != 'k')
+        {
             numbers.push(number);
         }
         digits.clear();

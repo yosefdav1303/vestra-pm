@@ -489,7 +489,10 @@ pub fn sources(answer: &str) -> Vec<(String, String)> {
             continue;
         };
         // "[1]" inside a sentence points to the list below, which holds the title.
-        if title.chars().all(|c| c.is_ascii_digit() || "\\[]".contains(c)) {
+        if title
+            .chars()
+            .all(|c| c.is_ascii_digit() || "\\[]".contains(c))
+        {
             continue;
         }
         if let Ok(url) = url::Url::parse(destination)
@@ -508,15 +511,26 @@ pub fn sources(answer: &str) -> Vec<(String, String)> {
 /// The line with the time of the check joins the answer again. An answer whose last part is
 /// anything else stays whole.
 pub(super) fn listed(answer: &str) -> (String, Vec<(String, String)>) {
-    let heads = ["\n\nSources\n\n", "\n\nSumber\n\n", "\n\n**Sources**\n\n", "\n\n**Sumber**\n\n"];
-    let Some((at, head)) = heads.iter().filter_map(|h| Some((answer.rfind(h)?, *h))).max() else {
+    let heads = [
+        "\n\nSources\n\n",
+        "\n\nSumber\n\n",
+        "\n\n**Sources**\n\n",
+        "\n\n**Sumber**\n\n",
+    ];
+    let Some((at, head)) = heads
+        .iter()
+        .filter_map(|h| Some((answer.rfind(h)?, *h)))
+        .max()
+    else {
         return (answer.to_owned(), Vec::new());
     };
     let tail = &answer[at + head.len()..];
     let (tail, checked) = match tail.trim_end().rsplit_once("\n\n") {
         Some((list, last))
             if !last.contains('\n')
-                && ["Checked · ", "Diperiksa · "].iter().any(|start| last.starts_with(start)) =>
+                && ["Checked · ", "Diperiksa · "]
+                    .iter()
+                    .any(|start| last.starts_with(start)) =>
         {
             (list, Some(last))
         }
@@ -546,8 +560,17 @@ pub(super) fn listed(answer: &str) -> (String, Vec<(String, String)>) {
 }
 
 /// What an answer was made from, as small buttons under it.
-pub(super) fn source_row(s: &App, turn: usize, pages: Vec<(String, String)>, k: &Kit) -> Option<El> {
-    let used = if turn + 1 == s.chat.thread.len() { s.chat.used.as_slice() } else { &[] };
+pub(super) fn source_row(
+    s: &App,
+    turn: usize,
+    pages: Vec<(String, String)>,
+    k: &Kit,
+) -> Option<El> {
+    let used = if turn + 1 == s.chat.thread.len() {
+        s.chat.used.as_slice()
+    } else {
+        &[]
+    };
     if pages.is_empty() && used.is_empty() {
         return None;
     }
@@ -567,27 +590,34 @@ pub(super) fn source_row(s: &App, turn: usize, pages: Vec<(String, String)>, k: 
             .focusable(true)
             .press_on_return()
             .child(
-                el().shrink()
-                    .min_w(0.0)
-                    .child(text(words).font(face(12.0, 600.0)).color(k.c.text_base).truncate()),
+                el().shrink().min_w(0.0).child(
+                    text(words)
+                        .font(face(12.0, 600.0))
+                        .color(k.c.text_base)
+                        .truncate(),
+                ),
             )
-            .children(date.map(|date| {
-                text(date).font(face(12.0, 400.0)).color(k.c.text_muted)
-            }))
+            .children(date.map(|date| text(date).font(face(12.0, 400.0)).color(k.c.text_muted)))
     };
     let mut list = row().w_full().flex_wrap().gap(6.0).center_y().child(
-        text(t("Sources")).font(face(12.0, 400.0)).color(k.c.text_muted),
+        text(t("Sources"))
+            .font(face(12.0, 400.0))
+            .color(k.c.text_muted),
     );
     for (at, (label, address)) in pages.into_iter().enumerate() {
         let (title, date) = match label.rsplit_once(" · ") {
-            Some((title, date)) if title.contains(" · ") => (title.to_owned(), Some(date.to_owned())),
+            Some((title, date)) if title.contains(" · ") => {
+                (title.to_owned(), Some(date.to_owned()))
+            }
             _ => (label, None),
         };
-        list = list.child(chip(title, date).key(format!("chat-page-{turn}-{at}")).on_press_tx(
-            move |_: &mut App, tx: &mut Tx| {
-                tx.open_url(&address).ok();
-            },
-        ));
+        list = list.child(
+            chip(title, date)
+                .key(format!("chat-page-{turn}-{at}"))
+                .on_press_tx(move |_: &mut App, tx: &mut Tx| {
+                    tx.open_url(&address).ok();
+                }),
+        );
     }
     for (at, source) in used.iter().enumerate() {
         let (kind, id) = (source.kind, source.id);
@@ -834,16 +864,18 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         k,
     ));
     if found.is_empty() && s.chat.used.is_empty() && local.is_empty() {
-        let stopped = s.chat.work.as_ref().is_some_and(super::bot_work::Work::stopped);
-        body = body.child(
-            el().w_full()
-                .pt(10.0)
-                .child(note(t(if last.is_some() && !s.chat.busy() && !stopped {
-                    "This answer lists no sources."
-                } else {
-                    "Sources show up after an answer."
-                }))),
-        );
+        let stopped = s
+            .chat
+            .work
+            .as_ref()
+            .is_some_and(super::bot_work::Work::stopped);
+        body = body.child(el().w_full().pt(10.0).child(note(t(
+            if last.is_some() && !s.chat.busy() && !stopped {
+                "This answer lists no sources."
+            } else {
+                "Sources show up after an answer."
+            },
+        ))));
     }
     for (i, (title, id)) in local.into_iter().enumerate() {
         body = body.child(
@@ -965,11 +997,13 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let memory = &s.chat.memory;
     let body = body
         .child(el().pt(20.0).child(ui::eyebrow(t("Project memory"), k)))
-        .child(
-            el().w_full().pt(8.0).child(
-                project_picker(s, "chat-memory-project", t("General memory"), k, layer),
-            ),
-        )
+        .child(el().w_full().pt(8.0).child(project_picker(
+            s,
+            "chat-memory-project",
+            t("General memory"),
+            k,
+            layer,
+        )))
         .child(
             row()
                 .w_full()
