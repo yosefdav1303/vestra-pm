@@ -5,7 +5,8 @@ use rune::{Drag, El, Phase, Tx, col, text};
 use rune_kit::Kit;
 
 use super::scrum::face;
-use crate::{App, ui};
+use crate::App;
+use crate::ui::{self, Finish};
 
 /// A card in the hand: which task, where the pointer is, and how wide the card was.
 #[derive(Default)]
@@ -115,15 +116,13 @@ pub fn ghost(s: &App, k: &Kit) -> Option<El> {
             .key("card-ghost")
             .absolute(at[0] - left - width / 2.0, at[1] - top - 16.0)
             .w(width)
-            .px(11.0)
-            .py(10.0)
-            .radius(12.0)
-            .fill(k.c.layer_02)
-            .border(1.0, k.c.border_strong)
+            .padding(12.0)
+            .radius(14.0)
+            .floating(k)
             .opacity(0.92)
             .child(
                 text(task.title.clone())
-                    .font(face(13.0, 500.0).lh(17.5))
+                    .font(face(14.0, 500.0).lh(20.0))
                     .color(k.c.text_base)
                     .wrap(),
             ),

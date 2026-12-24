@@ -6,13 +6,13 @@ use super::{
     planning,
 };
 use chrono::{Duration, Local};
-use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
 use super::notch::{add_reminder_at, reminders, remove_reminder, time_in};
 use crate::i18n::t;
-use crate::ui::{self, Finish, day_of, is_open};
+use crate::ui::{self, day_of, is_open};
 use crate::{App, Page};
 
 /// What the Today page has open.
@@ -200,11 +200,6 @@ fn main_column(s: &App, k: &Kit) -> El {
     done.sort_by_key(|task| std::cmp::Reverse(task.completed_at));
     let open = overdue.len() + today.len();
     let total = open + done.len();
-    let share = if total == 0 {
-        0.0
-    } else {
-        done.len() as f32 / total as f32
-    };
     let head = row()
         .w_full()
         .pb(4.0)

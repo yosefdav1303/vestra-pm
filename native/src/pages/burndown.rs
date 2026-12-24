@@ -195,7 +195,7 @@ fn number(value: f64) -> String {
 
 /// The scale's top: the next even step above the total.
 fn nice(total: f64) -> f64 {
-    let step = [2.0, 4.0, 10.0, 20.0, 40.0, 60.0, 80.0, 100.0]
+    let step = [2.0, 4.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 80.0, 100.0]
         .into_iter()
         .find(|step| *step >= total);
     step.unwrap_or_else(|| (total / 100.0).ceil() * 100.0)

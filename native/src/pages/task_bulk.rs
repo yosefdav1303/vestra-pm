@@ -7,7 +7,7 @@ use rune_kit::Kit;
 use vestra_core::Task;
 
 use super::menu::{Menu, menu};
-use super::parts::face;
+use super::parts::{Look, btn, face};
 use crate::App;
 use crate::i18n::t;
 use crate::ui;
@@ -85,26 +85,8 @@ fn undo(s: &mut App) {
 }
 
 fn button(k: &Kit, key: &'static str, label: &'static str, primary: bool) -> El {
-    let c = &k.c;
-    let (fill, ink) = if primary {
-        (c.text_base, c.page)
-    } else {
-        (c.layer_01, c.text_base)
-    };
-    row()
-        .key(key)
-        .h(26.0)
-        .px(10.0)
-        .gap(6.0)
-        .center()
-        .radius(7.0)
-        .fill(fill)
-        .border(1.0, c.border_base)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .press_on_return()
-        .child(text(label).font(face(12.0, 500.0)).color(ink))
+    let look = if primary { Look::Primary } else { Look::Outline };
+    btn(None, label, look, true, k).key(key)
 }
 
 /// The pending status change with Cancel and Apply, when one is being previewed.
@@ -121,7 +103,7 @@ pub fn preview(s: &App, k: &Kit) -> Option<El> {
             .truncate()
     };
     Some(
-        el().w_full().px(18.0).pb(6.0).child(
+        el().w_full().px(24.0).pb(12.0).child(
             row()
                 .key("bulk-preview")
                 .w_full()
