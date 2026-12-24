@@ -127,5 +127,11 @@ fn an_answer_becomes_a_task_by_its_first_sentence() {
         "Fix the 3.5 mm gap first"
     );
     assert_eq!(super::task_words("Mulai dari sini"), "Mulai dari sini");
+    assert_eq!(
+        super::task_words("1. Email Raka\n2. Fix the build"),
+        "Email Raka"
+    );
+    assert_eq!(super::task_words("- 14:30 call"), "14:30 call");
+    assert_eq!(super::task_words("Call. "), "Call");
     assert_eq!(super::task_words(&"a".repeat(300)).len(), 120);
 }

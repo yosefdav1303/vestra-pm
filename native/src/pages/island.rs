@@ -796,7 +796,9 @@ fn pill_of(s: &App) -> Pill {
             },
         );
         return if matches!(rest, Pill::Idle | Pill::Clock) && prefs.idle_text {
-            Pill::Left(told.overdue + told.today)
+            // Only what the settings let the pill count.
+            let late = if prefs.overdue { told.overdue } else { 0 };
+            Pill::Left(late + if prefs.agenda { told.today } else { 0 })
         } else {
             rest
         };

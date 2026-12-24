@@ -542,7 +542,13 @@ fn search_hits(
     }
 }
 
-pub fn ask_submit(s: &mut App, _tx: &mut rune::Tx) {
+pub fn ask_submit(s: &mut App, tx: &mut rune::Tx) {
+    send_question(s);
+    // The panel grows with the question, not a moment after it.
+    super::island::fit(s, tx);
+}
+
+fn send_question(s: &mut App) {
     let question = s.island.ask_input.text.trim().to_owned();
     if question.is_empty() || s.island.ask_busy {
         return;
@@ -611,6 +617,7 @@ pub fn translate_submit(s: &mut App, _tx: &mut rune::Tx) {
     }
     s.island.tr_output = String::new();
     s.island.tr_saved = false;
+    s.island.tr_from.clone_from(&source);
     s.island.tr_meta = String::new();
     s.island.tr_error = None;
     let source_lang = source_choice(s.island.tr_source);
@@ -734,11 +741,24 @@ fn new_chat_button() -> El {
         .key("notch-ask-new")
 }
 
+/// A line without the bullet or number a list gives it.
+fn without_marker(line: &str) -> &str {
+    let line = line.trim().trim_start_matches(['-', '*', '•', '#', ' ']);
+    let words = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    match words
+        .strip_prefix(". ")
+        .or_else(|| words.strip_prefix(") "))
+    {
+        Some(rest) if words.len() < line.len() => rest.trim_start(),
+        _ => line,
+    }
+}
+
 /// An answer's first sentence, short enough to be a task's title.
 fn task_words(answer: &str) -> String {
     let line = answer
         .lines()
-        .map(str::trim)
+        .map(without_marker)
         .find(|line| !line.is_empty())
         .unwrap_or_default();
     let end = line
@@ -769,11 +789,7 @@ fn answer_actions(s: &App) -> El {
         .child(
             button(Some(&ui::PLUS), t("Make task"), false)
                 .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
-                    s.new_task = rune::TextEdit::new(task_words(&answer));
-                    s.island.kind = 0;
-                    s.island.tab = 1;
-                    super::island::fit(s, tx);
-                    tx.focus("notch-capture", false);
+                    super::notch::draft_task(s, task_words(&answer), tx);
                 })
                 .key("notch-ask-task"),
         )
@@ -1065,7 +1081,7 @@ fn save_translation(s: &mut App) {
         .chars()
         .take(80)
         .collect();
-    let body = format!("{output}\n\n{}", s.island.tr_input.text.trim());
+    let body = format!("{output}\n\n{}", s.island.tr_from);
     let saved = s.store.write(|db| {
         vestra_core::create_note(db, title, String::new(), String::new(), body, None, None)
     });

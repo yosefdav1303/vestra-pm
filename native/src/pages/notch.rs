@@ -99,6 +99,8 @@ pub struct Island {
     pub tr_output: String,
     /// The translation shown was saved to Notes.
     pub tr_saved: bool,
+    /// The words the translation shown was made from; the box may have changed since.
+    pub tr_from: String,
     pub tr_meta: String,
     pub tr_error: Option<String>,
     pub tr_busy: bool,
@@ -147,6 +149,7 @@ impl Default for Island {
             tr_language: rune::TextEdit::default(),
             tr_output: String::new(),
             tr_saved: false,
+            tr_from: String::new(),
             tr_meta: String::new(),
             tr_error: None,
             tr_busy: false,
@@ -260,6 +263,21 @@ pub fn next_task(tasks: &[Task]) -> Option<&Task> {
         })
 }
 
+/// Puts words from elsewhere in the Notch in Capture as a new task, or shows the draft that is
+/// already there: what the user typed is never replaced.
+pub(super) fn draft_task(s: &mut App, words: String, tx: &mut Tx) {
+    if s.new_task.text.trim().is_empty() {
+        s.new_task = rune::TextEdit::new(words);
+        s.remind_time = rune::TextEdit::new("");
+        s.island.capture_day = None;
+        s.island.capture_project = None;
+        s.island.kind = 0;
+    }
+    s.island.tab = 1;
+    island::fit(s, tx);
+    tx.focus("notch-capture", false);
+}
+
 /// What Capture saved, to open or take back.
 #[derive(Clone, Copy, PartialEq)]
 enum Saved {
@@ -275,9 +293,14 @@ pub struct Captured {
 
 /// Takes the last capture back: a task or a note goes to the trash, a reminder is removed.
 fn undo_capture(s: &mut App) {
-    let Some(saved) = s.island.captured.first().map(|item| item.saved) else {
+    // After the workspace moved, the same id can belong to something else.
+    if s.store.location_changed() {
+        return;
+    }
+    let Some(item) = s.island.captured.first() else {
         return;
     };
+    let (saved, title) = (item.saved, item.title.clone());
     let undone = match saved {
         Saved::Task(id) => s
             .store
@@ -287,10 +310,12 @@ fn undo_capture(s: &mut App) {
             .store
             .write(|db| vestra_core::delete_note(db, id))
             .is_some(),
-        Saved::Reminder(id) => {
-            remove_reminder(s, id);
-            s.store.error.is_none()
-        }
+        // A removed reminder's id is used again, so its words must still match.
+        Saved::Reminder(id) => edit_reminders(s, |items| {
+            items.retain(|item| {
+                item["id"].as_i64() != Some(id) || item["text"].as_str() != Some(title.as_str())
+            });
+        }),
     };
     if undone {
         s.island.captured.remove(0);
@@ -608,6 +633,14 @@ pub(super) fn claim_reminder_alerts(s: &mut App, now: i64) -> Vec<String> {
     let mut words = Vec::new();
     edit_reminders(s, |items| words = claim_alerts(items, now));
     words
+}
+
+/// The reminders a focus session held back, claimed as it ends.
+pub(super) fn claim_held_alerts(s: &mut App, now: i64) -> Vec<String> {
+    if held_count(s) == 0 {
+        return Vec::new();
+    }
+    claim_reminder_alerts(s, now)
 }
 
 fn claim_alerts(items: &mut [serde_json::Value], now: i64) -> Vec<String> {
@@ -1211,7 +1244,11 @@ fn all_clear(s: &App) -> El {
     page.child(
         col()
             .gap(9.0)
-            .child(heading(t("All caught up for today")).font(ui::display(19.0, 700.0)))
+            .child(
+                col()
+                    .child(heading(t("All caught up for today")).font(ui::display(19.0, 700.0)))
+                    .child(date_and_weather(s)),
+            )
             .child(
                 row()
                     .gap(8.0)
@@ -1943,6 +1980,15 @@ fn capture_tab(s: &App, k: &Kit) -> El {
         } else {
             top.child(kinds).child(el().grow(1.0)).children(project)
         };
+        // An empty note has nothing to format yet: say where the last one went instead.
+        let foot = if typed { None } else { last_saved(s) }.unwrap_or_else(|| {
+            row()
+                .w_full()
+                .center_y()
+                .child(super::notes_source::capture_tools())
+                .child(el().grow(1.0))
+                .child(save)
+        });
         let paper = col()
             .w_full()
             .grow(1.0)
@@ -1960,14 +2006,7 @@ fn capture_tab(s: &App, k: &Kit) -> El {
                     .min_h(0.0)
                     .child(input.key("notch-capture")),
             )
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .child(super::notes_source::capture_tools())
-                    .child(el().grow(1.0))
-                    .child(save),
-            );
+            .child(foot);
         return page.child(top).child(paper);
     }
     let mut top = top
@@ -2386,6 +2425,41 @@ fn work_day(minute: i64) -> Option<(f32, String)> {
     Some((gone, format!("{words}{} {:02}:00", t("until"), end / 60)))
 }
 
+/// Today's date with the weather beside it, which opens the hours ahead.
+fn date_and_weather(s: &App) -> El {
+    let mut weather = row().h(22.0).gap(5.0).center_y();
+    weather = if let crate::desk::Sky::Known(sky) = &s.island.desk.sky {
+        weather
+            .child(notch_style::weather(
+                sky.code,
+                sky.day,
+                s.island.frame,
+                s.island.shell.prefs.weather_icons,
+                notch_style::WeatherSlot::Inline,
+            ))
+            .child(
+                text(format!("{}°", sky.temperature.round() as i64))
+                    .font(face(12.0, 650.0))
+                    .color(ui::rgb(INK)),
+            )
+    } else {
+        weather.child(icon(&ui::CLOUD, 15.0).color(ink(0.7)))
+    };
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(hint(calendar::short_label(ui::today())).truncate())
+        .child(
+            weather
+                .role("button")
+                .label(t("Weather"))
+                .focusable(true)
+                .press_on_return()
+                .on_press(|s: &mut App| s.island.detail = Some(Detail::Weather))
+                .key("notch-weather"),
+        )
+}
+
 fn day_so_far(s: &App) -> El {
     let now = Local::now();
     let mut clock = row().gap(10.0).center_y().child(
@@ -2397,40 +2471,11 @@ fn day_so_far(s: &App) -> El {
     if prefs.idle == notch_style::Idle::Animal {
         clock = clock.child(notch_style::pet(prefs.pet, s.island.frame).size(38.0, 28.0));
     }
-    let mut weather = row().h(22.0).gap(5.0).center_y();
-    weather = if let crate::desk::Sky::Known(sky) = &s.island.desk.sky {
-        weather
-            .child(notch_style::weather(
-                sky.code,
-                sky.day,
-                s.island.frame,
-                prefs.weather_icons,
-                notch_style::WeatherSlot::Inline,
-            ))
-            .child(
-                text(format!("{}°", sky.temperature.round() as i64))
-                    .font(face(12.0, 650.0))
-                    .color(ui::rgb(INK)),
-            )
-    } else {
-        weather.child(icon(&ui::CLOUD, 15.0).color(ink(0.7)))
-    };
-    let mut page = col().w(186.0).gap(3.0).child(clock).child(
-        row()
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            .child(hint(calendar::short_label(ui::today())).truncate())
-            .child(
-                weather
-                    .role("button")
-                    .label(t("Weather"))
-                    .focusable(true)
-                    .press_on_return()
-                    .on_press(|s: &mut App| s.island.detail = Some(Detail::Weather))
-                    .key("notch-weather"),
-            ),
-    );
+    let mut page = col()
+        .w(186.0)
+        .gap(3.0)
+        .child(clock)
+        .child(date_and_weather(s));
     let minute = i64::from(chrono::Timelike::hour(&now) * 60 + chrono::Timelike::minute(&now));
     if let Some((gone, words)) = work_day(minute) {
         page = page
