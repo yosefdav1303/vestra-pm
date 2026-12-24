@@ -749,7 +749,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .pt(8.0)
         .gap(2.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted);
+    let card = if s.slim { None } else { pages::update_card(s, k) };
     if !s.slim
+        && card.is_none()
         && let Some(info) = s.set.update.info().filter(|info| info.available)
     {
         let label = format!(
@@ -792,7 +794,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 ),
         );
     }
-    foot = foot.child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
+    foot = foot
+        .children(card)
+        .child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
     let foot = if s.slim {
         foot
     } else {

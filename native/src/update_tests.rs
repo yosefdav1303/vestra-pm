@@ -134,3 +134,30 @@ fn a_release_page_without_its_file_list_still_tells_the_version() {
     let info = describe(&from_pages(&site).unwrap(), "0.8.38");
     assert!(info.available && !info.installable);
 }
+
+#[test]
+fn a_later_check_neither_stops_a_download_nor_forgets_a_version() {
+    let info = Info {
+        latest: "9.0.0".into(),
+        available: true,
+        ..Info::default()
+    };
+    let known = State::Known(info.clone());
+    let failed = State::Failed("offline".into(), None);
+    assert_eq!(settle(State::Downloading(info), known.clone()), None);
+    assert_eq!(settle(State::Installing, known.clone()), None);
+    assert_eq!(settle(known.clone(), failed.clone()), None);
+    assert_eq!(settle(State::Checking, failed.clone()), Some(failed));
+    assert_eq!(settle(State::Unchecked, known.clone()), Some(known));
+}
+
+#[test]
+fn the_app_asks_again_after_hours_and_sooner_after_a_failure() {
+    let known = State::Known(Info::default());
+    assert_eq!(next_check(&known, 100), 100 + EVERY);
+    assert_eq!(
+        next_check(&State::Failed(String::new(), None), 100),
+        100 + RETRY
+    );
+    assert_eq!(next_check(&State::Limited(700), 100), 700);
+}

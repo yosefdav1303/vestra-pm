@@ -178,34 +178,18 @@ pub(super) fn startup(s: &App, k: &Kit) -> Option<El> {
 
 /// Takes in what the update check or download found. True when the page should be redrawn.
 pub fn tick_update(s: &mut App, tx: &mut Tx) -> bool {
-    if !s.notch && !s.set.auto_checked {
-        s.set.auto_checked = true;
-        if s.store.setting("updates.auto").as_deref() != Some("false") {
-            crate::update::check(super::focus::wake_windows);
-        }
+    // Every window asks, so a new version is also found while only the Notch is open.
+    if s.store.setting("updates.auto").as_deref() != Some("false") {
+        let wait = crate::update::keep_checking(super::focus::wake_windows);
+        tx.wake_after(std::time::Duration::from_secs(wait.max(1)));
     }
     let state = crate::update::read();
-    if !s.notch
-        && let State::Limited(retry) = state
-        && s.store.setting("updates.auto").as_deref() != Some("false")
-    {
-        let wait = retry - chrono::Local::now().timestamp();
-        if wait <= 0 {
-            crate::update::check(super::focus::wake_windows);
-        } else {
-            tx.wake_after(std::time::Duration::from_secs(wait as u64));
-        }
-    }
     if state == s.set.update {
+        super::update_notice::tick(s);
         return false;
     }
-    if matches!(
-        state,
-        State::Known(_) | State::Limited(_) | State::Failed(_, None)
-    ) {
-        s.set.last_check = Some(chrono::Local::now().timestamp());
-    }
     s.set.update = state;
+    super::update_notice::tick(s);
     if s.set.update == State::Installing {
         super::flush_note(s);
         tx.quit();
@@ -213,7 +197,7 @@ pub fn tick_update(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
-fn open_page(s: &mut App) {
+pub(super) fn open_page(s: &mut App) {
     let page = s
         .set
         .update
@@ -296,7 +280,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
                 .font(ui::display(22., 500.0))
                 .color(k.c.text_base),
         );
-    if let Some(last) = s.set.last_check {
+    if let Some(last) = crate::update::last_check() {
         status = status.child(ui::muted(
             format!("{} · {}", t("Last checked"), date(last)),
             k,
@@ -370,7 +354,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
     page = page.child(status).child(board(
         col().child(line(
             t("Check automatically"),
-            t("Check at startup. You choose when to install."),
+            t("When Vestra opens and every 4 hours. You choose when to install."),
             Some(
                 toggle(auto, t("Check for updates automatically"), k)
                     .key("set-switch-updates.auto")

@@ -1221,7 +1221,8 @@ pub(super) fn divider() -> El {
 }
 
 fn today_tab(s: &App) -> El {
-    if due_counts(s) == (0, 0) && reminders(s).is_empty() {
+    if due_counts(s) == (0, 0) && reminders(s).is_empty() && super::update_notice::news(s).is_none()
+    {
         return all_clear(s);
     }
     row()
@@ -1289,10 +1290,13 @@ fn agenda(s: &App) -> El {
     let mut found = buckets(&s.store.tasks);
     let mut items = reminders(s);
     let count = found.overdue.len() + found.today.len();
-    let rows = count + items.len();
+    let update = super::update_notice::notch_row(s);
+    let rows = count + items.len() + usize::from(update.is_some());
     let total = count + found.done_today;
     let progress = format!("{} {} {total} {}", found.done_today, t("of"), t("done"));
-    let summary = if total == 0 {
+    let summary = if total == 0 && items.is_empty() {
+        hint(t("All caught up for today"))
+    } else if total == 0 {
         heading(t("Reminders"))
     } else if items.is_empty() {
         hint(progress)
@@ -1311,7 +1315,7 @@ fn agenda(s: &App) -> El {
         .center_y()
         .child(el().grow(1.0).min_w(0.0).child(summary))
         .child(link("Open Today", crate::Page::Today).key("Open Today"));
-    let mut body = col().w_full();
+    let mut body = col().w_full().children(update);
     found.today.sort_by_key(|task| task.due_date);
     for task in found.overdue.into_iter().chain(found.today) {
         let Some(at) = task.due_date else { continue };
