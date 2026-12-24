@@ -604,7 +604,7 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .modal(true)
         .click_outside(true)
         .label(t("Search"))
-        .scrim(el().fill(rune::Color::BLACK.alpha(0.55)))
+        .scrim(el().fill(super::quick_sheet::scrim()))
         .layer_box(col().center())
         .content(panel)
         .on_close(|s: &mut App| s.palette.open = false)

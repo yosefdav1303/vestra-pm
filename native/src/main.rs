@@ -473,6 +473,20 @@ pub fn select(
         })
 }
 
+/// The same select as a form's field: as wide as its place, with its own box.
+pub fn select_field(
+    s: &App,
+    key: &str,
+    options: Vec<SelectOption>,
+    current: Option<&str>,
+    choose: impl Fn(&mut App, &str) + Clone + 'static,
+) -> Select {
+    select(s, key, options, current, choose)
+        .appearance(rune_kit::SelectAppearance::Field)
+        .fill()
+        .match_trigger_width()
+}
+
 /// The Pages group: the top-level notes, as the React sidebar lists them.
 fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
     const LIMIT: usize = 7;

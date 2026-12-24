@@ -1346,7 +1346,7 @@ fn document(
     let title = if s.nv.titling {
         TextInput::new(&s.note_title)
             .plain()
-            .large()
+            .text_style(ui::display(32.0, 500.0).lh(40.0))
             .width(None)
             .autofocus()
             .placeholder(t("Untitled"))

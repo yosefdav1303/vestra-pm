@@ -6,7 +6,7 @@ use rune_kit::{Kit, SelectOption, TextArea, TextInput};
 use super::parts::{Look, btn, face, segment, segments, square_chip, tool};
 use crate::i18n::t;
 use crate::ui::{self, Finish};
-use crate::{App, Page, select};
+use crate::{App, Page, select_field};
 
 const NOTE_FOLDERS: [&str; 6] = [
     "Work", "Decision", "Meeting", "Research", "Personal", "Inbox",
@@ -311,6 +311,8 @@ fn note(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                 t("Title"),
                 TextInput::new(&s.sheet.title)
                     .large()
+                    .text_style(face(15.0, 500.0))
+                    .height(44.0)
                     .width(None)
                     .placeholder(t("What's on your mind?"))
                     .on_edit(|s: &mut App| &mut s.sheet.title)
@@ -326,7 +328,7 @@ fn note(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                 .gap(12.0)
                 .child(field(
                     "Folder",
-                    select(
+                    select_field(
                         s,
                         "sheet-folder",
                         folders,
@@ -395,6 +397,8 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             t("Title"),
             TextInput::new(&s.sheet.task)
                 .large()
+                .text_style(face(15.0, 500.0))
+                .height(44.0)
                 .width(None)
                 .placeholder(t("What needs to move forward?"))
                 .on_edit(|s: &mut App| &mut s.sheet.task)
@@ -459,7 +463,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
         );
     } else {
         places = places.child(
-            select(
+            select_field(
                 s,
                 "sheet-project",
                 super::project_options(s, t("No project")),
@@ -488,7 +492,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             .gap(12.0)
             .child(field(
                 t("Priority"),
-                select(
+                select_field(
                     s,
                     "sheet-priority",
                     priorities,
@@ -513,7 +517,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             ))
             .child(field(
                 "Sprint",
-                select(
+                select_field(
                     s,
                     "sheet-sprint",
                     sprints,
@@ -538,7 +542,7 @@ fn file(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
         .child(
             row().w_full().child(field(
                 t("Destination folder"),
-                select(
+                select_field(
                     s,
                     "sheet-files",
                     folders,

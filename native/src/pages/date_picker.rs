@@ -66,6 +66,8 @@ pub(super) enum Style {
     Required,
     Optional,
     Compact,
+    /// Only the date, as a value beside its name.
+    Plain,
 }
 
 fn choose(state: &mut DateFieldState, date: Option<DateValue>) {
@@ -84,7 +86,7 @@ pub(super) fn field(
 ) -> El {
     let key = key.into();
     let today = value(ui::today());
-    let compact = style == Style::Compact;
+    let compact = matches!(style, Style::Compact | Style::Plain);
     let caption = selected(state).map_or_else(
         || label.to_owned(),
         |day| format_date(day, i18n::is_indonesian(), compact),
@@ -92,12 +94,15 @@ pub(super) fn field(
     let trigger = btn(
         (!compact).then_some(&ui::CALENDAR),
         &caption,
-        Look::Outline,
+        if style == Style::Plain {
+            Look::Ghost
+        } else {
+            Look::Outline
+        },
         compact,
         k,
     )
     .key(key.clone())
-    .w_full()
     .label(if state.value().is_some() {
         format!("{label} · {caption}")
     } else {
@@ -106,6 +111,11 @@ pub(super) fn field(
     .on_press(move |s: &mut App| {
         access(s).open_picker(Some(today));
     });
+    let trigger = if style == Style::Plain {
+        trigger.px(8.0)
+    } else {
+        trigger.w_full()
+    };
     let Some(picker) = state.picker() else {
         return trigger;
     };

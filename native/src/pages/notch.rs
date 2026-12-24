@@ -1123,7 +1123,7 @@ pub(super) fn action(name: &str) -> El {
     button(None, name, true)
 }
 
-fn start_focus(s: &mut App, task: Option<i64>, tx: &mut Tx) {
+pub(super) fn start_focus(s: &mut App, task: Option<i64>, tx: &mut Tx) {
     s.island.tab = 2;
     let active = s.timer.running.is_some() || s.timer.paused.is_some();
     if active && (s.timer.on_break || s.timer.task != task) {

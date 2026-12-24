@@ -67,31 +67,6 @@ fn points(tasks: &[&Task]) -> f64 {
         .fold(0.0, |sum, value| sum + value)
 }
 
-pub(super) fn priority_bars(priority: &str, k: &Kit) -> El {
-    let tone = ui::priority_tone(priority).unwrap_or(k.c.text_faint);
-    let level = match priority {
-        "urgent" | "high" => 3,
-        "medium" => 2,
-        _ => 1,
-    };
-    let mut bars = row()
-        .h(11.0)
-        .gap(1.5)
-        .items_end()
-        .role("img")
-        .label(format!("{} {}", t("Priority"), priority));
-    for step in 1..=3 {
-        bars = bars.child(el().size(2.5, 3.0 + 2.5 * step as f32).radius(1.0).fill(
-            if step <= level {
-                tone
-            } else {
-                k.c.text_faint.alpha(0.35)
-            },
-        ));
-    }
-    bars
-}
-
 fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
     let c = &k.c;
     let id = task.id;
