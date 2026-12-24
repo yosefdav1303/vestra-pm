@@ -114,7 +114,7 @@ pub fn onboarding(s: &App, k: &Kit, controls: Option<El>) -> El {
         .child(row().mb(6.0).child(icon(&ui::MARK, 36.0)))
         .child(
             text(t("Welcome to Vestra"))
-                .font(face(24.0, 500.0))
+                .font(ui::display(24.0, 600.0))
                 .color(c.text_base),
         )
         .child(

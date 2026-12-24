@@ -380,10 +380,10 @@ fn list(s: &App, files: &[&FileAsset], current: Option<i64>, k: &Kit) -> El {
         ui::table_head(k)
             .w_full()
             .child(th(t("Name"), 0.0, false, k).min_w(102.0))
-            .child(th(t("Type"), 56.0, false, k))
-            .child(th(t("Size"), 66.0, false, k))
+            .child(th(t("Type"), 64.0, false, k))
+            .child(th(t("Size"), 78.0, false, k))
             .child(th(t("Modified"), 89.0, false, k))
-            .child(th("Folder", 56.0, false, k))
+            .child(th("Folder", 84.0, false, k))
             .child(th("", 84.0, true, k)),
     );
     for (index, file) in files.iter().enumerate() {
@@ -429,7 +429,7 @@ fn list(s: &App, files: &[&FileAsset], current: Option<i64>, k: &Kit) -> El {
                     .child(file_tile(file, 24.0))
                     .child(strong(file.name.clone(), k)),
             )
-            .child(cell(56.0, 40.0, false, k).child(dim(
+            .child(cell(64.0, 40.0, false, k).child(dim(
                 if ext.is_empty() {
                     "—".to_owned()
                 } else {
@@ -437,9 +437,9 @@ fn list(s: &App, files: &[&FileAsset], current: Option<i64>, k: &Kit) -> El {
                 },
                 k,
             )))
-            .child(cell(66.0, 40.0, false, k).child(dim(size(file.size_bytes), k)))
+            .child(cell(78.0, 40.0, false, k).child(dim(size(file.size_bytes), k)))
             .child(cell(89.0, 40.0, false, k).child(dim(ago(file.updated_at), k)))
-            .child(cell(56.0, 40.0, false, k).child(dim(
+            .child(cell(84.0, 40.0, false, k).child(dim(
                 if file.folder.is_empty() {
                     "Files".to_owned()
                 } else {
@@ -882,9 +882,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
         false,
         k,
     )
-    .key("file-reveal")
-    .grow(1.0)
-    .w(0.0);
+    .key("file-reveal");
     if missing {
         (open, reveal) = (open.opacity(0.5), reveal.opacity(0.5));
     } else {
@@ -1032,7 +1030,7 @@ pub fn files(s: &App, k: &Kit) -> El {
     } else if !s.fv.rows {
         cards(s, &shown, current.map(|file| file.id), k)
     } else {
-        list(s, &shown, current.map(|file| file.id), k).min_w(458.)
+        list(s, &shown, current.map(|file| file.id), k)
     };
     let mut main = col().grow(1.0).w(0.0).h_full().px(20.0).py(16.0).gap(12.0);
     if let Some(error) = &s.store.error {
@@ -1046,7 +1044,7 @@ pub fn files(s: &App, k: &Kit) -> El {
     main = main
         .child(bar)
         .child(drop)
-        .child(el().w_full().grow(1.0).min_h(0.0).scroll_xy().child(body));
+        .child(el().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(body));
     let mut content = row()
         .w_full()
         .grow(1.)

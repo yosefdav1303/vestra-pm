@@ -1583,7 +1583,7 @@ pub fn t(source: &str) -> &str {
         "Pick what this session is for" => "Pilih untuk apa sesi ini",
         "Custom" => "Atur sendiri",
         "Reminders wait until the break" => "Pengingat menunggu sampai istirahat",
-        "In a row" => "Berturut-turut",
+        "In a row" => "Beruntun",
         "Best was" => "Terbaik",
         "sessions, target" => "sesi, target",
         "No sessions yet. Finish one focus session to start tracking." => "Belum ada sesi. Selesaikan satu sesi fokus untuk mulai mencatat.",
@@ -1749,6 +1749,7 @@ pub fn t(source: &str) -> &str {
         "To-dos on this page" => "To-do di halaman ini",
         "Without a provider, answers come from local search." => "Tanpa provider, jawaban diambil dari pencarian lokal.",
         "Answers cite the local notes and tasks they used." => "Jawaban menyebut catatan dan tugas lokal yang dipakai.",
+        "point" => "poin",
         other => other,
     }
 }

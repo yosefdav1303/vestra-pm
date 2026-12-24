@@ -564,7 +564,8 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         about.push(t("Pick what this session is for").to_owned());
     }
     let task = row()
-        .w(430.0)
+        .w_full()
+        .max_w(430.0)
         .px(12.0)
         .py(9.0)
         .gap(10.0)
@@ -714,7 +715,8 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(words(t("min")));
     let held = super::notch::held_count(s);
     let mut quiet = row()
-        .w(430.0)
+        .w_full()
+        .max_w(430.0)
         .pt(14.0)
         .gap(10.0)
         .center_y()
@@ -740,6 +742,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .w(0.0)
         .h_full()
+        .px(20.0)
         .center()
         .gap(16.0)
         .radius(16.0)
@@ -880,8 +883,11 @@ fn side(s: &App, k: &Kit) -> El {
         bars = bars.child(stack);
         names = names.child(
             row().grow(1.0).w(0.0).center().child(
-                text(t(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-                    [day.weekday().num_days_from_monday() as usize]))
+                text(if crate::i18n::is_indonesian() {
+                    super::calendar::DAYS_ID[day.weekday().num_days_from_monday() as usize]
+                } else {
+                    super::calendar::DAYS_EN[day.weekday().num_days_from_monday() as usize]
+                })
                 .font(face(12.0, if *day == today { 500.0 } else { 400.0 }))
                 .color(if *day == today { ink } else { c.text_faint }),
             ),

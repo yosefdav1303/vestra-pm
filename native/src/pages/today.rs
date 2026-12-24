@@ -79,7 +79,7 @@ fn check(task: &Task, k: &Kit) -> El {
         .key(format!("today-check-{id}"))
 }
 
-fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
+fn card(s: &App, task: &Task, late: bool, wide: bool, k: &Kit) -> El {
     let id = task.id;
     let focusing = s.timer.running.is_some() && s.timer.task == Some(id);
     let project = s
@@ -136,7 +136,8 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
             ui::priority_tone(&task.priority),
             k,
         )));
-    if !task.owner.trim().is_empty() {
+    // A narrow window keeps the room for the title; the task itself still names its owner.
+    if wide && !task.owner.trim().is_empty() {
         line = line.child(ui::avatar(&task.owner, 24.0, k));
     }
     line = line.child(
@@ -152,6 +153,8 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
             Some(ui::rgb("#ff9f5a")),
             k,
         ))
+    } else if !wide {
+        line
     } else {
         line.child(
             tool(
@@ -174,7 +177,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
         .key(format!("today-task-{id}"))
 }
 
-fn main_column(s: &App, k: &Kit) -> El {
+fn main_column(s: &App, wide: bool, k: &Kit) -> El {
     let now = ui::today();
     let due = |task: &Task| task.due_date.and_then(day_of);
     let mut overdue: Vec<&Task> = s
@@ -254,14 +257,14 @@ fn main_column(s: &App, k: &Kit) -> El {
     if !overdue.is_empty() {
         let mut late = ui::group(t("Late"), &tasks(overdue.len()), k.c.danger.fg, k);
         for task in overdue.iter() {
-            late = late.child(card(s, task, true, k));
+            late = late.child(card(s, task, true, wide, k));
         }
         body = body.child(late);
     }
     if !today.is_empty() {
         let mut list = ui::group(t("Today"), &tasks(today.len()), k.c.text_base, k);
         for task in today.iter() {
-            list = list.child(card(s, task, false, k));
+            list = list.child(card(s, task, false, wide, k));
         }
         body = body.child(list);
     }
@@ -757,7 +760,7 @@ fn add_reminder(s: &mut App, _: &mut Tx) {
     }
 }
 
-fn side_column(s: &App, k: &Kit) -> El {
+fn side_column(s: &App, wide: bool, k: &Kit) -> El {
     let title = |words: &'static str| {
         text(t(words))
             .font(TextStyle {
@@ -768,7 +771,7 @@ fn side_column(s: &App, k: &Kit) -> El {
     };
     let mut side =
         col()
-            .w(356.0)
+            .w(if wide { 356.0 } else { 280.0 })
             .h_full()
             .px(16.0)
             .py(18.0)
@@ -883,14 +886,15 @@ fn side_column(s: &App, k: &Kit) -> El {
 }
 
 /// The Today page, edge to edge under the top bar.
-pub fn today(s: &App, k: &Kit) -> El {
+pub fn today(s: &App, k: &Kit, room: f32) -> El {
     if s.day.closing {
         return review(s, k);
     }
+    let wide = room >= 1080.0;
     row()
         .key("page")
         .w_full()
         .h_full()
-        .child(main_column(s, k).scroll(rune::ScrollSpec::default()))
-        .child(side_column(s, k).scroll(rune::ScrollSpec::default()))
+        .child(main_column(s, wide, k).scroll(rune::ScrollSpec::default()))
+        .child(side_column(s, wide, k).scroll(rune::ScrollSpec::default()))
 }
