@@ -193,23 +193,24 @@ fn items(saved: Vec<Mine>) -> Vec<Item> {
         about: t(work.about).to_owned(),
         kind: Kind::Work(index),
     });
-    let pages = TEMPLATES
-        .into_iter()
-        .enumerate()
-        .map(|(index, (name, about, folder, tags, body))| Item {
-            id: format!("builtin-{index}"),
-            look: PAGE_LOOKS[index % PAGE_LOOKS.len()],
-            name: t(name).to_owned(),
-            about: t(about).to_owned(),
-            kind: Kind::Page {
-                page: PageCard {
-                    folder: folder.to_owned(),
-                    tags: tags.to_owned(),
-                    body: body.to_owned(),
+    let pages =
+        TEMPLATES
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, about, folder, tags, body))| Item {
+                id: format!("builtin-{index}"),
+                look: PAGE_LOOKS[index % PAGE_LOOKS.len()],
+                name: t(name).to_owned(),
+                about: t(about).to_owned(),
+                kind: Kind::Page {
+                    page: PageCard {
+                        folder: folder.to_owned(),
+                        tags: tags.to_owned(),
+                        body: body.to_owned(),
+                    },
+                    mine: false,
                 },
-                mine: false,
-            },
-        });
+            });
     let mine = saved.into_iter().enumerate().map(|(index, item)| Item {
         id: item.id,
         look: (Shape::Drawer, index),
@@ -316,11 +317,7 @@ fn contents(item: &Item, k: &Kit) -> El {
                     .h(32.0)
                     .px(12.0)
                     .center_y()
-                    .child(
-                        text(t("Task"))
-                            .font(face(12.0, 400.0))
-                            .color(c.text_muted),
-                    )
+                    .child(text(t("Task")).font(face(12.0, 400.0)).color(c.text_muted))
                     .child(spacer())
                     .child(
                         text(t("Priority"))

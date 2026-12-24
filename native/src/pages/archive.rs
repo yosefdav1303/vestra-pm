@@ -6,9 +6,7 @@ use rune::{El, col, row, spacer, text};
 use rune_kit::{Kit, TextInput};
 
 use super::notes::ARCHIVE_FOLDER;
-use super::parts::{
-    Look, ago, btn, cell, dim, face, search, segment, segments, strong, th, title,
-};
+use super::parts::{Look, ago, btn, cell, dim, face, search, segment, segments, strong, th, title};
 use crate::App;
 use crate::i18n::t;
 use crate::ui::{self, Finish};
@@ -174,11 +172,7 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             })
         }
     };
-    let count = if trash {
-        trashed.len()
-    } else {
-        archived.len()
-    };
+    let count = if trash { trashed.len() } else { archived.len() };
     let items = if count == 1 { t("item") } else { t("items") };
     let about = if trash {
         format!("{count} {items}, {}", t("deleted for good after 3 days"))
@@ -345,10 +339,10 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
                         })
                         .child(strong(entry.name.clone(), k)),
                 )
-                .child(cell(119.0, 47.0, false, k).child(dim(
-                    if note { t("Page") } else { t("Task") }.to_owned(),
-                    k,
-                )))
+                .child(
+                    cell(119.0, 47.0, false, k)
+                        .child(dim(if note { t("Page") } else { t("Task") }.to_owned(), k)),
+                )
                 .child(cell(204.0, 47.0, false, k).child(dim(entry.origin.clone(), k)))
                 .child(cell(128.0, 47.0, false, k).child(dim(ago(entry.at), k)))
                 .child(

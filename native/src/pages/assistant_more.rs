@@ -5,9 +5,9 @@ use rune_kit::{Kit, TextInput};
 
 use super::assistant::{ask, save_chats};
 use super::parts::{Look, btn, face};
+use crate::App;
 use crate::i18n::t;
 use crate::ui::{self, Finish};
-use crate::App;
 
 #[derive(Default)]
 pub enum Edit {
@@ -190,11 +190,7 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
             .focusable(true)
             .press_on_return()
             .child(icon(glyph, 13.0).color(c.text_muted))
-            .child(
-                text(label)
-                    .font(face(12.0, 500.0))
-                    .color(c.text_base),
-            )
+            .child(text(label).font(face(12.0, 500.0)).color(c.text_base))
     };
     let mut choices = col()
         .w_full()

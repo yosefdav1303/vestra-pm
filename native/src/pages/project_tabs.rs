@@ -2,7 +2,7 @@
 
 use chrono::NaiveDate;
 use rune::{Color, El, col, el, row, text};
-use rune_kit::{Kit};
+use rune_kit::Kit;
 use vestra_core::Task;
 
 use super::calendar::{code, face};
@@ -69,9 +69,15 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El
         );
     }
     picks = picks.child(el().grow(1.0)).child(
-        super::parts::btn(None, t("Open as board"), super::parts::Look::Outline, false, k)
-            .on_press(|s: &mut App| go(s, Tab::Board))
-            .key("pw-as-board"),
+        super::parts::btn(
+            None,
+            t("Open as board"),
+            super::parts::Look::Outline,
+            false,
+            k,
+        )
+        .on_press(|s: &mut App| go(s, Tab::Board))
+        .key("pw-as-board"),
     );
     const WIDTHS: [f32; 6] = [34.0, 84.0, 120.0, 100.0, 100.0, 140.0];
     let cell = |index: usize, child: El| el().w(WIDTHS[index]).px(10.0).child(child);

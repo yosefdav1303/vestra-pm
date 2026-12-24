@@ -45,7 +45,10 @@ pub fn burndown(sprint: &Sprint, tasks: &[Task], today: NaiveDate) -> Option<Bur
                 .iter()
                 .filter(|task| {
                     task.status == "done"
-                        && task.completed_at.and_then(day_of).is_none_or(|at| at <= day)
+                        && task
+                            .completed_at
+                            .and_then(day_of)
+                            .is_none_or(|at| at <= day)
                 })
                 .map(|task| weight(task))
                 .sum();
@@ -119,17 +122,11 @@ impl Burndown {
                 .stroke(line, 2.5, tone);
         }
         let share = end[0] / WIDE;
-        let tag = row()
-            .h(22.0)
-            .px(8.0)
-            .center()
-            .radius(6.0)
-            .fill(tone)
-            .child(
-                text(format!("{} {}", number(self.now()), t("left")))
-                    .font(face(12.0, 500.0))
-                    .color(ui::rgb("#171717")),
-            );
+        let tag = row().h(22.0).px(8.0).center().radius(6.0).fill(tone).child(
+            text(format!("{} {}", number(self.now()), t("left")))
+                .font(face(12.0, 500.0))
+                .color(ui::rgb("#171717")),
+        );
         let at = |share: f32, item: El| {
             row()
                 .absolute(0.0, 0.0)
@@ -163,18 +160,16 @@ impl Burndown {
                             .w_full()
                             .h(height)
                             .child(canvas(plot.view_box(WIDE, height)).w_full().h(height))
-                            .child(
-                                at(
-                                    share,
-                                    el().size(0.0, 0.0).child(
-                                        el().absolute(-5.0, end[1] - 5.0)
-                                            .size(10.0, 10.0)
-                                            .radius(5.0)
-                                            .fill(tone)
-                                            .border(2.0, k.c.layer_01),
-                                    ),
+                            .child(at(
+                                share,
+                                el().size(0.0, 0.0).child(
+                                    el().absolute(-5.0, end[1] - 5.0)
+                                        .size(10.0, 10.0)
+                                        .radius(5.0)
+                                        .fill(tone)
+                                        .border(2.0, k.c.layer_01),
                                 ),
-                            )
+                            ))
                             .child(at(
                                 share.clamp(0.0, 0.8),
                                 tag.mt((end[1] - 34.0).clamp(0.0, height - 24.0)),
@@ -235,7 +230,14 @@ mod tests {
         assert!(chart.in_points);
         assert_eq!(chart.behind(), -2);
         assert!(burndown(&sprint, &[], day(6)).is_none());
-        assert!(burndown(&sprint, &tasks, NaiveDate::from_ymd_opt(2026, 11, 1).unwrap()).is_none());
+        assert!(
+            burndown(
+                &sprint,
+                &tasks,
+                NaiveDate::from_ymd_opt(2026, 11, 1).unwrap()
+            )
+            .is_none()
+        );
         // Without estimates every task counts as one.
         let plain = [task("", Some(2)), task("", None)];
         assert_eq!(burndown(&sprint, &plain, day(2)).unwrap().now(), 1.0);

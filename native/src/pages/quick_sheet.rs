@@ -241,10 +241,7 @@ fn hint(words: &str, k: &Kit) -> El {
 
 /// A quiet right angle in each corner, around what the sheet asks for.
 fn marks(content: El, k: &Kit) -> El {
-    let corner = |sides: [f32; 4]| {
-        el().size(8.0, 8.0)
-            .border_sides(sides, k.c.text_faint)
-    };
+    let corner = |sides: [f32; 4]| el().size(8.0, 8.0).border_sides(sides, k.c.text_faint);
     let pair = |left: [f32; 4], right: [f32; 4]| {
         row()
             .w_full()
@@ -410,9 +407,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
         )),
     );
     if !parsed {
-        form = form.child(
-            hint(t("Vestra reads the date and priority as you type"), k).mt(-10.0),
-        );
+        form = form.child(hint(t("Vestra reads the date and priority as you type"), k).mt(-10.0));
     } else {
         let mut chips = row()
             .w_full()
@@ -587,7 +582,11 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .fill(ui::sunk(k))
         .border(1.0, k.c.border_muted)
         .role("tablist");
-    for (kind, name) in [(Tab::Note, "Note"), (Tab::Task, "Task"), (Tab::File, "File")] {
+    for (kind, name) in [
+        (Tab::Note, "Note"),
+        (Tab::Task, "Task"),
+        (Tab::File, "File"),
+    ] {
         tabs = tabs.child(
             segment(name, s.sheet.tab == kind, k)
                 .key(format!("sheet-tab-{name}"))

@@ -434,7 +434,9 @@ fn waiting(s: &App, id: i64, k: &Kit) -> Option<El> {
                 .radius(9.0)
                 .fill(ui::sunk(k))
                 .border(1.0, k.c.border_muted)
-                .child(icon(ui::status_icon(&task.status), 14.0).color(ui::status_tone(&task.status)))
+                .child(
+                    icon(ui::status_icon(&task.status), 14.0).color(ui::status_tone(&task.status)),
+                )
                 .child(
                     text(format!("TSK-{:03}", task.id))
                         .font(rune::TextStyle::new(12.0, 400.0))
@@ -571,9 +573,7 @@ fn moves(s: &App, task: &Task, k: &Kit) -> El {
             )
             .role("button")
             .label(ui::status_label(status))
-            .child(
-                icon(ui::status_icon(status), 14.0).color(ui::status_tone(status)),
-            )
+            .child(icon(ui::status_icon(status), 14.0).color(ui::status_tone(status)))
             .child(
                 text(ui::status_label(status))
                     .font(rune::TextStyle::new(12.0, 500.0))

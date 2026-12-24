@@ -121,7 +121,11 @@ pub fn rgb(value: &str) -> Color {
 /// (`Color::mix` works in linear light, where a little white turns a dark surface grey.)
 pub fn blend(from: Color, to: Color, share: f32) -> Color {
     let (a, b) = (from.premul_srgb(1.0), to.premul_srgb(1.0));
-    let part = |at: usize| ((a[at] + (b[at] - a[at]) * share) * 255.0).round().clamp(0.0, 255.0);
+    let part = |at: usize| {
+        ((a[at] + (b[at] - a[at]) * share) * 255.0)
+            .round()
+            .clamp(0.0, 255.0)
+    };
     let [r, g, b] = [0, 1, 2].map(|at| part(at) as u32);
     solid(r << 16 | g << 8 | b)
 }
@@ -309,9 +313,11 @@ impl Finish for El {
 
     fn floating(self, k: &Kit) -> Self {
         let alpha = if theme().light { 0.12 } else { 0.45 };
-        self.fill(k.c.layer_01)
-            .border(1.0, k.c.border_base)
-            .shadow(8.0, 24.0, Color::BLACK.alpha(alpha))
+        self.fill(k.c.layer_01).border(1.0, k.c.border_base).shadow(
+            8.0,
+            24.0,
+            Color::BLACK.alpha(alpha),
+        )
     }
 }
 
@@ -513,12 +519,7 @@ pub fn inset(k: &Kit) -> El {
 
 /// The quiet strip a table's column names sit on.
 pub fn table_head(k: &Kit) -> El {
-    row()
-        .w_full()
-        .h(32.0)
-        .center_y()
-        .radius(8.0)
-        .fill(sunk(k))
+    row().w_full().h(32.0).center_y().radius(8.0).fill(sunk(k))
 }
 
 /// A card whose rows sit under a quiet strip with its name and a word about it.
@@ -608,11 +609,8 @@ pub fn stat(
                     ),
                 )
                 .child(
-                    el().pl(36.0).child(
-                        text(value)
-                            .font(display(24.0, 500.0))
-                            .color(k.c.text_base),
-                    ),
+                    el().pl(36.0)
+                        .child(text(value).font(display(24.0, 500.0)).color(k.c.text_base)),
                 ),
         )
         .child(

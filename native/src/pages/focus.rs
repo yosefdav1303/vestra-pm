@@ -430,7 +430,11 @@ fn arc(share: f32) -> &'static Icon {
 }
 
 fn button(glyph: &'static Icon, label: &str, primary: bool, k: &Kit) -> El {
-    let look = if primary { Look::Primary } else { Look::Outline };
+    let look = if primary {
+        Look::Primary
+    } else {
+        Look::Outline
+    };
     btn(Some(glyph), label, look, false, k)
         .h(36.0)
         .px(if primary { 18.0 } else { 14.0 })
@@ -469,19 +473,19 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         t(" · ready")
     };
     let chip = ui::pill(
-            format!(
-                "{} {} · {}{state}",
-                t("Session"),
-                timer.rounds + 1,
-                if timer.on_break {
-                    t("break")
-                } else {
-                    t("focus")
-                }
-            ),
-            Some(accent),
-            k,
-        );
+        format!(
+            "{} {} · {}{state}",
+            t("Session"),
+            timer.rounds + 1,
+            if timer.on_break {
+                t("break")
+            } else {
+                t("focus")
+            }
+        ),
+        Some(accent),
+        k,
+    );
     let mut head = row().gap(8.0).center_y().child(chip);
     if running && let Some(end) = Local::now().checked_add_signed(Duration::seconds(shown)) {
         head = head.child(
@@ -494,11 +498,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let ring = el()
         .size(300.0, 300.0)
         .center()
-        .child(
-            icon(arc(1.0), 300.0)
-                .absolute(0.0, 0.0)
-                .color(c.layer_02),
-        )
+        .child(icon(arc(1.0), 300.0).absolute(0.0, 0.0).color(c.layer_02))
         .child(icon(arc(share), 300.0).absolute(0.0, 0.0).color(accent))
         .child(
             col()
@@ -541,7 +541,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             about.push(if day == ui::today() {
                 t("due today").to_owned()
             } else {
-                format!("{} {}", t("due"), super::date_picker::short_day(day))
+                format!("{} {}", t("due on"), super::date_picker::short_day(day))
             });
         }
         let steps: Vec<_> = s
@@ -552,7 +552,12 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .collect();
         if !steps.is_empty() {
             let done = steps.iter().filter(|step| step.status == "done").count();
-            about.push(format!("{done} {} {} {}", t("of"), steps.len(), t("subtasks")));
+            about.push(format!(
+                "{done} {} {} {}",
+                t("of"),
+                steps.len(),
+                t("subtasks")
+            ));
         }
     }
     if about.is_empty() {
@@ -658,11 +663,11 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .label(label.clone())
             .focusable(true)
             .press_on_return()
-            .child(
-                text(label)
-                    .font(face(12.0, 500.0))
-                    .color(if on { c.text_base } else { c.text_muted }),
-            );
+            .child(text(label).font(face(12.0, 500.0)).color(if on {
+                c.text_base
+            } else {
+                c.text_muted
+            }));
         if on { item.raised(k) } else { item }
     };
     let own = timer.custom || !known;
@@ -844,8 +849,17 @@ fn side(s: &App, k: &Kit) -> El {
             k,
         ));
     // One block per session, so a day reads as a count and not as a height.
-    let most = week.iter().map(|day| of(day).1).max().unwrap_or(0).max(TARGET);
-    let block = if most <= TARGET { 22.0 } else { (88.0 / most as f32 - 4.0).max(3.0) };
+    let most = week
+        .iter()
+        .map(|day| of(day).1)
+        .max()
+        .unwrap_or(0)
+        .max(TARGET);
+    let block = if most <= TARGET {
+        22.0
+    } else {
+        (88.0 / most as f32 - 4.0).max(3.0)
+    };
     let mut bars = row().w_full().h(104.0).gap(12.0).items_end();
     let mut names = row().w_full().gap(12.0).pt(8.0);
     for day in &week {
@@ -980,12 +994,7 @@ fn side(s: &App, k: &Kit) -> El {
             .gap(12.0)
             .center_y()
             .border_sides([1.0, 0.0, 0.0, 0.0], c.border_muted)
-            .child(
-                text(at)
-                    .font(face(13.0, 400.0))
-                    .color(c.text_faint)
-                    .w(40.0),
-            )
+            .child(text(at).font(face(13.0, 400.0)).color(c.text_faint).w(40.0))
             .child(
                 text(name)
                     .font(face(13.0, 400.0))

@@ -185,12 +185,7 @@ fn lines<'a>(s: &'a App, today: NaiveDate) -> Vec<Line<'a>> {
         out.extend(task_lines(&live));
         return out;
     }
-    let groups = s
-        .store
-        .projects
-        .iter()
-        .map(Some)
-        .chain([None]);
+    let groups = s.store.projects.iter().map(Some).chain([None]);
     for project in groups {
         let id = project.map(|project| project.id);
         let name = project.map_or_else(
@@ -763,14 +758,10 @@ fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
                 .label(task.title.clone())
                 .on_press(move |s: &mut App| s.edit_task(id))
                 .child(
-                    icon(ui::status_icon(&task.status), 14.0)
-                        .color(ui::status_tone(&task.status)),
+                    icon(ui::status_icon(&task.status), 14.0).color(ui::status_tone(&task.status)),
                 )
                 .child(words)
-                .children(
-                    (!task.owner.trim().is_empty())
-                        .then(|| ui::avatar(&task.owner, 18.0, k)),
-                )
+                .children((!task.owner.trim().is_empty()).then(|| ui::avatar(&task.owner, 18.0, k)))
         }
     }
 }

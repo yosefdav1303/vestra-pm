@@ -336,9 +336,7 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
                 .w_full()
                 .center_y()
                 .gap(8.)
-                .child(
-                    icon(&ui::SPARKLES, 18.).color(c.text_base),
-                )
+                .child(icon(&ui::SPARKLES, 18.).color(c.text_base))
                 .child(
                     text(t("Review meeting"))
                         .font(ui::display(17.0, 500.0))

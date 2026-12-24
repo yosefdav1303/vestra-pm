@@ -363,18 +363,25 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
             .child(ui::muted(note, k).w_full().wrap())
             .child(install);
     }
-    page = page.child(status).child(board(col().child(line(
-        t("Check automatically"),
-        t("Check at startup. You choose when to install."),
-        Some(
-            toggle(auto, t("Check for updates automatically"), k)
-                .key("set-switch-updates.auto")
-                .on_press(move |s: &mut App| {
-                    super::settings::save(s, "updates.auto", if auto { "false" } else { "true" });
-                }),
-        ),
+    page = page.child(status).child(board(
+        col().child(line(
+            t("Check automatically"),
+            t("Check at startup. You choose when to install."),
+            Some(
+                toggle(auto, t("Check for updates automatically"), k)
+                    .key("set-switch-updates.auto")
+                    .on_press(move |s: &mut App| {
+                        super::settings::save(
+                            s,
+                            "updates.auto",
+                            if auto { "false" } else { "true" },
+                        );
+                    }),
+            ),
+            k,
+        )),
         k,
-    )), k));
+    ));
     let Some(info) = info.filter(|info| !info.notes.trim().is_empty()) else {
         return page;
     };

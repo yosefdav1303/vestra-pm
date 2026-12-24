@@ -7,12 +7,11 @@ use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
-use super::parts::{Look, btn};
 use super::notch::{add_reminder_at, reminders, remove_reminder};
+use super::parts::{Look, btn};
 use crate::App;
 use crate::i18n::{self, t};
 use crate::ui::{self, Finish, day_of, today};
-
 
 pub(super) const MONTHS_ID: [&str; 12] = [
     "Januari",
@@ -238,7 +237,13 @@ fn shift(s: &mut App, step: i32) {
 }
 
 pub(super) fn small(label: &str, on: bool, k: &Kit) -> El {
-    btn(None, label, if on { Look::Outline } else { Look::Ghost }, true, k)
+    btn(
+        None,
+        label,
+        if on { Look::Outline } else { Look::Ghost },
+        true,
+        k,
+    )
 }
 
 pub(super) fn arrow(glyph: &'static Icon, label: &str, k: &Kit) -> El {
@@ -378,7 +383,9 @@ fn event(entry: &Entry, day: NaiveDate, k: &Kit) -> El {
     }
     let mut item = chip_row(k);
     if done {
-        item = item.fill(Color::TRANSPARENT).border(1.0, Color::TRANSPARENT);
+        item = item
+            .fill(Color::TRANSPARENT)
+            .border(1.0, Color::TRANSPARENT);
     } else if late {
         item = item.fill(k.c.danger.bg);
     }
@@ -564,11 +571,8 @@ fn agenda(
                 .child(match entry.task {
                     Some(task) => icon(ui::status_icon(&task.status), 14.0)
                         .color(ui::status_tone(&task.status)),
-                    None => icon(
-                        if entry.work { &ui::TIMER } else { &ui::SCRUM },
-                        14.0,
-                    )
-                    .color(c.text_faint),
+                    None => icon(if entry.work { &ui::TIMER } else { &ui::SCRUM }, 14.0)
+                        .color(c.text_faint),
                 })
                 .child(
                     text(entry.label.clone())
@@ -713,9 +717,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
     let c = &k.c;
     let day = s.cal.selected;
     let label = long_label(day);
-    let card = || {
-        col().w_full().radius(10.0).surface(k)
-    };
+    let card = || col().w_full().radius(10.0).surface(k);
     let note = |words: String| {
         text(words)
             .font(face(12.0, 400.0).lh(16.0))
@@ -836,16 +838,11 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
     let clashes = conflicts(map, day, &due);
     let mut items = col().w_full().gap(6.0).pt(10.0);
     if !clashes.is_empty() {
-        let mut warning = card()
-            .px(11.0)
-            .py(9.0)
-            .gap(4.0)
-            .fill(ui::sunk(k))
-            .child(
-                text(t("Possible time conflict"))
-                    .font(face(13.0, 500.0))
-                    .color(c.text_base),
-            );
+        let mut warning = card().px(11.0).py(9.0).gap(4.0).fill(ui::sunk(k)).child(
+            text(t("Possible time conflict"))
+                .font(face(13.0, 500.0))
+                .color(c.text_base),
+        );
         for clash in clashes {
             warning = warning.child(
                 text(clash)
@@ -907,17 +904,14 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                             .gap(8.0)
                             .center_y()
                             .child(
-                                icon(
-                                    if entry.work { &ui::TIMER } else { &ui::SCRUM },
-                                    15.0,
-                                )
-                                .color(c.text_muted),
+                                icon(if entry.work { &ui::TIMER } else { &ui::SCRUM }, 15.0)
+                                    .color(c.text_muted),
                             )
                             .child(
-                            text(entry.label.clone())
-                                .font(face(13.0, 500.0))
-                                .color(c.text_base),
-                        ),
+                                text(entry.label.clone())
+                                    .font(face(13.0, 500.0))
+                                    .color(c.text_base),
+                            ),
                     )
                     .child(
                         el().pl(23.0)
@@ -948,20 +942,15 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                 .px(11.0)
                 .py(9.0)
                 .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .center_y()
-                        .child(check)
-                        .child(
-                            text(entry.label.clone())
-                                .font(face(13.0, 500.0))
-                                .color(c.text_base)
-                                .truncate()
-                                .grow(1.0)
-                                .key(format!("cal-open-{id}-{}", entry.projected))
-                                .on_press(move |s: &mut App| s.edit_task(id)),
-                        )
+                    row().w_full().gap(8.0).center_y().child(check).child(
+                        text(entry.label.clone())
+                            .font(face(13.0, 500.0))
+                            .color(c.text_base)
+                            .truncate()
+                            .grow(1.0)
+                            .key(format!("cal-open-{id}-{}", entry.projected))
+                            .on_press(move |s: &mut App| s.edit_task(id)),
+                    ),
                 )
                 .child(el().w_full().pl(24.0).child(note(detail))),
         );

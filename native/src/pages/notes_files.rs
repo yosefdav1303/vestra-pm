@@ -251,11 +251,11 @@ pub fn card(s: &App, line: &str, k: &Kit) -> El {
                                 })
                                 .truncate(),
                         )
-                        .children(
-                            (!ext(name).is_empty()).then(|| {
-                                text(ext(name)).font(face(11.0, 500.0)).color(k.c.text_faint)
-                            }),
-                        ),
+                        .children((!ext(name).is_empty()).then(|| {
+                            text(ext(name))
+                                .font(face(11.0, 500.0))
+                                .color(k.c.text_faint)
+                        })),
                 )
                 .child(
                     text(if missing {

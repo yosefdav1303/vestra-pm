@@ -75,10 +75,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
     let today = ui::today();
     let due = task.due_date.and_then(day_of);
     let (when, ink) = match (done, task.completed_at.and_then(day_of), due) {
-        (true, Some(day), _) => (
-            super::date_picker::short_day(day),
-            c.text_muted,
-        ),
+        (true, Some(day), _) => (super::date_picker::short_day(day), c.text_muted),
         (_, _, None) => (t("no due date").to_owned(), c.text_muted),
         (false, _, Some(day)) if day < today => (
             match (today - day).num_days() {
@@ -260,13 +257,15 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
     };
     let over = limited && list.len() > 3;
     head = head
-        .child(ui::pill(count, over.then_some(c.danger.fg), k).h(20.0).label(
-            if limited {
-                format!("{} {} / 3", t("Limit"), list.len())
-            } else {
-                list.len().to_string()
-            },
-        ))
+        .child(
+            ui::pill(count, over.then_some(c.danger.fg), k)
+                .h(20.0)
+                .label(if limited {
+                    format!("{} {} / 3", t("Limit"), list.len())
+                } else {
+                    list.len().to_string()
+                }),
+        )
         .child(el().grow(1.0));
     let sum = points(&list.iter().map(|task| **task).collect::<Vec<_>>());
     if sum > 0.0 {
@@ -687,11 +686,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             pick: |s, at| s.sprint = s.store.sprints.get(at).map(|sprint| sprint.id),
         },
     );
-    let mut pick = row()
-        .min_h(26.0)
-        .gap(8.0)
-        .center_y()
-        .child(sprint_menu);
+    let mut pick = row().min_h(26.0).gap(8.0).center_y().child(sprint_menu);
     if let Some(sprint) = sprint {
         let active = sprint.status == "active";
         pick = pick.child(ui::pill(
@@ -971,11 +966,11 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                             true,
                             k,
                         )
-                            .on_press(move |s: &mut App| {
-                                s.store.write(|connection| {
-                                    vestra_core::set_task_sprint(connection, id, Some(to))
-                                });
-                            }),
+                        .on_press(move |s: &mut App| {
+                            s.store.write(|connection| {
+                                vestra_core::set_task_sprint(connection, id, Some(to))
+                            });
+                        }),
                     );
                 }
                 list = list.child(line);

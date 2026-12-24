@@ -85,7 +85,11 @@ fn undo(s: &mut App) {
 }
 
 fn button(k: &Kit, key: &'static str, label: &'static str, primary: bool) -> El {
-    let look = if primary { Look::Primary } else { Look::Outline };
+    let look = if primary {
+        Look::Primary
+    } else {
+        Look::Outline
+    };
     btn(None, label, look, true, k).key(key)
 }
 

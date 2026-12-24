@@ -423,16 +423,19 @@ pub fn settings(s: &App, k: &Kit) -> El {
     let top = on_top(s);
     page.child(board(lines, k))
         .child(el().pt(20.0).pb(8.0).child(ui::eyebrow(t("Behavior"), k)))
-        .child(board(col().child(line(
-            t("Keep widgets above other windows"),
-            t("Off: widgets sit on the desktop like any window."),
-            Some(
-                toggle(top, t("Keep widgets above other windows"), k)
-                    .key("set-widget-top")
-                    .on_press(toggle_on_top),
-            ),
+        .child(board(
+            col().child(line(
+                t("Keep widgets above other windows"),
+                t("Off: widgets sit on the desktop like any window."),
+                Some(
+                    toggle(top, t("Keep widgets above other windows"), k)
+                        .key("set-widget-top")
+                        .on_press(toggle_on_top),
+                ),
+                k,
+            )),
             k,
-        )), k))
+        ))
         .child(spacer())
 }
 
