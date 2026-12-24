@@ -138,6 +138,7 @@ mod timeline;
 #[cfg(test)]
 mod timeline_tests;
 mod today;
+mod update_notice;
 
 pub use archive::{LibraryView, archive};
 pub use assistant::{Chat, load_chats, poll_chat};
@@ -165,6 +166,7 @@ pub use settings_backup::tick_backup;
 pub use settings_models::tick_models;
 pub use settings_sub::tick_ai;
 pub use settings_system::tick_update;
+pub use update_notice::update_card;
 pub use notes_images::tick_zoom;
 pub use settings_usage::tick_usage;
 pub use skills::{auto_install, load_skills, tick_skills};

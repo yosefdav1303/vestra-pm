@@ -1010,7 +1010,8 @@ fn fill_of(s: &App, lyrics: bool) -> Fill {
     match s.island.tab {
         0 => {
             let (late, today) = super::notch::due_counts(s);
-            Fill::Rows(late + today + super::notch::reminders(s).len())
+            let update = usize::from(super::update_notice::news(s).is_some());
+            Fill::Rows(late + today + super::notch::reminders(s).len() + update)
         }
         1 if s.island.kind == 1 => Fill::Roomy,
         _ if lyrics => Fill::Lyrics,

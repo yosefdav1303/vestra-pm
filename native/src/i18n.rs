@@ -133,7 +133,9 @@ pub fn t(source: &str) -> &str {
         "End" => "Selesai",
         "Schedule" => "Jadwalkan",
         "Available" => "Tersedia",
-        "Check at startup. You choose when to install." => "Cek versi saat Vestra dibuka. Kamu pilih kapan memasangnya.",
+        "When Vestra opens and every 4 hours. You choose when to install." => {
+            "Saat Vestra dibuka dan tiap 4 jam. Kamu pilih kapan memasangnya."
+        }
         "Download and install" => "Unduh dan pasang",
         "Open GitHub releases" => "Buka rilis GitHub",
         "Last checked" => "Terakhir dicek",
@@ -1750,6 +1752,15 @@ pub fn t(source: &str) -> &str {
         "Without a provider, answers come from local search." => "Tanpa provider, jawaban diambil dari pencarian lokal.",
         "Answers cite the local notes and tasks they used." => "Jawaban menyebut catatan dan tugas lokal yang dipakai.",
         "point" => "poin",
+        "Later" => "Nanti",
+        "Try again" => "Coba lagi",
+        "Vestra {version} is out" => "Vestra {version} sudah keluar",
+        "Click here to open Vestra and update. Your work stays as it is." => {
+            "Klik di sini untuk membuka Vestra dan update. Pekerjaanmu tetap aman."
+        }
+        "Vestra closes, installs it and opens again." => {
+            "Vestra tutup sebentar, memasang, lalu terbuka lagi."
+        }
         other => other,
     }
 }

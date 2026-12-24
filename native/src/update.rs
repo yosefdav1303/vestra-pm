@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use crate::i18n::t;
 use sha2::{Digest, Sha256};
@@ -61,6 +62,43 @@ impl State {
 }
 
 static STATE: Mutex<State> = Mutex::new(State::Unchecked);
+/// When the last answer came in, and when to ask again by itself. 0 is never, and at once.
+static LAST: AtomicI64 = AtomicI64::new(0);
+static NEXT: AtomicI64 = AtomicI64::new(0);
+/// How long the app waits between its own checks, and after one that failed.
+const EVERY: i64 = 4 * 3600;
+const RETRY: i64 = 15 * 60;
+
+fn now() -> i64 {
+    chrono::Local::now().timestamp()
+}
+
+pub fn last_check() -> Option<i64> {
+    Some(LAST.load(Ordering::Relaxed)).filter(|at| *at > 0)
+}
+
+fn next_check(state: &State, now: i64) -> i64 {
+    match state {
+        State::Limited(retry) => *retry,
+        State::Failed(..) => now + RETRY,
+        _ => now + EVERY,
+    }
+}
+
+/// Checks when it is time to, whichever window asks first, and says in how many seconds to
+/// ask again.
+pub fn keep_checking(changed: impl Fn() + Send + 'static) -> u64 {
+    let (now, next) = (now(), NEXT.load(Ordering::Relaxed));
+    if now < next {
+        // A clock set back must not put the next check off for long.
+        return (next - now).min(EVERY) as u64;
+    }
+    let taken = NEXT.compare_exchange(next, now + RETRY, Ordering::Relaxed, Ordering::Relaxed);
+    if taken.is_ok() && !read().busy() {
+        look(changed);
+    }
+    RETRY as u64
+}
 
 pub fn read() -> State {
     STATE.lock().map(|state| state.clone()).unwrap_or_default()
@@ -245,20 +283,37 @@ fn from_api() -> Result<State, String> {
     Ok(State::Known(describe(&release, env!("CARGO_PKG_VERSION"))))
 }
 
-/// Looks for a newer release; `changed` is called when the answer is in.
+/// Looks for a newer release because the user asked; `changed` is called when the answer is in.
 pub fn check(changed: impl Fn() + Send + 'static) {
-    let before = read();
-    if before.busy() {
+    if read().busy() {
         return;
     }
     set(State::Checking, &changed);
+    look(changed);
+}
+
+fn look(changed: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
-        let state = match latest() {
+        let found = match latest() {
             Ok(state) => state,
             Err(error) => State::Failed(error, None),
         };
-        set(state, &changed);
+        NEXT.store(next_check(&found, now()), Ordering::Relaxed);
+        LAST.store(now(), Ordering::Relaxed);
+        if let Some(state) = settle(read(), found) {
+            set(state, &changed);
+        }
     });
+}
+
+/// What an answer makes of the state. An update that is already on its way goes on, and a
+/// version found before is not forgotten when a later check fails.
+fn settle(before: State, found: State) -> Option<State> {
+    match before {
+        State::Downloading(_) | State::Installing => None,
+        State::Known(_) | State::Failed(_, Some(_)) if found.info().is_none() => None,
+        _ => Some(found),
+    }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

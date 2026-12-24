@@ -30,8 +30,6 @@ pub struct SettingsView {
     /// The startup entry is there; read when Settings opens.
     pub autostart: bool,
     /// The updates setting asked for a check when the app started, and it was made.
-    pub auto_checked: bool,
-    pub last_check: Option<i64>,
     pub safety: super::settings_backup::Safety,
     pub ai: super::settings_ai::Form,
     pub pack: super::skills::Pack,

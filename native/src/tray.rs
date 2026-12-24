@@ -46,6 +46,7 @@ mod imp {
     const WM_RBUTTONUP: u32 = 0x0205;
     const WM_APP_TRAY: u32 = 0x8001;
     const WM_APP_NOTIFY: u32 = 0x8002;
+    const NIN_BALLOONUSERCLICK: u32 = 0x0405;
     const WM_APP_STOP: u32 = 0x8003;
 
     const NIM_ADD: u32 = 0x0000_0000;
@@ -264,7 +265,8 @@ mod imp {
         match msg {
             WM_APP_TRAY => {
                 let event = (lparam as u32) & 0xFFFF;
-                if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
+                // A click on a notification opens Vestra as a click on the icon does.
+                if matches!(event, WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_BALLOONUSERCLICK) {
                     queue(Action::Open);
                 } else if event == WM_RBUTTONUP {
                     unsafe { show_menu(hwnd) };
