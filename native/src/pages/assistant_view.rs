@@ -529,7 +529,7 @@ fn context_badge(s: &App, k: &Kit) -> Option<El> {
                     .w(48.0)
                     .h(4.0)
                     .radius(2.0)
-                    .fill(k.c.layer_02)
+                    .fill(ui::blend(k.c.layer_02, k.c.text_base, 0.14))
                     .child(
                         el().w(48.0 * percent as f32 / 100.0)
                             .h(4.0)

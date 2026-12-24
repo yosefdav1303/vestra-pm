@@ -19,7 +19,7 @@ use vestra_core::Note;
 mod brief;
 #[cfg(test)]
 mod tests;
-mod view;
+pub(super) mod view;
 pub(super) use view::card;
 
 #[derive(Clone, Serialize, Deserialize)]

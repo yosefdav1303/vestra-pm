@@ -1,7 +1,11 @@
 use super::*;
 use crate::{
     Page,
-    pages::parts::{Look, btn, face, tool},
+    pages::{
+        bot_actions::view::buttons,
+        date_picker,
+        parts::{Look, btn, face, tool},
+    },
 };
 use chrono::TimeZone;
 use rune::{El, Tx, col, el, icon, row, text};
@@ -129,12 +133,7 @@ fn line(s: &App, at: usize, index: usize, k: &Kit) -> El {
     let mut label = title.clone();
     if let Some(slot) = item.slot {
         if let Some(time) = Local.timestamp_opt(slot.start, 0).single() {
-            label.push_str(&format!(
-                "\n{} / {} · UTC{}",
-                time.format("%Y-%m-%d %H:%M"),
-                calendar::clock(slot.end),
-                time.format("%:z")
-            ));
+            label.push_str(&format!("\n{}–{}", date_picker::stamp(time), calendar::clock(slot.end)));
         }
         if let Some(id) = slot.id {
             if !s
@@ -145,11 +144,10 @@ fn line(s: &App, at: usize, index: usize, k: &Kit) -> El {
             {
                 return paragraph(format!("{title} · {}", t("Source unavailable")), k);
             }
-            return col().w_full().gap(4.).child(paragraph(label, k)).child(
-                btn(None, t("Open Calendar"), Look::Outline, true, k)
-                    .key(format!("bot-session-{id}"))
-                    .on_press(move |s: &mut App| open(s, id, task, slot.start, slot.end)),
-            );
+            let open = btn(None, t("Open Calendar"), Look::Outline, true, k)
+                .key(format!("bot-session-{id}"))
+                .on_press(move |s: &mut App| open(s, id, task, slot.start, slot.end));
+            return col().w_full().gap(4.).child(paragraph(label, k)).child(buttons().child(open));
         }
         if item.task.due.is_some_and(|due| slot.end > due) {
             label.push_str(&format!("\n{}", t("This session ends after the deadline.")));
@@ -242,7 +240,7 @@ pub(in crate::pages) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         && let Some(day) = plan.before.and_then(ui::day_of)
     {
         body = body.child(paragraph(
-            t("Before {0} · 09:00 to 17:00 local time").replace("{0}", &day.to_string()),
+            t("Before {0} · 09:00 to 17:00 local time").replace("{0}", &date_picker::short_day(day)),
             k,
         ));
     }
@@ -257,15 +255,11 @@ pub(in crate::pages) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
     if matches!(plan.state, State::Created) {
         return Some(
             body.child(
-                btn(
-                    None,
-                    t("Undo and remove new sessions"),
-                    Look::Outline,
-                    true,
-                    k,
-                )
-                .key(format!("bot-unschedule-{turn}"))
-                .on_press(move |s: &mut App| apply(s, at, Action::Undo)),
+                buttons().child(
+                    btn(None, t("Undo and remove new sessions"), Look::Outline, true, k)
+                        .key(format!("bot-unschedule-{turn}"))
+                        .on_press(move |s: &mut App| apply(s, at, Action::Undo)),
+                ),
             ),
         );
     }
@@ -280,7 +274,7 @@ pub(in crate::pages) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         }
         body = body.child(choices);
     }
-    let mut actions = row().gap(6.);
+    let mut actions = buttons();
     if plan.ready() {
         let label = t("Add to Calendar · {0}").replace("{0}", &plan.count().to_string());
         actions = actions.child(
@@ -290,8 +284,8 @@ pub(in crate::pages) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         );
     }
     if plan.before.is_some() && plan.edit.is_none() {
-        body = body.child(
-            btn(None, t("Check again"), Look::Ghost, true, k)
+        actions = actions.child(
+            btn(None, t("Check again"), Look::Ghost, false, k)
                 .key(format!("bot-calendar-refresh-{turn}"))
                 .on_press(move |s: &mut App| apply(s, at, Action::Refresh)),
         );

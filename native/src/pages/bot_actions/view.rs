@@ -13,6 +13,11 @@ fn paragraph(value: impl Into<String>, k: &Kit) -> El {
         .wrap()
 }
 
+/// Buttons beside each other at their own width; straight in a column each would fill the line.
+pub(in crate::pages) fn buttons() -> El {
+    row().w_full().gap(6.).center_y().flex_wrap()
+}
+
 fn link(label: String, k: &Kit) -> El {
     row()
         .w_full()
@@ -389,12 +394,11 @@ fn brief_text(s: &App, at: usize, mut body: El, k: &Kit) -> El {
     if info.team() {
         body = body.child(paragraph(t("Team update · Draft only"), k));
         if info.closed {
-            return body.child(btn(None, t("Show draft"), Look::Outline, true, k).key(format!("bot-brief-open-{at}")).on_press(
-                move |s: &mut App| {
-                    s.chat.drafts[at].brief.as_mut().unwrap().closed = false;
-                    assistant::save_chats(s);
-                },
-            ));
+            let open = btn(None, t("Show draft"), Look::Outline, true, k).key(format!("bot-brief-open-{at}"));
+            return body.child(buttons().child(open.on_press(move |s: &mut App| {
+                s.chat.drafts[at].brief.as_mut().unwrap().closed = false;
+                assistant::save_chats(s);
+            })));
         }
         body = body.child(paragraph(
             t("No channel, recipient, sender account or attachments selected."),
@@ -607,24 +611,30 @@ fn result(s: &App, at: usize, k: &Kit) -> Option<El> {
                 );
             }
         }
-        body = body.child(
-            btn(
-                None,
-                if info.steps {
-                    t("Hide steps")
-                } else {
-                    t("View steps")
-                },
-                Look::Ghost,
-                true,
-                k,
-            )
+        let choice = matches!(draft.state, State::Review)
+            && draft.saved.is_none()
+            && draft.edit.is_none()
+            && info.edit.is_none()
+            && s.store.notes.iter().any(|n| visible(n, project));
+        if choice
+            && matches!(info.request, brief::Request::Risk { followups: true, .. })
+            && matches!(draft.source, Source::Note{..})
+            && draft.items.is_empty() && info.picked.is_none()
+        {
+            body = body.child(paragraph(t("The latest note lists no follow-ups. Choose a note to review individual lines."), k));
+        }
+        let choose_note = btn(None, t(if info.choosing { "Cancel" } else { "Choose a note" }), Look::Outline, true, k)
+            .on_press(move |s: &mut App| {
+                let info = s.chat.drafts[at].brief.as_mut().unwrap();
+                info.choosing = !info.choosing;
+            });
+        let steps = btn(None, t(if info.steps { "Hide steps" } else { "View steps" }), Look::Ghost, true, k)
             .key(format!("bot-steps-{at}"))
             .on_press(move |s: &mut App| {
                 let info = s.chat.drafts[at].brief.as_mut().unwrap();
                 info.steps = !info.steps;
-            }),
-        );
+            });
+        body = body.child(buttons().children(choice.then_some(choose_note)).child(steps));
         if info.steps {
             body = body.child(paragraph(
                 t("Open tasks checked · {0}").replace("{0}", &info.checked_tasks.to_string()),
@@ -642,44 +652,14 @@ fn result(s: &App, at: usize, k: &Kit) -> Option<El> {
                 ));
             }
         }
-        if matches!(draft.state, State::Review)
-            && draft.saved.is_none()
-            && draft.edit.is_none()
-            && info.edit.is_none()
-            && s.store.notes.iter().any(|n| visible(n, project))
-        {
-            if matches!(info.request, brief::Request::Risk { followups: true, .. })
-                && matches!(draft.source, Source::Note{..})
-                && draft.items.is_empty() && info.picked.is_none()
-            {
-                body = body.child(paragraph(t("The latest note lists no follow-ups. Choose a note to review individual lines."), k));
-            }
-            body = body.child(
-                btn(
-                    None,
-                    if info.choosing {
-                        t("Cancel")
-                    } else {
-                        t("Choose a note")
-                    },
-                    Look::Outline,
-                    true,
-                    k,
-                )
-                .on_press(move |s: &mut App| {
-                    let info = s.chat.drafts[at].brief.as_mut().unwrap();
-                    info.choosing = !info.choosing;
-                }),
-            );
-            if info.choosing {
-                let event = info.event;
-                for note in s.store.notes.iter().filter(|n| visible(n, project)) {
-                    let note_id = note.id;
-                    body = body.child(
-                        link(format!("{} · #{note_id}", note.title), k)
-                            .on_press(move |s: &mut App| choose(s, at, id, event, Some(note_id))),
-                    );
-                }
+        if choice && info.choosing {
+            let event = info.event;
+            for note in s.store.notes.iter().filter(|n| visible(n, project)) {
+                let note_id = note.id;
+                body = body.child(
+                    link(format!("{} · #{note_id}", note.title), k)
+                        .on_press(move |s: &mut App| choose(s, at, id, event, Some(note_id))),
+                );
             }
         }
     }
@@ -696,12 +676,12 @@ fn result(s: &App, at: usize, k: &Kit) -> Option<El> {
     }
     if matches!(draft.source, Source::Week) {
         let id = project?;
-        body = body.child(
+        let mut choices = buttons().child(
             btn(None, t("Check again"), Look::Outline, true, k)
                 .on_press(move |s: &mut App| week(s, id)),
         );
         if s.store.notes.iter().any(|note| visible(note, project)) {
-            body = body.child(
+            choices = choices.child(
                 btn(None, t("Choose a note"), Look::Outline, true, k).on_press(
                     move |s: &mut App| {
                         answer(
@@ -713,6 +693,7 @@ fn result(s: &App, at: usize, k: &Kit) -> Option<El> {
                 ),
             );
         }
+        body = body.child(choices);
     }
     for (index, item) in draft.items.iter().enumerate() {
         if !item.existing.is_empty() {
@@ -758,20 +739,17 @@ fn result(s: &App, at: usize, k: &Kit) -> Option<El> {
             for item in items {
                 body = body.child(task_link(s, item.id, project, t("Open task"), k));
             }
+            let words = if draft.brief.as_ref().is_some_and(|b| !b.previous.is_empty()) {
+                t("Undo this batch of tasks")
+            } else {
+                t("Undo and archive created tasks")
+            };
             body = body.child(
-                btn(
-                    None,
-                    if draft.brief.as_ref().is_some_and(|b| !b.previous.is_empty()) {
-                        t("Undo this batch of tasks")
-                    } else {
-                        t("Undo and archive created tasks")
-                    },
-                    Look::Outline,
-                    true,
-                    k,
-                )
-                .key(format!("bot-undo-{turn}"))
-                .on_press(move |s: &mut App| apply(s, at, Action::Undo)),
+                buttons().child(
+                    btn(None, words, Look::Outline, true, k)
+                        .key(format!("bot-undo-{turn}"))
+                        .on_press(move |s: &mut App| apply(s, at, Action::Undo)),
+                ),
             );
         }
         State::Cancelled | State::Undone | State::Review => {}
@@ -784,6 +762,7 @@ fn result(s: &App, at: usize, k: &Kit) -> Option<El> {
             return Some(body);
         }
     }
+    let mut last = Vec::new();
     if let Some(id) = draft.saved {
         body = body.child(note_link(s, id, project, t("Open note"), k));
     } else if matches!(draft.source, Source::Week)
@@ -792,7 +771,7 @@ fn result(s: &App, at: usize, k: &Kit) -> Option<El> {
             && matches!(draft.state, State::Review)
             && draft.items.iter().all(|i| !i.existing.is_empty())
     {
-        body = body.child(
+        last.push(
             btn(None, t("Save to Notes"), Look::Outline, true, k)
                 .key(format!("bot-save-{turn}"))
                 .on_press(move |s: &mut App| apply(s, at, Action::Save)),
@@ -812,21 +791,12 @@ fn result(s: &App, at: usize, k: &Kit) -> Option<El> {
             )
             && draft.edit.is_none()
     {
-        body = body.child(
-            btn(
-                None,
-                if resume {
-                    t("Resume from here")
-                } else {
-                    t("Check again")
-                },
-                Look::Ghost,
-                true,
-                k,
-            )
-            .key(format!("bot-refresh-{turn}"))
-            .on_press(move |s: &mut App| refresh(s, at)),
+        last.push(
+            btn(None, t(if resume { "Resume from here" } else { "Check again" }), Look::Ghost, true, k)
+                .key(format!("bot-refresh-{turn}"))
+                .on_press(move |s: &mut App| refresh(s, at)),
         );
     }
-    Some(body)
+    let last = (!last.is_empty()).then(|| buttons().children(last));
+    Some(body.children(last))
 }

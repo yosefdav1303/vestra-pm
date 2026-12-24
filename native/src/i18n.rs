@@ -1463,7 +1463,7 @@ pub fn t(source: &str) -> &str {
         "Accept" => "Terima",
         "Dismiss" => "Abaikan",
         "Undo restores the prior workspace state where possible." => {
-            "Undo mengembalikan keadaan workspace sebelumnya sebisa mungkin."
+            "Urungkan mengembalikan workspace ke keadaan sebelumnya sebisa mungkin."
         }
         "Table cell" => "Sel tabel",
         "Add row below" => "Tambah baris di bawah",
