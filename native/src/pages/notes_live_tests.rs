@@ -351,3 +351,43 @@ fn a_long_page_is_drawn_where_it_is_looked_at() {
     window.type_in("!");
     assert!(window.body().contains("## Bagian 392!\n"));
 }
+
+#[test]
+fn an_input_method_composes_and_commits_in_place() {
+    let mut window = Window::open("- satu\n## dua");
+    window.click_line(8, 600.0);
+    for step in ["n", "ni", "に"] {
+        let end = step.len();
+        window.rt.ime(rune::Ime::Preedit(
+            step.to_owned(),
+            Some((end, end)),
+            Vec::new(),
+        ));
+        window.settle();
+        assert_eq!(window.body(), "- satu\n## dua", "not part of the note yet");
+    }
+    window.rt.ime(rune::Ime::Commit("日".to_owned()));
+    window.settle();
+    window.keys(&[Key::Enter]);
+    window.rt.ime(rune::Ime::Commit("[] ".to_owned()));
+    window.settle();
+    window.rt.ime(rune::Ime::Commit("本".to_owned()));
+    window.settle();
+    assert_eq!(window.saved(), "- satu\n## dua日\n- [ ] 本");
+}
+
+#[test]
+fn many_lines_are_pasted_cut_and_put_back() {
+    let mut window = Window::open("atas\nbawah");
+    window.click_line(0, 600.0);
+    window.rt.paste("\r\n## Judul\r\n- a\r\n- b");
+    window.settle();
+    assert_eq!(window.body(), "atas\n## Judul\n- a\n- b\nbawah");
+    window.ctrl('z');
+    assert_eq!(window.body(), "atas\nbawah");
+    window.ctrl('a');
+    window.keys(&[Key::Backspace]);
+    assert_eq!(window.saved(), "");
+    window.ctrl('z');
+    assert_eq!(window.saved(), "atas\nbawah");
+}
