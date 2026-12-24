@@ -10,10 +10,11 @@ use rune::{Drag, El, Phase, Tx, col, el, row, text};
 use rune_kit::Kit;
 use vestra_core::{CanvasBounds, CanvasItem, CanvasPlacement};
 
-use super::canvas::{BOARD, add, height, ink, ink_hex, pop_on, segment};
+use super::canvas::{BOARD, add, height, ink, ink_hex, neutral, pop_on, segment};
 use super::parts::face;
 use crate::App;
 use crate::i18n::t;
+use crate::ui;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Tool {
@@ -494,17 +495,27 @@ fn shape_view_caption(
     k: &Kit,
     caption: bool,
 ) -> El {
-    let color = ink(&item.color);
+    let plain = neutral(&item.color);
+    let tone = ink(&item.color);
+    let (color, fill, edge) = if plain {
+        (k.c.text_faint, k.c.layer_01, k.c.border_strong)
+    } else {
+        (
+            tone,
+            ui::blend(k.c.layer_01, tone, 0.12),
+            ui::blend(k.c.layer_01, tone, 0.45),
+        )
+    };
     let kind = item.text.lines().next().unwrap_or("rect");
     let label = Caption::shape(item);
-    let line = |from: (f32, f32), to: (f32, f32)| segment(from, to, 2.0, color);
+    let line = |from: (f32, f32), to: (f32, f32)| segment(from, to, 1.6, color);
     let mut view = el().size(w, h);
     view = match kind {
         "ellipse" => view.child(
             el().size(w, h)
                 .radius(w.min(h) / 2.0)
-                .fill(color.alpha(0.13))
-                .border(2.0, color),
+                .fill(fill)
+                .border(1.0, edge),
         ),
         "diamond" => {
             let (cx, cy) = (w / 2.0, h / 2.0);
@@ -528,9 +539,9 @@ fn shape_view_caption(
         }
         _ => view.child(
             el().size(w, h)
-                .radius(8.0 * z)
-                .fill(color.alpha(0.13))
-                .border(2.0, color),
+                .radius(9.0 * z)
+                .fill(fill)
+                .border(1.0, edge),
         ),
     };
     if !caption || label.lines.is_empty() {
@@ -541,7 +552,7 @@ fn shape_view_caption(
         el().absolute(0.0, offset)
             .size(w, h)
             .center()
-            .child(label.view(z, k.c.text_base)),
+            .child(label.view(z, if plain { k.c.text_base } else { tone })),
     )
 }
 
@@ -570,8 +581,8 @@ pub fn flyout(s: &App, k: &Kit) -> Option<El> {
     };
     let title = |words: &str| {
         el().px(8.0).pb(4.0).child(
-            text(words.to_uppercase())
-                .font(face(11.0, 500.0))
+            text(words.to_owned())
+                .font(face(12.0, 500.0))
                 .color(c.text_faint),
         )
     };

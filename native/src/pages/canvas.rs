@@ -17,7 +17,7 @@ use super::mockup::mockup;
 use super::parts::{Look, btn, face, tool};
 use crate::App;
 use crate::i18n::t;
-use crate::ui::{self, rgb};
+use crate::ui::{self, Finish, rgb};
 
 pub const PRESET_SETTING: &str = "canvas.design_preset";
 const HUES: [&str; 8] = [
@@ -109,8 +109,54 @@ pub(super) fn fit(s: &mut App) {
 }
 
 /// Sticky colors as `canvas.tsx` draws them; a model suffix (`amber:round`) is ignored.
+/// The colour an item's lines and words wear on the board.
 pub(super) fn ink(color: &str) -> Color {
-    rgb(ink_hex(color))
+    rgb(match color.split(':').next().unwrap_or("") {
+        "emerald" => "#4fcf8c",
+        "red" => "#f2716b",
+        "blue" => "#6bbfe8",
+        "violet" => "#a78bfa",
+        "pink" if ui::theme().light => "#c2477f",
+        "pink" => "#f472b6",
+        "orange" => "#ff9f5a",
+        "zinc" | "slate" => "#e5e5e5",
+        _ => "#edbe5a",
+    })
+}
+
+/// Whether an item is drawn plain: on card paper with grey lines.
+pub(super) fn neutral(color: &str) -> bool {
+    matches!(color.split(':').next().unwrap_or(""), "zinc" | "slate")
+}
+
+/// The paper of a sticky note in one of the board's colours, solid in both looks.
+fn paper(color: &str, k: &Kit) -> Color {
+    let tone = ui::solid(match color.split(':').next().unwrap_or("") {
+        "emerald" => 0x57c28b,
+        "red" => 0xec6a6f,
+        "blue" => 0x4a9be8,
+        "violet" => 0x8f78e6,
+        "pink" => 0xe27ba4,
+        "orange" => 0xf0954e,
+        "zinc" | "slate" => 0xa5a299,
+        _ => 0xf2c14e,
+    });
+    if ui::theme().light {
+        ui::blend(Color::WHITE, tone, 0.42)
+    } else {
+        ui::blend(k.c.layer_01, tone, 0.28)
+    }
+}
+
+/// How round an item's corners are, for its own box and the ring around it when picked.
+fn corner(item: &CanvasItem) -> f32 {
+    match item.kind.as_str() {
+        "sticky" => 4.0,
+        "frame" => 14.0,
+        "task" => 11.0,
+        "shape" if item.text.starts_with("ellipse") => item.w.min(height(item)) as f32 / 2.0,
+        _ => 9.0,
+    }
 }
 
 pub(super) fn ink_hex(color: &str) -> &'static str {
@@ -276,10 +322,10 @@ pub(super) fn add(s: &mut App, kind: &str, w: f64, h: f64, words: &str) {
         w,
         h,
         text: words.to_owned(),
-        color: if kind == "task" {
-            String::new()
-        } else {
-            "amber".into()
+        color: match kind {
+            "task" => String::new(),
+            "sticky" => "amber".into(),
+            _ => "zinc".into(),
         },
     };
     let canvas = s.store.canvas;
@@ -495,15 +541,15 @@ fn editing_view(s: &App, item: &CanvasItem, k: &Kit) -> El {
             .size(w, h)
             .padding(14.0 * z)
             .radius(4.0 * z)
-            .fill(ink(&item.color).alpha(0.21))
-            .border(1.0, ink(&item.color).alpha(0.45))
+            .fill(paper(&item.color, k))
+            .shadow(2.0, 5.0, Color::BLACK.alpha(if ui::theme().light { 0.14 } else { 0.25 }))
             .child(editor),
         "frame" => col()
             .size(w, h)
             .padding(10.0 * z)
-            .radius(10.0 * z)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_muted)
+            .radius(14.0 * z)
+            .fill(ui::side())
+            .border(1.0, k.c.border_base)
             .child(editor),
         "shape" => tools::shape_view_without_caption(item, w, h, z, k).child(
             el().absolute(0.0, 0.0)
@@ -540,9 +586,9 @@ fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
             .size(w, h)
             .padding(14.0 * z)
             .radius(4.0 * z)
-            .fill(ink(&item.color).alpha(0.21))
-            .border(1.0, ink(&item.color).alpha(0.45))
-            .child(words(12.0, 450.0, k.c.text_base)),
+            .fill(paper(&item.color, k))
+            .shadow(2.0, 5.0, Color::BLACK.alpha(if ui::theme().light { 0.14 } else { 0.25 }))
+            .child(words(13.0, 500.0, k.c.text_base)),
         // A task card stores the task's id.
         "task" => {
             let task = item
@@ -552,55 +598,119 @@ fn item_view(s: &App, item: &CanvasItem, k: &Kit) -> Option<El> {
                 .ok()
                 .and_then(|id| s.store.task(id));
             let title = task.map_or(item.text.clone(), |task| task.title.clone());
-            let mut head = row().w_full().gap(6.0 * z).center_y().child(
-                el().size(13.0 * z, 13.0 * z)
-                    .radius(3.5 * z)
-                    .border(1.0, k.c.border_strong),
-            );
-            if let Some(task) = task {
-                head = head
-                    .child(
-                        text(format!("TSK-{:03}", task.id))
-                            .font(face(10.5 * z, 500.0))
-                            .color(k.c.text_faint),
-                    )
-                    .child(el().grow(1.0))
-                    .child(
-                        el().h(16.0 * z)
-                            .px(7.0 * z)
-                            .center()
-                            .radius(99.0)
-                            .fill(k.c.info.fg.alpha(0.14))
-                            .child(
-                                text(ui::priority_label(&task.priority).to_lowercase())
-                                    .font(face(10.0 * z, 700.0))
-                                    .color(k.c.info.fg),
-                            ),
-                    );
-            }
-            col()
+            let card = col()
                 .size(w, h)
-                .py(10.0 * z)
+                .py(11.0 * z)
                 .px(12.0 * z)
                 .gap(7.0 * z)
-                .radius(10.0 * z)
-                .fill(k.c.bg_base)
-                .border(1.0, k.c.border_muted)
-                .child(head)
+                .radius(11.0 * z)
+                .fill(k.c.layer_01)
+                .border(1.0, k.c.border_base)
+                .shadow(1.0, 2.0, Color::BLACK.alpha(if ui::theme().light {
+                    0.08
+                } else {
+                    0.2
+                }));
+            let title = text(title)
+                .font(face(13.0 * z, 500.0).lh(17.0 * z))
+                .color(k.c.text_base)
+                .w_full()
+                .wrap();
+            let Some(task) = task else {
+                return Some(card.child(title));
+            };
+            let small = |words: String, weight: f32, ink: Color| {
+                text(words).font(face(11.0 * z, weight)).color(ink)
+            };
+            let head = row()
+                .w_full()
+                .gap(7.0 * z)
+                .center_y()
                 .child(
-                    text(title)
-                        .font(face(12.5 * z, 700.0).lh(17.0 * z))
-                        .color(k.c.text_base)
-                        .wrap(),
+                    icon(ui::status_icon(&task.status), 14.0 * z)
+                        .color(ui::status_tone(&task.status)),
                 )
+                .child(small(format!("TSK-{:03}", task.id), 500.0, k.c.text_faint))
+                .child(el().grow(1.0))
+                .child(small(
+                    ui::priority_label(&task.priority).to_owned(),
+                    500.0,
+                    ui::priority_tone(&task.priority).unwrap_or(k.c.text_faint),
+                ));
+            let project = s
+                .store
+                .projects
+                .iter()
+                .find(|project| Some(project.id) == task.project_id);
+            let due = task.due_date.and_then(ui::day_of);
+            let late = ui::is_open(task) && due.is_some_and(|day| day < ui::today());
+            let mut foot = row().w_full().gap(7.0 * z).center_y();
+            if let Some(project) = project {
+                foot = foot
+                    .child(
+                        el().size(8.0 * z, 8.0 * z)
+                            .radius(2.5 * z)
+                            .fill(ui::solid(ui::project_tone(project.id, &project.color))),
+                    )
+                    .child(
+                        small(project.name.clone(), 400.0, k.c.text_faint)
+                            .truncate()
+                            .grow(1.0)
+                            .w(0.0),
+                    );
+            } else {
+                foot = foot.child(el().grow(1.0));
+            }
+            if let Some(day) = due {
+                foot = foot.child(small(
+                    super::date_picker::short_day(day),
+                    500.0,
+                    if late {
+                        k.c.danger.fg
+                    } else {
+                        k.c.text_faint
+                    },
+                ));
+            }
+            card.child(head)
+                .child(title)
+                .child(el().grow(1.0))
+                .child(foot)
         }
-        "frame" => col()
-            .size(w, h)
-            .padding(10.0 * z)
-            .radius(10.0 * z)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_muted)
-            .child(words(12.0, 650.0, k.c.text_muted)),
+        "frame" => {
+            let mut frame = el()
+                .size(w, h)
+                .radius(14.0 * z)
+                .fill(ui::side())
+                .border(1.0, k.c.border_base);
+            if !item.text.trim().is_empty() {
+                let name = item.text.lines().next().unwrap_or("").to_owned();
+                frame = frame.child(
+                    row()
+                        .absolute(12.0 * z, -11.0 * z)
+                        .h(22.0 * z)
+                        .max_w((w - 24.0 * z).max(24.0))
+                        .px(9.0 * z)
+                        .gap(6.0 * z)
+                        .center_y()
+                        .radius(7.0 * z)
+                        .fill(k.c.layer_01)
+                        .border(1.0, k.c.border_base)
+                        .child(
+                            el().size(6.0 * z, 6.0 * z)
+                                .radius(3.0 * z)
+                                .fill(ink(&item.color)),
+                        )
+                        .child(
+                            text(name)
+                                .font(face(12.0 * z, 500.0))
+                                .color(k.c.text_base)
+                                .truncate(),
+                        ),
+                );
+            }
+            frame
+        }
         "text" => col().size(w, h).child(words(22.0, 500.0, ink(&item.color))),
         "shape" => tools::shape_view(item, w, h, z, k),
         // The item's size wins over the one saved in the payload: a resize only changes the item.
@@ -640,11 +750,14 @@ pub(super) fn grid_step(raw: f32) -> (u32, f32) {
 
 pub(super) fn grid_tile(key: u32) -> Pixels {
     thread_local! {
-        static TILE: std::cell::RefCell<Option<(u32, Pixels)>> = const { std::cell::RefCell::new(None) };
+        static TILE: std::cell::RefCell<Option<((u32, bool), Pixels)>> = const { std::cell::RefCell::new(None) };
     }
+    let light = ui::theme().light;
+    let shade = if light { 0 } else { 255 };
+    let key_of = (key, light);
     TILE.with(|cached| {
         if let Some((cached_key, tile)) = &*cached.borrow()
-            && *cached_key == key
+            && *cached_key == key_of
         {
             return tile.clone();
         }
@@ -664,14 +777,14 @@ pub(super) fn grid_tile(key: u32) -> Pixels {
                     continue;
                 }
                 let at = (y * size + x) * 4;
-                rgba[at] = 255;
-                rgba[at + 1] = 255;
-                rgba[at + 2] = 255;
-                rgba[at + 3] = (23.0 * coverage).round() as u8;
+                rgba[at] = shade;
+                rgba[at + 1] = shade;
+                rgba[at + 2] = shade;
+                rgba[at + 3] = (34.0 * coverage).round() as u8;
             }
         }
         let tile = Pixels::from_rgba(key, key, rgba);
-        *cached.borrow_mut() = Some((key, tile.clone()));
+        *cached.borrow_mut() = Some((key_of, tile.clone()));
         tile
     })
 }
@@ -759,8 +872,8 @@ fn board(s: &App, k: &Kit) -> El {
         }
         if s.board.pick == Some(id) {
             holder = holder
-                .radius(10.0 * z)
-                .border(1.5, k.c.text_base.alpha(0.4));
+                .radius(corner(item) * z)
+                .border(1.5, k.c.text_base);
         }
         surface = surface.child(holder);
         if s.board.pick == Some(id) && item.kind != "stroke" {
@@ -774,15 +887,29 @@ fn board(s: &App, k: &Kit) -> El {
     surface
 }
 
+/// The tool in hand, in solid ink.
+fn hold(glyph: &'static rune::Icon, label: &str, on: bool, k: &Kit) -> El {
+    if !on {
+        return tool(glyph, label, false, k);
+    }
+    el().size(28.0, 28.0)
+        .center()
+        .radius(7.0)
+        .fill(k.c.bg_contrast)
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .press_on_return()
+        .child(icon(glyph, 15.0).color(k.c.text_contrast))
+}
+
 /// A floating bar over the board.
 fn pop(k: &Kit) -> El {
     pop_on(row().center_y(), k)
 }
 
 pub(super) fn pop_on(base: El, k: &Kit) -> El {
-    base.fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .shadow(8.0, 24.0, Color::BLACK.alpha(0.35))
+    base.floating(k)
 }
 
 /// A notched mouse wheel zooms, while continuous trackpad, free-wheel and touch pans move
@@ -900,8 +1027,7 @@ fn minimap(s: &App, k: &Kit) -> Option<El> {
         .size(150.0, 100.0)
         .radius(12.0)
         .clip_rounded(12.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
+        .floating(k)
         .label(t("Canvas minimap"));
     for item in s
         .store
@@ -909,10 +1035,11 @@ fn minimap(s: &App, k: &Kit) -> Option<El> {
         .iter()
         .filter(|item| item.kind != "connector")
     {
-        let fill = if item.color.is_empty() {
-            k.c.text_base.alpha(0.65)
-        } else {
-            ink(&item.color)
+        let fill = match item.kind.as_str() {
+            "frame" => k.c.layer_02,
+            "task" => k.c.text_faint,
+            _ if item.color.is_empty() || neutral(&item.color) => k.c.text_faint,
+            _ => ink(&item.color),
         };
         map = map.child(
             el().absolute(
@@ -968,9 +1095,7 @@ fn switcher(s: &App, k: &Kit) -> El {
             .padding(6.0)
             .gap(2.0)
             .radius(11.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_base)
-            .shadow(8.0, 24.0, Color::BLACK.alpha(0.35));
+            .floating(k);
         for canvas in &s.store.canvases {
             let id = canvas.id;
             let mut line = row()
@@ -1029,7 +1154,7 @@ fn rail(s: &App, k: &Kit) -> El {
         .gap(2.0)
         .radius(11.0)
         .child(
-            tool(&ui::MOUSE, t("Select"), plain, k)
+            hold(&ui::MOUSE, t("Select"), plain, k)
                 .key("tool-select")
                 .on_press(|s: &mut App| tools::pick_tool(s, Tool::Select)),
         )
@@ -1059,7 +1184,7 @@ fn rail(s: &App, k: &Kit) -> El {
                 .on_press(|s: &mut App| add(s, "text", 220.0, 40.0, "Text")),
         )
         .child(
-            tool(&ui::PEN, t("Freehand (pen)"), now == Tool::Pen, k)
+            hold(&ui::PEN, t("Freehand (pen)"), now == Tool::Pen, k)
                 .key("tool-pen")
                 .on_press(|s: &mut App| tools::pick_tool(s, Tool::Pen)),
         )
@@ -1088,7 +1213,7 @@ fn rail(s: &App, k: &Kit) -> El {
             }),
         )
         .child(
-            tool(&ui::LINK, t("Connect"), now == Tool::Link, k)
+            hold(&ui::LINK, t("Connect"), now == Tool::Link, k)
                 .key("tool-link")
                 .on_press(|s: &mut App| tools::pick_tool(s, Tool::Link)),
         )
