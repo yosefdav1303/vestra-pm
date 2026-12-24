@@ -300,6 +300,10 @@ fn workspace(notch: bool) -> App {
     pages::load_ai(&mut app);
     pages::load_skills(&mut app);
     pages::auto_install(&mut app);
+    if let Some(id) = app.note {
+        // The page the window starts on reads as any opened page does, pictures included.
+        pages::open_note(&mut app, id);
+    }
     app
 }
 
@@ -926,7 +930,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Projects => body,
         Page::Calendar => pages::calendar(s, &k, &mut layer),
         Page::Focus => pages::focus(s, &k, &mut layer),
-        Page::Notes => pages::notes(s, &k, &mut layer, cx.window_size()),
+        Page::Notes => pages::notes(
+            s,
+            &k,
+            &mut layer,
+            cx.window_size(),
+            &pages::NoteSpots::read(s, cx),
+        ),
         Page::Canvas => pages::canvas(s, &k),
         Page::Assistant => pages::assistant(s, &k, &mut layer),
         Page::Files => pages::files(s, &k),
@@ -1162,6 +1172,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 pages::open_sheet(s, pages::SheetTab::Task, "");
                 return true;
             }
+            if key.is_command('f') && s.page == Page::Notes && s.note.is_some() && !s.palette.open {
+                pages::find_in_note(s, tx);
+                return true;
+            }
             if !key.is_command('k') {
                 return false;
             }
@@ -1280,6 +1294,9 @@ fn save_on_exit(s: &mut App, _: &mut Tx) {
 const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/DMSans.ttf"),
     include_bytes!("../assets/Manrope.ttf"),
+    // One family for the text of a note, headings included: see scripts/notes-font.py.
+    include_bytes!("../assets/VestraNotes.ttf"),
+    include_bytes!("../assets/VestraNotesHeading.ttf"),
 ];
 
 fn is_notch() -> bool {

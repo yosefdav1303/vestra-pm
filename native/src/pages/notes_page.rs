@@ -2,13 +2,15 @@
 
 use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{CodeEditor, Dialog, Kit, SelectOption, TextInput};
+use rune_kit::{Dialog, Kit, SelectOption, TextInput};
 use vestra_core::Note;
 
 use super::notes::{
     ARCHIVE_FOLDER, close_note, discard_untouched_note, edited, flush_note, open_note,
 };
-use super::notes_code::{blocks, looks_like_sql, query, sql_block};
+use super::notes_code::{looks_like_sql, sql_block};
+use super::notes_live as live;
+use super::notes_text as doc;
 use super::notes_tools as tools;
 use crate::i18n::t;
 use super::parts::{Look, btn};
@@ -30,7 +32,7 @@ pub enum Font {
 
 impl Font {
     const SETTING: &str = "notes.font";
-    const ALL: [Self; 3] = [Self::Plain, Self::Serif, Self::Mono];
+    pub const ALL: [Self; 3] = [Self::Plain, Self::Serif, Self::Mono];
 
     pub fn saved(s: &App) -> Self {
         match s.store.setting(Self::SETTING).as_deref() {
@@ -40,12 +42,31 @@ impl Font {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Plain => "Default font",
+            _ => self.short(),
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::Plain => "Default",
             Self::Serif => "Serif",
             Self::Mono => "Mono",
         }
+    }
+
+    /// Uses this typeface for every page from now on.
+    pub fn keep(self, s: &mut App) {
+        s.nv.font = self;
+        let saved = match self {
+            Self::Plain => "default",
+            Self::Serif => "serif",
+            Self::Mono => "mono",
+        };
+        s.store
+            .write(|connection| vestra_core::write_setting(connection, Self::SETTING, saved));
     }
 
     /// The style in this typeface; headings keep their own size.
@@ -76,22 +97,17 @@ pub struct NotesView {
     pub(super) extract: Option<super::checklist::Extract>,
     pub query: TextEdit,
     pub folder: Option<&'static str>,
-    /// The line being edited, the Markdown marker it keeps, and its text.
+    pub live: super::notes_live::Live,
+    /// The table cell being typed in: the note's line it is on, its column, and its text.
     pub block: Option<usize>,
-    pub prefix: String,
-    pub line: TextEdit,
-    /// The table column being typed in, when the edited line is a table row.
     pub cell: Option<usize>,
+    pub line: TextEdit,
     pub font: Font,
     pub titling: bool,
     pub rail_hidden: bool,
     pub tools: super::notes_tools::Tools,
-    /// Every block is selected: the next Backspace clears the note, Ctrl+C copies it whole.
-    pub selecting_all: bool,
     /// The picture file being previewed large, when one is.
     pub zoom: Option<super::notes_images::Zoom>,
-    /// A mouse-drag block selection: the two ends, unordered, inclusive.
-    pub drag_sel: Option<[usize; 2]>,
     /// The page under the pointer in the list, shown beside it.
     pub peek: Option<i64>,
 }
@@ -162,13 +178,8 @@ pub fn next_prefix(prefix: &str) -> String {
             let number: u32 = prefix.trim_end_matches(". ").parse().unwrap_or(0);
             format!("{}. ", number + 1)
         }
-        Kind::Code if !is_sql(prefix) => prefix.to_owned(),
         _ => String::new(),
     }
-}
-
-fn is_sql(prefix: &str) -> bool {
-    super::notes_code::lang(prefix).is_some_and(|tag| tag.eq_ignore_ascii_case("sql"))
 }
 
 pub(super) fn face(size: f32, weight: f32) -> TextStyle {
@@ -185,224 +196,48 @@ fn ago(at: i64) -> String {
     }
 }
 
-pub(super) fn set_body(s: &mut App, lines: &[String]) {
-    s.note_body = TextEdit::new(super::notes_code::join_blocks(lines));
-    edited(s);
-}
-
-/// Whether the mouse-drag selection covers this block.
-fn in_drag_sel(s: &App, index: usize) -> bool {
-    let Some([a, b]) = s.nv.drag_sel else {
-        return false;
-    };
-    index >= a.min(b) && index <= a.max(b)
-}
-
-/// Drop the selected range, leaving one empty block where it was.
-fn delete_drag_sel(s: &mut App) {
-    let Some([a, b]) = s.nv.drag_sel else {
-        return;
-    };
-    let (lo, hi) = (a.min(b), a.max(b));
-    let mut all = lines(s);
-    all.splice(lo..=hi, [String::new()]);
-    set_body(s, &all);
-    edit_block(s, lo);
-    s.nv.drag_sel = None;
-}
-
-/// A mouse drag starting on this block: movement past the first block grows a range
-/// selection; letting go keeps it and hands the row the keyboard.
-fn drag_block(s: &mut App, index: usize, drag: &mut rune::Drag, tx: &mut Tx) {
-    match drag.phase {
-        rune::Phase::Down => {}
-        rune::Phase::Move => {
-            let at = drag.window_point();
-            let end = tools::row_at(&s.nv.tools.rows, at[1]).unwrap_or(index);
-            let start = match s.nv.drag_sel {
-                Some([st, _]) => st,
-                None => index,
-            };
-            if end != start {
-                s.nv.drag_sel = Some([start, end]);
-                s.nv.block = None;
-                s.nv.selecting_all = false;
-            }
-        }
-        rune::Phase::Up => {
-            if drag.cancelled() {
-                s.nv.drag_sel = None;
-                return;
-            }
-            if let Some([a, b]) = s.nv.drag_sel {
-                if a != b {
-                    tx.focus(format!("block-{index}"), false);
-                }
-            }
-        }
-    }
-}
-
+/// The note's lines, tables and pictures as they are written.
 pub(super) fn lines(s: &App) -> Vec<String> {
-    blocks(&s.note_body.text)
+    s.note_body.text.split('\n').map(str::to_owned).collect()
 }
 
-pub(super) fn edit_block(s: &mut App, index: usize) {
-    let all = lines(s);
-    let Some(line) = all.get(index) else { return };
-    let (found, marker) = kind(line);
-    s.nv.cell = None;
-    if found == Kind::Table {
-        return super::notes_table::edit_cell(s, index, 0);
-    }
-    let marker = if matches!(found, Kind::Table | Kind::Divider) {
-        0
-    } else {
-        marker.min(line.len())
-    };
-    if let Some(sql) = query(line) {
-        s.nv.prefix = "```sql ".into();
-        s.nv.line = TextEdit::new(sql);
-    } else {
-        s.nv.prefix = line[..marker].to_owned();
-        s.nv.line = TextEdit::new(&line[marker..]);
-    }
-    s.nv.line.focused = true;
-    s.nv.block = Some(index);
-    s.nv.titling = false;
-    s.nv.tools.menu = None;
-}
-
-pub(super) fn typed(s: &mut App) {
-    s.nv.tools.pick = 0;
-    let Some(index) = s.nv.block else { return };
-    let mut all = lines(s);
-    if index >= all.len() {
-        return;
-    }
-    if is_sql(&s.nv.prefix) {
-        all[index] = sql_block(&s.nv.line.text);
-        set_body(s, &all);
-        return;
-    }
-    let raw = format!("{}{}", s.nv.prefix, s.nv.line.text);
-    // A marker typed at the start of a plain line turns it into that block.
-    if s.nv.prefix.is_empty() {
-        let (found, marker) = kind(&raw);
-        if marker > 0 && (found != Kind::Code || raw.contains(' ')) {
-            s.nv.prefix = raw[..marker].to_owned();
-            s.nv.line = TextEdit::new(&raw[marker..]);
-            s.nv.line.focused = true;
-        }
-    }
-    all[index] = raw;
-    set_body(s, &all);
-}
-
-/// The lines a multi-line paste turns one block into: the first pasted line joins the text
-/// before the caret, the last joins the text after it, the rest stand alone. Also the index
-/// of the line the caret lands in and the caret's byte inside it.
-pub fn split_paste(
-    prefix: &str,
-    text: &str,
-    lo: usize,
-    hi: usize,
-    pasted: &str,
-) -> (Vec<String>, usize, usize) {
-    let before = text.get(..lo).unwrap_or("");
-    let after = text.get(hi..).unwrap_or("");
-    let pasted = pasted.replace("\r\n", "\n");
-    if prefix.is_empty()
-        && let Some(sql) = query(&pasted)
-    {
-        let mut result = Vec::new();
-        if !before.is_empty() {
-            result.push(before.to_owned());
-        }
-        let target = result.len();
-        result.push(pasted);
-        if !after.is_empty() {
-            result.push(after.to_owned());
-        }
-        return (result, target, sql.len());
-    }
-    let parts: Vec<&str> = pasted.split('\n').collect();
-    let first = if is_sql(prefix) {
-        parts[0].trim_start_matches("```sql ")
-    } else {
-        parts[0]
-    };
-    // A one-line paste has no middle and no separate last line: first and last are the same
-    // line, so it joins both sides into one block instead of slicing parts[1..0].
-    if parts.len() == 1 {
-        let merged = format!("{prefix}{before}{first}{after}");
-        let end = prefix.len() + before.len() + first.len();
-        let caret = end.saturating_sub(kind(&merged).1);
-        return (vec![merged], 0, caret);
-    }
-    let last = parts[parts.len() - 1];
-    let mut made: Vec<String> = vec![format!("{prefix}{before}{first}")];
-    made.extend(
-        parts[1..parts.len() - 1]
-            .iter()
-            .map(|part| (*part).to_owned()),
-    );
-    made.push(format!("{last}{after}"));
-    let caret = last.len().saturating_sub(kind(last).1);
-    let made = blocks(&made.join("\n"));
-    let target = made.len() - 1;
-    let caret = query(&made[target]).map_or(caret, |sql| sql.len());
-    (made, target, caret)
-}
-
-/// Pastes of several lines become several blocks. Without this a pasted document collapses
-/// into one unreadable single-line block.
-pub(super) fn paste_lines(s: &mut App, pasted: &str) {
-    let mut all = lines(s);
-    let (index, split) = if let Some(index) = s.nv.block {
-        if index >= all.len() {
-            return;
-        }
-        let lo = s.nv.line.anchor.min(s.nv.line.focus);
-        let hi = s.nv.line.anchor.max(s.nv.line.focus);
-        (
-            index,
-            split_paste(&s.nv.prefix, &s.nv.line.text, lo, hi, pasted),
-        )
-    } else {
-        // A page paste starts a new block after any existing prose.
-        if all.last().is_some_and(|line| !line.is_empty()) {
-            all.push(String::new());
-        }
-        (all.len() - 1, split_paste("", "", 0, 0, pasted))
-    };
-    let (made, target, caret) = split;
-    all.splice(index..=index, made);
-    set_body(s, &all);
-    edit_block(s, index + target);
-    s.nv.line.set_caret(caret);
+/// Writes the lines back as one step to undo, with the caret where it was.
+pub(super) fn set_body(s: &mut App, lines: &[String]) {
+    doc::rewrite(&mut s.note_body, &lines.join("\n"));
+    edited(s);
 }
 
 /// Everything the clipboard can offer a note, richest first: HTML keeps paragraphs, tables
 /// and pictures; a copied picture carries its own pixels; picture files paste as pictures.
-/// Shared by the editing block's paste hook and the page's paste when no block is focused.
-fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
+/// False leaves a plain line to the field.
+pub(super) fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
+    let done = paste_rich(s, content);
+    if done {
+        s.nv.live.close();
+        edited(s);
+    }
+    done
+}
+
+fn paste_rich(s: &mut App, content: &rune::ClipboardContent) -> bool {
+    let body = &mut s.note_body;
+    let all = doc::parts(&body.text);
+    let part = &all[doc::at(&all, body.focus)];
     let text = content.text();
-    if !text.is_empty() && content.image().is_none() && content.files().is_empty() {
-        if s.nv.block.is_some() && is_sql(&s.nv.prefix) {
-            let text = text.replace("\r\n", "\n").replace('\r', "\n");
-            let sql = query(&text).unwrap_or(text);
-            s.nv.line.insert_user(&sql);
-            typed(s);
-            return true;
+    if part.what.is_code() {
+        // Code takes the words as they are.
+        if text.is_empty() {
+            return false;
         }
-        let replacing = s.nv.line.range() == (0, s.nv.line.text.len());
-        if s.nv.block.is_none() || (s.nv.prefix.is_empty() && (replacing || text.contains('\n'))) {
-            let text = text.replace("\r\n", "\n").replace('\r', "\n");
-            if let Some(sql) = query(&text).or_else(|| looks_like_sql(&text).then_some(text)) {
-                paste_lines(s, &sql_block(&sql));
-                return true;
-            }
+        doc::paste(body, text);
+        return true;
+    }
+    if !text.is_empty() && content.image().is_none() && content.files().is_empty() {
+        let blank = part.words().is_empty() || body.range() == (part.words().start, part.words().end);
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if (blank || text.contains('\n')) && looks_like_sql(&text) {
+            doc::paste(body, &sql_block(&text));
+            return true;
         }
     }
     if let Some(html) = content.html() {
@@ -446,15 +281,16 @@ fn paste_content(s: &mut App, content: &rune::ClipboardContent) -> bool {
             return true;
         }
     }
-    if let Some(table) = super::notes_paste::tab_table(content.text()) {
-        paste_lines(s, &table.join("\n"));
+    if text.is_empty() {
+        return false;
+    }
+    if let Some(table) = super::notes_paste::tab_table(text) {
+        doc::paste(&mut s.note_body, &table.join("\n"));
         return true;
     }
-    if content.text().contains('\n') {
-        paste_lines(s, content.text());
-        return true;
-    }
-    false
+    doc::paste(&mut s.note_body, text);
+    super::notes_images::load(s);
+    true
 }
 
 /// Turns the pieces of copied HTML into blocks, fetching the pictures into Files first.
@@ -479,84 +315,8 @@ fn html_paste(s: &mut App, pieces: &[super::notes_paste::Piece]) -> bool {
     if made.is_empty() {
         return false;
     }
-    paste_lines(s, &made.join("\n"));
+    doc::paste(&mut s.note_body, &made.join("\n"));
     super::notes_images::load(s);
-    true
-}
-
-fn enter(s: &mut App, shift: bool) {
-    if super::notes_tools::enter_picks(s) {
-        return;
-    }
-    let Some(index) = s.nv.block else { return };
-    let mut all = lines(s);
-    if index >= all.len() {
-        return;
-    }
-    if shift && is_sql(&s.nv.prefix) {
-        s.nv.line.insert_user("\n");
-        typed(s);
-        return;
-    }
-    if !s.nv.prefix.is_empty() && s.nv.line.text.is_empty() {
-        all[index] = String::new();
-        set_body(s, &all);
-        edit_block(s, index);
-        return;
-    }
-    let prefix = next_prefix(&s.nv.prefix);
-    all.insert(index + 1, prefix);
-    set_body(s, &all);
-    edit_block(s, index + 1);
-}
-
-fn edit_key(s: &mut App, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
-    // With everything selected the keys mean something else:
-    // Backspace clears the note, Ctrl+C copies it whole, Escape and
-    // plain typing drop the selection.
-    if s.nv.selecting_all {
-        match key.key {
-            rune::Key::Backspace | rune::Key::Delete => {
-                set_body(s, &[String::new()]);
-                edit_block(s, 0);
-                s.nv.selecting_all = false;
-                return true;
-            }
-            rune::Key::Escape => {
-                s.nv.selecting_all = false;
-                return true;
-            }
-            _ if key.is_command('c') => {
-                tx.copy(lines(s).join("\n"));
-                return true;
-            }
-            _ if key.is_command('a') => return true,
-            _ => {
-                s.nv.selecting_all = false;
-                return false;
-            }
-        }
-    }
-    if key.is_command('a') {
-        if is_sql(&s.nv.prefix) {
-            return false;
-        }
-        s.nv.selecting_all = true;
-        return true;
-    }
-    if key.is_command('f') {
-        super::notes_source::open(s, tx);
-        return true;
-    }
-    if key.key == rune::Key::Escape {
-        // Escape steps out of the block, back to reading the note.
-        s.nv.block = None;
-        return true;
-    }
-    if key.key != rune::Key::Enter {
-        return false;
-    }
-    enter(s, key.mods.shift);
     true
 }
 
@@ -945,374 +705,6 @@ fn list(s: &App, k: &Kit, width: f32) -> El {
     page
 }
 
-/// A heading's text style, shown alike while the line is edited and once it is not.
-fn heading(found: Kind) -> Option<TextStyle> {
-    match found {
-        Kind::H1 => Some(TextStyle {
-            tracking: -0.52,
-            ..ui::display(26.0, 500.0).lh(32.5)
-        }),
-        Kind::H2 => Some(ui::display(19.0, 500.0).lh(24.7)),
-        Kind::H3 => Some(ui::display(15.5, 500.0).lh(21.7)),
-        _ => None,
-    }
-}
-
-/// The field over the line being typed in, in the look the line is read in.
-fn field(s: &App, index: usize, language: &str, style: TextStyle, k: &Kit) -> El {
-    let empty = s.nv.prefix.is_empty() && language.is_empty();
-    let input = CodeEditor::new(&s.nv.line)
-        .language_opt((!language.is_empty()).then(|| language.to_owned()))
-        .style(style)
-        .plain()
-        .placeholder(if empty { t("Type / for blocks") } else { "" })
-        .line_numbers(false)
-        .highlight_active_line(false)
-        .highlight_matching_brackets(false)
-        .auto_close_pairs(!language.is_empty())
-        .auto_indent(!language.is_empty())
-        .indent_with_tab(!language.is_empty())
-        .wrap(true)
-        .rows(1)
-        .width(None)
-        .reveal_caret_on_focus(true)
-        .on_edit(|s: &mut App| &mut s.nv.line)
-        .on_change(|s: &mut App, tx| {
-            typed(s);
-            // At the foot of the page the menu would open below the window.
-            if s.nv.prefix.is_empty() && tools::slash(&s.nv.line.text).is_some() {
-                tx.scroll_into_view("slash-menu");
-            }
-        })
-        .on_key(edit_key)
-        .on_submit(|s: &mut App, _| enter(s, false))
-        .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
-        .field_menu(super::notes_files::extend_menu, super::notes_files::menu_pick)
-        .build(k)
-        .autofocus()
-        .key(format!("block-input-{index}"));
-    if !language.is_empty() {
-        return input;
-    }
-    // The editor pads its text; pull it back so the words don't move when a line is clicked.
-    col().w_full().child(
-        row()
-            .mx(-10.0)
-            .my(-8.0)
-            .child(el().grow(1.0).w(0.0).child(input)),
-    )
-}
-
-/// The row of the line being typed in, laid out as every other row, with the `/` menu under it.
-fn edited_row(index: usize, line: El, s: &App, menu: bool, k: &Kit) -> El {
-    let line = row()
-        .ml(-22.0)
-        .gap(4.0)
-        .py(if menu { 2.0 } else { 0.0 })
-        .child(tools::grip(index, true, k))
-        .child(el().grow(1.0).w(0.0).child(line));
-    col()
-        .key(format!("block-{index}"))
-        .w_full()
-        .gap(4.0)
-        .on_layout(move |s: &mut App, rect| tools::placed(s, index, rect))
-        .on_key_preview(
-            |s: &mut App, key: &rune::KeyEvent, _: &mut Tx| match key.key {
-                rune::Key::Down => tools::arrows(s, true),
-                rune::Key::Up => tools::arrows(s, false),
-                _ => false,
-            },
-        )
-        .child(line)
-        .children(menu.then(|| tools::under(s, k)).flatten())
-        .children((s.nv.tools.menu == Some(index)).then(|| tools::block_menu(index, k)))
-}
-
-fn block(
-    s: &App,
-    index: usize,
-    line: &str,
-    number: usize,
-    reference: Option<&tools::NoteReference<'_>>,
-    k: &Kit,
-) -> El {
-    let c = &k.c;
-    let soft = c.text_base.alpha(0.86);
-    let sql = query(line);
-    let (found, marker) = if sql.is_some() {
-        (Kind::Code, 0)
-    } else {
-        kind(line)
-    };
-    let picture = super::notes_images::reference(line).map(|(_, id)| id);
-    let words = sql.as_deref().unwrap_or(&line[marker..]);
-    if found == Kind::Table && super::notes_table::is_rule(line) {
-        return el().key(format!("block-{index}"));
-    }
-    let editing = s.nv.block == Some(index) && found != Kind::Table;
-    if editing && is_sql(&s.nv.prefix) {
-        let mono = TextStyle {
-            family: rune::Family::Named(
-                "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
-            ),
-            ..face(13.0, 400.0).lh(20.0)
-        };
-        let line = row()
-            .w_full()
-            .fill(c.layer_02)
-            .child(el().grow(1.0).w(0.0).child(field(s, index, "sql", mono, k)));
-        return edited_row(index, line, s, false, k);
-    }
-    let plain = |style: TextStyle, ink: Color| {
-        let style = s.nv.font.on(
-            style,
-            !matches!(found, Kind::H1 | Kind::H2 | Kind::H3 | Kind::Code),
-        );
-        // The line being typed in keeps the look it is read in: only a caret is new.
-        if editing {
-            return field(s, index, "", style, k);
-        }
-        let (styled, hidden) = if found == Kind::Code {
-            Default::default()
-        } else {
-            super::notes_inline::inline(words)
-        };
-        let mut spans: Vec<rune::Span> = styled
-            .into_iter()
-            .map(|(range, how)| {
-                let mut span = rune::Span::new(range.start, range.end);
-                match how {
-                    super::notes_inline::Style::Bold => span.weight = Some(600.0),
-                    super::notes_inline::Style::Italic => span.italic = true,
-                    super::notes_inline::Style::Code => {
-                        span.mono = true;
-                        span.bg = Some(c.text_base.alpha(0.08));
-                        span.bg_pad = 2.0;
-                    }
-                }
-                span
-            })
-            .collect();
-        if found == Kind::Code {
-            if let Some(lang) = sql
-                .as_ref()
-                .map(|_| "sql")
-                .or_else(|| super::notes_code::lang(line))
-            {
-                let theme = rune_kit::syntax::SyntaxTheme::from_kit(k);
-                spans = theme.spans(&rune_kit::syntax::highlight(Some(lang), words), 0);
-            }
-        }
-        rune::rich(words.to_owned(), spans)
-            .conceal(hidden)
-            .font(style)
-            .color(ink)
-            .w_full()
-            .wrap()
-    };
-    let body = match found {
-        _ if editing && matches!(found, Kind::Divider | Kind::Text) => {
-            plain(face(14.0, 400.0).lh(24.0), soft)
-        }
-        _ if super::notes_files::reference(line).is_some() => {
-            super::notes_files::card(s, line, k)
-        }
-        _ if super::notes_images::reference(line).is_some() => {
-            super::notes_images::picture(s, line, k)
-        }
-        Kind::H1 | Kind::H2 | Kind::H3 => el()
-            .w_full()
-            .pt(match found {
-                Kind::H1 => 8.0,
-                Kind::H2 => 6.0,
-                _ => 4.0,
-            })
-            .child(plain(heading(found).unwrap_or(face(14.0, 400.0).lh(24.0)), c.text_base)),
-        Kind::Todo(done) => {
-            let check = ui::tick(done, k)
-                .key(format!("block-check-{index}"))
-                .label(words.to_owned())
-                .on_press(move |s: &mut App| {
-                    let mut all = lines(s);
-                    if let Some(line) = all.get_mut(index) {
-                        let rest = line.get(6..).unwrap_or("").to_owned();
-                        *line = format!("- [{}] {rest}", if done { ' ' } else { 'x' });
-                        set_body(s, &all);
-                    }
-                });
-            let mut label = plain(
-                face(14.0, 400.0).lh(24.0),
-                if done { c.text_faint } else { soft },
-            );
-            if done && !editing {
-                label = label.strike(0, words.len(), None);
-            }
-            row()
-                .w_full()
-                .gap(9.0)
-                .child(el().pt(5.0).child(check))
-                .child(el().grow(1.0).w(0.0).child(label))
-        }
-        Kind::Bullet | Kind::Number => {
-            let lead = if found == Kind::Bullet {
-                "•".to_owned()
-            } else {
-                format!("{number}.")
-            };
-            row()
-                .w_full()
-                .gap(9.0)
-                .child(
-                    el().min_w(15.0)
-                        .child(text(lead).font(face(14.0, 400.0).lh(24.0)).color(soft)),
-                )
-                .child(
-                    el().grow(1.0)
-                        .w(0.0)
-                        .child(plain(face(14.0, 400.0).lh(24.0), soft)),
-                )
-        }
-        Kind::Quote => el()
-            .w_full()
-            .px(14.0)
-            .py(12.0)
-            .radius(10.0)
-            .fill(ui::sunk(k))
-            .border(1.0, c.border_muted)
-            .child(plain(face(14.0, 400.0).lh(21.0), soft)),
-        Kind::Code => el()
-            .w_full()
-            .px(12.0)
-            .py(4.0)
-            .fill(c.layer_02)
-            .child(plain(
-                TextStyle {
-                    family: rune::Family::Named(
-                        "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
-                    ),
-                    ..face(13.0, 400.0).lh(20.0)
-                },
-                soft,
-            )),
-        Kind::Divider => el()
-            .w_full()
-            .py(10.0)
-            .child(el().w_full().h(1.0).fill(c.border_muted)),
-        Kind::Table => super::notes_table::view(s, index, line, k),
-        Kind::Text => {
-            if let Some(reference) = reference {
-                let (label, id) = (reference.label, reference.id);
-                ui::muted(
-                    if s.store.note(id).is_some() {
-                        label
-                    } else {
-                        t("In trash")
-                    },
-                    k,
-                )
-            } else if words.is_empty() {
-                el().w_full().h(24.0)
-            } else {
-                plain(face(14.0, 400.0).lh(24.0), soft)
-            }
-        }
-    };
-    if editing {
-        return edited_row(index, body, s, true, k);
-    }
-    let is_document = super::notes_files::reference(line).is_some();
-    row()
-        .key(format!("block-{index}"))
-        .ml(-22.0)
-        .gap(4.0)
-        .py(if matches!(found, Kind::Table | Kind::Code) {
-            0.0
-        } else {
-            2.0
-        })
-        .hover_group()
-        .fill(if s.nv.selecting_all || in_drag_sel(s, index) {
-            ui::rgb("#3d5a99").alpha(0.28)
-        } else {
-            Color::TRANSPARENT
-        })
-        .focusable(true)
-        .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
-            let Some([a, b]) = s.nv.drag_sel else {
-                return false;
-            };
-            match key.key {
-                rune::Key::Backspace | rune::Key::Delete => {
-                    delete_drag_sel(s);
-                    true
-                }
-                rune::Key::Escape => {
-                    s.nv.drag_sel = None;
-                    true
-                }
-                _ if key.is_command('c') => {
-                    let (lo, hi) = (a.min(b), a.max(b));
-                    let all = lines(s);
-                    let end = hi.min(all.len().saturating_sub(1));
-                    tx.copy(all[lo.min(end)..=end].join("\n"));
-                    true
-                }
-                _ if key.is_command('a') => {
-                    s.nv.drag_sel = None;
-                    s.nv.selecting_all = true;
-                    true
-                }
-                _ => {
-                    s.nv.drag_sel = None;
-                    false
-                }
-            }
-        })
-        .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
-            drag_block(s, index, drag, tx)
-        })
-        .opacity(if tools::held(s, index) { 0.35 } else { 1.0 })
-        .border_sides(
-            [2.0, 0.0, 0.0, 0.0],
-            if tools::lands(s, index) {
-                c.text_base
-            } else {
-                Color::TRANSPARENT
-            },
-        )
-        .on_layout(move |s: &mut App, rect| tools::placed(s, index, rect))
-        .child(tools::grip(index, false, k))
-        .child(
-            col()
-                .grow(1.0)
-                .w(0.0)
-                .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
-                    drag_block(s, index, drag, tx)
-                })
-                .on_press(move |s: &mut App| {
-                    s.nv.selecting_all = false;
-                    if s.nv.drag_sel.is_some() {
-                        s.nv.drag_sel = None;
-                        return;
-                    }
-                    if found == Kind::Table {
-                        return;
-                    }
-                    if let Some(id) = picture {
-                        s.nv.zoom = Some(super::notes_images::Zoom::open(s, id));
-                        return;
-                    }
-                    if is_document {
-                        return;
-                    }
-                    edit_block(s, index);
-                })
-                .child(body)
-                .children(tools::link_chips(s, line, reference.map(|r| r.id), k))
-                .children((s.nv.tools.menu == Some(index)).then(|| tools::block_menu(index, k))),
-        )
-}
-
 fn property(glyph: &'static Icon, name: &str, value: El, k: &Kit) -> El {
     row()
         .w_full()
@@ -1362,7 +754,13 @@ fn document(
             .placeholder(t("Untitled"))
             .on_edit(|s: &mut App| &mut s.note_title)
             .on_change(|s: &mut App, _| edited(s))
-            .on_submit(|s: &mut App, _: &mut Tx| s.nv.titling = false)
+            .on_submit(|s: &mut App, tx: &mut Tx| {
+                // Enter goes on to the text.
+                s.nv.titling = false;
+                s.note_body.set_caret(0);
+                doc::settle(&mut s.note_body);
+                tx.focus(live::FIELD, false);
+            })
             .build(k)
             .key("note-title-input")
     } else {
@@ -1486,47 +884,14 @@ fn document(
                 .color(c.text_muted),
             k,
         ));
-    let mut body = col().w_full();
-    let mut number = 0;
-    let all = lines(s);
-    let references = tools::note_references(&s.note_body.text);
-    let mut offset = 0;
-    for (index, line) in all.iter().enumerate() {
-        number = if kind(line).0 == Kind::Number {
-            number + 1
-        } else {
-            0
-        };
-        let reference = references
-            .binary_search_by_key(&offset, |r| r.range.start)
-            .ok()
-            .map(|i| &references[i]);
-        body = body.child(block(s, index, line, number, reference, k));
-        offset += line.len() + 1;
-    }
-    let end = all.len();
-    body = body.child(
-        // A scroll column gives its children their natural height, so grow means nothing
-        // here: the filler spans the window itself for the click-anywhere-below feel.
-        el().w_full()
-            .min_h((window_h - 120.0).max(60.0))
-            .key("block-new")
-            .on_press(move |s: &mut App| {
-                let mut all = lines(s);
-                if all.last().is_some_and(|last| !last.is_empty()) || all.is_empty() {
-                    all.push(String::new());
-                    set_body(s, &all);
-                }
-                edit_block(s, lines(s).len().max(1) - 1);
-            })
-            .child(if s.note_body.text.is_empty() && s.nv.block.is_none() {
-                text(t("Type / for blocks"))
-                    .font(face(14.0, 400.0).lh(24.0))
-                    .color(c.text_faint)
-            } else {
-                el().key(format!("block-end-{end}"))
-            }),
-    );
+    let body = live::body(s, k);
+    // The window's own height below the text takes a click anywhere under it.
+    let below = el()
+        .w_full()
+        .min_h((window_h - 120.0).max(60.0))
+        .key("note-below")
+        .cursor(rune::Cursor::Text)
+        .on_press_tx(live::below);
     let margin = if compact || s.nv.meeting.is_some() {
         24.0
     } else {
@@ -1578,12 +943,13 @@ fn document(
                         .pb(12.0)
                         .child(el().w_full().h(1.0).fill(c.border_muted)),
                 )
-                .child(body),
+                .child(body)
+                .child(below),
         )
 }
 
 /// What a page is written on: white by day, the window's own black by night.
-fn paper(k: &Kit) -> Color {
+pub(super) fn paper(k: &Kit) -> Color {
     if ui::theme().light {
         k.c.layer_01
     } else {
@@ -1629,38 +995,40 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
                         .truncate(),
                 ),
         );
-    let all = lines(s);
+    let all = doc::parts(&s.note_body.text);
     let (mut todos, mut done) = (0, 0);
-    for (index, line) in all.iter().enumerate() {
-        let (found, marker) = kind(line);
-        let indent = match found {
-            Kind::H1 => 20.0,
-            Kind::H2 => 32.0,
-            Kind::H3 => 44.0,
-            Kind::Todo(checked) => {
+    for (index, part) in all.iter().enumerate() {
+        let level = match part.what {
+            doc::What::Head(level) => level,
+            doc::What::Todo(checked) => {
                 todos += 1;
                 done += usize::from(checked);
                 continue;
             }
             _ => continue,
         };
+        let words = &s.note_body.text[part.words()];
         side = side.child(
             row()
                 .w_full()
                 .min_h(28.0)
-                .pl(indent)
+                .pl(8.0 + 12.0 * f32::from(level))
                 .pr(10.0)
                 .center_y()
                 .radius(8.0)
                 .hover_fill(c.hover)
                 .key(format!("toc-{index}"))
                 .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
-                    edit_block(s, index);
-                    // A far-away heading is no use highlighted offscreen — bring it in.
+                    let all = doc::parts(&s.note_body.text);
+                    if let Some(part) = all.get(index) {
+                        s.note_body.set_caret(part.words().end);
+                    }
+                    tx.focus(live::FIELD, false);
+                    // A far-away heading is no use highlighted offscreen, so bring it in.
                     tx.scroll_into_view(format!("block-{index}"));
                 })
                 .child(
-                    text(line[marker..].to_owned())
+                    text(super::notes_inline::plain(words))
                         .font(face(13.0, 400.0))
                         .color(c.text_muted)
                         .truncate(),
@@ -1726,7 +1094,7 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
             .child(ui::bar(done, todos, k));
     }
     side.child(el().grow(1.0).min_h(12.0)).child(note_text(
-        t("Click a block to edit it. Enter adds a block; changes save automatically.").to_owned(),
+        t("Click anywhere and type. Press / for blocks and fonts.").to_owned(),
     ))
 }
 
@@ -1737,7 +1105,6 @@ fn compact_document(s: &App, width: f32) -> bool {
 /// Rune delivers a paste without a focused input to the window root.
 pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, width: f32) {
     if s.page != Page::Notes
-        || s.nv.source.is_some()
         || s.nv.extract.is_some()
         || s.nv.meeting.as_ref().is_some_and(|draft| {
             draft.editing.is_some() || compact_document(s, width)
@@ -1749,20 +1116,30 @@ pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, width: f32) {
     {
         return;
     }
-    s.nv.block = None;
-    if !paste_content(s, content) && !content.text().is_empty() {
-        paste_lines(s, content.text());
+    paste_content(s, content);
+}
+
+/// What the runtime knows of the page's field this frame: the caret, and the selected lines.
+pub struct Spots {
+    pub caret: Option<[f32; 4]>,
+    pub picked: Vec<[f32; 4]>,
+}
+
+impl Spots {
+    pub fn read(s: &App, cx: &rune::Cx<App>) -> Self {
+        let on = s.page == Page::Notes && s.note.is_some();
+        Self {
+            caret: on.then(|| cx.caret(live::FIELD)).flatten(),
+            picked: if on { cx.field_selection_rects(live::FIELD) } else { Vec::new() },
+        }
     }
 }
 
-pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) -> El {
+pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32), spots: &Spots) -> El {
     let (width, window_h) = window;
     let Some(note) = s.note.and_then(|id| s.store.note(id)) else {
         return list(s, k, width);
     };
-    if let Some(search) = &s.nv.source {
-        return super::notes_source::editor(s, search, window_h, k);
-    }
     let review = super::meeting::panel(s, k);
     let compact = compact_document(s, width);
     if compact && let Some(panel) = review {
@@ -1772,7 +1149,21 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) -> El {
         .key(format!("note-doc-{}", note.id))
         .w_full()
         .h_full()
-        .child(document(s, note, k, layer, window_h, compact));
+        .child(
+            el().grow(1.0)
+                .w(0.0)
+                .h_full()
+                .child(document(s, note, k, layer, window_h, compact))
+                .children(
+                    s.nv.source
+                        .as_ref()
+                        .map(|search| super::notes_source::find_bar(s, search, k)),
+                ),
+        );
+    if s.open.is_none() && s.nv.zoom.is_none() && !s.palette.open && s.detail.is_none() {
+        live::bar(s, &spots.picked, window, k, layer);
+        tools::menus(s, spots.caret, window, k, layer);
+    }
     if let Some(panel) = review.or_else(|| super::checklist::panel(s, k, layer)) {
         page = page.child(panel);
     } else if !s.nv.rail_hidden {
@@ -1906,9 +1297,6 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
                     }
                 }),
         );
-    if s.nv.source.is_some() {
-        return actions.child(new_page);
-    }
     let favorite = s.store.note(id).is_some_and(|note| note.favorite);
     let font_menu = super::menu::menu(
         s,
@@ -1937,15 +1325,7 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
                 .map(|font| (t(font.name()).to_owned(), *font == s.nv.font))
                 .collect(),
             pick: |s, at| {
-                s.nv.font = Font::ALL[at];
-                let saved = match s.nv.font {
-                    Font::Plain => "default",
-                    Font::Serif => "serif",
-                    Font::Mono => "mono",
-                };
-                s.store.write(|connection| {
-                    vestra_core::write_setting(connection, Font::SETTING, saved)
-                });
+                Font::ALL[at].keep(s);
             },
         },
     );
@@ -2026,85 +1406,16 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, kind, next_prefix, split_paste};
+    use super::{Kind, kind, next_prefix};
 
     #[test]
-    fn a_multiline_paste_splits_into_blocks_around_the_caret() {
-        let (made, target, caret) = split_paste("", "beforeafter", 6, 6, "one\ntwo\nthree");
-        assert_eq!(made, vec!["beforeone", "two", "threeafter"]);
-        assert_eq!(target, 2);
-        assert_eq!(caret, 5);
-    }
-
-    #[test]
-    fn a_single_line_paste_merges_into_one_block() {
-        // The DBeaver force-close: one pasted line sliced parts[1..0] and panicked.
-        let (made, target, caret) = split_paste("", "beforeafter", 6, 6, "SELECT * FROM t");
-        assert_eq!(made, vec!["beforeSELECT * FROM tafter"]);
-        assert_eq!(target, 0);
-        assert_eq!(caret, 21);
-    }
-
-    #[test]
-    fn pasted_sql_has_one_editor_for_the_entire_query() {
-        let query = "SELECT t.id,\n  t.name,\n  t.amount\nFROM transactions t\nWHERE t.id = 42;";
-        let stored = super::sql_block(query);
-        let (blocks, target, caret) = split_paste("", "", 0, 0, &stored);
-        assert_eq!(blocks, [stored]);
-        assert_eq!((target, caret), (0, query.len()));
-        let (blocks, target, caret) =
-            split_paste("", "BeforeAfter", 6, 6, &super::sql_block(query));
-        assert_eq!(
-            blocks,
-            [
-                "Before".to_owned(),
-                super::sql_block(query),
-                "After".to_owned()
-            ]
-        );
-        assert_eq!((target, caret), (1, query.len()));
-    }
-
-    #[test]
-    fn pasting_a_query_into_sql_keeps_one_marker_and_a_visible_caret() {
-        let (made, target, caret) = split_paste("```sql ", "", 0, 0, "```sql SELECT 1");
-        assert_eq!(made, vec!["```sql SELECT 1"]);
-        assert_eq!(target, 0);
-        assert_eq!(caret, 8);
-        let (_, _, caret) = split_paste("", "", 0, 0, "```sql SELECT 1\n```sql FROM t");
-        assert_eq!(caret, "SELECT 1\nFROM t".len());
-    }
-
-    #[test]
-    fn enter_leaves_sql_and_legacy_duplicate_markers_stay_out_of_the_editor() {
+    fn a_code_marker_is_known_in_any_case_and_doubled() {
         for prefix in ["```sql ", "```SQL ", "```sql ```sql "] {
-            assert_eq!(next_prefix(prefix), "");
             assert_eq!(
                 kind(&format!("{prefix}SELECT 1")),
                 (Kind::Code, prefix.len())
             );
         }
-        assert_eq!(next_prefix("```rust "), "```rust ");
-    }
-
-    #[test]
-    fn a_multiline_paste_into_an_empty_block_stays_in_place() {
-        let (made, target, caret) = split_paste("", "", 0, 0, "first\nsecond");
-        assert_eq!(made, vec!["first", "second"]);
-        assert_eq!(target, 1);
-        assert_eq!(caret, 6);
-    }
-
-    #[test]
-    fn a_paste_over_a_selection_replaces_it() {
-        let (made, _, _) = split_paste("", "abcdef", 1, 4, "X\nY");
-        assert_eq!(made, vec!["aX", "Yef"]);
-    }
-
-    #[test]
-    fn windows_line_endings_split_the_same_way() {
-        let (made, _, _) = split_paste("", "", 0, 0, "one\r\ntwo");
-        assert_eq!(made, vec!["one", "two"]);
     }
 
     #[test]

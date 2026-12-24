@@ -1,5 +1,5 @@
-//! Code blocks in a note: the language rides the block's prefix (` ```sql `), and pasted
-//! SQL is detected so a copied query lands as a highlighted code block on its own.
+//! Code in a note: a line can carry its own marker (` ```sql `), a block sits between two
+//! fences, and pasted SQL is detected so a copied query lands as a coloured block on its own.
 
 /// The language tag of a code line (` ```sql select… ` → `sql`), when it carries one.
 pub fn lang(line: &str) -> Option<&str> {
@@ -87,107 +87,35 @@ pub fn sql_block(query: &str) -> String {
     format!("{fence}sql\n{query}\n{fence}")
 }
 
-fn sql_fence(line: &str) -> Option<&str> {
-    let fence = line
-        .strip_suffix("sql")
-        .or_else(|| line.strip_suffix("SQL"))?;
-    (fence.len() >= 3 && fence.bytes().all(|ch| ch == b'`')).then_some(fence)
-}
-
-fn tagged(line: &str) -> bool {
-    line.get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("```sql "))
-}
-
-/// A duplicate, move or deletion can bring two old per-line queries together.
-/// Fence only the second query at that boundary to keep the editor indices stable.
-pub fn join_blocks(blocks: &[String]) -> String {
-    let mut body = String::new();
-    let mut legacy = false;
-    for (i, block) in blocks.iter().enumerate() {
-        if i > 0 {
-            body.push('\n');
-        }
-        if legacy
-            && tagged(block)
-            && let Some(sql) = query(block)
+/// The line after an old paste of a query that carries no marker, when one starts at `start`.
+pub fn bare_query(lines: &[&str], start: usize) -> Option<usize> {
+    let line = lines[start];
+    if !line.trim_start().starts_with("SELECT ") || line.contains(';') {
+        return None;
+    }
+    let mut end = start + 1;
+    while let Some(&row) = lines.get(end) {
+        if row.trim().is_empty() || row.trim_start().starts_with("SELECT ") || row.starts_with("```")
         {
-            body.push_str(&sql_block(&sql));
-            legacy = false;
-        } else {
-            body.push_str(block);
-            legacy = tagged(block);
+            return None;
+        }
+        end += 1;
+        if row.trim_end().ends_with(';') {
+            let query = lines[start..end].join("\n");
+            return (query.contains("\nFROM ") && looks_like_sql(&query)).then_some(end);
         }
     }
-    body
+    None
 }
 
-/// Group complete fences and old per-line SQL markers without rewriting the
-/// stored body. Older HTML pastes can also be plain, terminated SELECTs.
-pub fn blocks(body: &str) -> Vec<String> {
-    let lines: Vec<_> = body.split('\n').collect();
-    let mut result = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        let start = i;
-        let line = lines[i];
-        i += 1;
-        if let Some(fence) = sql_fence(line) {
-            if let Some(end) = lines[i..].iter().position(|&row| row == fence) {
-                i += end + 1;
-            }
-        } else if tagged(line) {
-            while i < lines.len() && (tagged(lines[i]) || lines[i] == "``` ") {
-                i += 1;
-            }
-        } else if line.trim_start().starts_with("SELECT ") && !line.contains(';') {
-            let mut end = i;
-            while let Some(&row) = lines.get(end) {
-                if row.trim().is_empty()
-                    || row.trim_start().starts_with("SELECT ")
-                    || row.starts_with("```")
-                {
-                    break;
-                }
-                end += 1;
-                if row.trim_end().ends_with(';') {
-                    let query = lines[start..end].join("\n");
-                    if query.contains("\nFROM ") && looks_like_sql(&query) {
-                        i = end;
-                    }
-                    break;
-                }
-            }
-        }
-        result.push(lines[start..i].join("\n"));
-    }
-    result
-}
-
-pub fn query(block: &str) -> Option<String> {
-    let first = block.split('\n').next()?;
-    if let Some(fence) = sql_fence(first) {
-        let (_, rest) = block.split_once('\n')?;
-        let (sql, end) = rest.rsplit_once('\n').unwrap_or(("", rest));
-        return (end == fence && !sql.lines().any(|line| line == fence)).then(|| sql.to_owned());
-    }
-    if tagged(first) {
-        let mut rows = Vec::new();
-        for mut row in block.split('\n') {
-            if !tagged(row) && row != "``` " {
-                return None;
-            }
-            while tagged(row) {
-                row = &row[7..];
-            }
-            rows.push(if row == "``` " { "" } else { row });
-        }
-        return Some(rows.join("\n"));
-    }
-    (block.contains("\nFROM ")
-        && block.trim_start().starts_with("SELECT ")
-        && block.trim_end().ends_with(';'))
-    .then(|| block.to_owned())
+/// The backticks of a line that opens a code block: a fence, a language or none, no spaces.
+pub fn fence(line: &str) -> Option<&str> {
+    let ticks = line.bytes().take_while(|byte| *byte == b'`').count();
+    let tag = &line[ticks..];
+    let named = tag
+        .chars()
+        .all(|letter| letter.is_alphanumeric() || matches!(letter, '-' | '_' | '+' | '#' | '.'));
+    (ticks >= 3 && named).then_some(&line[..ticks])
 }
 
 #[cfg(test)]
@@ -219,43 +147,6 @@ mod tests {
         ));
         assert!(!looks_like_sql("catatan meeting hari ini"));
         assert!(!looks_like_sql("SELECT"));
-    }
-
-    #[test]
-    fn query_round_trip_keeps_indentation_blank_rows_and_literal_fences() {
-        let sql = "-- report\nselect id,  \n\tname\n\nfrom t\n```\n";
-        assert!(looks_like_sql(sql));
-        let stored = sql_block(sql);
-        let body = format!("before\n{stored}\n{stored}\nafter");
-        let parts = blocks(&body);
-        assert_eq!(parts.len(), 4);
-        assert_eq!(query(&parts[1]).as_deref(), Some(sql));
-        assert_eq!(parts.join("\n"), body);
-    }
-
-    #[test]
-    fn adjacent_legacy_queries_keep_distinct_editors() {
-        let old = "```sql SELECT id\n```sql FROM tasks;";
-        let body = join_blocks(&[old.into(), old.into(), "Next paragraph".into()]);
-        let parts = blocks(&body);
-        assert_eq!(parts.len(), 3);
-        assert_eq!(parts[0], old);
-        assert_eq!(query(&parts[1]), query(old));
-        assert_eq!(parts[2], "Next paragraph");
-    }
-
-    #[test]
-    fn old_pastes_open_as_one_query_without_changing_the_source() {
-        for original in [
-            "```sql SELECT id,\n```sql ```sql   name\n``` \n```sql FROM tasks;",
-            "SELECT id,\n  name\nFROM tasks;",
-        ] {
-            let body = format!("before\n{original}\nafter");
-            let parts = blocks(&body);
-            assert_eq!(parts.len(), 3);
-            assert!(query(&parts[1]).unwrap().contains("  name"));
-            assert_eq!(parts.join("\n"), body);
-        }
     }
 
     #[test]

@@ -121,7 +121,6 @@ pub fn edit_cell(s: &mut App, index: usize, column: usize) {
         return;
     };
     let cell = cells(found).get(column).cloned().unwrap_or_default();
-    s.nv.prefix = String::new();
     s.nv.line = TextEdit::new(cell);
     s.nv.line.focused = true;
     (s.nv.block, s.nv.cell, s.nv.titling) = (Some(index), Some(column), false);
@@ -312,7 +311,7 @@ pub fn view(s: &App, index: usize, found: &str, k: &Kit) -> El {
     if index != end {
         return line;
     }
-    let mut under = row().pt(4.0).pb(4.0).gap(4.0).child(
+    let mut under = row().pt(4.0).gap(4.0).group_opacity(0.0, 1.0).child(
         foot(&ui::PLUS, t("Row"), k)
             .key(format!("table-row-{index}"))
             .on_press(move |s: &mut App| add_row(s, index)),

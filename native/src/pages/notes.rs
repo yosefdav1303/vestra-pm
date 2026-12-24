@@ -112,7 +112,7 @@ pub fn open_note(s: &mut App, id: i64) {
     s.nv.font = super::notes_page::Font::saved(s);
     s.nv.tools.history = None;
     s.nv.tools.tagging = false;
-    s.nv.tools.rows.clear();
+    s.nv.live.clear();
     s.nv.tools.pictures.clear();
     super::notes_images::load(s);
 }
@@ -123,6 +123,7 @@ pub(super) fn close_note(s: &mut App) {
     s.nv.extract = None;
     s.nv.tools.history = None;
     s.nv.tools.pictures.clear();
+    s.nv.live.clear();
     s.nv.zoom = None;
     s.note_body = TextEdit::new("");
     s.note_title = TextEdit::new("");
