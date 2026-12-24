@@ -14,8 +14,8 @@ use super::notch_style::{
 use crate::App;
 
 pub const PILL: (f32, f32) = (102.0, 36.0);
-pub const PANEL: (f32, f32) = (736.0, 152.0);
-/// The taller open panel used by the Ask chat and translator.
+pub const PANEL: (f32, f32) = (736.0, 204.0);
+/// The taller open panel an Ask conversation is read in.
 pub const ASK_PANEL: (f32, f32) = (PANEL.0, 320.0);
 const TUCKED_HEIGHT: f32 = 6.0;
 /// The strip at the top edge of the screen that opens the panel.
@@ -24,7 +24,10 @@ const TOP_EDGE: f32 = 3.0;
 pub const ZOOM: (f32, f32) = (0.6, 1.6);
 /// The gap a floating island keeps from the top edge.
 const GAP: f32 = 8.0;
-const EAR: f32 = 10.0;
+/// How far the bar's top corners curve out along the screen edge, collapsed and open.
+const EAR: (f32, f32) = (9.0, 16.0);
+/// The bar's bottom corners, collapsed and open.
+const ROUND: (f32, f32) = (15.0, 26.0);
 const MARGIN: f32 = 12.0;
 const TUCK_AFTER: Duration = Duration::from_millis(2500);
 const OPEN_AFTER: Duration = Duration::from_millis(350);
@@ -166,9 +169,25 @@ impl Prefs {
         if self.style == Style::Bar { 0.0 } else { GAP }
     }
 
-    /// How far the bar's top corners curve out along the screen edge, on each side.
-    pub fn ear(&self) -> f32 {
-        if self.style == Style::Bar { EAR } else { 0.0 }
+    /// How far the bar's top corners curve out along the screen edge, on each side, while the
+    /// Notch is `open` this much: 0 is the pill and 1 the panel.
+    pub fn ear(&self, open: f32) -> f32 {
+        if self.style == Style::Bar {
+            EAR.0 + (EAR.1 - EAR.0) * open
+        } else {
+            0.0
+        }
+    }
+
+    /// The radius of the bottom corners at the same point, and of every corner off the bar.
+    pub fn round(&self, open: f32) -> f32 {
+        let round = ROUND.0 + (ROUND.1 - ROUND.0) * open;
+        // A floating island is a capsule while collapsed.
+        if self.style == Style::Bar {
+            round
+        } else {
+            round.max(PILL.1 / 2.0)
+        }
     }
 }
 
@@ -186,6 +205,10 @@ pub enum Pill {
     Lyric,
     /// The clock with the weather beside it.
     Sky,
+    /// The same, with the hour rain is expected to start in place of the temperature.
+    Rain(u8),
+    /// The clock with how many of today's tasks are left.
+    Left(usize),
 }
 
 /// What there is to say in the pill.
@@ -197,6 +220,8 @@ pub struct Told {
     pub timing: bool,
     pub lyric: bool,
     pub sky: bool,
+    /// The hour rain starts, when the forecast has it coming.
+    pub rain: Option<u8>,
 }
 
 impl Pill {
@@ -218,7 +243,9 @@ impl Pill {
         } else if prefs.lyrics && told.lyric {
             Pill::Lyric
         } else if told.sky && prefs.idle == Idle::Weather {
-            Pill::Sky
+            told.rain
+                .filter(|_| prefs.idle_text)
+                .map_or(Pill::Sky, Pill::Rain)
         } else if prefs.idle != Idle::Animal {
             Pill::Clock
         } else {
@@ -228,7 +255,10 @@ impl Pill {
 
     /// Nothing but the clock to show, so the pill may tuck away.
     pub(super) fn idle(self) -> bool {
-        matches!(self, Pill::Idle | Pill::Sky | Pill::Clock)
+        matches!(
+            self,
+            Pill::Idle | Pill::Sky | Pill::Rain(_) | Pill::Clock | Pill::Left(_)
+        )
     }
 
     /// Task counts give the pill back to the timer, the lyric or the clock in turns.
@@ -244,9 +274,13 @@ impl Pill {
             Pill::Idle => PILL.0,
             Pill::Clock => 76.0,
             Pill::Sky => 128.0,
-            Pill::Tasks { overdue, today } => super::notch::reminder_width(overdue, today),
-            Pill::Level | Pill::Focus => 200.0,
-            Pill::Lyric => 280.0,
+            Pill::Rain(_) => 184.0,
+            Pill::Left(_) if prefs.idle == Idle::Animal => 156.0,
+            Pill::Left(_) => 124.0,
+            Pill::Tasks { .. } => 262.0,
+            Pill::Level => 230.0,
+            Pill::Focus => 248.0,
+            Pill::Lyric => 312.0,
         }
     }
 }
@@ -377,7 +411,7 @@ impl Shell {
     pub fn zoom(&self) -> f32 {
         self.prefs
             .zoom
-            .min((self.display_width - 16.0).max(1.0) / (PANEL.0 + 2.0 * self.prefs.ear()))
+            .min((self.display_width - 16.0).max(1.0) / (PANEL.0 + 2.0 * self.prefs.ear(1.0)))
     }
 
     pub fn panel_height(&self) -> f32 {
@@ -596,8 +630,12 @@ impl Shell {
     pub fn frame(&self, pill: Pill) -> (f32, f32) {
         if cfg!(windows) || self.transition.is_some() {
             let zoom = self.zoom();
-            let height = if cfg!(windows) { ASK_PANEL.1 } else { self.panel_height };
-            let width = PANEL.0 + 2.0 * self.prefs.ear();
+            let height = if cfg!(windows) {
+                ASK_PANEL.1
+            } else {
+                self.panel_height
+            };
+            let width = PANEL.0 + 2.0 * self.prefs.ear(1.0);
             (width * zoom, (height + self.prefs.gap()) * zoom)
         } else {
             self.window(pill)
@@ -606,13 +644,16 @@ impl Shell {
 
     pub fn window(&self, pill: Pill) -> (f32, f32) {
         let (zoom, gap) = (self.zoom(), self.prefs.gap());
-        let ears = 2.0 * self.prefs.ear();
+        let ears = |open| 2.0 * self.prefs.ear(open);
         match self.mode {
-            Mode::Open => ((PANEL.0 + ears) * zoom, (self.panel_height + gap) * zoom),
+            Mode::Open => (
+                (PANEL.0 + ears(1.0)) * zoom,
+                (self.panel_height + gap) * zoom,
+            ),
             Mode::Dodged => (PILL.0 * zoom, TOP_EDGE),
             Mode::Tucked => (PILL.0 * zoom, TUCKED_HEIGHT),
             Mode::Pill => (
-                (pill.width(&self.prefs) + ears) * zoom,
+                (pill.width(&self.prefs) + ears(0.0)) * zoom,
                 (PILL.1 + gap) * zoom,
             ),
         }
@@ -657,10 +698,7 @@ fn forget_pointer_close() {
 }
 
 fn take_pointer_close() -> Option<(usize, Instant)> {
-    POINTER_CLOSE
-        .lock()
-        .ok()
-        .and_then(|mut close| close.take())
+    POINTER_CLOSE.lock().ok().and_then(|mut close| close.take())
 }
 
 fn record_pointer_close(event: Event, tab: usize) {
@@ -737,6 +775,10 @@ fn told(s: &App) -> Told {
         timing: s.timer.running.is_some(),
         lyric: desk.media.as_ref().is_some_and(|media| media.playing) && desk.lyric().is_some(),
         sky: matches!(desk.sky, crate::desk::Sky::Known(_)),
+        rain: match &desk.sky {
+            crate::desk::Sky::Known(weather) => super::notch_desk::rain_start(weather),
+            _ => None,
+        },
     }
 }
 
@@ -745,7 +787,7 @@ fn pill_of(s: &App) -> Pill {
     let told = told(s);
     let live = Pill::pick(prefs, told);
     if live.takes_turns() && s.island.shell.resting {
-        return Pill::pick(
+        let rest = Pill::pick(
             prefs,
             Told {
                 overdue: 0,
@@ -753,6 +795,11 @@ fn pill_of(s: &App) -> Pill {
                 ..told
             },
         );
+        return if matches!(rest, Pill::Idle | Pill::Clock) && prefs.idle_text {
+            Pill::Left(told.overdue + told.today)
+        } else {
+            rest
+        };
     }
     live
 }
@@ -907,11 +954,11 @@ pub fn toggle_panel(s: &mut App, tx: &mut Tx) {
     }
 }
 
-/// The row of tabs under the panel, which locked lyrics do without.
-pub const RAIL: f32 = 48.0;
+/// The row of tabs at the top of the panel, which locked lyrics do without.
+pub const RAIL: f32 = 44.0;
 
-fn next_panel_height(open: bool, ask: bool, lyrics: bool) -> f32 {
-    if open && ask {
+fn next_panel_height(open: bool, tall: bool, lyrics: bool) -> f32 {
+    if open && tall {
         ASK_PANEL.1
     } else if lyrics {
         PANEL.1 - RAIL
@@ -921,13 +968,15 @@ fn next_panel_height(open: bool, ask: bool, lyrics: bool) -> f32 {
 }
 
 /// Follows the active tab's height. A shrink remembers the taller height as a hover boundary,
-/// because the pointer that clicked the bottom rail is suddenly below the smaller panel.
+/// because the pointer that was low in the taller panel is suddenly below the smaller one.
 pub fn sync_panel_height(s: &mut App) -> bool {
     let lyrics = lyrics_locked(s);
     s.island.shell.pinned = ask_chat_open(s) || lyrics;
+    let tall = s.island.detail.is_none()
+        && s.island.tab == super::notch::TABS.len() - 1
+        && super::notch_ask::tall(s);
     let shell = &mut s.island.shell;
-    let ask = shell.open() && s.island.detail.is_none() && s.island.tab == super::notch::TABS.len() - 1;
-    let next = next_panel_height(shell.open(), ask, lyrics);
+    let next = next_panel_height(shell.open(), tall, lyrics);
     let previous = shell.panel_height;
     if next < previous && shell.open() {
         shell.shrunk_from = Some(previous);
@@ -952,7 +1001,7 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
     let shape = if shell.transition.is_some() {
         let (w, h) = shell.visible_size(pill);
         (
-            (w + 2.0 * shell.prefs.ear()) * shell.zoom(),
+            (w + 2.0 * shell.prefs.ear(shell.expansion())) * shell.zoom(),
             (h + shell.prefs.gap()) * shell.zoom(),
         )
     } else {
@@ -1153,20 +1202,17 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         match screen_point {
             Some((x, y)) => {
                 let zoom = shell.zoom();
-                let ear = shell.prefs.ear() * zoom;
                 // The pill's curved corners are painted, so they count as the pill.
-                let pill = pill_of(s).width(&shell.prefs) * zoom / 2.0 + ear + MARGIN;
+                let pill =
+                    (pill_of(s).width(&shell.prefs) / 2.0 + shell.prefs.ear(0.0)) * zoom + MARGIN;
                 let panel = shell.window(Pill::Idle);
                 // Below the top edge the curved corners are empty, so the panel is its body.
-                let half = panel.0 / 2.0 - ear;
+                let half = panel.0 / 2.0 - shell.prefs.ear(1.0) * zoom;
                 let open_bottom = shell.open_bottom(panel.1);
                 // A pointer above the top edge is on a display stacked over this one.
                 let below = y >= 0.0;
                 let panel_top = shell.prefs.gap() * zoom;
-                outside_panel = !(below
-                    && x.abs() <= half
-                    && y >= panel_top
-                    && y <= panel.1);
+                outside_panel = !(below && x.abs() <= half && y >= panel_top && y <= panel.1);
                 Event::Pointer {
                     near_pill: below
                         && x.abs() <= pill
@@ -1204,7 +1250,10 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         && (s.island.detail == Some(super::notch::Detail::Weather)
             || (s.island.tab == 0 && s.island.detail.is_none()));
     let animated = match s.island.shell.mode {
-        Mode::Pill => matches!(pill, Pill::Idle | Pill::Sky),
+        Mode::Pill => {
+            matches!(pill, Pill::Idle | Pill::Sky | Pill::Rain(_))
+                || (matches!(pill, Pill::Left(_)) && s.island.shell.prefs.idle == Idle::Animal)
+        }
         Mode::Open => weather_visible || agenda_pet_visible(s),
         Mode::Tucked | Mode::Dodged => false,
     };
@@ -1212,15 +1261,16 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         let showing_weather = if s.island.shell.open() {
             weather_visible
         } else {
-            pill == Pill::Sky
+            matches!(pill, Pill::Sky | Pill::Rain(_))
         };
         let classic =
             showing_weather && s.island.shell.prefs.weather_icons == WeatherIcons::Classic;
-        let hero = if s.island.shell.mode == Mode::Pill && pill == Pill::Idle {
-            s.island.shell.prefs.clock_hero()
-        } else {
-            None
-        };
+        let hero =
+            if s.island.shell.mode == Mode::Pill && matches!(pill, Pill::Idle | Pill::Left(_)) {
+                s.island.shell.prefs.clock_hero()
+            } else {
+                None
+            };
         changed |= tick_art(s, tx, classic, hero);
     }
     if let Some(wait) = s.island.shell.wake(pill.idle()) {
@@ -1230,9 +1280,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
 }
 
 fn agenda_pet_visible(s: &App) -> bool {
-    s.island.tab == 0
-        && s.island.detail.is_none()
-        && s.island.shell.prefs.idle == Idle::Animal
+    s.island.tab == 0 && s.island.detail.is_none() && s.island.shell.prefs.idle == Idle::Animal
 }
 
 pub fn tick_preview(s: &mut App, tx: &mut Tx) -> bool {

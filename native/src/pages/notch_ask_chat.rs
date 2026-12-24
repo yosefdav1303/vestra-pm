@@ -1,8 +1,9 @@
-//! Chat bubbles for the Notch Ask tab.
+//! Questions and answers in the Notch Ask tab.
 
-use rune::{col, el, row, text, Color, El};
+use rune::{Color, El, col, el, icon, row, text};
 
 use super::notch::{face, ink};
+use crate::ui;
 
 pub(super) fn answer_lines(content: &str, color: Color) -> Vec<El> {
     content
@@ -16,42 +17,50 @@ pub(super) fn answer_lines(content: &str, color: Color) -> Vec<El> {
         .collect()
 }
 
-pub(super) fn user_bubble(question: &str, accent: Color) -> El {
-    row().w_full().justify_end().child(
-        el().max_w(500.0)
-            .px(11.0)
-            .py(7.0)
-            .corners([13.0, 13.0, 4.0, 13.0])
-            .fill(accent.alpha(0.18))
-            .border(1.0, accent.alpha(0.24))
-            .child(
+/// What was asked, quiet above its answer.
+pub(super) fn asked(question: &str) -> El {
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_start()
+        .child(el().size(24.0, 18.0).center().child(icon(&ui::MESSAGE, 13.0).color(ink(0.5))))
+        .child(
+            el().grow(1.0).min_w(0.0).child(
                 text(question.to_owned())
-                    .font(face(12.5, 560.0).lh(17.0))
-                    .color(ink(0.92))
+                    .font(face(12.0, 500.0).lh(18.0))
+                    .color(ink(0.62))
                     .wrap(),
             ),
-    )
+        )
 }
 
-pub(super) fn assistant_bubble(lines: Vec<El>) -> El {
-    let mut bubble = col()
-        .max_w(540.0)
-        .px(11.0)
-        .py(8.0)
-        .gap(2.0)
-        .corners([13.0, 13.0, 13.0, 4.0])
-        .fill(ink(0.055))
-        .border(1.0, ink(0.07));
-    for line in lines {
-        bubble = bubble.child(line);
-    }
-    row().w_full().child(bubble)
+/// An answer with the assistant's mark beside it.
+pub(super) fn answered(lines: Vec<El>) -> El {
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_start()
+        .child(
+            el().size(24.0, 24.0)
+                .center()
+                .radius(7.0)
+                .fill(ink(0.1))
+                .child(icon(&ui::ASSISTANT, 13.0).color(ink(0.8))),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .pt(2.0)
+                .children(lines),
+        )
 }
 
-pub(super) fn chat_turn(question: &str, answer: &str, accent: Color) -> El {
+pub(super) fn chat_turn(question: &str, answer: &str) -> El {
     col()
         .w_full()
         .gap(6.0)
-        .child(user_bubble(question, accent))
-        .child(assistant_bubble(answer_lines(answer, ink(0.9))))
+        .child(asked(question))
+        .child(answered(answer_lines(answer, ink(0.96))))
 }

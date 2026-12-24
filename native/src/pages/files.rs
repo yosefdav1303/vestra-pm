@@ -32,7 +32,7 @@ pub struct FilesView {
     pub said: Option<String>,
 }
 
-fn size(bytes: i64) -> String {
+pub(super) fn size(bytes: i64) -> String {
     match bytes {
         ..1024 => format!("{bytes} B"),
         ..1_048_576 => format!("{:.0} KB", bytes as f64 / 1024.0),

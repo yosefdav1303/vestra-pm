@@ -71,7 +71,10 @@ fn expiry_or_deliberate_close_restores_normal_tab_priority() {
     notch.step(Event::Left, true);
     notch.step(look(true, false), true);
     let expired = Instant::now() - Duration::from_secs(30);
-    assert_eq!(notch.tab_on_open(false, Some(&track), Some((4, expired))), 3);
+    assert_eq!(
+        notch.tab_on_open(false, Some(&track), Some((4, expired))),
+        3
+    );
     notch.step(Event::Handle, true);
     notch.step(Event::Open, true);
     assert_eq!(notch.tab_on_open(true, Some(&track), None), 2);
@@ -304,7 +307,7 @@ fn settings_set_the_window_size_and_the_pill() {
     };
     assert_eq!(notch.window(Pill::Idle), (102.0 * 1.4, 44.0 * 1.4));
     notch.mode = Mode::Open;
-    assert_eq!(notch.window(Pill::Idle), (736.0 * 1.4, 160.0 * 1.4));
+    assert_eq!(notch.window(Pill::Idle), (736.0 * 1.4, 212.0 * 1.4));
     notch.mode = Mode::Dodged;
     assert_eq!(notch.window(Pill::Idle), (102.0 * 1.4, 3.0));
 }
@@ -493,34 +496,33 @@ fn quiet_task_counts_leave_lyrics_and_focus_available() {
 }
 
 #[test]
-fn task_counts_fit_the_visible_text() {
-    let prefs = Prefs::default();
-    let one = Pill::Tasks {
-        overdue: 0,
-        today: 1,
-    }
-    .width(&prefs);
-    assert!((102.0..130.0).contains(&one));
-    assert!(
-        Pill::Tasks {
-            overdue: 0,
-            today: 123
-        }
-        .width(&prefs)
-            > one
-    );
-    assert!(
-        Pill::Tasks {
-            overdue: 1,
-            today: 0
-        }
-        .width(&prefs)
-            < Pill::Tasks {
-                overdue: 1,
-                today: 2
-            }
-            .width(&prefs)
-    );
+fn rain_on_the_way_takes_the_temperatures_place() {
+    let mut prefs = Prefs::read(|key| (key == "notch.idle").then(|| "weather".into()));
+    let told = Told {
+        sky: true,
+        rain: Some(16),
+        ..Told::default()
+    };
+    assert_eq!(Pill::pick(&prefs, told), Pill::Rain(16));
+    assert!(Pill::Rain(16).idle() && Pill::Rain(16).width(&prefs) > Pill::Sky.width(&prefs));
+    // Icons only has no room for the hour, and other idle art never asked for the weather.
+    prefs.idle_text = false;
+    assert_eq!(Pill::pick(&prefs, told), Pill::Sky);
+    prefs.idle = Idle::Animal;
+    assert_eq!(Pill::pick(&prefs, told), Pill::Idle);
+}
+
+#[test]
+fn the_bars_corners_grow_with_the_panel_and_only_the_bar_has_ears() {
+    let mut prefs = Prefs::default();
+    assert_eq!((prefs.ear(0.0), prefs.ear(1.0)), EAR);
+    assert_eq!((prefs.round(0.0), prefs.round(1.0)), ROUND);
+    let mut notch = Shell::default();
+    assert_eq!(notch.window(Pill::Idle), (PILL.0 + 2.0 * EAR.0, PILL.1));
+    notch.mode = Mode::Open;
+    assert_eq!(notch.window(Pill::Idle), (PANEL.0 + 2.0 * EAR.1, PANEL.1));
+    prefs.style = Style::Island;
+    assert_eq!((prefs.ear(1.0), prefs.round(0.0)), (0.0, PILL.1 / 2.0));
 }
 
 #[test]
