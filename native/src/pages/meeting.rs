@@ -140,17 +140,8 @@ fn proposals(d: &Draft, k: &Kit) -> (El, Option<String>) {
         );
     }
     for (index, item) in d.proposals.iter().enumerate() {
-        let mut check = el()
-            .size(17., 17.)
-            .radius(4.)
-            .center()
-            .border(1., c.text_muted);
-        if item.chosen {
-            count += 1;
-            check = check
-                .fill(ui::rgb(ui::PINK_DARK))
-                .child(icon(&ui::CHECK, 13.).color(ui::rgb("#151518")));
-        }
+        let check = ui::tick(item.chosen, k);
+        count += usize::from(item.chosen);
         let title = &item.title.text;
         let key = data::key(title);
         let matched = d.matches.get(&key);
@@ -339,22 +330,18 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
         .padding(20.)
         .gap(14.)
         .border_sides([0., 0., 0., 1.], c.border_muted)
-        .fill(c.layer_01)
+        .fill(ui::side())
         .child(
             row()
                 .w_full()
                 .center_y()
                 .gap(8.)
                 .child(
-                    icon(&ui::SPARKLES, 18.).color(ui::rgb(if ui::theme().light {
-                        ui::PINK_LIGHT
-                    } else {
-                        ui::PINK_DARK
-                    })),
+                    icon(&ui::SPARKLES, 18.).color(c.text_base),
                 )
                 .child(
                     text(t("Review meeting"))
-                        .font(face(17.0, 500.0))
+                        .font(ui::display(17.0, 500.0))
                         .color(c.text_base),
                 )
                 .child(spacer())

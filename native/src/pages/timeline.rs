@@ -6,7 +6,7 @@ use super::date_picker::{self, Style};
 use chrono::{Datelike, Duration, NaiveDate};
 use rune::{Color, El, TextEdit, col, el, icon, row, text};
 use rune_kit::DateFieldState;
-use rune_kit::{Button, ButtonVariant, Kit, SelectOption, TextInput};
+use rune_kit::{Kit, SelectOption, TextInput};
 use vestra_core::{Sprint, Task};
 
 use super::calendar::{arrow, face, small};
@@ -549,17 +549,13 @@ fn form(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             layer,
         )));
     line.child(
-        Button::new(t("Add"))
-            .variant(ButtonVariant::Submit)
+        super::parts::btn(None, t("Add"), super::parts::Look::Primary, false, k)
             .on_press(add)
-            .build(k)
             .key("tl-add-go"),
     )
     .child(
-        Button::new(t("Cancel"))
-            .variant(ButtonVariant::Outline)
+        super::parts::btn(None, t("Cancel"), super::parts::Look::Outline, false, k)
             .on_press(|s: &mut App| s.timeline.adding = false)
-            .build(k)
             .key("tl-add-cancel"),
     )
 }

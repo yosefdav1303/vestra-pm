@@ -1,4 +1,5 @@
 use super::{View, browse, message, save_as};
+use crate::ui::Finish;
 use crate::pages::parts::{Look, btn, dim, face, strong, tool};
 use crate::{
     App,
@@ -223,8 +224,15 @@ fn picker(plan: Option<&Plan>, k: &Kit) -> El {
 }
 
 fn gallery(v: &View, k: &Kit) -> El {
-    let mut list = col().grow(1.).w(0.).h_full().scroll(ScrollSpec::default());
-    for kind in TOOLS {
+    let mut list = col()
+        .grow(1.)
+        .w(0.)
+        .h_full()
+        .px(8.)
+        .radius(14.)
+        .surface(k)
+        .scroll(ScrollSpec::default());
+    for (index, kind) in TOOLS.into_iter().enumerate() {
         let (glyph, about) = description(kind);
         let mut item = row()
             .w_full()
@@ -244,7 +252,7 @@ fn gallery(v: &View, k: &Kit) -> El {
             item = item.border_sides([0., 0., 1., 0.], k.c.border_muted);
         }
         list = list.child(
-            item.child(icon(glyph, 23.).color(k.c.bg_contrast))
+            item.child(ui::tile(glyph, ui::tone(index), 34.))
                 .child(
                     col()
                         .w(0.)

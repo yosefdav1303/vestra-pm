@@ -825,7 +825,7 @@ pub(super) fn backup(s: &App, k: &Kit) -> El {
                         .gap(4.0)
                         .child(
                             text(t("Data safety center"))
-                                .font(ui::display(22.0, 500.0).lh(26.0))
+                                .font(ui::display(26.0, 500.0).lh(32.0))
                                 .color(k.c.text_base),
                         )
                         .child(

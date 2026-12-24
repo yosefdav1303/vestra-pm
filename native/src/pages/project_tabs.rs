@@ -2,7 +2,7 @@
 
 use chrono::NaiveDate;
 use rune::{Color, El, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Kit};
 use vestra_core::Task;
 
 use super::calendar::{code, face};
@@ -69,10 +69,8 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El
         );
     }
     picks = picks.child(el().grow(1.0)).child(
-        Button::new(t("Open as board"))
-            .variant(ButtonVariant::Outline)
+        super::parts::btn(None, t("Open as board"), super::parts::Look::Outline, false, k)
             .on_press(|s: &mut App| go(s, Tab::Board))
-            .build(k)
             .key("pw-as-board"),
     );
     const WIDTHS: [f32; 6] = [34.0, 84.0, 120.0, 100.0, 100.0, 140.0];
@@ -306,8 +304,7 @@ pub(super) fn notes_tab(s: &App, id: i64, k: &Kit) -> El {
                 .child(note(t("Notes in this project."), k))
                 .child(el().grow(1.0))
                 .child(
-                    Button::new(t("New note"))
-                        .variant(ButtonVariant::Outline)
+                    super::parts::btn(None, t("New note"), super::parts::Look::Outline, false, k)
                         .on_press(move |s: &mut App| {
                             super::new_note(s, t("Untitled"), "Notes", "", "");
                             if let Some(note) = s.note {
@@ -316,7 +313,6 @@ pub(super) fn notes_tab(s: &App, id: i64, k: &Kit) -> El {
                                 });
                             }
                         })
-                        .build(k)
                         .key("pw-new-note"),
                 ),
         )
