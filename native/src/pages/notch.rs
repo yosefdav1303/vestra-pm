@@ -1075,7 +1075,7 @@ pub(super) fn boxed(
 }
 
 pub(super) fn hint(words: impl Into<String>) -> El {
-    text(words.into()).font(face(12.0, 480.0)).color(ink(0.70))
+    text(words.into()).font(face(12.0, 500.0)).color(ink(0.78))
 }
 
 pub(super) fn scroll(body: El) -> El {
@@ -1145,7 +1145,7 @@ fn check(id: i64, title: &str, late: bool) -> El {
         .radius(8.0)
         .focusable(true)
         .press_on_return()
-        .border(1.5, if late { ui::rgb(RED) } else { ink(0.4) })
+        .border(1.5, if late { ui::rgb(RED) } else { ink(0.55) })
         .hover_fill(ink(0.2))
         .role("checkbox")
         .label(format!("{}: {title}", t("Mark done")))
@@ -1172,7 +1172,7 @@ fn plate() -> El {
 pub(super) fn title_of(words: &str) -> El {
     el().grow(1.0).min_w(0.0).child(
         text(words.to_owned())
-            .font(face(12.5, 550.0))
+            .font(face(13.5, 550.0))
             .color(ui::rgb(INK))
             .truncate(),
     )
@@ -1193,7 +1193,7 @@ fn task_row(task: &Task, when: String, late: bool) -> El {
                 })
                 .key(format!("notch-open-task-{id}")),
         )
-        .child(hint(when).color(if late { ui::rgb(RED) } else { ink(0.72) }))
+        .child(hint(when).color(if late { ui::rgb(RED) } else { ink(0.8) }))
         .child(
             tool(&ui::PLAY, format!("{}: {}", t("Start focus"), task.title))
                 .on_press_tx(move |s: &mut App, tx| start_focus(s, Some(id), tx))
@@ -1207,7 +1207,7 @@ fn reminder_row(id: i64, words: &str, at: Option<i64>, when: String) -> El {
     plate()
         .child(icon(&ui::BELL, 15.0).color(ink(0.7)))
         .child(title_of(words))
-        .child(hint(when).color(if due { ui::rgb(RED) } else { ink(0.72) }))
+        .child(hint(when).color(if due { ui::rgb(RED) } else { ink(0.8) }))
         .child(
             tool(&ui::CHECK, format!("{}: {words}", t("Mark done")))
                 .on_press(move |s: &mut App| remove_reminder(s, id))
@@ -1231,7 +1231,14 @@ fn today_tab(s: &App) -> El {
         .center_y()
         .child(day_so_far(s))
         .child(divider())
-        .child(col().grow(1.0).min_w(0.0).h_full().child(agenda(s)))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .justify_center()
+                .child(agenda(s)),
+        )
 }
 
 /// Nothing is due: the pet, and what the user may want to do instead.
@@ -1282,6 +1289,7 @@ fn agenda(s: &App) -> El {
     let mut found = buckets(&s.store.tasks);
     let mut items = reminders(s);
     let count = found.overdue.len() + found.today.len();
+    let rows = count + items.len();
     let total = count + found.done_today;
     let progress = format!("{} {} {total} {}", found.done_today, t("of"), t("done"));
     let summary = if total == 0 {
@@ -1332,7 +1340,13 @@ fn agenda(s: &App) -> El {
             body = body.child(reminder_row(id, &words, at, when));
         }
     }
-    col().w_full().h_full().child(header).child(scroll(body))
+    let list = col().w_full().child(header).child(scroll(body));
+    // One or two rows sit in the middle, level with the clock.
+    if rows < 3 {
+        list.h(24.0 + 30.0 * rows as f32)
+    } else {
+        list.h_full()
+    }
 }
 
 /// Tasks and reminders in one day from which the Calendar tab calls it full.
@@ -2105,7 +2119,7 @@ fn search(s: &App, k: &Kit) -> El {
 }
 
 /// Workspace search across tasks, notes and files.
-fn search_hits(s: &App) -> Vec<El> {
+pub(super) fn search_hits(s: &App) -> Vec<El> {
     let needle = s.query.text.trim().to_lowercase();
     if needle.is_empty() {
         return Vec::new();
@@ -2181,15 +2195,15 @@ fn search_hits(s: &App) -> Vec<El> {
         .collect()
 }
 
+/// The tasks a focus session can be for.
+pub(super) fn pickable(s: &App) -> impl Iterator<Item = &Task> {
+    s.store.tasks.iter().filter(|task| is_open(task))
+}
+
 fn task_picker(s: &App) -> El {
     let mut choices = col().w_full();
-    let options = std::iter::once((None, t("Free session"))).chain(
-        s.store
-            .tasks
-            .iter()
-            .filter(|task| is_open(task))
-            .map(|task| (Some(task.id), task.title.as_str())),
-    );
+    let options = std::iter::once((None, t("Free session")))
+        .chain(pickable(s).map(|task| (Some(task.id), task.title.as_str())));
     for (id, name) in options {
         let mut item = plate()
             .role("button")
@@ -2598,13 +2612,13 @@ fn panel(s: &App, k: &Kit) -> El {
         .child(tools(s));
     let panel_height = s.island.shell.panel_height();
     // Locked lyrics give the tab bar's height back, so the panel is that much shorter.
-    let bare = panel_height < PANEL_SIZE.1;
+    let bare = island::lyrics_locked(s);
     let mut inner = row()
         .w_full()
         .h(panel_height - if bare { 0.0 } else { island::RAIL })
         .px(24.0)
         .pt(4.0)
-        .pb(if bare { 4.0 } else { 20.0 })
+        .pb(if bare { 4.0 } else { 16.0 })
         .center_y()
         .gap(12.0);
     // Search and the tray sit in the tab bar, so another tab is the way out of them.

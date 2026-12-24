@@ -14,7 +14,13 @@ use super::notch_style::{
 use crate::App;
 
 pub const PILL: (f32, f32) = (102.0, 36.0);
-pub const PANEL: (f32, f32) = (736.0, 204.0);
+/// The open panel: the tab bar and three rows of content, with no empty strip under them.
+pub const PANEL: (f32, f32) = (736.0, 178.0);
+/// One more row of a list, and how many a longer one may add before it scrolls.
+const ROW: f32 = 30.0;
+const EXTRA_ROWS: usize = 2;
+/// The panel for writing a note and for translating, which use all the height they get.
+const ROOMY: f32 = 204.0;
 /// The taller open panel an Ask conversation is read in.
 pub const ASK_PANEL: (f32, f32) = (PANEL.0, 320.0);
 const TUCKED_HEIGHT: f32 = 6.0;
@@ -334,7 +340,7 @@ pub struct Shell {
     since: Instant,
     checked: Instant,
     size: (f32, f32),
-    /// The open panel's current height. Ask grows it; other tabs use the base height.
+    /// The open panel's current height, which follows what the tab shows.
     panel_height: f32,
     /// The Ask chat waits for an outside click instead of following the pointer closed.
     pinned: bool,
@@ -845,7 +851,7 @@ fn ask_chat_open(s: &App) -> bool {
 }
 
 /// The Media tab with its lock on: lyrics alone, no tab bar, open until it is unlocked.
-fn lyrics_locked(s: &App) -> bool {
+pub(super) fn lyrics_locked(s: &App) -> bool {
     let prefs = &s.island.shell.prefs;
     s.island.shell.open()
         && s.island.detail.is_none()
@@ -959,26 +965,89 @@ pub fn toggle_panel(s: &mut App, tx: &mut Tx) {
 /// The row of tabs at the top of the panel, which locked lyrics do without.
 pub const RAIL: f32 = 44.0;
 
-fn next_panel_height(open: bool, tall: bool, lyrics: bool) -> f32 {
-    if open && tall {
-        ASK_PANEL.1
-    } else if lyrics {
-        PANEL.1 - RAIL
-    } else {
-        PANEL.1
+/// What the open panel shows, as far as its height goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fill {
+    /// An Ask conversation, by how many lines its answers take and how many there are.
+    Chat(usize, usize),
+    /// Locked lyrics, which have no tab bar above them.
+    Lyrics,
+    /// A list of this many rows under one line of header.
+    Rows(usize),
+    /// The search box with this many results under it.
+    Hits(usize),
+    Roomy,
+    Base,
+}
+
+fn next_panel_height(open: bool, fill: Fill) -> f32 {
+    match fill {
+        _ if !open => PANEL.1,
+        Fill::Chat(lines, answers) => {
+            (188.0 + 20.0 * lines as f32 + 24.0 * answers.max(1) as f32).min(ASK_PANEL.1)
+        }
+        Fill::Lyrics => PANEL.1 - RAIL,
+        Fill::Rows(count) => PANEL.1 + ROW * count.saturating_sub(3).min(EXTRA_ROWS) as f32,
+        Fill::Hits(0) => RAIL + 56.0,
+        Fill::Hits(count) => RAIL + 61.0 + 28.0 * count.min(5) as f32,
+        Fill::Roomy => ROOMY,
+        Fill::Base => PANEL.1,
+    }
+}
+
+fn fill_of(s: &App, lyrics: bool) -> Fill {
+    use super::notch::Detail;
+    match s.island.detail {
+        Some(Detail::Search) => return Fill::Hits(super::notch::search_hits(s).len()),
+        Some(Detail::Tasks) => return Fill::Rows(super::notch::pickable(s).count() + 1),
+        Some(Detail::CaptureProject) => {
+            let open = s.store.projects.iter().filter(|p| p.status != "archived");
+            return Fill::Rows(open.count() + 1);
+        }
+        Some(_) => return Fill::Base,
+        None => {}
+    }
+    match s.island.tab {
+        0 => {
+            let (late, today) = super::notch::due_counts(s);
+            Fill::Rows(late + today + super::notch::reminders(s).len())
+        }
+        1 if s.island.kind == 1 => Fill::Roomy,
+        _ if lyrics => Fill::Lyrics,
+        tab if tab == super::notch::TABS.len() - 1 => {
+            if s.island.ask_translate {
+                Fill::Roomy
+            } else if super::notch_ask::tall(s) {
+                let turns = &s.island.ask_turns;
+                // About 100 letters fit a line; a wrong guess only means a little scrolling.
+                let told = turns
+                    .iter()
+                    .flat_map(|(_, said)| said.lines())
+                    .map(|line| 1 + line.chars().count() / 100)
+                    .sum::<usize>();
+                // The question on its way and the answer it is getting.
+                let waiting = usize::from(s.island.ask_busy);
+                Fill::Chat((told + 2 * waiting).max(1), turns.len() + waiting)
+            } else {
+                Fill::Base
+            }
+        }
+        _ => Fill::Base,
     }
 }
 
 /// Follows the active tab's height. A shrink remembers the taller height as a hover boundary,
 /// because the pointer that was low in the taller panel is suddenly below the smaller one.
 pub fn sync_panel_height(s: &mut App) -> bool {
+    // A closing panel folds from the height it had.
+    if !s.island.shell.open() && s.island.shell.transition.is_some() {
+        s.island.shell.shrunk_from = None;
+        return false;
+    }
     let lyrics = lyrics_locked(s);
     s.island.shell.pinned = ask_chat_open(s) || lyrics;
-    let tall = s.island.detail.is_none()
-        && s.island.tab == super::notch::TABS.len() - 1
-        && super::notch_ask::tall(s);
+    let next = next_panel_height(s.island.shell.open(), fill_of(s, lyrics));
     let shell = &mut s.island.shell;
-    let next = next_panel_height(shell.open(), tall, lyrics);
     let previous = shell.panel_height;
     if next < previous && shell.open() {
         shell.shrunk_from = Some(previous);
