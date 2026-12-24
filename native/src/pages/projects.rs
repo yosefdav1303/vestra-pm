@@ -83,7 +83,7 @@ fn chip(label: String, ink: Color) -> El {
         .center()
         .radius(9.5)
         .fill(ink.alpha(0.14))
-        .child(text(label).font(face(10.5, 650.0)).color(ink))
+        .child(text(label).font(face(12.0, 500.0)).color(ink))
 }
 
 /// The one thing on a card that most needs a look.
@@ -130,7 +130,7 @@ fn small(glyph: &'static Icon, label: &str, on: bool, k: &Kit) -> El {
         .focusable(true)
         .press_on_return()
         .child(icon(glyph, 13.0).color(ink))
-        .child(text(label.to_owned()).font(face(11.5, 650.0)).color(ink))
+        .child(text(label.to_owned()).font(face(12.0, 500.0)).color(ink))
 }
 
 fn bar(share: f32, ink: Color, k: &Kit) -> El {
@@ -210,7 +210,7 @@ fn card(s: &App, project: &Project, k: &Kit) -> El {
                 )
                 .child(
                     text(project.name.clone())
-                        .font(ui::display(14.0, 700.0))
+                        .font(ui::display(14.0, 500.0))
                         .color(c.text_base)
                         .truncate(),
                 )
@@ -334,7 +334,7 @@ fn new_card(s: &App, k: &Kit) -> El {
                             .press_on_return()
                             .child(
                                 text(t("Create"))
-                                    .font(face(11.5, 650.0))
+                                    .font(face(12.0, 500.0))
                                     .color(ui::rgb("#171717")),
                             )
                             .on_press_tx(create),
@@ -392,7 +392,7 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
     {
         let cell = el()
             .px(10.0)
-            .child(text(label).font(face(11.5, 600.0)).color(c.text_muted));
+            .child(text(label).font(face(12.0, 500.0)).color(c.text_muted));
         head = head.child(if index == 0 {
             cell.grow(1.0)
         } else {
@@ -404,7 +404,7 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
         let id = project.id;
         let item = info(s, id);
         let (label, ink) = badge(&project.status, item.late, k);
-        let muted = |words: String| text(words).font(face(12.5, 400.0)).color(c.text_muted);
+        let muted = |words: String| text(words).font(face(13.0, 400.0)).color(c.text_muted);
         body = body.child(
             row()
                 .key(format!("project-{id}"))
@@ -421,7 +421,7 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
                 .child(
                     el().px(10.0).grow(1.0).child(
                         text(project.name.clone())
-                            .font(face(12.5, 600.0))
+                            .font(face(13.0, 500.0))
                             .color(c.text_base)
                             .truncate(),
                     ),
@@ -487,7 +487,7 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .center_y()
         .child(
             text("Projects")
-                .font(ui::display(22.0, 800.0))
+                .font(ui::display(22.0, 500.0))
                 .color(c.text_base),
         )
         .child(text(summary).font(face(13.0, 400.0)).color(c.text_muted))
@@ -518,7 +518,7 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(icon(&ui::PLUS, 14.0).color(ui::rgb("#171717")))
                 .child(
                     text("Project")
-                        .font(face(12.0, 650.0))
+                        .font(face(12.0, 500.0))
                         .color(ui::rgb("#171717")),
                 )
                 .on_press(|s: &mut App| {
@@ -560,7 +560,7 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .border(1.0, c.border_muted)
                 .child(
                     text(t("No projects yet"))
-                        .font(ui::display(15.0, 750.0))
+                        .font(ui::display(15.0, 500.0))
                         .color(c.text_base),
                 )
                 .child(

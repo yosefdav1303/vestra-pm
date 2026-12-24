@@ -8,6 +8,7 @@ mod corners;
 mod hotkey;
 mod desk;
 mod i18n;
+mod illus;
 mod pages;
 mod pdf;
 mod single_instance;
@@ -320,9 +321,14 @@ fn palette_colors(name: Option<&str>) -> (&'static str, &'static str) {
     }
 }
 
-fn kit(light: bool, palette: Option<&str>) -> Kit {
+/// The Notch and the desktop widgets: always the dark they were drawn in, or the widget's light.
+fn classic_kit(light: bool, palette: Option<&str>) -> Kit {
     let pink = palette == Some("pink");
-    ui::set_theme(ui::Theme { light, pink });
+    ui::set_theme(ui::Theme {
+        light,
+        pink,
+        ..ui::Theme::CLASSIC
+    });
     let (dark_bg, dark_accent) = palette_colors(palette);
     let (bg, fg, muted, faint, accent) = match (light, pink) {
         (true, true) => ("#ffffff", "#242127", "#59545b", "#6a646b", ui::PINK_LIGHT),
@@ -357,9 +363,87 @@ fn kit(light: bool, palette: Option<&str>) -> Kit {
     k.radius.sm = 7.0;
     k.radius.md = 7.0;
     k.radius.lg = 12.0;
-    k.ty.ui = TextStyle::new(12.5, 400.0).lh(20.0);
-    k.ty.ui_medium = TextStyle::new(12.5, 600.0).lh(20.0);
-    k.ty.ui_compact = TextStyle::new(12.5, 400.0).lh(16.0);
+    k.ty.ui = TextStyle::new(13.0, 400.0).lh(20.0);
+    k.ty.ui_medium = TextStyle::new(13.0, 500.0).lh(20.0);
+    k.ty.ui_compact = TextStyle::new(13.0, 400.0).lh(16.0);
+    k
+}
+
+/// The main window: warm paper by day, soft black by night, or the saved palette.
+fn kit(light: bool, palette: Option<&str>) -> Kit {
+    let mut k = classic_kit(light, palette);
+    let pink = palette == Some("pink");
+    let hex = |value: &str| rune::color::hex(value).unwrap_or(Color::WHITE);
+    let vestra = matches!(palette, None | Some("vestra") | Some("troupe"));
+    if light {
+        k.c.page = hex(if pink { "#faf1f5" } else { "#f1f0ed" });
+        if !pink {
+            k.c.text_base = hex("#1e1d1a");
+            k.c.text_muted = hex("#5d5b55");
+            k.c.text_faint = hex("#75726a");
+        }
+    } else if vestra {
+        k.c.page = hex("#0e0e10");
+        k.c.text_base = hex("#f4f4f5");
+        k.c.text_muted = hex("#a8a8b0");
+        k.c.text_faint = hex("#8a8a93");
+    }
+    let page = k.c.page;
+    k.c.bg_base = page;
+    let ink = k.c.text_base;
+    let (side, sunk) = match (light, pink) {
+        (true, true) => (hex("#fffafc"), hex("#fdf4f8")),
+        (true, false) => (hex("#fbfbf9"), hex("#f6f5f2")),
+        (false, true) => (hex("#191319"), hex("#2a1f28")),
+        _ if vestra => (hex("#141416"), hex("#202024")),
+        _ => (page.mix(ink, 0.03), page.mix(ink, 0.075)),
+    };
+    ui::set_theme(ui::Theme {
+        light,
+        pink,
+        classic: false,
+        side,
+        sunk,
+    });
+    if light || pink || vestra {
+        k.c.layer_01 = ui::rgb("#111112");
+        k.c.layer_02 = ui::rgb("#171b23");
+    } else {
+        k.c.layer_01 = page.mix(ink, 0.05);
+        k.c.layer_02 = page.mix(ink, 0.11);
+    }
+    let tint = |alpha: f32| {
+        if light { hex("#201e18") } else { Color::WHITE }.alpha(alpha)
+    };
+    k.c.icon_base = k.c.text_base;
+    k.c.icon_muted = k.c.text_muted;
+    k.c.icon_faint = k.c.text_faint;
+    k.c.border_muted = tint(if light { 0.08 } else { 0.07 });
+    k.c.border_base = tint(if light { 0.13 } else { 0.12 });
+    k.c.hover = tint(if light { 0.045 } else { 0.05 });
+    for (state, tone) in [
+        (&mut k.c.success, "#4fcf8c"),
+        (&mut k.c.warning, "#edbe5a"),
+        (&mut k.c.danger, "#f2716b"),
+        (&mut k.c.info, "#6bbfe8"),
+    ] {
+        let tone = ui::rgb(tone);
+        state.fg = tone;
+        state.icon = tone;
+        state.bg = k.c.layer_01.mix(tone, if light { 0.10 } else { 0.16 });
+        state.border = k.c.layer_01.mix(tone, 0.35);
+    }
+    if !pink {
+        k.c.bg_contrast = ui::rgb("#e5e5e5");
+        k.c.text_contrast = ui::rgb("#171717");
+    }
+    k.radius.sm = 6.0;
+    k.radius.md = 8.0;
+    k.radius.lg = 14.0;
+    k.ty.ui = TextStyle::new(13.0, 400.0).lh(20.0);
+    k.ty.ui_medium = TextStyle::new(13.0, 500.0).lh(20.0);
+    k.ty.ui_compact = TextStyle::new(13.0, 400.0).lh(16.0);
+    k.ty.small = TextStyle::new(12.0, 400.0).lh(16.0);
     k
 }
 
@@ -396,8 +480,8 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
         row()
             .w_full()
             .px(8.0)
-            .pt(12.0)
-            .pb(5.0)
+            .pt(16.0)
+            .pb(4.0)
             .center_y()
             .child(ui::eyebrow(t("Pages"), k))
             .child(spacer())
@@ -428,7 +512,7 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
         let mut item = row()
             .key(format!("page-{id}"))
             .w_full()
-            .h(27.0)
+            .h(28.0)
             .px(8.0)
             .gap(8.0)
             .center_y()
@@ -441,7 +525,7 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
             .child(icon(&ui::NOTES, 15.0).color(ink))
             .child(
                 text(title)
-                    .font(TextStyle::new(12.5, 550.0).lh(16.0))
+                    .font(TextStyle::new(13.0, 500.0).lh(16.0))
                     .color(ink)
                     .truncate(),
             )
@@ -471,7 +555,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         let mut item = row()
             .key(name)
             .w_full()
-            .h(27.0)
+            .h(28.0)
             .px(8.0)
             .gap(8.0)
             .center_y()
@@ -487,7 +571,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         } else {
             item.child(
                 text(t(name))
-                    .font(TextStyle::new(12.5, 550.0).lh(16.0))
+                    .font(TextStyle::new(13.0, 500.0).lh(16.0))
                     .color(ink),
             )
         };
@@ -533,18 +617,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .focusable(true)
         .child(icon(&ui::PANEL, 15.0).color(k.c.text_faint))
         .on_press(|s: &mut App| s.slim = !s.slim);
-    let kbd = row()
-        .h(20.0)
-        .px(5.0)
-        .center()
-        .radius(5.0)
-        .fill(k.c.text_base.alpha(0.06))
-        .border_sides([1.0, 1.0, 2.0, 1.0], k.c.border_base)
-        .child(
-            text("Ctrl K")
-                .font(TextStyle::new(9.0, 800.0))
-                .color(k.c.text_muted),
-        );
+    let kbd = ui::cap("Ctrl K", k);
     // The brand sits above the scrollable nav so it stays put while the menu scrolls.
     let brand = if s.slim {
         col()
@@ -568,7 +641,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .child(mark)
             .child(
                 text("Vestra")
-                    .font(ui::display(13.0, 700.0))
+                    .font(ui::display(13.0, 500.0))
                     .color(k.c.text_base),
             )
             .child(icon(&ui::CHEVRONS, 15.0).color(k.c.text_base))
@@ -615,7 +688,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             nav = nav.child(
                 row()
                     .px(8.0)
-                    .pt(12.0)
+                    .pt(16.0)
                     .pb(4.0)
                     .child(ui::eyebrow(t(heading), k)),
             );
@@ -626,9 +699,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         }
         if *page == Page::Today && due > 0 && !s.slim {
             item = item.child(spacer()).child(
-                text(due.to_string())
-                    .font(TextStyle::new(10.5, 600.0))
-                    .color(k.c.text_faint),
+                ui::pill(due.to_string(), Some(ui::rgb("#6bbfe8")), k)
+                    .h(18.0)
+                    .radius(9.0),
             );
         }
         nav = nav.child(item);
@@ -697,7 +770,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 .child(el().size(6.0, 6.0).radius(3.0).fill(k.c.success.fg))
                 .child(
                     text(label)
-                        .font(TextStyle::new(11.5, 650.0))
+                        .font(TextStyle::new(12.0, 500.0))
                         .color(k.c.success.fg)
                         .grow(1.0)
                         .w(0.0)
@@ -718,7 +791,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
                 .child(el().size(6.0, 6.0).radius(3.0).fill(saved.0))
                 .child(
                     text(saved.1)
-                        .font(TextStyle::new(11.0, 400.0))
+                        .font(TextStyle::new(12.0, 400.0))
                         .color(k.c.text_faint),
                 ),
         )
@@ -729,7 +802,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .px(8.0)
         .pb(10.0)
         .pt(if lights { 38.0 } else { 10.0 })
-        .fill(ui::rgb("#0c0e11"))
+        .fill(ui::side())
         .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
         .child(brand)
         .child(nav)
@@ -744,7 +817,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let palette = (!s.notch)
         .then(|| s.store.setting("native.palette"))
         .flatten();
-    let k = kit(light, palette.as_deref());
+    let k = if s.notch || s.widget.is_some() {
+        classic_kit(light, palette.as_deref())
+    } else {
+        kit(light, palette.as_deref())
+    };
     s.island.reduced_motion.set(cx.system_reduced_motion());
     if let Some(widget) = s.widget {
         return pages::widget_view(s, widget, &k);
@@ -797,7 +874,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     ) {
         let mut head = row().gap(10.0).child(
             text(t(title))
-                .font(ui::display(20.0, 800.0))
+                .font(ui::display(20.0, 500.0))
                 .color(k.c.text_base),
         );
         if s.page == Page::Tasks {
@@ -838,7 +915,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
         text(words.to_owned())
-            .font(TextStyle::new(12.5, 550.0).lh(16.0))
+            .font(TextStyle::new(13.0, 500.0).lh(16.0))
             .color(ink)
     };
     let mut crumbs = row().gap(6.0).center_y();
@@ -896,6 +973,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .gap(8.0)
         .center_y()
         .window_drag()
+        .fill(ui::side())
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
         .child(if compact_search {
             el()
@@ -921,37 +999,27 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .key("top-search")
                 .w(230.0)
                 .h(28.0)
-                .px(9.0)
+                .pl(9.0)
+                .pr(4.0)
                 .gap(8.0)
                 .center_y()
                 .radius(8.0)
-                .fill(k.c.text_base.alpha(0.03))
-                .border(1.0, k.c.border_base)
-                .hover_fill(k.c.hover)
+                .fill(ui::sunk(&k))
+                .border(1.0, k.c.border_muted)
+                .hover_fill(k.c.layer_02)
                 .role("button")
                 .press_on_return()
                 .label(t("Search"))
                 .focusable(true)
                 .child(icon(&ui::SEARCH, 15.0).color(k.c.text_faint))
                 .child(
-                    text(t("Search or run a command"))
+                    text(t("Search"))
                         .font(TextStyle::new(12.0, 400.0))
                         .color(k.c.text_faint),
                 )
                 .child(spacer())
                 .child(
-                    row()
-                        .h(20.0)
-                        .px(5.0)
-                        .center()
-                        .radius(5.0)
-                        .fill(k.c.text_base.alpha(0.06))
-                        .border_sides([1.0, 1.0, 2.0, 1.0], k.c.border_base)
-                        .child(
-                            text("Ctrl K")
-                                .font(TextStyle::new(9.0, 800.0))
-                                .color(k.c.text_muted),
-                        ),
+                    ui::cap("Ctrl K", &k),
                 )
                 .on_press_tx(pages::open_palette)
         })
@@ -960,8 +1028,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .key("top-notch")
                 .size(28.0, 28.0)
                 .center()
-                .radius(7.0)
-                .border(1.0, k.c.border_muted)
+                .radius(8.0)
+                .border(1.0, k.c.border_base)
                 .hover_fill(k.c.hover)
                 .role("button")
                 .press_on_return()
@@ -973,6 +1041,26 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                     icon(&ui::MONITOR, 15.0).color(k.c.text_muted)
                 })
                 .on_press(toggle_notch),
+        )
+        .child(
+            row()
+                .key("top-theme")
+                .size(28.0, 28.0)
+                .center()
+                .radius(8.0)
+                .border(1.0, k.c.border_base)
+                .hover_fill(k.c.hover)
+                .role("button")
+                .press_on_return()
+                .label(t(if light { "Dark mode" } else { "Light mode" }))
+                .focusable(true)
+                .child(icon(if light { &ui::MOON } else { &ui::SUN }, 15.0).color(k.c.text_muted))
+                .on_press(move |s: &mut App| {
+                    let next = if light { "dark" } else { "light" };
+                    s.store.write(move |connection| {
+                        vestra_core::write_setting(connection, "native.theme", next)
+                    });
+                }),
         )
         .child(
             row()
@@ -990,7 +1078,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .child(icon(&ui::PLUS, 15.0).color(ui::rgb("#171717")))
                 .child(
                     text(t("New"))
-                        .font(TextStyle::new(12.0, 650.0))
+                        .font(TextStyle::new(12.0, 500.0))
                         .color(ui::rgb("#171717")),
                 )
                 .on_press(|s: &mut App| pages::open_sheet(s, pages::SheetTab::Note, "")),
@@ -1596,7 +1684,7 @@ mod tests {
             assert_eq!(ui::rgb("#e5e5e5"), k.c.bg_contrast);
             assert_eq!(ui::rgb("#171717"), k.c.text_contrast);
         }
-        kit(false, None);
+        classic_kit(false, None);
         assert_eq!(ui::rgb("#e5e5e5"), rune::color::hex("#e5e5e5").unwrap());
     }
 

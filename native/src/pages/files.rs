@@ -157,7 +157,7 @@ fn nav_item(glyph: &'static Icon, name: String, count: Option<usize>, on: bool, 
     if let Some(count) = count {
         item = item.child(
             text(count.to_string())
-                .font(face(10.5, 700.0))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_faint),
         );
     }
@@ -273,13 +273,13 @@ fn nav(s: &App, k: &Kit) -> El {
                         .center_y()
                         .child(
                             text(t("Disk workspace"))
-                                .font(face(11.5, 400.0))
+                                .font(face(12.0, 400.0))
                                 .color(k.c.text_muted),
                         )
                         .child(spacer())
                         .child(
                             text(size(total))
-                                .font(face(11.5, 700.0))
+                                .font(face(12.0, 500.0))
                                 .color(k.c.text_base),
                         ),
                 )
@@ -411,7 +411,7 @@ fn cards(files: &[&FileAsset], current: Option<i64>, k: &Kit) -> El {
                             size(file.size_bytes),
                             ago(file.updated_at)
                         ))
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(k.c.text_faint),
                     ),
             );
@@ -474,11 +474,11 @@ fn property(name: &str, value: String, k: &Kit) -> El {
         .child(
             el().w(130.0).child(
                 text(name.to_owned())
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(k.c.text_faint),
             ),
         )
-        .child(text(value).font(face(12.5, 550.0)).color(k.c.text_base))
+        .child(text(value).font(face(13.0, 500.0)).color(k.c.text_base))
 }
 
 pub(super) fn animated_preview(ext: &str, bytes: &[u8]) -> bool {
@@ -526,7 +526,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
     let missing = file.availability != "available";
     let note = |words: String| {
         text(words)
-            .font(face(11.5, 400.0).lh(16.0))
+            .font(face(12.0, 400.0).lh(16.0))
             .color(c.text_faint)
             .w_full()
             .wrap()
@@ -602,14 +602,14 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
         match shown {
             Ok(words) => paper.clip_rounded(10.0).child(
                 text(words)
-                    .font(face(10.0, 400.0).lh(14.5))
+                    .font(face(11.0, 400.0).lh(14.5))
                     .color(ui::rgb("#222222"))
                     .w_full()
                     .wrap(),
             ),
             Err(why) => paper.center().child(
                 text(why)
-                    .font(face(11.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(ui::rgb("#666666"))
                     .wrap(),
             ),
@@ -676,7 +676,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
                 .child(icon(&ui::WARN, 13.0).color(c.danger.fg))
                 .child(
                     text(t("This file was moved or deleted outside Vestra."))
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(c.danger.fg),
                 ),
         );
@@ -698,7 +698,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
                     text(place.clone())
                         .font(TextStyle {
                             family: rune::Family::Mono,
-                            ..face(11.0, 400.0).lh(16.0)
+                            ..face(12.0, 400.0).lh(16.0)
                         })
                         .color(c.text_base)
                         .w_full()
@@ -722,7 +722,7 @@ fn details(s: &App, file: &FileAsset, k: &Kit) -> El {
                 .children(
                     s.fv.said
                         .clone()
-                        .map(|said| text(said).font(face(11.5, 400.0)).color(c.text_faint)),
+                        .map(|said| text(said).font(face(12.0, 400.0)).color(c.text_faint)),
                 ),
         )
         .child(el().pt(14.0).pb(6.0).child(ui::eyebrow(t("Used in"), k)));
@@ -842,7 +842,7 @@ pub fn files(s: &App, k: &Kit) -> El {
         .border_sides([0., 0., 1., 0.], c.border_muted)
         .child(
             text(t("Files"))
-                .font(ui::display(23., 740.))
+                .font(ui::display(23., 500.0))
                 .color(c.text_base),
         )
         .child(spacer())
@@ -894,7 +894,7 @@ pub fn files(s: &App, k: &Kit) -> El {
                 "{} {target}",
                 t("Drop files here or click · goes to folder")
             ))
-            .font(face(12.5, 400.0))
+            .font(face(13.0, 400.0))
             .color(c.text_faint)
             .w(0.)
             .grow(1.)
@@ -903,7 +903,7 @@ pub fn files(s: &App, k: &Kit) -> El {
     let body = if shown.is_empty() {
         el().padding(14.0).child(
             text(t("No files match this filter."))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.text_muted),
         )
     } else if s.fv.grid {
@@ -915,7 +915,7 @@ pub fn files(s: &App, k: &Kit) -> El {
     if let Some(error) = &s.store.error {
         main = main.child(
             text(error.clone())
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.danger.fg)
                 .wrap(),
         );

@@ -7,7 +7,7 @@ use vestra_core::{Sprint, Task};
 use super::parts::{Look, btn};
 use crate::App;
 use crate::i18n::t;
-use crate::ui::{self, day_of};
+use crate::ui::{self, Finish, day_of};
 
 pub(crate) const BLUE: &str = "#6bbfe8";
 const BACKLOG: &str = "#8b95a5";
@@ -90,7 +90,7 @@ fn chip(label: String, ink: Color) -> El {
         .center()
         .radius(9.5)
         .fill(ink.alpha(0.14))
-        .child(text(label).font(face(10.5, 650.0)).color(ink))
+        .child(text(label).font(face(12.0, 500.0)).color(ink))
 }
 
 fn button(glyph: &'static Icon, label: String, height: f32, k: &Kit) -> El {
@@ -101,8 +101,7 @@ fn button(glyph: &'static Icon, label: String, height: f32, k: &Kit) -> El {
         .gap(6.0)
         .center()
         .radius(7.0)
-        .border(1.0, k.c.text_base.alpha(0.16))
-        .hover_fill(k.c.hover)
+        .raised(k)
         .role("button")
         .label(label.clone())
         .focusable(true)
@@ -180,14 +179,14 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
         .min_h(20.0)
         .gap(8.0)
         .center_y()
-        .child(text(code).font(face(10.5, 600.0)).color(c.text_faint))
+        .child(text(code).font(face(12.0, 500.0)).color(c.text_faint))
         .child(bars)
-        .child(text(when).font(face(11.5, 400.0)).color(ink))
+        .child(text(when).font(face(12.0, 400.0)).color(ink))
         .child(el().grow(1.0));
     if !super::estimate::summary(task).is_empty() {
         foot = foot.child(
             text(super::estimate::summary(task))
-                .font(face(11.5, 400.0))
+                .font(face(12.0, 400.0))
                 .color(c.text_muted),
         );
     }
@@ -201,7 +200,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
                 .label(task.owner.clone())
                 .child(
                     text(initial.to_uppercase().to_string())
-                        .font(face(9.5, 700.0))
+                        .font(face(11.0, 500.0))
                         .color(c.text_base),
                 ),
         );
@@ -248,7 +247,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
                     )
                     .child(
                         text(project.name.clone())
-                            .font(face(11.0, 500.0))
+                            .font(face(12.0, 500.0))
                             .color(c.text_muted),
                     ),
             ),
@@ -261,7 +260,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
             .gap(6.0)
             .child(
                 text(task.title.clone())
-                    .font(face(13.0, 600.0).lh(18.0))
+                    .font(face(13.0, 500.0).lh(18.0))
                     .color(c.text_base)
                     .wrap()
                     .grow(1.0)
@@ -344,7 +343,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         .child(icon(glyph_of(status), 15.0).color(ink_of(status)))
         .child(
             text(name_of(status))
-                .font(face(13.0, 700.0))
+                .font(face(13.0, 500.0))
                 .color(c.text_base),
         )
         .child(
@@ -423,7 +422,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
                 .label(more.clone())
                 .focusable(true)
                 .press_on_return()
-                .child(text(more).font(face(11.5, 400.0)).color(c.text_faint))
+                .child(text(more).font(face(12.0, 400.0)).color(c.text_faint))
                 .on_press(|s: &mut App| s.scrum.all_done = !s.scrum.all_done),
         );
     }
@@ -511,7 +510,7 @@ pub fn reopen_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         dialog = dialog.child(
             col().w_full().padding(16.0).child(
                 text(task.title.clone())
-                    .font(face(12.5, 650.0))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .wrap(),
             ),
@@ -625,7 +624,7 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
     };
     let name = |label: String, on: bool| {
         text(label)
-            .font(face(12.5, 400.0))
+            .font(face(13.0, 400.0))
             .color(if on { c.text_base } else { c.text_faint })
     };
     let open = |project: Option<Option<i64>>| {
@@ -636,7 +635,7 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
     };
     let count = |n: usize| {
         text(format!("{n} {}", t("open")))
-            .font(face(11.0, 400.0))
+            .font(face(12.0, 400.0))
             .color(c.text_faint)
     };
     let on = s.scrum.project.is_none();
@@ -754,7 +753,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 text(sprint.map_or_else(|| t("No sprint yet").to_owned(), |x| x.name.clone()))
                     .font(TextStyle {
                         tracking: -0.39,
-                        ..face(13.0, 600.0)
+                        ..face(13.0, 500.0)
                     })
                     .color(c.text_base),
             )
@@ -790,7 +789,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .radius(9.5)
                 .fill(ui::rgb(BLUE).alpha(0.14))
                 .child(icon(&ui::PROJECTS, 11.0).color(ui::rgb(BLUE)))
-                .child(text(shown).font(face(10.5, 650.0)).color(ui::rgb(BLUE))),
+                .child(text(shown).font(face(12.0, 500.0)).color(ui::rgb(BLUE))),
         );
     if let Some(sprint) = sprint {
         let active = sprint.status == "active";
@@ -818,7 +817,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     super::date_picker::short_day(from),
                     super::date_picker::short_day(to)
                 ))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.text_muted),
             );
         }
@@ -854,7 +853,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(el().grow(1.0))
                 .child(
                     text(format!("{percent}%"))
-                        .font(face(12.0, 700.0))
+                        .font(face(12.0, 500.0))
                         .color(c.text_base),
                 ),
         )
@@ -871,7 +870,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(
             col().gap(3.0).child(pick).child(
                 text(format!("Goal: {goal}"))
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(c.text_muted),
             ),
         )
@@ -900,11 +899,11 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 if on { c.text_base } else { Color::TRANSPARENT },
             )
             .child(icon(glyph, 14.0).color(ink))
-            .child(text(label).font(face(12.5, 600.0)).color(ink));
+            .child(text(label).font(face(13.0, 500.0)).color(ink));
         if let Some(count) = count {
             item = item.child(
                 text(count.to_string())
-                    .font(face(12.5, 600.0))
+                    .font(face(13.0, 500.0))
                     .color(c.text_faint),
             );
         }
@@ -1017,7 +1016,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         .press_on_return()
                         .child(
                             text(t("Cancel"))
-                                .font(face(11.5, 650.0))
+                                .font(face(12.0, 500.0))
                                 .color(c.text_muted),
                         )
                         .on_press(|s: &mut App| s.scrum.form = false),
@@ -1035,7 +1034,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         .press_on_return()
                         .child(
                             text(t("Create sprint"))
-                                .font(face(11.5, 650.0))
+                                .font(face(12.0, 500.0))
                                 .color(ui::rgb("#171717")),
                         )
                         .on_press_tx(create_sprint),
@@ -1053,7 +1052,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let empty = |words: &'static str| {
         el().px(14.0)
             .py(14.0)
-            .child(text(words).font(face(12.5, 400.0)).color(c.text_muted))
+            .child(text(words).font(face(13.0, 400.0)).color(c.text_muted))
     };
     page.child(match view.tab {
         1 => {
@@ -1080,12 +1079,12 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
                     .child(
                         text(format!("TSK-{id:03}"))
-                            .font(face(10.5, 600.0))
+                            .font(face(12.0, 500.0))
                             .color(c.text_faint),
                     )
                     .child(
                         text(task.title.clone())
-                            .font(face(12.5, 400.0))
+                            .font(face(13.0, 400.0))
                             .color(c.text_base)
                             .truncate()
                             .grow(1.0)
@@ -1106,7 +1105,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                             .press_on_return()
                             .child(
                                 text(format!("{} {}", t("To"), sprint.name))
-                                    .font(face(11.5, 650.0))
+                                    .font(face(12.0, 500.0))
                                     .color(c.text_base),
                             )
                             .on_press(move |s: &mut App| {
@@ -1122,7 +1121,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         2 => el().child(
             text(t("Create a sprint to attach files to it."))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.text_muted),
         ),
         3 => {
@@ -1158,19 +1157,19 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         .press_on_return()
                         .child(
                             text(item.name.clone())
-                                .font(face(12.5, 700.0))
+                                .font(face(13.0, 500.0))
                                 .color(c.text_base),
                         )
                         .child(
                             text(item.goal.clone())
-                                .font(face(12.5, 400.0))
+                                .font(face(13.0, 400.0))
                                 .color(c.text_muted)
                                 .truncate()
                                 .grow(1.0),
                         )
                         .child(
                             text(format!("{finished} / {} {}", items.len(), t("tasks")))
-                                .font(face(12.5, 400.0))
+                                .font(face(13.0, 400.0))
                                 .color(c.text_muted),
                         )
                         .child(chip(item.status.clone(), c.text_muted))

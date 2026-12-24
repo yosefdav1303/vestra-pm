@@ -302,7 +302,7 @@ pub(super) fn input(edit: &TextEdit, hint: &str, width: f32) -> TextInput {
 
 fn note(words: String, k: &Kit) -> El {
     text(words)
-        .font(face(11.5, 400.0).lh(16.0))
+        .font(face(12.0, 400.0).lh(16.0))
         .color(k.c.text_faint)
         .wrap()
 }
@@ -316,7 +316,7 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
     let active_key = held && s.chat.provider == maker.id;
     let mut title = row().w_full().gap(8.0).center_y().child(
         text(maker.name)
-            .font(face(13.5, 700.0))
+            .font(face(14.0, 500.0))
             .color(k.c.text_base),
     );
     if active {
@@ -331,7 +331,7 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
                 .child(icon(&ui::CHECK, 11.0).color(ui::rgb(OK)))
                 .child(
                     text(t("Used by Assistant"))
-                        .font(face(10.5, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(ui::rgb(OK)),
                 ),
         );
@@ -354,7 +354,7 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
                 .center_y()
                 .child(
                     text(t("Get a key"))
-                        .font(face(11.5, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_base),
                 )
                 .child(icon(&ui::EXTERNAL, 11.0).color(k.c.text_weak))
@@ -425,7 +425,7 @@ fn card(s: &App, index: usize, k: &Kit) -> El {
                 .gap(4.0)
                 .child(
                     text(maker.key_label)
-                        .font(face(12.5, 600.0))
+                        .font(face(13.0, 500.0))
                         .color(k.c.text_base),
                 )
                 .child(words)
@@ -462,12 +462,12 @@ pub(super) fn sub(title: &str, about: &str, k: &Kit) -> El {
         .gap(2.0)
         .child(
             text(title.to_owned())
-                .font(face(15.0, 700.0))
+                .font(face(15.0, 500.0))
                 .color(k.c.text_base),
         )
         .child(
             text(about.to_owned())
-                .font(face(12.5, 400.0).lh(18.0))
+                .font(face(13.0, 400.0).lh(18.0))
                 .color(k.c.text_weak)
                 .wrap(),
         )
@@ -486,7 +486,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
         cards = cards.child(
             row().child(
                 text(t("Stop using these in Assistant"))
-                    .font(face(12.0, 600.0))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_weak)
                     .key("ai-stop")
                     .on_press(|s: &mut App| {

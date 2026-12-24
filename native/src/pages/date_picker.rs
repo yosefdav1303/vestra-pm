@@ -142,7 +142,7 @@ pub(super) fn field(
                     .center()
                     .radius(6.)
                     .hover_fill(c.hover)
-                    .child(text(mark).font(face(18., 500.)).color(c.text_muted))
+                    .child(text(mark).font(face(18.0, 500.0)).color(c.text_muted))
             }
         })
         .render_heading({
@@ -151,7 +151,7 @@ pub(super) fn field(
                 let day = naive_date(month.first_day()).unwrap();
                 row().grow(1.).center().child(
                     text(format!("{} {}", calendar::month_name(day), month.year))
-                        .font(face(13., 650.))
+                        .font(face(13.0, 500.0))
                         .color(ink),
                 )
             }
@@ -162,7 +162,7 @@ pub(super) fn field(
                 row()
                     .size(36., 22.)
                     .center()
-                    .child(text(days[wd.col_index]).font(face(11., 500.)).color(ink))
+                    .child(text(days[wd.col_index]).font(face(12.0, 500.0)).color(ink))
             }
         })
         .render_day(move |d| {
@@ -186,7 +186,7 @@ pub(super) fn field(
             };
             cell.child(
                 text(d.day.date.day().to_string())
-                    .font(face(12., 550.))
+                    .font(face(12.0, 500.0))
                     .color(ink),
             )
         })

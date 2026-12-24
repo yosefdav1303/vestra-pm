@@ -12,7 +12,7 @@ use vestra_core::Task;
 
 use super::notch::{add_reminder_at, reminders, remove_reminder, time_in};
 use crate::i18n::t;
-use crate::ui::{self, day_of, is_open};
+use crate::ui::{self, Finish, day_of, is_open};
 use crate::{App, Page};
 
 const RED: &str = "#f2716b";
@@ -36,13 +36,13 @@ fn face(size: f32, weight: f32) -> TextStyle {
 
 fn eyebrow(words: &str, ink: Color) -> El {
     text(words.to_uppercase())
-        .font(face(10.0, 700.0).tracking(1.2))
+        .font(face(11.0, 500.0).tracking(1.2))
         .color(ink)
 }
 
 fn note(words: impl Into<String>, k: &Kit) -> El {
     text(words.into())
-        .font(face(11.5, 400.0))
+        .font(face(12.0, 400.0))
         .color(k.c.text_faint)
 }
 
@@ -53,11 +53,10 @@ fn button(words: String, k: &Kit) -> El {
         .gap(6.0)
         .center()
         .radius(7.0)
-        .border(1.0, k.c.text_base.alpha(0.16))
-        .hover_fill(k.c.hover)
+        .raised(k)
         .child(
             text(words.clone())
-                .font(face(12.0, 650.0))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_base),
         )
         .role("button")
@@ -72,7 +71,7 @@ fn chip(words: String, ink: Color) -> El {
         .center()
         .radius(9.5)
         .fill(ink.alpha(0.14))
-        .child(text(words).font(face(10.5, 650.0)).color(ink))
+        .child(text(words).font(face(12.0, 500.0)).color(ink))
 }
 
 fn tool(glyph: &'static Icon, name: String, k: &Kit) -> El {
@@ -160,7 +159,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
                 .gap(4.)
                 .child(
                     text(task.title.clone())
-                        .font(face(14., 600.))
+                        .font(face(14.0, 500.0))
                         .color(k.c.text_base)
                         .truncate(),
                 )
@@ -173,7 +172,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
         )
         .child(
             text(task.due_date.map(calendar::clock).unwrap_or_default())
-                .font(face(12., 500.))
+                .font(face(12.0, 500.0))
                 .color(if late { k.c.danger.fg } else { k.c.text_muted }),
         );
     line = if focusing {
@@ -214,7 +213,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
                     .center()
                     .radius(9.5)
                     .fill(k.c.layer_02)
-                    .child(text(words).font(face(10.5, 650.0)).color(k.c.text_muted)),
+                    .child(text(words).font(face(12.0, 500.0)).color(k.c.text_muted)),
             ),
         }
     };
@@ -224,7 +223,7 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
             text(summary)
                 .max_w(110.)
                 .truncate()
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(k.c.text_muted),
         );
     }
@@ -235,14 +234,13 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
             .gap(6.0)
             .center()
             .radius(7.0)
-            .border(1.0, k.c.text_base.alpha(0.16))
-            .hover_fill(k.c.hover)
+            .raised(k)
             .role("button")
             .label(t(words))
             .focusable(true)
             .press_on_return()
     };
-    let words = |words: &'static str| text(t(words)).font(face(11.5, 650.0)).color(k.c.text_base);
+    let words = |words: &'static str| text(t(words)).font(face(12.0, 500.0)).color(k.c.text_base);
     let mover = if late {
         small("Reschedule")
             .child(icon(&ui::CALENDAR_PLAIN, 15.0).color(k.c.text_base))
@@ -299,7 +297,7 @@ fn main_column(s: &App, k: &Kit) -> El {
                     text(t("Today"))
                         .font(TextStyle {
                             tracking: -0.78,
-                            ..ui::display(26.0, 800.0).lh(31.2)
+                            ..ui::display(26.0, 500.0).lh(31.2)
                         })
                         .color(k.c.text_base),
                 ),
@@ -311,7 +309,7 @@ fn main_column(s: &App, k: &Kit) -> El {
                 .center_y()
                 .child(
                     text(format!("{} {} {total} {}", done.len(), t("of"), t("done")))
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(k.c.text_muted),
                 )
                 .child(
@@ -372,7 +370,7 @@ fn main_column(s: &App, k: &Kit) -> El {
             .child(icon(&ui::PLUS, 15.0).color(k.c.text_base))
             .child(
                 text(t("Add a task for today"))
-                    .font(face(13.5, 500.0))
+                    .font(face(14.0, 500.0))
                     .color(k.c.text_base),
             )
             .role("button")
@@ -405,7 +403,7 @@ fn main_column(s: &App, k: &Kit) -> El {
                             .min_w(0.0)
                             .child(
                                 text(task.title.clone())
-                                    .font(face(12.5, 400.0))
+                                    .font(face(13.0, 400.0))
                                     .color(k.c.text_muted)
                                     .strike(0, task.title.len(), None)
                                     .truncate(),
@@ -489,7 +487,7 @@ fn review(s: &App, k: &Kit) -> El {
                 .center_y()
                 .child(
                     text(t("Close the day"))
-                        .font(ui::display(28., 750.))
+                        .font(ui::display(28., 500.0))
                         .color(k.c.text_base),
                 )
                 .child(el().grow(1.))
@@ -516,7 +514,7 @@ fn review(s: &App, k: &Kit) -> El {
                 .center_y()
                 .child(
                     text(t("Move to tomorrow"))
-                        .font(face(17., 700.))
+                        .font(face(17.0, 500.0))
                         .color(k.c.text_base),
                 )
                 .child(el().grow(1.))
@@ -570,7 +568,7 @@ fn review(s: &App, k: &Kit) -> El {
                         .gap(4.)
                         .child(
                             text(task.title.clone())
-                                .font(face(14., 600.))
+                                .font(face(14.0, 500.0))
                                 .color(k.c.text_base)
                                 .truncate(),
                         )
@@ -589,7 +587,7 @@ fn review(s: &App, k: &Kit) -> El {
                 )
                 .child(
                     text(dest)
-                        .font(face(13., 550.))
+                        .font(face(13.0, 500.0))
                         .color(if checked {
                             k.c.text_base
                         } else {
@@ -729,7 +727,7 @@ fn side_column(s: &App, k: &Kit) -> El {
         text(t(words))
             .font(TextStyle {
                 tracking: -0.15,
-                ..ui::display(15.0, 750.0).lh(19.5)
+                ..ui::display(15.0, 500.0).lh(19.5)
             })
             .color(k.c.text_base)
     };
@@ -829,11 +827,11 @@ fn side_column(s: &App, k: &Kit) -> El {
                 .fill(k.c.layer_01)
                 .border(1.0, k.c.border_muted)
                 .child(icon(&ui::BELL, 14.0).color(k.c.text_muted))
-                .child(text(when).font(face(12.5, 700.0)).color(k.c.text_base))
+                .child(text(when).font(face(13.0, 500.0)).color(k.c.text_base))
                 .child(
                     el().grow(1.0).min_w(0.0).child(
                         text(words.clone())
-                            .font(face(12.5, 400.0))
+                            .font(face(13.0, 400.0))
                             .color(k.c.text_base)
                             .truncate(),
                     ),

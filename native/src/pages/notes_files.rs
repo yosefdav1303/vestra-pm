@@ -243,7 +243,7 @@ pub fn card(s: &App, line: &str, k: &Kit) -> El {
                         .center_y()
                         .child(
                             text(name.to_owned())
-                                .font(face(13.0, 650.0))
+                                .font(face(13.0, 500.0))
                                 .color(if missing {
                                     k.c.text_faint
                                 } else {
@@ -253,7 +253,7 @@ pub fn card(s: &App, line: &str, k: &Kit) -> El {
                         )
                         .children(
                             (!ext(name).is_empty()).then(|| {
-                                text(ext(name)).font(face(9.5, 750.0)).color(k.c.text_faint)
+                                text(ext(name)).font(face(11.0, 500.0)).color(k.c.text_faint)
                             }),
                         ),
                 )
@@ -263,7 +263,7 @@ pub fn card(s: &App, line: &str, k: &Kit) -> El {
                     } else {
                         location
                     })
-                    .font(face(10.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(k.c.text_faint)
                     .truncate(),
                 ),

@@ -586,10 +586,10 @@ fn head(s: &App, start: NaiveDate, days: i64, k: &Kit) -> El {
         .center_y()
         .child(
             text("Timeline")
-                .font(ui::display(22.0, 800.0))
+                .font(ui::display(22.0, 500.0))
                 .color(k.c.text_base),
         )
-        .child(text(label).font(face(12.5, 400.0)).color(k.c.text_muted))
+        .child(text(label).font(face(13.0, 400.0)).color(k.c.text_muted))
         .child(
             arrow(&ui::CHEVRON_LEFT, t("Back"), k)
                 .key("tl-back")
@@ -649,7 +649,7 @@ fn head(s: &App, start: NaiveDate, days: i64, k: &Kit) -> El {
             .press_on_return()
             .on_press(|s: &mut App| s.timeline.adding = !s.timeline.adding)
             .child(icon(&ui::PLUS, 13.0).color(k.c.page))
-            .child(text(t("Add")).font(face(11.5, 650.0)).color(k.c.page)),
+            .child(text(t("Add")).font(face(12.0, 500.0)).color(k.c.page)),
     )
 }
 
@@ -698,7 +698,7 @@ fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
                 )
                 .child(
                     text(name.clone())
-                        .font(face(13.0, 700.0))
+                        .font(face(13.0, 500.0))
                         .color(c.text_base)
                         .truncate(),
                 )
@@ -751,7 +751,7 @@ fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
             if from.is_none() || to.is_none() {
                 item = item.child(
                     text(t("set dates"))
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(c.text_faint),
                 );
             }
@@ -853,7 +853,7 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
         if first {
             item = item.child(
                 text(t("today"))
-                    .font(face(10.0, 700.0))
+                    .font(face(11.0, 500.0))
                     .color(ui::rgb(AMBER))
                     .absolute(at + 5.0, 2.0),
             );
@@ -879,7 +879,7 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
                         )
                         .child(
                             text(format!("{percent}%"))
-                                .font(face(11.0, 650.0))
+                                .font(face(12.0, 500.0))
                                 .color(c.text_base)
                                 .absolute(8.0, 3.0),
                         ),
@@ -893,7 +893,7 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
             } else if sprint.starts_at.is_none() || sprint.ends_at.is_none() {
                 item = item.child(
                     text(t("No dates yet. Click the sprint name on the left."))
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(c.text_faint)
                         .absolute(10.0, 10.0),
                 );
@@ -934,7 +934,7 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
                 if width > 62.0 {
                     shape = shape.child(
                         text(task.title.clone())
-                            .font(face(10.5, 650.0))
+                            .font(face(12.0, 500.0))
                             .color(c.text_base)
                             .max_w(width - 22.0)
                             .truncate()
@@ -982,7 +982,7 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
                         .child(mark)
                         .child(
                             text(task.title.clone())
-                                .font(face(11.5, 400.0))
+                                .font(face(12.0, 400.0))
                                 .color(c.text_muted),
                         ),
                 );
@@ -1057,7 +1057,7 @@ pub fn timeline(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .center_y()
                     .clip_corners([0.0; 4])
                     .border_sides([0.0, 1.0, 0.0, 0.0], c.border_muted)
-                    .child(text(words).font(face(11.5, 400.0)).color(c.text_faint)),
+                    .child(text(words).font(face(12.0, 400.0)).color(c.text_faint)),
             );
         }
     }

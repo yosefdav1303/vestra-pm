@@ -208,7 +208,7 @@ fn field(name: &str, control: El, k: &Kit) -> El {
         .gap(6.0)
         .child(
             text(name.to_owned())
-                .font(face(12.5, 600.0))
+                .font(face(13.0, 500.0))
                 .color(k.c.text_base),
         )
         .child(control)
@@ -216,7 +216,7 @@ fn field(name: &str, control: El, k: &Kit) -> El {
 
 fn hint(words: &str, k: &Kit) -> El {
     text(words.to_owned())
-        .font(face(11.0, 400.0))
+        .font(face(12.0, 400.0))
         .color(k.c.text_muted)
         .wrap()
         .w_full()
@@ -237,7 +237,7 @@ fn tab(s: &App, tab: Tab, glyph: &'static rune::Icon, name: &'static str, k: &Ki
         .focusable(true)
         .press_on_return()
         .child(icon(glyph, 14.0).color(if on { k.c.text_base } else { k.c.text_muted }))
-        .child(text(name).font(face(12.0, 600.0)).color(if on {
+        .child(text(name).font(face(12.0, 500.0)).color(if on {
             k.c.text_base
         } else {
             k.c.text_muted
@@ -379,7 +379,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             .border(1.0, k.c.border_muted)
             .child(
                 text(t("Parsed"))
-                    .font(face(10.5, 600.0))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_muted),
             )
             .child(square_chip(quick.title.clone(), k));
@@ -509,7 +509,7 @@ fn file(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                 .child(icon(&ui::UPLOAD_CLOUD, 20.0).color(k.c.text_base))
                 .child(
                     text(t("Choose files (max 50 MB each)"))
-                        .font(face(12.0, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_base),
                 )
                 .on_press_tx(add_files),

@@ -128,7 +128,7 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
         return item.child(
             TextInput::new(name)
                 .plain()
-                .text_style(face(12.5, 550.0))
+                .text_style(face(13.0, 500.0))
                 .placeholder(t("Chat title"))
                 .width(None)
                 .on_edit(|s: &mut App| match &mut s.chat.edit {
@@ -153,7 +153,7 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
             .on_press(move |s: &mut App| open(s, id))
             .child(
                 text(title.to_owned())
-                    .font(face(12.5, 550.0))
+                    .font(face(13.0, 500.0))
                     .color(if on { c.text_base } else { c.text_muted })
                     .truncate()
                     .w_full(),
@@ -254,7 +254,7 @@ pub fn archived(s: &App, k: &Kit) -> Option<El> {
                 .center_y()
                 .child(
                     text(chat["title"].as_str().unwrap_or_default().to_owned())
-                        .font(face(12.5, 550.0))
+                        .font(face(13.0, 500.0))
                         .color(c.text_faint)
                         .truncate()
                         .grow(1.0)

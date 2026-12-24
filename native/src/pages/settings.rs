@@ -113,13 +113,13 @@ pub(super) fn save(s: &mut App, key: &'static str, value: &str) {
 pub(super) fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El {
     let mut words = col().grow(1.0).w(0.0).child(
         text(title.to_owned())
-            .font(face(12.5, 600.0).lh(18.0))
+            .font(face(13.0, 500.0).lh(18.0))
             .color(k.c.text_base),
     );
     if !note.is_empty() {
         words = words.child(
             text(note.to_owned())
-                .font(face(11.5, 400.0).lh(16.0))
+                .font(face(12.0, 400.0).lh(16.0))
                 .color(k.c.text_faint)
                 .wrap(),
         );
@@ -143,14 +143,14 @@ pub(super) fn head(title: &str, about: &str, k: &Kit) -> El {
         .w_full()
         .child(
             text(title.to_owned())
-                .font(ui::display(22.0, 800.0).lh(26.0))
+                .font(ui::display(22.0, 500.0).lh(26.0))
                 .color(k.c.text_base),
         )
         .child(
             row().w_full().pt(4.0).pb(14.0).child(
                 col().grow(1.0).w(0.0).child(
                     text(about.to_owned())
-                        .font(face(12.5, 400.0).lh(18.0))
+                        .font(face(13.0, 400.0).lh(18.0))
                         .color(k.c.text_muted)
                         .wrap(),
                 ),
@@ -171,7 +171,7 @@ pub(super) fn chip(words: &str, picked: bool, k: &Kit) -> El {
         .press_on_return()
         .child(
             text(words.to_owned())
-                .font(face(10.5, 650.0))
+                .font(face(12.0, 500.0))
                 .color(if picked {
                     ui::active_ink(k)
                 } else {
@@ -190,11 +190,11 @@ fn tint(words: String, ink: Color) -> El {
         .center()
         .radius(10.0)
         .fill(ink.alpha(0.14))
-        .child(text(words).font(face(10.5, 650.0)).color(ink))
+        .child(text(words).font(face(12.0, 500.0)).color(ink))
 }
 
 pub(super) fn muted(words: String, k: &Kit) -> El {
-    text(words).font(face(12.5, 400.0)).color(k.c.text_muted)
+    text(words).font(face(13.0, 400.0)).color(k.c.text_muted)
 }
 
 /// The React `.sw` switch, drawn `lit` or not.
@@ -312,7 +312,7 @@ fn appearance(s: &App, k: &Kit) -> El {
                     )
                     .child(
                         text((*name).to_owned())
-                            .font(face(12.5, 600.0).lh(16.0))
+                            .font(face(13.0, 500.0).lh(16.0))
                             .color(k.c.text_base)
                             .wrap()
                             .grow(1.0)
@@ -402,7 +402,7 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
                 .label(t(name))
                 .focusable(true)
                 .press_on_return()
-                .child(text(t(name)).font(face(12.5, 600.0)).color(Color::WHITE));
+                .child(text(t(name)).font(face(13.0, 500.0)).color(Color::WHITE));
             if selected {
                 sample = sample
                     .child(spacer())
@@ -510,7 +510,7 @@ fn pet_grid(
                     .focusable(true)
                     .press_on_return()
                     .child(notch_style::pet(index, frame))
-                    .child(text(t(name)).font(face(12.0, 550.0)).color(k.c.text_base))
+                    .child(text(t(name)).font(face(12.0, 500.0)).color(k.c.text_base))
                     .key(format!("notch-pet-{key}"))
                     .on_press(move |s: &mut App| save(s, "notch.pet", key)),
             );
@@ -560,7 +560,7 @@ fn notch(s: &App, k: &Kit) -> El {
             .child(icon(glyph, 15.0).color(k.c.text_muted))
             .child(
                 text((*name).to_owned())
-                    .font(face(12.5, 600.0))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base),
             )
             .child(spacer());
@@ -628,7 +628,7 @@ fn notch(s: &App, k: &Kit) -> El {
                     .on_submit(save_city).build(k).key("set-city"))
                 .child(el().px(10.0).h(28.0).center().radius(6.0).fill(k.c.layer_02)
                     .hover_fill(k.c.hover).role("button").label(t("Save")).focusable(true).press_on_return()
-                    .child(text(t("Save")).font(face(12.0,600.0)).color(k.c.text_base))
+                    .child(text(t("Save")).font(face(12.0, 500.0)).color(k.c.text_base))
                     .key("set-city-save").on_press_tx(save_city))),
             k,
         ))
@@ -727,7 +727,7 @@ fn notch_size(s: &App, k: &Kit) -> El {
         )
         .child(
             text(percent)
-                .font(face(11.5, 600.0))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_base)
                 .w(38.0),
         )
@@ -749,7 +749,7 @@ fn shortcuts(k: &Kit) -> El {
                     .border(1.0, k.c.text_base.alpha(0.16))
                     .child(
                         text((*key).to_owned())
-                            .font(face(10.0, 600.0).lh(10.0))
+                            .font(face(11.0, 500.0).lh(10.0))
                             .color(k.c.text_muted),
                     ),
             )
@@ -855,7 +855,7 @@ fn preview(s: &App, k: &Kit) -> El {
         .fill(k.c.layer_02)
         .hover_fill(k.c.hover)
         .child(icon(glyph, 15.0).color(k.c.text_base))
-        .child(text(label).font(face(12.0, 600.0)).color(k.c.text_base))
+        .child(text(label).font(face(12.0, 500.0)).color(k.c.text_base))
         .role("button")
         .label(label)
         .focusable(true)
@@ -908,7 +908,7 @@ fn workspace_info(s: &App, k: &Kit) -> El {
                 .w_full()
                 .child(
                     text("Workspace")
-                        .font(face(12.5, 700.0))
+                        .font(face(13.0, 500.0))
                         .color(k.c.text_base),
                 )
                 .child(spacer())
@@ -918,13 +918,13 @@ fn workspace_info(s: &App, k: &Kit) -> El {
                         t("SQLite schema v"),
                         schema(s).trim_start_matches('v')
                     ))
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(ui::rgb(OK)),
                 ),
         )
         .child(
             text(root(s))
-                .font(face(11.5, 400.0))
+                .font(face(12.0, 400.0))
                 .color(k.c.text_faint)
                 .wrap(),
         )

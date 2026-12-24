@@ -11,7 +11,8 @@ use super::notes::{
 use super::notes_code::{blocks, looks_like_sql, query, sql_block};
 use super::notes_tools as tools;
 use crate::i18n::t;
-use crate::{App, Page, select, ui};
+use crate::ui::{self, Finish};
+use crate::{App, Page, select};
 
 const AMBER: &str = "#edbe5a";
 const OK: &str = "#4fcf8c";
@@ -557,7 +558,7 @@ fn chip(words: String, k: &Kit) -> El {
         .center()
         .radius(5.0)
         .fill(k.c.layer_02)
-        .child(text(words).font(face(10.5, 650.0)).color(k.c.text_muted))
+        .child(text(words).font(face(12.0, 500.0)).color(k.c.text_muted))
 }
 
 fn page_icon(size: f32, glyph: f32, radius: f32, k: &Kit) -> El {
@@ -601,12 +602,12 @@ fn list(s: &App, k: &Kit) -> El {
         .center_y()
         .child(
             text("Notes")
-                .font(ui::display(22.0, 800.0))
+                .font(ui::display(22.0, 500.0))
                 .color(c.text_base),
         )
         .child(
             text(format!("{total} {}", t("pages")))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.text_muted),
         );
     let search = row()
@@ -643,7 +644,7 @@ fn list(s: &App, k: &Kit) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| s.nv.folder = folder)
-                .child(text(name).font(face(10.5, 650.0)).color(if on {
+                .child(text(name).font(face(12.0, 500.0)).color(if on {
                     ui::rgb("#171717")
                 } else {
                     c.text_muted
@@ -655,7 +656,7 @@ fn list(s: &App, k: &Kit) -> El {
         rows = rows.child(
             el().py(14.0).child(
                 text(t("No notes match this filter."))
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(c.text_muted),
             ),
         );
@@ -693,13 +694,13 @@ fn list(s: &App, k: &Kit) -> El {
                 s.nv.block = None;
             })
             .child(page_icon(18.0, 11.0, 5.0, k))
-            .child(text(title).font(face(12.5, 600.0)).color(c.text_base));
+            .child(text(title).font(face(13.0, 500.0)).color(c.text_base));
         if note.favorite {
             line = line.child(icon(&ui::STAR, 13.0).color(ui::rgb(AMBER)));
         }
         line = line.child(
             text(excerpt)
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.text_faint)
                 .truncate()
                 .grow(1.0),
@@ -718,7 +719,7 @@ fn list(s: &App, k: &Kit) -> El {
             ))
             .child(
                 text(ago(note.updated_at))
-                    .font(face(11.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(c.text_faint),
             ),
         );
@@ -745,10 +746,10 @@ fn heading(found: Kind) -> Option<TextStyle> {
     match found {
         Kind::H1 => Some(TextStyle {
             tracking: -0.52,
-            ..ui::display(26.0, 800.0).lh(32.5)
+            ..ui::display(26.0, 500.0).lh(32.5)
         }),
-        Kind::H2 => Some(ui::display(19.0, 750.0).lh(24.7)),
-        Kind::H3 => Some(ui::display(15.5, 700.0).lh(21.7)),
+        Kind::H2 => Some(ui::display(19.0, 500.0).lh(24.7)),
+        Kind::H3 => Some(ui::display(15.5, 500.0).lh(21.7)),
         _ => None,
     }
 }
@@ -787,7 +788,7 @@ fn block(
                     family: rune::Family::Named(
                         "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
                     ),
-                    ..face(12.5, 400.0).lh(20.0)
+                    ..face(13.0, 400.0).lh(20.0)
                 })
                 .plain()
                 .line_numbers(false)
@@ -838,7 +839,7 @@ fn block(
                 c.text_base.alpha(0.03)
             })
             .children(
-                (!lead.is_empty()).then(|| text(lead).font(face(12.5, 600.0)).color(c.text_faint)),
+                (!lead.is_empty()).then(|| text(lead).font(face(13.0, 500.0)).color(c.text_faint)),
             )
             .child(el().grow(1.0).w(0.0).child(input))
             .child(tools::block_tools(index, k));
@@ -926,7 +927,7 @@ fn block(
                 Kind::H2 => 6.0,
                 _ => 4.0,
             })
-            .child(plain(heading(found).unwrap_or(face(14.5, 400.0).lh(24.0)), c.text_base)),
+            .child(plain(heading(found).unwrap_or(face(14.0, 400.0).lh(24.0)), c.text_base)),
         Kind::Todo(done) => {
             let mut check = el()
                 .size(15.0, 15.0)
@@ -957,7 +958,7 @@ fn block(
                     .child(icon(&ui::CHECK, 10.0).color(c.page));
             }
             let mut label = plain(
-                face(14.5, 400.0).lh(24.0),
+                face(14.0, 400.0).lh(24.0),
                 if done { c.text_faint } else { soft },
             );
             if done {
@@ -980,12 +981,12 @@ fn block(
                 .gap(9.0)
                 .child(
                     el().min_w(15.0)
-                        .child(text(lead).font(face(14.5, 400.0).lh(24.0)).color(soft)),
+                        .child(text(lead).font(face(14.0, 400.0).lh(24.0)).color(soft)),
                 )
                 .child(
                     el().grow(1.0)
                         .w(0.0)
-                        .child(plain(face(14.5, 400.0).lh(24.0), soft)),
+                        .child(plain(face(14.0, 400.0).lh(24.0), soft)),
                 )
         }
         Kind::Quote => el()
@@ -994,7 +995,7 @@ fn block(
             .py(12.0)
             .radius(10.0)
             .fill(ui::rgb(AMBER).alpha(0.12))
-            .child(plain(face(13.5, 400.0).lh(21.0), soft)),
+            .child(plain(face(14.0, 400.0).lh(21.0), soft)),
         Kind::Code => el()
             .w_full()
             .px(12.0)
@@ -1005,7 +1006,7 @@ fn block(
                     family: rune::Family::Named(
                         "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
                     ),
-                    ..face(12.5, 400.0).lh(20.0)
+                    ..face(13.0, 400.0).lh(20.0)
                 },
                 soft,
             )),
@@ -1028,7 +1029,7 @@ fn block(
             } else if words.is_empty() {
                 el().w_full().h(24.0)
             } else {
-                plain(face(14.5, 400.0).lh(24.0), soft)
+                plain(face(14.0, 400.0).lh(24.0), soft)
             }
         }
     };
@@ -1137,7 +1138,7 @@ fn property(glyph: &'static Icon, name: &str, value: El, k: &Kit) -> El {
                 .child(icon(glyph, 14.0).color(k.c.text_faint))
                 .child(
                     text(name.to_owned())
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(k.c.text_faint),
                 ),
         )
@@ -1193,7 +1194,7 @@ fn document(
                 })
                 .font(TextStyle {
                     tracking: -1.02,
-                    ..ui::display(34.0, 800.0).lh(39.0)
+                    ..ui::display(34.0, 500.0).lh(39.0)
                 })
                 .color(if typed.is_empty() {
                     c.text_faint
@@ -1293,7 +1294,7 @@ fn document(
             &ui::HISTORY,
             t("Modified"),
             text(ago(note.updated_at))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.text_muted),
             k,
         ));
@@ -1332,7 +1333,7 @@ fn document(
             })
             .child(if s.note_body.text.is_empty() && s.nv.block.is_none() {
                 text(t("Type / for blocks"))
-                    .font(face(14.5, 400.0).lh(24.0))
+                    .font(face(14.0, 400.0).lh(24.0))
                     .color(c.text_faint)
             } else {
                 el().key(format!("block-end-{end}"))
@@ -1380,7 +1381,7 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
     let c = &k.c;
     let note_text = |words: String| {
         text(words)
-            .font(face(11.5, 400.0).lh(16.0))
+            .font(face(12.0, 400.0).lh(16.0))
             .color(c.text_faint)
             .w_full()
             .wrap()
@@ -1408,7 +1409,7 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
                 .fill(c.hover)
                 .child(
                     text(title)
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_base)
                         .truncate(),
                 ),
@@ -1445,7 +1446,7 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
                 })
                 .child(
                     text(line[marker..].to_owned())
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_muted)
                         .truncate(),
                 ),
@@ -1488,7 +1489,7 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
                 .child(page_icon(18.0, 11.0, 5.0, k))
                 .child(
                     text(other.title.clone())
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_base)
                         .truncate(),
                 ),
@@ -1509,13 +1510,13 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
                     .center_y()
                     .child(
                         text(format!("{done} {} {todos} {}", t("of"), t("done")))
-                            .font(face(12.5, 400.0))
+                            .font(face(13.0, 400.0))
                             .color(c.text_muted),
                     )
                     .child(el().grow(1.0))
                     .child(
                         text(format!("{percent}%"))
-                            .font(face(12.5, 700.0))
+                            .font(face(13.0, 500.0))
                             .color(c.text_base),
                     ),
             )
@@ -1614,12 +1615,11 @@ fn zoom(s: &App, open: &super::notes_images::Zoom, k: &Kit, layer: &mut Vec<El>)
             .label(label.to_owned())
             .focusable(true)
             .press_on_return()
-            .border(1.0, k.c.text_base.alpha(0.16))
-            .hover_fill(k.c.hover)
+            .raised(k)
             .child(icon(glyph, 13.0).color(k.c.text_base))
             .child(
                 text(label.to_owned())
-                    .font(face(11.5, 650.0))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_base),
             )
     };
@@ -1666,12 +1666,11 @@ fn top_button(glyph: &'static Icon, label: &str, primary: bool, k: &Kit) -> El {
         .focusable(true)
         .press_on_return()
         .child(icon(glyph, 13.0).color(ink))
-        .child(text(label.to_owned()).font(face(11.5, 650.0)).color(ink));
+        .child(text(label.to_owned()).font(face(12.0, 500.0)).color(ink));
     item = if primary {
         item.fill(ui::rgb("#e5e5e5"))
     } else {
-        item.border(1.0, k.c.text_base.alpha(0.16))
-            .hover_fill(k.c.hover)
+        item.raised(k)
     };
     item
 }
@@ -1733,7 +1732,7 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
             } else {
                 t("Saved automatically")
             })
-            .font(face(11.5, 400.0))
+            .font(face(12.0, 400.0))
             .color(k.c.text_faint)
             .key("note-autosave")
         }))
@@ -1768,7 +1767,7 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
             .focusable(true)
             .child(
                 text(t(s.nv.font.name()).to_owned())
-                    .font(face(11.5, 500.0))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_muted),
             ),
         super::menu::Menu {

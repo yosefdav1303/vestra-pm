@@ -74,7 +74,7 @@ pub fn onboarding(s: &App, k: &Kit, controls: Option<El>) -> El {
     let c = &k.c;
     let label = |words: &str| {
         text(words.to_owned())
-            .font(face(12.0, 650.0))
+            .font(face(12.0, 500.0))
             .color(c.text_base)
             .mt(10.0)
     };
@@ -98,7 +98,7 @@ pub fn onboarding(s: &App, k: &Kit, controls: Option<El>) -> El {
         .on_press_tx(finish)
         .child(
             text(t("Start using Vestra"))
-                .font(face(13.0, 600.0))
+                .font(face(13.0, 500.0))
                 .color(c.page),
         );
     let card = col()
@@ -114,14 +114,14 @@ pub fn onboarding(s: &App, k: &Kit, controls: Option<El>) -> El {
         .child(row().mb(6.0).child(icon(&ui::MARK, 36.0)))
         .child(
             text(t("Welcome to Vestra"))
-                .font(face(24.0, 700.0))
+                .font(face(24.0, 500.0))
                 .color(c.text_base),
         )
         .child(
             text(t(
                 "Three quick choices. You can change them later in Settings.",
             ))
-            .font(face(12.5, 400.0))
+            .font(face(13.0, 400.0))
             .color(c.text_muted)
             .w_full()
             .wrap(),
@@ -155,7 +155,7 @@ pub fn onboarding(s: &App, k: &Kit, controls: Option<El>) -> El {
         .child(go)
         .child(
             text(t("Everything stays on this computer. No account needed."))
-                .font(face(11.5, 400.0))
+                .font(face(12.0, 400.0))
                 .color(c.text_faint)
                 .w_full()
                 .wrap(),

@@ -121,7 +121,7 @@ pub fn views(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         menu = menu.child(
             el().px(8.0).py(6.0).child(
                 text(t("No saved views yet"))
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(c.text_muted),
             ),
         );
@@ -158,7 +158,7 @@ pub fn views(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
                         .label(name.clone())
                         .child(
                             text(name)
-                                .font(face(12.5, 500.0))
+                                .font(face(13.0, 500.0))
                                 .color(c.text_base)
                                 .truncate(),
                         )
@@ -221,7 +221,7 @@ pub fn columns(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
                     }
                 })
                 .child(check)
-                .child(text(t(name)).font(face(12.5, 500.0)).color(c.text_base)),
+                .child(text(t(name)).font(face(13.0, 500.0)).color(c.text_base)),
         );
     }
     menu.build(k, layer)

@@ -30,7 +30,7 @@ fn short_ago(at: i64) -> String {
 
 fn title(words: &str, k: &Kit) -> El {
     text(words.to_owned())
-        .font(ui::display(15.0, 750.0).lh(20.0))
+        .font(ui::display(15.0, 500.0).lh(20.0))
         .color(k.c.text_base)
 }
 
@@ -43,7 +43,7 @@ fn panel(k: &Kit) -> El {
 
 fn words(message: &str, k: &Kit) -> El {
     text(message.to_owned())
-        .font(face(12.5, 400.0).lh(18.0))
+        .font(face(13.0, 400.0).lh(18.0))
         .color(k.c.text_muted)
         .wrap()
         .w_full()
@@ -54,7 +54,7 @@ fn group(label: String, ink: rune::Color, top: f32) -> El {
         text(label.to_uppercase())
             .font(TextStyle {
                 tracking: 1.2,
-                ..face(10.0, 700.0)
+                ..face(11.0, 500.0)
             })
             .color(ink),
     )
@@ -146,7 +146,7 @@ fn task_line(task: &Task, dated: bool, focusing: bool, timing: &str, k: &Kit) ->
         )
         .child({
             let title = text(task.title.clone())
-                .font(face(12.5, 600.0))
+                .font(face(13.0, 500.0))
                 .color(if done { k.c.text_muted } else { k.c.text_base })
                 .truncate()
                 .grow(1.0)
@@ -173,7 +173,7 @@ fn task_line(task: &Task, dated: bool, focusing: bool, timing: &str, k: &Kit) ->
                 .child(icon(&ui::TIMER, 11.0).color(ui::rgb("#fbbf24")))
                 .child(
                     text(timing.to_owned())
-                        .font(face(10.5, 650.0))
+                        .font(face(12.0, 500.0))
                         .color(ui::rgb("#fbbf24")),
                 )
                 .key(format!("home-timing-{id}")),
@@ -200,12 +200,12 @@ fn task_line(task: &Task, dated: bool, focusing: bool, timing: &str, k: &Kit) ->
             .due_date
             .and_then(day_of)
             .map_or(String::new(), |day| super::date_picker::short_day(day));
-        line = line.child(text(due).font(face(12.5, 400.0)).color(k.c.text_muted));
+        line = line.child(text(due).font(face(13.0, 400.0)).color(k.c.text_muted));
     } else {
         if let Some(at) = task.due_date {
             let due = super::calendar::clock(at);
             let late = day_of(at).is_some_and(|day| day < ui::today());
-            line = line.child(text(due).font(face(12.5, 500.)).color(if late && !done {
+            line = line.child(text(due).font(face(13.0, 500.0)).color(if late && !done {
                 k.c.danger.fg
             } else {
                 k.c.text_muted
@@ -244,7 +244,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .child(ui::eyebrow(&super::calendar::long_label(now), k))
                 .child(
                     text(hello)
-                        .font(ui::display(26.0, 800.0).lh(31.0))
+                        .font(ui::display(26.0, 500.0).lh(31.0))
                         .color(c.text_base),
                 ),
         )
@@ -279,7 +279,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .focusable(true)
                 .child(
                     text((*name).to_owned())
-                        .font(face(10.5, 650.0))
+                        .font(face(12.0, 500.0))
                         .color(if on { c.text_base } else { c.text_muted }),
                 );
             if on {
@@ -347,7 +347,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .hover_fill(c.hover)
                 .child(
                     text("Enter")
-                        .font(face(10.0, 600.0).lh(10.0))
+                        .font(face(11.0, 500.0).lh(10.0))
                         .color(c.text_muted),
                 )
                 .on_press_tx(capture),
@@ -425,7 +425,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                             "{planned} {}",
                             if planned == 1 { t("task") } else { t("tasks") }
                         ))
-                        .font(face(10.5, 650.0))
+                        .font(face(12.0, 500.0))
                         .color(c.text_muted),
                     ),
             )
@@ -472,7 +472,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
             )
             .child(
                 text(task.title.clone())
-                    .font(ui::display(23., 750.))
+                    .font(ui::display(23., 500.0))
                     .color(c.text_base)
                     .w_full()
                     .truncate()
@@ -486,7 +486,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
         if let Some(line) = task.description.lines().next() {
             hero = hero.child(
                 text(line.to_owned())
-                    .font(face(14., 450.))
+                    .font(face(14.0, 400.0))
                     .color(c.text_muted)
                     .truncate(),
             );
@@ -605,7 +605,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     } else {
                         t("Every open task has a due date").to_owned()
                     })
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(c.text_base)
                     .truncate()
                     .grow(1.0)
@@ -657,7 +657,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                             .child(el().size(7.0, 7.0).radius(4.0).fill(ui::rgb(tone)))
                             .child(
                                 text(format!("{name} {total}"))
-                                    .font(face(11.5, 400.0))
+                                    .font(face(12.0, 400.0))
                                     .color(c.text_muted),
                             ),
                     )
@@ -687,7 +687,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                                     } else {
                                         sprint.status.clone()
                                     })
-                                    .font(face(10.5, 650.0))
+                                    .font(face(12.0, 500.0))
                                     .color(if active {
                                         ui::rgb("#4ade80")
                                     } else {
@@ -722,13 +722,13 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                                     t("tasks")
                                 }
                             ))
-                            .font(face(12.5, 400.0))
+                            .font(face(13.0, 400.0))
                             .color(c.text_base),
                         )
                         .child(spacer())
                         .child(
                             text(format!("{share}%"))
-                                .font(face(12.5, 700.0))
+                                .font(face(13.0, 500.0))
                                 .color(c.text_base),
                         ),
                 )
@@ -809,7 +809,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 })
                 .child(
                     text(name)
-                        .font(face(12.5, 600.0))
+                        .font(face(13.0, 500.0))
                         .color(c.text_base)
                         .truncate()
                         .grow(1.0)
@@ -817,7 +817,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 )
                 .child(
                     text(short_ago(at))
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_faint),
                 )
                 .on_press(move |s: &mut App| match note {
@@ -865,7 +865,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .child(spacer())
                 .child(
                     text(t("Target 4 sessions"))
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_muted),
                 ),
         )
@@ -880,7 +880,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                     } else {
                         format!("{}m", logged / 60)
                     })
-                    .font(ui::display(28.0, 700.0).lh(40.0))
+                    .font(ui::display(28.0, 500.0).lh(40.0))
                     .color(c.text_base),
                 )
                 .child(
@@ -945,7 +945,7 @@ pub fn home(s: &App, k: &Kit, body: El) -> El {
                 .child(el().size(6., 6.).radius(3.).fill(tone))
                 .child(
                     text(name)
-                        .font(face(13., 550.))
+                        .font(face(13.0, 500.0))
                         .color(c.text_base)
                         .grow(1.)
                         .w(0.)

@@ -417,14 +417,14 @@ fn stat(label: &str, value: String, note: El, k: &Kit) -> El {
         .child(ui::eyebrow(label, k))
         .child(
             text(value)
-                .font(ui::display(18.0, 800.0))
+                .font(ui::display(18.0, 500.0))
                 .color(k.c.text_base),
         )
         .child(note)
 }
 
 fn faint(words: String, k: &Kit) -> El {
-    text(words).font(face(11.5, 400.0)).color(k.c.text_faint)
+    text(words).font(face(12.0, 400.0)).color(k.c.text_faint)
 }
 
 fn green(name: &str) -> El {
@@ -435,7 +435,7 @@ fn green(name: &str) -> El {
         .fill(ui::rgb(OK).alpha(0.14))
         .child(
             text(name.to_owned())
-                .font(face(10.5, 650.0))
+                .font(face(12.0, 500.0))
                 .color(ui::rgb(OK)),
         )
 }
@@ -448,12 +448,12 @@ fn section(title: &str, note: &str, k: &Kit) -> El {
         .gap(3.0)
         .child(
             text(title.to_owned())
-                .font(face(12.5, 700.0))
+                .font(face(13.0, 500.0))
                 .color(k.c.text_base),
         )
         .child(
             text(note.to_owned())
-                .font(face(11.5, 400.0).lh(16.0))
+                .font(face(12.0, 400.0).lh(16.0))
                 .color(k.c.text_faint)
                 .wrap(),
         )
@@ -473,12 +473,12 @@ fn io(glyph: &'static Icon, name: &str, about: &str, action: Option<El>, k: &Kit
         .child(icon(glyph, 15.0).color(k.c.text_muted))
         .child(
             text(name.to_owned())
-                .font(face(12.5, 700.0))
+                .font(face(13.0, 500.0))
                 .color(k.c.text_base),
         )
         .child(
             text(about.to_owned())
-                .font(face(11.5, 400.0).lh(16.0))
+                .font(face(12.0, 400.0).lh(16.0))
                 .color(k.c.text_faint)
                 .wrap(),
         );
@@ -520,7 +520,7 @@ fn points(s: &App, k: &Kit) -> El {
                 } else {
                     super::parts::ago(point.created_at)
                 })
-                .font(face(12.5, 600.0))
+                .font(face(13.0, 500.0))
                 .color(k.c.text_base),
             )
             .child(faint(
@@ -556,7 +556,7 @@ fn points(s: &App, k: &Kit) -> El {
             detail.push_str(&format!(" · {}", point.path));
             words = words.child(
                 text(detail)
-                    .font(face(11.5, 400.0).lh(16.0))
+                    .font(face(12.0, 400.0).lh(16.0))
                     .color(k.c.text_faint)
                     .wrap(),
             );
@@ -764,7 +764,7 @@ fn recovery(s: &App, k: &Kit) -> El {
         .gap(3.0)
         .child(
             text(t("Recovery tools"))
-                .font(face(12.5, 700.0))
+                .font(face(13.0, 500.0))
                 .color(k.c.danger.fg),
         )
         .child(faint(
@@ -799,7 +799,7 @@ fn recovery(s: &App, k: &Kit) -> El {
         card = card.child(
             el().pt(8.0).child(
                 text(checked.clone())
-                    .font(face(11.5, 500.0))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_muted),
             ),
         );
@@ -825,14 +825,14 @@ pub(super) fn backup(s: &App, k: &Kit) -> El {
                         .gap(4.0)
                         .child(
                             text(t("Data safety center"))
-                                .font(ui::display(22.0, 800.0).lh(26.0))
+                                .font(ui::display(22.0, 500.0).lh(26.0))
                                 .color(k.c.text_base),
                         )
                         .child(
                             text(t(
                                 "Automatic restore points run in the background. Portable exports include the database and workspace files.",
                             ))
-                            .font(face(12.5, 400.0).lh(18.0))
+                            .font(face(13.0, 400.0).lh(18.0))
                             .color(k.c.text_muted)
                             .wrap(),
                         ),
@@ -961,14 +961,14 @@ pub(super) fn backup(s: &App, k: &Kit) -> El {
                     .gap(2.0)
                     .child(
                         text(t("Advanced restore, import, and recovery"))
-                            .font(face(12.5, 700.0))
+                            .font(face(13.0, 500.0))
                             .color(k.c.text_base),
                     )
                     .child(
                         text(t(
                             "Restore creates a separate workspace copy and never overwrites current data.",
                         ))
-                        .font(face(11.5, 400.0).lh(16.0))
+                        .font(face(12.0, 400.0).lh(16.0))
                         .color(k.c.text_faint)
                         .wrap(),
                     ),

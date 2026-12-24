@@ -958,7 +958,7 @@ fn switcher(s: &App, k: &Kit) -> El {
             .role("button")
             .label(t("Switch canvas"))
             .focusable(true)
-            .child(text(name).font(face(13.0, 700.0)).color(k.c.text_base))
+            .child(text(name).font(face(13.0, 500.0)).color(k.c.text_base))
             .child(icon(&ui::CHEVRON_DOWN, 14.0).color(k.c.text_muted))
             .on_press(|s: &mut App| s.board.menu = !s.board.menu),
     );
@@ -986,7 +986,7 @@ fn switcher(s: &App, k: &Kit) -> El {
                 .focusable(true)
                 .child(
                     text(canvas.name.clone())
-                        .font(face(12.5, 550.0))
+                        .font(face(13.0, 500.0))
                         .color(k.c.text_base),
                 )
                 .on_press(move |s: &mut App| show_canvas(s, id));
@@ -1128,7 +1128,7 @@ fn bottom(s: &App, k: &Kit) -> El {
         .px(8.0)
         .gap(6.0)
         .radius(9.0)
-        .child(text(note).font(face(11.5, 500.0)).color(k.c.text_faint));
+        .child(text(note).font(face(12.0, 500.0)).color(k.c.text_faint));
     let tinted =
         pick.filter(|item| matches!(item.kind.as_str(), "sticky" | "text" | "shape" | "stroke"));
     if tinted.is_some() || (pick.is_none() && pen) {
@@ -1198,7 +1198,7 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
         .child(
             el().w(40.0).center().child(
                 text(format!("{:.0}%", s.board.zoom * 100.0))
-                    .font(face(12.0, 700.0))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_base),
             ),
         )
@@ -1223,7 +1223,7 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press_tx(|s: &mut App, tx| tools::export(s, "svg", tx))
-                .child(text("SVG").font(face(8.5, 800.0)).color(k.c.text_muted)),
+                .child(text("SVG").font(face(11.0, 500.0)).color(k.c.text_muted)),
         )
         .child(
             tool(&ui::FIT, t("Fit to screen"), false, k)

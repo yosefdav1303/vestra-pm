@@ -84,7 +84,7 @@ fn heading(label: &str, n: usize, k: &Kit) -> El {
 
 fn paragraph(line: &str, k: &Kit) -> El {
     text(line.to_owned())
-        .font(face(13.5, 500.).lh(20.))
+        .font(face(14.0, 500.0).lh(20.))
         .color(k.c.text_base)
         .w_full()
         .wrap()
@@ -222,7 +222,7 @@ fn proposals(d: &Draft, k: &Kit) -> (El, Option<String>) {
             .child(
                 col().w(0.).grow(1.).gap(4.).child(field).child(
                     text(hint)
-                        .font(face(12., 500.))
+                        .font(face(12.0, 500.0))
                         .color(color)
                         .w_full()
                         .wrap(),
@@ -354,7 +354,7 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
                 )
                 .child(
                     text(t("Review meeting"))
-                        .font(face(17., 700.))
+                        .font(face(17.0, 500.0))
                         .color(c.text_base),
                 )
                 .child(spacer())

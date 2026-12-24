@@ -438,7 +438,7 @@ pub(super) fn section(s: &App, k: &Kit) -> El {
                     .fill(k.c.surface_raised)
                     .child(
                         text(format!("/{}", skill.id))
-                            .font(face(11.5, 600.0))
+                            .font(face(12.0, 500.0))
                             .color(k.c.text_base),
                     )
                     .child(

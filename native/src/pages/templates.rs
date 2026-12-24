@@ -241,7 +241,7 @@ fn card(
                         .child(page_icon(glyph, k))
                         .child(
                             text(name.to_owned())
-                                .font(ui::display(13.5, 800.0))
+                                .font(ui::display(13.5, 500.0))
                                 .color(k.c.text_base)
                                 .truncate()
                                 .grow(1.0)
@@ -396,7 +396,7 @@ pub fn templates(s: &App, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
                 )
                 .child(
                     text(format!("{count} {}", t("tasks")))
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(k.c.text_faint),
                 );
             cards.push(card(
@@ -421,7 +421,7 @@ pub fn templates(s: &App, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
             text(t(
                 "You have no templates of your own yet. Save a page as a template with the button at the top right.",
             ))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(k.c.text_muted),
         );
     }
@@ -454,7 +454,7 @@ pub fn templates(s: &App, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
                             .gap(8.0)
                             .center_y()
                             .child(square_chip(folder, k))
-                            .child(text(about).font(face(12.5, 400.0)).color(k.c.text_muted)),
+                            .child(text(about).font(face(13.0, 400.0)).color(k.c.text_muted)),
                     )
                     .child(
                         el().w_full()

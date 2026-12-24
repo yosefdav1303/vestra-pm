@@ -410,7 +410,7 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             Kind::Tidy { .. } => ["read canvas", "update canvas layout"],
         },
     );
-    let note = |words: String| text(words).font(face(11.5, 400.0)).color(c.text_faint);
+    let note = |words: String| text(words).font(face(12.0, 400.0)).color(c.text_faint);
     let mut body = col()
         .key(format!("chat-act-{turn}"))
         .w_full()
@@ -425,11 +425,11 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
                 .gap(8.0)
                 .center_y()
                 .child(square_chip(t(state).to_owned(), k))
-                .child(text(t(name)).font(face(12.5, 650.0)).color(c.text_base)),
+                .child(text(t(name)).font(face(13.0, 500.0)).color(c.text_base)),
         )
         .child(
             text(act.title.clone())
-                .font(face(13.5, 600.0))
+                .font(face(14.0, 500.0))
                 .color(c.text_base)
                 .wrap(),
         )

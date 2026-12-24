@@ -226,12 +226,12 @@ pub(super) fn suggestion(s: &App, k: &Kit) -> Option<El> {
                     clock(time),
                     clock(time + SESSION_SECONDS)
                 ))
-                .font(face(12., 500.))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_muted),
             )
             .child(
                 text(task.title.clone())
-                    .font(face(14., 650.))
+                    .font(face(14.0, 500.0))
                     .color(k.c.text_base)
                     .truncate(),
             )
@@ -306,7 +306,7 @@ fn field(
         .grow(1.)
         .w(0.)
         .gap(6.)
-        .child(text(t(label)).font(face(12., 500.)).color(k.c.text_muted))
+        .child(text(t(label)).font(face(12.0, 500.0)).color(k.c.text_muted))
         .child(
             TextInput::new(edit)
                 .width(None)
@@ -338,12 +338,12 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
             } else {
                 t("Change due date")
             })
-            .font(ui::display(19., 750.))
+            .font(ui::display(19., 500.0))
             .color(k.c.text_base),
         )
         .child(
             text(task.title.clone())
-                .font(face(17., 650.))
+                .font(face(17.0, 500.0))
                 .color(k.c.text_base)
                 .w_full()
                 .wrap(),
@@ -356,7 +356,7 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                 super::date_picker::display(day_of(original)?),
                 clock(original)
             ))
-            .font(face(12., 500.))
+            .font(face(12.0, 500.0))
             .color(k.c.text_muted),
         );
     }
@@ -416,7 +416,7 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                 )
                 .child(
                     text(t("Scheduling a session keeps the original due date."))
-                        .font(face(13., 400.))
+                        .font(face(13.0, 400.0))
                         .color(k.c.text_muted)
                         .wrap()
                         .w_full(),
@@ -440,7 +440,7 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
             pane = pane
                 .child(
                     text(format!("{} · {}", t("Possible time conflict"), conflict))
-                        .font(face(14., 600.))
+                        .font(face(14.0, 500.0))
                         .color(ui::rgb("#edbe5a"))
                         .w_full()
                         .wrap(),
@@ -451,7 +451,7 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     pane = pane
         .child(
             text(info)
-                .font(face(13., 500.))
+                .font(face(13.0, 500.0))
                 .color(if valid { k.c.text_base } else { k.c.danger.fg })
                 .w_full()
                 .wrap(),
@@ -508,7 +508,7 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
             .center_y()
             .child(
                 text(clock(time))
-                    .font(face(12., 500.))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_muted),
             )
             .child(
@@ -519,7 +519,7 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
                     .radius(5.)
                     .fill(tone.alpha(0.1))
                     .border_sides([0., 0., 0., 2.], tone)
-                    .child(text(label).font(face(13., 600.)).color(tone).truncate()),
+                    .child(text(label).font(face(13.0, 500.0)).color(tone).truncate()),
             )
     };
     if s.page != Page::Calendar || s.cal.tasks {
@@ -626,7 +626,7 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
             .scroll(rune::ScrollSpec::default())
             .child(
                 text(long_label(day))
-                    .font(ui::display(18., 750.))
+                    .font(ui::display(18., 500.0))
                     .color(k.c.text_base),
             );
     }

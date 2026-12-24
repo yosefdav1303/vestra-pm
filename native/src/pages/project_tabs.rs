@@ -24,7 +24,7 @@ fn chip(words: String, ink: Color) -> El {
         .center()
         .radius(9.5)
         .fill(ink.alpha(0.14))
-        .child(text(words).font(face(10.5, 650.0)).color(ink))
+        .child(text(words).font(face(12.0, 500.0)).color(ink))
 }
 
 fn status_ink(status: &str, k: &Kit) -> Color {
@@ -63,7 +63,7 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El
                 .on_press(move |s: &mut App| s.projects.page.filter = id)
                 .child(
                     text(format!("{name} · {count}"))
-                        .font(face(11.5, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(if on { c.text_base } else { c.text_muted }),
                 ),
         );
@@ -79,7 +79,7 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El
     let cell = |index: usize, child: El| el().w(WIDTHS[index]).px(10.0).child(child);
     let head_text = |words: &str| {
         text(words.to_owned())
-            .font(face(11.5, 600.0))
+            .font(face(12.0, 500.0))
             .color(c.text_muted)
     };
     let head = row()
@@ -128,7 +128,7 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El
                 .child(
                     el().grow(1.0).w(0.0).px(10.0).child(
                         text(task.title.clone())
-                            .font(face(12.5, 600.0))
+                            .font(face(13.0, 500.0))
                             .color(c.text_base)
                             .truncate()
                             .on_press(move |s: &mut App| s.edit_task(id)),

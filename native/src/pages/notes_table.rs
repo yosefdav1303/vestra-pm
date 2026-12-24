@@ -223,7 +223,7 @@ fn foot(glyph: &'static rune::Icon, words: &str, k: &Kit) -> El {
         .child(icon(glyph, 11.0).color(k.c.text_faint))
         .child(
             text(words.to_owned())
-                .font(face(11.5, 500.0))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_muted),
         )
 }

@@ -151,7 +151,7 @@ fn entry(s: &App, e: &Event, k: &Kit) -> Option<El> {
             .child(ui::label(date, k).w(58.))
             .child(
                 text(label)
-                    .font(face(13., 520.))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .grow(1.)
                     .w(0.)
@@ -172,7 +172,7 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
         .gap(8.)
         .child(
             text(t("Weekly digest"))
-                .font(ui::display(26., 750.))
+                .font(ui::display(26., 500.0))
                 .color(k.c.text_base),
         )
         .child(
@@ -257,7 +257,7 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
                 .child(spacer())
                 .child(
                     text(count.to_string())
-                        .font(face(14., 660.))
+                        .font(face(14.0, 500.0))
                         .color(k.c.text_base),
                 ),
         );

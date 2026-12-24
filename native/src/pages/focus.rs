@@ -8,7 +8,7 @@ use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, SelectOption, TextInput};
 
 use crate::i18n::t;
-use crate::ui::{self, day_of, is_open};
+use crate::ui::{self, Finish, day_of, is_open};
 use crate::{App, select};
 
 const AMBER: &str = "#edbe5a";
@@ -440,12 +440,11 @@ fn button(glyph: &'static Icon, label: &str, primary: bool, k: &Kit) -> El {
         .focusable(true)
         .press_on_return()
         .child(icon(glyph, 14.0).color(ink))
-        .child(text(label.to_owned()).font(face(12.0, 650.0)).color(ink));
+        .child(text(label.to_owned()).font(face(12.0, 500.0)).color(ink));
     item = if primary {
         item.fill(ui::rgb("#e5e5e5"))
     } else {
-        item.border(1.0, k.c.text_base.alpha(0.16))
-            .hover_fill(k.c.hover)
+        item.raised(k)
     };
     item
 }
@@ -499,7 +498,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     t("focus")
                 }
             ))
-            .font(face(10.5, 650.0))
+            .font(face(12.0, 500.0))
             .color(accent),
         );
     let share: f32 = (1.0 - shown as f32 / total.max(1) as f32).clamp(0.0, 1.0);
@@ -520,7 +519,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     text(clock(shown))
                         .font(TextStyle {
                             tracking: -2.56,
-                            ..ui::display(64.0, 800.0).lh(68.0)
+                            ..ui::display(64.0, 500.0).lh(68.0)
                         })
                         .color(c.text_base),
                 )
@@ -635,7 +634,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .build(k),
             )
     };
-    let words = |label: &'static str| text(label).font(face(12.5, 400.0)).color(c.text_muted);
+    let words = |label: &'static str| text(label).font(face(13.0, 400.0)).color(c.text_muted);
     let custom = row()
         .gap(8.0)
         .center_y()
@@ -677,15 +676,15 @@ fn stat(label: &str, value: String, note: String, k: &Kit) -> El {
         .w(0.0)
         .child(
             text(label.to_uppercase())
-                .font(face(10.0, 700.0).tracking(1.2))
+                .font(face(11.0, 500.0).tracking(1.2))
                 .color(k.c.text_faint),
         )
         .child(
             text(value)
-                .font(ui::display(26.0, 800.0).lh(42.0))
+                .font(ui::display(26.0, 500.0).lh(42.0))
                 .color(k.c.text_base),
         )
-        .child(text(note).font(face(11.5, 400.0)).color(k.c.text_faint))
+        .child(text(note).font(face(12.0, 400.0)).color(k.c.text_faint))
 }
 
 fn side(s: &App, k: &Kit) -> El {
@@ -780,14 +779,14 @@ fn side(s: &App, k: &Kit) -> El {
         names = names.child(
             row().grow(1.0).w(0.0).center().child(
                 text(day.format("%a").to_string())
-                    .font(face(11.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(c.text_faint),
             ),
         );
     }
     let h2 = |words: &'static str| {
         text(words)
-            .font(ui::display(15.0, 750.0))
+            .font(ui::display(15.0, 500.0))
             .color(c.text_base)
     };
     let chart = card(k)
@@ -800,7 +799,7 @@ fn side(s: &App, k: &Kit) -> El {
                 .child(el().grow(1.0))
                 .child(
                     text(t("sessions per day · target 4"))
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(c.text_faint),
                 ),
         )
@@ -818,7 +817,7 @@ fn side(s: &App, k: &Kit) -> El {
             text(t(
                 "No sessions yet. Finish one focus session to start tracking.",
             ))
-            .font(face(11.5, 400.0))
+            .font(face(12.0, 400.0))
             .color(c.text_faint),
         );
     }
@@ -846,7 +845,7 @@ fn side(s: &App, k: &Kit) -> El {
                 .center_y()
                 .child(
                     text(name)
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_base)
                         .truncate()
                         .grow(1.0),
@@ -862,7 +861,7 @@ fn side(s: &App, k: &Kit) -> El {
                 .child(
                     row().w(54.0).child(el().grow(1.0)).child(
                         text(duration(seconds))
-                            .font(face(12.5, 400.0))
+                            .font(face(13.0, 400.0))
                             .color(c.text_muted),
                     ),
                 ),

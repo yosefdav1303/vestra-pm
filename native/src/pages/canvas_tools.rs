@@ -571,7 +571,7 @@ pub fn flyout(s: &App, k: &Kit) -> Option<El> {
     let title = |words: &str| {
         el().px(8.0).pb(4.0).child(
             text(words.to_uppercase())
-                .font(face(10.0, 700.0))
+                .font(face(11.0, 500.0))
                 .color(c.text_faint),
         )
     };

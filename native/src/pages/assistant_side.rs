@@ -225,7 +225,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                             .child(square_chip((index + 1).to_string(), k))
                             .child(
                                 text(title)
-                                    .font(face(12.5, 650.0))
+                                    .font(face(13.0, 500.0))
                                     .color(c.text_base)
                                     .truncate(),
                             ),
@@ -270,7 +270,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                                 .child(square_chip((web + index + 1).to_string(), k))
                                 .child(
                                     text(source.title.clone())
-                                        .font(face(12.5, 650.0))
+                                        .font(face(13.0, 500.0))
                                         .color(c.text_base)
                                         .truncate(),
                                 ),

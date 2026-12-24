@@ -20,7 +20,7 @@ fn green(words: &str) -> El {
         .fill(ui::rgb(OK).alpha(0.14))
         .child(
             text(words.to_owned())
-                .font(face(10.5, 650.0))
+                .font(face(12.0, 500.0))
                 .color(ui::rgb(OK)),
         )
 }
@@ -289,7 +289,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
         .gap(14.)
         .child(
             text(found)
-                .font(face(14., 650.))
+                .font(face(14.0, 500.0))
                 .color(if matches!(state, State::Failed(..) | State::Limited(_)) {
                     k.c.danger.fg
                 } else {
@@ -300,7 +300,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
         )
         .child(
             text(versions)
-                .font(ui::display(22., 750.))
+                .font(ui::display(22., 500.0))
                 .color(k.c.text_base),
         );
     if let Some(last) = s.set.last_check {
@@ -328,7 +328,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
             .center_y()
             .child(
                 text(t("Updates"))
-                    .font(ui::display(25., 750.))
+                    .font(ui::display(25., 500.0))
                     .color(k.c.text_base),
             )
             .child(el().grow(1.))
@@ -394,7 +394,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
     if groups.is_empty() {
         return page.child(
             text(t("No detailed notes are available for this release."))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(k.c.text_muted),
         );
     }
@@ -402,7 +402,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
     for (title, items) in groups {
         let mut card = ui::card(k).w_full().px(10.0).py(10.0).gap(3.0).child(
             text(title)
-                .font(face(12.5, 700.0))
+                .font(face(13.0, 500.0))
                 .color(k.c.text_base)
                 .wrap(),
         );

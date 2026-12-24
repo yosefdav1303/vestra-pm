@@ -186,7 +186,7 @@ pub(super) fn search_bar(body: &TextEdit, search: &Search, k: &Kit) -> El {
         .child(col().grow(1.).w(0.).child(find))
         .child(
             text(count.to_string())
-                .font(face(12., 550.))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_muted),
         )
         .child(
@@ -226,7 +226,7 @@ pub(super) fn editor(s: &App, search: &Search, window_h: f32, k: &Kit) -> El {
         .center_y()
         .child(
             text(s.note_title.text.clone())
-                .font(face(17., 680.))
+                .font(face(17.0, 500.0))
                 .color(k.c.text_base)
                 .truncate()
                 .grow(1.)
@@ -292,7 +292,7 @@ pub(super) fn editor(s: &App, search: &Search, window_h: f32, k: &Kit) -> El {
         .child(search_bar)
         .child(area)
         .child(spacer())
-        .child(text(status).font(face(12., 500.)).color(k.c.text_muted))
+        .child(text(status).font(face(12.0, 500.0)).color(k.c.text_muted))
 }
 
 #[cfg(test)]

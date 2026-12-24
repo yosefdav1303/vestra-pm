@@ -115,7 +115,7 @@ pub fn preview(s: &App, k: &Kit) -> Option<El> {
     let titles: Vec<&str> = tasks.iter().map(|task| task.title.as_str()).collect();
     let line = |label: String, ink| {
         text(label)
-            .font(face(11.0, 400.0))
+            .font(face(12.0, 400.0))
             .color(ink)
             .w_full()
             .truncate()
@@ -139,7 +139,7 @@ pub fn preview(s: &App, k: &Kit) -> Option<El> {
                         .gap(2.0)
                         .child(
                             text(t("Preview bulk edit"))
-                                .font(face(11.0, 700.0))
+                                .font(face(12.0, 500.0))
                                 .color(c.text_base),
                         )
                         .child(line(

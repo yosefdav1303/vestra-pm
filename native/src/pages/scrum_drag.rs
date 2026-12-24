@@ -123,7 +123,7 @@ pub fn ghost(s: &App, k: &Kit) -> Option<El> {
             .opacity(0.92)
             .child(
                 text(task.title.clone())
-                    .font(face(12.5, 600.0).lh(17.5))
+                    .font(face(13.0, 500.0).lh(17.5))
                     .color(k.c.text_base)
                     .wrap(),
             ),

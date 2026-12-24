@@ -245,7 +245,7 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
                 } else {
                     t("Nothing archived.")
                 })
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.text_muted),
             ),
         );

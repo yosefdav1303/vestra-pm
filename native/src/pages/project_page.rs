@@ -8,7 +8,7 @@ use vestra_core::{Project, Task};
 
 use super::calendar::face;
 use crate::i18n::t;
-use crate::ui::{self, day_of};
+use crate::ui::{self, Finish, day_of};
 use crate::{App, Page, select};
 
 const AMBER: &str = "#edbe5a";
@@ -225,7 +225,7 @@ fn link(words: &str, k: &Kit) -> El {
         .press_on_return()
         .child(
             text(words.to_owned())
-                .font(face(12.0, 600.0))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_muted),
         )
 }
@@ -338,10 +338,10 @@ fn kpi(name: &str, value: String, ink: Color, below: El, k: &Kit) -> El {
         .gap(4.0)
         .child(
             text(name.to_owned())
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(k.c.text_muted),
         )
-        .child(text(value).font(ui::display(24.0, 800.0)).color(ink))
+        .child(text(value).font(ui::display(24.0, 500.0)).color(ink))
         .child(below)
 }
 
@@ -387,7 +387,7 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
                             )
                             .children(linked.then(|| {
                                 text(file.location.clone())
-                                    .font(face(10.5, 400.0))
+                                    .font(face(12.0, 400.0))
                                     .color(k.c.text_faint)
                                     .truncate()
                             })),
@@ -632,8 +632,7 @@ fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
         el().size(28.0, 28.0)
             .center()
             .radius(7.0)
-            .border(1.0, c.text_base.alpha(0.16))
-            .hover_fill(c.hover)
+            .raised(k)
             .role("button")
             .label(label.to_owned())
             .focusable(true)
@@ -786,7 +785,7 @@ fn tabs(s: &App, sum: &Sums, files: usize, notes: usize, k: &Kit) -> El {
                 .press_on_return()
                 .on_press(move |s: &mut App| go(s, id))
                 .child(icon(glyph, 14.0).color(ink))
-                .child(text(label).font(face(12.5, 600.0)).color(ink)),
+                .child(text(label).font(face(13.0, 500.0)).color(ink)),
         );
     }
     line

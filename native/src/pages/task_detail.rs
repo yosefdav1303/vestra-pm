@@ -408,7 +408,7 @@ fn chip(words: String, k: &Kit) -> El {
         .fill(k.c.hover)
         .child(
             text(words)
-                .font(rune::TextStyle::new(9.5, 700.0))
+                .font(rune::TextStyle::new(11.0, 500.0))
                 .color(k.c.text_muted),
         )
 }
@@ -535,7 +535,7 @@ fn moves(s: &App, task: &Task, k: &Kit) -> El {
             .label(ui::status_label(status))
             .child(
                 text(ui::status_label(status))
-                    .font(rune::TextStyle::new(12.0, 600.0))
+                    .font(rune::TextStyle::new(12.0, 500.0))
                     .color(if active {
                         k.c.text_base
                     } else if allowed {

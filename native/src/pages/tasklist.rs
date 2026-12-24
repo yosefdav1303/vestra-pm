@@ -8,7 +8,7 @@ use vestra_core::Task;
 
 use super::task_views;
 use crate::i18n::t;
-use crate::ui::{self, day_of, is_open};
+use crate::ui::{self, Finish, day_of, is_open};
 use crate::{App, Page};
 
 const BLUE: &str = "#6bbfe8";
@@ -69,7 +69,7 @@ pub fn work_tabs(s: &App, k: &Kit) -> El {
             .focusable(true)
             .press_on_return()
             .child(icon(glyph, 14.0).color(ink))
-            .child(text(t(name)).font(face(12.5, 500.0)).color(ink));
+            .child(text(t(name)).font(face(13.0, 500.0)).color(ink));
         if on {
             item = item.fill(k.c.layer_02);
         }
@@ -97,14 +97,13 @@ fn button(glyph: &'static Icon, words: String, k: &Kit) -> El {
         .gap(6.0)
         .center()
         .radius(7.0)
-        .border(1.0, k.c.text_base.alpha(0.16))
-        .hover_fill(k.c.hover)
+        .raised(k)
         .role("button")
         .label(words.clone())
         .focusable(true)
         .press_on_return()
         .child(icon(glyph, 14.0).color(k.c.text_base))
-        .child(text(words).font(face(11.5, 650.0)).color(k.c.text_base))
+        .child(text(words).font(face(12.0, 500.0)).color(k.c.text_base))
 }
 
 fn chip(ink: Color) -> El {
@@ -118,7 +117,7 @@ fn chip(ink: Color) -> El {
 }
 
 fn words(label: String, ink: Color) -> El {
-    text(label).font(face(10.5, 650.0)).color(ink)
+    text(label).font(face(12.0, 500.0)).color(ink)
 }
 
 fn status_ink(status: &str, k: &Kit) -> Color {
@@ -155,7 +154,7 @@ fn head(s: &App, k: &Kit) -> El {
             .child(icon(glyph, 12.0).color(k.c.text_faint))
             .child(
                 text(label)
-                    .font(face(10.5, 600.0).tracking(0.42))
+                    .font(face(12.0, 500.0).tracking(0.42))
                     .color(k.c.text_faint),
             )
     };
@@ -250,7 +249,7 @@ fn status_menu(s: &App, k: &Kit, layer: &mut Vec<El>, task: &Task, trigger: El) 
             .child(el().size(7.0, 7.0).radius(3.5).fill(ink))
             .child(
                 text(ui::status_label(status))
-                    .font(face(12.5, 500.0))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .grow(1.0)
                     .min_w(0.0)
@@ -280,7 +279,7 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
     let on = s.tasks.picked.contains(&id);
     let done = task.status == "done";
     let plain =
-        |label: String, ink: Color| text(label).font(face(12., 400.0)).color(ink).truncate();
+        |label: String, ink: Color| text(label).font(face(12.0, 400.0)).color(ink).truncate();
     let code = if task.requirement.is_empty() {
         format!("TSK-{id:03}")
     } else {
@@ -308,7 +307,7 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let length = task.title.len();
     let mut title = text(task.title.clone())
-        .font(face(12.5, 700.0))
+        .font(face(13.0, 500.0))
         .color(if done { c.text_muted } else { c.text_base })
         .truncate()
         .role("button")
@@ -627,12 +626,12 @@ fn table(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     )
                     .child(
                         text(group.name.clone())
-                            .font(face(11.0, 650.0).tracking(0.22))
+                            .font(face(12.0, 500.0).tracking(0.22))
                             .color(c.text_muted),
                     )
                     .child(
                         text(group.items.len().to_string())
-                            .font(face(11.0, 500.0))
+                            .font(face(12.0, 500.0))
                             .color(c.text_faint),
                     )
                     .on_press(move |s: &mut App| {
@@ -682,7 +681,7 @@ fn table(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .press_on_return()
                 .child(
                     text(t("New task"))
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_faint),
                 )
                 .on_press(move |s: &mut App| s.tasks.adding = Some(key.clone()))
@@ -710,10 +709,10 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .center_y()
         .child(
             text("Tasks")
-                .font(ui::display(22.0, 800.0))
+                .font(ui::display(22.0, 500.0))
                 .color(c.text_base),
         )
-        .child(text(count).font(face(12.5, 400.0)).color(c.text_muted));
+        .child(text(count).font(face(13.0, 400.0)).color(c.text_muted));
     let quick = row()
         .w_full()
         .min_h(42.0)
@@ -785,15 +784,14 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .gap(8.0)
                 .center()
                 .radius(7.0)
-                .border(1.0, c.text_base.alpha(0.16))
-                .hover_fill(c.hover)
+                .raised(k)
                 .role("button")
                 .label(t("Saved views"))
                 .focusable(true)
                 .press_on_return()
                 .child(
                     text(t("Saved views"))
-                        .font(face(12.5, 500.0))
+                        .font(face(13.0, 500.0))
                         .color(c.text_base),
                 )
                 .child(icon(&ui::CHEVRON_DOWN, 14.0).color(c.text_muted)),
@@ -823,7 +821,7 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(icon(&ui::SETTINGS, 14.0).color(c.text_muted))
                 .child(
                     text(t("Properties"))
-                        .font(face(11.5, 650.0))
+                        .font(face(12.0, 500.0))
                         .color(c.text_muted),
                 ),
         ));

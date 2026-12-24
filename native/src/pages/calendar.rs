@@ -10,7 +10,7 @@ use vestra_core::Task;
 use super::notch::{add_reminder_at, reminders, remove_reminder};
 use crate::App;
 use crate::i18n::{self, t};
-use crate::ui::{self, day_of, today};
+use crate::ui::{self, Finish, day_of, today};
 
 const BLUE: &str = "#6bbfe8";
 const AMBER: &str = "#edbe5a";
@@ -256,7 +256,7 @@ pub(super) fn small(label: &str, on: bool, k: &Kit) -> El {
     if on {
         item = item.border(1.0, k.c.text_base.alpha(0.16));
     }
-    item.child(text(label.to_owned()).font(face(11.5, 650.0)).color(if on {
+    item.child(text(label.to_owned()).font(face(12.0, 500.0)).color(if on {
         k.c.text_base
     } else {
         k.c.text_muted
@@ -267,8 +267,7 @@ pub(super) fn arrow(glyph: &'static Icon, label: &str, k: &Kit) -> El {
     el().size(26.0, 26.0)
         .center()
         .radius(7.0)
-        .border(1.0, k.c.text_base.alpha(0.16))
-        .hover_fill(k.c.hover)
+        .raised(k)
         .role("button")
         .label(label.to_owned())
         .focusable(true)
@@ -293,7 +292,7 @@ fn head(s: &App, k: &Kit) -> El {
         .center_y()
         .child(
             text(format!("{} {}", month_name(s.month), s.month.year()))
-                .font(ui::display(20.0, 750.0))
+                .font(ui::display(20.0, 500.0))
                 .color(k.c.text_base),
         )
         .child(
@@ -363,8 +362,7 @@ fn head(s: &App, k: &Kit) -> El {
             .gap(6.0)
             .center()
             .radius(7.0)
-            .border(1.0, k.c.text_base.alpha(0.16))
-            .hover_fill(k.c.hover)
+            .raised(k)
             .role("button")
             .label(filter.clone())
             .focusable(true)
@@ -373,7 +371,7 @@ fn head(s: &App, k: &Kit) -> El {
             .child(icon(&ui::FILTER, 14.0).color(k.c.text_base))
             .children(
                 (!s.cal.tasks || !s.cal.sprints)
-                    .then(|| text(filter).font(face(11.5, 650.)).color(k.c.text_base)),
+                    .then(|| text(filter).font(face(12.0, 500.0)).color(k.c.text_base)),
             )
             .on_press(|s: &mut App| {
                 (s.cal.tasks, s.cal.sprints) = match (s.cal.tasks, s.cal.sprints) {
@@ -390,7 +388,7 @@ fn event(entry: &Entry, day: NaiveDate, k: &Kit) -> El {
     let ink = entry.ink(k);
     let done = entry.task.is_some_and(|task| task.status == "done");
     let mut words = text(entry.label.clone())
-        .font(face(11.0, 600.0).lh(15.0))
+        .font(face(12.0, 500.0).lh(15.0))
         .color(ink)
         .truncate();
     if done {
@@ -435,7 +433,7 @@ fn cell(
     let c = &k.c;
     let max = if s.cal.span == Span::Week { 12 } else { 3 };
     let in_month = day.month() == s.month.month();
-    let number = text(day.day().to_string()).font(face(12.0, 650.0).lh(18.0));
+    let number = text(day.day().to_string()).font(face(12.0, 500.0).lh(18.0));
     let number = if day == today() {
         el().px(7.0)
             .radius(10.0)
@@ -472,7 +470,7 @@ fn cell(
     }
     let more = |count: usize| {
         text(format!("+{count} {}", t("more")))
-            .font(face(11.5, 400.0))
+            .font(face(12.0, 400.0))
             .color(c.text_faint)
     };
     let count = entries.map_or(0, Vec::len);
@@ -498,7 +496,7 @@ fn cell(
                 .child(icon(&ui::BELL, 12.0).color(ui::rgb(AMBER)))
                 .child(
                     text(format!("{} {words}", clock(at.unwrap_or(0))))
-                        .font(face(11.0, 600.0).lh(15.0))
+                        .font(face(12.0, 500.0).lh(15.0))
                         .color(ui::rgb(AMBER))
                         .truncate(),
                 ),
@@ -552,14 +550,14 @@ fn agenda(
                     .child(icon(&ui::BELL, 12.0).color(ui::rgb(AMBER)))
                     .child(
                         text(words.clone())
-                            .font(face(12.5, 400.0))
+                            .font(face(13.0, 400.0))
                             .color(ui::rgb(AMBER))
                             .truncate()
                             .grow(1.0),
                     )
                     .child(
                         text(clock(at.unwrap_or(0)))
-                            .font(face(11.5, 400.0))
+                            .font(face(12.0, 400.0))
                             .color(c.text_faint),
                     ),
             );
@@ -572,7 +570,7 @@ fn agenda(
                 .child(dot(entry.ink(k)))
                 .child(
                     text(entry.label.clone())
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_base)
                         .truncate()
                         .grow(1.0),
@@ -584,7 +582,7 @@ fn agenda(
                     .radius(8.0)
                     .hover_fill(c.hover)
                     .on_press(move |s: &mut App| s.edit_task(id))
-                    .child(text(code(task)).font(face(11.5, 400.0)).color(c.text_faint));
+                    .child(text(code(task)).font(face(12.0, 400.0)).color(c.text_faint));
             }
             lines = lines.child(line);
         }
@@ -614,7 +612,7 @@ fn agenda(
         list = list.child(
             el().py(14.0).child(
                 text(t("Nothing scheduled this month."))
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(c.text_muted),
             ),
         );
@@ -722,7 +720,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
     };
     let note = |words: String| {
         text(words)
-            .font(face(11.5, 400.0).lh(16.0))
+            .font(face(12.0, 400.0).lh(16.0))
             .color(c.text_faint)
             .w_full()
             .wrap()
@@ -741,7 +739,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
             .focusable(true)
             .press_on_return()
             .on_press(move |s: &mut App| s.cal.reminder = reminder)
-            .child(text(name).font(face(11.0, 600.0)).color(if on {
+            .child(text(name).font(face(12.0, 500.0)).color(if on {
                 c.text_base
             } else {
                 c.text_muted
@@ -787,7 +785,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
             .on_press_tx(submit)
             .child(
                 text(t("Add"))
-                    .font(face(11.5, 650.0))
+                    .font(face(12.0, 500.0))
                     .color(ui::rgb("#171717")),
             ),
     );
@@ -858,13 +856,13 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
             .border(1.0, ui::rgb(AMBER).alpha(0.45))
             .child(
                 text(t("Possible time conflict"))
-                    .font(face(12.0, 700.0))
+                    .font(face(12.0, 500.0))
                     .color(ui::rgb(AMBER)),
             );
         for clash in clashes {
             warning = warning.child(
                 text(clash)
-                    .font(face(11.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(c.text_muted)
                     .w_full()
                     .wrap(),
@@ -883,12 +881,12 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                     .child(icon(&ui::BELL, 12.0).color(c.text_muted))
                     .child(
                         text(clock(at.unwrap_or(0)))
-                            .font(face(12.5, 700.0))
+                            .font(face(13.0, 500.0))
                             .color(c.text_base),
                     )
                     .child(
                         text(words.clone())
-                            .font(face(12.5, 400.0))
+                            .font(face(13.0, 400.0))
                             .color(c.text_base)
                             .truncate()
                             .grow(1.0),
@@ -920,7 +918,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                     .child(
                         row().gap(8.0).center_y().child(dot(ui::rgb(OK))).child(
                             text(entry.label.clone())
-                                .font(face(12.5, 700.0))
+                                .font(face(13.0, 500.0))
                                 .color(c.text_base),
                         ),
                     )
@@ -973,7 +971,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                         .child(check)
                         .child(
                             text(entry.label.clone())
-                                .font(face(12.5, 700.0))
+                                .font(face(13.0, 500.0))
                                 .color(c.text_base)
                                 .truncate()
                                 .grow(1.0)
@@ -1064,7 +1062,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                 .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
                 .child(
                     text(task.title.clone())
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_base)
                         .truncate()
                         .grow(1.0),

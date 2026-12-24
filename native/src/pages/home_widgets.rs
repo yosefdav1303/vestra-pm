@@ -88,7 +88,7 @@ pub fn menu(s: &App, k: &Kit) -> Option<El> {
                 .press_on_return()
                 .on_press(move |s: &mut App| toggle(s, id))
                 .child(check)
-                .child(text(t(name)).font(face(12.5, 500.0)).color(c.text_base)),
+                .child(text(t(name)).font(face(13.0, 500.0)).color(c.text_base)),
         );
     }
     Some(
