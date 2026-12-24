@@ -2,7 +2,8 @@
 
 use super::parts::face;
 use crate::i18n::t;
-use crate::{App, Page, ui};
+use crate::ui::{self, Finish};
+use crate::{App, Page};
 use rune::{El, col, el, icon, row, spacer, text};
 use rune_kit::Kit;
 
@@ -44,7 +45,7 @@ pub fn button(s: &App, small: bool, k: &Kit) -> El {
         return button;
     }
     button
-        .child(text(name).font(ui::display(13.0, 700.0)).color(c.text_base))
+        .child(text(name).font(ui::display(13.0, 500.0)).color(c.text_base))
         .children(news.then(|| super::bot_remind::dot(k)))
         .child(icon(&ui::CHEVRONS, 15.0).color(c.text_base))
 }
@@ -110,11 +111,11 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .child(
                 col()
                     .gap(1.0)
-                    .child(text(name).font(face(12.5, 650.0)).color(c.text_base))
-                    .child(text(t(about)).font(face(11.0, 400.0)).color(c.text_muted)),
+                    .child(text(name).font(face(13.0, 650.0)).color(c.text_base))
+                    .child(text(t(about)).font(face(12.0, 400.0)).color(c.text_muted)),
             )
             .child(spacer())
-            .children((news > 0).then(|| text(news.to_string()).font(face(11.0, 600.0)).color(c.text_muted)))
+            .children((news > 0).then(|| text(news.to_string()).font(face(12.0, 600.0)).color(c.text_muted)))
             .children(here.then(|| icon(&ui::CHECK, 13.0).color(c.text_base)))
             .on_press(move |s: &mut App| go(s, bot))
     };
@@ -131,9 +132,7 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .padding(4.0)
             .gap(1.0)
             .radius(10.0)
-            .fill(c.layer_01)
-            .border(1.0, c.border_muted)
-            .shadow(12.0, 32.0, rune::Color::BLACK.alpha(0.45))
+            .floating(k)
             .absolute(left, top)
             .child(item("switch-vestra", "Vestra", "Notes, tasks and projects", false))
             .child(item("switch-bot", "Vestra Bot", "Ask, search and automate", true)),

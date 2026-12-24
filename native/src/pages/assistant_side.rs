@@ -679,8 +679,7 @@ fn fact_list(s: &App, k: &Kit, keys: &str) -> El {
             .py(10.0)
             .gap(8.0)
             .radius(10.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_muted);
+            .surface(k);
         if memory.editing.as_ref() == Some(id) {
             list = list.child(card.child(edit_form(memory, k, keys)));
             continue;
@@ -855,14 +854,13 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .px(12.)
                     .py(10.)
                     .radius(10.)
-                    .fill(c.layer_01)
-                    .border(1., c.border_muted)
+                    .surface(k)
                     .role("button")
                     .label(title.clone())
                     .focusable(true)
                     .press_on_return()
                     .on_press(move |s: &mut App| super::bot_requests::open_source(s, id))
-                    .child(text(title).font(face(12.5, 550.)).color(c.text_base).wrap()),
+                    .child(text(title).font(face(13.0, 550.)).color(c.text_base).wrap()),
             ),
         );
     }

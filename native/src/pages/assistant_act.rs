@@ -610,7 +610,7 @@ pub fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             _ => "Applied",
         },
         match act.kind {
-            Kind::Create { .. } => "Create task",
+            Kind::Create { .. } => "Create a task",
             Kind::Note { .. } => "Create note",
             Kind::Edit { set: Set::Trash, .. } => "Move to Trash",
             Kind::Edit { .. } => "Change task",

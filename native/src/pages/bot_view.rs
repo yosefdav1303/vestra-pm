@@ -622,10 +622,17 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
         .key("bot-rail")
         .w(RAIL)
         .h_full()
-        .fill(ui::rgb("#0c0e11"))
+        .fill(ui::side())
         .border_sides([0., 1., 0., 0.], k.c.border_muted)
         .child(head)
         .child(list)
+        // The sidebar that shows this card is not on the bot page.
+        .children(super::update_card(s, k).map(|card| el().w_full().px(10.).pt(8.).pb(2.).child(card)))
+}
+
+/// What the conversation is written on: a step lighter than the bot list beside it.
+fn paper(k: &Kit) -> rune::Color {
+    k.c.layer_01
 }
 
 const HEAD: f32 = 44.;
@@ -988,7 +995,7 @@ pub(super) fn suggestions(s: &App, k: &Kit) -> El {
                 .child(spacer())
                 .child(
                     text(t(about))
-                        .font(face(12.5, 400.))
+                        .font(face(13.0, 400.))
                         .color(k.c.text_muted)
                         .truncate(),
                 )
@@ -1354,6 +1361,7 @@ pub fn assistant(
         .w(0.)
         .grow(1.)
         .h_full()
+        .fill(paper(k))
         .child(header(s, k, docked, width, frame));
     // The profile and an open skill form show a problem where it is fixed.
     let placed = profile || (matches!(s.bot_ui.mode, Mode::Chat) && super::bot_learn::form_open(s));

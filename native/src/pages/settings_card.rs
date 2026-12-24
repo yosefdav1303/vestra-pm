@@ -26,14 +26,14 @@ const SHOWN: usize = 8;
 
 fn faint(words: impl Into<String>, k: &Kit) -> El {
     text(words.into())
-        .font(face(11.5, 400.0).lh(16.0))
+        .font(face(12.0, 400.0).lh(16.0))
         .color(k.c.text_faint)
         .wrap()
 }
 
 fn strong(words: &str, k: &Kit) -> El {
     text(words.to_owned())
-        .font(face(12.5, 600.0))
+        .font(face(13.0, 500.0))
         .color(k.c.text_base)
 }
 
@@ -52,7 +52,7 @@ fn link(words: &str, k: &Kit) -> El {
         .press_on_return()
         .child(
             text(words.to_owned())
-                .font(face(11.5, 600.0))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_base),
         )
 }
@@ -281,7 +281,7 @@ fn models(
     }
     let words = if gone {
         text(t("The model you chose is no longer offered. Choose another one."))
-            .font(face(11.5, 500.0).lh(16.0))
+            .font(face(12.0, 500.0).lh(16.0))
             .color(k.c.warning.fg)
             .wrap()
     } else {
@@ -326,7 +326,7 @@ fn trouble(s: &App, index: usize, k: &Kit) -> Option<El> {
     let id = MAKERS[index].id;
     let mut lines = col().w_full().gap(4.0).child(
         text(words.clone())
-            .font(face(11.5, 500.0).lh(16.0))
+            .font(face(12.0, 500.0).lh(16.0))
             .color(k.c.danger.fg)
             .wrap()
             .key(format!("ai-trouble-{id}")),
@@ -415,7 +415,7 @@ fn key_part(s: &App, index: usize, k: &Kit) -> Option<El> {
         };
         part = part.child(
             text(words.clone())
-                .font(face(11.5, 500.0).lh(16.0))
+                .font(face(12.0, 500.0).lh(16.0))
                 .color(ink)
                 .wrap()
                 .key(format!("ai-key-said-{}", maker.id)),
@@ -450,14 +450,14 @@ pub(super) fn card(s: &App, index: usize, k: &Kit) -> El {
     let title = wrapping().gap(8.0).children(
         std::iter::once(
             text(maker.name)
-                .font(face(13.5, 700.0))
+                .font(face(14.0, 500.0))
                 .color(k.c.text_base),
         )
         .chain(states(s, index, k)),
     );
     let news = held.news.as_ref().map(|words| {
         text(words.clone())
-            .font(face(11.5, 500.0).lh(16.0))
+            .font(face(12.0, 500.0).lh(16.0))
             .color(k.c.success.fg)
             .wrap()
             .key(format!("ai-news-{}", maker.id))

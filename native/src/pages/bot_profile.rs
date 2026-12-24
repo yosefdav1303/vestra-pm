@@ -107,7 +107,7 @@ fn tile(key: String, words: &'static str, on: bool, picture: El, k: &Kit) -> El 
         .child(picture)
         .child(
             text(t(words))
-                .font(face(11.5, if on { 650.0 } else { 500.0 }))
+                .font(face(12.0, if on { 650.0 } else { 500.0 }))
                 .color(if on { k.c.text_base } else { k.c.text_muted }),
         )
 }

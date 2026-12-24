@@ -193,13 +193,13 @@ fn steps(work: &Work, k: &Kit) -> El {
         .py(14.0)
         .gap(10.0)
         .radius(12.0)
-        .fill(k.c.layer_01);
+        .fill(crate::ui::sunk(k));
     let last = work.steps.len().saturating_sub(1);
     for (index, (at, step)) in work.steps.iter().enumerate() {
         let current = index == last && work.took.is_none();
         let mut words = col().grow(1.0).w(0.0).gap(3.0).child(
             text(step.words())
-                .font(face(12.5, if current { 650.0 } else { 500.0 }).lh(18.0))
+                .font(face(13.0, if current { 650.0 } else { 500.0 }).lh(18.0))
                 .color(k.c.text_base)
                 .wrap(),
         );

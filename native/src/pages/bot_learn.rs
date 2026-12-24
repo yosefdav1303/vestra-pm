@@ -6,6 +6,7 @@ use crate::App;
 use crate::bots::learn::{self, Lesson, Match, Material, Refused};
 use crate::bots::{Origin, Procedure, Proposed, Skill};
 use crate::i18n::t;
+use crate::ui::Finish;
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Kit, TextArea, TextInput};
 
@@ -585,7 +586,7 @@ fn sentences(words: &str) -> Vec<String> {
 
 pub(super) fn line(words: &str, strong: bool, k: &Kit) -> El {
     text(words.to_owned())
-        .font(face(12.5, if strong { 650.0 } else { 400.0 }).lh(19.0))
+        .font(face(13.0, if strong { 650.0 } else { 400.0 }).lh(19.0))
         .color(if strong { k.c.text_base } else { k.c.text_weak })
         .wrap()
         .w_full()
@@ -771,8 +772,7 @@ fn sheet(k: &Kit) -> El {
         .py(14.0)
         .gap(10.0)
         .radius(12.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
+        .surface(k)
 }
 
 fn problem(s: &App, k: &Kit) -> Option<El> {
