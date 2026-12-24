@@ -35,6 +35,7 @@ mod assistant_view;
 mod assistant_web;
 #[cfg(test)]
 mod assistant_web_tests;
+mod burndown;
 mod calendar;
 mod checklist;
 mod meeting;

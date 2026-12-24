@@ -214,11 +214,11 @@ pub(super) fn suggestion(s: &App, k: &Kit) -> Option<El> {
     Some(
         col()
             .w_full()
-            .padding(15.0)
-            .gap(9.0)
-            .radius(10.0)
+            .padding(12.0)
+            .gap(8.0)
+            .radius(14.0)
             .fill(k.c.layer_01)
-            .border(1.0, k.c.border_muted)
+            .border(1.0, k.c.border_base)
             .child(
                 text(format!(
                     "{} · {} – {}",
@@ -239,14 +239,14 @@ pub(super) fn suggestion(s: &App, k: &Kit) -> Option<El> {
                 row()
                     .gap(8.)
                     .child(
-                        btn(None, t("Schedule"), Look::Primary, false, k)
+                        btn(None, t("Schedule"), Look::Primary, true, k)
                             .key("accept-block")
                             .on_press(move |s: &mut App| {
                                 save_block(s, id, time, time + SESSION_SECONDS, false)
                             }),
                     )
                     .child(
-                        btn(None, t("Change time"), Look::Ghost, false, k)
+                        btn(None, t("Change time"), Look::Ghost, true, k)
                             .key("adjust-block")
                             .on_press(move |s: &mut App| start(s, id, today())),
                     ),
@@ -500,28 +500,42 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
 
 pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
     let mut events: Vec<(i64, El)> = Vec::new();
-    let line = |time: i64, label: String, tone: rune::Color| {
+    let line = |time: i64, label: String, badge: El| {
         row()
             .w_full()
-            .min_h(36.)
+            .min_h(40.)
             .gap(12.)
             .center_y()
             .child(
                 text(clock(time))
                     .font(face(12.0, 500.0))
-                    .color(k.c.text_muted),
+                    .color(k.c.text_muted)
+                    .w(38.),
             )
             .child(
-                el().grow(1.)
+                row()
+                    .grow(1.)
                     .w(0.)
-                    .px(12.)
-                    .py(8.)
-                    .radius(5.)
-                    .fill(tone.alpha(0.1))
-                    .border_sides([0., 0., 0., 2.], tone)
-                    .child(text(label).font(face(13.0, 500.0)).color(tone).truncate()),
+                    .min_h(40.)
+                    .pl(8.)
+                    .pr(12.)
+                    .gap(8.)
+                    .center_y()
+                    .radius(10.)
+                    .fill(k.c.layer_01)
+                    .border(1., k.c.border_muted)
+                    .child(badge)
+                    .child(
+                        text(label)
+                            .font(face(13.0, 500.0).lh(18.))
+                            .color(k.c.text_base)
+                            .truncate()
+                            .grow(1.)
+                            .w(0.),
+                    ),
             )
     };
+    let badge = |glyph, tone: usize| ui::tile(glyph, ui::tone(tone), 20.);
     if s.page != Page::Calendar || s.cal.tasks {
         for task in s
             .store
@@ -536,7 +550,14 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
                 line(
                     time,
                     format!("{} · {}", t("Due"), task.title),
-                    k.c.text_base,
+                    s.store
+                        .projects
+                        .iter()
+                        .find(|project| Some(project.id) == task.project_id)
+                        .map_or_else(
+                            || badge(&ui::FLAG, 5),
+                            |project| ui::project_tile(project, 20.),
+                        ),
                 )
                 .key(format!("deadline-{id}"))
                 .role("button")
@@ -561,8 +582,8 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
             session.started_at,
             line(
                 session.started_at,
-                format!("{} · {} {}", title, session.seconds / 60, t("min")),
-                k.c.success.fg,
+                format!("{}, {} {}", title, session.seconds / 60, t("min")),
+                badge(&ui::TIMER, 3),
             ),
         ));
     }
@@ -571,7 +592,7 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
         .filter(|_| s.page == Page::Calendar)
     {
         if let Some(time) = when.filter(|&time| day_of(time) == Some(day)) {
-            events.push((time, line(time, words, ui::rgb("#edbe5a"))));
+            events.push((time, line(time, words, badge(&ui::BELL, 2))));
         }
     }
     for block in s
@@ -585,8 +606,8 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
             block.start,
             line(
                 block.start,
-                format!("– {} · {}", clock(block.end), block.title),
-                ui::rgb("#a7b4e9"),
+                format!("{} · {} {}", block.title, t("until"), clock(block.end)),
+                badge(&ui::TIMER, 4),
             )
             .child(
                 btn(Some(&ui::TIMER), "Focus", Look::Ghost, true, k)
@@ -603,6 +624,26 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
                         });
                     }),
             ),
+        ));
+    }
+    if day == today() && !events.is_empty() {
+        let now = Local::now().timestamp();
+        let tone = ui::rgb("#ff9f5a");
+        events.push((
+            now,
+            row()
+                .w_full()
+                .h(20.)
+                .gap(12.)
+                .center_y()
+                .child(text(clock(now)).font(face(12.0, 500.0)).color(tone).w(38.))
+                .child(
+                    row()
+                        .grow(1.)
+                        .center_y()
+                        .child(el().size(8., 8.).radius(4.).fill(tone))
+                        .child(el().grow(1.).h(1.).fill(tone)),
+                ),
         ));
     }
     events.sort_by_key(|e| e.0);

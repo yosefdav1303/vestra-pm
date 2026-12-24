@@ -15,10 +15,6 @@ use crate::i18n::t;
 use crate::ui::{self, Finish, day_of, is_open};
 use crate::{App, Page};
 
-const RED: &str = "#f2716b";
-const BLUE: &str = "#6bbfe8";
-const AMBER: &str = "#edbe5a";
-
 /// What the Today page has open.
 #[derive(Default)]
 pub struct Day {
@@ -34,12 +30,6 @@ fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
 }
 
-fn eyebrow(words: &str, ink: Color) -> El {
-    text(words.to_uppercase())
-        .font(face(11.0, 500.0).tracking(1.2))
-        .color(ink)
-}
-
 fn note(words: impl Into<String>, k: &Kit) -> El {
     text(words.into())
         .font(face(12.0, 400.0))
@@ -47,31 +37,7 @@ fn note(words: impl Into<String>, k: &Kit) -> El {
 }
 
 fn button(words: String, k: &Kit) -> El {
-    row()
-        .h(28.0)
-        .px(10.0)
-        .gap(6.0)
-        .center()
-        .radius(7.0)
-        .raised(k)
-        .child(
-            text(words.clone())
-                .font(face(12.0, 500.0))
-                .color(k.c.text_base),
-        )
-        .role("button")
-        .label(words)
-        .focusable(true)
-        .press_on_return()
-}
-
-fn chip(words: String, ink: Color) -> El {
-    el().h(19.0)
-        .px(7.0)
-        .center()
-        .radius(9.5)
-        .fill(ink.alpha(0.14))
-        .child(text(words).font(face(12.0, 500.0)).color(ink))
+    btn(None, &words, Look::Outline, false, k)
 }
 
 fn tool(glyph: &'static Icon, name: String, k: &Kit) -> El {
@@ -107,76 +73,85 @@ fn add(s: &mut App, _: &mut Tx) {
 
 fn check(task: &Task, k: &Kit) -> El {
     let id = task.id;
-    let done = task.status == "done";
-    let mut mark = el()
-        .size(15.0, 15.0)
-        .radius(4.5)
-        .center()
-        .border(1.5, if done { k.c.success.fg } else { k.c.text_faint })
-        .role("checkbox")
+    ui::tick(task.status == "done", k)
         .label(task.title.clone())
         .on_press(move |s: &mut App| s.toggle_done(id))
-        .key(format!("today-check-{id}"));
-    if done {
-        mark = mark
-            .fill(k.c.success.fg)
-            .child(icon(&ui::CHECK, 10.0).color(k.c.page));
-    }
-    mark
+        .key(format!("today-check-{id}"))
 }
 
 fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
     let id = task.id;
     let focusing = s.timer.running.is_some() && s.timer.task == Some(id);
-    let mut line = row()
-        .min_h(42.0)
-        .gap(10.0)
-        .px(8.0)
-        .py(4.0)
-        .mx(-8.0)
-        .center_y()
-        .radius(12.0)
-        .hover_group()
-        .fill(if focusing {
-            ui::rgb(AMBER).alpha(0.15)
-        } else {
-            k.c.layer_01.alpha(0.55)
-        })
-        .border(
-            1.0,
-            if focusing {
-                ui::rgb(AMBER).alpha(0.38)
-            } else {
-                Color::TRANSPARENT
-            },
-        )
-        .hover_border(k.c.border_muted)
+    let project = s
+        .store
+        .projects
+        .iter()
+        .find(|project| Some(project.id) == task.project_id);
+    let about = [
+        project.map(|project| project.name.clone()).unwrap_or_default(),
+        super::estimate::summary(task),
+    ];
+    let about: Vec<String> = about.into_iter().filter(|part| !part.is_empty()).collect();
+    let when = if late {
+        match task
+            .due_date
+            .and_then(day_of)
+            .map_or(0, |day| (ui::today() - day).num_days())
+        {
+            1 => t("1 day late").to_owned(),
+            days => format!("{days} {}", t("days late")),
+        }
+    } else {
+        task.due_date.map(calendar::clock).unwrap_or_default()
+    };
+    let mut line = ui::line(false, 56.0, k)
         .child(check(task, k))
+        .children(project.map(|project| ui::project_tile(project, 24.0)))
         .child(
             col()
                 .grow(1.)
-                .min_w(0.)
-                .gap(4.)
+                .w(0.)
                 .child(
                     text(task.title.clone())
-                        .font(face(14.0, 500.0))
+                        .font(face(14.0, 500.0).lh(20.0))
                         .color(k.c.text_base)
-                        .truncate(),
+                        .truncate()
+                        .w_full(),
                 )
-                .child(note(s.store.project_name(task.project_id).unwrap_or(""), k))
+                .child(
+                    text(about.join(" · "))
+                        .font(face(12.0, 400.0).lh(17.0))
+                        .color(k.c.text_faint)
+                        .truncate()
+                        .w_full(),
+                )
                 .role("button")
                 .label(task.title.clone())
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| s.edit_task(id)),
         )
-        .child(
-            text(task.due_date.map(calendar::clock).unwrap_or_default())
-                .font(face(12.0, 500.0))
-                .color(if late { k.c.danger.fg } else { k.c.text_muted }),
-        );
+        .child(row().w(72.0).child(ui::pill(
+            ui::priority_label(&task.priority),
+            ui::priority_tone(&task.priority),
+            k,
+        )));
+    if !task.owner.trim().is_empty() {
+        line = line.child(ui::avatar(&task.owner, 24.0, k));
+    }
+    line = line.child(
+        text(when)
+            .font(face(13.0, if late { 500.0 } else { 400.0 }))
+            .color(if late { k.c.danger.fg } else { k.c.text_muted })
+            .w(72.0),
+    );
     line = if focusing {
-        line.child(chip(super::focus::clock(s.timer.shown), ui::rgb(AMBER)))
+        line.child(ui::pill_with(
+            Some(&ui::TIMER),
+            super::focus::clock(s.timer.shown),
+            Some(ui::rgb("#ff9f5a")),
+            k,
+        ))
     } else {
         line.child(
             tool(
@@ -188,70 +163,14 @@ fn card(s: &App, task: &Task, late: bool, k: &Kit) -> El {
             .key(format!("today-focus-{id}")),
         )
     };
-    line = if late {
-        let days = task
-            .due_date
-            .and_then(day_of)
-            .map_or(0, |day| (ui::today() - day).num_days());
-        let unit = if crate::i18n::is_indonesian() {
-            "hari"
-        } else if days == 1 {
-            "day"
-        } else {
-            "days"
-        };
-        line.child(chip(format!("{days} {unit}"), ui::rgb(RED)))
-    } else {
-        let words = ui::priority_label(&task.priority).to_owned();
-        match task.priority.as_str() {
-            "urgent" => line.child(chip(words, ui::rgb(RED))),
-            "high" => line.child(chip(words, ui::rgb(AMBER))),
-            "medium" => line.child(chip(words, ui::rgb(BLUE))),
-            _ => line.child(
-                el().h(19.0)
-                    .px(7.0)
-                    .center()
-                    .radius(9.5)
-                    .fill(k.c.layer_02)
-                    .child(text(words).font(face(12.0, 500.0)).color(k.c.text_muted)),
-            ),
-        }
-    };
-    let summary = super::estimate::summary(task);
-    if !summary.is_empty() {
-        line = line.child(
-            text(summary)
-                .max_w(110.)
-                .truncate()
-                .font(face(13.0, 400.0))
-                .color(k.c.text_muted),
-        );
-    }
-    let small = |words: &'static str| {
-        row()
-            .h(24.0)
-            .px(8.0)
-            .gap(6.0)
-            .center()
-            .radius(7.0)
-            .raised(k)
-            .role("button")
-            .label(t(words))
-            .focusable(true)
-            .press_on_return()
-    };
-    let words = |words: &'static str| text(t(words)).font(face(12.0, 500.0)).color(k.c.text_base);
     let mover = if late {
-        small("Reschedule")
-            .child(icon(&ui::CALENDAR_PLAIN, 15.0).color(k.c.text_base))
-            .child(words("Reschedule"))
+        btn(None, t("Reschedule"), Look::Outline, true, k)
             .on_press(move |s: &mut App| planning::reschedule(s, id, ui::today()))
     } else {
-        small("Tomorrow")
-            .child(words("Tomorrow"))
+        btn(None, t("Tomorrow"), Look::Outline, true, k)
             .on_press(move |s: &mut App| planning::drop_on(s, id, ui::today() + Duration::days(1)))
     };
-    line.child(mover.key(format!("today-move-{id}")))
+    line.child(mover.w(96.0).key(format!("today-move-{id}")))
         .key(format!("today-task-{id}"))
 }
 
@@ -288,70 +207,98 @@ fn main_column(s: &App, k: &Kit) -> El {
     };
     let head = row()
         .w_full()
-        .pb(8.0)
+        .pb(4.0)
+        .gap(16.0)
+        .center_y()
         .child(
             col()
-                .gap(4.0)
-                .child(eyebrow(&calendar::long_label(now), k.c.text_faint))
+                .gap(2.0)
                 .child(
                     text(t("Today"))
-                        .font(TextStyle {
-                            tracking: -0.78,
-                            ..ui::display(26.0, 500.0).lh(31.2)
-                        })
+                        .font(ui::display(26.0, 500.0))
                         .color(k.c.text_base),
+                )
+                .child(
+                    text(calendar::long_label(now))
+                        .font(face(14.0, 400.0).lh(20.0))
+                        .color(k.c.text_muted),
                 ),
         )
         .child(el().grow(1.0))
         .child(
             row()
-                .gap(10.0)
+                .gap(12.0)
                 .center_y()
                 .child(
                     text(format!("{} {} {total} {}", done.len(), t("of"), t("done")))
                         .font(face(13.0, 400.0))
                         .color(k.c.text_muted),
                 )
-                .child(
-                    el().size(120.0, 5.0).radius(2.5).fill(k.c.layer_02).child(
-                        el().size(120.0 * share, 5.0)
-                            .radius(2.5)
-                            .fill(k.c.success.fg),
-                    ),
-                ),
+                .child(el().w(120.0).child(ui::bar(done.len(), total, k))),
+        )
+        .child(
+            btn(Some(&ui::MOON), t("Close the day"), Look::Outline, false, k)
+                .key("today-review")
+                .on_press(|s: &mut App| s.day.closing = true),
         );
     let mut body = col()
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .w(0.)
-        .px(30.0)
-        .py(28.0)
-        .gap(6.0)
-        .child(
-            head.center_y().gap(10.).flex_wrap().child(
-                button(t("Close the day").into(), k)
-                    .key("today-review")
-                    .on_press(|s: &mut App| s.day.closing = true),
-            ),
-        );
+        .px(28.0)
+        .py(24.0)
+        .gap(12.0)
+        .child(head);
+    let tasks = |count: usize| {
+        format!(
+            "{count} {}",
+            if count == 1 { t("task") } else { t("tasks") }
+        )
+    };
     if !overdue.is_empty() {
-        body = body.child(el().pt(6.0).child(eyebrow(t("Overdue"), k.c.text_faint)));
+        let mut late = ui::group(t("Late"), &tasks(overdue.len()), k.c.danger.fg, k);
         for task in overdue.iter() {
-            body = body.child(card(s, task, true, k));
+            late = late.child(card(s, task, true, k));
         }
+        body = body.child(late);
     }
-    body = body.child(el().pt(12.0).child(eyebrow(t("Today"), k.c.text_faint)));
-    for task in today.iter() {
-        body = body.child(card(s, task, false, k));
+    if !today.is_empty() {
+        let mut list = ui::group(t("Today"), &tasks(today.len()), k.c.text_base, k);
+        for task in today.iter() {
+            list = list.child(card(s, task, false, k));
+        }
+        body = body.child(list);
     }
-    let line = row().w_full().min_h(34.0).gap(10.0).px(10.0).center_y();
+    // What is due in the next days fits here too, once today is done.
+    let mut later: Vec<&Task> = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| {
+            is_open(task)
+                && due(task).is_some_and(|day| day > now && day <= now + Duration::days(7))
+        })
+        .collect();
+    later.sort_by_key(|task| task.due_date);
+    if !later.is_empty() {
+        let mut list = ui::group(t("Can wait"), &tasks(later.len()), k.c.text_base, k);
+        for task in later.iter().take(4) {
+            list = list.child(waiting(s, task, k));
+        }
+        body = body.child(list);
+    }
+    let line = row()
+        .w_full()
+        .h(40.0)
+        .gap(12.0)
+        .px(16.0)
+        .center_y()
+        .radius(10.0);
     body = body.child(if s.day.adding {
-        line.min_h(42.0)
-            .radius(12.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_muted)
-            .child(icon(&ui::PLUS, 14.0).color(k.c.text_faint))
+        line.fill(k.c.layer_01)
+            .border(1.0, k.c.border_base)
+            .child(icon(&ui::PLUS, 15.0).color(k.c.text_faint))
             .child(
                 el().grow(1.0).min_w(0.0).child(
                     TextInput::new(&s.new_task)
@@ -365,13 +312,14 @@ fn main_column(s: &App, k: &Kit) -> El {
             )
             .key("today-add-form")
     } else {
-        line.radius(8.0)
+        line.border(1.0, k.c.border_base)
+            .border_dash(4.0, 3.0)
             .hover_fill(k.c.hover)
-            .child(icon(&ui::PLUS, 15.0).color(k.c.text_base))
+            .child(icon(&ui::PLUS, 15.0).color(k.c.text_muted))
             .child(
                 text(t("Add a task for today"))
-                    .font(face(14.0, 500.0))
-                    .color(k.c.text_base),
+                    .font(face(14.0, 400.0))
+                    .color(k.c.text_muted),
             )
             .role("button")
             .label(t("Add a task for today"))
@@ -380,42 +328,142 @@ fn main_column(s: &App, k: &Kit) -> El {
             .on_press(|s: &mut App| s.day.adding = true)
             .key("today-add")
     });
-    if !done.is_empty() {
-        body = body.child(el().pt(12.0).child(eyebrow(t("Done"), k.c.text_faint)));
-        for task in done {
-            let id = task.id;
-            let at = task
-                .completed_at
-                .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-                .map_or(String::new(), |at| {
-                    at.with_timezone(&Local).format("%H:%M").to_string()
-                });
-            body = body.child(
-                row()
-                    .w_full()
-                    .min_h(34.0)
-                    .gap(10.0)
-                    .px(10.0)
-                    .center_y()
-                    .child(check(task, k))
-                    .child(
-                        el().grow(1.0)
-                            .min_w(0.0)
-                            .child(
-                                text(task.title.clone())
-                                    .font(face(13.0, 400.0))
-                                    .color(k.c.text_muted)
-                                    .strike(0, task.title.len(), None)
-                                    .truncate(),
-                            )
-                            .on_press(move |s: &mut App| s.edit_task(id)),
-                    )
-                    .child(note(at, k))
-                    .key(format!("today-done-{id}")),
-            );
-        }
+    for task in done {
+        let id = task.id;
+        let at = task
+            .completed_at
+            .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+            .map_or(String::new(), |at| {
+                format!(
+                    "{} {}",
+                    t("Done at"),
+                    at.with_timezone(&Local).format("%H:%M")
+                )
+            });
+        body = body.child(
+            row()
+                .w_full()
+                .h(24.0)
+                .gap(12.0)
+                .px(16.0)
+                .center_y()
+                .child(check(task, k))
+                .child(
+                    el().grow(1.0)
+                        .min_w(0.0)
+                        .child(
+                            text(task.title.clone())
+                                .font(face(14.0, 400.0))
+                                .color(k.c.text_faint)
+                                .strike(0, task.title.len(), None)
+                                .truncate(),
+                        )
+                        .on_press(move |s: &mut App| s.edit_task(id)),
+                )
+                .child(note(at, k))
+                .key(format!("today-done-{id}")),
+        );
     }
-    body
+    body.child(week_ahead(s, k))
+}
+
+/// A task due later this week, with a press to pull it into today.
+fn waiting(s: &App, task: &Task, k: &Kit) -> El {
+    let id = task.id;
+    let project = s
+        .store
+        .projects
+        .iter()
+        .find(|project| Some(project.id) == task.project_id);
+    let when = task
+        .due_date
+        .and_then(day_of)
+        .map(super::date_picker::short_day)
+        .unwrap_or_default();
+    ui::line(false, 48.0, k)
+        .child(check(task, k))
+        .children(project.map(|project| ui::project_tile(project, 24.0)))
+        .child(
+            text(task.title.clone())
+                .font(face(14.0, 500.0).lh(20.0))
+                .color(k.c.text_base)
+                .truncate()
+                .grow(1.0)
+                .w(0.0)
+                .on_press(move |s: &mut App| s.edit_task(id)),
+        )
+        .child(row().w(72.0).child(ui::pill(
+            ui::priority_label(&task.priority),
+            ui::priority_tone(&task.priority),
+            k,
+        )))
+        .child(
+            text(format!("{} {when}", t("Due")))
+                .font(face(13.0, 400.0))
+                .color(k.c.text_muted)
+                .w(88.0),
+        )
+        .child(
+            btn(None, t("Today"), Look::Outline, true, k)
+                .w(96.0)
+                .label(format!("{}: {}", t("Move to today"), task.title))
+                .on_press(move |s: &mut App| planning::drop_on(s, id, ui::today()))
+                .key(format!("today-pull-{id}")),
+        )
+        .key(format!("today-later-{id}"))
+}
+
+/// The next four days in a line: how much is due, and a sprint that ends.
+fn week_ahead(s: &App, k: &Kit) -> El {
+    let mut days = row()
+        .w_full()
+        .pt(12.0)
+        .gap(24.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted);
+    for step in 1..=4 {
+        let day = ui::today() + Duration::days(step);
+        let due = s
+            .store
+            .tasks
+            .iter()
+            .filter(|task| is_open(task) && task.due_date.and_then(day_of) == Some(day))
+            .count();
+        let ends = s
+            .store
+            .sprints
+            .iter()
+            .find(|sprint| sprint.status == "active" && sprint.ends_at.and_then(day_of) == Some(day));
+        let (about, ink) = match (ends, due) {
+            (Some(sprint), _) => (format!("{} {}", sprint.name, t("ends")), ui::rgb("#35b9cf")),
+            (None, 0) => (t("Nothing due").to_owned(), k.c.text_faint),
+            (None, due) => (format!("{due} {}", t("due")), k.c.text_faint),
+        };
+        days = days.child(
+            col()
+                .gap(1.0)
+                .role("button")
+                .label(calendar::long_label(day))
+                .focusable(true)
+                .press_on_return()
+                .key(format!("today-day-{step}"))
+                .on_press(move |s: &mut App| {
+                    (s.cal.selected, s.month) = (day, day);
+                    s.cal.span = calendar::Span::Day;
+                    s.page = Page::Calendar;
+                })
+                .child(
+                    text(if step == 1 {
+                        t("Tomorrow").to_owned()
+                    } else {
+                        super::date_picker::short_day(day)
+                    })
+                    .font(face(12.0, 500.0).lh(17.0))
+                    .color(k.c.text_muted),
+                )
+                .child(text(about).font(face(12.0, 400.0).lh(17.0)).color(ink)),
+        );
+    }
+    days
 }
 
 fn finish(
@@ -525,16 +573,8 @@ fn review(s: &App, k: &Kit) -> El {
         let id = task.id;
         let original = task.due_date.unwrap();
         let checked = s.day.chosen.get(&id) == Some(&original);
-        let mut mark = el()
-            .size(16., 16.)
-            .radius(4.)
-            .center()
-            .border(1., k.c.text_muted);
         if checked {
             selected.push((id, original));
-            mark = mark
-                .fill(k.c.text_base)
-                .child(icon(&ui::CHECK, 12.).color(k.c.page));
         }
         let dest = if checked {
             format!("{} · {}", t("Tomorrow"), calendar::clock(original))
@@ -560,7 +600,7 @@ fn review(s: &App, k: &Kit) -> El {
                         s.day.chosen.insert(id, original);
                     }
                 })
-                .child(mark)
+                .child(ui::tick(checked, k).focusable(false))
                 .child(
                     col()
                         .grow(1.)
@@ -727,7 +767,7 @@ fn side_column(s: &App, k: &Kit) -> El {
         text(t(words))
             .font(TextStyle {
                 tracking: -0.15,
-                ..ui::display(15.0, 500.0).lh(19.5)
+                ..ui::display(16.0, 500.0)
             })
             .color(k.c.text_base)
     };
@@ -737,6 +777,7 @@ fn side_column(s: &App, k: &Kit) -> El {
             .h_full()
             .px(16.0)
             .py(18.0)
+            .fill(ui::side())
             .border_sides([0.0, 0.0, 0.0, 1.0], k.c.border_muted)
             .child(
                 row()
@@ -765,9 +806,7 @@ fn side_column(s: &App, k: &Kit) -> El {
                     .child(title("Today's reminders"))
                     .child(el().grow(1.0))
                     .child(
-                        button(t("Add reminder").to_owned(), k)
-                            .h(24.0)
-                            .px(8.0)
+                        btn(None, t("Add reminder"), Look::Outline, true, k)
                             .on_press(|s: &mut App| s.day.reminding = true)
                             .key("today-remind"),
                     ),
@@ -807,7 +846,7 @@ fn side_column(s: &App, k: &Kit) -> El {
         let upcoming = at.is_some_and(|at| at >= end);
         if upcoming && first_later {
             first_later = false;
-            list = list.child(el().pt(6.0).child(eyebrow(t("Upcoming"), k.c.text_faint)));
+            list = list.child(el().pt(6.0).child(ui::eyebrow(t("Upcoming"), k)));
         }
         let when = at
             .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
@@ -820,10 +859,11 @@ fn side_column(s: &App, k: &Kit) -> El {
             row()
                 .w_full()
                 .gap(8.0)
-                .px(11.0)
-                .py(9.0)
+                .h(40.0)
+                .pl(12.0)
+                .pr(6.0)
                 .center_y()
-                .radius(9.0)
+                .radius(10.0)
                 .fill(k.c.layer_01)
                 .border(1.0, k.c.border_muted)
                 .child(icon(&ui::BELL, 14.0).color(k.c.text_muted))

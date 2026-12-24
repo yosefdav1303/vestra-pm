@@ -521,6 +521,54 @@ pub fn table_head(k: &Kit) -> El {
         .fill(sunk(k))
 }
 
+/// A card whose rows sit under a quiet strip with its name and a word about it.
+pub fn group(name: &str, about: &str, ink: Color, k: &Kit) -> El {
+    bezel(k).w_full().pb(0.0).child(
+        table_head(k)
+            .px(12.0)
+            .gap(8.0)
+            .child(
+                text(name.to_owned())
+                    .font(TextStyle::new(13.0, 500.0).lh(18.0))
+                    .color(ink),
+            )
+            .child(
+                text(about.to_owned())
+                    .font(TextStyle::new(13.0, 400.0).lh(18.0))
+                    .color(k.c.text_faint),
+            ),
+    )
+}
+
+/// A row in a group or a table; the hairline above it is left off on the first.
+pub fn line(first: bool, height: f32, k: &Kit) -> El {
+    let item = row()
+        .w_full()
+        .min_h(height)
+        .px(12.0)
+        .gap(12.0)
+        .center_y()
+        .hover_fill(k.c.hover);
+    if first {
+        item
+    } else {
+        item.border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+    }
+}
+
+/// The glyph and tile colour of a kind of note.
+pub fn folder_mark(folder: &str) -> (&'static Icon, u32) {
+    let (glyph, pale, dark): (&'static Icon, u32, u32) = match folder {
+        "Decision" | "Decisions" => (&DIAMOND, 0xdfa02c, 0xc98a14),
+        "Work" => (&PROJECTS, 0x4a86ea, 0x2f7fd1),
+        "Meeting" | "Meetings" => (&USERS, 0x8f78e6, 0x7a63d6),
+        "Research" => (&FLASK, 0x22a5bb, 0x1c93b0),
+        "Personal" => (&STAR, 0xe27ba4, 0xcf5c8a),
+        _ => (&NOTES, 0xa5a299, 0x5c5c65),
+    };
+    (glyph, if theme().light { pale } else { dark })
+}
+
 /// A figure on its own card: glyph, what it is, the figure and one quiet line under it.
 pub fn stat(
     glyph: &'static Icon,

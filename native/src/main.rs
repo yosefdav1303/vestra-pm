@@ -889,10 +889,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         body = body.child(head.center_y());
     }
+    let room = cx.window_size().0 - if s.slim { 52.0 } else { 236.0 };
     body = match s.page {
-        Page::Search => pages::home(s, &k, body),
+        Page::Search => pages::home(s, &k, body, room),
         Page::Templates => pages::templates(s, &k, body, &mut layer),
-        Page::Home => pages::home(s, &k, body),
+        Page::Home => pages::home(s, &k, body, room),
         Page::Today => body,
         Page::Tasks => body,
         Page::Scrum => body,
@@ -964,7 +965,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         _ => t(title).to_owned(),
     };
     let notch_hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
-    let available = cx.window_size().0 - if s.slim { 52.0 } else { 236.0 };
+    let available = room;
     let compact_search = s.page == Page::Notes && available < 1110.;
     let top = row()
         .w_full()

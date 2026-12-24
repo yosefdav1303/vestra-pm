@@ -1,15 +1,12 @@
 //! Small isometric drawings for cards: grey solids with one block in the item's colour.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::fmt::Write;
-
-use rune::{El, Icon, el, icon};
+use rune::shape::{LineCap, Shape as Drawing};
+use rune::{Color, El, canvas, el};
 use rune_kit::Kit;
 
 use crate::ui;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     Bars,
     Sheets,
@@ -21,94 +18,83 @@ pub enum Shape {
 }
 
 /// Top, left and right faces of a solid.
-type Faces = [String; 3];
+type Faces = [Color; 3];
 
 struct Sketch {
-    out: String,
+    out: Drawing,
     grey: Faces,
-    shadow: &'static str,
-    ink: &'static str,
+    shadow: Color,
+    ink: Color,
     block: Faces,
 }
 
-fn mix(tone: u32, share: f32, toward: u32) -> String {
-    let part = |shift: u32| {
-        let value = (tone >> shift & 255) as f32;
-        (value + (toward as f32 - value) * share).round() as u32
-    };
-    format!("#{:02x}{:02x}{:02x}", part(16), part(8), part(0))
+fn hex(value: &str) -> Color {
+    rune::color::hex(value).unwrap_or(Color::BLACK)
 }
 
-fn point(x: f32, y: f32, z: f32) -> (f32, f32) {
-    (80.0 + (x - y) * 0.866, 92.0 + (x + y) * 0.5 - z)
+/// Where a corner lands in the 128 point square every drawing shares.
+fn point(x: f32, y: f32, z: f32) -> [f32; 2] {
+    [64.0 + (x - y) * 0.866, 86.0 + (x + y) * 0.5 - z]
 }
 
 impl Sketch {
     fn new(tone: u32, light: bool) -> Self {
-        let own = |faces: [&str; 3]| faces.map(str::to_owned);
         let (grey, shadow, ink) = if light {
-            (own(["#fbfaf8", "#dddad3", "#b9b5ac"]), "#e2dfd8", "#55524b")
+            (["#fbfaf8", "#dddad3", "#b9b5ac"], "#e2dfd8", "#55524b")
         } else {
-            (own(["#5c5c65", "#3b3b42", "#2b2b31"]), "#101012", "#8a8a94")
+            (["#5c5c65", "#3b3b42", "#2b2b31"], "#101012", "#8a8a94")
         };
+        let tone = ui::solid(tone);
         Self {
-            out: String::new(),
-            grey,
-            shadow,
-            ink,
+            out: Drawing::new(),
+            grey: grey.map(hex),
+            shadow: hex(shadow),
+            ink: hex(ink),
             block: [
-                mix(tone, 0.35, 255),
-                mix(tone, 0.0, 0),
-                mix(tone, 0.28, 0),
+                tone.mix(Color::WHITE, 0.35),
+                tone,
+                tone.mix(Color::BLACK, 0.28),
             ],
         }
     }
 
-    fn face(&mut self, corners: [[f32; 3]; 4], fill: &str) {
-        let path = corners
-            .map(|[x, y, z]| {
-                let (x, y) = point(x, y, z);
-                format!("{x:.1} {y:.1}")
-            })
-            .join("L");
-        let ink = self.ink;
-        let _ = write!(
-            self.out,
-            r#"<path d="M{path}Z" fill="{fill}" stroke="{ink}" stroke-width="1" stroke-linejoin="round"/>"#
-        );
+    fn face(&mut self, corners: [[f32; 3]; 4], fill: Color) {
+        let corners = corners.map(|[x, y, z]| point(x, y, z));
+        self.out = std::mem::take(&mut self.out)
+            .fill(corners, fill)
+            .stroke_with(corners, true, 1.0, LineCap::Round, self.ink);
     }
 
-    /// A box from its near corner `at` with `size`; `lit` paints it in the item's colour.
+    /// A box from its far corner `at` with `size`; `lit` paints it in the item's colour.
     fn solid(&mut self, at: [f32; 3], size: [f32; 3], lit: bool) {
         let ([x, y, z], [w, d, h]) = (at, size);
-        let [top, left, right] = if lit { &self.block } else { &self.grey }.clone();
+        let [top, left, right] = if lit { self.block } else { self.grey };
         let (r, b, t) = (x + w, y + d, z + h);
-        self.face([[x, b, z], [r, b, z], [r, b, t], [x, b, t]], &left);
-        self.face([[r, y, z], [r, b, z], [r, b, t], [r, y, t]], &right);
-        self.face([[x, y, t], [r, y, t], [r, b, t], [x, b, t]], &top);
+        self.face([[x, b, z], [r, b, z], [r, b, t], [x, b, t]], left);
+        self.face([[r, y, z], [r, b, z], [r, b, t], [r, y, t]], right);
+        self.face([[x, y, t], [r, y, t], [r, b, t], [x, b, t]], top);
     }
 
-    fn line(&mut self, a: [f32; 3], b: [f32; 3], ink: &str, width: f32) {
-        let ((x, y), (u, v)) = (point(a[0], a[1], a[2]), point(b[0], b[1], b[2]));
-        let _ = write!(
-            self.out,
-            r#"<path d="M{x:.1} {y:.1}L{u:.1} {v:.1}" stroke="{ink}" stroke-width="{width}" stroke-linecap="round" fill="none"/>"#
+    fn line(&mut self, a: [f32; 3], b: [f32; 3], ink: Color, width: f32) {
+        self.out = std::mem::take(&mut self.out).line(
+            point(a[0], a[1], a[2]),
+            point(b[0], b[1], b[2]),
+            width,
+            LineCap::Round,
+            ink,
         );
     }
 
     fn ground(&mut self, x: f32, y: f32, w: f32, d: f32) {
-        let path = [(x, y), (x + w, y), (x + w, y + d), (x, y + d)]
-            .map(|(x, y)| {
-                let (x, y) = point(x, y, 0.0);
-                format!("{:.1} {:.1}", x + 5.0, y + 5.0)
-            })
-            .join("L");
-        let fill = self.shadow;
-        let _ = write!(self.out, r#"<path d="M{path}Z" fill="{fill}"/>"#);
+        let corners = [(x, y), (x + w, y), (x + w, y + d), (x, y + d)].map(|(x, y)| {
+            let [x, y] = point(x, y, 0.0);
+            [x + 5.0, y + 5.0]
+        });
+        self.out = std::mem::take(&mut self.out).fill(corners, self.shadow);
     }
 }
 
-fn draw(shape: Shape, tone: u32, light: bool) -> String {
+fn draw(shape: Shape, tone: u32, light: bool) -> Drawing {
     let mut s = Sketch::new(tone, light);
     let ink = s.ink;
     match shape {
@@ -160,7 +146,7 @@ fn draw(shape: Shape, tone: u32, light: bool) -> String {
             s.ground(-36.0, -22.0, 72.0, 44.0);
             s.solid([-36.0, -22.0, 0.0], [72.0, 44.0, 6.0], false);
             s.solid([-30.0, -16.0, 12.0], [60.0, 36.0, 4.0], true);
-            s.line([-22.0, 8.0, 16.2], [-2.0, 8.0, 16.2], "#ffffff", 2.0);
+            s.line([-22.0, 8.0, 16.2], [-2.0, 8.0, 16.2], Color::WHITE, 2.0);
         }
         Shape::Cube => {
             s.ground(-26.0, -26.0, 52.0, 52.0);
@@ -169,31 +155,12 @@ fn draw(shape: Shape, tone: u32, light: bool) -> String {
             s.line([-26.0, 26.0, 13.0], [26.0, 26.0, 13.0], ink, 1.4);
         }
     }
-    // One square view for every drawing, so they sit on the same line.
-    format!(
-        r#"<svg viewBox="16 6 128 128" xmlns="http://www.w3.org/2000/svg">{}</svg>"#,
-        s.out
-    )
-}
-
-thread_local! {
-    /// Icons need `'static` text; the few shapes in the few project colours are kept for good.
-    static DRAWN: RefCell<HashMap<(Shape, u32, bool), &'static Icon>> = RefCell::default();
+    s.out.view_box(128.0, 128.0)
 }
 
 /// The drawing for `shape` with its block in `tone` (`0xrrggbb`), `size` points square.
 pub fn iso(shape: Shape, tone: u32, size: f32) -> El {
-    let light = ui::theme().light;
-    let glyph = DRAWN.with_borrow_mut(|drawn| {
-        *drawn.entry((shape, tone, light)).or_insert_with(|| {
-            let name = format!("vestra-iso-{}-{tone:06x}-{light}", shape as u8);
-            Box::leak(Box::new(Icon::svg(
-                Box::leak(name.into_boxed_str()),
-                Box::leak(draw(shape, tone, light).into_boxed_str()),
-            )))
-        })
-    });
-    icon(glyph, size)
+    canvas(draw(shape, tone, ui::theme().light)).size(size, size)
 }
 
 /// A sunken stage with the drawing in its middle.
@@ -204,28 +171,4 @@ pub fn stage(shape: Shape, tone: u32, height: f32, k: &Kit) -> El {
         .fill(ui::sunk(k))
         .center()
         .child(iso(shape, tone, (height - 4.0).min(116.0)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_shape_draws_its_block_in_the_given_tone() {
-        for shape in [
-            Shape::Bars,
-            Shape::Sheets,
-            Shape::Drawer,
-            Shape::Steps,
-            Shape::Board,
-            Shape::Card,
-            Shape::Cube,
-        ] {
-            for light in [true, false] {
-                let svg = draw(shape, 0x22a5bb, light);
-                assert!(svg.contains(r##"fill="#22a5bb""##));
-                assert!(Icon::svg("test", Box::leak(svg.into_boxed_str())).view_box().is_some());
-            }
-        }
-    }
 }
