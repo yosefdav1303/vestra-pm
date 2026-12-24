@@ -96,7 +96,8 @@ function CheckToolbar {
   # The default window is wider than the CI desktop. Bring its right edge into view.
   $right = $screen.Width - 12
   [Mouse]::AlignMain($right)
-  Point ($right - 235) 122
+  # The Notch button sits left of the theme button in the top bar.
+  Point ($right - 270) 122
   CheckNotch "toolbar-start" $true
   [Mouse]::Click()
   Start-Sleep -Milliseconds 1200
