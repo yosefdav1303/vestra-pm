@@ -125,3 +125,33 @@ fn the_next_questions_show_another_list() {
         }
     });
 }
+
+/// Home offers the first two sentences. In review: 10, 17 and 23.
+#[test]
+fn what_needs_review_lists_the_tasks_in_review() {
+    alone("what_needs_review_lists_the_tasks_in_review", |app| {
+        let mut wrong = Vec::new();
+        for words in [
+            "What needs review?",
+            "Apa yang perlu ditinjau?",
+            "tugas apa yang perlu direview",
+            "what needs to be reviewed",
+            "which tasks need review",
+        ] {
+            let seen = send(app, words);
+            let mut shown = seen.sources(&["Task"]);
+            shown.sort_unstable();
+            if seen.model || shown != [10, 17, 23] {
+                wrong.push(format!("{words} -> {} {shown:?} model {}", seen.head(), seen.model));
+            }
+        }
+        // The project called Review is still a project.
+        let seen = send(app, "tugas yang harus dikerjakan di proyek Review");
+        let mut shown = seen.sources(&["Task"]);
+        shown.sort_unstable();
+        if shown != [23, 24, 25, 26] {
+            wrong.push(format!("{seen:?}"));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    });
+}

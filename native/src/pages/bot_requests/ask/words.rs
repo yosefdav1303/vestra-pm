@@ -126,7 +126,7 @@ const VOCABULARY: &[(&str, &str)] = &[
     ("per", "per"),
     ("aku", "aku gue gua gw saya ane kita kami i my me mine we our aq gwe gwa sy"),
     ("kamu", "kamu lo lu elo anda you"),
-    ("harus", "harus hrs perlu wajib mesti musti kudu should must need"),
+    ("harus", "harus hrs perlu wajib mesti musti kudu should must need needs"),
     ("bisa", "bisa can could dapat"),
     ("bantu", "bantu bantuin help bantuan"),
     ("dulu", "dulu duluan dahulu first"),

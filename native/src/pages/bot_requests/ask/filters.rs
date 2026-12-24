@@ -242,6 +242,10 @@ impl Filter {
         {
             last.used = true;
         }
+        // "Yang perlu ditinjau" is the status itself.
+        if has(list, "review") {
+            words::drop(list, &["harus"]);
+        }
         let must = has(list, "harus");
         let statuses = if must {
             words::drop(list, &["selesai", "selesaikan", "kerja", "dikerjakan", "harus"]);
