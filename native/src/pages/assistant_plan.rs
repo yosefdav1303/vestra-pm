@@ -91,22 +91,19 @@ pub fn view(plan: &Plan, k: &Kit) -> El {
     let c = &k.c;
     let mut list = col().key("chat-plan").w_full().gap(7.0).pt(10.0).pb(18.0);
     for (index, step) in plan.steps.iter().enumerate() {
-        let mut check = el()
-            .size(14.0, 14.0)
-            .radius(4.0)
-            .border(1.0, c.border_strong)
-            .center();
+        let mut check = el().size(14.0, 14.0).center();
         if index < plan.at {
-            check = check
-                .fill(c.text_base)
-                .child(icon(&ui::CHECK, 10.0).color(c.page));
-        } else if index == plan.at {
-            check = check.child(
-                el().size(6.0, 6.0)
-                    .radius(3.0)
-                    .fill(c.text_base)
-                    .sequence(rune::Sequence::new(&PULSE).repeating()),
-            );
+            check = check.child(icon(&ui::CHECK, 14.0).color(c.success.fg));
+        } else {
+            let mut dot = el().size(6.0, 6.0).radius(3.0).fill(if index == plan.at {
+                c.text_base
+            } else {
+                c.border_strong
+            });
+            if index == plan.at {
+                dot = dot.sequence(rune::Sequence::new(&PULSE).repeating());
+            }
+            check = check.child(dot);
         }
         let color = match index.cmp(&plan.at) {
             std::cmp::Ordering::Less => c.text_muted,
@@ -116,7 +113,7 @@ pub fn view(plan: &Plan, k: &Kit) -> El {
         list = list.child(
             row().gap(8.0).center_y().child(check).child(
                 text(t(step).to_owned())
-                    .font(face(12.0, if index == plan.at { 600.0 } else { 400.0 }).lh(17.0))
+                    .font(face(12.0, if index == plan.at { 500.0 } else { 400.0 }).lh(17.0))
                     .color(color)
                     .wrap(),
             ),
@@ -126,10 +123,16 @@ pub fn view(plan: &Plan, k: &Kit) -> El {
         .w_full()
         .child(
             row()
+                .w_full()
                 .gap(6.0)
                 .center_y()
-                .child(icon(&ui::LIST_CHECKS, 12.0).color(c.text_faint))
-                .child(ui::eyebrow(t("AI plan"), k)),
+                .child(icon(&ui::LIST_CHECKS, 14.0).color(c.text_faint))
+                .child(ui::eyebrow(t("AI plan"), k))
+                .child(rune::spacer())
+                .children(
+                    (plan.at >= plan.steps.len())
+                        .then(|| ui::pill(t("Done"), Some(ui::rgb("#4fcf8c")), k)),
+                ),
         )
         .child(list)
 }

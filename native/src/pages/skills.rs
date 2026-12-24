@@ -406,7 +406,7 @@ pub(super) fn section(s: &App, k: &Kit) -> El {
             t("Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository."),
             k,
         ))
-        .child(line(
+        .child(super::settings::board(col().child(line(
             t("GitHub repository"),
             t("Example: owner/repo or a GitHub repository URL."),
             Some(
@@ -417,7 +417,7 @@ pub(super) fn section(s: &App, k: &Kit) -> El {
                     .key("skills-repo"),
             ),
             k,
-        ))
+        )), k))
         .child(row().pt(10.0).child(if idle {
             button.on_press(install)
         } else {
@@ -438,7 +438,7 @@ pub(super) fn section(s: &App, k: &Kit) -> El {
                     .fill(k.c.surface_raised)
                     .child(
                         text(format!("/{}", skill.id))
-                            .font(face(11.5, 600.0))
+                            .font(face(12.0, 500.0))
                             .color(k.c.text_base),
                     )
                     .child(

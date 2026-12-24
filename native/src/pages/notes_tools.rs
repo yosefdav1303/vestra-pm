@@ -8,7 +8,8 @@ use vestra_core::{Note, NoteVersion};
 use super::notes::{flush_note, open_note};
 use super::notes_page::{edit_block, face, lines, set_body, typed};
 use crate::i18n::t;
-use crate::{App, Page, ui};
+use crate::ui::{self, Finish};
+use crate::{App, Page};
 
 /// A block being dragged to another place on the page.
 #[derive(Default)]
@@ -277,11 +278,11 @@ fn item(glyph: &'static Icon, label: String, hint: String, k: &Kit) -> El {
         .role("button")
         .label(label.clone())
         .child(icon(glyph, 14.0).color(k.c.text_muted))
-        .child(text(label).font(face(12.5, 600.0)).color(k.c.text_base))
+        .child(text(label).font(face(13.0, 500.0)).color(k.c.text_base))
         .child(el().grow(1.0))
         .child(
             text(hint)
-                .font(face(11.5, 400.0))
+                .font(face(12.0, 400.0))
                 .color(k.c.text_faint)
                 .truncate(),
         )
@@ -567,7 +568,7 @@ pub fn link_chips(s: &App, line: &str, target: Option<i64>, k: &Kit) -> Option<E
                 .child(icon(&ui::ARROW_UP_RIGHT, 11.0).color(k.c.text_muted))
                 .child(
                     text(title.to_owned())
-                        .font(face(11.5, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_base),
                 ),
         );
@@ -608,11 +609,11 @@ pub fn tags(s: &App, note: &Note, k: &Kit) -> El {
     let saved = note.tags.clone();
     let shown = if saved.trim().is_empty() {
         text(t("+ add"))
-            .font(face(12.5, 400.0))
+            .font(face(13.0, 400.0))
             .color(k.c.text_muted)
     } else {
         text(saved.clone())
-            .font(face(12.5, 400.0))
+            .font(face(13.0, 400.0))
             .color(k.c.text_base)
     };
     el().key("note-tags")
@@ -745,7 +746,7 @@ pub fn rail_sections(s: &App, note: &Note, mut side: El, k: &Kit) -> El {
                     } else {
                         child.title.clone()
                     })
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(c.text_base)
                     .truncate(),
                 ),
@@ -788,7 +789,7 @@ pub fn rail_sections(s: &App, note: &Note, mut side: El, k: &Kit) -> El {
     if versions.is_empty() {
         side = side.child(
             text(t("No earlier versions yet."))
-                .font(face(11.5, 400.0).lh(16.0))
+                .font(face(12.0, 400.0).lh(16.0))
                 .color(c.text_faint),
         );
     }
@@ -810,7 +811,7 @@ pub fn rail_sections(s: &App, note: &Note, mut side: El, k: &Kit) -> El {
                     row()
                         .w_full()
                         .center_y()
-                        .child(text(when).font(face(12.0, 600.0)).color(c.text_base))
+                        .child(text(when).font(face(12.0, 500.0)).color(c.text_base))
                         .child(el().grow(1.0))
                         .child(
                             el().h(20.0)
@@ -825,14 +826,14 @@ pub fn rail_sections(s: &App, note: &Note, mut side: El, k: &Kit) -> El {
                                 .on_press(move |s: &mut App| restore(s, id, version_id))
                                 .child(
                                     text(t("Restore"))
-                                        .font(face(10.5, 650.0))
+                                        .font(face(12.0, 500.0))
                                         .color(c.text_base),
                                 ),
                         ),
                 )
                 .child(
                     text(version.preview.clone())
-                        .font(face(11.5, 400.0).lh(16.0))
+                        .font(face(12.0, 400.0).lh(16.0))
                         .color(c.text_faint)
                         .w_full()
                         .truncate(),
@@ -845,18 +846,18 @@ pub fn rail_sections(s: &App, note: &Note, mut side: El, k: &Kit) -> El {
 /// Quick add under the list's filters: a title and Enter saves a page to Inbox without opening it.
 pub fn quick_add(s: &App, k: &Kit) -> El {
     row()
-        .w(360.0)
-        .h(30.0)
-        .px(10.0)
-        .gap(8.0)
+        .w_full()
+        .h(40.0)
+        .px(12.0)
+        .gap(10.0)
         .center_y()
-        .radius(8.0)
-        .border(1.0, k.c.border_muted)
-        .child(icon(&ui::ZAP, 14.0).color(k.c.text_muted))
+        .radius(10.0)
+        .surface(k)
+        .child(icon(&ui::PLUS, 15.0).color(k.c.text_faint))
         .child(
             TextInput::new(&s.nv.tools.quick)
                 .plain()
-                .placeholder(t("Quick add: type a note, press Enter"))
+                .placeholder(t("Write a quick note, then Enter"))
                 .width(None)
                 .on_edit(|s: &mut App| &mut s.nv.tools.quick)
                 .on_submit(|s: &mut App, _: &mut Tx| {
@@ -883,6 +884,7 @@ pub fn quick_add(s: &App, k: &Kit) -> El {
                 .build(k)
                 .key("notes-quick"),
         )
+        .child(ui::cap("Enter", k))
 }
 
 /// The sidebar pages' right-click menu: the same actions the Tauri sidebar offered, anchored

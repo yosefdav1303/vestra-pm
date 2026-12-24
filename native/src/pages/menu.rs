@@ -55,7 +55,7 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El, menu: Menu) -> E
             .label(name.clone())
             .child(
                 text(name)
-                    .font(face(12.5, 500.0))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .grow(1.0)
                     .min_w(0.0)

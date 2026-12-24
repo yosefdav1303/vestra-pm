@@ -195,7 +195,7 @@ pub fn picture(s: &App, line: &str, k: &Kit) -> El {
         ),
         None => el().w_full().py(6.0).child(
             text(format!("{} {name}", t("Image not found:")))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(k.c.text_faint),
         ),
     }

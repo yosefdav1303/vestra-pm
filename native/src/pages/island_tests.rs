@@ -307,7 +307,10 @@ fn settings_set_the_window_size_and_the_pill() {
     };
     assert_eq!(notch.window(Pill::Idle), (102.0 * 1.4, 44.0 * 1.4));
     notch.mode = Mode::Open;
-    assert_eq!(notch.window(Pill::Idle), (736.0 * 1.4, 212.0 * 1.4));
+    assert_eq!(
+        notch.window(Pill::Idle),
+        (736.0 * 1.4, (PANEL.1 + 8.0) * 1.4)
+    );
     notch.mode = Mode::Dodged;
     assert_eq!(notch.window(Pill::Idle), (102.0 * 1.4, 3.0));
 }
@@ -567,10 +570,24 @@ fn panel_fits_each_display_without_changing_preferred_zoom() {
 
 #[test]
 fn ask_panel_grows_and_other_tabs_return_to_the_base_height() {
-    assert_eq!(next_panel_height(true, false, false), PANEL.1);
-    assert_eq!(next_panel_height(true, true, false), ASK_PANEL.1);
-    assert_eq!(next_panel_height(false, false, false), PANEL.1);
-    assert_eq!(next_panel_height(true, false, true), PANEL.1 - RAIL);
+    assert_eq!(next_panel_height(true, Fill::Base), PANEL.1);
+    assert_eq!(next_panel_height(true, Fill::Chat(20, 3)), ASK_PANEL.1);
+    assert!(next_panel_height(true, Fill::Chat(1, 1)) < ASK_PANEL.1);
+    assert_eq!(next_panel_height(false, Fill::Chat(20, 3)), PANEL.1);
+    assert_eq!(next_panel_height(true, Fill::Lyrics), PANEL.1 - RAIL);
+}
+
+#[test]
+fn a_list_adds_height_only_for_the_rows_it_has() {
+    let height = |rows| next_panel_height(true, Fill::Rows(rows));
+    assert_eq!(height(0), PANEL.1);
+    assert_eq!(height(3), PANEL.1);
+    assert_eq!(height(4), PANEL.1 + ROW);
+    assert_eq!(height(5), height(40));
+    assert!(height(40) <= ASK_PANEL.1);
+    let hits = |count| next_panel_height(true, Fill::Hits(count));
+    assert!(hits(0) < hits(1) && hits(1) < hits(5));
+    assert!(hits(5) == hits(40) && hits(40) <= ASK_PANEL.1);
 }
 
 #[test]

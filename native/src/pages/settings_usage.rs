@@ -145,20 +145,20 @@ fn meters(usage: &AiUsage, k: &Kit) -> El {
                 .center_y()
                 .child(
                     text(label(&window.label))
-                        .font(face(11.5, 500.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_muted)
                         .w(150.0),
                 )
                 .child(bar)
                 .child(
                     text(format!("{}%", percent.round()))
-                        .font(face(11.5, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_base)
                         .w(36.0),
                 )
                 .child(
                     text(note)
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(k.c.text_faint)
                         .w(110.0),
                 )
@@ -175,7 +175,7 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
     let usage = meter.last();
     let mut head = row().gap(8.0).center_y().child(
         text(t("Usage"))
-            .font(face(12.5, 600.0))
+            .font(face(13.0, 500.0))
             .color(k.c.text_base),
     );
     if let Some(plan) = usage.and_then(|usage| usage.plan.as_deref()) {
@@ -186,7 +186,7 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
                 .fill(k.c.surface_raised)
                 .child(
                     text(plan.to_owned())
-                        .font(face(11.0, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_muted),
                 ),
         );
@@ -205,7 +205,7 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
                     .unwrap_or_else(|| t("This provider did not report usage.").to_owned()),
             };
             text(words)
-                .font(face(11.5, 400.0).lh(16.0))
+                .font(face(12.0, 400.0).lh(16.0))
                 .color(k.c.text_faint)
                 .wrap()
         }
@@ -301,19 +301,19 @@ pub(super) fn card(s: &App, k: &Kit) -> El {
             .center_y()
             .child(
                 text(t("Used in Vestra"))
-                    .font(face(12.5, 600.0))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .grow(1.0),
             )
             .child(
                 text(t("This month"))
-                    .font(face(11.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(k.c.text_faint),
             ),
     );
     let faint = |words: String| {
         text(words)
-            .font(face(11.5, 400.0).lh(16.0))
+            .font(face(12.0, 400.0).lh(16.0))
             .color(k.c.text_faint)
             .wrap()
     };
@@ -341,7 +341,7 @@ pub(super) fn card(s: &App, k: &Kit) -> El {
                     } else {
                         t("Tokens not reported").to_owned()
                     })
-                    .font(face(11.5, 600.0))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_muted)
                     .w(150.0),
                 )

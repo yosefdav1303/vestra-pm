@@ -66,6 +66,8 @@ pub(super) enum Style {
     Required,
     Optional,
     Compact,
+    /// Only the date, as a value beside its name.
+    Plain,
 }
 
 fn choose(state: &mut DateFieldState, date: Option<DateValue>) {
@@ -84,7 +86,7 @@ pub(super) fn field(
 ) -> El {
     let key = key.into();
     let today = value(ui::today());
-    let compact = style == Style::Compact;
+    let compact = matches!(style, Style::Compact | Style::Plain);
     let caption = selected(state).map_or_else(
         || label.to_owned(),
         |day| format_date(day, i18n::is_indonesian(), compact),
@@ -92,12 +94,15 @@ pub(super) fn field(
     let trigger = btn(
         (!compact).then_some(&ui::CALENDAR),
         &caption,
-        Look::Outline,
+        if style == Style::Plain {
+            Look::Ghost
+        } else {
+            Look::Outline
+        },
         compact,
         k,
     )
     .key(key.clone())
-    .w_full()
     .label(if state.value().is_some() {
         format!("{label} · {caption}")
     } else {
@@ -106,6 +111,11 @@ pub(super) fn field(
     .on_press(move |s: &mut App| {
         access(s).open_picker(Some(today));
     });
+    let trigger = if style == Style::Plain {
+        trigger.px(8.0)
+    } else {
+        trigger.w_full()
+    };
     let Some(picker) = state.picker() else {
         return trigger;
     };
@@ -142,7 +152,7 @@ pub(super) fn field(
                     .center()
                     .radius(6.)
                     .hover_fill(c.hover)
-                    .child(text(mark).font(face(18., 500.)).color(c.text_muted))
+                    .child(text(mark).font(face(18.0, 500.0)).color(c.text_muted))
             }
         })
         .render_heading({
@@ -151,7 +161,7 @@ pub(super) fn field(
                 let day = naive_date(month.first_day()).unwrap();
                 row().grow(1.).center().child(
                     text(format!("{} {}", calendar::month_name(day), month.year))
-                        .font(face(13., 650.))
+                        .font(face(13.0, 500.0))
                         .color(ink),
                 )
             }
@@ -162,7 +172,7 @@ pub(super) fn field(
                 row()
                     .size(36., 22.)
                     .center()
-                    .child(text(days[wd.col_index]).font(face(11., 500.)).color(ink))
+                    .child(text(days[wd.col_index]).font(face(12.0, 500.0)).color(ink))
             }
         })
         .render_day(move |d| {
@@ -186,7 +196,7 @@ pub(super) fn field(
             };
             cell.child(
                 text(d.day.date.day().to_string())
-                    .font(face(12., 550.))
+                    .font(face(12.0, 500.0))
                     .color(ink),
             )
         })

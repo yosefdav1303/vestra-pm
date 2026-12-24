@@ -438,7 +438,7 @@ fn kbd(words: &str, k: &Kit) -> El {
         .border(1.0, k.c.text_base.alpha(0.16))
         .child(
             text(words.to_owned())
-                .font(face(10.0, 600.0).lh(10.0))
+                .font(face(11.0, 500.0).lh(10.0))
                 .color(k.c.text_muted),
         )
 }
@@ -464,7 +464,7 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     .label(t(name))
                     .focusable(true)
                     .key(format!("palette-scope-{index}"))
-                    .child(text(t(name)).font(face(10.5, 650.0)).color(if on {
+                    .child(text(t(name)).font(face(12.0, 500.0)).color(if on {
                         c.text_base
                     } else {
                         c.text_muted
@@ -538,7 +538,7 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .child(page_icon(entry.glyph, k))
             .child(
                 text(entry.label.clone())
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(c.text_base)
                     .truncate()
                     .grow(1.0)
@@ -548,7 +548,7 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
         if !entry.hint.is_empty() {
             item = item.child(
                 text(entry.hint.clone())
-                    .font(face(11.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(c.text_faint),
             );
         }
@@ -564,7 +564,7 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .fold(row().gap(5.0).center_y(), |line, key| {
                 line.child(kbd(key, k))
             })
-            .child(text(t(words)).font(face(11.5, 400.0)).color(c.text_faint))
+            .child(text(t(words)).font(face(12.0, 400.0)).color(c.text_faint))
     };
     let foot = row()
         .w_full()
@@ -580,7 +580,7 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .child(spacer())
         .child(
             text(format!("{} {}", list.len(), t("results · local")))
-                .font(face(11.5, 400.0))
+                .font(face(12.0, 400.0))
                 .color(c.text_faint),
         );
     let panel = col()
@@ -604,7 +604,7 @@ pub fn palette(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .modal(true)
         .click_outside(true)
         .label(t("Search"))
-        .scrim(el().fill(rune::Color::BLACK.alpha(0.55)))
+        .scrim(el().fill(super::quick_sheet::scrim()))
         .layer_box(col().center())
         .content(panel)
         .on_close(|s: &mut App| s.palette.open = false)

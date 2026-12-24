@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 const RELEASES_API: &str = "https://api.github.com/repos/yosefdav1303/vestra-pm/releases/latest";
 pub const RELEASES_PAGE: &str = "https://github.com/yosefdav1303/vestra-pm/releases/latest";
+const RELEASES: &str = "https://github.com/yosefdav1303/vestra-pm/releases";
 const DOWNLOAD_PREFIX: &str = "https://github.com/yosefdav1303/vestra-pm/releases/download/";
 const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
 const LARGEST: u64 = 400 * 1024 * 1024;
@@ -22,6 +23,7 @@ pub struct Info {
     pub installable: bool,
     pub notes: String,
     pub page: String,
+    /// 0 when the release page did not tell.
     pub size: u64,
     url: String,
     digest: Option<String>,
@@ -153,7 +155,67 @@ fn retry_time(now: i64, after: Option<&str>, reset: Option<&str>) -> i64 {
     now + delay.clamp(60, 86400)
 }
 
+/// The release as GitHub's website shows it, in the shape of the API's answer. The API answers
+/// 60 requests an hour for everyone behind one address; these pages have no such limit.
+fn from_pages(releases: &str) -> Option<serde_json::Value> {
+    let agent = ureq::AgentBuilder::new()
+        .user_agent(concat!("Vestra/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(20))
+        .redirects(0)
+        .build();
+    let answer = agent.get(&format!("{releases}/latest")).call().ok()?;
+    let tag = tag_of(answer.header("location")?)?;
+    let assets = agent
+        .get(&format!("{releases}/expanded_assets/{tag}"))
+        .call()
+        .ok()
+        .and_then(|page| page.into_string().ok())
+        .and_then(|page| installer_in(&page, &tag));
+    Some(serde_json::json!({
+        "tag_name": tag,
+        "html_url": format!("{RELEASES}/tag/{tag}"),
+        "assets": assets.into_iter().collect::<Vec<_>>(),
+    }))
+}
+
+/// The version tag at the end of a release's address.
+fn tag_of(address: &str) -> Option<String> {
+    let (_, tag) = address.rsplit_once("/releases/tag/")?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+    (tag.chars().all(plain) && parse_version(tag).is_some()).then(|| tag.to_owned())
+}
+
+/// The installer in a release page's list of files, with the checksum shown beside it.
+fn installer_in(page: &str, tag: &str) -> Option<serde_json::Value> {
+    let folder = format!("/releases/download/{tag}/");
+    page.split(&folder).skip(1).find_map(|rest| {
+        let name = rest.split('"').next()?;
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+        if !name.ends_with(INSTALLER_SUFFIX) || !name.chars().all(plain) {
+            return None;
+        }
+        let digest = rest.split("sha256:").nth(1)?.get(..64)?;
+        digest.chars().all(|c| c.is_ascii_hexdigit()).then(|| {
+            serde_json::json!({
+                "name": name,
+                "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/{name}"),
+                "digest": format!("sha256:{digest}"),
+            })
+        })
+    })
+}
+
+/// Asks the API, which also has the notes, and the website when the API does not answer.
 fn latest() -> Result<State, String> {
+    match from_api() {
+        Ok(State::Known(info)) => Ok(State::Known(info)),
+        refused => from_pages(RELEASES).map_or(refused, |release| {
+            Ok(State::Known(describe(&release, env!("CARGO_PKG_VERSION"))))
+        }),
+    }
+}
+
+fn from_api() -> Result<State, String> {
     let response = agent(20)
         .get(RELEASES_API)
         .set("Accept", "application/vnd.github+json")
@@ -207,7 +269,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub fn verify_download(bytes: &[u8], size: u64, digest: Option<&str>) -> Result<(), String> {
-    if bytes.len() as u64 != size {
+    if size > 0 && bytes.len() as u64 != size {
         return Err("The download is incomplete. Try again.".to_owned());
     }
     let expected = digest

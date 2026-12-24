@@ -8,7 +8,8 @@ use super::assistant::{ask, save_chats};
 use super::assistant_more::{answer_tools, archived, chat_row};
 use super::parts::{Look, btn, face, square_chip};
 use crate::i18n::t;
-use crate::{App, Page, select, ui};
+use crate::ui::{self, Finish};
+use crate::{App, Page, select};
 
 const PROMPTS: [&str; 4] = [
     "What was the last architecture decision?",
@@ -65,6 +66,8 @@ fn nav(s: &App, k: &Kit) -> El {
         .h_full()
         .px(10.0)
         .py(14.0)
+        .gap(1.0)
+        .fill(ui::side())
         .border_sides([0.0, 1.0, 0.0, 0.0], c.border_muted)
         .scroll(rune::ScrollSpec::default())
         .child(
@@ -75,62 +78,69 @@ fn nav(s: &App, k: &Kit) -> El {
                 .on_press(new_chat),
         )
         .child(
-            row()
-                .w_full()
-                .gap(5.0)
-                .pt(8.0)
-                .pb(12.0)
-                .center_y()
-                .child(
-                    row()
-                        .grow(1.0)
-                        .w(0.0)
-                        .h(27.0)
-                        .px(8.0)
-                        .center_y()
-                        .radius(8.0)
-                        .fill(c.page)
-                        .border(1.0, c.border_muted)
-                        .child(
-                            TextInput::new(&s.chat.folder)
-                                .plain()
-                                .text_style(face(12.0, 400.0))
-                                .placeholder(t("New folder…"))
-                                .width(None)
-                                .on_edit(|s: &mut App| &mut s.chat.folder)
-                                .on_submit(add_folder)
-                                .build(k)
-                                .key("chat-folder"),
-                        ),
-                )
-                .child(
-                    tool(&ui::PLUS, t("Create folder"), k)
-                        .key("chat-folder-add")
-                        .on_press_tx(add_folder),
-                ),
+            el().w_full().pt(8.0).pb(12.0).child(
+                row()
+                    .w_full()
+                    .h(28.0)
+                    .pl(8.0)
+                    .pr(2.0)
+                    .center_y()
+                    .radius(8.0)
+                    .border(1.0, c.border_muted)
+                    .child(
+                        TextInput::new(&s.chat.folder)
+                            .plain()
+                            .text_style(face(12.0, 400.0))
+                            .placeholder(t("New folder…"))
+                            .width(None)
+                            .on_edit(|s: &mut App| &mut s.chat.folder)
+                            .on_submit(add_folder)
+                            .build(k)
+                            .key("chat-folder")
+                            .grow(1.0)
+                            .w(0.0),
+                    )
+                    .child(
+                        tool(&ui::PLUS, t("Create folder"), k)
+                            .size(22.0, 22.0)
+                            .key("chat-folder-add")
+                            .on_press_tx(add_folder),
+                    ),
+            ),
         );
     if s.chat.chats.is_empty() && s.chat.folders.is_empty() && s.chat.archived.is_empty() {
         return list.child(
             el().px(8.0).child(
                 text(t("Your chat history shows up here."))
-                    .font(face(11.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(c.text_faint),
             ),
         );
     }
-    for folder in &s.chat.folders {
+    for (index, folder) in s.chat.folders.iter().enumerate() {
+        // A folder named after a project wears that project's tile.
+        let mark = s
+            .store
+            .projects
+            .iter()
+            .find(|project| project.name.eq_ignore_ascii_case(folder))
+            .map_or_else(
+                || icon(&ui::FOLDER, 14.0).color(c.text_faint),
+                |project| ui::project_tile(project, 18.0),
+            );
         list = list.child(
             row()
                 .w_full()
                 .h(28.0)
+                .mt(if index == 0 { 0.0 } else { 8.0 })
                 .px(6.0)
                 .gap(6.0)
                 .center_y()
-                .child(icon(&ui::FILES, 14.0).color(c.text_faint))
+                .child(mark)
                 .child(
                     text(folder.clone())
-                        .font(face(11.0, 700.0))
-                        .color(c.text_faint)
+                        .font(face(12.0, 500.0))
+                        .color(c.text_muted)
                         .truncate(),
                 ),
         );
@@ -144,7 +154,7 @@ fn nav(s: &App, k: &Kit) -> El {
             list = list.child(
                 el().pl(24.0).pb(7.0).child(
                     text(t("No chats yet"))
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(c.text_faint),
                 ),
             );
@@ -174,11 +184,20 @@ fn nav(s: &App, k: &Kit) -> El {
 }
 
 fn bot_icon(k: &Kit) -> El {
-    el().size(26.0, 26.0)
-        .radius(7.0)
+    el().size(28.0, 28.0)
+        .radius(8.0)
         .center()
-        .fill(k.c.layer_02)
-        .child(icon(&ui::ASSISTANT, 14.0).color(ui::rgb("#60a5fa")))
+        .fill(k.c.bg_contrast)
+        .child(icon(&ui::ASSISTANT, 15.0).color(k.c.text_contrast))
+}
+
+/// What the conversation is written on.
+fn paper(k: &Kit) -> rune::Color {
+    if ui::theme().light {
+        k.c.layer_01
+    } else {
+        k.c.page
+    }
 }
 
 fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
@@ -216,16 +235,14 @@ fn thread(s: &App, k: &Kit) -> El {
                 .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(
-                    el().size(44.0, 44.0)
-                        .radius(12.0)
-                        .center()
-                        .fill(c.layer_02)
-                        .child(icon(&ui::ASSISTANT, 22.0).color(ui::rgb("#60a5fa"))),
-                )
+                .child(crate::illus::iso(
+                    crate::illus::Shape::Board,
+                    ui::tone(5),
+                    116.0,
+                ))
                 .child(
                     text(t("Ask your workspace"))
-                        .font(ui::display(15.0, 750.0).lh(20.0))
+                        .font(ui::display(18.0, 500.0))
                         .color(c.text_base),
                 )
                 .child(
@@ -256,7 +273,7 @@ fn thread(s: &App, k: &Kit) -> El {
                         .corners([14.0, 14.0, 4.0, 14.0])
                         .child(
                             text(words.clone())
-                                .font(face(13.5, 400.0).lh(20.0))
+                                .font(face(14.0, 400.0).lh(20.0))
                                 .color(c.text_base)
                                 .wrap(),
                         ),
@@ -286,7 +303,7 @@ fn thread(s: &App, k: &Kit) -> El {
         list = list.child(
             row().w_full().gap(12.0).child(bot_icon(k)).child(
                 text(t("Preparing request…"))
-                    .font(face(13.5, 400.0).lh(22.0))
+                    .font(face(14.0, 400.0).lh(22.0))
                     .color(c.text_muted),
             ),
         );
@@ -301,7 +318,7 @@ fn thread(s: &App, k: &Kit) -> El {
     if let Some(error) = &s.chat.error {
         list = list.child(
             text(error.clone())
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.danger.fg)
                 .wrap()
                 .w_full(),
@@ -481,20 +498,32 @@ fn context_badge(s: &App, k: &Kit) -> Option<El> {
     } else if percent >= 60 {
         ui::rgb("#edbe5a")
     } else {
-        k.c.text_muted
+        ui::rgb("#35b9cf")
     };
     Some(
         row()
             .h(28.0)
-            .px(9.0)
+            .px(6.0)
+            .gap(8.0)
             .center_y()
-            .radius(8.0)
-            .fill(k.c.layer_02)
             .label(format!("{} {percent}%", t("Context")))
             .child(
-                text(format!("{} {percent}%", t("Context")))
-                    .font(face(10.5, 700.0))
-                    .color(ink),
+                row()
+                    .w(48.0)
+                    .h(4.0)
+                    .radius(2.0)
+                    .fill(k.c.layer_02)
+                    .child(
+                        el().w(48.0 * percent as f32 / 100.0)
+                            .h(4.0)
+                            .radius(2.0)
+                            .fill(ink),
+                    ),
+            )
+            .child(
+                text(format!("{percent}%"))
+                    .font(face(12.0, 400.0))
+                    .color(k.c.text_muted),
             ),
     )
 }
@@ -575,13 +604,13 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .fill(if s.chat.busy() {
                     c.text_base.alpha(0.4)
                 } else {
-                    ui::rgb("#e5e5e5")
+                    c.bg_contrast
                 })
                 .role("button")
                 .label(t("Send"))
                 .focusable(true)
                 .key("ask")
-                .child(icon(&ui::ARROW_UP, 14.0).color(ui::rgb("#171717")))
+                .child(icon(&ui::ARROW_UP, 14.0).color(c.text_contrast))
                 .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, false)),
         );
     let tools = row()
@@ -596,12 +625,9 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .pt(14.0)
         .pb(12.0)
         .gap(8.0)
-        .radius(19.0)
-        .linear_gradient(
-            std::f32::consts::PI,
-            [(0.0, ui::rgb("#171d2a")), (1.0, ui::rgb("#10141d"))],
-        )
-        .border(1.0, ui::rgb("#3d4b68"))
+        .radius(14.0)
+        .surface(k)
+        .border(1.0, c.border_base)
         .children(super::assistant_attach::chips(s, k))
         .children(skill_hints(s, k))
         .child(
@@ -639,7 +665,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 } else {
                     t("Without a provider, answers come from local search.")
                 })
-                .font(face(11.5, 400.0))
+                .font(face(12.0, 400.0))
                 .color(c.text_faint),
             ),
         )
@@ -688,12 +714,12 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
                 })
                 .child(
                     text(format!("/{id}"))
-                        .font(face(12.0, 700.0))
-                        .color(ui::rgb("#93c5fd")),
+                        .font(face(12.0, 500.0))
+                        .color(ui::rgb("#6bbfe8")),
                 )
                 .child(
                     text(hint)
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(k.c.text_muted)
                         .truncate(),
                 ),
@@ -725,7 +751,7 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
         .gap(1.0)
         .py(4.0)
         .radius(10.0)
-        .fill(k.c.layer_01.alpha(0.6))
+        .fill(ui::sunk(k))
         .children(rows)
         .key("skill-hints")]
 }
@@ -764,7 +790,12 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             }),
         );
     let empty = s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none();
-    let main = col().grow(1.0).w(0.0).h_full().child(tools);
+    let main = col()
+        .grow(1.0)
+        .w(0.0)
+        .h_full()
+        .fill(paper(k))
+        .child(tools);
     let main = if empty {
         main.child(
             col()

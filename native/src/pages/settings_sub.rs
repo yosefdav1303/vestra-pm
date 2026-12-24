@@ -346,7 +346,7 @@ fn words(s: &App, index: usize) -> String {
 
 fn faint(words: &str, k: &Kit) -> El {
     text(words.to_owned())
-        .font(face(11.0, 400.0))
+        .font(face(12.0, 400.0))
         .color(k.c.text_faint)
 }
 
@@ -415,7 +415,7 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
     let seen = &s.set.ai.subs.seen[index];
     let mut about = row().gap(6.0).center_y().child(
         text(words(s, index))
-            .font(face(11.5, 400.0).lh(16.0))
+            .font(face(12.0, 400.0).lh(16.0))
             .color(k.c.text_faint)
             .wrap(),
     );
@@ -426,7 +426,7 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
                 .center_y()
                 .child(
                     text(t("Get Node.js"))
-                        .font(face(11.5, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_base),
                 )
                 .child(icon(&ui::EXTERNAL, 11.0).color(k.c.text_weak))
@@ -451,7 +451,7 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
                 } else {
                     "Subscription"
                 }))
-                .font(face(12.5, 600.0))
+                .font(face(13.0, 500.0))
                 .color(k.c.text_base),
             )
             .child(about),
