@@ -1380,6 +1380,8 @@ pub fn t(source: &str) -> &str {
         "Chat title" => "Judul chat",
         "Copy answer" => "Salin jawaban",
         "Continue with" => "Lanjutkan dengan",
+        "1 second" => "1 detik",
+        "{0} seconds" => "{0} detik",
         "Sources: {0}" => "Sumber: {0}",
         "Which tasks are due this week?" => "Tugas apa yang jatuh tempo minggu ini?",
         "Which tasks are urgent?" => "Tugas mana yang mendesak?",

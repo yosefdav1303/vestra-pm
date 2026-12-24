@@ -120,7 +120,9 @@ for (const [name, size] of [["tools-1280", "1280x800"], ["tools-820", "820x700"]
     assert(x >= left && y >= top && x + w <= left + width && y + h <= top + height, `${name}: ${key}`);
   }
   const [x, , w] = tools.keys.get("ask");
-  assert(left + width - (x + w) < 60, `${name}: Send stays on the right`);
+  // The composer is at most 680 wide and sits in the middle of its row.
+  const right = left + width - Math.max(0, (width - 680) / 2);
+  assert(x + w <= right && right - (x + w) < 60, `${name}: Send stays on the right`);
 }
 
 // Deleting the last routine leaves My work open with nothing in it.

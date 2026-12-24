@@ -504,11 +504,22 @@ pub fn sources(answer: &str) -> Vec<(String, String)> {
 }
 
 /// The answer without the list of pages at its end, and that list as labels and addresses.
-/// An answer whose last part is anything else stays whole.
-pub(super) fn listed(answer: &str) -> (&str, Vec<(String, String)>) {
+/// The line with the time of the check joins the answer again. An answer whose last part is
+/// anything else stays whole.
+pub(super) fn listed(answer: &str) -> (String, Vec<(String, String)>) {
     let heads = ["\n\nSources\n\n", "\n\nSumber\n\n", "\n\n**Sources**\n\n", "\n\n**Sumber**\n\n"];
     let Some((at, head)) = heads.iter().filter_map(|h| Some((answer.rfind(h)?, *h))).max() else {
-        return (answer, Vec::new());
+        return (answer.to_owned(), Vec::new());
+    };
+    let tail = &answer[at + head.len()..];
+    let (tail, checked) = match tail.trim_end().rsplit_once("\n\n") {
+        Some((list, last))
+            if !last.contains('\n')
+                && ["Checked · ", "Diperiksa · "].iter().any(|start| last.starts_with(start)) =>
+        {
+            (list, Some(last))
+        }
+        _ => (tail, None),
     };
     let page = |line: &str| {
         let (number, rest) = line.split_once(". [")?;
@@ -523,10 +534,13 @@ pub(super) fn listed(answer: &str) -> (&str, Vec<(String, String)>) {
         let label = format!("{number}. {title}{date}").replace('\\', "");
         safe.then(|| (label, address.to_owned()))
     };
-    let lines = answer[at + head.len()..].lines().filter(|line| !line.trim().is_empty());
+    let lines = tail.lines().filter(|line| !line.trim().is_empty());
     match lines.map(page).collect::<Option<Vec<_>>>() {
-        Some(pages) if !pages.is_empty() => (&answer[..at], pages),
-        _ => (answer, Vec::new()),
+        Some(pages) if !pages.is_empty() => {
+            let parts: Vec<_> = [&answer[..at]].into_iter().chain(checked).collect();
+            (parts.join("\n\n"), pages)
+        }
+        _ => (answer.to_owned(), Vec::new()),
     }
 }
 
@@ -536,10 +550,12 @@ pub(super) fn source_row(s: &App, turn: usize, pages: Vec<(String, String)>, k: 
     if pages.is_empty() && used.is_empty() {
         return None;
     }
-    let chip = |words: String| {
+    // A long title gives way, the date behind it stays readable.
+    let chip = |words: String, date: Option<String>| {
         row()
             .h(26.0)
-            .max_w(300.0)
+            .max_w(420.0)
+            .gap(6.0)
             .px(9.0)
             .center_y()
             .radius(7.0)
@@ -549,13 +565,24 @@ pub(super) fn source_row(s: &App, turn: usize, pages: Vec<(String, String)>, k: 
             .label(words.clone())
             .focusable(true)
             .press_on_return()
-            .child(text(words).font(face(12.0, 600.0)).color(k.c.text_base).truncate())
+            .child(
+                el().shrink()
+                    .min_w(0.0)
+                    .child(text(words).font(face(12.0, 600.0)).color(k.c.text_base).truncate()),
+            )
+            .children(date.map(|date| {
+                text(date).font(face(12.0, 400.0)).color(k.c.text_muted)
+            }))
     };
     let mut list = row().w_full().flex_wrap().gap(6.0).center_y().child(
         text(t("Sources")).font(face(12.0, 400.0)).color(k.c.text_muted),
     );
     for (at, (label, address)) in pages.into_iter().enumerate() {
-        list = list.child(chip(label).key(format!("chat-page-{turn}-{at}")).on_press_tx(
+        let (title, date) = match label.rsplit_once(" · ") {
+            Some((title, date)) if title.contains(" · ") => (title.to_owned(), Some(date.to_owned())),
+            _ => (label, None),
+        };
+        list = list.child(chip(title, date).key(format!("chat-page-{turn}-{at}")).on_press_tx(
             move |_: &mut App, tx: &mut Tx| {
                 tx.open_url(&address).ok();
             },
@@ -564,7 +591,7 @@ pub(super) fn source_row(s: &App, turn: usize, pages: Vec<(String, String)>, k: 
     for (at, source) in used.iter().enumerate() {
         let (kind, id) = (source.kind, source.id);
         list = list.child(
-            chip(source.title.clone())
+            chip(source.title.clone(), None)
                 .key(format!("chat-from-{turn}-{at}"))
                 .on_press(move |s: &mut App| open_used(s, kind, id)),
         );

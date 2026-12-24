@@ -167,7 +167,7 @@ pub(crate) fn observe_deadline(
         "{}\n\n{} · {}",
         evidence::cite(url, &page, quote, false),
         t("Checked"),
-        Local::now().format("%Y-%m-%d %H:%M %:z")
+        crate::pages::date_picker::stamp(Local::now())
     );
     Ok(Deadline {
         date,

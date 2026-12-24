@@ -237,7 +237,7 @@ impl Lookup {
 }
 
 fn checked() -> String {
-    format!("{} · {}", t("Checked"), Local::now().format("%Y-%m-%d %H:%M %:z"))
+    format!("{} · {}", t("Checked"), super::date_picker::stamp(Local::now()))
 }
 
 type Ask<'a> = dyn Fn(&str, &str) -> Result<Answer, String> + 'a;

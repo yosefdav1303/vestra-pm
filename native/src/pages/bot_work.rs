@@ -156,6 +156,15 @@ fn time(took: Duration) -> String {
     format!("{}:{:02}", took.as_secs() / 60, took.as_secs() % 60)
 }
 
+/// How long an answer took, in words.
+fn lasted(took: Duration) -> String {
+    match took.as_secs() {
+        0 | 1 => t("1 second").to_owned(),
+        seconds @ 2..60 => t("{0} seconds").replace("{0}", &seconds.to_string()),
+        _ => time(took),
+    }
+}
+
 fn toggle(open: bool, flip: fn(&mut App), k: &Kit) -> El {
     btn(
         Some(if open {
@@ -290,7 +299,7 @@ pub(super) fn live(s: &App, k: &Kit) -> El {
 pub(super) fn record(s: &App, turn: usize, pages: usize, k: &Kit) -> Option<El> {
     let work = s.chat.work.as_ref().filter(|w| w.turn == Some(turn))?;
     let ended = if work.stopped() { t("Stopped after {0}") } else { t("Finished in {0}") };
-    let mut words = ended.replace("{0}", &time(work.took?));
+    let mut words = ended.replace("{0}", &lasted(work.took?));
     let sources = pages + s.chat.used.len();
     if sources > 0 {
         words.push_str(&format!(" · {}", t("Sources: {0}").replace("{0}", &sources.to_string())));

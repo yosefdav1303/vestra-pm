@@ -338,6 +338,8 @@ fn only_a_list_of_pages_at_the_end_becomes_buttons() {
         let answer = format!("Tingginya 132 meter [\\[1\\]](https://example.org/monas).\n\n{head}\n\n{list}");
         let (shown, pages) = listed(&answer);
         assert_eq!(shown, "Tingginya 132 meter [\\[1\\]](https://example.org/monas).");
+        let dated = format!("{answer}\n\nDiperiksa · 25 Des 2026 01:11");
+        assert_eq!(listed(&dated), (format!("{shown}\n\nDiperiksa · 25 Des 2026 01:11"), pages.clone()));
         assert_eq!(pages[0].0, "1. Monas (tugu) · example.org · 2026-12-01");
         assert_eq!(pages[1], ("2. B · b.example".into(), "https://b.example/".into()));
     }
@@ -348,6 +350,6 @@ fn only_a_list_of_pages_at_the_end_becomes_buttons() {
         "A\n\nSources\n\n1. [x](https://user:pw@x.example/)",
         "A\n\nSources\n\n1. [x](https://x.example/)\n\nMore words after the list.",
     ] {
-        assert_eq!(listed(whole), (whole, Vec::new()));
+        assert_eq!(listed(whole), (whole.to_owned(), Vec::new()));
     }
 }
