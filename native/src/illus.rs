@@ -51,9 +51,9 @@ impl Sketch {
             shadow: hex(shadow),
             ink: hex(ink),
             block: [
-                tone.mix(Color::WHITE, 0.35),
+                ui::blend(tone, Color::WHITE, 0.35),
                 tone,
-                tone.mix(Color::BLACK, 0.28),
+                ui::blend(tone, Color::BLACK, 0.28),
             ],
         }
     }

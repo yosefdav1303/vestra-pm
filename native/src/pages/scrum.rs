@@ -268,14 +268,13 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         .w_full()
         .h(24.0)
         .px(4.0)
-        .gap(8.0)
+        .gap(6.0)
         .center_y()
         .child(icon(ui::status_icon(status), 15.0).color(ui::status_tone(status)))
         .child(
             text(name_of(status))
                 .font(face(14.0, 500.0))
-                .color(c.text_base)
-                .truncate(),
+                .color(c.text_base),
         );
     // In progress shows its limit of three beside the count.
     let limited = status == "in_progress";
@@ -318,7 +317,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
             }),
     );
     let lane = if ui::theme().light {
-        c.page.mix(c.text_base, 0.05)
+        ui::blend(c.page, c.text_base, 0.05)
     } else {
         ui::side()
     };

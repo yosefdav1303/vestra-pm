@@ -7,14 +7,12 @@ use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
+use super::parts::{Look, btn};
 use super::notch::{add_reminder_at, reminders, remove_reminder};
 use crate::App;
 use crate::i18n::{self, t};
 use crate::ui::{self, Finish, day_of, today};
 
-const BLUE: &str = "#6bbfe8";
-const AMBER: &str = "#edbe5a";
-const OK: &str = "#4fcf8c";
 
 pub(super) const MONTHS_ID: [&str; 12] = [
     "Januari",
@@ -84,13 +82,11 @@ struct Entry<'a> {
 }
 
 impl Entry<'_> {
-    fn ink(&self, k: &Kit) -> Color {
-        match self.task {
-            None => ui::rgb(OK),
-            Some(task) if task.status == "done" => k.c.text_muted,
-            Some(task) if matches!(task.priority.as_str(), "urgent" | "high") => ui::rgb(AMBER),
-            Some(_) => ui::rgb(BLUE),
-        }
+    fn late(&self) -> bool {
+        !self.projected
+            && self.task.is_some_and(|task| {
+                ui::is_open(task) && day_of(self.at).is_some_and(|day| day < today())
+            })
     }
 }
 
@@ -242,31 +238,13 @@ fn shift(s: &mut App, step: i32) {
 }
 
 pub(super) fn small(label: &str, on: bool, k: &Kit) -> El {
-    let mut item = row()
-        .h(26.0)
-        .px(9.0)
-        .gap(6.0)
-        .center()
-        .radius(7.0)
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .press_on_return()
-        .hover_fill(k.c.hover);
-    if on {
-        item = item.border(1.0, k.c.text_base.alpha(0.16));
-    }
-    item.child(text(label.to_owned()).font(face(12.0, 500.0)).color(if on {
-        k.c.text_base
-    } else {
-        k.c.text_muted
-    }))
+    btn(None, label, if on { Look::Outline } else { Look::Ghost }, true, k)
 }
 
 pub(super) fn arrow(glyph: &'static Icon, label: &str, k: &Kit) -> El {
-    el().size(26.0, 26.0)
+    el().size(28.0, 28.0)
         .center()
-        .radius(7.0)
+        .radius(8.0)
         .raised(k)
         .role("button")
         .label(label.to_owned())
@@ -356,23 +334,8 @@ fn head(s: &App, k: &Kit) -> El {
         );
     }
     line.child(
-        row()
-            .h(26.0)
-            .px(9.0)
-            .gap(6.0)
-            .center()
-            .radius(7.0)
-            .raised(k)
-            .role("button")
-            .label(filter.clone())
-            .focusable(true)
-            .press_on_return()
+        btn(Some(&ui::FILTER), &filter, Look::Outline, true, k)
             .key("cal-filter")
-            .child(icon(&ui::FILTER, 14.0).color(k.c.text_base))
-            .children(
-                (!s.cal.tasks || !s.cal.sprints)
-                    .then(|| text(filter).font(face(12.0, 500.0)).color(k.c.text_base)),
-            )
             .on_press(|s: &mut App| {
                 (s.cal.tasks, s.cal.sprints) = match (s.cal.tasks, s.cal.sprints) {
                     (true, true) => (true, false),
@@ -384,22 +347,49 @@ fn head(s: &App, k: &Kit) -> El {
     )
 }
 
+/// One line in a day: a quiet panel, not a coloured one.
+fn chip_row(k: &Kit) -> El {
+    row()
+        .w_full()
+        .h(22.0)
+        .px(6.0)
+        .gap(6.0)
+        .center_y()
+        .radius(6.0)
+        .fill(ui::sunk(k))
+        .border(1.0, k.c.border_muted)
+}
+
 fn event(entry: &Entry, day: NaiveDate, k: &Kit) -> El {
-    let ink = entry.ink(k);
     let done = entry.task.is_some_and(|task| task.status == "done");
+    let late = entry.late();
     let mut words = text(entry.label.clone())
-        .font(face(12.0, 500.0).lh(15.0))
-        .color(ink)
+        .font(face(12.0, 400.0).lh(16.0))
+        .color(if late {
+            k.c.danger.fg
+        } else if done {
+            k.c.text_faint
+        } else {
+            k.c.text_base
+        })
         .truncate();
     if done {
         words = words.strike(0, entry.label.len(), None);
     }
-    let mut item = row()
-        .w_full()
-        .px(6.0)
-        .py(2.0)
-        .radius(5.0)
-        .fill(if done { k.c.layer_02 } else { ink.alpha(0.14) })
+    let mut item = chip_row(k);
+    if done {
+        item = item.fill(Color::TRANSPARENT).border(1.0, Color::TRANSPARENT);
+    } else if late {
+        item = item.fill(k.c.danger.bg);
+    }
+    let glyph = match entry.task {
+        None if entry.work => Some(&ui::TIMER),
+        None => Some(&ui::SCRUM),
+        Some(_) if entry.projected => Some(&ui::REPEAT),
+        Some(_) => None,
+    };
+    let mut item = item
+        .children(glyph.map(|glyph| icon(glyph, 13.0).color(k.c.text_faint)))
         .child(words);
     if let Some(task) = entry.task {
         let id = task.id;
@@ -437,8 +427,8 @@ fn cell(
     let number = if day == today() {
         el().px(7.0)
             .radius(10.0)
-            .fill(c.text_base)
-            .child(number.color(c.page))
+            .fill(ui::rgb("#e8722a"))
+            .child(number.color(ui::rgb("#171717")))
     } else {
         el().child(number.color(if in_month { c.text_base } else { c.text_faint }))
     };
@@ -462,11 +452,19 @@ fn cell(
         })
         .child(row().pb(1.0).child(number));
     if super::calendar_drag::target(s) == Some(day) {
-        item = item.fill(c.text_base.alpha(0.10));
+        item = item.fill(ui::blend(c.layer_01, c.text_base, 0.10));
     } else if day == s.cal.selected {
-        item = item.fill(c.text_base.alpha(0.05));
+        item = item
+            .fill(ui::blend(c.layer_01, c.text_base, 0.045))
+            .border(1.0, c.border_strong);
     } else if index % 7 > 4 {
-        item = item.fill(c.text_base.alpha(0.015));
+        item = item.fill(if ui::theme().light {
+            ui::sunk(k)
+        } else {
+            ui::side()
+        });
+    } else {
+        item = item.fill(c.layer_01);
     }
     let more = |count: usize| {
         text(format!("+{count} {}", t("more")))
@@ -487,17 +485,17 @@ fn cell(
     };
     for (_, words, at) in due.iter().take(room) {
         item = item.child(
-            row()
-                .w_full()
-                .px(6.0)
-                .py(2.0)
-                .gap(4.0)
-                .center_y()
-                .child(icon(&ui::BELL, 12.0).color(ui::rgb(AMBER)))
+            chip_row(k)
+                .child(icon(&ui::BELL, 13.0).color(c.text_faint))
                 .child(
-                    text(format!("{} {words}", clock(at.unwrap_or(0))))
-                        .font(face(12.0, 500.0).lh(15.0))
-                        .color(ui::rgb(AMBER))
+                    text(clock(at.unwrap_or(0)))
+                        .font(face(12.0, 400.0).lh(16.0))
+                        .color(c.text_faint),
+                )
+                .child(
+                    text(words.clone())
+                        .font(face(12.0, 400.0).lh(16.0))
+                        .color(c.text_base)
                         .truncate(),
                 ),
         );
@@ -506,10 +504,6 @@ fn cell(
         item = item.child(more(due.len() - room));
     }
     item
-}
-
-fn dot(ink: Color) -> El {
-    el().size(7.0, 7.0).radius(3.5).fill(ink)
 }
 
 fn agenda(
@@ -547,11 +541,11 @@ fn agenda(
                     .min_h(34.0)
                     .gap(8.0)
                     .center_y()
-                    .child(icon(&ui::BELL, 12.0).color(ui::rgb(AMBER)))
+                    .child(icon(&ui::BELL, 14.0).color(c.text_faint))
                     .child(
                         text(words.clone())
                             .font(face(13.0, 400.0))
-                            .color(ui::rgb(AMBER))
+                            .color(c.text_base)
                             .truncate()
                             .grow(1.0),
                     )
@@ -567,7 +561,15 @@ fn agenda(
                 .min_h(34.0)
                 .gap(8.0)
                 .center_y()
-                .child(dot(entry.ink(k)))
+                .child(match entry.task {
+                    Some(task) => icon(ui::status_icon(&task.status), 14.0)
+                        .color(ui::status_tone(&task.status)),
+                    None => icon(
+                        if entry.work { &ui::TIMER } else { &ui::SCRUM },
+                        14.0,
+                    )
+                    .color(c.text_faint),
+                })
                 .child(
                     text(entry.label.clone())
                         .font(face(13.0, 400.0))
@@ -712,11 +714,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
     let day = s.cal.selected;
     let label = long_label(day);
     let card = || {
-        col()
-            .w_full()
-            .radius(9.0)
-            .fill(c.layer_01)
-            .border(1.0, c.border_muted)
+        col().w_full().radius(10.0).surface(k)
     };
     let note = |words: String| {
         text(words)
@@ -729,7 +727,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
     for (reminder, name) in [(false, t("Task")), (true, t("Reminder"))] {
         let on = s.cal.reminder == reminder;
         let mut chip = el()
-            .h(20.0)
+            .h(22.0)
             .px(8.0)
             .center()
             .radius(6.0)
@@ -745,9 +743,9 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                 c.text_muted
             }));
         chip = if on {
-            chip.border(1.0, c.text_base.alpha(0.3))
-        } else {
             chip.fill(c.layer_02)
+        } else {
+            chip.hover_fill(c.hover)
         };
         kinds = kinds.child(chip);
     }
@@ -772,22 +770,10 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
         );
     }
     controls = controls.child(el().grow(1.0)).child(
-        el().h(26.0)
-            .px(10.0)
-            .center()
-            .radius(7.0)
-            .fill(ui::rgb("#e5e5e5").alpha(if empty { 0.5 } else { 1.0 }))
+        btn(None, t("Add"), Look::Primary, true, k)
+            .opacity(if empty { 0.5 } else { 1.0 })
             .key("cal-add")
-            .role("button")
-            .label(t("Add"))
-            .focusable(true)
-            .press_on_return()
-            .on_press_tx(submit)
-            .child(
-                text(t("Add"))
-                    .font(face(12.0, 500.0))
-                    .color(ui::rgb("#171717")),
-            ),
+            .on_press_tx(submit),
     );
     let add = card()
         .radius(10.0)
@@ -813,6 +799,7 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
     let mut panel = col()
         .w(280.0)
         .h_full()
+        .fill(ui::side())
         .px(16.0)
         .py(16.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
@@ -853,11 +840,11 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
             .px(11.0)
             .py(9.0)
             .gap(4.0)
-            .border(1.0, ui::rgb(AMBER).alpha(0.45))
+            .fill(ui::sunk(k))
             .child(
                 text(t("Possible time conflict"))
-                    .font(face(12.0, 500.0))
-                    .color(ui::rgb(AMBER)),
+                    .font(face(13.0, 500.0))
+                    .color(c.text_base),
             );
         for clash in clashes {
             warning = warning.child(
@@ -916,14 +903,24 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                     .px(11.0)
                     .py(9.0)
                     .child(
-                        row().gap(8.0).center_y().child(dot(ui::rgb(OK))).child(
+                        row()
+                            .gap(8.0)
+                            .center_y()
+                            .child(
+                                icon(
+                                    if entry.work { &ui::TIMER } else { &ui::SCRUM },
+                                    15.0,
+                                )
+                                .color(c.text_muted),
+                            )
+                            .child(
                             text(entry.label.clone())
                                 .font(face(13.0, 500.0))
                                 .color(c.text_base),
                         ),
                     )
                     .child(
-                        el().pl(15.0)
+                        el().pl(23.0)
                             .child(note(if entry.work { "Focus" } else { "Sprint" }.to_owned())),
                     ),
             );
@@ -931,23 +928,10 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
         };
         let id = task.id;
         let done = task.status == "done";
-        let mut check = el().size(15.0, 15.0).radius(4.0).center().border(
-            1.5,
-            if done {
-                ui::rgb(OK)
-            } else {
-                c.text_base.alpha(0.28)
-            },
-        );
-        if done {
-            check = check
-                .fill(ui::rgb(OK))
-                .child(icon(&ui::CHECK, 10.0).color(c.page));
-        }
+        let mut check = ui::tick(done, k).focusable(!entry.projected);
         if !entry.projected {
             check = check
                 .key(format!("cal-check-{id}"))
-                .role("checkbox")
                 .label(task.title.clone())
                 .on_press(move |s: &mut App| s.toggle_done(id));
         }
@@ -978,15 +962,8 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                                 .key(format!("cal-open-{id}-{}", entry.projected))
                                 .on_press(move |s: &mut App| s.edit_task(id)),
                         )
-                        .child(dot(match task.status.as_str() {
-                            "done" => ui::rgb(OK),
-                            "in_progress" => ui::rgb(AMBER),
-                            "review" => ui::rgb("#a78bfa"),
-                            "backlog" => ui::rgb("#8b95a5"),
-                            _ => ui::rgb(BLUE),
-                        })),
                 )
-                .child(el().w_full().pl(23.0).child(note(detail))),
+                .child(el().w_full().pl(24.0).child(note(detail))),
         );
         if s.cal.span == Span::Day && !done && !entry.projected {
             items = items.child(
@@ -1042,10 +1019,8 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                 .px(10.0)
                 .gap(8.0)
                 .center_y()
-                .radius(9.0)
-                .fill(c.layer_01)
-                .border(1.0, c.border_muted)
-                .hover_fill(c.hover)
+                .radius(10.0)
+                .raised(k)
                 .key(format!("cal-loose-{id}"))
                 .role("button")
                 .label(task.title.clone())
@@ -1059,14 +1034,22 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                         super::calendar_drag::drag_task(s, id, drag, tx)
                     },
                 )
-                .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
+                .children(
+                    s.store
+                        .projects
+                        .iter()
+                        .find(|project| Some(project.id) == task.project_id)
+                        .map(|project| ui::project_tile(project, 20.0)),
+                )
                 .child(
                     text(task.title.clone())
-                        .font(face(13.0, 400.0))
+                        .font(face(13.0, 500.0))
                         .color(c.text_base)
                         .truncate()
-                        .grow(1.0),
-                ),
+                        .grow(1.0)
+                        .w(0.0),
+                )
+                .child(icon(&ui::GRIP, 14.0).color(c.text_faint)),
         );
     }
     panel = panel.child(list);

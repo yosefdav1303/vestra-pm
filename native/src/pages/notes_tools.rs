@@ -8,7 +8,8 @@ use vestra_core::{Note, NoteVersion};
 use super::notes::{flush_note, open_note};
 use super::notes_page::{edit_block, face, lines, set_body, typed};
 use crate::i18n::t;
-use crate::{App, Page, ui};
+use crate::ui::{self, Finish};
+use crate::{App, Page};
 
 /// A block being dragged to another place on the page.
 #[derive(Default)]
@@ -845,18 +846,18 @@ pub fn rail_sections(s: &App, note: &Note, mut side: El, k: &Kit) -> El {
 /// Quick add under the list's filters: a title and Enter saves a page to Inbox without opening it.
 pub fn quick_add(s: &App, k: &Kit) -> El {
     row()
-        .w(360.0)
-        .h(30.0)
-        .px(10.0)
-        .gap(8.0)
+        .w_full()
+        .h(40.0)
+        .px(12.0)
+        .gap(10.0)
         .center_y()
-        .radius(8.0)
-        .border(1.0, k.c.border_muted)
-        .child(icon(&ui::ZAP, 14.0).color(k.c.text_muted))
+        .radius(10.0)
+        .surface(k)
+        .child(icon(&ui::PLUS, 15.0).color(k.c.text_faint))
         .child(
             TextInput::new(&s.nv.tools.quick)
                 .plain()
-                .placeholder(t("Quick add: type a note, press Enter"))
+                .placeholder(t("Write a quick note, then Enter"))
                 .width(None)
                 .on_edit(|s: &mut App| &mut s.nv.tools.quick)
                 .on_submit(|s: &mut App, _: &mut Tx| {
@@ -883,6 +884,7 @@ pub fn quick_add(s: &App, k: &Kit) -> El {
                 .build(k)
                 .key("notes-quick"),
         )
+        .child(ui::cap("Enter", k))
 }
 
 /// The sidebar pages' right-click menu: the same actions the Tauri sidebar offered, anchored

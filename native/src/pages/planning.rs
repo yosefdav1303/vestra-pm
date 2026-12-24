@@ -628,7 +628,7 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
     }
     if day == today() && !events.is_empty() {
         let now = Local::now().timestamp();
-        let tone = ui::rgb("#ff9f5a");
+        let tone = ui::rgb("#e8722a");
         events.push((
             now,
             row()

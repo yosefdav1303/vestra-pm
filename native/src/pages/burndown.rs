@@ -82,7 +82,7 @@ impl Burndown {
         let top = nice(self.total);
         let x = |step: f64| (step / self.span()) as f32 * WIDE;
         let y = |left: f64| (1.0 - (left / top) as f32) * height;
-        let tone = ui::rgb("#ff9f5a");
+        let tone = ui::rgb("#e8722a");
         let mut plot = Shape::new();
         for share in [0.0, 0.5, 1.0] {
             let at = (share * height).clamp(0.5, height - 0.5);

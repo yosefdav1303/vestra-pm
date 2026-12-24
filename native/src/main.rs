@@ -396,7 +396,7 @@ fn kit(light: bool, palette: Option<&str>) -> Kit {
         (true, false) => (hex("#fbfbf9"), hex("#f6f5f2")),
         (false, true) => (hex("#191319"), hex("#2a1f28")),
         _ if vestra => (hex("#141416"), hex("#202024")),
-        _ => (page.mix(ink, 0.03), page.mix(ink, 0.075)),
+        _ => (ui::blend(page, ink, 0.03), ui::blend(page, ink, 0.075)),
     };
     ui::set_theme(ui::Theme {
         light,
@@ -409,8 +409,8 @@ fn kit(light: bool, palette: Option<&str>) -> Kit {
         k.c.layer_01 = ui::rgb("#111112");
         k.c.layer_02 = ui::rgb("#171b23");
     } else {
-        k.c.layer_01 = page.mix(ink, 0.05);
-        k.c.layer_02 = page.mix(ink, 0.11);
+        k.c.layer_01 = ui::blend(page, ink, 0.05);
+        k.c.layer_02 = ui::blend(page, ink, 0.11);
     }
     let tint = |alpha: f32| {
         if light { hex("#201e18") } else { Color::WHITE }.alpha(alpha)
@@ -430,8 +430,8 @@ fn kit(light: bool, palette: Option<&str>) -> Kit {
         let tone = ui::rgb(tone);
         state.fg = tone;
         state.icon = tone;
-        state.bg = k.c.layer_01.mix(tone, if light { 0.10 } else { 0.16 });
-        state.border = k.c.layer_01.mix(tone, 0.35);
+        state.bg = ui::blend(k.c.layer_01, tone, if light { 0.10 } else { 0.16 });
+        state.border = ui::blend(k.c.layer_01, tone, 0.35);
     }
     if !pink {
         k.c.bg_contrast = ui::rgb("#e5e5e5");

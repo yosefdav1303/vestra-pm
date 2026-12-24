@@ -88,6 +88,8 @@ fn window_of(value: &str, light: bool) -> &str {
         "#a78bfa" => ("#a892f6", "#7455dc"),
         "#4fcf8c" | "#4ade80" | "#34d399" => ("#3fc777", "#1e8a52"),
         "#ff9f5a" => ("#ff9f5a", "#c95f14"),
+        // The same orange for marks and lines, where no small text sits on it.
+        "#e8722a" => ("#ff9f5a", "#e8722a"),
         "#35b9cf" => ("#35b9cf", "#10889f"),
         "#8b95a5" => ("#83838c", "#7f7c74"),
         other => return other,
@@ -113,6 +115,15 @@ pub fn rgb(value: &str) -> Color {
         (false, _) => window_of(value, light),
     };
     rune::color::hex(value).unwrap_or(Color::WHITE)
+}
+
+/// `share` of the way from `from` to `to`, as the eye and CSS mix them.
+/// (`Color::mix` works in linear light, where a little white turns a dark surface grey.)
+pub fn blend(from: Color, to: Color, share: f32) -> Color {
+    let (a, b) = (from.premul_srgb(1.0), to.premul_srgb(1.0));
+    let part = |at: usize| ((a[at] + (b[at] - a[at]) * share) * 255.0).round().clamp(0.0, 255.0);
+    let [r, g, b] = [0, 1, 2].map(|at| part(at) as u32);
+    solid(r << 16 | g << 8 | b)
 }
 
 /// The sidebar, the top bar and the side panels.
@@ -303,7 +314,7 @@ impl Finish for El {
                 .shadow(1.0, 1.0, Color::BLACK.alpha(0.04))
         } else {
             item.fill(k.c.layer_02)
-                .hover_fill(k.c.layer_02.mix(k.c.text_base, 0.06))
+                .hover_fill(blend(k.c.layer_02, k.c.text_base, 0.06))
         }
     }
 
@@ -450,7 +461,7 @@ pub fn avatar(name: &str, size: f32, k: &Kit) -> El {
     el().size(size, size)
         .center()
         .radius(size / 2.0)
-        .fill(k.c.layer_02.mix(k.c.text_base, 0.08))
+        .fill(blend(k.c.layer_02, k.c.text_base, 0.10))
         .child(
             text(initial.to_string())
                 .font(TextStyle::new((size * 0.48).max(10.0), 500.0).lh(size * 0.6))
