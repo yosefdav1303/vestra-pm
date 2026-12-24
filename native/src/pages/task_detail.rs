@@ -40,6 +40,8 @@ pub struct Edits {
     pub comments: Vec<TaskComment>,
     description_images: Vec<DraftImage>,
     comment_images: Vec<DraftImage>,
+    /// The attached picture being looked at large.
+    pub(super) zoom: Option<super::notes_images::Zoom>,
 }
 
 struct DraftImage {
@@ -96,7 +98,11 @@ fn drafts(images: &[DraftImage], comment: bool, k: &Kit) -> Option<El> {
     Some(strip)
 }
 
-fn picture(s: &App, id: i64) -> Option<El> {
+/// Widest and tallest an attached picture is drawn in the task.
+const PICTURE: (f32, f32) = (568.0, 460.0);
+
+/// An attached picture across the column it sits in, in its own shape; a press shows it whole.
+fn picture(s: &App, id: i64, wide: f32) -> Option<El> {
     let task = s.detail.as_ref()?.id;
     if !s.store.attachments.contains(&(task, id)) {
         return None;
@@ -105,20 +111,66 @@ fn picture(s: &App, id: i64) -> Option<El> {
         .store
         .files
         .iter()
-        .find(|f| f.id == id && f.mime_type == "image/png")?;
+        .find(|f| f.id == id && super::notes_images::is_picture(&f.name))?;
     let path = asset.disk_path(s.store.root.as_ref()?).ok()?;
-    let preview = super::notes_images::cache().file_scaled(path, 360., 1.);
-    let relative = asset.relative_path.clone();
+    let shape = super::notes_images::shape(&path);
+    let tall = (wide * shape).min(PICTURE.1);
+    // Scaling limits the longest side, so a tall picture needs more to keep its width sharp.
+    let preview = super::notes_images::cache().file_scaled(path, wide * shape.clamp(1.0, 2.0), 2.0);
     Some(
         el().w_full()
-            .h(116.)
+            .h(tall)
+            .clip_rounded(10.0)
             .pixels_fit(preview.pixels(), rune::SurfaceFit::Fit)
+            .key(format!("detail-picture-{id}"))
             .role("button")
             .label(asset.name.clone())
             .focusable(true)
             .press_on_return()
-            .on_press(move |s: &mut App| super::files::open_file(s, &relative, false)),
+            .on_press(move |s: &mut App| {
+                s.edits.zoom = Some(super::notes_images::Zoom::open(s, id));
+            }),
     )
+}
+
+/// The picture of the task shown large, with a way to open its file.
+fn zoomed(s: &App, open: &super::notes_images::Zoom, room: f32, k: &Kit, layer: &mut Vec<El>) {
+    let Some(file) = s.store.files.iter().find(|file| file.id == open.id) else {
+        return;
+    };
+    let relative = file.relative_path.clone();
+    let tall = open
+        .full()
+        .and_then(rune::Image::intrinsic_size)
+        .map_or(320.0, |[w, h]| 860.0 * h / w.max(1.0))
+        .min((room - 220.0).max(160.0));
+    let body = open.full().map_or_else(
+        || ui::muted(file.name.clone(), k),
+        |image| {
+            el().key("task-picture-full")
+                .w_full()
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                .h(tall)
+        },
+    );
+    rune_kit::Dialog::new("task-picture", file.name.clone())
+        .open(true)
+        .width(900.0)
+        .fit()
+        .on_close(|s: &mut App| s.edits.zoom = None)
+        .child(body)
+        .footer(
+            btn(
+                Some(&ui::ARROW_UP_RIGHT),
+                t("Open file"),
+                Look::Outline,
+                true,
+                k,
+            )
+            .key("task-picture-open")
+            .on_press(move |s: &mut App| super::files::open_file(s, &relative, false)),
+        )
+        .build(k, layer);
 }
 
 fn description_pictures(s: &App, task: i64) -> Vec<El> {
@@ -134,7 +186,7 @@ fn description_pictures(s: &App, task: i64) -> Vec<El> {
         .attachments
         .iter()
         .filter(|(owner, id)| *owner == task && !in_comments.contains(id))
-        .filter_map(|&(_, id)| picture(s, id))
+        .filter_map(|&(_, id)| picture(s, id, PICTURE.0))
         .collect()
 }
 
@@ -152,9 +204,8 @@ fn comment_body(s: &App, body: &str, k: &Kit) -> El {
     let mut content = col().w_full().gap(4.);
     for line in body.split('\n') {
         content = content.child(match super::notes_images::reference(line) {
-            Some((name, id)) => {
-                picture(s, id).unwrap_or_else(|| plain(&format!("{} · {name}", t("File missing"))))
-            }
+            Some((name, id)) => picture(s, id, 296.0)
+                .unwrap_or_else(|| plain(&format!("{} · {name}", t("File missing")))),
             None => plain(line),
         });
     }
@@ -400,7 +451,22 @@ fn property(glyph: &'static Icon, name: &str, control: El, k: &Kit) -> El {
                 .color(k.c.text_muted)
                 .w(84.0),
         )
-        .child(row().grow(1.0).w(0.0).center_y().child(control))
+        .child(
+            row()
+                .grow(1.0)
+                .w(0.0)
+                .center_y()
+                .child(control.shrink().min_w(0.0)),
+        )
+}
+
+/// A property's own colour in front of its choice.
+fn marked(mark: El, control: El) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .child(mark)
+        .child(control.shrink().min_w(0.0))
 }
 
 /// A section of the task: its small heading over what it holds.
@@ -886,18 +952,23 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .child(property(
             &ui::FLAG,
             t("Priority"),
-            select(
-                s,
-                "detail-priority",
-                priorities,
-                Some(&detail.priority),
-                |s, value| {
-                    if let Some(detail) = &mut s.detail {
-                        detail.priority = value.to_owned();
-                    }
-                },
-            )
-            .build(k, &mut menus),
+            marked(
+                el().size(8.0, 8.0)
+                    .radius(4.0)
+                    .fill(ui::priority_tone(&detail.priority).unwrap_or(k.c.text_faint)),
+                select(
+                    s,
+                    "detail-priority",
+                    priorities,
+                    Some(&detail.priority),
+                    |s, value| {
+                        if let Some(detail) = &mut s.detail {
+                            detail.priority = value.to_owned();
+                        }
+                    },
+                )
+                .build(k, &mut menus),
+            ),
             k,
         ))
         .child(property(
@@ -949,18 +1020,27 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .child(property(
             &ui::PROJECTS,
             t("Project"),
-            select(
-                s,
-                "detail-project",
-                project_options(s, t("No project")),
-                Some(project.as_deref().unwrap_or("")),
-                |s, value| {
-                    if let Some(detail) = &mut s.detail {
-                        detail.project_id = value.parse().ok();
-                    }
-                },
-            )
-            .build(k, &mut menus),
+            marked(
+                ui::task_tile(
+                    s.store
+                        .projects
+                        .iter()
+                        .find(|project| Some(project.id) == detail.project_id),
+                    18.0,
+                ),
+                select(
+                    s,
+                    "detail-project",
+                    project_options(s, t("No project")),
+                    Some(project.as_deref().unwrap_or("")),
+                    |s, value| {
+                        if let Some(detail) = &mut s.detail {
+                            detail.project_id = value.parse().ok();
+                        }
+                    },
+                )
+                .build(k, &mut menus),
+            ),
             k,
         ))
         .child(property(
@@ -1135,6 +1215,9 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .on_close(dismiss)
         .build(layer);
     layer.append(&mut menus);
+    if let Some(open) = &s.edits.zoom {
+        zoomed(s, open, window.1, k, layer);
+    }
 }
 
 #[cfg(test)]

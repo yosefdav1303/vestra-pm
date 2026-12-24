@@ -30,9 +30,19 @@ pub(super) const TABS: [(&str, &Icon); 6] = [
 ];
 pub(super) const INK: &str = "#e6e9f5";
 /// The Notch's one accent: progress, and what is waiting for the user.
-pub(super) const AMBER: &str = "#ff9f5a";
+pub(super) const HOT: &str = "#ff9f5a";
+/// The focus clock, reminders and high priority.
+pub(super) const AMBER: &str = "#edbe5a";
+pub(super) const GREEN: &str = "#3fc777";
+pub(super) const BLUE: &str = "#4aa8f0";
+/// Tiles on the Notch's black: a reminder, a focus session, the assistant, a picture.
+const BELL_TILE: u32 = 0xc98a14;
+const FOCUS_TILE: u32 = 0x2f9a5a;
+pub(super) const ASK_TILE: u32 = 0x2f7fd1;
 /// Kept for what is late or went wrong.
 pub(super) const RED: &str = "#e8776f";
+/// The open tab's glyph, one colour each.
+const TAB_TONES: [&str; 6] = [AMBER, GREEN, HOT, "#f59fc0", BLUE, "#35b9cf"];
 const REMINDERS: &str = "notch.reminders";
 pub(super) const CITY: &str = "notch.weather_city";
 
@@ -880,7 +890,7 @@ fn late_words(days: i64) -> String {
 }
 
 /// The task the collapsed pill names, and when it was or is due.
-fn told_task(s: &App, overdue: bool) -> Option<(&str, String)> {
+fn told_task(s: &App, overdue: bool) -> Option<(&Task, String)> {
     let found = buckets(&s.store.tasks);
     let task = if overdue {
         found.overdue.first().copied()
@@ -893,7 +903,7 @@ fn told_task(s: &App, overdue: bool) -> Option<(&str, String)> {
     } else {
         calendar::clock(at)
     };
-    Some((task.title.as_str(), when))
+    Some((task, when))
 }
 
 /// The forecast's code for rain, for the icon that announces it.
@@ -923,11 +933,11 @@ fn pill(s: &App) -> El {
             let total = s.timer.total().max(1) as f32;
             let done = 1.0 - s.timer.shown as f32 / total;
             line = line
-                .child(icon(&ui::TIMER, 14.0).color(ink(0.85)))
+                .child(ui::tile(&ui::TIMER, FOCUS_TILE, 20.0))
                 .child(
                     text(clock(s.timer.shown))
                         .font(face(13.5, 700.0))
-                        .color(Color::WHITE),
+                        .color(ui::rgb(clock_tone(s))),
                 )
                 .child(el().grow(1.0).min_w(0.0).child(small(title).truncate()))
                 .child(row().w(50.0).child(meter(done, ui::rgb(phase_tone(s)))));
@@ -936,9 +946,13 @@ fn pill(s: &App) -> El {
             let late = overdue > 0;
             let tone = if late { ui::rgb(RED) } else { ink(0.62) };
             // The counts can be a moment ahead of the tasks while the workspace reloads.
-            let (title, when) = told_task(s, late).unwrap_or(("", String::new()));
+            let (told, when) = match told_task(s, late) {
+                Some((task, when)) => (Some(task), when),
+                None => (None, String::new()),
+            };
+            let title = told.map_or("", |task| task.title.as_str());
             line = line
-                .child(icon(&ui::SQUARE_CHECK, 14.0).color(if late { tone } else { ink(0.85) }))
+                .children(told.map(|task| tile_of(s, task)))
                 .child(
                     el().grow(1.0).min_w(0.0).child(
                         text(title.to_owned())
@@ -985,7 +999,11 @@ fn pill(s: &App) -> El {
                     s.island.shell.prefs.weather_icons,
                     notch_style::WeatherSlot::Compact,
                 ))
-                .child(small(format!("{} {hour:02}:00", t("Rain"))));
+                .child(
+                    text(format!("{} {hour:02}:00", t("Rain")))
+                        .font(face(11.5, 600.0))
+                        .color(ui::rgb(BLUE)),
+                );
         }
     }
     row()
@@ -1001,7 +1019,23 @@ fn pill(s: &App) -> El {
 
 /// Focus counts in the accent; a break is quiet.
 fn phase_tone(s: &App) -> &'static str {
-    if s.timer.on_break { INK } else { AMBER }
+    if s.timer.on_break { GREEN } else { HOT }
+}
+
+/// The running clock: amber while focusing, green on a break.
+fn clock_tone(s: &App) -> &'static str {
+    if s.timer.on_break { GREEN } else { AMBER }
+}
+
+fn tile_of(s: &App, task: &Task) -> El {
+    ui::task_tile(project_of(s, task), 20.0)
+}
+
+fn project_of<'a>(s: &'a App, task: &Task) -> Option<&'a vestra_core::Project> {
+    s.store
+        .projects
+        .iter()
+        .find(|project| Some(project.id) == task.project_id)
 }
 
 /// The thin line a tucked or stepped-aside Notch leaves; a click brings the pill back.
@@ -1065,8 +1099,8 @@ pub(super) fn boxed(
         .center_y()
         .radius(10.0)
         .fill(ink(0.05))
-        .border(1.0, ink(0.15))
-        .child(icon(glyph, 15.0).color(ink(0.6)))
+        .border(1.0, ui::rgb(BLUE).alpha(0.4))
+        .child(icon(glyph, 15.0).color(ui::rgb(BLUE)))
         .child(
             el().grow(1.0)
                 .min_w(0.0)
@@ -1140,7 +1174,7 @@ pub(super) fn start_focus(s: &mut App, task: Option<i64>, tx: &mut Tx) {
     tx.request_poll();
 }
 
-fn check(id: i64, title: &str, late: bool) -> El {
+fn ring(late: bool) -> El {
     el().size(16.0, 16.0)
         .radius(8.0)
         .focusable(true)
@@ -1148,6 +1182,10 @@ fn check(id: i64, title: &str, late: bool) -> El {
         .border(1.5, if late { ui::rgb(RED) } else { ink(0.55) })
         .hover_fill(ink(0.2))
         .role("checkbox")
+}
+
+fn check(id: i64, title: &str, late: bool) -> El {
+    ring(late)
         .label(format!("{}: {title}", t("Mark done")))
         .on_press(move |s: &mut App| s.toggle_done(id))
         .key(format!("notch-done-{id}"))
@@ -1178,10 +1216,11 @@ pub(super) fn title_of(words: &str) -> El {
     )
 }
 
-fn task_row(task: &Task, when: String, late: bool) -> El {
+fn task_row(s: &App, task: &Task, when: String, late: bool) -> El {
     let id = task.id;
     plate()
         .child(check(id, &task.title, late))
+        .child(tile_of(s, task))
         .child(
             title_of(&task.title)
                 .role("button")
@@ -1204,13 +1243,20 @@ fn task_row(task: &Task, when: String, late: bool) -> El {
 
 fn reminder_row(id: i64, words: &str, at: Option<i64>, when: String) -> El {
     let due = at.is_some_and(|at| at <= Local::now().timestamp());
+    let done = move |s: &mut App| remove_reminder(s, id);
     plate()
-        .child(icon(&ui::BELL, 15.0).color(ink(0.7)))
+        .child(
+            ring(due)
+                .label(format!("{}: {words}", t("Mark done")))
+                .on_press(done)
+                .key(format!("notch-reminder-ring-{id}")),
+        )
+        .child(ui::tile(&ui::BELL, BELL_TILE, 20.0))
         .child(title_of(words))
-        .child(hint(when).color(if due { ui::rgb(RED) } else { ink(0.8) }))
+        .child(hint(when).color(ui::rgb(if due { RED } else { AMBER })))
         .child(
             tool(&ui::CHECK, format!("{}: {words}", t("Mark done")))
-                .on_press(move |s: &mut App| remove_reminder(s, id))
+                .on_press(done)
                 .key(format!("notch-reminder-done-{id}")),
         )
         .key(format!("notch-reminder-{id}"))
@@ -1327,7 +1373,7 @@ fn agenda(s: &App) -> El {
         } else {
             calendar::clock(at)
         };
-        body = body.child(task_row(task, when, late));
+        body = body.child(task_row(s, task, when, late));
     }
     if !items.is_empty() {
         items.sort_by_key(|item| item.2.unwrap_or(i64::MAX));
@@ -1407,7 +1453,7 @@ fn calendar_tab(s: &App) -> El {
                 )
             };
             if let Some(task) = task {
-                agenda = agenda.child(task_row(task, when, false));
+                agenda = agenda.child(task_row(s, task, when, false));
             } else if let Some((id, words)) = reminder {
                 agenda = agenda.child(reminder_row(*id, words, Some(*at), when));
             }
@@ -1549,27 +1595,36 @@ pub(super) fn switch() -> El {
 
 /// A small choice or fact that stands alone, such as a date or a project.
 pub(super) fn chip(glyph: Option<&'static Icon>, words: &str, on: bool) -> El {
+    toned(glyph, words, on, None)
+}
+
+/// A chip in the colour of what was read from the words: blue for a date, amber for a priority.
+fn toned(glyph: Option<&'static Icon>, words: &str, on: bool, tone: Option<&str>) -> El {
+    let tone = tone.map(ui::rgb);
     let mut item = row()
         .h(26.0)
         .px(8.0)
         .gap(6.0)
         .center_y()
         .radius(8.0)
-        .fill(ink(if on { 0.18 } else { 0.07 }));
+        .fill(tone.map_or(ink(if on { 0.18 } else { 0.07 }), |tone| tone.alpha(0.2)));
     if let Some(glyph) = glyph {
-        item = item.child(icon(glyph, 14.0).color(ink(0.7)));
+        item = item.child(icon(glyph, 14.0).color(tone.unwrap_or(ink(0.7))));
     }
     item.child(
         text(words.to_owned())
             .font(face(12.0, 500.0))
-            .color(if on { Color::WHITE } else { ink(0.76) })
+            .color(tone.unwrap_or(if on { Color::WHITE } else { ink(0.76) }))
             .truncate(),
     )
 }
 
 fn pick(glyph: Option<&'static Icon>, words: &str, on: bool) -> El {
-    chip(glyph, words, on)
-        .hover_fill(ink(0.14))
+    pressable(chip(glyph, words, on), words)
+}
+
+fn pressable(chip: El, words: &str) -> El {
+    chip.hover_fill(ink(0.14))
         .role("button")
         .label(words.to_owned())
         .focusable(true)
@@ -1817,15 +1872,12 @@ fn capture_when(s: &App, quick: &super::quickadd::Quick, due: Result<Option<i64>
         }
     } else {
         if quick.priority == "high" || quick.priority == "urgent" {
-            line = line.child(chip(
-                None,
-                t(if quick.priority == "high" {
-                    "High"
-                } else {
-                    "Urgent"
-                }),
-                false,
-            ));
+            let (word, tone) = if quick.priority == "high" {
+                ("High", AMBER)
+            } else {
+                ("Urgent", RED)
+            };
+            line = line.child(toned(None, t(word), false, Some(tone)));
         }
         let label = match day {
             Some(day) if day == ui::today() => t("Today").to_owned(),
@@ -1843,15 +1895,17 @@ fn capture_when(s: &App, quick: &super::quickadd::Quick, due: Result<Option<i64>
     } else {
         t(if reminder { "Pick a time" } else { "Time" }).to_owned()
     };
+    let tone = set.then_some(if reminder { AMBER } else { BLUE });
     line.child(
-        pick(Some(&ui::CLOCK), &time, reminder && set)
+        pressable(toned(Some(&ui::CLOCK), &time, false, tone), &time)
             .on_press(|s: &mut App| s.island.detail = Some(Detail::CaptureTime))
             .key("notch-capture-time"),
     )
 }
 
 fn date_pick(label: &str, day: Option<NaiveDate>) -> El {
-    pick(Some(&ui::CALENDAR), label, false)
+    let tone = day.map(|_| BLUE);
+    pressable(toned(Some(&ui::CALENDAR), label, false, tone), label)
         .on_press(move |s: &mut App| {
             s.island.date_start = day.unwrap_or_else(ui::today);
             s.island.detail = Some(Detail::CaptureDate);
@@ -1869,7 +1923,7 @@ fn last_saved(s: &App) -> Option<El> {
             .h(28.0)
             .gap(9.0)
             .center_y()
-            .child(icon(&ui::CHECK, 14.0).color(ink(0.7)))
+            .child(icon(&ui::STATUS_DONE, 15.0).color(ui::rgb(GREEN)))
             .child(
                 text(item.title.clone())
                     .font(face(12.0, 550.0))
@@ -2017,7 +2071,7 @@ fn capture_tab(s: &App, k: &Kit) -> El {
             .pr(6.0)
             .radius(10.0)
             .fill(ink(0.05))
-            .border(1.0, ink(0.15))
+            .border(1.0, ui::rgb(BLUE).alpha(0.45))
             .child(
                 el().w_full()
                     .grow(1.0)
@@ -2075,6 +2129,7 @@ fn capture_tab(s: &App, k: &Kit) -> El {
             below = saved;
         }
     }
+    let tone = if reminder { AMBER } else { GREEN };
     let field = row()
         .w_full()
         .h(40.0)
@@ -2083,8 +2138,8 @@ fn capture_tab(s: &App, k: &Kit) -> El {
         .center_y()
         .radius(10.0)
         .fill(ink(0.05))
-        .border(1.0, ink(0.18))
-        .child(icon(if reminder { &ui::BELL } else { &ui::PLUS }, 15.0).color(ink(0.7)))
+        .border(1.0, ui::rgb(tone).alpha(0.45))
+        .child(icon(if reminder { &ui::BELL } else { &ui::PLUS }, 15.0).color(ui::rgb(tone)))
         .child(el().grow(1.0).min_w(0.0).child(input.key("notch-capture")))
         .child(save);
     page.child(top).child(field).child(below)
@@ -2136,10 +2191,11 @@ pub(super) fn search_hits(s: &App) -> Vec<El> {
         .iter()
         .filter(|task| matches!(filter, 0 | 1) && has(&task.title))
         .map(|task| {
+            let place = project_of(s, task).map_or(t("Task"), |project| project.name.as_str());
             (
-                &ui::TASKS,
+                tile_of(s, task),
                 task.title.clone(),
-                t("Task").to_owned(),
+                place.to_owned(),
                 crate::NotchJump::Task(task.id),
             )
         });
@@ -2150,8 +2206,9 @@ pub(super) fn search_hits(s: &App) -> Vec<El> {
         .iter()
         .filter(|_| matches!(filter, 0 | 2))
         .map(|(id, title, folder)| {
+            let (glyph, tone) = ui::folder_mark(folder);
             (
-                &ui::NOTES,
+                ui::tile(glyph, tone, 20.0),
                 title.clone(),
                 folder.clone(),
                 crate::NotchJump::Note(*id),
@@ -2164,8 +2221,9 @@ pub(super) fn search_hits(s: &App) -> Vec<El> {
         .iter()
         .filter(|_| matches!(filter, 0 | 3))
         .map(|(id, name)| {
+            let (glyph, tone) = super::files::kind_mark(name);
             (
-                &ui::FILES,
+                ui::tile(glyph, tone, 20.0),
                 name.clone(),
                 t("File").to_owned(),
                 crate::NotchJump::File(*id),
@@ -2177,7 +2235,7 @@ pub(super) fn search_hits(s: &App) -> Vec<El> {
     }
     hits.into_iter()
         .enumerate()
-        .map(|(index, (glyph, title, place, jump))| {
+        .map(|(index, (tile, title, place, jump))| {
             row()
                 .key(format!("notch-hit-{index}"))
                 .w_full()
@@ -2191,7 +2249,7 @@ pub(super) fn search_hits(s: &App) -> Vec<El> {
                 .label(title.clone())
                 .focusable(true)
                 .press_on_return()
-                .child(icon(glyph, 15.0).color(ink(0.7)))
+                .child(tile)
                 .child(title_of(&title))
                 .child(hint(place).max_w(220.0).truncate())
                 .on_press_tx(move |_: &mut App, tx| crate::open_in_main(jump, tx))
@@ -2207,14 +2265,19 @@ pub(super) fn pickable(s: &App) -> impl Iterator<Item = &Task> {
 fn task_picker(s: &App) -> El {
     let mut choices = col().w_full();
     let options = std::iter::once((None, t("Free session")))
-        .chain(pickable(s).map(|task| (Some(task.id), task.title.as_str())));
-    for (id, name) in options {
+        .chain(pickable(s).map(|task| (Some(task), task.title.as_str())));
+    for (task, name) in options {
+        let id = task.map(|task| task.id);
         let mut item = plate()
             .role("button")
             .label(name.to_owned())
             .focusable(true)
             .press_on_return()
             .hover_fill(ink(0.08))
+            .child(task.map_or_else(
+                || ui::tile(&ui::TIMER, FOCUS_TILE, 20.0),
+                |task| tile_of(s, task),
+            ))
             .child(title_of(name));
         if id == s.timer.task {
             item = item.child(icon(&ui::CHECK, 16.0).color(Color::WHITE));
@@ -2271,7 +2334,11 @@ fn focus_tab(s: &App) -> El {
         .child(
             text(clock(timer.shown))
                 .font(ui::display(36.0, 750.0))
-                .color(Color::WHITE),
+                .color(if active {
+                    ui::rgb(clock_tone(s))
+                } else {
+                    Color::WHITE
+                }),
         )
         .child(hint(label).truncate());
     let task = timer.task.and_then(|id| s.store.task(id));
@@ -2281,26 +2348,22 @@ fn focus_tab(s: &App) -> El {
         .h(24.0)
         .gap(9.0)
         .center_y()
-        .child(
-            icon(
-                if active {
-                    &ui::STATUS_PROGRESS
-                } else {
-                    &ui::STATUS_TODO
-                },
-                16.0,
-            )
-            .color(ink(0.75)),
-        )
+        .child(task.map_or_else(
+            || ui::tile(&ui::TIMER, FOCUS_TILE, 20.0),
+            |task| tile_of(s, task),
+        ))
         .child(title_of(name));
     let mut controls = row().w_full().gap(6.0).center_y();
     let mut page = col().grow(1.0).min_w(0.0).gap(11.0);
     if active {
         let done = 1.0 - timer.shown as f32 / timer.total().max(1) as f32;
-        attached = attached.child(hint(format!(
-            "{}%",
-            (done.clamp(0.0, 1.0) * 100.0).round() as i64
-        )));
+        attached = attached.child(
+            hint(format!(
+                "{}%",
+                (done.clamp(0.0, 1.0) * 100.0).round() as i64
+            ))
+            .color(ui::rgb(clock_tone(s))),
+        );
         page = page
             .child(attached)
             .child(row().w_full().child(meter(done, ui::rgb(phase_tone(s)))));
@@ -2581,7 +2644,7 @@ fn panel(s: &App, k: &Kit) -> El {
             .radius(9.0)
             .fill(ink(if on { 0.13 } else { 0.0 }))
             .hover_fill(ink(0.12))
-            .child(icon(glyph, 16.0).color(tone));
+            .child(icon(glyph, 16.0).color(if on { ui::rgb(TAB_TONES[index]) } else { tone }));
         button = if on {
             button
                 .pl(9.0)

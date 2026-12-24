@@ -61,26 +61,32 @@ fn kind(file: &FileAsset) -> usize {
     }
 }
 
-fn glyph(file: &FileAsset) -> &'static Icon {
-    match kind(file) {
-        1 => &ui::IMAGE,
-        2 => &ui::SHEET,
-        _ => &ui::NOTES,
+/// The glyph and colour a file's name earns, shared with the Notch.
+pub(super) fn kind_mark(name: &str) -> (&'static Icon, u32) {
+    match extension(name).as_str() {
+        "pdf" => (&ui::NOTES, 0xe5636b),
+        "csv" | "xls" | "xlsx" | "ods" => (&ui::SHEET, 0x3fa66a),
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" | "bmp" | "ico" | "heic" => {
+            (&ui::IMAGE, 0x8f78e6)
+        }
+        "zip" | "rar" | "7z" | "tar" | "gz" => (&ui::ARCHIVE, 0xdfa02c),
+        "mp3" | "wav" | "m4a" | "ogg" | "flac" | "aac" => (&ui::MUSIC, 0x22a5bb),
+        "mp4" | "mov" | "mkv" | "avi" | "webm" => (&ui::PLAY, 0xe2566b),
+        _ => (&ui::NOTES, 0x4a86ea),
     }
 }
 
-/// The glyph, colour and drawing of a kind of file.
+/// The glyph, colour and drawing of a file.
 fn mark(file: &FileAsset) -> (&'static Icon, u32, Shape) {
-    match extension(&file.name).as_str() {
-        "pdf" => (&ui::NOTES, 0xe5636b, Shape::Sheets),
-        "csv" | "xls" | "xlsx" => (&ui::SHEET, 0x3fa66a, Shape::Bars),
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" | "bmp" => {
-            (&ui::IMAGE, 0x8f78e6, Shape::Card)
-        }
-        "zip" | "rar" | "7z" | "tar" | "gz" => (&ui::ARCHIVE, 0xdfa02c, Shape::Drawer),
-        "mp3" | "wav" | "m4a" | "ogg" | "flac" => (&ui::MUSIC, 0x22a5bb, Shape::Steps),
-        _ => (glyph(file), 0x4a86ea, Shape::Sheets),
-    }
+    let (glyph, tone) = kind_mark(&file.name);
+    let shape = match extension(&file.name).as_str() {
+        "csv" | "xls" | "xlsx" | "ods" => Shape::Bars,
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" | "bmp" => Shape::Card,
+        "zip" | "rar" | "7z" | "tar" | "gz" => Shape::Drawer,
+        "mp3" | "wav" | "m4a" | "ogg" | "flac" => Shape::Steps,
+        _ => Shape::Sheets,
+    };
+    (glyph, tone, shape)
 }
 
 fn page_mark(page: &vestra_core::Note) -> El {

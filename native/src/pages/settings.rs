@@ -932,7 +932,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
                 .pb(6.0)
                 .child(ui::eyebrow(t(group), k)),
         );
-        for (name, _) in *items {
+        for (name, glyph) in *items {
             let here = index;
             let picked = s.set.section == here;
             let ink = if picked {
@@ -952,6 +952,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
                 .label(t(name).to_owned())
                 .focusable(true)
                 .press_on_return()
+                .child(icon(glyph, 16.0).color(ink))
                 .child(text(t(name)).font(face(13.0, 500.0)).color(ink));
             if picked {
                 item = item.fill(k.c.layer_02);

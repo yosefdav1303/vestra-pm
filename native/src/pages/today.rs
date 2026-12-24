@@ -79,6 +79,31 @@ fn check(task: &Task, k: &Kit) -> El {
         .key(format!("today-check-{id}"))
 }
 
+/// The due column, as wide in every group so the rows of the page line up.
+const WHEN: f32 = 88.0;
+
+fn priority(task: &Task, k: &Kit) -> El {
+    row().w(72.0).child(ui::pill(
+        ui::priority_label(&task.priority),
+        ui::priority_tone(&task.priority),
+        k,
+    ))
+}
+
+fn focus_tool(task: &Task, focusing: bool, k: &Kit) -> El {
+    let id = task.id;
+    if focusing {
+        return el().size(24.0, 24.0);
+    }
+    tool(
+        &ui::TIMER,
+        format!("{} · {}", t("Start focus"), task.title),
+        k,
+    )
+    .on_press(move |s: &mut App| planning::focus(s, id))
+    .key(format!("today-focus-{id}"))
+}
+
 fn card(s: &App, task: &Task, late: bool, wide: bool, k: &Kit) -> El {
     let id = task.id;
     let focusing = s.timer.running.is_some() && s.timer.task == Some(id);
@@ -104,68 +129,57 @@ fn card(s: &App, task: &Task, late: bool, wide: bool, k: &Kit) -> El {
     } else {
         task.due_date.map(calendar::clock).unwrap_or_default()
     };
+    let mut name = col()
+        .grow(1.)
+        .w(0.)
+        .child(
+            text(task.title.clone())
+                .font(face(14.0, 500.0).lh(20.0))
+                .color(k.c.text_base)
+                .truncate()
+                .w_full(),
+        )
+        .role("button")
+        .label(task.title.clone())
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |s: &mut App| s.edit_task(id));
+    // Without a project or an estimate the title stands alone, level with its tick box.
+    if !about.is_empty() {
+        name = name.child(
+            text(about.join(" · "))
+                .font(face(12.0, 400.0).lh(17.0))
+                .color(k.c.text_faint)
+                .truncate()
+                .w_full(),
+        );
+    }
     let mut line = ui::line(false, 56.0, k)
         .child(check(task, k))
-        .children(project.map(|project| ui::project_tile(project, 24.0)))
-        .child(
-            col()
-                .grow(1.)
-                .w(0.)
-                .child(
-                    text(task.title.clone())
-                        .font(face(14.0, 500.0).lh(20.0))
-                        .color(k.c.text_base)
-                        .truncate()
-                        .w_full(),
-                )
-                .child(
-                    text(about.join(" · "))
-                        .font(face(12.0, 400.0).lh(17.0))
-                        .color(k.c.text_faint)
-                        .truncate()
-                        .w_full(),
-                )
-                .role("button")
-                .label(task.title.clone())
-                .focusable(true)
-                .press_on_return()
-                .on_press(move |s: &mut App| s.edit_task(id)),
-        )
-        .child(row().w(72.0).child(ui::pill(
-            ui::priority_label(&task.priority),
-            ui::priority_tone(&task.priority),
+        .child(ui::task_tile(project, 24.0))
+        .child(name);
+    if focusing {
+        line = line.child(ui::pill_with(
+            Some(&ui::TIMER),
+            super::focus::clock(s.timer.shown),
+            Some(ui::rgb(super::focus::CLOCK)),
             k,
-        )));
+        ));
+    }
     // A narrow window keeps the room for the title; the task itself still names its owner.
     if wide && !task.owner.trim().is_empty() {
         line = line.child(ui::avatar(&task.owner, 24.0, k));
     }
-    line = line.child(
+    line = line.child(priority(task, k)).child(
         text(when)
             .font(face(13.0, if late { 500.0 } else { 400.0 }))
             .color(if late { k.c.danger.fg } else { k.c.text_muted })
-            .w(72.0),
+            .w(WHEN)
+            .truncate(),
     );
-    line = if focusing {
-        line.child(ui::pill_with(
-            Some(&ui::TIMER),
-            super::focus::clock(s.timer.shown),
-            Some(ui::rgb("#ff9f5a")),
-            k,
-        ))
-    } else if !wide {
-        line
-    } else {
-        line.child(
-            tool(
-                &ui::TIMER,
-                format!("{} · {}", t("Start focus"), task.title),
-                k,
-            )
-            .on_press(move |s: &mut App| planning::focus(s, id))
-            .key(format!("today-focus-{id}")),
-        )
-    };
+    if wide {
+        line = line.child(focus_tool(task, focusing, k));
+    }
     let mover = if late {
         btn(None, t("Reschedule"), Look::Outline, true, k)
             .on_press(move |s: &mut App| planning::reschedule(s, id, ui::today()))
@@ -282,7 +296,7 @@ fn main_column(s: &App, wide: bool, k: &Kit) -> El {
     if !later.is_empty() {
         let mut list = ui::group(t("Can wait"), &tasks(later.len()), k.c.text_base, k);
         for task in later.iter().take(4) {
-            list = list.child(waiting(s, task, k));
+            list = list.child(waiting(s, task, wide, k));
         }
         body = body.child(list);
     }
@@ -366,7 +380,7 @@ fn main_column(s: &App, wide: bool, k: &Kit) -> El {
 }
 
 /// A task due later this week, with a press to pull it into today.
-fn waiting(s: &App, task: &Task, k: &Kit) -> El {
+fn waiting(s: &App, task: &Task, wide: bool, k: &Kit) -> El {
     let id = task.id;
     let project = s
         .store
@@ -378,9 +392,10 @@ fn waiting(s: &App, task: &Task, k: &Kit) -> El {
         .and_then(day_of)
         .map(super::date_picker::short_day)
         .unwrap_or_default();
-    ui::line(false, 48.0, k)
+    let focusing = s.timer.running.is_some() && s.timer.task == Some(id);
+    let line = ui::line(false, 48.0, k)
         .child(check(task, k))
-        .children(project.map(|project| ui::project_tile(project, 24.0)))
+        .child(ui::task_tile(project, 24.0))
         .child(
             text(task.title.clone())
                 .font(face(14.0, 500.0).lh(20.0))
@@ -390,18 +405,16 @@ fn waiting(s: &App, task: &Task, k: &Kit) -> El {
                 .w(0.0)
                 .on_press(move |s: &mut App| s.edit_task(id)),
         )
-        .child(row().w(72.0).child(ui::pill(
-            ui::priority_label(&task.priority),
-            ui::priority_tone(&task.priority),
-            k,
-        )))
+        .child(priority(task, k))
         .child(
             text(format!("{} {when}", t("Due")))
                 .font(face(13.0, 400.0))
                 .color(k.c.text_muted)
-                .w(88.0),
+                .w(WHEN)
+                .truncate(),
         )
-        .child(
+        .children(wide.then(|| focus_tool(task, focusing, k)));
+    line        .child(
             btn(None, t("Today"), Look::Outline, true, k)
                 .w(96.0)
                 .label(format!("{}: {}", t("Move to today"), task.title))

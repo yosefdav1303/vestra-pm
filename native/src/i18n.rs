@@ -389,6 +389,7 @@ pub fn t(source: &str) -> &str {
         "Back to projects" => "Kembali ke project",
         "Days left" => "Hari tersisa",
         "Days past target" => "Hari lewat target",
+        "Type / for blocks" => "Ketik / untuk pilihan blok",
         "Milestones" => "Milestone",
         "Next up" => "Berikutnya",
         "No activity yet." => "Belum ada aktivitas.",
@@ -761,6 +762,7 @@ pub fn t(source: &str) -> &str {
         "open tasks have no due date" => "task terbuka tanpa tenggat",
         "Open Tasks" => "Buka Tasks",
         "Open Scrum" => "Buka Scrum",
+        "attachments" => "lampiran",
         "done" => "selesai",
         "No sprint yet. Create one in Scrum to see its progress here." => {
             "Belum ada sprint. Buat di Scrum untuk melihat progresnya di sini."
@@ -1299,7 +1301,7 @@ pub fn t(source: &str) -> &str {
         "Move down" => "Turunkan",
         "Duplicate" => "Duplikat",
         "Delete block" => "Hapus blok",
-        "Drag to move" => "Seret untuk memindahkan",
+        "Drag to move, press for more" => "Seret untuk memindahkan, klik untuk pilihan lain",
         "Tags, separated by commas" => "Tag, dipisah koma",
         "Edit tags" => "Ubah tag",
         "Subpages" => "Subhalaman",

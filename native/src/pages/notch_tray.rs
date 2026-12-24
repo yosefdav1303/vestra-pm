@@ -14,7 +14,7 @@ use vestra_core::Destination;
 use super::{
     island,
     notch::{
-        AMBER, Detail, RED, action, boxed, button as button_with, face, heading, hint, ink,
+        AMBER, Detail, GREEN, RED, action, boxed, button as button_with, face, heading, hint, ink,
         scroll, title_of, tool,
     },
 };
@@ -94,6 +94,9 @@ pub(super) struct Tray {
     /// Bytes of each file, read with `missing`.
     sizes: Vec<(PathBuf, u64)>,
     checked: Option<Instant>,
+    /// Files on their way to a task, then the ones that got there.
+    sending: Vec<PathBuf>,
+    attached: Vec<PathBuf>,
     pending: Option<mpsc::Receiver<Result<usize, String>>>,
 }
 
@@ -213,6 +216,7 @@ fn import(s: &mut App, dest: Destination, paths: Vec<PathBuf>, tx: &mut Tx) {
     }
     let (send, recv) = mpsc::channel();
     s.island.tray.pending = Some(recv);
+    s.island.tray.sending = paths.clone();
     std::thread::spawn(move || {
         let db_path = vestra_core::database_path(&root);
         let result = if db_path.is_file() {
@@ -257,8 +261,12 @@ pub(crate) fn tick(s: &mut App, tx: &mut Tx) -> bool {
             result => {
                 tray.pending = None;
                 changed = true;
+                let sent = std::mem::take(&mut tray.sending);
                 match result.unwrap_or_else(|_| Err("Import failed. Try again.".into())) {
                     Ok(count) => {
+                        if count == sent.len() {
+                            tray.attached.extend(sent);
+                        }
                         if s.notch {
                             if matches!(tray.page, Page::Confirm(_)) {
                                 tray.show(Page::Files);

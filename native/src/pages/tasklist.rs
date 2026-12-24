@@ -596,7 +596,9 @@ fn table(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     )
                     .color(c.text_muted),
                 )
-                .children(project.map(|project| ui::project_tile(project, 20.0)))
+                .children(
+                    (project.is_some() || group.key == "p0").then(|| ui::task_tile(project, 20.0)),
+                )
                 .child(
                     text(group.name.clone())
                         .font(face(13.0, 500.0))

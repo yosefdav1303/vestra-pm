@@ -89,33 +89,24 @@ pub(super) fn capture_tools() -> El {
         )
 }
 
-pub(super) fn switch(k: &Kit) -> El {
-    btn(
-        Some(&ui::KEYBOARD),
-        t("Edit as text"),
-        Look::Outline,
-        false,
-        k,
-    )
-    .key("note-source")
-    .on_press_tx(|s: &mut App, tx| {
-        s.nv.source = Some(Box::default());
-        s.nv.extract = None;
-        s.nv.meeting = None;
-        s.nv.selecting_all = false;
-        s.nv.drag_sel = None;
-        s.nv.titling = false;
-        if let Some(index) = s.nv.block.take() {
-            let offset = super::notes_page::lines(s)
-                .iter()
-                .take(index + 1)
-                .map(|block| block.len() + 1)
-                .sum::<usize>();
-            s.note_body.set_caret(offset.saturating_sub(1));
-        }
-        s.nv.cell = None;
-        tx.focus("note-raw", false);
-    })
+/// The whole note as plain text, with find and replace; Ctrl+F opens it.
+pub(super) fn open(s: &mut App, tx: &mut Tx) {
+    s.nv.source = Some(Box::default());
+    s.nv.extract = None;
+    s.nv.meeting = None;
+    s.nv.selecting_all = false;
+    s.nv.drag_sel = None;
+    s.nv.titling = false;
+    if let Some(index) = s.nv.block.take() {
+        let offset = super::notes_page::lines(s)
+            .iter()
+            .take(index + 1)
+            .map(|block| block.len() + 1)
+            .sum::<usize>();
+        s.note_body.set_caret(offset.saturating_sub(1));
+    }
+    s.nv.cell = None;
+    tx.focus("note-find", false);
 }
 
 fn find_next(body: &mut TextEdit, query: &str) {

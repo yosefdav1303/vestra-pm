@@ -2,7 +2,7 @@
 
 use chrono::Local;
 use rune::{Color, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{CodeEditor, Dialog, Kit, SelectOption, TextArea, TextInput};
+use rune_kit::{CodeEditor, Dialog, Kit, SelectOption, TextInput};
 use vestra_core::Note;
 
 use super::notes::{
@@ -270,6 +270,7 @@ pub(super) fn edit_block(s: &mut App, index: usize) {
     s.nv.line.focused = true;
     s.nv.block = Some(index);
     s.nv.titling = false;
+    s.nv.tools.menu = None;
 }
 
 pub(super) fn typed(s: &mut App) {
@@ -543,6 +544,10 @@ fn edit_key(s: &mut App, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
         s.nv.selecting_all = true;
         return true;
     }
+    if key.is_command('f') {
+        super::notes_source::open(s, tx);
+        return true;
+    }
     if key.key == rune::Key::Escape {
         // Escape steps out of the block, back to reading the note.
         s.nv.block = None;
@@ -659,12 +664,17 @@ fn list_row(s: &App, note: &Note, first: bool, k: &Kit) -> El {
         })
         .child(page_tile(note, 28.0))
         .child(
-            col().grow(1.0).w(0.0).child(name).child(
-                text(excerpt(note, 140))
-                    .font(face(12.0, 400.0).lh(17.0))
-                    .color(c.text_faint)
-                    .truncate()
-                    .w_full(),
+            // An empty page has no second line, so its title stays level with its tile.
+            col().grow(1.0).w(0.0).child(name).children(
+                Some(excerpt(note, 140))
+                    .filter(|words| !words.is_empty())
+                    .map(|words| {
+                        text(words)
+                            .font(face(12.0, 400.0).lh(17.0))
+                            .color(c.text_faint)
+                            .truncate()
+                            .w_full()
+                    }),
             ),
         );
     if let Some(project) = s.store.project_name(note.project_id) {
@@ -948,6 +958,76 @@ fn heading(found: Kind) -> Option<TextStyle> {
     }
 }
 
+/// The field over the line being typed in, in the look the line is read in.
+fn field(s: &App, index: usize, language: &str, style: TextStyle, k: &Kit) -> El {
+    let empty = s.nv.prefix.is_empty() && language.is_empty();
+    let input = CodeEditor::new(&s.nv.line)
+        .language_opt((!language.is_empty()).then(|| language.to_owned()))
+        .style(style)
+        .plain()
+        .placeholder(if empty { t("Type / for blocks") } else { "" })
+        .line_numbers(false)
+        .highlight_active_line(false)
+        .highlight_matching_brackets(false)
+        .auto_close_pairs(!language.is_empty())
+        .auto_indent(!language.is_empty())
+        .indent_with_tab(!language.is_empty())
+        .wrap(true)
+        .rows(1)
+        .width(None)
+        .reveal_caret_on_focus(true)
+        .on_edit(|s: &mut App| &mut s.nv.line)
+        .on_change(|s: &mut App, tx| {
+            typed(s);
+            // At the foot of the page the menu would open below the window.
+            if s.nv.prefix.is_empty() && tools::slash(&s.nv.line.text).is_some() {
+                tx.scroll_into_view("slash-menu");
+            }
+        })
+        .on_key(edit_key)
+        .on_submit(|s: &mut App, _| enter(s, false))
+        .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
+        .field_menu(super::notes_files::extend_menu, super::notes_files::menu_pick)
+        .build(k)
+        .autofocus()
+        .key(format!("block-input-{index}"));
+    if !language.is_empty() {
+        return input;
+    }
+    // The editor pads its text; pull it back so the words don't move when a line is clicked.
+    col().w_full().child(
+        row()
+            .mx(-10.0)
+            .my(-8.0)
+            .child(el().grow(1.0).w(0.0).child(input)),
+    )
+}
+
+/// The row of the line being typed in, laid out as every other row, with the `/` menu under it.
+fn edited_row(index: usize, line: El, s: &App, menu: bool, k: &Kit) -> El {
+    let line = row()
+        .ml(-22.0)
+        .gap(4.0)
+        .py(if menu { 2.0 } else { 0.0 })
+        .child(tools::grip(index, true, k))
+        .child(el().grow(1.0).w(0.0).child(line));
+    col()
+        .key(format!("block-{index}"))
+        .w_full()
+        .gap(4.0)
+        .on_layout(move |s: &mut App, rect| tools::placed(s, index, rect))
+        .on_key_preview(
+            |s: &mut App, key: &rune::KeyEvent, _: &mut Tx| match key.key {
+                rune::Key::Down => tools::arrows(s, true),
+                rune::Key::Up => tools::arrows(s, false),
+                _ => false,
+            },
+        )
+        .child(line)
+        .children(menu.then(|| tools::under(s, k)).flatten())
+        .children((s.nv.tools.menu == Some(index)).then(|| tools::block_menu(index, k)))
+}
+
 fn block(
     s: &App,
     index: usize,
@@ -969,103 +1049,29 @@ fn block(
     if found == Kind::Table && super::notes_table::is_rule(line) {
         return el().key(format!("block-{index}"));
     }
-    if s.nv.block == Some(index) && found != Kind::Table {
-        let lead = match found {
-            Kind::Todo(_) | Kind::Bullet | Kind::Number | Kind::Quote => s.nv.prefix.trim_end(),
-            _ => "",
+    let editing = s.nv.block == Some(index) && found != Kind::Table;
+    if editing && is_sql(&s.nv.prefix) {
+        let mono = TextStyle {
+            family: rune::Family::Named(
+                "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
+            ),
+            ..face(13.0, 400.0).lh(20.0)
         };
-        let editing_sql = is_sql(&s.nv.prefix);
-        let input = if editing_sql {
-            CodeEditor::new(&s.nv.line)
-                .language("sql")
-                .style(TextStyle {
-                    family: rune::Family::Named(
-                        "JetBrains Mono, Cascadia Code, Consolas, DejaVu Sans Mono",
-                    ),
-                    ..face(13.0, 400.0).lh(20.0)
-                })
-                .plain()
-                .line_numbers(false)
-                .highlight_active_line(false)
-                .highlight_matching_brackets(false)
-                .wrap(true)
-                .rows(1)
-                .width(None)
-                .reveal_caret_on_focus(true)
-                .on_edit(|s: &mut App| &mut s.nv.line)
-                .on_change(|s: &mut App, _| typed(s))
-                .on_key(edit_key)
-                .on_submit(|s: &mut App, _| enter(s, false))
-                .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
-                .field_menu(super::notes_files::extend_menu, super::notes_files::menu_pick)
-                .build(k)
-                .autofocus()
-        } else {
-            TextArea::new(&s.nv.line)
-                .plain()
-                .placeholder(if found == Kind::Code {
-                    ""
-                } else {
-                    t("Type / for blocks")
-                })
-                .width(None)
-                .auto_grow(1, 40)
-                .reveal_caret_on_focus(true)
-                .autofocus()
-                .on_edit(|s: &mut App| &mut s.nv.line)
-                .on_change(|s: &mut App, _| typed(s))
-                .on_key(edit_key)
-                .on_submit(|s: &mut App, _| enter(s, false))
-                .on_input_paste(|s: &mut App, content, _| paste_content(s, content))
-                .field_menu(super::notes_files::extend_menu, super::notes_files::menu_pick)
-                .build(k)
-        }
-        .key(format!("block-input-{index}"));
-        let mut line = row()
-            .w_full()
-            .min_h(30.0)
-            .gap(8.0)
-            .center_y()
-            .radius(if editing_sql { 0.0 } else { 6.0 })
-            .fill(if editing_sql {
-                c.layer_02
-            } else {
-                ui::sunk(k)
-            })
-            .children(
-                (!lead.is_empty()).then(|| text(lead).font(face(13.0, 500.0)).color(c.text_faint)),
-            )
-            .child(el().grow(1.0).w(0.0).child(input))
-            .child(tools::block_tools(index, k));
-        if editing_sql {
-            line = line.min_h(0.0);
-        }
         let line = row()
-            .ml(-22.0)
-            .gap(4.0)
-            .center_y()
-            .child(tools::grip(index, true, k))
-            .child(el().grow(1.0).w(0.0).child(line));
-        return col()
-            .key(format!("block-{index}"))
             .w_full()
-            .gap(4.0)
-            .on_layout(move |s: &mut App, rect| tools::placed(s, index, rect))
-            .on_key_preview(
-                |s: &mut App, key: &rune::KeyEvent, _: &mut Tx| match key.key {
-                    rune::Key::Down => tools::arrows(s, true),
-                    rune::Key::Up => tools::arrows(s, false),
-                    _ => false,
-                },
-            )
-            .child(line)
-            .children(if sql.is_some() {
-                None
-            } else {
-                tools::under(s, k)
-            });
+            .fill(c.layer_02)
+            .child(el().grow(1.0).w(0.0).child(field(s, index, "sql", mono, k)));
+        return edited_row(index, line, s, false, k);
     }
     let plain = |style: TextStyle, ink: Color| {
+        let style = s.nv.font.on(
+            style,
+            !matches!(found, Kind::H1 | Kind::H2 | Kind::H3 | Kind::Code),
+        );
+        // The line being typed in keeps the look it is read in: only a caret is new.
+        if editing {
+            return field(s, index, "", style, k);
+        }
         let (styled, hidden) = if found == Kind::Code {
             Default::default()
         } else {
@@ -1099,15 +1105,15 @@ fn block(
         }
         rune::rich(words.to_owned(), spans)
             .conceal(hidden)
-            .font(
-                s.nv.font
-                    .on(style, !matches!(found, Kind::H1 | Kind::H2 | Kind::H3)),
-            )
+            .font(style)
             .color(ink)
             .w_full()
             .wrap()
     };
     let body = match found {
+        _ if editing && matches!(found, Kind::Divider | Kind::Text) => {
+            plain(face(14.0, 400.0).lh(24.0), soft)
+        }
         _ if super::notes_files::reference(line).is_some() => {
             super::notes_files::card(s, line, k)
         }
@@ -1138,7 +1144,7 @@ fn block(
                 face(14.0, 400.0).lh(24.0),
                 if done { c.text_faint } else { soft },
             );
-            if done {
+            if done && !editing {
                 label = label.strike(0, words.len(), None);
             }
             row()
@@ -1211,6 +1217,9 @@ fn block(
             }
         }
     };
+    if editing {
+        return edited_row(index, body, s, true, k);
+    }
     let is_document = super::notes_files::reference(line).is_some();
     row()
         .key(format!("block-{index}"))
@@ -1299,7 +1308,8 @@ fn block(
                     edit_block(s, index);
                 })
                 .child(body)
-                .children(tools::link_chips(s, line, reference.map(|r| r.id), k)),
+                .children(tools::link_chips(s, line, reference.map(|r| r.id), k))
+                .children((s.nv.tools.menu == Some(index)).then(|| tools::block_menu(index, k))),
         )
 }
 
@@ -1553,13 +1563,7 @@ fn document(
                         .fill(paper(k))
                         .child(page_tile(note, 46.0).radius(11.0)),
                 )
-                .child(rune::spacer())
-                .children(
-                    s.nv.meeting
-                        .is_none()
-                        .then(|| super::meeting::trigger(id, k)),
-                )
-                .child(super::notes_source::switch(k)),
+                .child(rune::spacer()),
         )
         .child(
             col()

@@ -41,11 +41,7 @@ pub(super) fn answered(lines: Vec<El>) -> El {
         .gap(10.0)
         .items_start()
         .child(
-            el().size(24.0, 24.0)
-                .center()
-                .radius(7.0)
-                .fill(ink(0.1))
-                .child(icon(&ui::ASSISTANT, 13.0).color(ink(0.8))),
+            ui::tile(&ui::ASSISTANT, super::notch::ASK_TILE, 24.0),
         )
         .child(
             col()

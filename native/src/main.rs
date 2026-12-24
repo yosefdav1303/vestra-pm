@@ -232,7 +232,6 @@ fn workspace(notch: bool) -> App {
         query: TextEdit::new(""),
         project_filter: None,
         tasks: pages::TaskView {
-            hidden: ["id", "sprint"].into_iter().collect(),
             ..Default::default()
         },
         slim: false,
@@ -367,6 +366,15 @@ fn classic_kit(light: bool, palette: Option<&str>) -> Kit {
     k.ty.ui_medium = TextStyle::new(12.5, 600.0).lh(20.0);
     k.ty.ui_compact = TextStyle::new(12.5, 400.0).lh(16.0);
     k
+}
+
+/// When SQLite last wrote the workspace. New writes sit in the `-wal` file beside it until they
+/// are folded in, so the database's own time alone can be hours old.
+fn saved_at(folder: &std::path::Path) -> Option<std::time::SystemTime> {
+    ["workspace.db", "workspace.db-wal"]
+        .iter()
+        .filter_map(|name| std::fs::metadata(folder.join(name)).ok()?.modified().ok())
+        .max()
 }
 
 /// The main window: warm paper by day, soft black by night, or the saved palette.
@@ -731,8 +739,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .store
             .root
             .as_ref()
-            .and_then(|root| std::fs::metadata(root.join(".vestra").join("workspace.db")).ok())
-            .and_then(|meta| meta.modified().ok())
+            .and_then(|root| saved_at(&root.join(".vestra")))
             .map(|time| {
                 chrono::DateTime::<chrono::Local>::from(time)
                     .format("%H:%M")
@@ -1663,6 +1670,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_saved_time_counts_writes_still_in_the_log() {
+        let folder = std::env::temp_dir().join(format!("vestra-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(saved_at(&folder).is_none());
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(4000);
+        let write = |name: &str| std::fs::File::create(folder.join(name)).unwrap();
+        write("workspace.db").set_modified(old).unwrap();
+        assert_eq!(saved_at(&folder), Some(old));
+        write("workspace.db-wal");
+        assert!(saved_at(&folder).unwrap() > old);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn the_main_window_opens_in_the_middle_of_the_work_area() {
