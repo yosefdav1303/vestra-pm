@@ -329,10 +329,14 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
     );
     if let Some(info) = info.filter(|info| info.available) {
         let note = if info.installable {
+            let size = if info.size > 0 {
+                format!(" ({:.1} MB)", info.size as f64 / 1_048_576.0)
+            } else {
+                String::new()
+            };
             format!(
-                "{} ({:.1} MB), {}",
+                "{}{size}, {}",
                 t("Downloads the installer"),
-                info.size as f64 / 1_048_576.0,
                 t("closes Vestra, installs, and opens it again")
             )
         } else {
