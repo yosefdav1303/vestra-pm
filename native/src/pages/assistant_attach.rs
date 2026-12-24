@@ -286,7 +286,7 @@ pub fn chips(s: &App, k: &Kit) -> Option<El> {
                 .child(icon(&ui::NOTES, 12.0).color(c.text_faint))
                 .child(
                     text(doc.name.clone())
-                        .font(face(11.5, 550.0))
+                        .font(face(12.0, 500.0))
                         .color(c.text_muted)
                         .truncate()
                         .max_w(180.0),

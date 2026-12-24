@@ -233,7 +233,7 @@ pub(super) fn source(s: &App, id: i64, k: &Kit) -> Option<El> {
                 .child(rune::icon(&ui::NOTES, 14.).color(k.c.text_muted))
                 .child(
                     text(note.title.clone())
-                        .font(face(13., 550.))
+                        .font(face(13.0, 500.0))
                         .color(k.c.text_base)
                         .grow(1.)
                         .w(0.)
@@ -282,7 +282,7 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                 .center_y()
                 .child(
                     text(t("Tasks from checklist"))
-                        .font(face(17., 700.))
+                        .font(face(17.0, 500.0))
                         .color(k.c.text_base),
                 )
                 .child(el().grow(1.))
@@ -370,7 +370,7 @@ pub(super) fn panel(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
         list = list.child(
             line.child(
                 text(item.title.clone())
-                    .font(face(13., 600.))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .grow(1.)
                     .w(0.)

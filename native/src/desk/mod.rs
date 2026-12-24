@@ -91,7 +91,7 @@ pub struct Hour {
     pub rain: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Weather {
     pub city: String,
     pub local_time: String,

@@ -20,7 +20,7 @@ impl Caption {
         for line in &self.lines {
             column = column.child(
                 rune::text(line.clone())
-                    .font(face(size, 600.0).lh(size * 1.3))
+                    .font(face(size, 500.0).lh(size * 1.3))
                     .h(size * 1.3)
                     .color(color),
             );
@@ -29,7 +29,7 @@ impl Caption {
     }
 
     pub fn new(words: &str, size: f32, width: f32) -> Self {
-        let style = face(size, 600.0).lh(size * 1.3);
+        let style = face(size, 500.0).lh(size * 1.3);
         let mut widest = 0.0_f32;
         let lines = measure_lines_with(
             words,

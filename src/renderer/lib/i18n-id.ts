@@ -223,6 +223,7 @@ export const ID: Record<string, string> = {
   "The report will be included in the task description.": "Laporan ini akan masuk ke deskripsi tugas.",
   "Paste meeting notes": "Tempel catatan rapat",
   "Ask Vestra": "Minta bantuan Vestra",
+  "Open Vestra Bot": "Buka Vestra Bot",
   "Wait for the current reply, then choose the note again.": "Tunggu jawaban selesai, lalu pilih catatan lagi.",
   "Take follow-ups from these notes": "Ambil tindak lanjut dari catatan ini",
   "Take follow-ups from this note": "Ambil tindak lanjut dari catatan ini",

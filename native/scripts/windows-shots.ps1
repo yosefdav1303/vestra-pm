@@ -57,7 +57,7 @@ function Shot([string]$name) {
   $graphics.Dispose(); $bitmap.Dispose()
 }
 function Burst([string]$name) {
-  $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2) - 380), 0, 760, 180
+  $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2) - 400), 0, 800, 230
   $bitmap = New-Object System.Drawing.Bitmap $area.Width, $area.Height
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
@@ -96,7 +96,8 @@ function CheckToolbar {
   # The default window is wider than the CI desktop. Bring its right edge into view.
   $right = $screen.Width - 12
   [Mouse]::AlignMain($right)
-  Point ($right - 235) 122
+  # The Notch button sits left of the theme button in the top bar.
+  Point ($right - 270) 122
   CheckNotch "toolbar-start" $true
   [Mouse]::Click()
   Start-Sleep -Milliseconds 1200
@@ -164,7 +165,8 @@ Point $middle 120 300; Point $middle 60 300; Point $middle 20; Shot "02-from-bel
 foreach ($frame in 1..12) { Burst ("03-opening-{0:d2}" -f $frame) }
 Point $middle 0; Shot "03-top-edge"
 Point $middle 80; Shot "04-inside-panel"
-Point ($middle - 230) 128 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"
+# The tab bar runs along the top of the panel; with Today open this is the Calendar tab.
+Point ($middle + 7) 22 400; [Mouse]::Click(); Start-Sleep -Milliseconds 900; Shot "05-clicked-tab"
 Point 200 600 1500; Shot "06-left"
 if ($env:GITHUB_ACTIONS -and $process.MainWindowTitle -eq "Vestra" -and $process.CloseMainWindow()) {
   Start-Sleep -Seconds 15

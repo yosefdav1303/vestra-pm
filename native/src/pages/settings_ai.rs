@@ -8,7 +8,7 @@ use rune_kit::{Kit, TextInput};
 
 use super::ai::{self, CHOICE, CUSTOM_KEY, KINDS, MAKERS};
 use super::parts::{Look, btn, face};
-use super::settings::{chip, head, line, tint, toggle};
+use super::settings::{board, chip, head, line, tint, toggle};
 use super::settings_models::{ModelInfo, NoList, Offer};
 use super::settings_sub::{UPDATES, look_for_newer};
 use crate::i18n::t;
@@ -361,13 +361,6 @@ pub(super) fn input(edit: &TextEdit, hint: &str, width: f32) -> TextInput {
     TextInput::new(edit).placeholder(hint).width(Some(width))
 }
 
-fn note(words: String, k: &Kit) -> El {
-    text(words)
-        .font(face(11.5, 400.0).lh(16.0))
-        .color(k.c.text_faint)
-        .wrap()
-}
-
 pub(super) fn sub(title: &str, about: &str, k: &Kit) -> El {
     col()
         .w_full()
@@ -376,12 +369,12 @@ pub(super) fn sub(title: &str, about: &str, k: &Kit) -> El {
         .gap(2.0)
         .child(
             text(title.to_owned())
-                .font(face(15.0, 700.0))
+                .font(face(15.0, 500.0))
                 .color(k.c.text_base),
         )
         .child(
             text(about.to_owned())
-                .font(face(12.5, 400.0).lh(18.0))
+                .font(face(13.0, 400.0).lh(18.0))
                 .color(k.c.text_weak)
                 .wrap(),
         )
@@ -427,7 +420,7 @@ fn news(s: &App, k: &Kit) -> Option<El> {
     let switch = toggle(lit, t("Update automatically"), k)
         .key("ai-updates")
         .on_press(move |s: &mut App| write(s, UPDATES, if lit { "false" } else { "true" }));
-    Some(
+    Some(board(
         col()
             .w_full()
             .child(line(t("New models"), &about, Some(button), k))
@@ -439,7 +432,8 @@ fn news(s: &App, k: &Kit) -> Option<El> {
                     k,
                 )
             })),
-    )
+        k,
+    ))
 }
 
 pub(super) fn provider(s: &App, k: &Kit) -> El {
@@ -528,6 +522,8 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             k,
         ))
         .children(custom_ready(s).then_some(states))
+        .child(board(
+            col()
         .child(line("Provider", "", Some(kinds), k))
         .child(line(
             "Model",
@@ -581,7 +577,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             t("Saved in this computer's credential store."),
             Some(key_row),
             k,
-        ));
+        )), k));
     let (words, color) = match (&form.error, &form.said) {
         (Some(error), _) => (error.clone(), k.c.danger.fg),
         (None, Some(said)) => (said.clone(), ui::rgb(OK)),

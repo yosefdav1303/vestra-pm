@@ -8,7 +8,8 @@ use super::assistant_act::{self, State};
 use super::parts::{Look, btn, face, square_chip};
 use crate::bots::Origin;
 use crate::i18n::t;
-use crate::{App, select, ui};
+use crate::ui::{self, Finish};
+use crate::{App, select};
 
 pub const MEMORY: &str = "assistant.project_memory";
 /// Kept apart from MEMORY so an older version never reads an unapproved fact as saved.
@@ -803,6 +804,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .h_full()
         .px(16.0)
         .py(16.0)
+        .fill(ui::side())
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
         .scroll(rune::ScrollSpec::default())
         .child(
@@ -875,8 +877,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .py(10.0)
                     .gap(4.0)
                     .radius(10.0)
-                    .fill(c.layer_01)
-                    .border(1.0, c.border_muted)
+                    .surface(k)
                     .role("button")
                     .label(title.clone())
                     .focusable(true)
@@ -890,7 +891,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                             .child(square_chip((index + 1).to_string(), k))
                             .child(
                                 text(title)
-                                    .font(face(12.5, 650.0))
+                                    .font(face(13.0, 500.0))
                                     .color(c.text_base)
                                     .truncate(),
                             ),
@@ -912,8 +913,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         .py(10.0)
                         .gap(4.0)
                         .radius(10.0)
-                        .fill(c.layer_01)
-                        .border(1.0, c.border_muted)
+                        .surface(k)
                         .role("button")
                         .label(source.title.clone())
                         .focusable(true)
@@ -925,7 +925,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                                 .child(square_chip((web + index + 1).to_string(), k))
                                 .child(
                                     text(source.title.clone())
-                                        .font(face(12.5, 650.0))
+                                        .font(face(13.0, 500.0))
                                         .color(c.text_base)
                                         .truncate(),
                                 ),
@@ -985,7 +985,7 @@ pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         .px(8.0)
                         .radius(7.0)
                         .center_y()
-                        .fill(c.page)
+                        .fill(ui::sunk(k))
                         .border(1.0, c.border_muted)
                         .child(
                             TextInput::new(&memory.draft)

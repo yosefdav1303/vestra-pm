@@ -277,12 +277,13 @@ mod imp {
         match msg {
             WM_APP_TRAY => {
                 let event = (lparam as u32) & 0xFFFF;
-                if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
+                if matches!(event, WM_LBUTTONUP | WM_LBUTTONDBLCLK) {
                     queue(Action::Open);
                 } else if event == NIN_BALLOONUSERCLICK {
-                    if REPORTS_SHOWN.swap(false, Ordering::SeqCst) {
-                        queue(Action::Reports);
-                    }
+                    // A click on a notification opens the reports it is about, and otherwise
+                    // Vestra as a click on the icon does.
+                    let reports = REPORTS_SHOWN.swap(false, Ordering::SeqCst);
+                    queue(if reports { Action::Reports } else { Action::Open });
                 } else if event == WM_RBUTTONUP {
                     unsafe { show_menu(hwnd) };
                 }

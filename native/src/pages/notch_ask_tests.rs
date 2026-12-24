@@ -44,13 +44,25 @@ fn words_are_not_math() {
 #[test]
 fn google_translate_response_joins_chunks_and_reads_detection() {
     let data = serde_json::json!([
-        [["Bonjour ", "Good morning", null, null, 0], ["! Rendez-vous à la gare.", " See you at the station.", null, null, 0]],
+        [
+            ["Bonjour ", "Good morning", null, null, 0],
+            [
+                "! Rendez-vous à la gare.",
+                " See you at the station.",
+                null,
+                null,
+                0
+            ]
+        ],
         null,
         "en"
     ]);
     assert_eq!(
         parse_google_translate(&data),
-        Ok(("Bonjour ! Rendez-vous à la gare.".to_owned(), "en".to_owned()))
+        Ok((
+            "Bonjour ! Rendez-vous à la gare.".to_owned(),
+            "en".to_owned()
+        ))
     );
 }
 
@@ -89,7 +101,10 @@ fn language_choices_cover_auto_and_target() {
 
 #[test]
 fn mymemory_entities_decode_to_plain_text() {
-    assert_eq!(decode_entities("it&#39;s &quot;good&quot; &amp; ready"), "it's \"good\" & ready");
+    assert_eq!(
+        decode_entities("it&#39;s &quot;good&quot; &amp; ready"),
+        "it's \"good\" & ready"
+    );
 }
 
 #[test]
@@ -105,4 +120,20 @@ fn no_remote_model_for_a_declined_or_unconfirmed_search() {
     assert!(search_advice("harga saham hari ini").is_some());
     assert!(search_advice("jangan cari di web, catatan lokal saja").is_some());
     assert!(search_advice("What is a moon?").is_none());
+}
+
+#[test]
+fn an_answer_becomes_a_task_by_its_first_sentence() {
+    assert_eq!(
+        super::task_words("\nFix the 3.5 mm gap first. Then call Raka."),
+        "Fix the 3.5 mm gap first"
+    );
+    assert_eq!(super::task_words("Mulai dari sini"), "Mulai dari sini");
+    assert_eq!(
+        super::task_words("1. Email Raka\n2. Fix the build"),
+        "Email Raka"
+    );
+    assert_eq!(super::task_words("- 14:30 call"), "14:30 call");
+    assert_eq!(super::task_words("Call. "), "Call");
+    assert_eq!(super::task_words(&"a".repeat(300)).len(), 120);
 }

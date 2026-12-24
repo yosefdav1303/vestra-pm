@@ -1,20 +1,36 @@
 //! Small pieces every page shares.
 
 use chrono::{Local, NaiveDate, TimeZone};
-use rune::{Color, El, Family, Icon, TextStyle, col, el, row, text};
+use rune::{Color, El, Family, Icon, TextStyle, col, el, icon, row, text};
 use rune_kit::Kit;
 use vestra_core::Task;
 
 use crate::i18n::t;
 
 thread_local! {
-    static THEME: std::cell::Cell<Theme> = const { std::cell::Cell::new(Theme { light: false, pink: false }) };
+    static THEME: std::cell::Cell<Theme> = const { std::cell::Cell::new(Theme::CLASSIC) };
 }
 
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub light: bool,
     pub pink: bool,
+    /// The Notch and the desktop widgets keep the colours they were drawn with.
+    pub classic: bool,
+    /// The sidebar, the top bar and the side panels.
+    pub side: Color,
+    /// Inset panels, table heads and fields.
+    pub sunk: Color,
+}
+
+impl Theme {
+    pub const CLASSIC: Self = Self {
+        light: false,
+        pink: false,
+        classic: true,
+        side: Color::BLACK,
+        sunk: Color::BLACK,
+    };
 }
 
 pub fn set_theme(theme: Theme) {
@@ -41,8 +57,8 @@ fn pink_color(value: &str, light: bool) -> &str {
     if light { pale } else { dark }
 }
 
-/// The light theme's value for one of the dark theme's surface colours.
-pub fn light_of(value: &str) -> &str {
+/// The light theme's value for one of the classic dark surface colours.
+fn light_of(value: &str) -> &str {
     match value {
         "#e5e5e5" => "#1c1c1c",
         "#171717" => "#fafafa",
@@ -58,15 +74,75 @@ pub fn light_of(value: &str) -> &str {
     }
 }
 
+/// The window's own value for a colour the pages name: warm paper by day, soft black by night.
+fn window_of(value: &str, light: bool) -> &str {
+    let (dark, pale) = match value {
+        "#e5e5e5" => ("#f4f4f5", "#1e1d1a"),
+        "#171717" => ("#141416", "#ffffff"),
+        "#0c0e11" => ("#141416", "#fbfbf9"),
+        "#111112" | "#10141d" => ("#19191c", "#ffffff"),
+        "#171b23" | "#171d2a" | "#1c1f26" => ("#26262a", "#eceae6"),
+        "#6bbfe8" | "#60a5fa" => ("#4aa8f0", "#2f6fe4"),
+        "#f2716b" | "#e5484d" => ("#f2607a", "#d43d4b"),
+        "#edbe5a" | "#fbbf24" | "#f5a524" => ("#e3ab2e", "#b26f0a"),
+        "#a78bfa" => ("#a892f6", "#7455dc"),
+        "#4fcf8c" | "#4ade80" | "#34d399" => ("#3fc777", "#1e8a52"),
+        "#ff9f5a" => ("#ff9f5a", "#c95f14"),
+        // The same orange for marks and lines, where no small text sits on it.
+        "#e8722a" => ("#ff9f5a", "#e8722a"),
+        "#35b9cf" => ("#35b9cf", "#10889f"),
+        "#8b95a5" => ("#83838c", "#7f7c74"),
+        other => return other,
+    };
+    if light { pale } else { dark }
+}
+
 pub fn rgb(value: &str) -> Color {
-    let Theme { light, pink } = theme();
+    let Theme {
+        light,
+        pink,
+        classic,
+        ..
+    } = theme();
     let value = if pink {
         pink_color(value, light)
     } else {
         value
     };
-    let value = if light { light_of(value) } else { value };
+    let value = match (classic, light) {
+        (true, true) => light_of(value),
+        (true, false) => value,
+        (false, _) => window_of(value, light),
+    };
     rune::color::hex(value).unwrap_or(Color::WHITE)
+}
+
+/// `share` of the way from `from` to `to`, as the eye and CSS mix them.
+/// (`Color::mix` works in linear light, where a little white turns a dark surface grey.)
+pub fn blend(from: Color, to: Color, share: f32) -> Color {
+    let (a, b) = (from.premul_srgb(1.0), to.premul_srgb(1.0));
+    let part = |at: usize| {
+        ((a[at] + (b[at] - a[at]) * share) * 255.0)
+            .round()
+            .clamp(0.0, 255.0)
+    };
+    let [r, g, b] = [0, 1, 2].map(|at| part(at) as u32);
+    solid(r << 16 | g << 8 | b)
+}
+
+/// The sidebar, the top bar and the side panels.
+pub fn side() -> Color {
+    theme().side
+}
+
+/// Inset panels, table heads and fields.
+pub fn sunk(k: &Kit) -> Color {
+    let theme = theme();
+    if theme.classic {
+        k.c.layer_02
+    } else {
+        theme.sunk
+    }
 }
 
 pub fn active_ink(k: &Kit) -> Color {
@@ -130,6 +206,12 @@ pub fn today() -> NaiveDate {
 
 /// The heading face: Manrope, as `--display` in the desktop app.
 pub fn display(size: f32, weight: f32) -> TextStyle {
+    // Manrope runs light: the window's headings need the next weight up to hold their line.
+    let weight = if theme().classic {
+        weight
+    } else {
+        weight.max(600.0)
+    };
     TextStyle {
         family: Family::Named("Manrope"),
         tracking: -0.01 * size,
@@ -137,38 +219,18 @@ pub fn display(size: f32, weight: f32) -> TextStyle {
     }
 }
 
-/// A card's title with its count in a chip.
-pub fn heading(title: &str, count: usize, k: &Kit) -> El {
-    row()
-        .gap(8.0)
-        .center_y()
-        .child(
-            text(title.to_owned())
-                .font(display(14.0, 800.0))
-                .color(k.c.text_base),
-        )
-        .child(
-            row()
-                .h(19.0)
-                .px(7.0)
-                .center()
-                .radius(9.5)
-                .fill(k.c.layer_02)
-                .child(
-                    text(count.to_string())
-                        .font(TextStyle::new(10.5, 650.0))
-                        .color(k.c.text_muted),
-                ),
-        )
-}
-
-/// A group label: small, bold, spaced capitals.
+/// A group label: small and quiet, in sentence case.
 pub fn eyebrow(words: &str, k: &Kit) -> El {
-    text(words.to_uppercase())
-        .font(TextStyle {
-            tracking: 1.0,
-            ..TextStyle::new(10.0, 700.0)
-        })
+    if theme().classic {
+        return text(words.to_uppercase())
+            .font(TextStyle {
+                tracking: 1.0,
+                ..TextStyle::new(10.0, 700.0)
+            })
+            .color(k.c.text_faint);
+    }
+    text(words.to_owned())
+        .font(TextStyle::new(12.0, 500.0).lh(16.0))
         .color(k.c.text_faint)
 }
 
@@ -181,30 +243,389 @@ pub fn label(message: impl Into<String>, k: &Kit) -> El {
 }
 
 pub fn card(k: &Kit) -> El {
-    col()
-        .radius(12.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_muted)
+    if theme().classic {
+        return col()
+            .radius(12.0)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_muted);
+    }
+    col().radius(14.0).surface(k)
 }
 
 pub fn bar(done: usize, total: usize, k: &Kit) -> El {
+    meter(done, total, k.c.success.fg, k)
+}
+
+/// A plain progress bar in `tone`.
+pub fn meter(done: usize, total: usize, tone: Color, k: &Kit) -> El {
     let share = if total == 0 {
         0.0
     } else {
-        done as f32 / total as f32
+        (done as f32 / total as f32).min(1.0)
+    };
+    let track = if theme().classic {
+        k.c.border_muted
+    } else {
+        k.c.layer_02
     };
     row()
         .w_full()
         .h(4.0)
         .radius(2.0)
-        .fill(k.c.border_muted)
-        .child(
-            el().h(4.0)
-                .radius(2.0)
-                .fill(k.c.success.fg)
-                .grow(share.max(0.0001)),
-        )
+        .fill(track)
+        .child(el().h(4.0).radius(2.0).fill(tone).grow(share.max(0.0001)))
         .child(el().h(4.0).grow((1.0 - share).max(0.0001)))
+}
+
+/// Finishes shared by the window's cards, buttons and floating bars.
+pub trait Finish {
+    /// A card: its fill, a hairline and, by day, a light shadow.
+    fn surface(self, k: &Kit) -> Self;
+    /// An outlined button.
+    fn raised(self, k: &Kit) -> Self;
+    /// A bar or a menu that floats over the page.
+    fn floating(self, k: &Kit) -> Self;
+}
+
+impl Finish for El {
+    fn surface(self, k: &Kit) -> Self {
+        let card = self.fill(k.c.layer_01).border(1.0, k.c.border_muted);
+        if theme().light {
+            card.shadow(1.0, 2.0, Color::BLACK.alpha(0.05))
+        } else {
+            card
+        }
+    }
+
+    fn raised(self, k: &Kit) -> Self {
+        let Theme { light, classic, .. } = theme();
+        if classic {
+            return self
+                .border(1.0, k.c.text_base.alpha(0.16))
+                .hover_fill(k.c.hover);
+        }
+        let item = self.border(1.0, k.c.border_base);
+        if light {
+            item.fill(k.c.layer_01)
+                .hover_fill(sunk(k))
+                .shadow(1.0, 1.0, Color::BLACK.alpha(0.04))
+        } else {
+            item.fill(k.c.layer_02)
+                .hover_fill(blend(k.c.layer_02, k.c.text_base, 0.06))
+        }
+    }
+
+    fn floating(self, k: &Kit) -> Self {
+        let alpha = if theme().light { 0.12 } else { 0.45 };
+        self.fill(k.c.layer_01).border(1.0, k.c.border_base).shadow(
+            8.0,
+            24.0,
+            Color::BLACK.alpha(alpha),
+        )
+    }
+}
+
+/// The colour a task's status wears everywhere.
+pub fn status_tone(status: &str) -> Color {
+    rgb(match status {
+        "todo" => "#6bbfe8",
+        "in_progress" => "#ff9f5a",
+        "review" => "#a78bfa",
+        "done" => "#4fcf8c",
+        _ => "#8b95a5",
+    })
+}
+
+pub fn status_icon(status: &str) -> &'static Icon {
+    match status {
+        "todo" => &STATUS_TODO,
+        "in_progress" => &STATUS_PROGRESS,
+        "review" => &STATUS_REVIEW,
+        "done" => &STATUS_DONE,
+        _ => &STATUS_BACKLOG,
+    }
+}
+
+/// The colour a task's priority wears everywhere; `None` stays grey.
+pub fn priority_tone(priority: &str) -> Option<Color> {
+    Some(rgb(match priority {
+        "urgent" => "#f2716b",
+        "high" => "#ff9f5a",
+        "low" => return None,
+        _ => "#6bbfe8",
+    }))
+}
+
+/// A pastel pill, the one place a word gets a colour. `None` is the grey one.
+pub fn pill(words: impl Into<String>, tone: Option<Color>, k: &Kit) -> El {
+    pill_with(None, words, tone, k)
+}
+
+pub fn pill_with(
+    glyph: Option<&'static Icon>,
+    words: impl Into<String>,
+    tone: Option<Color>,
+    k: &Kit,
+) -> El {
+    let share = if theme().light { 0.10 } else { 0.16 };
+    let ink = tone.unwrap_or(k.c.text_muted);
+    let mut item = row()
+        .h(22.0)
+        .px(8.0)
+        .gap(6.0)
+        .center()
+        .radius(11.0)
+        .fill(tone.map_or(k.c.layer_02, |tone| tone.alpha(share)));
+    if let Some(glyph) = glyph {
+        item = item.child(icon(glyph, 14.0).color(ink));
+    }
+    item.child(
+        text(words.into())
+            .font(TextStyle::new(12.0, 500.0).lh(16.0))
+            .color(ink),
+    )
+}
+
+/// A small solid tile with a white glyph: projects, kinds of note, files.
+pub fn tile(glyph: &'static Icon, tone: u32, size: f32) -> El {
+    let radius = if size >= 28.0 {
+        8.0
+    } else if size >= 18.0 {
+        6.0
+    } else {
+        4.0
+    };
+    el().size(size, size)
+        .center()
+        .radius(radius)
+        .fill(solid(tone))
+        .child(icon(glyph, if size >= 28.0 { 16.0 } else { size * 0.7 }).color(Color::WHITE))
+}
+
+pub fn solid(tone: u32) -> Color {
+    rune::color::hex(&format!("#{tone:06x}")).unwrap_or(Color::WHITE)
+}
+
+/// The tile colours projects share, by day and by night: coral, teal, amber, green, violet, blue.
+const TONES: [(u32, u32); 6] = [
+    (0xec6a6f, 0xe2566b),
+    (0x22a5bb, 0x1c93b0),
+    (0xdfa02c, 0xc98a14),
+    (0x5fae4f, 0x4d9f52),
+    (0x8f78ea, 0x8069dc),
+    (0x3f83ee, 0x3b78dc),
+];
+static GLYPHS: [&Icon; 6] = [
+    &MARK_CARD,
+    &MARK_FLAG,
+    &MARK_DOC,
+    &MARK_GLOBE,
+    &MARK_CUBE,
+    &MARK_SPARK,
+];
+
+pub fn tone(index: usize) -> u32 {
+    let (pale, dark) = TONES[index % TONES.len()];
+    if theme().light { pale } else { dark }
+}
+
+/// A project's colour: the one picked for it, else one of the shared six by its id.
+pub fn project_tone(id: i64, picked: &str) -> u32 {
+    match picked {
+        "#ef6b6b" => tone(0),
+        "#e5b454" => tone(2),
+        "#5fd08f" => tone(3),
+        "#b48cff" => tone(4),
+        "#5b9dff" => tone(5),
+        other => other
+            .strip_prefix('#')
+            .filter(|hex| hex.len() == 6)
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .unwrap_or_else(|| tone((id - 1).max(0) as usize)),
+    }
+}
+
+/// A project's tile: its colour with its own glyph, the same on every page.
+pub fn project_tile(project: &vestra_core::Project, size: f32) -> El {
+    tile(
+        GLYPHS[(project.id - 1).max(0) as usize % GLYPHS.len()],
+        project_tone(project.id, &project.color),
+        size,
+    )
+}
+
+/// A person's initial in a grey round.
+pub fn avatar(name: &str, size: f32, k: &Kit) -> El {
+    let initial = name.trim().chars().next().unwrap_or('?').to_uppercase();
+    el().size(size, size)
+        .center()
+        .radius(size / 2.0)
+        .fill(blend(k.c.layer_02, k.c.text_base, 0.10))
+        .child(
+            text(initial.to_string())
+                .font(TextStyle::new((size * 0.48).max(10.0), 500.0).lh(size * 0.6))
+                .color(k.c.text_base),
+        )
+}
+
+/// The square tick box, without its press.
+pub fn tick(done: bool, k: &Kit) -> El {
+    let ink = if done {
+        k.c.success.fg
+    } else {
+        k.c.text_base.alpha(0.3)
+    };
+    let mut item = el()
+        .size(16.0, 16.0)
+        .center()
+        .radius(4.0)
+        .border(1.5, ink)
+        .role("checkbox")
+        .focusable(true)
+        .press_on_return();
+    if done {
+        let glyph = if theme().light {
+            Color::WHITE
+        } else {
+            k.c.page
+        };
+        item = item
+            .fill(k.c.success.fg)
+            .child(icon(&CHECK, 11.0).color(glyph));
+    }
+    item
+}
+
+/// A key cap.
+pub fn cap(words: &str, k: &Kit) -> El {
+    row()
+        .h(20.0)
+        .px(6.0)
+        .center()
+        .radius(6.0)
+        .fill(sunk(k))
+        .border(1.0, k.c.border_muted)
+        .child(
+            text(words.to_owned())
+                .font(TextStyle::new(11.0, 500.0).lh(14.0))
+                .color(k.c.text_faint),
+        )
+}
+
+/// A double frame: the card, with an inset panel inside it.
+pub fn bezel(k: &Kit) -> El {
+    col().padding(4.0).radius(14.0).surface(k)
+}
+
+pub fn inset(k: &Kit) -> El {
+    col().radius(10.0).fill(sunk(k))
+}
+
+/// The quiet strip a table's column names sit on.
+pub fn table_head(k: &Kit) -> El {
+    row().w_full().h(32.0).center_y().radius(8.0).fill(sunk(k))
+}
+
+/// A card whose rows sit under a quiet strip with its name and a word about it.
+pub fn group(name: &str, about: &str, ink: Color, k: &Kit) -> El {
+    bezel(k).w_full().pb(0.0).child(
+        table_head(k)
+            .px(12.0)
+            .gap(8.0)
+            .child(
+                text(name.to_owned())
+                    .font(TextStyle::new(13.0, 500.0).lh(18.0))
+                    .color(ink),
+            )
+            .child(
+                text(about.to_owned())
+                    .font(TextStyle::new(13.0, 400.0).lh(18.0))
+                    .color(k.c.text_faint),
+            ),
+    )
+}
+
+/// A row in a group or a table; the hairline above it is left off on the first.
+pub fn line(first: bool, height: f32, k: &Kit) -> El {
+    let item = row()
+        .w_full()
+        .min_h(height)
+        .px(12.0)
+        .gap(12.0)
+        .center_y()
+        .hover_fill(k.c.hover);
+    if first {
+        item
+    } else {
+        item.border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+    }
+}
+
+/// The glyph and tile colour of a kind of note.
+pub fn folder_mark(folder: &str) -> (&'static Icon, u32) {
+    let (glyph, pale, dark): (&'static Icon, u32, u32) = match folder {
+        "Decision" | "Decisions" => (&DIAMOND, 0xdfa02c, 0xc98a14),
+        "Work" => (&PROJECTS, 0x4a86ea, 0x2f7fd1),
+        "Meeting" | "Meetings" => (&USERS, 0x8f78e6, 0x7a63d6),
+        "Research" => (&FLASK, 0x22a5bb, 0x1c93b0),
+        "Personal" => (&STAR, 0xe27ba4, 0xcf5c8a),
+        _ => (&NOTES, 0xa5a299, 0x5c5c65),
+    };
+    (glyph, if theme().light { pale } else { dark })
+}
+
+/// A figure on its own card: glyph, what it is, the figure and one quiet line under it.
+pub fn stat(
+    glyph: &'static Icon,
+    label: &str,
+    value: String,
+    foot: String,
+    tone: Option<Color>,
+    k: &Kit,
+) -> El {
+    let badge = el()
+        .size(28.0, 28.0)
+        .center()
+        .radius(8.0)
+        .fill(if theme().light {
+            k.c.layer_01
+        } else {
+            k.c.layer_02
+        })
+        .border(1.0, k.c.border_muted)
+        .child(icon(glyph, 16.0).color(k.c.text_base));
+    bezel(k)
+        .grow(1.0)
+        .w(0.0)
+        .child(
+            inset(k)
+                .w_full()
+                .padding(12.0)
+                .gap(4.0)
+                .child(
+                    row().w_full().gap(8.0).center_y().child(badge).child(
+                        text(label.to_owned())
+                            .font(TextStyle::new(13.0, 500.0).lh(18.0))
+                            .color(k.c.text_muted)
+                            .truncate()
+                            .grow(1.0)
+                            .w(0.0),
+                    ),
+                )
+                .child(
+                    el().pl(36.0)
+                        .child(text(value).font(display(24.0, 500.0)).color(k.c.text_base)),
+                ),
+        )
+        .child(
+            row().w_full().h(32.0).px(12.0).center_y().child(
+                text(foot)
+                    .font(TextStyle::new(12.0, 500.0).lh(16.0))
+                    .color(tone.unwrap_or(k.c.text_faint))
+                    .truncate()
+                    .w_full(),
+            ),
+        )
 }
 
 macro_rules! icon {
@@ -217,6 +638,11 @@ macro_rules! icon {
     };
 }
 
+icon!(
+    BOOK,
+    "vestra-book-open",
+    r#"<path d="M12 5v16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
 icon!(
     CODE,
     "vestra-code",
@@ -573,6 +999,11 @@ icon!(
     r#"<path d="m17 2 4 4-4 4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M3 11v-1a4 4 0 0 1 4-4h14" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m7 22-4-4 4-4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M21 13v1a4 4 0 0 1-4 4H3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
+    SWAP,
+    "vestra-swap",
+    r#"<path d="M8 3 4 7l4 4M4 7h16m-4 14 4-4-4-4m4 4H4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
     CHEVRON_DOWN,
     "vestra-chevron-down",
     r#"<path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
@@ -656,11 +1087,6 @@ icon!(
     CALENDAR_CHECK,
     "vestra-calendar-check",
     r#"<path d="M8 2v3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M16 2v3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m9 15 2 2 4-4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
-);
-icon!(
-    BOOK,
-    "vestra-book-open",
-    r#"<path d="M12 5v16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
 );
 icon!(
     FLASK,
@@ -899,4 +1325,39 @@ icon!(
     TRAY_DROP,
     "vestra-notch-drop",
     r#"<path d="M3 14v5h18v-5M12 3v11M7 9l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
+icon!(
+    DOTS,
+    "vestra-dots",
+    r#"<g fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>"#
+);
+icon!(
+    MARK_CARD,
+    "vestra-mark-card",
+    r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6.5" width="16" height="11" rx="2"/><path d="M4 10.5h16"/></g>"#
+);
+icon!(
+    MARK_FLAG,
+    "vestra-mark-flag",
+    r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V5M7 5h10l-2.5 3.5L17 12H7"/></g>"#
+);
+icon!(
+    MARK_DOC,
+    "vestra-mark-doc",
+    r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10v16l-2.5-1.8L12 20l-2.5-1.8L7 20zM10 9h4M10 13h4"/></g>"#
+);
+icon!(
+    MARK_GLOBE,
+    "vestra-mark-globe",
+    r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></g>"#
+);
+icon!(
+    MARK_CUBE,
+    "vestra-mark-cube",
+    r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l7 4v8l-7 4-7-4V8zM5 8l7 4 7-4M12 12v8"/></g>"#
+);
+icon!(
+    MARK_SPARK,
+    "vestra-mark-spark",
+    r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></g>"#
 );

@@ -3,16 +3,19 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use chrono::{Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate};
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, SelectOption, TextInput};
 
+use super::parts::{Look, btn};
 use crate::i18n::t;
-use crate::ui::{self, day_of, is_open};
+use crate::ui::{self, Finish, day_of, is_open};
 use crate::{App, select};
 
-const AMBER: &str = "#edbe5a";
+const HOT: &str = "#e8722a";
 const OK: &str = "#4fcf8c";
+/// How many sessions make a full day.
+const TARGET: usize = 4;
 const PRESETS: [(i64, i64); 3] = [(15, 5), (30, 5), (60, 10)];
 
 /// The focus timer: a focus phase, then a break, counted in rounds.
@@ -35,6 +38,8 @@ pub struct Timer {
     pub shown: i64,
     pub focus_text: rune::TextEdit,
     pub rest_text: rune::TextEdit,
+    /// Whether the page shows the fields for lengths of its own.
+    pub custom: bool,
     /// The phase this window last shared with the other one, and its turn in the shared order.
     shared: Option<(u64, Phase)>,
 }
@@ -122,6 +127,7 @@ impl Default for Timer {
             shown: 15 * 60,
             focus_text: rune::TextEdit::new("15"),
             rest_text: rune::TextEdit::new("5"),
+            custom: false,
             shared: None,
         }
     }
@@ -345,10 +351,11 @@ pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
         if was_break {
             crate::tray::notify("Vestra Focus", t("Break finished — ready to focus."));
         } else {
-            crate::tray::notify(
-                "Vestra Focus",
-                t("Focus session finished — time for a break."),
-            );
+            // The tray shows one notification at a time, so what the session held back joins it.
+            let held = super::notch::claim_held_alerts(s, Local::now().timestamp());
+            let mut words = vec![t("Focus session finished — time for a break.").to_owned()];
+            words.extend(held);
+            crate::tray::notify("Vestra Focus", &words.join("\n"));
         }
         sync_timer(s);
         s.store.reload();
@@ -377,7 +384,7 @@ pub(super) fn clock(seconds: i64) -> String {
     }
 }
 
-fn duration(seconds: i64) -> String {
+pub(super) fn duration(seconds: i64) -> String {
     let minutes = seconds / 60;
     match (minutes / 60, minutes % 60) {
         (0, minutes) => format!("{minutes}m"),
@@ -423,30 +430,14 @@ fn arc(share: f32) -> &'static Icon {
 }
 
 fn button(glyph: &'static Icon, label: &str, primary: bool, k: &Kit) -> El {
-    let ink = if primary {
-        ui::rgb("#171717")
+    let look = if primary {
+        Look::Primary
     } else {
-        k.c.text_base
+        Look::Outline
     };
-    let mut item = row()
+    btn(Some(glyph), label, look, false, k)
         .h(36.0)
-        .px(if primary { 22.0 } else { 10.0 })
-        .gap(6.0)
-        .center()
-        .radius(7.0)
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .press_on_return()
-        .child(icon(glyph, 14.0).color(ink))
-        .child(text(label.to_owned()).font(face(12.0, 650.0)).color(ink));
-    item = if primary {
-        item.fill(ui::rgb("#e5e5e5"))
-    } else {
-        item.border(1.0, k.c.text_base.alpha(0.16))
-            .hover_fill(k.c.hover)
-    };
-    item
+        .px(if primary { 18.0 } else { 14.0 })
 }
 
 fn apply_custom(s: &mut App, _: &mut Tx) {
@@ -467,7 +458,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let timer = &s.timer;
     let running = timer.running.is_some();
-    let accent = ui::rgb(if timer.on_break { OK } else { AMBER });
+    let accent = ui::rgb(if timer.on_break { OK } else { HOT });
     let total = timer.total();
     let shown = if running || timer.paused.is_some() {
         timer.shown
@@ -481,36 +472,34 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     } else {
         t(" · ready")
     };
-    let chip = el()
-        .h(19.0)
-        .px(7.0)
-        .center()
-        .radius(9.5)
-        .fill(accent.alpha(0.14))
-        .child(
-            text(format!(
-                "{} {} · {}{state}",
-                t("Session"),
-                timer.rounds + 1,
-                if timer.on_break {
-                    t("break")
-                } else {
-                    t("focus")
-                }
-            ))
-            .font(face(10.5, 650.0))
-            .color(accent),
+    let chip = ui::pill(
+        format!(
+            "{} {} · {}{state}",
+            t("Session"),
+            timer.rounds + 1,
+            if timer.on_break {
+                t("break")
+            } else {
+                t("focus")
+            }
+        ),
+        Some(accent),
+        k,
+    );
+    let mut head = row().gap(8.0).center_y().child(chip);
+    if running && let Some(end) = Local::now().checked_add_signed(Duration::seconds(shown)) {
+        head = head.child(
+            text(format!("{} {}", t("ends"), end.format("%H:%M")))
+                .font(face(12.0, 400.0))
+                .color(c.text_muted),
         );
+    }
     let share: f32 = (1.0 - shown as f32 / total.max(1) as f32).clamp(0.0, 1.0);
     let ring = el()
-        .size(280.0, 280.0)
+        .size(300.0, 300.0)
         .center()
-        .child(
-            icon(arc(1.0), 280.0)
-                .absolute(0.0, 0.0)
-                .color(ui::rgb("#262626")),
-        )
-        .child(icon(arc(share), 280.0).absolute(0.0, 0.0).color(accent))
+        .child(icon(arc(1.0), 300.0).absolute(0.0, 0.0).color(c.layer_02))
+        .child(icon(arc(share), 300.0).absolute(0.0, 0.0).color(accent))
         .child(
             col()
                 .items_center()
@@ -518,8 +507,8 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(
                     text(clock(shown))
                         .font(TextStyle {
-                            tracking: -2.56,
-                            ..ui::display(64.0, 800.0).lh(68.0)
+                            tracking: -2.4,
+                            ..ui::display(60.0, 500.0).lh(72.0)
                         })
                         .color(c.text_base),
                 )
@@ -538,24 +527,84 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .map(|task| SelectOption::new(task.id.to_string(), task.title.clone())),
     );
     let picked = timer.task.map(|id| id.to_string());
+    let chosen = timer.task.and_then(|id| s.store.task(id));
+    let project = chosen.and_then(|task| {
+        s.store
+            .projects
+            .iter()
+            .find(|project| Some(project.id) == task.project_id)
+    });
+    let mut about: Vec<String> = Vec::new();
+    if let Some(task) = chosen {
+        about.extend(project.map(|project| project.name.clone()));
+        if let Some(day) = super::project_page::due(task) {
+            about.push(if day == ui::today() {
+                t("due today").to_owned()
+            } else {
+                format!("{} {}", t("due on"), super::date_picker::short_day(day))
+            });
+        }
+        let steps: Vec<_> = s
+            .store
+            .tasks
+            .iter()
+            .filter(|step| step.parent_id == Some(task.id))
+            .collect();
+        if !steps.is_empty() {
+            let done = steps.iter().filter(|step| step.status == "done").count();
+            about.push(format!(
+                "{done} {} {} {}",
+                t("of"),
+                steps.len(),
+                t("subtasks")
+            ));
+        }
+    }
+    if about.is_empty() {
+        about.push(t("Pick what this session is for").to_owned());
+    }
     let task = row()
+        .w_full()
+        .max_w(430.0)
         .px(12.0)
-        .py(4.0)
+        .py(9.0)
         .gap(10.0)
         .center_y()
-        .radius(10.0)
-        .fill(c.layer_01)
+        .radius(11.0)
+        .fill(ui::sunk(k))
         .border(1.0, c.border_muted)
-        .child(icon(&ui::SQUARE_CHECK, 14.0).color(c.text_muted))
+        .child(match project {
+            Some(project) => ui::project_tile(project, 28.0),
+            None => el()
+                .size(28.0, 28.0)
+                .center()
+                .radius(8.0)
+                .fill(c.layer_02)
+                .child(icon(&ui::SQUARE_CHECK, 15.0).color(c.text_muted)),
+        })
         .child(
-            select(
-                s,
-                "focus-task",
-                tasks,
-                Some(picked.as_deref().unwrap_or("")),
-                |s, value| s.timer.task = value.parse().ok(),
-            )
-            .build(k, layer),
+            col()
+                .grow(1.0)
+                .w(0.0)
+                .child(
+                    select(
+                        s,
+                        "focus-task",
+                        tasks,
+                        Some(picked.as_deref().unwrap_or("")),
+                        |s, value| s.timer.task = value.parse().ok(),
+                    )
+                    .build(k, layer)
+                    .w_full(),
+                )
+                .child(
+                    text(about.join(" · "))
+                        .font(face(12.0, 400.0).lh(16.0))
+                        .color(c.text_muted)
+                        .truncate()
+                        .pl(8.0)
+                        .w_full(),
+                ),
         );
     let toggle = if running {
         button(&ui::PAUSE, t("Pause"), true, k)
@@ -601,30 +650,51 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .key("skip")
             .on_press_tx(skip),
         );
-    let mut presets = row().gap(14.0).center_y();
+    let known = PRESETS
+        .iter()
+        .any(|(minutes, rest)| timer.minutes == *minutes && timer.rest == *rest);
+    let choice = |label: String, on: bool| {
+        let item = row()
+            .h(26.0)
+            .px(11.0)
+            .center()
+            .radius(8.0)
+            .hover_fill(c.hover)
+            .role("button")
+            .label(label.clone())
+            .focusable(true)
+            .press_on_return()
+            .child(text(label).font(face(12.0, 500.0)).color(if on {
+                c.text_base
+            } else {
+                c.text_muted
+            }));
+        if on { item.raised(k) } else { item }
+    };
+    let own = timer.custom || !known;
+    let mut presets = row().gap(6.0).center_y();
     for (minutes, rest) in PRESETS {
-        let on = timer.minutes == minutes && timer.rest == rest;
-        let label = format!("{} {minutes}{} {rest}m", t("Focus"), t("m · Break"));
+        let on = !own && timer.minutes == minutes && timer.rest == rest;
         presets = presets.child(
-            el().key(format!("preset-{minutes}"))
-                .role("button")
-                .label(label.clone())
-                .focusable(true)
-                .press_on_return()
-                .child(
-                    text(label)
-                        .font(face(11.5, if on { 650.0 } else { 400.0 }))
-                        .color(if on { c.text_base } else { c.text_faint }),
-                )
-                .on_press(move |s: &mut App| s.timer.set_preset(minutes, rest)),
+            choice(format!("{minutes} / {rest}"), on)
+                .key(format!("preset-{minutes}"))
+                .on_press(move |s: &mut App| {
+                    s.timer.custom = false;
+                    s.timer.set_preset(minutes, rest);
+                }),
         );
     }
+    presets = presets.child(
+        choice(t("Custom").to_owned(), own)
+            .key("preset-custom")
+            .on_press(|s: &mut App| s.timer.custom = !s.timer.custom),
+    );
     let number = |edit: &rune::TextEdit, access: fn(&mut App) -> &mut rune::TextEdit| {
         el().w(58.0)
             .h(30.0)
             .radius(7.0)
-            .fill(c.layer_02)
-            .border(1.0, c.border_muted)
+            .fill(ui::sunk(k))
+            .border(1.0, c.border_base)
             .child(
                 TextInput::new(edit)
                     .plain()
@@ -634,7 +704,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .build(k),
             )
     };
-    let words = |label: &'static str| text(label).font(face(12.5, 400.0)).color(c.text_muted);
+    let words = |label: &'static str| text(label).font(face(13.0, 400.0)).color(c.text_muted);
     let custom = row()
         .gap(8.0)
         .center_y()
@@ -643,48 +713,53 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(words(t("min · Break")))
         .child(number(&timer.rest_text, |s| &mut s.timer.rest_text))
         .child(words(t("min")));
-    col()
+    let held = super::notch::held_count(s);
+    let mut quiet = row()
+        .w_full()
+        .max_w(430.0)
+        .pt(14.0)
+        .gap(10.0)
+        .center_y()
+        .border_sides([1.0, 0.0, 0.0, 0.0], c.border_muted)
+        .child(icon(&ui::BELL, 15.0).color(c.text_muted))
+        .child(
+            text(t("Reminders wait until the break"))
+                .font(face(13.0, 400.0))
+                .color(c.text_muted)
+                .truncate()
+                .grow(1.0)
+                .w(0.0),
+        );
+    if held > 0 {
+        quiet = quiet.child(ui::pill(
+            format!("{held} {}", t("held")),
+            Some(ui::rgb("#35b9cf")),
+            k,
+        ));
+    }
+    let mut card = col()
         .key("focus-main")
         .grow(1.0)
         .w(0.0)
         .h_full()
+        .px(20.0)
         .center()
-        .gap(14.0)
-        .radius(12.0)
-        .fill(c.layer_01)
-        .border(1.0, c.border_muted)
-        .child(chip)
+        .gap(16.0)
+        .radius(16.0)
+        .surface(k)
+        .child(head)
         .child(ring)
         .child(task)
         .child(buttons)
-        .child(presets)
-        .child(custom)
+        .child(presets);
+    if own {
+        card = card.child(custom);
+    }
+    card.child(quiet)
 }
 
 fn card(k: &Kit) -> El {
-    col()
-        .px(16.0)
-        .py(14.0)
-        .radius(12.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_muted)
-}
-
-fn stat(label: &str, value: String, note: String, k: &Kit) -> El {
-    card(k)
-        .grow(1.0)
-        .w(0.0)
-        .child(
-            text(label.to_uppercase())
-                .font(face(10.0, 700.0).tracking(1.2))
-                .color(k.c.text_faint),
-        )
-        .child(
-            text(value)
-                .font(ui::display(26.0, 800.0).lh(42.0))
-                .color(k.c.text_base),
-        )
-        .child(text(note).font(face(11.5, 400.0)).color(k.c.text_faint))
+    col().px(16.0).py(14.0).radius(14.0).surface(k)
 }
 
 fn side(s: &App, k: &Kit) -> El {
@@ -708,8 +783,7 @@ fn side(s: &App, k: &Kit) -> El {
         }
     }
     per_task.sort_by_key(|(_, seconds)| std::cmp::Reverse(*seconds));
-    per_task.truncate(6);
-    let total: i64 = sessions.iter().map(|session| session.seconds).sum();
+    per_task.truncate(4);
     // A day without a session yet does not break yesterday's streak.
     let mut streak = 0;
     let mut day = if per_day.contains_key(&today) {
@@ -730,63 +804,98 @@ fn side(s: &App, k: &Kit) -> El {
         .map(of)
         .fold((0, 0), |sum, day| (sum.0 + day.0, sum.1 + day.1));
     let (today_seconds, today_count) = of(&today);
+    // The longest run of days with a session, for the line under today's run.
+    let mut days: Vec<NaiveDate> = per_day.keys().copied().collect();
+    days.sort_unstable();
+    let (mut best, mut run) = (0, 0);
+    for (index, day) in days.iter().enumerate() {
+        run = if index > 0 && days[index - 1] + Duration::days(1) == *day {
+            run + 1
+        } else {
+            1
+        };
+        best = best.max(run);
+    }
+    let many = |count: usize| {
+        if count == 1 {
+            t("session")
+        } else {
+            t("sessions")
+        }
+    };
+    let days_of = |count: i32| if count == 1 { t("day") } else { t("days") };
     let stats = row()
         .w_full()
         .gap(12.0)
-        .child(stat(
+        .child(ui::stat(
+            &ui::TIMER,
             t("Today"),
             duration(today_seconds),
-            format!("{today_count} {}", t("sessions")),
+            format!("{today_count} {} {TARGET} {}", t("of"), t("sessions")),
+            (today_count > 0).then(|| ui::rgb(OK)),
             k,
         ))
-        .child(stat(
+        .child(ui::stat(
+            &ui::CALENDAR,
             t("This week"),
             duration(week_seconds),
-            format!("{week_count} {}", t("sessions")),
+            format!("{week_count} {}", many(week_count)),
+            None,
             k,
         ))
-        .child(stat(
-            "Streak",
-            format!(
-                "{streak} {}",
-                if streak == 1 { t("day") } else { t("days") }
-            ),
-            format!("total {}", duration(total)),
+        .child(ui::stat(
+            &ui::ZAP,
+            t("In a row"),
+            format!("{streak} {}", days_of(streak)),
+            format!("{} {best} {}", t("Best was"), days_of(best)),
+            None,
             k,
         ));
-    let peak = week.iter().map(|day| of(day).1).max().unwrap_or(0).max(4);
-    let mut bars = row()
-        .w_full()
-        .h(120.0)
-        .gap(14.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted);
-    let mut names = row().w_full().gap(14.0).pt(6.0);
+    // One block per session, so a day reads as a count and not as a height.
+    let most = week
+        .iter()
+        .map(|day| of(day).1)
+        .max()
+        .unwrap_or(0)
+        .max(TARGET);
+    let block = if most <= TARGET {
+        22.0
+    } else {
+        (88.0 / most as f32 - 4.0).max(3.0)
+    };
+    let mut bars = row().w_full().h(104.0).gap(12.0).items_end();
+    let mut names = row().w_full().gap(12.0).pt(8.0);
     for day in &week {
-        let height = (of(day).1 as f32 / peak as f32 * 119.0).max(2.0);
-        let ink = if *day == today {
-            ui::rgb(AMBER)
-        } else {
-            ui::rgb(AMBER).alpha(0.35)
-        };
-        bars = bars.child(
-            col().grow(1.0).w(0.0).h_full().child(el().grow(1.0)).child(
+        let ink = ui::rgb(if *day == today { HOT } else { OK });
+        let mut stack = col().grow(1.0).w(0.0).gap(4.0);
+        for _ in 0..of(day).1 {
+            stack = stack.child(
                 el().w_full()
-                    .h(height)
-                    .fill(ink)
-                    .clip_corners([6.0, 6.0, 0.0, 0.0]),
-            ),
-        );
+                    .h(block)
+                    .radius((block / 4.0).min(5.0))
+                    .fill(ui::blend(c.layer_01, ink, 0.16))
+                    .border(1.0, ui::blend(c.layer_01, ink, 0.45)),
+            );
+        }
+        if of(day).1 == 0 {
+            stack = stack.child(el().w_full().h(1.0).fill(c.border_base));
+        }
+        bars = bars.child(stack);
         names = names.child(
             row().grow(1.0).w(0.0).center().child(
-                text(day.format("%a").to_string())
-                    .font(face(11.5, 400.0))
-                    .color(c.text_faint),
+                text(if crate::i18n::is_indonesian() {
+                    super::calendar::DAYS_ID[day.weekday().num_days_from_monday() as usize]
+                } else {
+                    super::calendar::DAYS_EN[day.weekday().num_days_from_monday() as usize]
+                })
+                .font(face(12.0, if *day == today { 500.0 } else { 400.0 }))
+                .color(if *day == today { ink } else { c.text_faint }),
             ),
         );
     }
     let h2 = |words: &'static str| {
         text(words)
-            .font(ui::display(15.0, 750.0))
+            .font(ui::display(15.0, 500.0))
             .color(c.text_base)
     };
     let chart = card(k)
@@ -798,8 +907,8 @@ fn side(s: &App, k: &Kit) -> El {
                 .child(h2(t("Last 7 days")))
                 .child(el().grow(1.0))
                 .child(
-                    text(t("sessions per day · target 4"))
-                        .font(face(11.5, 400.0))
+                    text(format!("{} {TARGET}", t("sessions, target")))
+                        .font(face(12.0, 400.0))
                         .color(c.text_faint),
                 ),
         )
@@ -808,8 +917,6 @@ fn side(s: &App, k: &Kit) -> El {
         .child(names);
     let mut by_task = card(k)
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
         .gap(2.0)
         .child(el().pb(6.0).child(h2(t("Focus by task"))));
     if per_task.is_empty() {
@@ -817,7 +924,7 @@ fn side(s: &App, k: &Kit) -> El {
             text(t(
                 "No sessions yet. Finish one focus session to start tracking.",
             ))
-            .font(face(11.5, 400.0))
+            .font(face(12.0, 400.0))
             .color(c.text_faint),
         );
     }
@@ -831,50 +938,148 @@ fn side(s: &App, k: &Kit) -> El {
                 .map_or_else(|| t("Deleted task").to_owned(), |task| task.title.clone()),
         };
         let share = seconds as f32 / task_peak as f32;
-        let ink: Color = if task.is_some() {
-            ui::rgb(AMBER)
-        } else {
-            c.text_faint
-        };
+        let project = task
+            .and_then(|id| s.store.task(id))
+            .and_then(|task| task.project_id)
+            .and_then(|id| s.store.projects.iter().find(|project| project.id == id));
+        let ink: Color = project.map_or(c.text_faint, |project| {
+            ui::solid(ui::project_tone(project.id, &project.color))
+        });
+        let mark = project.map_or_else(
+            || {
+                el().size(20.0, 20.0)
+                    .center()
+                    .radius(6.0)
+                    .fill(c.layer_02)
+                    .child(icon(&ui::TIMER, 12.0).color(c.text_muted))
+            },
+            |project| ui::project_tile(project, 20.0),
+        );
         by_task = by_task.child(
             row()
                 .key(format!("by-task-{}", task.unwrap_or(0)))
                 .w_full()
-                .min_h(34.0)
-                .gap(10.0)
+                .h(36.0)
+                .gap(12.0)
                 .center_y()
+                .child(mark)
                 .child(
                     text(name)
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 500.0))
                         .color(c.text_base)
                         .truncate()
-                        .grow(1.0),
+                        .grow(1.0)
+                        .w(0.0),
                 )
                 .child(
                     row()
-                        .w(140.0)
-                        .h(5.0)
-                        .radius(2.5)
+                        .w(160.0)
+                        .h(4.0)
+                        .radius(2.0)
                         .fill(c.layer_02)
-                        .child(el().w(140.0 * share).h(5.0).radius(2.5).fill(ink)),
+                        .child(el().w(160.0 * share).h(4.0).radius(2.0).fill(ink)),
                 )
                 .child(
                     row().w(54.0).child(el().grow(1.0)).child(
                         text(duration(seconds))
-                            .font(face(12.5, 400.0))
+                            .font(face(13.0, 400.0))
                             .color(c.text_muted),
                     ),
                 ),
+        );
+    }
+    let mut logged: Vec<_> = sessions
+        .iter()
+        .filter(|session| day_of(session.started_at) == Some(today))
+        .collect();
+    logged.sort_by_key(|session| session.started_at);
+    let line = |at: String, name: String, end: El| {
+        row()
+            .w_full()
+            .h(40.0)
+            .gap(12.0)
+            .center_y()
+            .border_sides([1.0, 0.0, 0.0, 0.0], c.border_muted)
+            .child(text(at).font(face(13.0, 400.0)).color(c.text_faint).w(40.0))
+            .child(
+                text(name)
+                    .font(face(13.0, 400.0))
+                    .color(c.text_base)
+                    .truncate()
+                    .grow(1.0)
+                    .w(0.0),
+            )
+            .child(end)
+    };
+    let name = |task: Option<i64>| match task {
+        None => t("No task").to_owned(),
+        Some(id) => s
+            .store
+            .task(id)
+            .map_or_else(|| t("Deleted task").to_owned(), |task| task.title.clone()),
+    };
+    let time = |at: i64| {
+        chrono::DateTime::from_timestamp(at, 0)
+            .map(|at| at.with_timezone(&Local).format("%H:%M").to_string())
+            .unwrap_or_default()
+    };
+    let mut day = card(k)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(
+            row()
+                .w_full()
+                .pb(8.0)
+                .center_y()
+                .child(h2(t("Today")))
+                .child(el().grow(1.0))
+                .child(
+                    text(format!(
+                        "{today_count} {} {TARGET} {}",
+                        t("of"),
+                        t("sessions")
+                    ))
+                    .font(face(13.0, 400.0))
+                    .color(c.text_muted),
+                ),
+        );
+    for session in &logged {
+        day = day.child(line(
+            time(session.started_at),
+            name(session.task_id),
+            text(duration(session.seconds))
+                .font(face(13.0, 400.0))
+                .color(c.text_muted),
+        ));
+    }
+    if let Some((_, started)) = s.timer.running
+        && !s.timer.on_break
+    {
+        day = day.child(line(
+            time(started),
+            name(s.timer.task),
+            text(t("now")).font(face(13.0, 500.0)).color(ui::rgb(HOT)),
+        ));
+    } else if logged.is_empty() {
+        day = day.child(
+            text(t("Your first session today will show here."))
+                .font(face(13.0, 400.0))
+                .color(c.text_faint)
+                .w_full()
+                .wrap(),
         );
     }
     col()
         .grow(1.0)
         .w(0.0)
         .h_full()
-        .gap(16.0)
+        .gap(14.0)
         .child(stats)
         .child(chart)
         .child(by_task)
+        .child(day)
 }
 
 pub fn focus(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {

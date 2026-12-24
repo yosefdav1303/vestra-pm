@@ -3,12 +3,12 @@
 
 use chrono::NaiveDate;
 use rune::{Color, El, Icon, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, SelectOption, TextInput};
+use rune_kit::{Kit, SelectOption, TextInput};
 use vestra_core::{Project, Task};
 
 use super::calendar::face;
 use crate::i18n::t;
-use crate::ui::{self, day_of};
+use crate::ui::{self, Finish, day_of};
 use crate::{App, Page, select};
 
 const AMBER: &str = "#edbe5a";
@@ -225,7 +225,7 @@ fn link(words: &str, k: &Kit) -> El {
         .press_on_return()
         .child(
             text(words.to_owned())
-                .font(face(12.0, 600.0))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_muted),
         )
 }
@@ -260,7 +260,10 @@ pub(super) fn due_chip(task: &Task, k: &Kit) -> El {
         (super::date_picker::short_day(day), k.c.text_muted)
     } else if day < today {
         (
-            format!("{} {}", (today - day).num_days(), t("days")),
+            match (today - day).num_days() {
+                1 => t("1 day late").to_owned(),
+                days => format!("{days} {}", t("days late")),
+            },
             ui::rgb(RED),
         )
     } else if day == today {
@@ -322,10 +325,8 @@ pub(super) fn add_row(s: &App, key: &'static str, k: &Kit, layer: &mut Vec<El>) 
             layer,
         )))
         .child(
-            Button::new(t("Add"))
-                .variant(ButtonVariant::Outline)
-                .on_press(add_task)
-                .build(k),
+            super::parts::btn(None, t("Add"), super::parts::Look::Outline, false, k)
+                .on_press(add_task),
         )
 }
 
@@ -338,10 +339,10 @@ fn kpi(name: &str, value: String, ink: Color, below: El, k: &Kit) -> El {
         .gap(4.0)
         .child(
             text(name.to_owned())
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(k.c.text_muted),
         )
-        .child(text(value).font(ui::display(24.0, 800.0)).color(ink))
+        .child(text(value).font(ui::display(24.0, 500.0)).color(ink))
         .child(below)
 }
 
@@ -387,7 +388,7 @@ fn files_card(s: &App, project: &Project, k: &Kit) -> El {
                             )
                             .children(linked.then(|| {
                                 text(file.location.clone())
-                                    .font(face(10.5, 400.0))
+                                    .font(face(12.0, 400.0))
                                     .color(k.c.text_faint)
                                     .truncate()
                             })),
@@ -632,8 +633,7 @@ fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
         el().size(28.0, 28.0)
             .center()
             .radius(7.0)
-            .border(1.0, c.text_base.alpha(0.16))
-            .hover_fill(c.hover)
+            .raised(k)
             .role("button")
             .label(label.to_owned())
             .focusable(true)
@@ -654,7 +654,7 @@ fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| save(s, Some(color.to_owned())))
-                .child(el().size(12.0, 12.0).radius(6.0).fill(ui::rgb(color))),
+                .child(el().size(12.0, 12.0).radius(6.0).fill(ui::solid(ui::project_tone(project.id, color)))),
         );
     }
     let options = STATUS
@@ -663,8 +663,7 @@ fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
         .collect();
     let id = project.id;
     let archive = if s.projects.page.confirm {
-        Button::new(t("Archive?"))
-            .variant(ButtonVariant::Outline)
+        super::parts::btn(None, t("Archive?"), super::parts::Look::Outline, false, k)
             .on_press(move |s: &mut App| {
                 if s.store
                     .write(|connection| vestra_core::archive_project(connection, id))
@@ -674,7 +673,6 @@ fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
                     s.scrum.project = None;
                 }
             })
-            .build(k)
             .key("pw-archive-yes")
     } else {
         square(&ui::ARCHIVE, t("Archive project"))
@@ -691,16 +689,16 @@ fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("pw-back")
                 .on_press(close_project),
         )
+        .child(ui::project_tile(project, 40.0))
         .child(
             col()
                 .grow(1.0)
                 .w(0.0)
-                .gap(2.0)
                 .child(
                     TextInput::new(&s.projects.page.name)
                         .plain()
                         .width(None)
-                        .large()
+                        .text_style(ui::display(24.0, 500.0).lh(30.0))
                         .on_edit(|s: &mut App| &mut s.projects.page.name)
                         .on_submit(|s: &mut App, _: &mut Tx| save(s, None))
                         .build(k)
@@ -734,10 +732,8 @@ fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
             .build(k, layer),
         )
         .child(
-            Button::new(t("Add task"))
-                .variant(ButtonVariant::Submit)
+            super::parts::btn(None, t("Add task"), super::parts::Look::Primary, false, k)
                 .on_press(|s: &mut App| go(s, Tab::Tasks))
-                .build(k)
                 .key("pw-add-task"),
         )
         .child(archive)
@@ -786,7 +782,7 @@ fn tabs(s: &App, sum: &Sums, files: usize, notes: usize, k: &Kit) -> El {
                 .press_on_return()
                 .on_press(move |s: &mut App| go(s, id))
                 .child(icon(glyph, 14.0).color(ink))
-                .child(text(label).font(face(12.5, 600.0)).color(ink)),
+                .child(text(label).font(face(13.0, 500.0)).color(ink)),
         );
     }
     line

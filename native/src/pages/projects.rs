@@ -1,18 +1,14 @@
 //! The Projects list, drawn after the React client's project cards and table.
 
-use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Color, El, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::{Project, Task};
 
+use super::parts::{Look, btn, tool};
 use super::project_page::Tab;
 use crate::i18n::t;
-use crate::ui::{self, day_of};
-use crate::{App, Page};
-
-const BLUE: &str = "#6bbfe8";
-const AMBER: &str = "#edbe5a";
-const RED: &str = "#f2716b";
-const OK: &str = "#4fcf8c";
+use crate::ui::{self, Finish, day_of};
+use crate::{App, Page, illus};
 
 #[derive(Default)]
 pub struct ProjectsView {
@@ -31,16 +27,6 @@ struct Info<'a> {
     done: usize,
     late: usize,
     target: Option<chrono::NaiveDate>,
-}
-
-impl Info<'_> {
-    fn percent(&self) -> f32 {
-        if self.items.is_empty() {
-            0.0
-        } else {
-            self.done as f32 / self.items.len() as f32
-        }
-    }
 }
 
 fn info(s: &App, id: i64) -> Info<'_> {
@@ -63,27 +49,18 @@ fn info(s: &App, id: i64) -> Info<'_> {
     }
 }
 
-/// The chip's words and ink: late work outranks the project's own status.
-fn badge(status: &str, late: usize, k: &Kit) -> (String, Color) {
+/// The chip's words and tone: late work outranks the project's own status.
+fn badge(status: &str, late: usize) -> (String, Option<Color>) {
     if late > 0 {
-        return (t("at risk").into(), ui::rgb(RED));
+        return (t("At risk").into(), Some(ui::rgb("#f2716b")));
     }
     match status {
-        "active" => (t("active").into(), ui::rgb(OK)),
-        "planned" => (t("planned").into(), k.c.text_muted),
-        "paused" => (t("on hold").into(), k.c.text_muted),
-        "done" => (t("done").into(), ui::rgb(BLUE)),
-        other => (other.to_owned(), k.c.text_muted),
+        "active" => (t("On track").into(), Some(ui::rgb("#4fcf8c"))),
+        "planned" => (t("planned").into(), None),
+        "paused" => (t("on hold").into(), None),
+        "done" => (t("Done").into(), Some(ui::rgb("#6bbfe8"))),
+        other => (other.to_owned(), None),
     }
-}
-
-fn chip(label: String, ink: Color) -> El {
-    el().h(19.0)
-        .px(7.0)
-        .center()
-        .radius(9.5)
-        .fill(ink.alpha(0.14))
-        .child(text(label).font(face(10.5, 650.0)).color(ink))
 }
 
 /// The one thing on a card that most needs a look.
@@ -108,40 +85,38 @@ fn attention(project: &Project, item: &Info) -> String {
         )
 }
 
-fn small(glyph: &'static Icon, label: &str, on: bool, k: &Kit) -> El {
-    let ink = if on { k.c.text_base } else { k.c.text_muted };
-    row()
-        .h(24.0)
-        .px(8.0)
-        .gap(6.0)
-        .center()
-        .radius(7.0)
-        .border(
-            1.0,
-            if on {
-                k.c.text_base.alpha(0.16)
-            } else {
-                Color::TRANSPARENT
-            },
-        )
-        .hover_fill(k.c.hover)
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .press_on_return()
-        .child(icon(glyph, 13.0).color(ink))
-        .child(text(label.to_owned()).font(face(11.5, 650.0)).color(ink))
+/// Done, moving and still waiting, as parts of one bar in the project's colour.
+fn parts_bar(item: &Info, tone: Color, k: &Kit) -> El {
+    let count = |keep: &dyn Fn(&str) -> bool| {
+        item.items.iter().filter(|task| keep(&task.status)).count()
+    };
+    let parts = [
+        (item.done, tone),
+        (
+            count(&|status| matches!(status, "in_progress" | "review")),
+            tone.alpha(0.45),
+        ),
+        (
+            count(&|status| matches!(status, "todo" | "backlog")),
+            k.c.layer_02,
+        ),
+    ];
+    let mut bar = row().w_full().h(8.0).gap(3.0);
+    if item.items.is_empty() {
+        return bar.child(el().grow(1.0).h(8.0).radius(3.0).fill(k.c.layer_02));
+    }
+    for (share, ink) in parts {
+        if share > 0 {
+            bar = bar.child(el().grow(share as f32).w(0.0).h(8.0).radius(3.0).fill(ink));
+        }
+    }
+    bar
 }
 
-fn bar(share: f32, ink: Color, k: &Kit) -> El {
-    row()
-        .w_full()
-        .h(5.0)
-        .radius(2.5)
-        .fill(k.c.layer_02)
-        .clip_corners([2.5; 4])
-        .child(el().grow(share).h(5.0).radius(2.5).fill(ink))
-        .child(el().grow(1.0 - share))
+/// The drawing a project wears, picked once by its id.
+fn shape_of(id: i64) -> illus::Shape {
+    use illus::Shape::{Board, Card, Cube, Sheets, Steps};
+    [Card, Steps, Sheets, Cube, Board][(id - 1).max(0) as usize % 5]
 }
 
 fn open(s: &mut App, id: i64, tab: Tab) {
@@ -152,22 +127,16 @@ fn card(s: &App, project: &Project, k: &Kit) -> El {
     let c = &k.c;
     let id = project.id;
     let item = info(s, id);
-    let (label, ink) = badge(&project.status, item.late, k);
-    let files = s
-        .store
-        .files
-        .iter()
-        .filter(|file| file.project_id == Some(id))
-        .count();
+    let (label, badge_tone) = badge(&project.status, item.late);
+    let tone = ui::project_tone(id, &project.color);
     let total = item.items.len();
-    let noun = if total == 1 { t("task") } else { t("tasks") };
-    let muted = |words: String| text(words).font(face(12.0, 400.0)).color(c.text_muted);
     let description = if project.description.is_empty() {
         t("No description yet.").to_owned()
     } else {
         project.description.clone()
     };
-    let mut acts = row().gap(5.0).center_y();
+    // The project's other pages, over the drawing while the pointer is on the card.
+    let mut acts = row().absolute(8.0, 116.0).gap(2.0).group_opacity(0.0, 1.0);
     for (glyph, label, tab) in [
         (&ui::LIST_CHECKS, "Plan", Tab::Tasks),
         (&ui::SCRUM, "Board", Tab::Board),
@@ -175,96 +144,113 @@ fn card(s: &App, project: &Project, k: &Kit) -> El {
         (&ui::FILES, t("Files"), Tab::Files),
     ] {
         acts = acts.child(
-            small(glyph, label, true, k)
+            tool(glyph, label, false, k)
                 .key(label)
                 .on_press(move |s: &mut App| open(s, id, tab)),
         );
     }
-    col()
+    let mut owners: Vec<&str> = item
+        .items
+        .iter()
+        .map(|task| task.owner.trim())
+        .filter(|owner| !owner.is_empty())
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+    let owners = owners.into_iter().take(3).fold(row().gap(4.0), |line, owner| {
+        line.child(ui::avatar(owner, 22.0, k).label(owner.to_owned()))
+    });
+    ui::bezel(k)
         .key(format!("project-{id}"))
         .grow(1.0)
         .w(0.0)
-        .min_h(118.0)
-        .px(16.0)
-        .py(14.0)
-        .gap(9.0)
-        .radius(12.0)
-        .fill(c.layer_01)
-        .border(1.0, c.border_muted)
-        .hover_border(c.text_base.alpha(0.3))
+        .hover_group()
+        .hover_border(c.border_strong)
         .role("button")
         .label(project.name.clone())
         .focusable(true)
         .press_on_return()
         .on_press(move |s: &mut App| open(s, id, Tab::Overview))
         .child(
-            row()
-                .w_full()
-                .min_h(21.0)
-                .gap(8.0)
-                .center_y()
+            illus::stage(shape_of(id), tone, 148.0, k)
                 .child(
-                    el().size(12.0, 12.0)
-                        .radius(4.0)
-                        .fill(ui::rgb(&project.color)),
+                    el().absolute(12.0, 12.0)
+                        .child(ui::project_tile(project, 28.0)),
                 )
                 .child(
-                    text(project.name.clone())
-                        .font(ui::display(14.0, 700.0))
-                        .color(c.text_base)
-                        .truncate(),
+                    row()
+                        .absolute(0.0, 12.0)
+                        .w_full()
+                        .pr(12.0)
+                        .child(el().grow(1.0))
+                        .child(ui::pill(label, badge_tone, k)),
                 )
-                .child(el().grow(1.0))
-                .child(chip(label, ink)),
+                .child(acts),
         )
         .child(
-            text(description)
-                .font(face(13.0, 400.0).lh(19.5))
-                .color(c.text_muted)
-                .wrap(),
-        )
-        .child(bar(
-            item.percent(),
-            ui::rgb(if item.late > 0 { AMBER } else { OK }),
-            k,
-        ))
-        .child(
-            row()
+            col()
                 .w_full()
-                .min_h(18.0)
-                .gap(8.0)
-                .center_y()
-                .child(muted(format!("{} / {total} {noun}", item.done)))
-                .child(el().grow(1.0))
-                .child(icon(&ui::CALENDAR_PLAIN, 14.0).color(c.text_muted))
-                .child(muted(item.target.map_or_else(
-                    || "—".to_owned(),
-                    |day| super::date_picker::short_day(day),
-                ))),
-        )
-        .child(
-            row()
-                .w_full()
-                .min_h(26.0)
-                .pt(8.0)
-                .gap(8.0)
-                .center_y()
-                .border_sides([1.0, 0.0, 0.0, 0.0], c.border_muted)
+                .px(12.0)
+                .pt(12.0)
+                .pb(8.0)
+                .gap(12.0)
                 .child(
-                    text(attention(project, &item))
-                        .font(face(12.0, 400.0))
-                        .color(if item.late > 0 {
-                            ui::rgb(RED)
-                        } else {
-                            c.text_muted
-                        })
-                        .truncate(),
+                    col()
+                        .w_full()
+                        .child(
+                            text(project.name.clone())
+                                .font(ui::display(16.0, 500.0))
+                                .color(c.text_base)
+                                .truncate()
+                                .w_full(),
+                        )
+                        .child(
+                            text(description)
+                                .font(face(13.0, 400.0).lh(19.0))
+                                .color(c.text_muted)
+                                .truncate()
+                                .w_full(),
+                        ),
                 )
-                .child(el().grow(1.0))
-                .child(icon(&ui::PAPERCLIP, 13.0).color(c.text_muted))
-                .child(muted(files.to_string())),
+                .child(parts_bar(&item, ui::solid(tone), k))
+                .child(
+                    row()
+                        .w_full()
+                        .child(
+                            text(format!("{} {} {total} {}", item.done, t("of"), t("done")))
+                                .font(face(13.0, 500.0))
+                                .color(c.text_base),
+                        )
+                        .child(el().grow(1.0))
+                        .children(item.target.map(|day| {
+                            text(format!("{} {}", t("Due"), super::date_picker::short_day(day)))
+                                .font(face(13.0, 400.0))
+                                .color(c.text_muted)
+                        })),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .min_h(32.0)
+                        .pt(8.0)
+                        .gap(8.0)
+                        .center_y()
+                        .border_sides([1.0, 0.0, 0.0, 0.0], c.border_muted)
+                        .child(
+                            text(attention(project, &item))
+                                .font(face(13.0, if item.late > 0 { 500.0 } else { 400.0 }))
+                                .color(if item.late > 0 {
+                                    c.danger.fg
+                                } else {
+                                    c.text_muted
+                                })
+                                .truncate()
+                                .grow(1.0)
+                                .w(0.0),
+                        )
+                        .child(owners),
+                ),
         )
-        .child(acts)
 }
 
 fn create(s: &mut App, _: &mut Tx) {
@@ -289,16 +275,16 @@ fn new_card(s: &App, k: &Kit) -> El {
             .key("new-project")
             .grow(1.0)
             .w(0.0)
-            .min_h(118.0)
-            .px(16.0)
-            .py(14.0)
-            .radius(12.0)
-            .fill(c.layer_01)
-            .border(1.0, c.border_muted)
+            .min_h(148.0)
+            .padding(4.0)
+            .radius(14.0)
+            .border(1.0, c.border_base)
     };
     if s.projects.creating {
         let filled = !s.new_project.text.trim().is_empty();
         return shell()
+            .surface(k)
+            .padding(12.0)
             .gap(9.0)
             .child(
                 TextInput::new(&s.new_project)
@@ -317,31 +303,19 @@ fn new_card(s: &App, k: &Kit) -> El {
                     .center_y()
                     .child(el().grow(1.0))
                     .child(
-                        small(&ui::CLOSE, t("Cancel"), false, k)
+                        btn(None, t("Cancel"), Look::Ghost, true, k)
+                            .key("project-cancel")
                             .on_press(|s: &mut App| s.projects.creating = false),
                     )
                     .child(
-                        row()
-                            .h(24.0)
-                            .px(8.0)
-                            .center()
-                            .radius(7.0)
-                            .fill(ui::rgb("#e5e5e5"))
+                        btn(None, t("Create"), Look::Primary, true, k)
                             .opacity(if filled { 1.0 } else { 0.5 })
-                            .role("button")
-                            .label(t("Create"))
-                            .focusable(true)
-                            .press_on_return()
-                            .child(
-                                text(t("Create"))
-                                    .font(face(11.5, 650.0))
-                                    .color(ui::rgb("#171717")),
-                            )
+                            .key("project-create")
                             .on_press_tx(create),
                     ),
             );
     }
-    shell().border_dash(3.0, 3.0).center().child(
+    shell().border_dash(4.0, 3.0).center().child(
         row()
             .gap(5.0)
             .center_y()
@@ -381,35 +355,31 @@ fn new_card(s: &App, k: &Kit) -> El {
 fn table(s: &App, list: &[&Project], k: &Kit) -> El {
     let c = &k.c;
     const WIDTHS: [f32; 4] = [120.0, 160.0, 90.0, 110.0];
-    let mut head = row()
-        .w_full()
-        .h(32.0)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted);
+    let mut head = ui::table_head(k);
     for (index, label) in ["Project", "Status", t("Progress"), "Task", "Target"]
         .into_iter()
         .enumerate()
     {
         let cell = el()
-            .px(10.0)
-            .child(text(label).font(face(11.5, 600.0)).color(c.text_muted));
+            .px(12.0)
+            .child(text(label).font(face(12.0, 500.0)).color(c.text_faint));
         head = head.child(if index == 0 {
             cell.grow(1.0)
         } else {
             cell.w(WIDTHS[index - 1])
         });
     }
-    let mut body = col().w_full().child(head);
+    let mut body = ui::bezel(k).w_full().child(head);
     for project in list {
         let id = project.id;
         let item = info(s, id);
-        let (label, ink) = badge(&project.status, item.late, k);
-        let muted = |words: String| text(words).font(face(12.5, 400.0)).color(c.text_muted);
+        let (label, ink) = badge(&project.status, item.late);
+        let muted = |words: String| text(words).font(face(13.0, 400.0)).color(c.text_muted);
         body = body.child(
             row()
                 .key(format!("project-{id}"))
                 .w_full()
-                .h(35.0)
+                .h(48.0)
                 .center_y()
                 .hover_fill(c.hover)
                 .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
@@ -419,26 +389,32 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
                 .press_on_return()
                 .on_press(move |s: &mut App| open(s, id, Tab::Overview))
                 .child(
-                    el().px(10.0).grow(1.0).child(
-                        text(project.name.clone())
-                            .font(face(12.5, 600.0))
+                    row()
+                        .px(12.0)
+                        .gap(10.0)
+                        .center_y()
+                        .grow(1.0)
+                        .w(0.0)
+                        .child(ui::project_tile(project, 24.0))
+                        .child(text(project.name.clone())
+                            .font(face(14.0, 500.0))
                             .color(c.text_base)
                             .truncate(),
                     ),
                 )
-                .child(row().px(10.0).w(WIDTHS[0]).child(chip(label, ink)))
-                .child(el().px(10.0).w(WIDTHS[1]).child(el().w(120.0).child(bar(
-                    item.percent(),
-                    ui::rgb(OK),
+                .child(row().px(12.0).w(WIDTHS[0]).child(ui::pill(label, ink, k)))
+                .child(el().px(12.0).w(WIDTHS[1]).child(el().w(120.0).child(parts_bar(
+                    &item,
+                    ui::solid(ui::project_tone(id, &project.color)),
                     k,
                 ))))
-                .child(el().px(10.0).w(WIDTHS[2]).child(muted(format!(
+                .child(el().px(12.0).w(WIDTHS[2]).child(muted(format!(
                     "{} / {}",
                     item.done,
                     item.items.len()
                 ))))
                 .child(
-                    el().px(10.0).w(WIDTHS[3]).child(muted(
+                    el().px(12.0).w(WIDTHS[3]).child(muted(
                         item.target
                             .map_or_else(|| "—".to_owned(), |day| super::date_picker::short_day(day)),
                     )),
@@ -446,6 +422,122 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
         );
     }
     body
+}
+
+/// What falls due in the next two weeks, one line for each day and project.
+fn coming_up(s: &App, k: &Kit) -> Option<El> {
+    let c = &k.c;
+    let today = ui::today();
+    let last = today + chrono::Duration::days(14);
+    let soon = |day: chrono::NaiveDate| day >= today && day <= last;
+    // The day, the project and either a sprint's end or the tasks due.
+    type Line<'a> = (chrono::NaiveDate, Option<i64>, Option<&'a str>, Vec<&'a Task>);
+    let mut lines: Vec<Line> = Vec::new();
+    for task in s.store.tasks.iter().filter(|task| ui::is_open(task)) {
+        let Some(day) = task.due_date.and_then(day_of).filter(|day| soon(*day)) else {
+            continue;
+        };
+        match lines.iter_mut().find(|(at, project, sprint, _)| {
+            *at == day && *project == task.project_id && sprint.is_none()
+        }) {
+            Some((.., tasks)) => tasks.push(task),
+            None => lines.push((day, task.project_id, None, vec![task])),
+        }
+    }
+    for sprint in s.store.sprints.iter().filter(|sprint| sprint.status == "active") {
+        if let Some(day) = sprint.ends_at.and_then(day_of).filter(|day| soon(*day)) {
+            lines.push((day, sprint.project_id, Some(&sprint.name), Vec::new()));
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    lines.sort_by_key(|(day, project, ..)| (*day, *project));
+    let mut list = ui::bezel(k).w_full().child(
+        ui::table_head(k)
+            .px(12.0)
+            .child(
+                text(t("Coming up"))
+                    .font(face(13.0, 500.0))
+                    .color(c.text_base)
+                    .grow(1.0),
+            )
+            .child(
+                text(t("Next two weeks"))
+                    .font(face(13.0, 400.0))
+                    .color(c.text_faint),
+            ),
+    );
+    for (index, (day, project, sprint, tasks)) in lines.into_iter().take(8).enumerate() {
+        let badge = s
+            .store
+            .projects
+            .iter()
+            .find(|item| Some(item.id) == project)
+            .map_or_else(
+                || ui::tile(&ui::FLAG, ui::folder_mark("").1, 20.0),
+                |project| ui::project_tile(project, 20.0),
+            );
+        let (name, about) = match (sprint, tasks.as_slice()) {
+            (Some(name), _) => (format!("{name} {}", t("ends")), String::new()),
+            (None, [task]) => (task.title.clone(), super::calendar::clock(task.due_date.unwrap_or(0))),
+            (None, tasks) => (
+                format!("{} {}", tasks.len(), t("tasks due")),
+                tasks
+                    .iter()
+                    .map(|task| task.title.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+        };
+        let now = day == today;
+        let only = match tasks.as_slice() {
+            [task] => Some(task.id),
+            _ => None,
+        };
+        list = list.child(
+            ui::line(index == 0, 48.0, k)
+                .key(format!("coming-{index}"))
+                .role("button")
+                .label(name.clone())
+                .focusable(true)
+                .press_on_return()
+                .child(
+                    text(if now {
+                        t("Today").to_owned()
+                    } else {
+                        super::calendar::short_label(day)
+                    })
+                    .font(face(13.0, 500.0))
+                    .color(if now { ui::rgb("#ff9f5a") } else { c.text_base })
+                    .w(130.0),
+                )
+                .child(badge)
+                .child(
+                    text(name)
+                        .font(face(14.0, 500.0))
+                        .color(c.text_base)
+                        .truncate()
+                        .grow(1.0)
+                        .w(0.0),
+                )
+                .child(
+                    text(about)
+                        .font(face(13.0, 400.0))
+                        .color(c.text_faint)
+                        .truncate()
+                        .max_w(320.0),
+                )
+                .on_press(move |s: &mut App| match only {
+                    Some(id) => s.edit_task(id),
+                    None => {
+                        (s.cal.selected, s.month) = (day, day);
+                        s.page = Page::Calendar;
+                    }
+                }),
+        );
+    }
+    Some(list)
 }
 
 pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -466,7 +558,7 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     // Counts keep the order the projects are listed in, as the React header does.
     let mut counts: Vec<(String, usize)> = Vec::new();
     for project in &list {
-        let (label, _) = badge(&project.status, info(s, project.id).late, k);
+        let (label, _) = badge(&project.status, info(s, project.id).late);
         match counts.iter_mut().find(|(name, _)| *name == label) {
             Some((_, count)) => *count += 1,
             None => counts.push((label, 1)),
@@ -477,56 +569,46 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     } else {
         counts
             .iter()
-            .map(|(name, count)| format!("{count} {name}"))
+            .map(|(name, count)| format!("{count} {}", name.to_lowercase()))
             .collect::<Vec<_>>()
-            .join(" · ")
+            .join(", ")
     };
     let head = row()
         .w_full()
         .gap(8.0)
         .center_y()
         .child(
-            text("Projects")
-                .font(ui::display(22.0, 800.0))
-                .color(c.text_base),
-        )
-        .child(text(summary).font(face(13.0, 400.0)).color(c.text_muted))
-        .child(el().grow(1.0))
-        .child(
-            small(&ui::GRID, t("Cards"), !s.projects.table, k)
-                .key("cards")
-                .on_press(|s: &mut App| s.projects.table = false),
-        )
-        .child(
-            small(&ui::TASKS, t("Table"), s.projects.table, k)
-                .key("table")
-                .on_press(|s: &mut App| s.projects.table = true),
-        )
-        .child(
-            row()
-                .key("add")
-                .h(28.0)
-                .px(10.0)
-                .gap(6.0)
-                .center()
-                .radius(7.0)
-                .fill(ui::rgb("#e5e5e5"))
-                .role("button")
-                .label("Project")
-                .focusable(true)
-                .press_on_return()
-                .child(icon(&ui::PLUS, 14.0).color(ui::rgb("#171717")))
+            col()
+                .gap(2.0)
                 .child(
-                    text("Project")
-                        .font(face(12.0, 650.0))
-                        .color(ui::rgb("#171717")),
+                    text("Projects")
+                        .font(ui::display(26.0, 500.0))
+                        .color(c.text_base),
                 )
+                .child(text(summary).font(face(14.0, 400.0).lh(20.0)).color(c.text_muted)),
+        )
+        .child(el().grow(1.0))
+        .child({
+            let look = if s.projects.table { Look::Ghost } else { Look::Outline };
+            btn(Some(&ui::GRID), t("Cards"), look, false, k)
+                .key("cards")
+                .on_press(|s: &mut App| s.projects.table = false)
+        })
+        .child({
+            let look = if s.projects.table { Look::Outline } else { Look::Ghost };
+            btn(Some(&ui::TASKS), t("Table"), look, false, k)
+                .key("table")
+                .on_press(|s: &mut App| s.projects.table = true)
+        })
+        .child(
+            btn(Some(&ui::PLUS), t("New project"), Look::Primary, false, k)
+                .key("add")
                 .on_press(|s: &mut App| {
                     s.projects.table = false;
                     s.projects.creating = true;
                 }),
         );
-    let mut content = col().w_full().gap(12.0);
+    let mut content = col().w_full().gap(16.0);
     if s.projects.table {
         content = content.child(table(s, &list, k));
     } else {
@@ -534,10 +616,11 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         cells.push(new_card(s, k));
         let mut cells = cells.into_iter();
         while let Some(first) = cells.next() {
-            let second = cells
-                .next()
-                .unwrap_or_else(|| el().grow(1.0).w(0.0).px(16.0));
-            content = content.child(row().w_full().gap(12.0).child(first).child(second));
+            let mut line = row().w_full().gap(16.0).child(first);
+            for _ in 0..2 {
+                line = line.child(cells.next().unwrap_or_else(|| el().grow(1.0).w(0.0).padding(4.0)));
+            }
+            content = content.child(line);
         }
     }
     let mut page = col()
@@ -545,8 +628,8 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .h_full()
         .px(28.0)
-        .py(22.0)
-        .gap(14.0)
+        .py(24.0)
+        .gap(16.0)
         .child(head);
     if list.is_empty() {
         return page.child(content.h(335.0)).child(
@@ -555,12 +638,11 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .grow(1.0)
                 .px(16.0)
                 .py(14.0)
-                .radius(12.0)
-                .fill(c.layer_01)
-                .border(1.0, c.border_muted)
+                .radius(14.0)
+                .surface(k)
                 .child(
                     text(t("No projects yet"))
-                        .font(ui::display(15.0, 750.0))
+                        .font(ui::display(15.0, 500.0))
                         .color(c.text_base),
                 )
                 .child(
@@ -572,6 +654,7 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     page = page.child(
         content
+            .children(coming_up(s, k))
             .grow(1.0)
             .min_h(0.0)
             .scroll(rune::ScrollSpec::default()),

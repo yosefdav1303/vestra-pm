@@ -106,7 +106,7 @@ pub fn ghost(s: &App, k: &Kit) -> Option<El> {
             .opacity(0.92)
             .child(
                 text(task.title.clone())
-                    .font(super::calendar::face(11.5, 600.0).lh(16.0))
+                    .font(super::calendar::face(12.0, 500.0).lh(16.0))
                     .color(k.c.text_base)
                     .truncate(),
             ),

@@ -8,7 +8,7 @@ use super::notch_style::{self, Idle, PETS, THEMES};
 use super::parts::face;
 use crate::App;
 use crate::i18n::{self, t};
-use crate::ui;
+use crate::ui::{self, Finish};
 
 const NAME: &str = "native.name";
 const THEME: &str = "native.theme";
@@ -30,8 +30,6 @@ pub struct SettingsView {
     /// The startup entry is there; read when Settings opens.
     pub autostart: bool,
     /// The updates setting asked for a check when the app started, and it was made.
-    pub auto_checked: bool,
-    pub last_check: Option<i64>,
     pub safety: super::settings_backup::Safety,
     pub ai: super::settings_ai::Form,
     pub pack: super::skills::Pack,
@@ -125,25 +123,25 @@ pub(super) fn save(s: &mut App, key: &'static str, value: &str) {
 pub(super) fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El {
     let mut words = col().grow(1.0).w(0.0).min_w(110.0).child(
         text(title.to_owned())
-            .font(face(12.5, 600.0).lh(18.0))
+            .font(face(13.0, 500.0).lh(18.0))
             .color(k.c.text_base),
     );
     if !note.is_empty() {
         words = words.child(
             text(note.to_owned())
-                .font(face(11.5, 400.0).lh(16.0))
+                .font(face(12.0, 400.0).lh(16.0))
                 .color(k.c.text_faint)
                 .wrap(),
         );
     }
     let mut item = row()
         .w_full()
-        .min_h(46.0)
-        .py(5.0)
-        .gap(10.0)
+        .min_h(56.0)
+        .py(9.0)
+        .gap(16.0)
         .center_y()
         .flex_wrap()
-        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
+        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
         .child(words);
     if let Some(control) = control {
         item = item.child(control.shrink());
@@ -151,19 +149,30 @@ pub(super) fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El 
     item
 }
 
+/// The card a run of `line`s sits in. The first line's rule is tucked under the card's edge.
+pub(super) fn board(lines: El, k: &Kit) -> El {
+    col().w_full().radius(14.0).surface(k).child(
+        el().w_full()
+            .px(20.0)
+            .py(3.0)
+            .clip_rounded(14.0)
+            .child(lines.w_full().mt(-4.0)),
+    )
+}
+
 pub(super) fn head(title: &str, about: &str, k: &Kit) -> El {
     col()
         .w_full()
         .child(
             text(title.to_owned())
-                .font(ui::display(22.0, 800.0).lh(26.0))
+                .font(ui::display(26.0, 500.0).lh(32.0))
                 .color(k.c.text_base),
         )
         .child(
-            row().w_full().pt(4.0).pb(14.0).child(
+            row().w_full().pt(2.0).pb(18.0).child(
                 col().grow(1.0).w(0.0).child(
                     text(about.to_owned())
-                        .font(face(12.5, 400.0).lh(18.0))
+                        .font(face(14.0, 400.0).lh(20.0))
                         .color(k.c.text_muted)
                         .wrap(),
                 ),
@@ -174,9 +183,9 @@ pub(super) fn head(title: &str, about: &str, k: &Kit) -> El {
 pub(super) fn chip(words: &str, picked: bool, k: &Kit) -> El {
     let mut item = el()
         .h(26.0)
-        .px(7.0)
+        .px(9.0)
         .center()
-        .radius(5.0)
+        .radius(7.0)
         .fill(k.c.layer_02)
         .role("button")
         .label(words.to_owned())
@@ -184,7 +193,7 @@ pub(super) fn chip(words: &str, picked: bool, k: &Kit) -> El {
         .press_on_return()
         .child(
             text(words.to_owned())
-                .font(face(10.5, 650.0))
+                .font(face(12.0, 500.0))
                 .color(if picked {
                     ui::active_ink(k)
                 } else {
@@ -203,27 +212,26 @@ pub(super) fn tint(words: String, ink: Color) -> El {
         .center()
         .radius(10.0)
         .fill(ink.alpha(0.14))
-        .child(text(words).font(face(10.5, 650.0)).color(ink))
+        .child(text(words).font(face(12.0, 500.0)).color(ink))
 }
-
 pub(super) fn muted(words: String, k: &Kit) -> El {
-    text(words).font(face(12.5, 400.0)).color(k.c.text_muted)
+    text(words).font(face(13.0, 400.0)).color(k.c.text_muted)
 }
 
 /// The React `.sw` switch, drawn `lit` or not.
 pub(super) fn toggle(lit: bool, label: &str, k: &Kit) -> El {
     row()
-        .size(30.0, 17.0)
-        .radius(9.0)
+        .size(36.0, 20.0)
+        .radius(10.0)
         .px(2.0)
         .center_y()
-        .fill(if lit { ui::rgb(OK) } else { k.c.layer_02 })
+        .fill(if lit { ui::rgb(OK) } else { k.c.border_base })
         .role("switch")
         .label(label.to_owned())
         .focusable(true)
         .press_on_return()
-        .child(el().w(if lit { 13.0 } else { 0.0 }))
-        .child(el().size(13.0, 13.0).radius(7.0).fill(Color::WHITE))
+        .child(el().w(if lit { 16.0 } else { 0.0 }))
+        .child(el().size(16.0, 16.0).radius(8.0).fill(Color::WHITE))
 }
 
 fn switch(s: &App, key: &'static str, fallback: bool, label: &str, k: &Kit) -> El {
@@ -231,6 +239,13 @@ fn switch(s: &App, key: &'static str, fallback: bool, label: &str, k: &Kit) -> E
     toggle(lit, label, k)
         .key(format!("set-switch-{key}"))
         .on_press(move |s: &mut App| save(s, key, if lit { "false" } else { "true" }))
+}
+
+/// The sunken track the choices of a setting sit in.
+pub(super) fn track(k: &Kit) -> El {
+    super::parts::segments(k)
+        .fill(ui::sunk(k))
+        .border(1.0, k.c.border_muted)
 }
 
 fn choice(
@@ -243,10 +258,10 @@ fn choice(
     let now = saved(s, key, fallback);
     options
         .iter()
-        .fold(row().gap(5.0).center_y(), |line, (id, name)| {
+        .fold(track(k), |line, (id, name)| {
             let id = *id;
             line.child(
-                chip(name, now == id, k)
+                super::parts::segment(name, now == id, k)
                     .key(format!("set-{key}-{id}"))
                     .on_press(move |s: &mut App| {
                         save(s, key, id);
@@ -282,7 +297,7 @@ fn appearance(s: &App, k: &Kit) -> El {
     } else {
         "vestra".to_owned()
     };
-    let mut grid = col().w_full().gap(8.0).pt(10.0).pb(4.0);
+    let mut grid = col().w_full().gap(8.0).pt(4.0).pb(16.0);
     for group in PALETTES.chunks(4) {
         let mut cells = row().w_full().gap(8.0);
         for (id, name, neutral, primary) in group {
@@ -301,7 +316,7 @@ fn appearance(s: &App, k: &Kit) -> El {
                     .py(8.0)
                     .gap(8.0)
                     .center_y()
-                    .radius(9.0)
+                    .radius(10.0)
                     .border(
                         1.0,
                         if palette == id {
@@ -325,7 +340,7 @@ fn appearance(s: &App, k: &Kit) -> El {
                     )
                     .child(
                         text((*name).to_owned())
-                            .font(face(12.5, 600.0).lh(16.0))
+                            .font(face(13.0, 500.0).lh(16.0))
                             .color(k.c.text_base)
                             .wrap()
                             .grow(1.0)
@@ -338,15 +353,12 @@ fn appearance(s: &App, k: &Kit) -> El {
                     .on_press(move |s: &mut App| save(s, PALETTE, id)),
             );
         }
+        for _ in group.len()..4 {
+            cells = cells.child(el().grow(1.0).w(0.0).px(10.0));
+        }
         grid = grid.child(cells);
     }
-    col()
-        .w_full()
-        .child(head(
-            t("Appearance"),
-            t("Language and theme of the main window."),
-            k,
-        ))
+    let lines = col()
         .child(line(
             t("Your name"),
             t("Shown in the greeting on Home."),
@@ -389,7 +401,15 @@ fn appearance(s: &App, k: &Kit) -> El {
             None,
             k,
         ))
-        .child(grid)
+        .child(grid);
+    col()
+        .w_full()
+        .child(head(
+            t("Appearance"),
+            t("Language and theme of the main window."),
+            k,
+        ))
+        .child(board(lines, k))
 }
 
 fn notch_appearance(s: &App, k: &Kit) -> El {
@@ -415,7 +435,7 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
                 .label(t(name))
                 .focusable(true)
                 .press_on_return()
-                .child(text(t(name)).font(face(12.5, 600.0)).color(Color::WHITE));
+                .child(text(t(name)).font(face(13.0, 500.0)).color(Color::WHITE));
             if selected {
                 sample = sample
                     .child(spacer())
@@ -429,38 +449,6 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
         }
         grid = grid.child(cells);
     }
-    grid = grid.child(line(
-        t("When idle"),
-        t("Choose what appears when the Notch is idle."),
-        Some(choice(
-            s,
-            "notch.idle",
-            "animal",
-            &[
-                ("animal", t("Animal")),
-                ("weather", t("Weather")),
-                ("clock", t("Clock")),
-            ],
-            k,
-        )),
-        k,
-    ));
-    grid = grid.child(line(
-        t("Weather icons"),
-        "",
-        Some(choice(
-            s,
-            "notch.weather_icons",
-            "color",
-            &[
-                ("color", t("Full color")),
-                ("gray", t("Grayscale")),
-                ("mono", t("Black and white")),
-            ],
-            k,
-        )),
-        k,
-    ));
     if prefs.idle == Idle::Animal {
         grid = grid
             .child(ui::eyebrow(
@@ -479,6 +467,43 @@ fn notch_appearance(s: &App, k: &Kit) -> El {
             .child(pet_grid(s, k, prefs.pet, &PETS, 0, 4));
     }
     grid
+}
+
+/// What the closed Notch shows, and how it draws the weather.
+fn weather_lines(s: &App, k: &Kit) -> El {
+    col()
+        .child(line(
+        t("When idle"),
+        t("Choose what appears when the Notch is idle."),
+        Some(choice(
+            s,
+            "notch.idle",
+            "animal",
+            &[
+                ("animal", t("Animal")),
+                ("weather", t("Weather")),
+                ("clock", t("Clock")),
+            ],
+            k,
+        )),
+        k,
+    ))
+        .child(line(
+        t("Weather icons"),
+        "",
+        Some(choice(
+            s,
+            "notch.weather_icons",
+            "color",
+            &[
+                ("color", t("Full color")),
+                ("gray", t("Grayscale")),
+                ("mono", t("Black and white")),
+            ],
+            k,
+        )),
+        k,
+    ))
 }
 
 fn pet_grid(
@@ -523,7 +548,7 @@ fn pet_grid(
                     .focusable(true)
                     .press_on_return()
                     .child(notch_style::pet(index, frame))
-                    .child(text(t(name)).font(face(12.0, 550.0)).color(k.c.text_base))
+                    .child(text(t(name)).font(face(12.0, 500.0)).color(k.c.text_base))
                     .key(format!("notch-pet-{key}"))
                     .on_press(move |s: &mut App| save(s, "notch.pet", key)),
             );
@@ -547,51 +572,34 @@ fn notch(s: &App, k: &Kit) -> El {
     };
     let first = super::notch_prefs(s).first_tab;
     let reminders = on(s, "notch.task_reminders", true);
-    let mut tabs = col().w_full().gap(6.0);
+    let mut tabs = track(k);
     for (index, (name, glyph)) in super::notch::TABS.iter().enumerate() {
         let picked = index == first;
+        let ink = if picked {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        };
         let mut item = row()
-            .w_full()
-            .h(34.0)
-            .px(10.0)
-            .gap(8.0)
-            .center_y()
-            .radius(8.0)
-            .border(
-                1.0,
-                if picked {
-                    k.c.text_base.alpha(0.34)
-                } else {
-                    k.c.border_muted
-                },
-            )
-            .hover_fill(k.c.hover)
-            .role("button")
+            .size(32.0, 28.0)
+            .center()
+            .radius(7.0)
+            .role("tab")
             .label((*name).to_owned())
             .focusable(true)
             .press_on_return()
-            .child(icon(glyph, 15.0).color(k.c.text_muted))
-            .child(
-                text((*name).to_owned())
-                    .font(face(12.5, 600.0))
-                    .color(k.c.text_base),
-            )
-            .child(spacer());
-        if picked {
-            item = item.child(tint(t("When idle").to_owned(), ui::rgb(OK)));
-        }
+            .child(icon(glyph, 15.0).color(ink));
+        item = if picked {
+            item.fill(k.c.layer_02)
+        } else {
+            item.hover_fill(k.c.hover)
+        };
         tabs = tabs.child(
             item.key(format!("set-notch-tab-{index}"))
                 .on_press(move |s: &mut App| save(s, "notch.default_tab", &index.to_string())),
         );
     }
-    col()
-        .w_full()
-        .child(head(
-            "Notch",
-            t("Control what the notch at the top center of the screen shows and does. Applies immediately."),
-            k,
-        ))
+    let shape = col()
         .child(line(
             t("Notch style"),
             t("Attached to the top edge, floating, or glass."),
@@ -629,9 +637,8 @@ fn notch(s: &App, k: &Kit) -> El {
                 k,
             )),
             k,
-        ))
-        .child(el().h(14.0))
-        .child(notch_appearance(s,k))
+        ));
+    let sky = weather_lines(s, k)
         .child(line(
             t("Weather city"),
             &city_hint,
@@ -641,11 +648,11 @@ fn notch(s: &App, k: &Kit) -> El {
                     .on_submit(save_city).build(k).key("set-city"))
                 .child(el().px(10.0).h(28.0).center().radius(6.0).fill(k.c.layer_02)
                     .hover_fill(k.c.hover).role("button").label(t("Save")).focusable(true).press_on_return()
-                    .child(text(t("Save")).font(face(12.0,600.0)).color(k.c.text_base))
+                    .child(text(t("Save")).font(face(12.0, 500.0)).color(k.c.text_base))
                     .key("set-city-save").on_press_tx(save_city))),
             k,
-        ))
-        .child(el().pt(16.0).pb(6.0).child(ui::eyebrow(t("Notifications"),k)))
+        ));
+    let news = col()
         .child(line(
             t("Task reminders in Notch"),
             t("Show recurring counts for overdue tasks and tasks due today."),
@@ -701,12 +708,34 @@ fn notch(s: &App, k: &Kit) -> El {
             k,
         ))
         .children(super::settings_system::startup(s, k))
-        .child(el().pt(18.0).pb(8.0).child(ui::eyebrow(
+        .child(line(
             t("Default tab when idle"),
+            t("A running timer opens Focus. Otherwise, playback opens Media."),
+            Some(tabs),
             k,
-        )))
-        .child(muted(t("A running timer opens Focus. Otherwise, playback opens Media.").to_owned(), k))
-        .child(tabs)
+        ));
+    let looks = col()
+        .w_full()
+        .padding(20.0)
+        .radius(14.0)
+        .surface(k)
+        .child(notch_appearance(s, k));
+    col()
+        .w_full()
+        .gap(16.0)
+        .child(
+            col()
+                .w_full()
+                .child(head(
+                    "Notch",
+                    t("Control what the notch at the top center of the screen shows and does. Applies immediately."),
+                    k,
+                ))
+                .child(board(shape, k)),
+        )
+        .child(board(sky, k))
+        .child(board(news, k))
+        .child(looks)
 }
 
 /// The Notch size as a percentage, dragged like a volume slider; the Notch follows as it moves.
@@ -740,36 +769,28 @@ fn notch_size(s: &App, k: &Kit) -> El {
         )
         .child(
             text(percent)
-                .font(face(11.5, 600.0))
+                .font(face(12.0, 500.0))
                 .color(k.c.text_base)
                 .w(38.0),
         )
 }
 
 fn shortcuts(k: &Kit) -> El {
-    let mut page = col().w_full().child(head(
-        t("Shortcuts"),
-        t("Keyboard shortcuts active in the main window."),
-        k,
-    ));
+    let mut lines = col();
     for (name, keys) in SHORTCUTS {
-        let caps = keys.iter().fold(row().gap(4.0), |line, key| {
-            line.child(
-                el().px(5.0)
-                    .py(3.0)
-                    .radius(5.0)
-                    .fill(k.c.text_base.alpha(0.04))
-                    .border(1.0, k.c.text_base.alpha(0.16))
-                    .child(
-                        text((*key).to_owned())
-                            .font(face(10.0, 600.0).lh(10.0))
-                            .color(k.c.text_muted),
-                    ),
-            )
-        });
-        page = page.child(line(t(name), "", Some(caps), k));
+        let caps = keys
+            .iter()
+            .fold(row().gap(4.0), |line, key| line.child(ui::cap(key, k)));
+        lines = lines.child(line(t(name), "", Some(caps), k));
     }
-    page
+    col()
+        .w_full()
+        .child(head(
+            t("Shortcuts"),
+            t("Keyboard shortcuts active in the main window."),
+            k,
+        ))
+        .child(board(lines, k))
 }
 
 pub(super) fn root(s: &App) -> String {
@@ -801,13 +822,7 @@ pub(super) fn schema(s: &App) -> String {
 }
 
 fn about(k: &Kit) -> El {
-    col()
-        .w_full()
-        .child(head(
-            t("About"),
-            t("Vestra PM, a local workspace for notes and work."),
-            k,
-        ))
+    let lines = col()
         .child(line(
             t("Interface"),
             "",
@@ -831,11 +846,19 @@ fn about(k: &Kit) -> El {
             "",
             Some(muted(t("Local on this device").to_owned(), k)),
             k,
+        ));
+    col()
+        .w_full()
+        .child(head(
+            t("About"),
+            t("Vestra PM, a local workspace for notes and work."),
+            k,
         ))
+        .child(board(lines, k))
 }
 
 /// The Notch pill over its stage, as the settings preview draws it.
-fn preview(s: &App, k: &Kit) -> El {
+fn preview(s: &App, k: &Kit, width: f32) -> El {
     let prefs = super::notch_prefs(s);
     let sky = crate::desk::read().sky;
     let state = super::island::Pill::pick(
@@ -846,32 +869,20 @@ fn preview(s: &App, k: &Kit) -> El {
         },
     );
     let zoom = s.set.zoom.unwrap_or(prefs.zoom);
+    let size = (state.width(&prefs), super::island::PILL.1);
     let pill = row()
-        .size(state.width(&prefs), super::island::PILL.1)
+        .size(size.0, size.1)
         .center()
         .child(super::notch::idle_line(&prefs, &sky, &s.island));
-    let pill = super::notch::surface(pill, &prefs, 18.0, false)
+    let pill = super::notch::shell_shape(pill, &prefs, size, 0.0, false)
         .origin(0.5, 0.0)
-        .scale(zoom);
+        .scale(zoom.min((width - 24.0) / size.0));
     let (glyph, label) = if prefs.idle_text {
         (&ui::EYE, t("Hide idle text"))
     } else {
         (&ui::EYE_OFF, t("Show idle text"))
     };
-    let visibility = row()
-        .h(28.0)
-        .px(10.0)
-        .gap(6.0)
-        .center_y()
-        .radius(7.0)
-        .fill(k.c.layer_02)
-        .hover_fill(k.c.hover)
-        .child(icon(glyph, 15.0).color(k.c.text_base))
-        .child(text(label).font(face(12.0, 600.0)).color(k.c.text_base))
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .press_on_return()
+    let visibility = super::parts::btn(Some(glyph), label, super::parts::Look::Outline, true, k)
         .key("notch-idle-text")
         .on_press(move |s: &mut App| {
             save(
@@ -882,11 +893,7 @@ fn preview(s: &App, k: &Kit) -> El {
         });
     col()
         .w_full()
-        .px(32.0)
-        .pt(12.0)
-        .pb(14.0)
-        .gap(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
+        .gap(10.0)
         .child(
             row()
                 .w_full()
@@ -898,47 +905,13 @@ fn preview(s: &App, k: &Kit) -> El {
         .child(
             col()
                 .w_full()
-                .h(80.0)
+                .h(168.0)
                 .pt(prefs.gap() * zoom)
-                .radius(12.0)
-                .clip_rounded(12.0)
+                .radius(14.0)
+                .clip_rounded(14.0)
                 .items_center()
-                .border(1.0, k.c.border_muted)
-                .fill(ui::rgb("#36373b"))
+                .fill(ui::rgb("#3a3f4b"))
                 .child(pill),
-        )
-}
-
-fn workspace_info(s: &App, k: &Kit) -> El {
-    ui::card(k)
-        .w_full()
-        .px(16.0)
-        .py(14.0)
-        .gap(4.0)
-        .child(
-            row()
-                .w_full()
-                .child(
-                    text("Workspace")
-                        .font(face(12.5, 700.0))
-                        .color(k.c.text_base),
-                )
-                .child(spacer())
-                .child(
-                    text(format!(
-                        "{}{}",
-                        t("SQLite schema v"),
-                        schema(s).trim_start_matches('v')
-                    ))
-                    .font(face(12.5, 400.0))
-                    .color(ui::rgb(OK)),
-                ),
-        )
-        .child(
-            text(root(s))
-                .font(face(11.5, 400.0))
-                .color(k.c.text_faint)
-                .wrap(),
         )
 }
 
@@ -964,13 +937,16 @@ pub fn select_settings(s: &mut App, section: usize) {
     }
 }
 
-/// `narrow` keeps only the icons of the section list.
-pub fn settings(s: &App, k: &Kit, narrow: bool) -> El {
+/// `room` is the width beside the sidebar. A small window keeps only the icons of the
+/// section list.
+pub fn settings(s: &App, k: &Kit, room: f32) -> El {
+    let narrow = room < 648.0;
     let mut nav = col()
         .w(if narrow { 48.0 } else { 210.0 })
         .h_full()
         .px(10.0)
-        .py(14.0)
+        .py(16.0)
+        .gap(1.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted);
     for (place, (group, items)) in NAV.iter().enumerate() {
         nav = nav.child(
@@ -989,7 +965,7 @@ pub fn settings(s: &App, k: &Kit, narrow: bool) -> El {
             };
             let mut item = row()
                 .w_full()
-                .h(27.0)
+                .h(32.0)
                 .px(8.0)
                 .gap(8.0)
                 .center_y()
@@ -999,7 +975,7 @@ pub fn settings(s: &App, k: &Kit, narrow: bool) -> El {
                 .label(t(name).to_owned())
                 .focusable(true)
                 .press_on_return()
-                .child(icon(glyph, 15.0).color(ink))
+                .children(narrow.then(|| icon(glyph, 15.0).color(ink)))
                 .children((!narrow).then(|| text(t(name)).font(face(13.0, 500.0)).color(ink)));
             if picked {
                 item = item.fill(k.c.layer_02);
@@ -1023,24 +999,25 @@ pub fn settings(s: &App, k: &Kit, narrow: bool) -> El {
         7 => super::settings_system::updates(s, k),
         _ => about(k),
     };
-    let scroll = col()
-        .grow(1.0)
-        .w_full()
-        .h(0.0)
-        .min_h(0.0)
-        .px(if narrow { 18.0 } else { 32.0 })
-        .py(24.0)
-        .gap(28.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(section)
-        .child(workspace_info(s, k))
-        .key(format!("settings-scroll-{}", s.set.section));
+    let pictured = s.set.section == 1;
+    let beside = pictured && room >= 1080.0;
+    let mut lead = col().grow(1.0).w(0.0).max_w(720.0);
+    if pictured && !beside {
+        lead = lead.child(el().w_full().pb(20.0).child(preview(s, k, room - 290.0)));
+    }
+    let mut content = row().w_full().gap(32.0).child(lead.child(section));
+    if beside {
+        content = content.child(el().w(300.0).pt(70.0).child(preview(s, k, 300.0)));
+    }
     let main = col()
         .grow(1.0)
         .w(0.0)
         .h_full()
         .min_h(0.0)
-        .children((s.set.section == 1).then(|| preview(s, k)))
-        .child(scroll);
+        .px(if narrow { 18.0 } else { 40.0 })
+        .py(28.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(content)
+        .key(format!("settings-scroll-{}", s.set.section));
     row().w_full().h_full().child(nav).child(main)
 }
