@@ -906,7 +906,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Assistant => pages::assistant(s, &k, &mut layer),
         Page::Files => pages::files(s, &k),
         Page::Archive => pages::archive(s, &k, body),
-        Page::Settings => pages::settings(s, &k),
+        Page::Settings => pages::settings(s, &k, room),
     };
     pages::detail_dialog(s, &k, &mut layer, cx.window_size());
     pages::scrum_reopen_dialog(s, &k, &mut layer);

@@ -8,7 +8,7 @@ use rune_kit::{Kit, TextInput};
 
 use super::ai::{self, CHOICE, CUSTOM_KEY, KINDS, MAKERS};
 use super::parts::{Look, btn, face};
-use super::settings::{chip, head, line};
+use super::settings::{board, chip, head, line};
 use crate::i18n::t;
 use crate::{App, ui};
 
@@ -547,6 +547,8 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             t("For Ollama or a custom URL. This API key is stored in this computer's credential store."),
             k,
         ))
+        .child(board(
+            col()
         .child(line("Provider", "", Some(kinds), k))
         .child(line(
             "Model",
@@ -600,7 +602,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             t("Saved in this computer's credential store."),
             Some(key_row),
             k,
-        ));
+        )), k));
     let (words, color) = match (&form.error, &form.said) {
         (Some(error), _) => (error.clone(), k.c.danger.fg),
         (None, Some(said)) => (said.clone(), ui::rgb(OK)),

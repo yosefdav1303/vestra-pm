@@ -5,24 +5,15 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::Kit;
 
 use super::parts::{Look, btn, face};
-use super::settings::{chip, head, line, muted, open_folder, root, schema, toggle};
+use super::settings::{board, chip, head, line, muted, open_folder, root, schema, toggle};
 use crate::i18n::t;
 use crate::update::State;
 use crate::{App, ui};
 
 const OK: &str = "#4ade80";
 
-fn green(words: &str) -> El {
-    el().h(19.0)
-        .px(7.0)
-        .center()
-        .radius(10.0)
-        .fill(ui::rgb(OK).alpha(0.14))
-        .child(
-            text(words.to_owned())
-                .font(face(12.0, 500.0))
-                .color(ui::rgb(OK)),
-        )
+fn green(words: &str, k: &Kit) -> El {
+    ui::pill(words.to_owned(), Some(ui::rgb(OK)), k)
 }
 
 fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
@@ -86,7 +77,7 @@ pub(super) fn workspace(s: &App, k: &Kit) -> El {
             line.child(chip(name, false, k))
         });
     let provider = if s.store.setting("provider.kind").is_some() {
-        green(t("yes"))
+        green(t("yes"), k)
     } else {
         chip(t("not yet"), false, k)
     };
@@ -115,6 +106,16 @@ pub(super) fn workspace(s: &App, k: &Kit) -> El {
                 .on_press(|s: &mut App| relocate(s, None)),
         );
     }
+    let lines = col()
+        .child(line("Root", "", Some(muted(root(s), k)), k))
+        .child(line("Database", "", Some(muted(database, k)), k))
+        .child(line(
+            t("SQLite schema"),
+            "",
+            Some(chip(&schema(s), false, k)),
+            k,
+        ))
+        .child(line(t("AI provider saved"), "", Some(provider), k));
     let mut page = col()
         .w_full()
         .child(head(
@@ -128,15 +129,7 @@ pub(super) fn workspace(s: &App, k: &Kit) -> El {
             ),
             k,
         ))
-        .child(line("Root", "", Some(muted(root(s), k)), k))
-        .child(line("Database", "", Some(muted(database, k)), k))
-        .child(line(
-            t("SQLite schema"),
-            "",
-            Some(chip(&schema(s), false, k)),
-            k,
-        ))
-        .child(line(t("AI provider saved"), "", Some(provider), k))
+        .child(board(lines, k))
         .child(actions)
         .child(folders);
     if let Some(said) = &s.set.said {
@@ -328,7 +321,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
             .center_y()
             .child(
                 text(t("Updates"))
-                    .font(ui::display(25., 500.0))
+                    .font(ui::display(26., 500.0))
                     .color(k.c.text_base),
             )
             .child(el().grow(1.))
@@ -370,7 +363,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
             .child(ui::muted(note, k).w_full().wrap())
             .child(install);
     }
-    page = page.child(status).child(line(
+    page = page.child(status).child(board(col().child(line(
         t("Check automatically"),
         t("Check at startup. You choose when to install."),
         Some(
@@ -381,7 +374,7 @@ pub(super) fn updates(s: &App, k: &Kit) -> El {
                 }),
         ),
         k,
-    ));
+    )), k));
     let Some(info) = info.filter(|info| !info.notes.trim().is_empty()) else {
         return page;
     };

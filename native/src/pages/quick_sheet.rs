@@ -1,13 +1,16 @@
 //! The Quick add sheet behind "New": a note, a task or files, as the React app offers them.
 
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, SelectOption, TextArea, TextInput};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, spacer, text};
+use rune_kit::{Kit, SelectOption, TextArea, TextInput};
 
-use super::parts::{face, square_chip};
+use super::parts::{Look, btn, face, segment, segments, square_chip, tool};
 use crate::i18n::t;
-use crate::{App, Page, select, ui};
+use crate::ui::{self, Finish};
+use crate::{App, Page, select};
 
-const NOTE_FOLDERS: [&str; 4] = ["Work", "Personal", "Research", "Inbox"];
+const NOTE_FOLDERS: [&str; 6] = [
+    "Work", "Decision", "Meeting", "Research", "Personal", "Inbox",
+];
 const FILE_FOLDERS: [&str; 4] = ["Files", "Projects", "Notes", "Exports"];
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -134,9 +137,25 @@ fn read(sheet: &Sheet) -> (super::quickadd::Quick, bool) {
 }
 
 fn save_task(s: &mut App, _: &mut Tx) {
+    if keep_task(s) {
+        close(s);
+    }
+}
+
+/// Saves the task and starts the next one in the same project and sprint.
+fn save_and_next(s: &mut App, tx: &mut Tx) {
+    let (project, sprint) = (s.sheet.project, s.sheet.sprint);
+    if keep_task(s) {
+        open(s, Tab::Task, "");
+        (s.sheet.project, s.sheet.sprint) = (project, sprint);
+        tx.focus("sheet-task-title", false);
+    }
+}
+
+fn keep_task(s: &mut App) -> bool {
     let (quick, _) = read(&s.sheet);
     if quick.title.is_empty() {
-        return;
+        return false;
     }
     let about = s.sheet.about.text.trim().to_owned();
     let (project, sprint) = (s.sheet.project, s.sheet.sprint);
@@ -171,9 +190,7 @@ fn save_task(s: &mut App, _: &mut Tx) {
         }
         Ok(())
     });
-    if made.is_some() {
-        close(s);
-    }
+    made.is_some()
 }
 
 fn add_files(s: &mut App, tx: &mut Tx) {
@@ -222,34 +239,63 @@ fn hint(words: &str, k: &Kit) -> El {
         .w_full()
 }
 
-fn tab(s: &App, tab: Tab, glyph: &'static rune::Icon, name: &'static str, k: &Kit) -> El {
-    let on = s.sheet.tab == tab;
-    let mut item = row()
-        .key(format!("sheet-tab-{name}"))
-        .grow(1.0)
-        .w(0.0)
+/// A quiet right angle in each corner, around what the sheet asks for.
+fn marks(content: El, k: &Kit) -> El {
+    let corner = |sides: [f32; 4]| {
+        el().size(8.0, 8.0)
+            .border_sides(sides, k.c.text_faint)
+    };
+    let pair = |left: [f32; 4], right: [f32; 4]| {
+        row()
+            .w_full()
+            .child(corner(left))
+            .child(spacer())
+            .child(corner(right))
+    };
+    col()
+        .w_full()
+        .child(
+            col()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .child(pair([1.0, 0.0, 0.0, 1.0], [1.0, 1.0, 0.0, 0.0]))
+                .child(spacer())
+                .child(pair([0.0, 0.0, 1.0, 1.0], [0.0, 1.0, 1.0, 0.0])),
+        )
+        .child(content.w_full().px(12.0).py(16.0))
+}
+
+/// One project to file the task under.
+fn tag(name: &str, on: bool, k: &Kit) -> El {
+    let c = &k.c;
+    let item = row()
         .h(28.0)
-        .gap(6.0)
-        .center()
-        .radius(7.0)
-        .role("tab")
-        .label(name)
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .radius(8.0)
+        .role("radio")
+        .label(name.to_owned())
         .focusable(true)
         .press_on_return()
-        .child(icon(glyph, 14.0).color(if on { k.c.text_base } else { k.c.text_muted }))
-        .child(text(name).font(face(12.0, 500.0)).color(if on {
-            k.c.text_base
-        } else {
-            k.c.text_muted
-        }))
-        .on_press(move |s: &mut App| {
-            s.sheet.tab = tab;
-            s.open = None;
-        });
+        .child(
+            el().size(4.0, 4.0)
+                .radius(1.0)
+                .fill(if on { c.text_base } else { c.text_faint }),
+        )
+        .child(
+            text(name.to_owned())
+                .font(face(13.0, if on { 500.0 } else { 400.0 }))
+                .color(if on { c.text_base } else { c.text_muted }),
+        );
     if on {
-        item = item.fill(k.c.layer_01).border(1.0, k.c.border_muted);
+        item.raised(k)
+    } else {
+        item.fill(ui::sunk(k))
+            .border(1.0, c.border_muted)
+            .hover_fill(c.hover)
     }
-    item
 }
 
 fn note(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
@@ -259,7 +305,7 @@ fn note(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
         .collect();
     col()
         .w_full()
-        .gap(12.0)
+        .gap(16.0)
         .child(
             row().w_full().child(field(
                 t("Title"),
@@ -325,13 +371,6 @@ fn note(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             t("The title can stay empty. Ctrl+Enter saves and opens the note in the editor."),
             k,
         ))
-        .child(
-            Button::new(t("Save note"))
-                .variant(ButtonVariant::Submit)
-                .on_press_tx(save_note)
-                .build(k)
-                .w_full(),
-        )
 }
 
 fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
@@ -351,7 +390,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
         s.sheet.project.map(|id| id.to_string()),
         s.sheet.sprint.map(|id| id.to_string()),
     );
-    let mut form = col().w_full().gap(12.0).child(
+    let mut form = col().w_full().gap(16.0).child(
         row().w_full().child(field(
             t("Title"),
             TextInput::new(&s.sheet.task)
@@ -366,28 +405,33 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             k,
         )),
     );
-    if parsed {
+    if !parsed {
+        form = form.child(
+            hint(t("Vestra reads the date and priority as you type"), k).mt(-10.0),
+        );
+    } else {
         let mut chips = row()
             .w_full()
-            .px(8.0)
-            .py(6.0)
+            .mt(-8.0)
             .gap(6.0)
             .center_y()
             .flex_wrap()
-            .radius(9.0)
-            .fill(k.c.layer_02)
-            .border(1.0, k.c.border_muted)
             .child(
                 text(t("Parsed"))
                     .font(face(12.0, 500.0))
-                    .color(k.c.text_muted),
+                    .color(k.c.text_faint),
             )
             .child(square_chip(quick.title.clone(), k));
         if let Some(due) = quick.due {
-            chips = chips.child(square_chip(super::calendar::clock(due), k));
+            chips = chips.child(ui::pill(
+                super::calendar::clock(due),
+                Some(ui::rgb("#6bbfe8")),
+                k,
+            ));
         }
-        chips = chips.child(square_chip(
-            ui::priority_label(quick.priority).to_owned(),
+        chips = chips.child(ui::pill(
+            ui::priority_label(quick.priority),
+            ui::priority_tone(quick.priority),
             k,
         ));
         if !quick.repeat.is_empty() {
@@ -398,7 +442,47 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
         }
         form = form.child(chips);
     }
+    let mut places = row().w_full().gap(8.0).flex_wrap();
+    if s.store.projects.len() <= 6 {
+        for project in &s.store.projects {
+            let id = project.id;
+            places = places.child(
+                tag(&project.name, s.sheet.project == Some(id), k)
+                    .key(format!("sheet-project-{id}"))
+                    .on_press(move |s: &mut App| s.sheet.project = Some(id)),
+            );
+        }
+        places = places.child(
+            tag(t("No project"), s.sheet.project.is_none(), k)
+                .key("sheet-project-none")
+                .on_press(|s: &mut App| s.sheet.project = None),
+        );
+    } else {
+        places = places.child(
+            select(
+                s,
+                "sheet-project",
+                super::project_options(s, t("No project")),
+                Some(project.as_deref().unwrap_or("")),
+                |s, value| s.sheet.project = value.parse().ok(),
+            )
+            .build(k, menus),
+        );
+    }
     form.child(
+        row().w_full().child(field(
+            t("Description"),
+            TextArea::new(&s.sheet.about)
+                .rows(3)
+                .placeholder(t("What counts as done? Add sources or notes"))
+                .on_edit(|s: &mut App| &mut s.sheet.about)
+                .build(k)
+                .key("sheet-task-about")
+                .w_full(),
+            k,
+        )),
+    )
+    .child(
         row()
             .w_full()
             .gap(12.0)
@@ -415,15 +499,16 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                 k,
             ))
             .child(field(
-                t("Project"),
-                select(
-                    s,
-                    "sheet-project",
-                    super::project_options(s, t("No project")),
-                    Some(project.as_deref().unwrap_or("")),
-                    |s, value| s.sheet.project = value.parse().ok(),
-                )
-                .build(k, menus),
+                t("Due date"),
+                super::date_picker::field(
+                    &s.sheet.due,
+                    "sheet-due",
+                    t("Add due date"),
+                    super::date_picker::Style::Optional,
+                    |s| &mut s.sheet.due,
+                    k,
+                    menus,
+                ),
                 k,
             ))
             .child(field(
@@ -439,36 +524,7 @@ fn task(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                 k,
             )),
     )
-    .child(super::date_picker::field(
-        &s.sheet.due,
-        "sheet-due",
-        t("Add due date"),
-        super::date_picker::Style::Optional,
-        |s| &mut s.sheet.due,
-        k,
-        menus,
-    ))
-    .child(
-        row().w_full().child(field(
-            t("Description"),
-            TextArea::new(&s.sheet.about)
-                .rows(3)
-                .placeholder(t("Definition of done, sources, or notes…"))
-                .on_edit(|s: &mut App| &mut s.sheet.about)
-                .build(k)
-                .key("sheet-task-about")
-                .w_full(),
-            k,
-        )),
-    )
-    .child(hint(t("New tasks start in Backlog."), k))
-    .child(
-        Button::new(t("Create task"))
-            .variant(ButtonVariant::Submit)
-            .on_press_tx(save_task)
-            .build(k)
-            .w_full(),
-    )
+    .child(row().w_full().child(field(t("Project"), places, k)))
 }
 
 fn file(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
@@ -478,7 +534,7 @@ fn file(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
         .collect();
     col()
         .w_full()
-        .gap(12.0)
+        .gap(16.0)
         .child(
             row().w_full().child(field(
                 t("Destination folder"),
@@ -497,11 +553,13 @@ fn file(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
             col()
                 .key("sheet-file-pick")
                 .w_full()
-                .h(96.0)
+                .h(120.0)
                 .gap(8.0)
                 .center()
-                .radius(9.0)
+                .radius(11.0)
+                .fill(ui::sunk(k))
                 .border(1.0, k.c.border_base)
+                .border_dash(4.0, 3.0)
                 .role("button")
                 .label(t("Choose files (max 50 MB each)"))
                 .focusable(true)
@@ -521,40 +579,114 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     let mut menus = Vec::new();
-    let tabs = row()
-        .w_full()
-        .padding(3.0)
-        .gap(2.0)
-        .radius(9.0)
-        .fill(k.c.layer_02)
-        .role("tablist")
-        .child(tab(s, Tab::Note, &ui::NOTES, "Note", k))
-        .child(tab(s, Tab::Task, &ui::SQUARE_CHECK, "Task", k))
-        .child(tab(s, Tab::File, &ui::UPLOAD_CLOUD, "File", k));
-    let form = match s.sheet.tab {
-        Tab::Note => note(s, k, &mut menus),
-        Tab::Task => task(s, k, &mut menus),
-        Tab::File => file(s, k, &mut menus),
+    let mut tabs = segments(k)
+        .fill(ui::sunk(k))
+        .border(1.0, k.c.border_muted)
+        .role("tablist");
+    for (kind, name) in [(Tab::Note, "Note"), (Tab::Task, "Task"), (Tab::File, "File")] {
+        tabs = tabs.child(
+            segment(name, s.sheet.tab == kind, k)
+                .key(format!("sheet-tab-{name}"))
+                .on_press(move |s: &mut App| {
+                    s.sheet.tab = kind;
+                    s.open = None;
+                }),
+        );
+    }
+    let (heading, form) = match s.sheet.tab {
+        Tab::Note => (t("Create new note"), note(s, k, &mut menus)),
+        Tab::Task => (t("Create new task"), task(s, k, &mut menus)),
+        Tab::File => (t("Add files"), file(s, k, &mut menus)),
     };
-    Dialog::new("quick-sheet", t("Quick add"))
-        .description(t(
-            "Everything created here goes straight into local SQLite.",
-        ))
-        .width(512.0)
-        .fit()
-        .open(true)
-        .on_close(close)
+    let head = row()
+        .w_full()
+        .h(52.0)
+        .pl(20.0)
+        .pr(12.0)
+        .gap(8.0)
+        .center_y()
+        .child(el().size(5.0, 5.0).radius(1.0).fill(k.c.text_base))
+        .child(
+            text(heading)
+                .font(ui::display(15.0, 500.0))
+                .color(k.c.text_base),
+        )
+        .child(spacer())
+        .child(tabs)
+        .child(
+            tool(&ui::CLOSE, t("Close"), false, k)
+                .key("sheet-close")
+                .on_press(close),
+        );
+    let mut foot = row()
+        .w_full()
+        .h(60.0)
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .child(
+            btn(None, t("Cancel"), Look::Outline, false, k)
+                .key("sheet-cancel")
+                .on_press(close),
+        )
+        .child(spacer());
+    foot = match s.sheet.tab {
+        Tab::Note => foot.child(
+            btn(None, t("Save note"), Look::Primary, false, k)
+                .key("sheet-save")
+                .on_press_tx(save_note),
+        ),
+        Tab::Task => foot
+            .child(
+                btn(None, t("Add another"), Look::Ghost, false, k)
+                    .key("sheet-next")
+                    .on_press_tx(save_and_next),
+            )
+            .child(
+                btn(None, t("Create task"), Look::Primary, false, k)
+                    .key("sheet-save")
+                    .on_press_tx(save_task),
+            ),
+        Tab::File => foot.child(
+            btn(None, t("Choose files"), Look::Primary, false, k)
+                .key("sheet-save")
+                .on_press_tx(add_files),
+        ),
+    };
+    let panel = col()
+        .w(560.0)
+        .radius(16.0)
+        .floating(k)
+        .child(head)
         .child(
             col()
                 .w_full()
-                .padding(16.0)
-                .gap(16.0)
-                .child(tabs)
-                .child(form)
-                .child(el()),
+                .max_h(560.0)
+                .px(12.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(marks(form, k)),
         )
-        .build(k, layer);
+        .child(foot);
+    rune_kit::headless::Dialog::new("quick-sheet")
+        .open(true)
+        .modal(true)
+        .click_outside(true)
+        .label(heading)
+        .scrim(el().fill(scrim()))
+        .layer_box(col().center())
+        .content(panel)
+        .on_close(close)
+        .build(layer);
     layer.append(&mut menus);
+}
+
+/// What the window dims to under a sheet: warm by day, black by night.
+pub(super) fn scrim() -> rune::Color {
+    if ui::theme().light {
+        ui::solid(0x47443c).alpha(0.42)
+    } else {
+        rune::Color::BLACK.alpha(0.62)
+    }
 }
 
 #[cfg(test)]

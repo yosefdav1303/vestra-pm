@@ -81,45 +81,6 @@ pub fn tool(glyph: &'static Icon, label: &str, on: bool, k: &Kit) -> El {
 }
 
 /// One underlined tab with its count.
-pub fn tab(words: &str, count: usize, on: bool, k: &Kit) -> El {
-    row()
-        .h(32.0)
-        .px(10.0)
-        .gap(6.0)
-        .center_y()
-        .role("tab")
-        .label(words.to_owned())
-        .focusable(true)
-        .press_on_return()
-        .border_sides(
-            [0.0, 0.0, 2.0, 0.0],
-            if on {
-                k.c.text_base
-            } else {
-                k.c.text_base.alpha(0.0)
-            },
-        )
-        .child(text(words.to_owned()).font(face(13.0, 500.0)).color(if on {
-            k.c.text_base
-        } else {
-            k.c.text_muted
-        }))
-        .child(
-            text(count.to_string())
-                .font(face(13.0, 500.0))
-                .color(k.c.text_faint),
-        )
-}
-
-/// The row that holds tabs, with the rule under it.
-pub fn tabs(k: &Kit) -> El {
-    row()
-        .w_full()
-        .gap(2.0)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
-}
-
 /// The track a set of `segment`s sits in.
 pub fn segments(k: &Kit) -> El {
     row()

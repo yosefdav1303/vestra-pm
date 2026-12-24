@@ -8,7 +8,7 @@ use rune::{El, Tx, col, el, icon, row, spacer, text};
 use rune_kit::Kit;
 
 use super::parts::face;
-use super::settings::{head, line, toggle};
+use super::settings::{board, head, line, toggle};
 use crate::i18n::t;
 use crate::{App, ui};
 
@@ -392,11 +392,12 @@ pub fn tick_note_alerts(s: &mut App, tx: &mut Tx) -> bool {
 /// The Settings section: which widgets sit on the desktop.
 pub fn settings(s: &App, k: &Kit) -> El {
     let list = shown(s);
-    let mut page = col().w_full().child(head(
+    let page = col().w_full().child(head(
         t("Widgets"),
         t("Small windows on your desktop. Switch on the ones you want, drag them where you like, and close one with its × button."),
         k,
     ));
+    let mut lines = col();
     for widget in ALL {
         let lit = list.contains(&widget);
         let size = if widget.size().1 > SMALL {
@@ -417,11 +418,12 @@ pub fn settings(s: &App, k: &Kit) -> El {
                     .key(format!("set-widget-{}", widget.id()))
                     .on_press(move |s: &mut App| toggle_widget(s, widget)),
             );
-        page = page.child(line(t(widget.name()), t(widget.about()), Some(control), k));
+        lines = lines.child(line(t(widget.name()), t(widget.about()), Some(control), k));
     }
     let top = on_top(s);
-    page.child(el().pt(16.0).pb(6.0).child(ui::eyebrow(t("Behavior"), k)))
-        .child(line(
+    page.child(board(lines, k))
+        .child(el().pt(20.0).pb(8.0).child(ui::eyebrow(t("Behavior"), k)))
+        .child(board(col().child(line(
             t("Keep widgets above other windows"),
             t("Off: widgets sit on the desktop like any window."),
             Some(
@@ -430,7 +432,7 @@ pub fn settings(s: &App, k: &Kit) -> El {
                     .on_press(toggle_on_top),
             ),
             k,
-        ))
+        )), k))
         .child(spacer())
 }
 
