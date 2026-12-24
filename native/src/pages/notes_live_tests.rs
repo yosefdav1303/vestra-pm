@@ -299,3 +299,55 @@ fn everything_an_object_holds_stays_when_words_are_typed_beside_it() {
     window.type_in("x");
     assert_eq!(window.body(), "a\n---\nx\nb");
 }
+
+#[test]
+fn a_long_page_is_drawn_where_it_is_looked_at() {
+    let body: Vec<String> = (0..400)
+        .map(|at| match at % 8 {
+            0 => format!("## Bagian {at}"),
+            1 => format!("- [ ] tugas {at}"),
+            2 => format!("> 💡 ingat {at}"),
+            3 => "---".to_owned(),
+            _ => format!("- butir {at}"),
+        })
+        .collect();
+    let body = body.join("\n");
+    let starts: Vec<usize> = parts(&body).iter().map(|part| part.range.start).collect();
+    let mut window = Window::open(&body);
+    let line = |window: &Window, at: usize| window.rt.text_line(FIELD, starts[at]).unwrap().rect;
+    assert!(window.rt.find("block-check-1").is_some());
+    assert!(
+        window.rt.find("block-check-201").is_none(),
+        "far away, so not drawn"
+    );
+
+    window.rt.wheel(400.0, 1200.0, -5000.0);
+    for _ in 0..90 {
+        window.rt.frame(1.0 / 60.0);
+    }
+    let shown: Vec<usize> = (0..starts.len())
+        .filter(|at| at % 8 == 1 && (0.0..2400.0).contains(&line(&window, *at)[1]))
+        .collect();
+    assert!(shown.len() > 5 && shown[0] > 1, "{shown:?}");
+    for at in &shown {
+        let tick = window
+            .rt
+            .find(&format!("block-check-{at}"))
+            .expect("its box shows");
+        let line = line(&window, *at);
+        assert!(
+            (tick.1 - line[1] - line[3] / 2.0).abs() < 2.0,
+            "beside its words"
+        );
+    }
+
+    // A heading in the contents brings its own part of the page in.
+    window.rt.click("toc-392");
+    for _ in 0..90 {
+        window.rt.frame(1.0 / 60.0);
+    }
+    assert!((0.0..2400.0).contains(&line(&window, 392)[1]));
+    assert!(window.rt.find("block-check-393").is_some());
+    window.type_in("!");
+    assert!(window.body().contains("## Bagian 392!\n"));
+}

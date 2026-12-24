@@ -884,7 +884,7 @@ fn document(
                 .color(c.text_muted),
             k,
         ));
-    let body = live::body(s, k);
+    let body = live::body(s, k, window_h);
     // The window's own height below the text takes a click anywhere under it.
     let below = el()
         .w_full()

@@ -2,6 +2,7 @@
 //! drawn as it reads, so there is no edit mode; tables, pictures and files sit in the text as
 //! what they are. The stored Markdown is the field's own text, so nothing is converted.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -49,11 +50,47 @@ pub struct Live {
     pend: u8,
     /// The list of kinds is open from the format bar.
     pub turning: bool,
+    /// The chunks of blocks on or near the screen, which are drawn whole.
+    near: Option<Range<usize>>,
+    /// Where each chunk ends in the window, as last drawn.
+    ends: RefCell<Vec<rune::Live<[f32; 4]>>>,
 }
+
+/// Blocks in a chunk. A long page draws only the chunks near the screen, and holds the room
+/// of the others open.
+const CHUNK: usize = 16;
 
 impl Live {
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// The chunks near the screen, a screen's worth to begin with.
+    fn near(&self, window: f32) -> Range<usize> {
+        let fits = (window / LINE) as usize / CHUNK + 1;
+        self.near.clone().unwrap_or(0..fits)
+    }
+
+    /// Follows a scroll. True when chunks came near that aren't drawn yet.
+    fn follow(&mut self, chunks: usize, window: f32) -> bool {
+        let ends: Vec<f32> = self
+            .ends
+            .borrow()
+            .iter()
+            .take(chunks)
+            .map(|end| end.get()[1])
+            .collect();
+        let within = |margin: f32| {
+            let first = ends.partition_point(|end| *end < -margin);
+            let last = ends.partition_point(|end| *end < window + margin);
+            first..(last + 1).min(chunks)
+        };
+        let (need, near) = (within(window * 0.5), self.near(window));
+        if need.start >= near.start && need.end <= near.end {
+            return false;
+        }
+        self.near = Some(within(window));
+        true
     }
 
     /// Closes what floats over the page.
@@ -545,7 +582,7 @@ fn grip(index: usize, k: &Kit) -> El {
 }
 
 /// The page's text, typed in anywhere.
-pub fn body(s: &App, k: &Kit) -> El {
+pub fn body(s: &App, k: &Kit, window: f32) -> El {
     let c = &k.c;
     let (edit, live) = (&s.note_body, &s.nv.live);
     let all = parts(&edit.text);
@@ -566,47 +603,59 @@ pub fn body(s: &App, k: &Kit) -> El {
             style.lh(LINE)
         }
     };
-    let mut field = rune::text_input(edit, style)
-        .key(FIELD)
-        .label(t("Page text"))
-        .w_full()
-        .pr(PAD)
-        .wrap()
-        .color(c.text_base.alpha(0.86))
-        .return_inserts_newline(true)
-        .line_home_end(true)
-        .caret(
-            if on_object {
-                Color::TRANSPARENT
-            } else {
-                c.text_base
-            },
-            ui::rgb("#3d7eff").alpha(0.28),
-        )
-        .spans(dress.spans.clone())
-        .strikes(dress.strikes)
-        .replace_ranges(dress.swaps)
-        .conceal(dress.hidden)
-        .line_layouts(dress.lines)
-        .line_fills(dress.fills)
-        .text_highlights(marks)
-        .on_edit(|s: &mut App| &mut s.note_body)
-        .on_input_change(changed)
-        .on_input_selection(|s: &mut App, _| moved(s))
-        .on_input_key(key)
-        .on_input_press(press)
-        .on_input_paste(|s: &mut App, content, _| super::notes_page::paste_content(s, content))
-        .field_menu(
-            super::notes_files::extend_menu,
-            super::notes_files::menu_pick,
-        );
+    // Every line widget has the field work out all it was told so far, so they go on first,
+    // over the bare text.
+    let mut bare = edit.clone();
+    bare.clear_concealed();
+    bare.clear_replacements();
+    let mut field = rune::text_input(&bare, style);
 
+    let chunks = all.len().div_ceil(CHUNK);
+    let near = live.near(window);
+    let drawn = |chunk: usize| {
+        near.contains(&chunk)
+            || [from, to, edit.focus]
+                .iter()
+                .any(|at| doc::at(&all, *at) / CHUNK == chunk)
+            || s.nv.tools.menu.is_some_and(|at| at / CHUNK == chunk)
+    };
+    live.ends
+        .borrow_mut()
+        .resize_with(chunks, || rune::Live::new([0.0; 4]));
+    // Room not given yet, of blocks that aren't drawn.
+    let mut owed = 0.0;
     let (mut line, mut tables) = (0, 0);
     for (index, part) in all.iter().enumerate() {
         let what = part.what;
         let words = &edit.text[part.words()];
         let first = line;
         line += edit.text[part.range.clone()].matches('\n').count() + 1;
+        let last = index + 1 == all.len() || (index + 1) % CHUNK == 0;
+        let end = |strip: El| match last {
+            true => strip.drawn_rect_into(&live.ends.borrow()[index / CHUNK]),
+            false => strip,
+        };
+        let next = all.get(index + 1).map(|next| next.what);
+        let below = gap(Some(what), next);
+
+        let object_name = what.is_object().then(|| measure_key(what, tables));
+        tables += usize::from(what == What::Table);
+        let known = object_name
+            .as_ref()
+            .map(|name| live.heights.get(name).copied());
+        // An object that was never measured is drawn once wherever it is.
+        if !drawn(index / CHUNK) && known != Some(None) {
+            if let Some(high) = known.flatten() {
+                owed += (high - LINE).max(SLIVER);
+            }
+            owed += below;
+            if last {
+                let strip = end(el().opacity(0.0));
+                field = field.line_widget(part.range.end, owed.max(SLIVER), strip);
+                owed = 0.0;
+            }
+            continue;
+        }
 
         // Marks beside the first line hang from a sliver under it, so they move with the text.
         let mut hung = el();
@@ -668,9 +717,7 @@ pub fn body(s: &App, k: &Kit) -> El {
             field = field.line_widget(part.range.start, SLIVER, el().child(hung));
         }
 
-        if what.is_object() {
-            let name = measure_key(what, tables);
-            tables += usize::from(what == What::Table);
+        if let Some(name) = object_name {
             let guess = match what {
                 What::Table => 34.0 * (line - first) as f32,
                 What::Picture(_) => 260.0,
@@ -715,21 +762,60 @@ pub fn body(s: &App, k: &Kit) -> El {
             field = field.line_widget(part.range.end, (high - LINE).max(SLIVER), el().child(shown));
         }
 
-        let next = all.get(index + 1).map(|next| next.what);
-        let high = gap(Some(what), next);
-        if high > 0.0 {
+        let high = below + std::mem::take(&mut owed);
+        if high > 0.0 || last {
             let strip = if lip(what) > 0.0 || next.is_some_and(|next| lip(next) > 0.0) {
                 between(Some(what), next, PAD, k)
             } else {
                 // Invisible, so a press here still lands in the text.
                 el().opacity(0.0)
             };
-            field = field.line_widget(part.range.end, high, strip);
+            field = field.line_widget(part.range.end, high.max(SLIVER), end(strip));
         }
     }
+    let field = field
+        .key(FIELD)
+        .label(t("Page text"))
+        .w_full()
+        .pr(PAD)
+        .wrap()
+        .color(c.text_base.alpha(0.86))
+        .return_inserts_newline(true)
+        .line_home_end(true)
+        .caret(
+            if on_object {
+                Color::TRANSPARENT
+            } else {
+                c.text_base
+            },
+            ui::rgb("#3d7eff").alpha(0.28),
+        )
+        .spans(dress.spans.clone())
+        .strikes(dress.strikes)
+        .replace_ranges(dress.swaps)
+        .conceal(dress.hidden)
+        .line_layouts(dress.lines)
+        .line_fills(dress.fills)
+        .text_highlights(marks)
+        .on_edit(|s: &mut App| &mut s.note_body)
+        .on_input_change(changed)
+        .on_input_selection(|s: &mut App, _| moved(s))
+        .on_input_key(key)
+        .on_input_press(press)
+        .on_input_paste(|s: &mut App, content, _| super::notes_page::paste_content(s, content))
+        .field_menu(
+            super::notes_files::extend_menu,
+            super::notes_files::menu_pick,
+        );
+
     let top = all.first().map(|part| part.what);
     col()
         .w_full()
+        .on_drawn_layout_tx(move |s: &mut App, _, tx: &mut Tx| {
+            if !s.nv.live.follow(chunks, window) {
+                tx.live_only();
+            }
+        })
         .on_pointer_move_local(|s: &mut App, at: rune::PointerEvent, tx: &mut Tx| {
             s.nv.live.pressing = at.pressing;
             if at.pressing || s.nv.tools.menu.is_some() {
