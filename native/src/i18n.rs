@@ -320,6 +320,8 @@ pub fn t(source: &str) -> &str {
         "Switch between Vestra and Vestra Bot" => "Pindah antara Vestra dan Vestra Bot",
         "Notes, tasks and projects" => "Catatan, tugas, dan proyek",
         "Ask, search and automate" => "Tanya, cari, dan otomatiskan",
+        "Ask about your work, search the web or set a reminder. Open it any time from the menu at the top left." => "Tanya soal pekerjaan, cari di web, atau pasang pengingat. Buka kapan saja dari menu di kiri atas.",
+        "Try Vestra Bot" => "Coba Vestra Bot",
         "Ask Vestra about" => "Tanya Vestra tentang",
         "Attach the files first with Sources and actions, then send this again." => "Lampirkan berkasnya dulu lewat Sumber dan tindakan, lalu kirim lagi.",
         "No matching tasks." => "Tidak ada tugas yang cocok.",

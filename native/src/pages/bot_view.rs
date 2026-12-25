@@ -240,6 +240,7 @@ pub(super) fn name(s: &App) -> &str {
 }
 
 pub fn enter(s: &mut App, chat: bool) {
+    super::switcher::met(s);
     if s.page != Page::Assistant {
         s.bot_ui.previous = Some(s.page);
         read_previews(s);
@@ -683,7 +684,7 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
                         .max_w((width - if docked { RAIL } else { 0. } - 420.).max(60.))
                         .truncate(),
                 )
-                .child(icon(&ui::CHEVRON_DOWN, 13.).color(k.c.text_muted)),
+                .child(icon(&ui::SETTINGS, 13.).color(k.c.text_muted)),
         )
         .child(spacer());
     if chat {
